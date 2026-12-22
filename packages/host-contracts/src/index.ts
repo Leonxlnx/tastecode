@@ -16,6 +16,7 @@ import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ChatCheck, TurnCheckClientMessage, TurnCheckHostMessage } from './turn-check-extra'
 import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
@@ -57,6 +58,7 @@ export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './turn-check-extra'
 export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
@@ -214,6 +216,7 @@ export type ClientMessage =
   | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | TurnCheckClientMessage
   | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
@@ -338,6 +341,7 @@ export type HostMessage =
   | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | TurnCheckHostMessage
   | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
@@ -633,6 +637,8 @@ export type ChatItem =
       /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
           it's back. */
       limit?: boolean
+      /** What other agents, asked to check its changes, found: oldest first. */
+      checks?: ChatCheck[]
     }
 
 export type ChatInfo = {

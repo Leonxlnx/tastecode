@@ -129,6 +129,26 @@ describe('history pages', () => {
     expect(older.page.olderCursor).toBeNull()
   })
 
+  it('does not join the pages between a turn and a check of it that ended later', () => {
+    const check: DomainEvent = {
+      type: 'item.completed',
+      item: {
+        id: 'check',
+        turnId: 'turn-1',
+        type: 'tool_call',
+        status: 'completed',
+        subagent: { id: 'a1', state: 'completed', check: true },
+      },
+    }
+    const log = entries([...turn(1), ...turn(2), check, ...turn(3)])
+    const newest = readHistoryPage('thread', log, { turnLimit: 1 })
+    expect(pageItemIds(newest.events)).toEqual(['prompt-3', 'reply-3'])
+    expect(newest.page.olderCursor).not.toBeNull()
+    const before = decodeHistoryCursor('thread', newest.page.olderCursor!)
+    const older = readHistoryPage('thread', log, { turnLimit: 1, before })
+    expect(pageItemIds(older.events)).toEqual(['prompt-2', 'reply-2', 'check'])
+  })
+
   it('carries unanswered requests and the latest usage into the newest page only', () => {
     const replay = entries([
       ...turn(0),

@@ -167,16 +167,19 @@ import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
+  CHECK_INSTRUCTIONS,
   SUBAGENT_INSTRUCTIONS,
   SubagentBroker,
   type AgentModelChoice,
   type SubagentAccountFailure,
+  type SubagentCheckSpec,
   type SubagentChildSpec,
   type SubagentOutcome,
   type SubagentParent,
   type SubagentPlacement,
   type SubagentPlacementRequest,
 } from './subagent-broker.js'
+import { readsOnlyBy, turnCheckTask } from './turn-check.js'
 import {
   accountRoom,
   agentAccountRoom,
@@ -993,6 +996,9 @@ export class Orchestrator {
       createChild: (spec) => this.#startSubagentThread(spec),
       // The task goes past submitTurn: it is the broker's prompt, not the user's.
       sendToChild: async (threadId, task, options) => {
+        // An agent that cannot ask before it writes checks in a turn that only plans.
+        const session = options.check && this.#threads.get(threadId)?.session
+        const plan = session ? readsOnlyBy(session.capabilities) === 'plan' : false
         await this.trackSubmission(threadId, () =>
           this.#submitTurn(
             threadId,
@@ -1001,6 +1007,7 @@ export class Orchestrator {
             {
               ...(options.model ? { model: options.model } : {}),
               ...(options.effort ? { effort: options.effort } : {}),
+              ...(plan ? { plan } : {}),
             },
             `subagent-task-${crypto.randomUUID()}`,
           ),
@@ -1009,6 +1016,7 @@ export class Orchestrator {
       stopChild: (threadId) => this.interrupt(threadId, 'sub-agents (stopping a sub-agent chat)'),
       // Closing a sub-agent's chat ends its runtime and keeps its transcript.
       releaseChild: (threadId) => this.close(threadId),
+      declineChild: (threadId, request) => this.#declineCheck(threadId, request),
       outcome: (threadId, turnId) => this.#subagentOutcome(threadId, turnId),
       recordOnParent: (parentThreadId, event) => {
         if (this.#store.thread(parentThreadId)) this.#record(parentThreadId, event)
@@ -3543,6 +3551,41 @@ export class Orchestrator {
     return this.#subagents.list(threadId)
   }
 
+  /**
+   * Has another agent look over what a finished turn changed, for the user. Returns the row
+   * that shows it; what goes wrong before it starts is thrown.
+   */
+  checkTurn(threadId: string, check: Omit<SubagentCheckSpec, 'task'>): string {
+    if (this.#panicStopping) throw new Error('Everything is being stopped. Try again.')
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.ephemeral || stored.closedAt !== undefined)
+      throw new Error('This chat is closed.')
+    if (this.#activeTurnIds.get(threadId) === check.turnId)
+      throw new Error('This turn is still running.')
+    const items = projectHistoryItems(this.#store.history(threadId)).filter(
+      (item) => item.turnId === check.turnId && !item.subagent?.check,
+    )
+    const task = turnCheckTask(items, this.#store.turnDiff(threadId, check.turnId))
+    if (task === undefined) throw new Error('This turn changed no files.')
+    return this.#subagents.startCheck(threadId, { ...check, task })
+  }
+
+  /** The user stops a check of a turn. */
+  stopCheck(threadId: string, itemId: string): Promise<void> {
+    return this.#subagents.stopCheck(threadId, itemId)
+  }
+
+  /** A check asked for something; nobody sits beside it, so the answer is no. */
+  #declineCheck(threadId: string, request: { approval: string } | { question: string }): void {
+    try {
+      if ('approval' in request)
+        this.#get(threadId).session.respondToApproval(request.approval, 'deny')
+      else this.respondToUserInput(threadId, request.question, {})
+    } catch (error) {
+      this.#onLog(`Could not answer a check of ${threadId}: ${errorMessage(error)}`)
+    }
+  }
+
   /** The calling chat as a parent that may start sub-agents now. */
   #subagentParent(threadId: string): SubagentParent {
     const stored = this.#store.thread(threadId)
@@ -3866,11 +3909,13 @@ export class Orchestrator {
     }
     const workspacePath =
       storedParent.worktreePath ?? resolveWorkspacePath(storedParent.projectPath)
-    // Never a higher access level than the chat that starts it.
-    const approval =
-      this.#threadApprovals.get(spec.parentThreadId) ??
-      this.#store.threadApproval(spec.parentThreadId) ??
-      'ask'
+    // Never a higher access level than the chat that starts it; a check, whose every
+    // question is answered with no, stays at reading.
+    const approval = spec.check
+      ? 'ask'
+      : (this.#threadApprovals.get(spec.parentThreadId) ??
+        this.#store.threadApproval(spec.parentThreadId) ??
+        'ask')
     const accountId = accountForNewThread(this.#accounts, spec.provider, spec.agent, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
@@ -3880,14 +3925,18 @@ export class Orchestrator {
       ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
       ...(spec.model ? { model: spec.model } : {}),
       ...(spec.effort ? { effort: spec.effort } : {}),
-      instructions: composeInstructions(SUBAGENT_INSTRUCTIONS),
-      ...this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath),
+      instructions: composeInstructions(spec.check ? CHECK_INSTRUCTIONS : SUBAGENT_INSTRUCTIONS),
+      ...(spec.check ? {} : this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath)),
       ...this.#contextRuntimeOptions(spec.provider, spec.agent, accountId),
     }
     let started: Awaited<ReturnType<ProviderRuntime['start']>> | undefined
     try {
       assertCurrent()
       started = await runtime.start(workspacePath, runtimeOptions)
+      if (spec.check && !readsOnlyBy(started.session.capabilities))
+        throw new Error(
+          `${this.#sourceName(spec.provider, spec.agent)} cannot look at changes without being able to make some.`,
+        )
       const thread = onAccount(started.thread, accountId)
       this.#saveSubagentHistoryRecord(thread)
       assertCurrent()
@@ -3947,9 +3996,14 @@ export class Orchestrator {
     const items = projectHistoryItems(this.#store.history(threadId)).filter(
       (item) => item.turnId === turnId,
     )
-    const answer = items.findLast(
+    const said = items.findLast(
       (item) => item.type === 'message' && item.role === 'assistant' && item.text?.trim(),
     )?.text
+    // A check in a turn that only planned hands its answer back as the plan.
+    const planned = this.#store.subagents.forThread(threadId)?.check
+      ? items.findLast((item) => item.type === 'plan' && item.text?.trim())?.text
+      : undefined
+    const answer = planned ?? said
     const error = items.findLast((item) => item.type === 'error' && item.text?.trim())?.text
     const changedPaths = [
       ...new Set(
@@ -6071,6 +6125,8 @@ export class Orchestrator {
    */
   async restoreCheckpoint(threadId: string, checkpointId: number): Promise<{ undo: string }> {
     return this.#withRestoreLock(threadId, async () => {
+      // The turns they look over may go, and the files under them change.
+      await this.#subagents.stopChecks(threadId)
       const stored = this.#store.thread(threadId)
       const checkpoint = this.#store.checkpoint(checkpointId)
       if (!stored || !checkpoint || checkpoint.threadId !== threadId) {

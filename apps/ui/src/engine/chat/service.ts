@@ -47,6 +47,7 @@ import { readImage } from './images'
 import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
+import { createChecks } from './checks'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
 import { createLocal } from './local'
@@ -572,6 +573,7 @@ export function createChatService(deps: {
     reload: reread,
     why,
   })
+  const checks = createChecks({ request, emit, threadOf, why })
   const review = createReview({ request, emit, threadOf, why })
 
   /* ---------- Events ---------- */
@@ -1817,6 +1819,9 @@ export function createChatService(deps: {
       case 'chat.undoRestore':
       case 'chat.undoTurn':
         return points.handle(message)
+      case 'chat.check':
+      case 'chat.stopCheck':
+        return checks.handle(message)
       case 'chat.diff':
       case 'chat.reviewHunk':
       case 'chat.reviewFile':

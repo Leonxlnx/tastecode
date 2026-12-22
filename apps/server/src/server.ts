@@ -192,6 +192,9 @@ function reportStartupMilestone(name: string): void {
 export const LIMIT_RESET_WINDOW_ONLY =
   'A limit reset can be opened and answered only in the app’s own window.'
 
+export const TURN_CHECK_WINDOW_ONLY =
+  'Changes can be checked by another agent only from the app’s own window.'
+
 export const BACKGROUND_TASK_STOP_WINDOW_ONLY =
   'A background task can be stopped only in the app’s own window.'
 
@@ -1300,6 +1303,15 @@ export function startServer(
       respondError(socket, id, ErrorCode.FORBIDDEN, BACKGROUND_TASK_STOP_WINDOW_ONLY)
       return
     }
+    // A check uses the person's plan on an agent of their choice: only the app's own window
+    // starts or stops one.
+    if (
+      (method === 'thread.checkTurn' || method === 'thread.stopCheck') &&
+      clientKind(socket) !== 'desktop'
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, TURN_CHECK_WINDOW_ONLY)
+      return
+    }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any
     // approval or question, its provider, settings or access mode) is not covered by computer
     // use allowed at the computer: that permission goes first. See CHAT_READS.
@@ -2193,6 +2205,17 @@ export function startServer(
       case 'thread.subagents': {
         const p = parseParams(method, params)
         return { subagents: orchestrator.subagents(p.threadId) }
+      }
+
+      case 'thread.checkTurn': {
+        const { threadId, ...check } = parseParams(method, params)
+        return { itemId: orchestrator.checkTurn(threadId, check) }
+      }
+
+      case 'thread.stopCheck': {
+        const p = parseParams(method, params)
+        await orchestrator.stopCheck(p.threadId, p.itemId)
+        return {}
       }
 
       case 'thread.subagentTranscript': {

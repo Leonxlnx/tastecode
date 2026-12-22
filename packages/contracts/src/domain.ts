@@ -97,6 +97,12 @@ export const SubagentSchema = z.object({
   accountId: AccountIdSchema.optional(),
   /** It waits for the user: an approval, or an answer to a question. */
   attention: z.enum(['approval', 'input']).optional(),
+  /**
+   * The user, not the chat's agent, started it to look over the changes of the finished
+   * turn its row names (`thread.checkTurn`). It only reads, and the chat's agent hears of
+   * it only when the user sends its result on.
+   */
+  check: z.literal(true).optional(),
 })
 export type Subagent = z.infer<typeof SubagentSchema>
 

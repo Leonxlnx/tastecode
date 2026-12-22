@@ -2429,6 +2429,28 @@ export const methods = {
       omitted: z.number().int().positive().optional(),
     }),
   },
+  /**
+   * Has another agent look over what one finished turn changed: a sub-agent that may read but
+   * not write, with the turn's request, answer and changes as its task. Its row carries
+   * `subagent.check` and the checked turn's id, and changes as any sub-agent's does. It uses
+   * the user's plan, so only the app's own window may ask for it.
+   */
+  'thread.checkTurn': {
+    params: z.object({
+      threadId: z.string().min(1),
+      turnId: z.string().min(1),
+      provider: ProviderIdSchema,
+      agent: z.string().min(1).optional(),
+      model: z.string().min(1).optional(),
+      effort: z.string().min(1).optional(),
+    }),
+    result: z.object({ itemId: z.string().min(1) }),
+  },
+  /** Stops a running check; one that has ended is left as it is. */
+  'thread.stopCheck': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({}),
+  },
   'thread.diff': {
     params: z.object({ threadId: z.string() }),
     result: SessionDiffSchema,

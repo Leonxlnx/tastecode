@@ -9,7 +9,12 @@ import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
-import { BACKGROUND_TASK_STOP_WINDOW_ONLY, LIMIT_RESET_WINDOW_ONLY, startServer } from './server.js'
+import {
+  BACKGROUND_TASK_STOP_WINDOW_ONLY,
+  LIMIT_RESET_WINDOW_ONLY,
+  startServer,
+  TURN_CHECK_WINDOW_ONLY,
+} from './server.js'
 import type { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
@@ -1222,6 +1227,22 @@ describe('provider accounts', () => {
       })) as { error?: { message?: string } }
       expect(refused.error?.message).toBe(LIMIT_RESET_WINDOW_ONLY)
       expect(state.handled.some((one) => one.includes('openLimitReset'))).toBe(false)
+    } finally {
+      client.terminate()
+    }
+  })
+
+  it('starts and stops no check of a turn for a caller that is not the app window', async () => {
+    const { port } = await listen()
+    const { client, ask } = await connect(port)
+    try {
+      for (const [method, params] of [
+        ['thread.checkTurn', { threadId: 'own-chat', turnId: 't1', provider: 'codex' }],
+        ['thread.stopCheck', { threadId: 'own-chat', itemId: 'i1' }],
+      ] as const) {
+        const refused = (await ask(method, params)) as { error?: { message?: string } }
+        expect(refused.error?.message).toBe(TURN_CHECK_WINDOW_ONLY)
+      }
     } finally {
       client.terminate()
     }

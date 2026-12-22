@@ -1203,3 +1203,123 @@ describe('sub-agents on other accounts', () => {
     expect(listed.accounts).toContain(`${PRODUCT_NAME} chooses the account`)
   })
 })
+
+describe('a check of a finished turn', () => {
+  const check = {
+    turnId: 'turn-0',
+    provider: 'codex' as const,
+    model: 'gpt-5.5',
+    task: 'The diff.',
+  }
+  const end = (f: ReturnType<typeof fixture>, child = 'child-1') =>
+    f.broker.childEvent(child, {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+
+  it('runs under its turn, reading only, without a question or the setting for other providers', async () => {
+    const f = fixture()
+    f.state.parent.approval = 'ask'
+    f.state.otherProviders = false
+    f.state.outcome = { answer: `- \`src/a.ts:1\` Wrong. ${'x'.repeat(9_000)}`, changedPaths: [] }
+    const itemId = f.broker.startCheck('parent', check)
+    await settle()
+    expect(f.approvals()).toEqual([])
+    expect(f.created).toMatchObject([{ provider: 'codex', check: true, parentThreadId: 'parent' }])
+    expect(f.sent).toEqual([{ threadId: 'child-1', task: 'The diff.' }])
+    expect(f.lastRow()).toMatchObject({
+      id: itemId,
+      turnId: 'turn-0',
+      subagent: { check: true, state: 'running', name: 'Check' },
+    })
+    // The row never carries the diff it was given.
+    expect(JSON.stringify(f.lastRow())).not.toContain('The diff.')
+    end(f)
+    // Its result is read on the row, so it is whole there.
+    expect(f.lastRow().subagent.summary).toHaveLength(9_000 + '- `src/a.ts:1` Wrong. '.length)
+    expect(f.store.subagents.get(itemId)).toMatchObject({ check: true, state: 'completed' })
+  })
+
+  it('answers every approval and question of the checking agent with no', async () => {
+    const f = fixture()
+    const declined: unknown[] = []
+    f.host.declineChild = (threadId, request) => declined.push([threadId, request])
+    f.broker.startCheck('parent', check)
+    await settle()
+    f.broker.childEvent('child-1', {
+      type: 'approval.requested',
+      request: { id: 'ap1', kind: 'command', createdAt: 1 },
+    })
+    f.broker.childEvent('child-1', {
+      type: 'user_input.requested',
+      request: { id: 'q1', turnId: 'child-turn', questions: [], createdAt: 1 },
+    })
+    await settle()
+    expect(declined).toEqual([
+      ['child-1', { approval: 'ap1' }],
+      ['child-1', { question: 'q1' }],
+    ])
+    expect(f.lastRow().subagent.attention).toBeUndefined()
+  })
+
+  it('is not the agent’s: it hears nothing of it, and its Stop leaves it running', async () => {
+    const f = fixture()
+    f.broker.startCheck('parent', check)
+    await settle()
+    expect(f.broker.stopFor('parent')).toBeUndefined()
+    f.broker.parentTurnEnded('parent')
+    expect(f.lastRow().subagent.state).toBe('running')
+    await expect(
+      f.broker.wait(
+        caller,
+        { return_when: 'all', timeout_seconds: 1 },
+        new AbortController().signal,
+      ),
+    ).resolves.toMatchObject({ agents: [] })
+    end(f)
+    expect(f.lastRow().subagent.state).toBe('completed')
+    expect(f.broker.unreadResults('parent')).toBeUndefined()
+  })
+
+  it('takes none of the places the agent has for its own sub-agents', async () => {
+    const f = fixture()
+    f.broker.startCheck('parent', check)
+    for (let i = 0; i < SUBAGENT_LIMITS.runningPerChat; i += 1) await start(f.broker)
+    await expect(start(f.broker)).rejects.toThrow('At most 4')
+  })
+
+  it('stops on its own Stop, also before its chat exists, and checks a turn once at a time', async () => {
+    const f = fixture()
+    let open!: () => void
+    f.state.createGate = new Promise((resolve) => (open = resolve))
+    const itemId = f.broker.startCheck('parent', check)
+    expect(() => f.broker.startCheck('parent', check)).toThrow('being checked already')
+    f.broker.startCheck('parent', { ...check, turnId: 'turn-other' })
+    await f.broker.stopCheck('someone-else', itemId)
+    expect(f.store.subagents.get(itemId)?.state).toBe('running')
+    await f.broker.stopCheck('parent', itemId)
+    expect(f.store.subagents.get(itemId)).toMatchObject({ state: 'stopped' })
+    open()
+    await settle()
+    expect(f.released).toEqual(['child-1'])
+    expect(f.sent).toEqual([{ threadId: 'child-2', task: 'The diff.' }])
+    // Stopped, the turn may be checked again.
+    f.broker.startCheck('parent', check)
+    await f.broker.stopChecks('parent')
+    expect(f.broker.list('parent').map(({ subagent }) => subagent.state)).toEqual([
+      'interrupted',
+      'interrupted',
+      'interrupted',
+    ])
+  })
+
+  it('leaves the agent’s own sub-agents to it', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    await f.broker.stopCheck('parent', f.lastRow().id)
+    await f.broker.stopChecks('parent')
+    expect(f.lastRow().subagent.state).toBe('running')
+  })
+})

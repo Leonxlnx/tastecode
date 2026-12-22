@@ -105,6 +105,10 @@ if (!host.demo) {
 
 export const useAgents = () => useSyncExternalStore(subscribe, () => state)
 
+/** A yes or no about the agents, for a row that is to draw again only when the answer changes. */
+export const useAgentsSay = (ask: (agents: Agents) => boolean) =>
+  useSyncExternalStore(subscribe, () => ask(state))
+
 /**
  * Whether the agent's account (none: the one in use) is full by its readings (`held` or
  * `spent`), asked only where `ask` holds. A yes/no, so a turn that asks re-renders only when

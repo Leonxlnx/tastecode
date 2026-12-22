@@ -456,8 +456,9 @@ const ChatRow = memo(function ChatRow({
           onFork={forkable ? () => fork({ after: item.id }) : null}
           onChanges={onChanges}
           onSay={say}
-          more={flow.more(item.id, 'turn')}
+          more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item.id)}
+          checks={flow.checks(item, say)}
           folded={folded}
         />
       )

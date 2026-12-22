@@ -1234,6 +1234,15 @@ place is ours (`settings/place.ts`).
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
+### `apps/ui/src`: another agent checks a turn's changes (2026-12-22, w27)
+
+- `chat/Check.tsx` with `styles/features/check.css` (ours): the button on a turn's line, its
+  menu of agents and the card under the turn. `chat/items.tsx`: `Act` takes `menu` (the button
+  a menu hangs from) and hands its click on; `Turn` takes `checks`, drawn after its line.
+  `chat/ChatView.tsx`: a turn's `more` is `flow.turn(...)` and it gets `checks`.
+- `agents.ts`: `useAgentsSay`, a yes or no about the agents, for rows that draw only when it
+  changes.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
