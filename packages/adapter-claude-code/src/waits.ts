@@ -123,7 +123,9 @@ export class ClaudeWaits {
 }
 
 /** Why Claude asks again, while it does and afterwards. */
-function why(message: RetryMessage): { now: string; was: string } {
+type Why = { now: string; was: string }
+
+function why(message: RetryMessage): Why {
   const status = message.error_status
   if (message.error === 'overloaded' || status === 529)
     return { now: 'Claude is overloaded', was: 'Claude was overloaded' }
