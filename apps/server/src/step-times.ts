@@ -2,7 +2,8 @@
  * How long each step of a turn took (`Item.durationMs`), for every agent. Some report it for some
  * of their steps, most for none, and the log keeps no times of its own: a chat opened again could
  * not say which step took four minutes. So a finished step without one gets it here, from its
- * start as it came in. Time the chat waited for the user's answer is none of the step's.
+ * start as it came in. Time the chat waited for the user's answer is none of the step's; a step
+ * still running when the chat is opened again is counted from that answer, so it says when it came.
  */
 import type { DomainEvent, Item } from '@harness/contracts'
 
@@ -32,7 +33,7 @@ export class StepTimes {
   }
 
   /** Takes in an event of a chat (not its streamed text) and hands it on, a finished step's with
-      the time it took. */
+      the time it took and an approval's answer with its time. */
   timed(threadId: string, event: DomainEvent): DomainEvent {
     if (event.type === 'item.started' || event.type === 'item.completed')
       return isStep(event.item) ? this.#step(threadId, event) : event
@@ -44,6 +45,7 @@ export class StepTimes {
       const chat = this.#chats.get(threadId)
       if (chat?.asks.delete(event.id) && chat.asks.size === 0)
         chat.waited += this.#now() - chat.asksSince
+      if (event.type === 'approval.resolved') return { ...event, resolvedAt: this.#now() }
     } else if (
       event.type === 'turn.started' ||
       event.type === 'turn.completed' ||

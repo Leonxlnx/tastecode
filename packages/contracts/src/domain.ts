@@ -390,6 +390,11 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
     type: z.literal('approval.resolved'),
     id: z.string(),
     /**
+     * Server receipt time: what was asked about runs from here on, not from when it was asked.
+     * Optional so histories written before this field still replay.
+     */
+    resolvedAt: z.number().optional(),
+    /**
      * Set when nobody answered the card: the person moved the chat to an access mode that
      * would not have asked, and the app allowed the waiting request for them. Absent for
      * every other way a request ends.

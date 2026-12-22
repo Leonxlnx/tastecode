@@ -186,6 +186,44 @@ describe('the line over the chat box while a step runs', () => {
     expect(items).toMatchObject([{ state: 'running', at: 90_000 }])
   })
 
+  it('counts it from your answer on when the chat is read again, too', () => {
+    const command = (id: string) => ({
+      id,
+      type: 'command' as const,
+      command: 'npm test',
+      timeoutMs: 120_000,
+    })
+    const ask = (id: string): DomainEvent => ({
+      type: 'approval.requested',
+      request: { id, kind: 'command', command: 'npm test', createdAt: 1000 },
+    })
+    const answered = (id: string, resolvedAt?: number): DomainEvent => ({
+      type: 'approval.resolved',
+      id,
+      ...(resolvedAt === undefined ? {} : { resolvedAt }),
+    })
+    const read = (events: DomainEvent[], seen = 0) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 700_000 })
+      const log = events.map((event, index) => ({ seq: index + 1, event }))
+      // What this window saw live before it lost the server, then the rest from the log.
+      for (const { seq, event } of log.slice(0, seen)) chat.apply(event, seq)
+      chat.replay(log.slice(seen))
+      return chat.history()
+    }
+    const events = [started, step(command('r')), ask('q'), answered('q', 661_000)]
+    for (const seen of [0, 3]) {
+      const { info, items } = read(events, seen)
+      expect(items).toMatchObject([{ id: 'r', state: 'running', at: 661_000 }])
+      expect(info).toMatchObject({ doing: 'Running npm test', overdue: 661_000 + 150_000 })
+    }
+    // The same command twice, side by side: each from its own answer.
+    const twice = [...events, step(command('r2')), ask('q2'), answered('q2', 690_000)]
+    expect(read(twice).items).toMatchObject([{ at: 661_000 }, { at: 690_000 }])
+    // Written before the log said when: as it was.
+    const old = [started, step(command('r')), ask('q'), answered('q')]
+    expect(read(old).items).toMatchObject([{ state: 'running', at: 1000 }])
+  })
+
   it('names nothing for more access you granted: it is there, and nothing runs by it', () => {
     const ask: DomainEvent = {
       type: 'approval.requested',

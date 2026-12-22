@@ -409,7 +409,11 @@ export class ChatMirror {
         this.asked(event.request)
         break
       case 'approval.resolved':
-        this.askResolved(event.id, event.by === 'mode' ? (event.mode ?? null) : undefined)
+        this.askResolved(
+          event.id,
+          event.resolvedAt,
+          event.by === 'mode' ? (event.mode ?? null) : undefined,
+        )
         break
       case 'user_input.requested':
         this.questioned(event.request)
@@ -1037,8 +1041,9 @@ export class ChatMirror {
     for (const question of this.questions.values()) if (!question.row) this.showQuestion(question)
   }
 
-  /** The row an answered ask goes back to: the step's own state, or running for its own row. */
-  private afterAsk(ask: Ask, allow: boolean): void {
+  /** The row an answered ask goes back to: the step's own state, or running for its own row.
+      `at`: when it was answered. */
+  private afterAsk(ask: Ask, allow: boolean, at = this.now()): void {
     const item = ask.row ? this.rowAt(ask.row) : undefined
     if (item?.kind !== 'tool') return
     const { always: _always, ...rest } = item
@@ -1053,17 +1058,18 @@ export class ChatMirror {
       return
     }
     const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
-    // It runs from now on: the time it waited for the answer is none of its own.
-    if (step) step.item.createdAt = this.now()
+    // It runs from then on: the time it waited for the answer is none of its own.
+    if (step) step.item = { ...step.item, createdAt: at }
     const running: ToolRow = step
       ? toolRow(item.id, step.item, this.cwd)
-      : { ...rest, state: 'running', at: this.now() }
+      : { ...rest, state: 'running', at }
     this.put(running)
     this.doingNow(running, step?.item.timeoutMs)
   }
 
-  /** `by`: the mode that allowed it (`null`: one the server didn't name), not the person. */
-  private askResolved(id: string, by?: ApprovalMode | null): void {
+  /** `at`: when, where the server says it. `by`: the mode that allowed it (`null`: one the
+      server didn't name), not the person. */
+  private askResolved(id: string, at: number | undefined, by?: ApprovalMode | null): void {
     const ask = this.asks.get(id)
     if (!ask) return
     // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
@@ -1071,13 +1077,18 @@ export class ChatMirror {
     if (by !== undefined) this.note(`mode:${id}`, allowedBy(by ?? undefined), false)
     if (!ask.row) {
       this.asks.delete(id)
+      // In a log: the step it was about, if that runs, does so from the answer on.
+      const row = at === undefined ? undefined : this.stepOf(ask.request)
+      if (row === undefined) return
+      this.askRows.set(row, id)
+      this.afterAsk({ ...ask, row, own: false }, true, at)
       return
     }
     // Answered here: the row says so already. Answered elsewhere: how isn't said, so the
     // step is taken to go on, and what it then does shows.
     if (ask.state === 'open') {
       ask.state = 'resolved'
-      this.afterAsk(ask, true)
+      this.afterAsk(ask, true, at)
     }
   }
 

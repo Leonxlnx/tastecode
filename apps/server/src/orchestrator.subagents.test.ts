@@ -407,7 +407,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.started[1]!.options).toMatchObject({ approval: 'ask' })
     expect(h.parentEvents).toContainEqual({
       threadId: asking.id,
-      event: { type: 'approval.resolved', id: asked[0]!.id },
+      event: { type: 'approval.resolved', id: asked[0]!.id, resolvedAt: expect.any(Number) },
     })
   })
 

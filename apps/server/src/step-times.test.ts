@@ -49,6 +49,19 @@ describe('how long a step took', () => {
     expect(took(chat.timed('a', step('s1', 'completed')))).toBe(4_000)
   })
 
+  it('says when an approval was answered', () => {
+    const chat = times()
+    chat.timed('a', step('s1', 'started'))
+    chat.timed('a', ask('q1'))
+    now += 60_000
+    const answer: DomainEvent = { type: 'approval.resolved', id: 'q1', by: 'mode', mode: 'auto' }
+    expect(chat.timed('a', answer)).toEqual({ ...answer, resolvedAt: 61_000 })
+    // One the server did not hear asked (it has started again since), too.
+    expect(chat.timed('b', { type: 'approval.resolved', id: 'q2' })).toMatchObject({
+      resolvedAt: 61_000,
+    })
+  })
+
   it('keeps what the agent says itself, and says nothing it does not know', () => {
     const chat = times()
     chat.timed('a', step('s1', 'started'))
