@@ -94,9 +94,10 @@ export type HistoryPageLimits = {
 export const HISTORY_PAGE_LIMITS: HistoryPageLimits = { bytes: 800_000, rows: 128 }
 
 const MAX_READ_ROWS = 1_024
-const READ_CHARACTERS = 1_000_000
+/** What one read takes at most: reading and parsing a megabyte kept other requests waiting. */
+const READ_CHARACTERS = 250_000
 /** A turn's start and its prompt are among its first rows. */
-const OPENING_ROWS = 64
+const OPENING = { rows: 64, characters: 1_000_000 }
 /** What stands around an event: `{"seq":123456,"event":…},`. */
 const ENTRY_BYTES = 24
 /** How much of a text that still streams counts: a step's is cut to about this much. */
@@ -334,6 +335,7 @@ class PageReader {
       end = cursor.row
     }
     const cut = await this.#readBack(index, end, turnLimit)
+    await this.pause()
     return cursor ? this.#older(cut, continued) : this.#newest(cut)
   }
 
@@ -468,11 +470,13 @@ class PageReader {
       const plan = this.source.historyStateIn(this.threadId, 'plan.updated', begun.from, seq)
       const ofTurn = plan?.event.type === 'plan.updated' && plan.event.turnId === turn
       rows = [...begun.rows, ...(ofTurn ? [plan] : []), ...this.#earlierDiff(turn, seq), ...rows]
+      await this.pause()
     }
     const events = compactOrderedReplay(rows).map(shortened)
     const newest = events.at(-1)
     // The page covers the log to its end, whatever its last row was folded into.
     if (newest) events[events.length - 1] = { ...newest, seq: this.#snapshotSeq }
+    await this.pause()
     return this.#answer(cut, cut ? [...this.#carried(cut.row), ...events] : events, opening)
   }
 
@@ -545,7 +549,7 @@ class PageReader {
         'oldest',
         this.threadId,
         { from: range.from, before: Math.min(range.to, this.#snapshotSeq + 1) },
-        { rows: OPENING_ROWS, characters: READ_CHARACTERS },
+        OPENING,
       )
       for (const row of rows) {
         const { event } = row
