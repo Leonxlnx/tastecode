@@ -492,7 +492,10 @@ class PageReader {
       rows = [...begun.rows, ...diff, ...rows]
     }
     if (this.#inOrder) rows = this.#withLaterDiffs(rows, continued)
-    return this.#answer(cut, compactOrderedReplay(rows).map(shortened), opening)
+    await this.pause()
+    const events = compactOrderedReplay(rows).map(shortened)
+    await this.pause()
+    return this.#answer(cut, events, opening)
   }
 
   /** The rows of the page, oldest first. */
