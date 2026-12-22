@@ -1199,6 +1199,7 @@ describe('TerminalManager', () => {
           [
             '--import',
             'tsx',
+            '--conditions=@harness/source',
             '--input-type=module',
             '-e',
             `

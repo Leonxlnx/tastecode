@@ -5,7 +5,7 @@
  */
 import { availableParallelism } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
  * Workspace packages export their TypeScript sources under this condition, next to the built
@@ -24,8 +24,11 @@ export const ALL_PACKAGES = 'HARNESS_TEST_ALL_PACKAGES'
  */
 export const testWorkers = Math.max(2, Math.min(8, Math.floor(availableParallelism() / 2)))
 
-/** Vitest's five seconds are too few for real Git and file I/O on a busy Windows machine. */
-const TIMEOUT_MS = 30_000
+/**
+ * A test's limit only bounds a hang: Vitest's five seconds are too few for real Git and file
+ * I/O on a busy Windows machine, where starting one process can take a second.
+ */
+const TIMEOUT_MS = 60_000
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -46,8 +49,10 @@ export function packageTests(configUrl) {
       ...(process.env[ALL_PACKAGES] ? {} : { maxWorkers: testWorkers }),
       testTimeout: TIMEOUT_MS,
       hookTimeout: TIMEOUT_MS,
+      expect: { poll: { timeout: TIMEOUT_MS / 2 } },
       provide: { packageRoot },
       setupFiles: [path.join(here, 'setup.js')],
+      execArgv: ['--import', pathToFileURL(path.join(here, 'worker-sources.js')).href],
     },
   }
 }
