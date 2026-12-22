@@ -347,18 +347,33 @@ Downloads survive failures and restarts. The installer is stored in the machine'
 directory (`~/Library/Caches/TasteCode/update-downloads` on macOS, local AppData on Windows)
 under its SHA-256, and the next attempt asks for the remaining bytes with a Range request.
 A minute without data ends an attempt and keeps the bytes so far. The bytes are verified
-before use, removed once the native updater holds its own copy, and discarded when a check
-finds nothing newer. A verified download also survives a failed preparation (`ditto`,
+before use, kept until the version is installed, and discarded when a check finds nothing
+newer. An update that waits for a later start (a quit with chats running, a developer build)
+is therefore fetched once. A verified download also survives a failed preparation (`ditto`,
 `hdiutil`, `codesign`, a timeout or a Squirrel error); only proof that the package itself
 is bad (wrong signature, invalid or corrupt image) discards it, so a local failure never
 costs a silent 500 MB re-download. Removal retries and never fails an update, because
 Windows virus scanners briefly lock fresh installers.
 
+A developer build asks the team's private preview feed first. A preview release that carries
+only another system's installer is passed over; when none is for this computer, or the GitHub
+login may not read the feed, the public feed decides. A feed that did not answer is an error
+and not "up to date", which would also discard the waiting download.
+
 Background attempts never surface their failures. An offline launch, a GitHub outage or a
-dropped download falls back to the last verdict, is recorded in opt-in local diagnostics,
+dropped download falls back to the last verdict, is recorded in the opt-in diagnostics log,
 and retries after 5, 15 and 30 minutes, then hourly. A rate-limited answer waits for
 GitHub's reset. A check the user starts, and a failed install of a ready update, show the
 error. After the machine wakes, an overdue check runs within 15 seconds.
+
+Update ends the app, installs, and opens the new version by itself. On Windows the installer
+runs silently and starts as the last step of the quit: it gives the app about two seconds
+before it ends every process of it, less than the server may need to save. A ready update also
+installs at a quit with no chat running; a developer build does so only with a newer preview
+build, never with the public release, which has fewer providers. An installer runs after the
+app is gone, so the app writes down which version it was installing
+(`update-install.json`): still in the old version at the next start, it says so and does not
+try again unasked. Starting the app while it is still quitting opens it again afterwards.
 
 Installation remains owned by electron-updater's NSIS and Squirrel.Mac paths. On macOS,
 the client mounts the DMG read-only, validates its app ID, version and signature, and
@@ -381,6 +396,20 @@ release that installed clients rely on, so differential downloads are not offere
 Stable and beta channels keyed on the pre-release flag were built and removed the same day:
 with every alpha release published as a pre-release, a stable default would have blocked all
 updates. Channels need a real stable line first, at v1 at the earliest.
+
+### Crashes on the desktop
+
+The shell starts a stopped server again, up to eight times in a row, each after a longer
+pause. A server that keeps stopping then leaves its reason in the window, with Retry. Every crash of the server, the
+window or the app goes to `crashes.log` in the app's data folder (`diagnostics/text`), which is
+always on, stays on the computer and holds at most twice 128 KB: exit code, how long it ran,
+the memory at the last sample (every 30 seconds) and the error lines of the last output,
+with quoted text, secrets and home folders left out. The crash dialogs open it. The fuller
+diagnostics log stays opt-in.
+
+After two crashes within ten minutes (counted in `recent-crashes.json`, so also across starts)
+the window opens on New chat instead of the chat that was in front, because that chat may be
+the cause.
 
 ---
 
@@ -1293,3 +1322,5 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |
+| 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
