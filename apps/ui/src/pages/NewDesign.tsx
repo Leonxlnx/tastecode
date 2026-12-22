@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -503,6 +504,16 @@ export function NewDesign() {
     })
   }
   const focusAddress = () => focusShown(shownAddress)
+  // New chat is a page to write on: when it comes up and the focus is nowhere (a start, a tab that
+  // closed), its box is ready to type in. A focus that is somewhere, on a tab for one, stays.
+  const shownPage = pages.tabs.find((tab) => tab.id === pages.on)?.page
+  const readyToType = useEffectEvent(() => {
+    const { activeElement: active, body } = document
+    if (!active || active === body || active.closest('[inert]')) focusShown(shownChatBox)
+  })
+  useEffect(() => {
+    if (shownPage === 'new-chat') readyToType()
+  }, [shownPage, pages.on])
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
