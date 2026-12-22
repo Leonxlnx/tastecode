@@ -6100,12 +6100,15 @@ export class Orchestrator {
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
+        // This restore's undo takes the place of an earlier one, and of what that one kept.
+        const release = this.checkpointRelease(threadId)
         const undo = this.#store.saveRestoreUndo(
           threadId,
           checkpoint.seq,
           replaced.commit,
           replaced.files,
         )
+        this.#releaseLater(release)
         return { undo }
       } catch (error) {
         await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
@@ -6148,7 +6151,9 @@ export class Orchestrator {
         undo.files,
       )
       try {
+        const release = this.checkpointRelease(threadId, [replaced.commit])
         this.#store.applyRestoreUndo(threadId, token)
+        this.#releaseLater(release)
         this.#dropInboxProjection(threadId)
       } catch (error) {
         await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
@@ -6368,11 +6373,12 @@ export class Orchestrator {
   }
 
   /**
-   * Call before a chat is deleted, and the answer after: Git then drops the saved states
-   * only that chat and its sub-agents had. Each can hold a copy of every changed and
-   * untracked file, and nothing else in the app knows of them once the chat is gone.
+   * Call before a chat is deleted or restored, and the answer after: Git then drops the
+   * saved states only that chat and its sub-agents had, and have no more. Each can hold a
+   * copy of every changed and untracked file, and nothing else in the app knows of them.
+   * `unsaved`: commits kept for the chat that it never noted down.
    */
-  checkpointRelease(threadId: string): () => Promise<void> {
+  checkpointRelease(threadId: string, unsaved: readonly string[] = []): () => Promise<void> {
     const ids = [threadId, ...this.#store.ownedThreadIds(threadId)]
     const namespace = this.#store.checkpointNamespace
     const gone = this.#store.checkpointReferences().filter((entry) => ids.includes(entry.threadId))
@@ -6385,7 +6391,8 @@ export class Orchestrator {
       for (const entry of gone) {
         const folder = checkpointFolder(entry)
         const commits = byFolder.get(folder) ?? new Set<string>()
-        for (const commit of entry.commits) if (!kept.has(commit)) commits.add(commit)
+        const own = entry.threadId === threadId ? unsaved : []
+        for (const commit of [...entry.commits, ...own]) if (!kept.has(commit)) commits.add(commit)
         byFolder.set(folder, commits)
       }
       for (const [folder, commits] of byFolder) {
@@ -6397,6 +6404,13 @@ export class Orchestrator {
         }
       }
     }
+  }
+
+  /** Not waited for: it only tidies up, and git can take seconds in a large repository. */
+  #releaseLater(release: () => Promise<void>): void {
+    void release().catch((error: unknown) =>
+      this.#onLog(`Could not remove old checkpoints: ${errorMessage(error)}`),
+    )
   }
 
   /**
@@ -6998,9 +7012,7 @@ export class Orchestrator {
       this.#store.forgetWorktree(threadId)
       this.#store.deleteThread(threadId)
       this.forgetDeletedThread(threadId)
-      void release().catch((error: unknown) =>
-        this.#onLog(`Could not remove old checkpoints: ${errorMessage(error)}`),
-      )
+      this.#releaseLater(release)
       await runtimeDisposed
     } finally {
       if (writes.length) void Promise.allSettled(writes).then(retire)
