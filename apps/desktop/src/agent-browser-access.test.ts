@@ -26,20 +26,25 @@ configureBrowserSession(userSession, {}, 'user')
 configureBrowserSession(agentSession, {}, 'agent')
 
 function fakeGuest(session: Session, type = 'webview') {
-  return {
+  const calls = {
+    executeJavaScript: vi.fn(async () => 'page world'),
+    executeJavaScriptInIsolatedWorld: vi.fn(async () => 'own world'),
+    capturePage: vi.fn(async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' })),
+    loadURL: vi.fn(async () => undefined),
+  }
+  const page = {
     getType: () => type,
     session,
     isDestroyed: () => false,
     getURL: () => 'https://shop.test/',
     getTitle: () => 'Shop',
-    executeJavaScript: vi.fn(async () => 'page world'),
-    executeJavaScriptInIsolatedWorld: vi.fn(async () => 'own world'),
-    capturePage: vi.fn(async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' })),
-    loadURL: vi.fn(async () => undefined),
     isLoading: () => false,
     on: vi.fn(),
     removeListener: vi.fn(),
+    ...calls,
   }
+  // SAFETY: only what the agent's acts call on Electron's page is here.
+  return page as unknown as Parameters<typeof runAgentAct>[0] & typeof calls
 }
 
 describe('what an agent may reach in the in-app browser', () => {

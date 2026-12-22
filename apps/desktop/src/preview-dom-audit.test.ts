@@ -83,7 +83,7 @@ function findById(roots: FakeElement[], id: string) {
 // Enough selector support to make the uniqueness check meaningful: a bare tag
 // matches every element with that tag, a chained path matches one element.
 function selectorMatches(roots: FakeElement[], selector: string) {
-  if (selector.includes('>')) return [roots[0]]
+  if (selector.includes('>')) return roots.slice(0, 1)
   return descendants(roots).filter((element) => element.localName === selector)
 }
 

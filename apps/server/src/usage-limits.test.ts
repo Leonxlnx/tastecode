@@ -27,7 +27,10 @@ const weekly = (usedPercent: number, resetsIn = 30 * HOUR): ProviderLimit => ({
   resetsAt: NOW + resetsIn,
 })
 
-const ready = (limits: ProviderLimit[], checkedAgo = 4 * MINUTE): ProviderLimitSource => ({
+const ready = (
+  limits: ProviderLimit[],
+  checkedAgo = 4 * MINUTE,
+): Extract<ProviderLimitSource, { status: 'ready' }> => ({
   provider: 'claude-code',
   status: 'ready',
   limits,

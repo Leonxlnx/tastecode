@@ -255,6 +255,7 @@ vi.mock('./orchestrator.js', () => ({
     }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
+    sweepLimitResetFolders() {}
     async recoverWorktrees() {
       state.recovered += 1
     }
@@ -1358,7 +1359,7 @@ describe('the pull request for a chat checkout', () => {
     })
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
-}, 30_000)
+})
 
 describe('git writes in a chat checkout', () => {
   function git(cwd: string, ...args: string[]): string {
@@ -2561,7 +2562,7 @@ describe('phone links', () => {
       listenCalls.mockRestore()
       desktop.client.terminate()
     }
-  }, 15_000)
+  })
 
   it('serves a paired phone the desktop protocol, limited to what a phone may do', async () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')

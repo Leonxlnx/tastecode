@@ -1,3 +1,5 @@
+import type { Item } from '@harness/contracts'
+import type { JsonRpcValue } from '@harness/proc'
 import { describe, expect, it } from 'vitest'
 import {
   ClaudeEventSchema,
@@ -175,7 +177,7 @@ describe('claude event translation', () => {
   })
 
   it('counts an edit by the lines it changes, as the file then shows', () => {
-    const edit = (input: Record<string, unknown>) =>
+    const edit = (input: Record<string, JsonRpcValue>) =>
       toDomainEvents(
         { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input }] } },
         't1',
@@ -195,7 +197,7 @@ describe('claude event translation', () => {
   })
 
   describe('a Write over a file that was there', () => {
-    const write = (tools: Map<string, never>) =>
+    const write = (tools: Map<string, Item>) =>
       toDomainEvents(
         {
           type: 'assistant',
@@ -221,7 +223,7 @@ describe('claude event translation', () => {
       String((events[0] as { item: { text?: string } }).item.text).split('\n')[1]
 
     it('names the file as the old side when the result says it was updated', () => {
-      const tools = new Map()
+      const tools = new Map<string, Item>()
       write(tools)
       const done = toDomainEvents(
         result(
@@ -237,7 +239,7 @@ describe('claude event translation', () => {
     })
 
     it('reads the structured result first', () => {
-      const tools = new Map()
+      const tools = new Map<string, Item>()
       write(tools)
       const updated = toDomainEvents(
         { ...result('ok'), tool_use_result: { type: 'update', filePath: 'numbers.txt' } },
@@ -258,7 +260,7 @@ describe('claude event translation', () => {
     })
 
     it('reads the same in saved history', () => {
-      const tools = new Map()
+      const tools = new Map<string, Item>()
       const call = {
         type: 'assistant',
         uuid: 'r1',
@@ -288,7 +290,7 @@ describe('claude event translation', () => {
     })
 
     it('stays new for a created file (claude 2.1.332 fixture words) and after a failure', () => {
-      const tools = new Map()
+      const tools = new Map<string, Item>()
       write(tools)
       // fixtures/plan-mode-claude-2.1.332.jsonl, line 18.
       const created = toDomainEvents(
@@ -310,7 +312,7 @@ describe('claude event translation', () => {
   })
 
   it('lands a tool result on the call that produced it', () => {
-    const tools = new Map()
+    const tools = new Map<string, Item>()
     const [started] = toDomainEvents(
       {
         type: 'assistant',
@@ -479,7 +481,7 @@ describe('Claude context readings', () => {
 })
 
 describe('tool results meant only for the model', () => {
-  const call = (name: string, input: Record<string, unknown>) => ({
+  const call = (name: string, input: Record<string, JsonRpcValue>) => ({
     type: 'assistant',
     uuid: 'a1',
     message: { content: [{ type: 'tool_use', id: 'q1', name, input }] },
@@ -498,13 +500,13 @@ describe('tool results meant only for the model', () => {
     String((events.at(-1) as { item: { text?: string } }).item.text)
 
   it("leaves out an answered question's echo, live and in saved history", () => {
-    const tools = new Map()
+    const tools = new Map<string, Item>()
     toDomainEvents(asked, 't1', tools)
     const live = textOf(toDomainEvents(result(answered), 't1', tools))
     expect(live).not.toContain('You can now continue')
     expect(live.split('\n')[0]).toBe('AskUserQuestion')
 
-    const saved = new Map()
+    const saved = new Map<string, Item>()
     historyItems(asked, 't1', 1, saved)
     const [item] = historyItems(result(answered), 't1', 2, saved)
     expect(item?.text).not.toContain('You can now continue')
@@ -512,7 +514,7 @@ describe('tool results meant only for the model', () => {
   })
 
   it('leaves out "Launching skill" and keeps what follows it', () => {
-    const tools = new Map()
+    const tools = new Map<string, Item>()
     toDomainEvents(call('Skill', { skill: 'design-taste-frontend' }), 't1', tools)
     expect(
       textOf(toDomainEvents(result('Launching skill: design-taste-frontend'), 't1', tools)),
@@ -524,7 +526,7 @@ describe('tool results meant only for the model', () => {
   })
 
   it("keeps a failure's words and every other tool's result", () => {
-    const tools = new Map()
+    const tools = new Map<string, Item>()
     toDomainEvents(asked, 't1', tools)
     expect(textOf(toDomainEvents(result(answered, true), 't1', tools))).toContain(
       'You can now continue',

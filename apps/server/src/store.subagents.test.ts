@@ -35,6 +35,12 @@ const run = (change: Partial<StoredSubagentRun> = {}): StoredSubagentRun => ({
   ...change,
 })
 
+/** A run whose chat has not been made yet. */
+const withoutChat = (change: Partial<StoredSubagentRun>): StoredSubagentRun => {
+  const { threadId: _threadId, ...rest } = run(change)
+  return rest
+}
+
 function seed(store: Store): void {
   store.addProject('/repo')
   store.addThread({ id: 'main', projectPath: '/repo', provider: 'claude-code', title: 'Main' })
@@ -132,10 +138,9 @@ describe('sub-agent chats in the store', () => {
     seed(store)
     store.subagents.add(run())
     store.subagents.add(
-      run({
+      withoutChat({
         itemId: 'subagent-2',
         shortId: 'a2',
-        threadId: undefined,
         state: 'waiting_for_approval',
         snapshot: { id: 'a2', state: 'running', attention: 'approval' },
         createdAt: 20,
@@ -165,10 +170,9 @@ describe('sub-agent chats in the store', () => {
     seed(store)
     store.subagents.add(run({ snapshot: { id: 'a1', state: 'running', background: true } }))
     store.subagents.add(
-      run({
+      withoutChat({
         itemId: 'subagent-2',
         shortId: 'a2',
-        threadId: undefined,
         state: 'waiting_for_approval',
         snapshot: { id: 'a2', state: 'running', attention: 'approval' },
       }),

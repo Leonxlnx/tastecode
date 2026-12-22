@@ -28,12 +28,16 @@ class Page extends EventEmitter {
   }
 }
 
+// SAFETY: the fake page has the five members the wait uses, with Electron's event names.
+const settled = (page: Page, startMs: number, maxMs: number) =>
+  settledPage(page as unknown as Parameters<typeof settledPage>[0], startMs, maxMs)
+
 describe("a click's page", () => {
   it('waits for a navigation the click started and reads the new address', async () => {
     const page = new Page()
     page.navigate('https://other.example/landing', 30, 120)
     expect(page.getURL()).toBe('https://example.com/a')
-    expect(await settledPage(page, 400, 2_000)).toMatchObject({
+    expect(await settled(page, 400, 2_000)).toMatchObject({
       url: 'https://other.example/landing',
     })
   })
@@ -45,13 +49,13 @@ describe("a click's page", () => {
       page.url = 'https://other.example/'
       page.emit('did-navigate', {}, page.url)
     }, 60)
-    expect(await settledPage(page, 400, 2_000)).toMatchObject({ url: 'https://other.example/' })
+    expect(await settled(page, 400, 2_000)).toMatchObject({ url: 'https://other.example/' })
   })
 
   it('reads the same page when the click starts no navigation', async () => {
     const page = new Page()
     const before = Date.now()
-    expect(await settledPage(page, 50, 2_000)).toMatchObject({ url: 'https://example.com/a' })
+    expect(await settled(page, 50, 2_000)).toMatchObject({ url: 'https://example.com/a' })
     expect(Date.now() - before).toBeGreaterThanOrEqual(45)
   })
 
@@ -59,12 +63,12 @@ describe("a click's page", () => {
     const page = new Page()
     page.navigate('https://ads.example/frame', 10, 5_000, false, false)
     page.navigate('https://example.com/a#part', 10, 5_000, true, true)
-    expect(await settledPage(page, 50, 2_000)).toMatchObject({ url: 'https://example.com/a' })
+    expect(await settled(page, 50, 2_000)).toMatchObject({ url: 'https://example.com/a' })
   })
 
   it('gives no address when the new page has not committed in time', async () => {
     const page = new Page()
     page.navigate('https://slow.example/', 10, 5_000)
-    expect(await settledPage(page, 400, 100)).toMatchObject({ url: '' })
+    expect(await settled(page, 400, 100)).toMatchObject({ url: '' })
   })
 })

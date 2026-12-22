@@ -68,7 +68,18 @@ class FakeCodex extends EventEmitter {
 }
 
 const registries: ProviderControls[] = []
-function setup(options: Partial<ProviderControlsOptions> = {}) {
+type Intervals = 'limitReadIntervalMs' | 'limitCacheMs'
+/** Tests of the declared read intervals and of the default cache pass `undefined` for them. */
+type SetupOptions = Partial<Omit<ProviderControlsOptions, Intervals>> & {
+  [K in Intervals]?: number | undefined
+}
+
+function setup(options: SetupOptions = {}) {
+  const { limitReadIntervalMs, limitCacheMs, ...rest } = {
+    limitReadIntervalMs: 0,
+    limitCacheMs: 60_000,
+    ...options,
+  }
   const adapters: FakeCodex[] = []
   const createCodex = vi.fn(() => {
     const adapter = new FakeCodex()
@@ -93,11 +104,9 @@ function setup(options: Partial<ProviderControlsOptions> = {}) {
     controlIdleMs: 10,
     watchTtlMs: 100,
     loginTtlMs: 200,
-    // Tests of the declared read intervals pass `limitReadIntervalMs: undefined`,
-    // tests of the default cache `limitCacheMs: undefined`.
-    limitReadIntervalMs: 0,
-    limitCacheMs: 60_000,
-    ...options,
+    ...(limitReadIntervalMs === undefined ? {} : { limitReadIntervalMs }),
+    ...(limitCacheMs === undefined ? {} : { limitCacheMs }),
+    ...rest,
   })
   registries.push(registry)
   return {

@@ -155,7 +155,7 @@ function session(live: Live): FakeSession {
 }
 
 function model(id: string): Model {
-  return { id, displayName: id, isDefault: true, reasoningEfforts: [] }
+  return { id, displayName: id, isDefault: true, reasoningEfforts: [], serviceTiers: [] }
 }
 
 type Launch = { kind: 'start' | 'resume'; provider: ProviderId; accountHome: string | undefined }

@@ -105,7 +105,7 @@ const CAPABILITIES: Capabilities = {
 class FakeSession implements AgentSession {
   /** Set before attach to model an agent that negotiated no session reload. */
   static nextResumable: boolean | undefined
-  readonly resumable = FakeSession.nextResumable
+  readonly resumable?: boolean
   emit: (event: DomainEvent) => void = () => {}
   disposed = false
   disposeBarrier: Promise<void> | undefined
@@ -162,7 +162,9 @@ class FakeSession implements AgentSession {
   constructor(
     readonly id: string,
     readonly capabilities = CAPABILITIES,
-  ) {}
+  ) {
+    if (FakeSession.nextResumable !== undefined) this.resumable = FakeSession.nextResumable
+  }
 
   async sendTurn(
     _threadId: string,
@@ -433,10 +435,10 @@ afterAll(() => {
   }
 })
 
-type QueueNotificationError = { current?: Error }
+type QueueNotificationError = { current?: Error | undefined }
 type CredentialFailure = { current?: Error }
 type LifecycleHook = {
-  current?: (threadId: string, lifecycle: ThreadLifecycle) => void
+  current?: ((threadId: string, lifecycle: ThreadLifecycle) => void) | undefined
 }
 
 function harness(
@@ -494,9 +496,7 @@ function harness(
         thread: {
           id: `thread-${sessions.length}`,
           provider,
-          ...(provider === 'api'
-            ? { connectionId: options.connectionId ?? 'test-connection' }
-            : {}),
+          ...(provider === 'api' ? { connectionId: 'test-connection' } : {}),
           workspacePath,
           createdAt: Date.now(),
         },
@@ -569,7 +569,6 @@ function harness(
     ...(stopSettleMs === undefined ? {} : { stopSettleMs }),
     providerServices: Object.fromEntries(
       ProviderIdSchema.options.map((provider) => {
-        // tsc skips the server's tests, so a provider added without an entry is caught here.
         const quiet = Object.hasOwn(quietServices, provider) ? quietServices[provider] : undefined
         if (!quiet) throw new Error(`The test harness has no quiet services for ${provider}.`)
         return [provider, { ...quiet, ...providerServices?.[provider] }]
@@ -617,7 +616,7 @@ describe('deleted chat path ownership', () => {
     mcpConfigDirectories.push(directory)
     vi.stubEnv('HARNESS_CONFIG_DIR', directory)
     vi.stubEnv('HARNESS_DATA_DIR', directory)
-    onTestFinished(() => vi.unstubAllEnvs())
+    onTestFinished(() => void vi.unstubAllEnvs())
   })
 
   it.each([true, false])(
@@ -10723,7 +10722,7 @@ describe('retiring operation guards', () => {
     mcpConfigDirectories.push(directory)
     vi.stubEnv('HARNESS_CONFIG_DIR', directory)
     vi.stubEnv('HARNESS_DATA_DIR', directory)
-    onTestFinished(() => vi.unstubAllEnvs())
+    onTestFinished(() => void vi.unstubAllEnvs())
   })
 
   // Observe only collections written by the synchronous part of the operation.

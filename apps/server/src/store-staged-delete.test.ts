@@ -476,7 +476,7 @@ it('answers other work between turns of at most one budget', async () => {
   // The bound on a turn is the budget above, in cost units. Wall time on a shared runner is
   // not a measure of it (one turn took 431 ms on a busy hosted runner): this only catches a
   // turn gone badly wrong. TASTECODE_DELETE_BENCH=1 below holds the 250 ms on a real library.
-  expect(longest.ms).toBeLessThan(2_000)
+  expect(longest.ms).toBeLessThan(10_000)
 })
 
 // Building the chat takes a minute or two, so it runs on request: TASTECODE_DELETE_BENCH=1.
@@ -731,6 +731,6 @@ it('removes every table that names a chat, in the hide or in a step', () => {
   )
   raw.close()
   expect(naming.length).toBeGreaterThan(0)
-  const covered = new Set([...THREAD_ROW_TABLES, ...THREAD_DELETE_STEP_TABLES])
+  const covered = new Set<string>([...THREAD_ROW_TABLES, ...THREAD_DELETE_STEP_TABLES])
   expect(naming.filter((table) => !covered.has(table))).toEqual([])
 })

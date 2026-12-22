@@ -64,7 +64,7 @@ function chats(repo: string, trees: string) {
       if (failing.has(position)) throw new Error('Grok is not installed.')
       const threadId = `thread-${position}`
       const tree = await createWorktree(repo, threadId, trees, baseRef)
-      checkouts.set(threadId, { path: tree.workPath, branch: tree.branch, repoPath: repo })
+      checkouts.set(threadId, { path: tree.workPath!, branch: tree.branch, repoPath: repo })
       return threadId
     },
     async sendPrompt(threadId, prompt) {
@@ -452,7 +452,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const source = await createWorktree(repo, 'source', trees)
+    const { workPath } = await createWorktree(repo, 'source', trees)
+    const source = { workPath: workPath! }
     fake.folders.set('source', source.workPath)
     const started = await groups.start(
       {

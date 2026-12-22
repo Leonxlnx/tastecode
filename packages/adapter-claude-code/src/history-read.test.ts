@@ -151,7 +151,7 @@ function lines(events: DomainEvent[]): string[] {
       case 'turn.started':
         return `turn ${event.turn.id.split(':')[1]} at ${event.turn.createdAt - AT}`
       case 'turn.completed':
-        return `end ${event.status} at ${event.completedAt - AT}`
+        return `end ${event.status} at ${event.completedAt! - AT}`
       case 'item.started':
       case 'item.completed': {
         const item = event.item

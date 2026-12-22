@@ -60,18 +60,22 @@ describe('Noise IK', () => {
       ephemeralKey: pair(vector.respEphemeral),
       prologue: hex(vector.prologue),
     })
-    const [first, second, ...transport] = vector.messages
+    const [[payload1, wire1], [payload2, wire2], ...transport] = vector.messages as [
+      [string, string],
+      [string, string],
+      ...[string, string][],
+    ]
 
-    const message1 = initiator.writeMessage1(hex(first![0]))
-    expect(message1.toString('hex')).toBe(first![1])
+    const message1 = initiator.writeMessage1(hex(payload1))
+    expect(message1.toString('hex')).toBe(wire1)
     const read1 = responder.readMessage1(message1)
-    expect(read1.payload.toString('hex')).toBe(first![0])
+    expect(read1.payload.toString('hex')).toBe(payload1)
     expect(read1.remoteStaticKey).toEqual(pair(vector.initStatic).publicKey)
 
-    const written2 = responder.writeMessage2(hex(second![0]))
-    expect(written2.message.toString('hex')).toBe(second![1])
+    const written2 = responder.writeMessage2(hex(payload2))
+    expect(written2.message.toString('hex')).toBe(wire2)
     const read2 = initiator.readMessage2(written2.message)
-    expect(read2.payload.toString('hex')).toBe(second![0])
+    expect(read2.payload.toString('hex')).toBe(payload2)
     expect(read2.session.handshakeHash.toString('hex')).toBe(vector.handshakeHash)
     expect(written2.session.handshakeHash.toString('hex')).toBe(vector.handshakeHash)
 

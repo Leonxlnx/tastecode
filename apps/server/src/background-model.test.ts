@@ -670,7 +670,7 @@ class CompletingSession implements AgentSession {
     this.disposed = true
   }
   on(event: 'event' | 'log', listener: (value: never) => void): void {
-    this.#events.on(event, listener)
+    this.#events.on(event, listener as (value: unknown) => void)
   }
   #emit(event: DomainEvent): void {
     this.#events.emit('event', event)

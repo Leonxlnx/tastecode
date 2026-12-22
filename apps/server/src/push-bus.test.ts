@@ -9,7 +9,7 @@ import { MAX_PUSH_BUFFER_BYTES, PushBus, type PushSocket } from './push-bus.js'
  * a client that stops receiving without either side noticing.
  */
 
-type FakeSocket = PushSocket & {
+type FakeSocket = { -readonly [K in keyof PushSocket]: PushSocket[K] } & {
   sent: string[]
   terminated: number
   failNextSend: boolean
@@ -166,7 +166,7 @@ describe('PushBus', () => {
     }
   })
   it('numbers every connection from one, independently', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const first = socket()
     const second = socket()
     bus.add(first)
@@ -182,7 +182,7 @@ describe('PushBus', () => {
   })
 
   it('does not number a push for a connection that never receives its channel', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const desktop = socket()
     const phone = socket()
     phone.accepts = (channel) => channel !== 'preview.captureCancelled'
@@ -202,7 +202,7 @@ describe('PushBus', () => {
   })
 
   it('does not restart a live connection sequence when it is added twice', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     bus.add(client)
     bus.broadcast('skills.changed', { provider: 'codex', projectPath: 'C:\\repo' })
@@ -213,7 +213,7 @@ describe('PushBus', () => {
   })
 
   it('keeps clients that advance together on the same frame sequence', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const first = socket()
     const second = socket()
     bus.add(first)
@@ -232,7 +232,7 @@ describe('PushBus', () => {
   })
 
   it('keeps a late joiner on its own recorded-event sequence', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const first = socket()
     const second = socket()
     bus.add(first)
@@ -275,7 +275,7 @@ describe('PushBus', () => {
   })
 
   it('broadcasts provider-neutral usage changes without provider-specific payloads', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     bus.add(client)
 
@@ -289,7 +289,7 @@ describe('PushBus', () => {
   })
 
   it('reuses stored event JSON without changing the push frame', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     const event = {
       type: 'item.delta' as const,
@@ -309,7 +309,7 @@ describe('PushBus', () => {
   })
 
   it('refreshes the recorded thread framing when streams alternate', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     const event = JSON.stringify({ type: 'turn.completed', turnId: 'turn-1' })
     bus.add(client)
@@ -329,7 +329,7 @@ describe('PushBus', () => {
     // Dropping it from the map while leaving the socket open was the bug: the
     // client's onclose never fired, its gap detector only fires on a frame it
     // does receive, and the thread simply stopped updating forever.
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     bus.add(client)
     client.failNextSend = true
@@ -339,7 +339,7 @@ describe('PushBus', () => {
   })
 
   it('never resurrects a removed connection with a restarted counter', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     bus.add(client)
     bus.broadcast('skills.changed', { provider: 'codex', projectPath: 'C:\\repo' })
@@ -352,7 +352,7 @@ describe('PushBus', () => {
   })
 
   it('skips a socket that is not open rather than throwing at the caller', () => {
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const client = socket()
     bus.add(client)
     client.readyState = 3
@@ -365,7 +365,7 @@ describe('PushBus', () => {
   it('keeps broadcasting to healthy clients when one fails', () => {
     // One client resetting its connection must not starve the others of the
     // rest of a broadcast.
-    const bus = new PushBus()
+    const bus = new PushBus<FakeSocket>()
     const broken = socket()
     const healthy = socket()
     bus.add(broken)

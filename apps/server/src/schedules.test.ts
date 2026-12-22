@@ -490,7 +490,7 @@ describe('a project that can take a run', () => {
 describe('starting a run', () => {
   const schedule: Schedule = {
     ...setup,
-    approval: 'review',
+    approval: 'auto-review',
     model: 'gpt-5.5',
     effort: 'high',
     accountId: 'work',
@@ -535,7 +535,7 @@ describe('starting a run', () => {
     const { fake, calls } = server()
     await expect(startScheduledRun(fake, schedule, 'Morning review · Dec 18')).resolves.toBe('t1')
     expect(calls).toEqual([
-      `start codex C:\\work\\app ${JSON.stringify({ model: 'gpt-5.5', effort: 'high', approval: 'review', accountId: 'work' })}`,
+      `start codex C:\\work\\app ${JSON.stringify({ model: 'gpt-5.5', effort: 'high', approval: 'auto-review', accountId: 'work' })}`,
       'prepare t1 Morning review · Dec 18',
       'history t1',
       // `unknown`: the orchestrator takes any computer-use permission back for such a prompt.

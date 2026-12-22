@@ -83,6 +83,7 @@ function setup(store = new Store(':memory:')) {
   const orchestrator = new Orchestrator(store, {
     onEvent: () => {},
     onLog: () => {},
+    onLogin: () => {},
     runtimeFor,
     folderExists: existsSync,
     mcpConfig: new McpConfigStore(path.join(root, `mcp-${crypto.randomUUID()}.json`)),

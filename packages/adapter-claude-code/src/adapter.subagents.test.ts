@@ -61,6 +61,10 @@ class FakeQuery implements ClaudeQueryRuntime {
     return []
   }
 
+  async supportedCommands() {
+    return []
+  }
+
   async mcpServerStatus(): Promise<McpServerStatus[]> {
     return []
   }

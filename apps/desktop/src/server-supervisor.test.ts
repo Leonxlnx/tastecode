@@ -1,4 +1,4 @@
-import { ChildProcess } from 'node:child_process'
+import { ChildProcess, type spawn } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -16,12 +16,17 @@ import {
 class FakeChild extends ChildProcess {
   override stdout = new PassThrough()
   override stderr = new PassThrough()
+  override connected = false
   wasKilled = false
   override kill(): boolean {
     this.wasKilled = true
     return true
   }
 }
+
+// SAFETY: the supervisor starts its server with `spawn(command, args, options)` and reads only
+// what FakeChild has.
+const spawning = (start: (...args: unknown[]) => FakeChild) => start as unknown as typeof spawn
 
 function supervised(child: FakeChild): SupervisedServerProcess {
   return {
@@ -57,11 +62,11 @@ describe('ServerSupervisor readiness', () => {
       env: {},
       onLog: vi.fn(),
       isReadyLine: (line) => line.startsWith('[server] listening on '),
-      spawnFn: () => {
+      spawnFn: spawning(() => {
         const child = new FakeChild()
         children.push(child)
         return child
-      },
+      }),
     })
     return { sup, children }
   }
@@ -153,11 +158,11 @@ describe('ServerSupervisor', () => {
       env: {},
       onLog: (line) => logs.push(line),
       onGaveUp: gaveUp,
-      spawnFn: () => {
+      spawnFn: spawning(() => {
         const child = new FakeChild()
         children.push(child)
         return child
-      },
+      }),
     })
     return { sup, children, logs, gaveUp }
   }
@@ -480,12 +485,12 @@ describe('ServerSupervisor', () => {
       callback?.(null)
       return true
     }) as typeof child.send
-    const spawnFn = vi.fn(() => child)
+    const spawnFn = vi.fn((..._args: unknown[]) => child)
     const sup = new ServerSupervisor({
       command: 'node',
       args: ['server.js'],
       env: {},
-      spawnFn,
+      spawnFn: spawning(spawnFn),
       onLog: vi.fn(),
     })
     sup.start()
@@ -518,11 +523,11 @@ describe('ServerSupervisor start failures', () => {
       onGaveUp,
       onStartFailed: (failure) => failures.push(failure),
       isReadyLine: (line) => line.startsWith('[server] listening on '),
-      spawnFn: () => {
+      spawnFn: spawning(() => {
         const child = new FakeChild()
         children.push(child)
         return child
-      },
+      }),
     })
     return { sup, children, failures, onGaveUp }
   }

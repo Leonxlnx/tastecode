@@ -70,7 +70,7 @@ function indexAsBefore(file: string, threadId: string, rows: IndexedRow[]): void
     )
     raw.exec('BEGIN')
     for (const { seq, item } of rows) {
-      insert.run(seq, threadId, seq, item.turnId, item.createdAt ?? 0, item.text)
+      insert.run(seq, threadId, seq, item.turnId, item.createdAt ?? 0, item.text ?? null)
     }
     raw.exec('COMMIT')
   } finally {

@@ -94,7 +94,7 @@ describe('TerminalManager', () => {
       const closed = vi.fn()
       const ended: string[] = []
       const later: Array<() => void> = []
-      const remove = vi.fn((_folder: string) => {
+      const remove = vi.fn((_folder: string): void => {
         throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
       })
       const shell = controlledPty({ kill: () => setTimeout(() => shell.emitExit(1), 0) })
@@ -1014,7 +1014,7 @@ describe('TerminalManager', () => {
       await manager.closeAll()
       removeTemporaryDirectory(cwd)
     }
-  }, 15_000)
+  })
 
   it('runs a one-shot command, reattaches while running, and reports its exit', async () => {
     const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-run-'))
@@ -1046,7 +1046,7 @@ describe('TerminalManager', () => {
       await manager.closeAll()
       removeTemporaryDirectory(cwd)
     }
-  }, 15_000)
+  })
 
   it.runIf(process.platform === 'win32')(
     'runs a CLI from a quoted path with spaces, the form a chosen executable path takes',
@@ -1081,7 +1081,6 @@ describe('TerminalManager', () => {
         removeTemporaryDirectory(cwd)
       }
     },
-    30_000,
   )
 
   it('closes the PTY when its session closes', async () => {
@@ -1135,7 +1134,7 @@ describe('TerminalManager', () => {
         await shell.manager.closeAll()
         removeTemporaryDirectory(cwd)
       }
-    }, 15_000)
+    })
 
     it('closes a pane while its foreground job finishes a clean shutdown', async () => {
       const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-clean-'))
@@ -1175,7 +1174,7 @@ describe('TerminalManager', () => {
         await shell.manager.closeAll()
         removeTemporaryDirectory(cwd)
       }
-    }, 15_000)
+    })
 
     it('keeps a shutting-down server alive until its foreground job is stopped', () => {
       const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-exit-'))
@@ -1220,7 +1219,7 @@ describe('TerminalManager', () => {
               }, 20)
             `,
           ],
-          { encoding: 'utf8', timeout: 10_000 },
+          { encoding: 'utf8', timeout: 45_000 },
         )
         expect(result.stdout, result.stderr).toContain('CLOSED')
         const job = recordedJob()
@@ -1231,7 +1230,7 @@ describe('TerminalManager', () => {
         if (job !== undefined && isRunning(job)) process.kill(job, 'SIGKILL')
         removeTemporaryDirectory(cwd)
       }
-    }, 15_000)
+    })
 
     it('ends a shell that ignores hangup', async () => {
       const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-trap-'))
@@ -1250,7 +1249,7 @@ describe('TerminalManager', () => {
         await shell.manager.closeAll().catch(() => undefined)
         removeTemporaryDirectory(cwd)
       }
-    }, 15_000)
+    })
 
     it('leaves a nohup background job to the shell', async () => {
       const cwd = mkdtempSync(path.join(os.tmpdir(), 'harness-terminal-nohup-'))
@@ -1271,7 +1270,7 @@ describe('TerminalManager', () => {
         await shell.manager.closeAll()
         removeTemporaryDirectory(cwd)
       }
-    }, 15_000)
+    })
   })
 })
 
@@ -1361,7 +1360,7 @@ it('closing a stale terminal id does not unmap a newer pty under the same key', 
     expect(exited.size).toBe(2)
     removeTemporaryDirectory(cwd)
   }
-}, 15_000)
+})
 
 type Processes = NonNullable<
   NonNullable<ConstructorParameters<typeof TerminalManager>[1]>['processes']

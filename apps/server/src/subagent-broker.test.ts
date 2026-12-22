@@ -151,7 +151,14 @@ const start = (broker: SubagentBroker, task = 'Check the tests.') =>
   }>
 const toolCompleted = (id: string): DomainEvent => ({
   type: 'item.completed',
-  item: { id, turnId: 'child-turn', type: 'command', status: 'completed', text: 'pnpm test' },
+  item: {
+    id,
+    turnId: 'child-turn',
+    type: 'command',
+    status: 'completed',
+    text: 'pnpm test',
+    createdAt: 0,
+  },
 })
 
 afterEach(() => {
@@ -274,7 +281,7 @@ describe('SubagentBroker', () => {
     const message = 'start failed '.repeat(250)
     await start(f.broker)
     await settle()
-    f.broker.childEvent('child-1', { type: 'thread.error', message })
+    f.broker.childEvent('child-1', { type: 'thread.error', threadId: 'child-1', message })
     const { agents } = await f.broker.wait(
       caller,
       { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
@@ -463,8 +470,8 @@ describe('SubagentBroker', () => {
       type: 'item.delta',
       itemId: 'm1',
       turnId: 'child-turn',
-      delta: 'ignored',
-    } as DomainEvent)
+      textDelta: 'ignored',
+    })
     f.broker.childEvent('child-1', toolCompleted('c1'))
     f.broker.childEvent('child-1', toolCompleted('c2'))
     f.broker.childEvent('child-1', toolCompleted('c3'))
@@ -475,8 +482,8 @@ describe('SubagentBroker', () => {
     expect(f.lastRow().subagent).toMatchObject({ toolUses: 3, lastTool: 'Shell' })
     f.broker.childEvent('child-1', {
       type: 'approval.requested',
-      request: { id: 'ap1', turnId: 'child-turn', kind: 'command', title: 'Run' },
-    } as DomainEvent)
+      request: { id: 'ap1', kind: 'command', command: 'pnpm test', createdAt: 0 },
+    })
     expect(f.rows().length).toBe(before + 2)
     expect(f.lastRow().subagent.attention).toBe('approval')
   })

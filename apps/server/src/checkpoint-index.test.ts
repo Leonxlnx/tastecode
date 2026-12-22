@@ -23,7 +23,7 @@ const tracked = 'dir/Tracked ü.txt'
 
 beforeAll(() => {
   template.build()
-}, 30_000)
+})
 beforeEach(() => {
   repo = template.create()
 })
@@ -253,7 +253,9 @@ it('reads a clean index without materializing its path list', async () => {
       ...args
     ) {
       const result = Reflect.apply(original, this, args) as string[]
-      if (args[0] === '\0' && this.startsWith('H .gitignore\0')) count += result.length - 1
+      // `split` also takes an object that splits; Vitest types the mock by that overload.
+      const separator: unknown = args[0]
+      if (separator === '\0' && this.startsWith('H .gitignore\0')) count += result.length - 1
       return result
     })
     try {

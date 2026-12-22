@@ -3,18 +3,26 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MacOSHaptics, isMacHapticPattern } from './macos-haptics.js'
 
+type HelperProcess = ReturnType<
+  NonNullable<NonNullable<ConstructorParameters<typeof MacOSHaptics>[0]>['spawnHelper']>
+>
+
 function fakeHelper() {
   const events = new EventEmitter()
   const stdin = new PassThrough()
   const writes: string[] = []
   stdin.on('data', (chunk: Buffer) => writes.push(chunk.toString()))
   const kill = vi.fn(() => true)
-  return {
-    helper: {
-      stdin,
-      once: events.once.bind(events),
-      kill,
+  const helper: HelperProcess = {
+    stdin,
+    once: (event, listener) => {
+      events.once(event, listener)
+      return helper
     },
+    kill,
+  }
+  return {
+    helper,
     events,
     kill,
     writes,

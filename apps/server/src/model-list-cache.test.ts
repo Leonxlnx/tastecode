@@ -16,8 +16,8 @@ type Pending = {
 function setup(options: Partial<ModelListCacheOptions> = {}) {
   let now = 1_000_000
   const reads: Pending[] = []
-  const list = vi.fn(
-    (provider: ProviderId, agent: string | undefined) =>
+  const list = vi.fn<ModelListCacheOptions['list']>(
+    (provider, agent) =>
       new Promise<Model[]>((resolve, reject) => reads.push({ provider, agent, resolve, reject })),
   )
   const onChanged = vi.fn()

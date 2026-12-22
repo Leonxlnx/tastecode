@@ -142,7 +142,7 @@ describe('project MCP config', () => {
     const store = new McpConfigStore(location)
     store.add('codex', project, { id: 'constructor', enabled: false })
     store.add('codex', project, { id: '__proto__', enabled: false })
-    expect(() => store.update('codex', project, { id: 'toString', enabled: true })).toThrow(
+    expect(() => store.update('codex', project, { id: 'toString', enabled: false })).toThrow(
       'does not exist',
     )
 

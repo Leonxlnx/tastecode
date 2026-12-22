@@ -100,7 +100,11 @@ function setup(sessions = [metadata()]) {
     read: vi.fn(async (session) => transcript(session.id)),
     dispose: vi.fn(),
   }
-  const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+  const hooks = {
+    isBusy: vi.fn((_threadId: string) => false),
+    changed: vi.fn(),
+    log: vi.fn(),
+  }
   const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], hooks)
   histories.push(history)
   return { history, source, hooks }
@@ -1388,7 +1392,11 @@ describe('provider history integration', () => {
         .resolveSessionId!,
       dispose: vi.fn(),
     }
-    const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+    const hooks = {
+      isBusy: vi.fn((_threadId: string) => false),
+      changed: vi.fn(),
+      log: vi.fn(),
+    }
     const history = new ProviderHistory(store, [{ provider: 'grok', history: source }], hooks)
     histories.push(history)
     await history.refresh()
@@ -2950,7 +2958,11 @@ describe('a chat that went on in a new provider session', () => {
       ),
       dispose: vi.fn(),
     }
-    const hooks = { isBusy: vi.fn(() => false), changed: vi.fn(), log: vi.fn() }
+    const hooks = {
+      isBusy: vi.fn((_threadId: string) => false),
+      changed: vi.fn(),
+      log: vi.fn(),
+    }
     const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], hooks)
     histories.push(history)
     return { history, source, hooks }

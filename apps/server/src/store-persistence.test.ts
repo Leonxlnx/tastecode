@@ -615,9 +615,9 @@ describe('durable history ownership', () => {
       provider: 'codex',
       task: 'The whole task, which the transcript card shortens',
       state: 'declined',
-      snapshot: { id: 'a1', state: 'declined', provider: 'codex' },
+      snapshot: { id: 'a1', state: 'failed', provider: 'codex' },
       createdAt: 1,
-    } as Parameters<typeof store.subagents.add>[0])
+    })
     store.closeThread('thread')
     const archive = path.join(root, 'archive.ndjson')
     expect(store.pruneHistory(Date.now() + 1_000, archive)).toBe(1)

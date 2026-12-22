@@ -18,7 +18,7 @@ function processFixture() {
     stderr: new PassThrough(),
     stdin: new PassThrough(),
   })
-  vi.mocked(spawnCli).mockReturnValue(child as ReturnType<typeof spawnCli>)
+  vi.mocked(spawnCli).mockReturnValue(child as unknown as ReturnType<typeof spawnCli>)
   return child
 }
 

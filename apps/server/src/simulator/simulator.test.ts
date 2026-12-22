@@ -301,6 +301,17 @@ describe('SimulatorMcpServer', () => {
       ],
       hubInstalled: true,
       agentDeviceInstalled: true,
+      androidSdk: {
+        root: null,
+        defaultRoot: root,
+        adb: false,
+        emulator: false,
+        cmdlineTools: false,
+        javaAvailable: false,
+        javaPath: null,
+        hostAbi: 'x86_64',
+        systemImages: [],
+      },
       tools: {
         hub: { requiredVersion: '0.22.1', installedVersions: ['0.22.1'], runningVersion: '0.22.1' },
         agent: {

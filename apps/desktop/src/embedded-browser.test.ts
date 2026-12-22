@@ -13,6 +13,7 @@ import {
   guestPartition,
   isAgentSessionGuest,
   setAgentDrivenGuest,
+  type EmbeddedBrowserOwner,
 } from './embedded-browser.js'
 import { KEY_HELD_MS, MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
 import { projectPages } from './project-pages.js'
@@ -658,7 +659,7 @@ describe('embedded browser guest', () => {
       setPermissionRequestHandler: vi.fn(),
       on: vi.fn(),
     }
-    const made: { webContents: unknown; once: () => void }[] = []
+    const made: { webContents: unknown; once: () => void; destroy: () => void }[] = []
     const popups = {
       options: vi.fn(() => popupOptions),
       create: vi.fn((_options: unknown, webContents: unknown) => {
@@ -1322,7 +1323,7 @@ describe('embedded browser guest', () => {
 })
 
 function ownerHarness() {
-  const listeners = new Map<string, (...args: never[]) => void>()
+  const listeners = new Map<string, (...args: any[]) => void>()
   function on(
     event: 'will-attach-webview',
     listener: (
@@ -1335,13 +1336,11 @@ function ownerHarness() {
     event: 'did-attach-webview',
     listener: (event: Event, webContents: WebContents) => void,
   ): void
-  function on(event: string, listener: (...args: never[]) => void): void {
+  function on(event: string, listener: (...args: any[]) => void): void {
     listeners.set(event, listener)
   }
   return {
-    contents: {
-      on: vi.fn(on),
-    },
+    contents: { on } satisfies EmbeddedBrowserOwner,
     listener(event: string): (...args: any[]) => void {
       const listener = listeners.get(event)
       if (!listener) throw new Error(`Missing ${event} listener`)

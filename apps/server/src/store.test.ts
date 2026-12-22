@@ -4,7 +4,12 @@ import path from 'node:path'
 import { DatabaseSync } from './sqlite.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { ItemTypeSchema, type DomainEvent, type ItemType } from '@harness/contracts'
+import {
+  ItemTypeSchema,
+  type DomainEvent,
+  type ItemType,
+  type SessionSearchResult,
+} from '@harness/contracts'
 import { providerOffered, takeEdition } from './provider-edition.js'
 import { Store } from './store.js'
 
@@ -40,7 +45,11 @@ const userMessage = (id: string): DomainEvent => ({
   },
 })
 
-const usage = (totalTokens: number, costUsd?: number, cumulative = false): DomainEvent => ({
+const usage = (
+  totalTokens: number,
+  costUsd?: number,
+  cumulative = false,
+): Extract<DomainEvent, { type: 'usage.updated' }> => ({
   type: 'usage.updated',
   usage: {
     inputTokens: totalTokens,
@@ -1004,7 +1013,7 @@ describe('recovering interrupted turns', () => {
     }
   })
 
-  it('filters old lifecycle history within the cold-start budget', () => {
+  it('reads one event, not the whole lifecycle history, to find the open turn', () => {
     store.addProject('/repo')
     store.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'Scale' })
     for (let index = 0; index < 5_000; index += 1) {
@@ -1020,10 +1029,8 @@ describe('recovering interrupted turns', () => {
       turn: { id: 'open-turn', threadId: 'thread-1', status: 'running', createdAt: 100 },
     })
     const parse = vi.spyOn(JSON, 'parse')
-    const startedAt = performance.now()
 
     expect(store.recoverInterruptedThreads()).toEqual(['thread-1'])
-    expect(performance.now() - startedAt).toBeLessThan(1_500)
     expect(parse).toHaveBeenCalledTimes(1)
     parse.mockRestore()
   })
@@ -3396,7 +3403,7 @@ describe('diff review decisions', () => {
   })
 
   it('rejects invalid persisted decisions', () => {
-    expect(() => store.setDiffDecision('t1', 'hunk:one', 'invalid')).toThrow()
+    expect(() => store.setDiffDecision('t1', 'hunk:one', 'invalid' as never)).toThrow()
   })
 })
 

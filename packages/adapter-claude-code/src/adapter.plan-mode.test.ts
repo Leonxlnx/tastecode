@@ -108,6 +108,7 @@ async function session(approval: 'ask' | 'full' = 'ask', environment?: NodeJS.Pr
     inputs[0]!.options.canUseTool!(tool, input, {
       signal: new AbortController().signal,
       toolUseID,
+      requestId: `request-${toolUseID}`,
     })
   return { adapter, events, thread, query: queries[0]!, ask }
 }

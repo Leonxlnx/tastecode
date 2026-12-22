@@ -164,8 +164,8 @@ it('deletes a chat with the event-reference indexes exactly as without them', ()
 
   const after = contents(indexed)
   expect(after).toEqual(contents(plain))
-  expect(after.threads.map((row) => JSON.parse(row).id).sort()).toEqual(['imported', 'keep'])
-  expect(after.events.length).toBeGreaterThan(0)
+  expect(after.threads?.map((row) => JSON.parse(row).id).sort()).toEqual(['imported', 'keep'])
+  expect(after.events?.length).toBeGreaterThan(0)
 })
 
 it('adds the event-reference indexes to a database written without them', () => {

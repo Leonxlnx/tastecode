@@ -1,14 +1,22 @@
 import { EventEmitter } from 'node:events'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import {
   createAppUpdateController,
   installsUpdateOnQuit,
   parseRunningAgents,
+  type UpdateClient,
 } from './app-updater.js'
 
+type FakeUpdater = Pick<EventEmitter, 'emit'> &
+  UpdateClient & {
+    // The controller hears the outcome from the events, never from the returned value.
+    checkForUpdates: Mock<() => Promise<unknown>>
+    downloadUpdate: Mock<UpdateClient['downloadUpdate']>
+    quitAndInstall: Mock<UpdateClient['quitAndInstall']>
+  }
+
 function fakeUpdater() {
-  const emitter = new EventEmitter()
-  return Object.assign(emitter, {
+  const updater = Object.assign(new EventEmitter(), {
     autoDownload: true,
     autoInstallOnAppQuit: false,
     allowPrerelease: false,
@@ -17,6 +25,9 @@ function fakeUpdater() {
     downloadUpdate: vi.fn().mockResolvedValue([]),
     quitAndInstall: vi.fn(),
   })
+  // SAFETY: a plain emitter stands in for electron-updater's typed one; the controller only
+  // calls what is listed above and `on`.
+  return updater as unknown as FakeUpdater
 }
 
 const info = { version: '0.1.0-beta.2' }

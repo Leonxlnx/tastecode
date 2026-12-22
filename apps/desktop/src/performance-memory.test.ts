@@ -5,7 +5,7 @@ import {
   type BenchmarkMemory,
 } from './performance-memory.js'
 
-const metrics = [
+const metrics: Parameters<typeof parseMacFootprint>[1] = [
   { pid: 11, type: 'Browser', memory: { workingSetSize: 100, peakWorkingSetSize: 100 } },
   { pid: 12, type: 'GPU', memory: { workingSetSize: 200, peakWorkingSetSize: 200 } },
   { pid: 13, type: 'Utility', memory: { workingSetSize: 300, peakWorkingSetSize: 300 } },

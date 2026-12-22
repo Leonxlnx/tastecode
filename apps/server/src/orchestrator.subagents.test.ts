@@ -130,7 +130,7 @@ function harness({ otherProviders = true }: { otherProviders?: boolean } = {}) {
 /** Calls one agent tool the way an engine does: JSON-RPC over HTTP with the chat's token. */
 async function callTool(options: StartOptions, name: string, args: Record<string, unknown>) {
   const server = options.mcpServers?.find((entry) => entry.id === AGENT_TOOLS_SERVER_ID)
-  if (!server || server.transport.type !== 'http') throw new Error('no agent tools')
+  if (!server?.enabled || server.transport.type !== 'http') throw new Error('no agent tools')
   const header = server.transport.headers?.['Authorization']
   if (!header || typeof header === 'string' || header.source !== 'credential') {
     throw new Error('no credential header')
@@ -192,7 +192,7 @@ async function runningChild(h: ReturnType<typeof harness>, task = 'Review src/a.
 }
 
 // Each test talks to the agent tools over real HTTP; a busy machine needs more than 5 s.
-describe('sub-agents on another provider', { timeout: 30_000 }, () => {
+describe('sub-agents on another provider', () => {
   it('runs a child on another provider in the parent checkout and hands its answer back', async () => {
     const h = harness()
     await h.orchestrator.listModels('claude-code')
@@ -200,7 +200,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     const parent = await h.orchestrator.startThread('codex', workspace, { approval: 'full' })
     const parentOptions = h.started[0]!.options
     const reserved = parentOptions.mcpServers?.find((entry) => entry.id === AGENT_TOOLS_SERVER_ID)
-    expect(reserved?.transport).toMatchObject({ type: 'http' })
+    expect(reserved).toMatchObject({ transport: { type: 'http' } })
     expect(Object.values(parentOptions.mcpCredentials ?? {})).toContainEqual(
       expect.stringMatching(/^Bearer [A-Za-z0-9_-]{20,}$/),
     )
@@ -402,7 +402,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(asked).toHaveLength(1)
     expect(h.sessions).toHaveLength(1)
     // The chat's own agent never hears this answer; TasteCode starts the child.
-    h.orchestrator.respondToApproval(asking.id, asked[0]!.id, 'approve')
+    h.orchestrator.respondToApproval(asking.id, asked[0]!.id, 'approve', 'desktop')
     await until(() => h.sessions[1]?.sent.length === 1)
     expect(h.started[1]!.options).toMatchObject({ approval: 'ask' })
     expect(h.parentEvents).toContainEqual({
@@ -619,7 +619,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
   })
 })
 
-describe('sub-agents on another provider without the setting', { timeout: 30_000 }, () => {
+describe('sub-agents on another provider without the setting', () => {
   it("starts one only when the user's prompt asks for that provider", async () => {
     const h = harness({ otherProviders: false })
     expect(h.store.subagentSettings()).toEqual({})
@@ -659,7 +659,7 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
   })
 })
 
-describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
+describe('prompting a sub-agent from its own chat', () => {
   it('sends the prompt to the child and runs its finished row again', async () => {
     const h = harness()
     const { parent, childSession, childId } = await runningChild(h)
@@ -790,7 +790,7 @@ async function parentAndChildWrite(parentFile: string, childFile: string) {
   }
 }
 
-describe('edits cards of a chat and its own sub-agent', { timeout: 30_000 }, () => {
+describe('edits cards of a chat and its own sub-agent', () => {
   it('gives each its card when they wrote different files', async () => {
     const { parentDiff, childDiff } = await parentAndChildWrite('a.txt', 'b.txt')
     await vi.waitFor(() => expect(parentDiff() && childDiff()).toBeTruthy(), { timeout: 15_000 })

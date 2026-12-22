@@ -163,14 +163,14 @@ class FakeAntigravityAdapter extends FakeResumableAdapter {
   }
 
   respondToApproval(): void {}
-  setApproval(): void {}
+  override setApproval(): void {}
   async listCommands() {
     return []
   }
   onCommandsChanged() {
     return () => {}
   }
-  onDisconnected() {
+  override onDisconnected() {
     return () => {}
   }
 }
@@ -727,10 +727,11 @@ describe('Pi runtime setup', () => {
     'retains the custom Pi %s protocol deadline',
     async (operation) => {
       vi.useFakeTimers()
-      const method = operation === 'start' ? 'startThread' : 'listModels'
-      const pending = vi
-        .spyOn(FakePiAdapter.prototype, method)
-        .mockImplementation(() => new Promise(() => {}))
+      const stalled = () => new Promise<never>(() => {})
+      const pending =
+        operation === 'start'
+          ? vi.spyOn(FakePiAdapter.prototype, 'startThread').mockImplementation(stalled)
+          : vi.spyOn(FakePiAdapter.prototype, 'listModels').mockImplementation(stalled)
       const runtime = providerRuntime(
         'pi',
         () => {},
@@ -820,9 +821,15 @@ describe('one-shot provider turn options', () => {
       settings: { model: 'grok-4.6', effort: 'xhigh' },
       mcpServers: [{ name: 'test-tools' }],
     })
-    expect(
-      turnAdapters[0]?.launchOptions?.argsFor?.({ model: 'grok-4.6', effort: 'xhigh' }),
-    ).toEqual(['agent', '--model', 'grok-4.6', '--reasoning-effort', 'xhigh', 'stdio'])
+    const argsFor = turnAdapters[0]!.launchOptions!['argsFor'] as (settings: object) => string[]
+    expect(argsFor({ model: 'grok-4.6', effort: 'xhigh' })).toEqual([
+      'agent',
+      '--model',
+      'grok-4.6',
+      '--reasoning-effort',
+      'xhigh',
+      'stdio',
+    ])
   })
 
   it.each(['ask', 'auto'] as const)(
@@ -932,9 +939,15 @@ describe('one-shot provider turn options', () => {
       settings: { model: 'grok-4.6', effort: 'xhigh' },
       mcpServers: [{ name: 'test-tools' }],
     })
-    expect(
-      turnAdapters[0]?.launchOptions?.argsFor?.({ model: 'grok-4.6', effort: 'xhigh' }),
-    ).toEqual(['agent', '--model', 'grok-4.6', '--reasoning-effort', 'xhigh', 'stdio'])
+    const argsFor = turnAdapters[0]!.launchOptions!['argsFor'] as (settings: object) => string[]
+    expect(argsFor({ model: 'grok-4.6', effort: 'xhigh' })).toEqual([
+      'agent',
+      '--model',
+      'grok-4.6',
+      '--reasoning-effort',
+      'xhigh',
+      'stdio',
+    ])
   })
 
   it('explains how to recover when Grok never reported a native session id', async () => {

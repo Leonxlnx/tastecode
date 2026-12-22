@@ -239,7 +239,9 @@ describe('Claude Code MCP servers', () => {
       true,
     )
     for (const scope of ['managed', 'claudeai', 'dynamic', undefined]) {
-      expect(mapClaudeMcpServer({ ...http, status: 'connected', scope }).removable).toBe(false)
+      expect(
+        mapClaudeMcpServer({ ...http, status: 'connected', ...(scope ? { scope } : {}) }).removable,
+      ).toBe(false)
     }
     const sse = mapClaudeMcpServer({
       name: 'events',
@@ -285,8 +287,12 @@ describe('Claude Code MCP servers', () => {
     ).toBe(true)
     for (const scope of ['managed', 'enterprise', 'claudeai', undefined]) {
       expect(
-        mapClaudeMcpServer({ ...http, name: 'plugin:acme:docs', status: 'connected', scope })
-          .removable,
+        mapClaudeMcpServer({
+          ...http,
+          name: 'plugin:acme:docs',
+          status: 'connected',
+          ...(scope ? { scope } : {}),
+        }).removable,
       ).toBe(false)
     }
   })

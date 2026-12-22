@@ -402,15 +402,20 @@ function randomHistory(seed: number): DomainEvent[] {
     for (let part = 0; part < 1 + Math.floor(next() * 3); part += 1) {
       events.push({ type: 'item.delta', turnId, itemId: reply.id, textDelta: `${part} ` })
     }
+    // Plans and diffs come without a turn too: the page must match the replay either way.
     if (chance(0.4)) {
       events.push({
         type: 'plan.updated',
         ...(chance(0.5) ? { turnId } : {}),
         steps: [{ text: `Plan ${index}`, status: 'running' }],
-      })
+      } as DomainEvent)
     }
     if (chance(0.4)) {
-      events.push({ type: 'diff.updated', ...(chance(0.5) ? { turnId } : {}), diff: `d${index}` })
+      events.push({
+        type: 'diff.updated',
+        ...(chance(0.5) ? { turnId } : {}),
+        diff: `d${index}`,
+      } as DomainEvent)
     }
     if (chance(0.3)) {
       const id = `approval-${index}`
@@ -489,7 +494,7 @@ describe('history pages against the renderer', () => {
 
     const completed = prependCompleteHistory(loaded, replay)
     // Error rows get a fresh renderer-local id on every replay.
-    const rows = (state: typeof loaded) =>
+    const rows = (state: Parameters<typeof threadItems>[0]) =>
       threadItems(state).map(({ id, type, text }) => ({
         id: type === 'error' ? 'error' : id,
         text,

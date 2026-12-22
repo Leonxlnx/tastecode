@@ -88,12 +88,21 @@ function setup(store = new Store(':memory:'), accounts?: AccountDirectory) {
     },
     async listModels(_agent, _read, launch) {
       runtimes.push({ kind: 'models', runtime: launch?.runtime })
-      return [{ id: 'opus', displayName: 'Opus', isDefault: true, reasoningEfforts: [] }]
+      return [
+        {
+          id: 'opus',
+          displayName: 'Opus',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+        },
+      ]
     },
   })
   const orchestrator = new Orchestrator(store, {
     onEvent: () => {},
     onLog: () => {},
+    onLogin: () => {},
     runtimeFor,
     mcpConfig: new McpConfigStore(path.join(root, 'mcp.json')),
     worktreeRoot: path.join(root, 'trees'),

@@ -1,13 +1,18 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, type Mock } from 'vitest'
 import { ChatNotifier, type ChatNotifierHost } from './chat-notifier.js'
 
 function setup(options: { away?: boolean } = {}) {
   let away = options.away ?? true
-  const shown: Array<{ title: string; body: string; click: () => void; close: () => void }> = []
+  const shown: Array<{
+    title: string
+    body: string
+    click: () => void
+    close: Mock<() => void>
+  }> = []
   const host = {
     isAway: () => away,
     show: vi.fn((title: string, body: string, onClick: () => void) => {
-      const notification = { title, body, click: onClick, close: vi.fn() }
+      const notification = { title, body, click: onClick, close: vi.fn<() => void>() }
       shown.push(notification)
       return notification
     }),

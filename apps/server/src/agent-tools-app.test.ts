@@ -39,9 +39,9 @@ const appBroker = (): AppToolsBroker & {
       chatShown: true,
     },
   })),
-  change: vi.fn(async (_caller, change: { key: 'theme'; value: string }) => ({
+  change: vi.fn<AppToolsBroker['change']>(async (_caller, change) => ({
     commandId: '00000000-0000-4000-8000-000000000002',
-    ok: true as const,
+    ok: true,
     changed: { key: change.key, before: 'dark', after: change.value },
   })),
 })

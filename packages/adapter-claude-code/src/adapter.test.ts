@@ -1,3 +1,4 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -198,7 +199,7 @@ describe('Claude Agent SDK session', () => {
     const pending = fake.inputs[0]!.options.canUseTool!(
       'mcp__mail__send',
       { to: 'person@example.test', body: 'x'.repeat(5_000) },
-      { signal: new AbortController().signal, toolUseID: 'mail' },
+      { signal: new AbortController().signal, toolUseID: 'mail', requestId: 'request-mail' },
     )
     const event = events.find((entry) => entry.type === 'approval.requested')
     if (event?.type !== 'approval.requested') throw new Error('missing approval')
@@ -228,7 +229,7 @@ describe('Claude Agent SDK session', () => {
           },
         ],
       },
-      { signal: new AbortController().signal, toolUseID: 'ask' },
+      { signal: new AbortController().signal, toolUseID: 'ask', requestId: 'request-ask' },
     )
     const event = events.find((entry) => entry.type === 'user_input.requested')
     if (event?.type !== 'user_input.requested') throw new Error('missing question')
@@ -455,10 +456,9 @@ describe('Claude Agent SDK session', () => {
         mcpActivateMs: 25,
         createQuery(input) {
           const query = fake.createQuery(input) as FakeQuery
-          vi.spyOn(
-            query,
-            phase === 'status' ? 'mcpServerStatus' : 'setMcpServers',
-          ).mockImplementation(() => new Promise(() => {}))
+          const stalled = () => new Promise<never>(() => {})
+          if (phase === 'status') vi.spyOn(query, 'mcpServerStatus').mockImplementation(stalled)
+          else vi.spyOn(query, 'setMcpServers').mockImplementation(stalled)
           return query
         },
       })
@@ -600,7 +600,7 @@ describe('Claude Agent SDK session', () => {
         ],
         env: { ...options.env, FIXTURE_TOKEN: secret },
         signal: options.abortController!.signal,
-      })
+      }) as ChildProcessWithoutNullStreams
       child.stdout.resume()
       await new Promise<void>((resolve, reject) => {
         child.once('error', reject)
@@ -681,12 +681,12 @@ describe('Claude Agent SDK session', () => {
         mcpCredentials: { token: secret },
       })
       let fail!: (error: Error) => void
-      vi.spyOn(fake.queries[0]!, control === 'model' ? 'setModel' : 'interrupt').mockImplementation(
-        () =>
-          new Promise((_, reject) => {
-            fail = reject
-          }),
-      )
+      const failing = () =>
+        new Promise<never>((_, reject) => {
+          fail = reject
+        })
+      if (control === 'model') vi.spyOn(fake.queries[0]!, 'setModel').mockImplementation(failing)
+      else vi.spyOn(fake.queries[0]!, 'interrupt').mockImplementation(failing)
       if (control === 'interrupt') await adapter.sendTurn(thread.id, 'Begin turn')
       const controlled = expect(
         control === 'model'
@@ -772,9 +772,10 @@ describe('Claude Agent SDK session', () => {
         {
           signal: new AbortController().signal,
           toolUseID: 'permission-failure',
+          requestId: 'request-permission-failure',
         },
       )
-      expect(result.behavior).toBe('deny')
+      expect(result?.behavior).toBe('deny')
       expect(events.some((event) => event.type === 'approval.requested')).toBe(true)
     } finally {
       adapter.dispose()
@@ -806,9 +807,10 @@ describe('Claude Agent SDK session', () => {
         {
           signal: new AbortController().signal,
           toolUseID: 'concurrent',
+          requestId: 'request-concurrent',
         },
       )
-      expect(result.behavior).toBe('allow')
+      expect(result?.behavior).toBe('allow')
       await expect(adapter.sendTurn(thread.id, 'Duplicate')).rejects.toThrow('running turn')
     } finally {
       adapter.dispose()
@@ -1517,6 +1519,7 @@ describe('Claude Agent SDK session', () => {
       {
         signal: new AbortController().signal,
         toolUseID: 'tool-1',
+        requestId: 'request-tool-1',
         title: 'Claude wants to run npm test',
       },
     )
@@ -1566,7 +1569,11 @@ describe('Claude Agent SDK session', () => {
       const pending = fake.inputs[0]!.options.canUseTool!(
         'Bash',
         { command: 'npm test' },
-        { signal: new AbortController().signal, toolUseID: 'abort-failure' },
+        {
+          signal: new AbortController().signal,
+          toolUseID: 'abort-failure',
+          requestId: 'request-abort-failure',
+        },
       )
       const request = events.find((event) => event.type === 'approval.requested')
       if (request?.type !== 'approval.requested') throw new Error('approval request missing')
@@ -1615,7 +1622,7 @@ describe('Claude Agent SDK session', () => {
           },
         ],
       },
-      { signal: new AbortController().signal, toolUseID: 'ask-1' },
+      { signal: new AbortController().signal, toolUseID: 'ask-1', requestId: 'request-ask-1' },
     )
     const request = events.find((event) => event.type === 'user_input.requested')
     expect(request).toMatchObject({
@@ -1653,6 +1660,7 @@ describe('Claude Agent SDK session', () => {
         {
           signal: new AbortController().signal,
           toolUseID: id,
+          requestId: `request-${id}`,
           ...(agentID ? { agentID } : {}),
         },
       )
@@ -2664,7 +2672,7 @@ describe('Claude Agent SDK session', () => {
     const thread = await adapter.startThread('/repo', { effort: 'high' })
     const finish = async (query: FakeQuery, total: number) => {
       query.emitMessage({
-        ...(resultMessage(false) as object),
+        ...resultMessage(false),
         total_cost_usd: total,
       } as SDKMessage)
       await tick()
@@ -2848,7 +2856,7 @@ describe('Claude Agent SDK session', () => {
     // A subagent's context is its own, not the chat's.
     query.emitMessage(assistant({ input_tokens: 90_000, output_tokens: 10 }, 'task-1'))
     query.emitMessage({
-      ...(resultMessage(false) as object),
+      ...resultMessage(false),
       modelUsage: {
         'claude-haiku-5-5': {
           inputTokens: 2,
@@ -3995,7 +4003,8 @@ function streamEvent(
   return {
     type: 'stream_event',
     event,
-    uuid,
+    // The tests name their frames instead of making up UUIDs.
+    uuid: uuid as SDKPartialAssistantMessage['uuid'],
     session_id: 'session-1',
     parent_tool_use_id: null,
   }
@@ -4090,7 +4099,7 @@ function resultMessage(isError: boolean): SDKMessage {
     result: isError ? undefined : 'ok',
     uuid: crypto.randomUUID(),
     session_id: 'session-1',
-  } as SDKMessage
+  } as unknown as SDKMessage
 }
 
 function initMessage(capabilities: string[]): SDKMessage {

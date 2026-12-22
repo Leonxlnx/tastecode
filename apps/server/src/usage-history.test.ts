@@ -874,9 +874,8 @@ describe('local usage history', () => {
       now: () => new Date('2026-08-08T12:00:00.000Z'),
     })
 
-    const started = performance.now()
+    // Answers while the scan still waits for its gate.
     const initial = await service.history('30d')
-    expect(performance.now() - started).toBeLessThan(1_000)
     expect(initial.scan).toEqual({ status: 'scanning', filesProcessed: 0, filesTotal: 0 })
     expect(initial.totals.processedTokens).toBe(0)
 
@@ -1452,7 +1451,7 @@ describe('local usage history', () => {
     }
     await settledHistory(usageService(options), 'all')
     const saved = JSON.parse(readFileSync(fixture.cacheFile, 'utf8')) as {
-      files: (CachedUsageFile & { checkpoint: unknown })[]
+      files: (Omit<CachedUsageFile, 'checkpoint'> & { checkpoint: unknown })[]
     }
     for (const file of saved.files) file.checkpoint = { position: 'damaged' }
     writeFileSync(fixture.cacheFile, JSON.stringify(saved))

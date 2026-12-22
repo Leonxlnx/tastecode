@@ -74,7 +74,7 @@ function chats(repo: string, trees: string) {
     async startChat({ baseRef }) {
       const threadId = `thread-${started++}`
       const tree = await createWorktree(repo, threadId, trees, baseRef)
-      checkouts.set(threadId, { path: tree.workPath, branch: tree.branch, repoPath: repo })
+      checkouts.set(threadId, { path: tree.workPath!, branch: tree.branch, repoPath: repo })
       return threadId
     },
     async sendPrompt(threadId) {
@@ -379,9 +379,7 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     writeFileSync(path.join(group.runs[0]!.checkout!, 'landed.txt'), 'landed\n')
     const before = hashFolder(repo)
     void groups.keep(group.id, group.runs[0]!.threadId!)
-    await expect
-      .poll(() => existsSync(path.join(repo, 'landed.txt')), { timeout: 20_000 })
-      .toBe(true)
+    await expect.poll(() => existsSync(path.join(repo, 'landed.txt'))).toBe(true)
     expect((await groups.get(group.id))?.keeping).toBe(true)
     store.close()
     stores.splice(stores.indexOf(store), 1)
@@ -575,9 +573,7 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     writeFileSync(path.join(checkout, 'landed.txt'), 'landed\n')
     writeFileSync(path.join(checkout, 'other.txt'), 'other\n')
     void groups.keep(group.id, group.runs[0]!.threadId!)
-    await expect
-      .poll(() => existsSync(path.join(repo, 'other.txt')), { timeout: 20_000 })
-      .toBe(true)
+    await expect.poll(() => existsSync(path.join(repo, 'other.txt'))).toBe(true)
     store.close()
     stores.splice(stores.indexOf(store), 1)
     // The person goes on working before the app starts again.
@@ -750,15 +746,12 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     )
     let first: { id: string; threadId: string } | undefined
     await expect
-      .poll(
-        async () => {
-          const [group] = await groups.list()
-          const threadId = group?.runs[0]?.threadId
-          if (group && threadId) first = { id: group.id, threadId }
-          return Boolean(first)
-        },
-        { timeout: 20_000 },
-      )
+      .poll(async () => {
+        const [group] = await groups.list()
+        const threadId = group?.runs[0]?.threadId
+        if (group && threadId) first = { id: group.id, threadId }
+        return Boolean(first)
+      })
       .toBe(true)
     fake.statuses.set(first!.threadId, 'ready')
     await expect(groups.keep(first!.id, first!.threadId)).rejects.toThrow(/still starting/)

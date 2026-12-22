@@ -29,9 +29,9 @@ describe('VoiceService', () => {
     await expect(service.transcribe(input, controller.signal)).resolves.toBe('spoken words')
     const { requestId: _id, provider: _provider, ...audio } = input
     expect(transcribe).toHaveBeenCalledWith(audio, controller.signal)
-    await expect(service.transcribe({ ...input, provider: 'claude-code' })).rejects.toThrow(
-      'does not support',
-    )
+    await expect(
+      service.transcribe({ ...input, provider: 'claude-code' } as never),
+    ).rejects.toThrow('does not support')
     controller.abort()
     await expect(service.transcribe(input, controller.signal)).rejects.toThrow()
     expect(transcribe).toHaveBeenCalledTimes(1)

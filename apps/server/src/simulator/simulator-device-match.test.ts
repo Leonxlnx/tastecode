@@ -36,6 +36,17 @@ describe('opening a simulator', () => {
       ],
       hubInstalled: true,
       agentDeviceInstalled: true,
+      androidSdk: {
+        root: null,
+        defaultRoot: root,
+        adb: false,
+        emulator: false,
+        cmdlineTools: false,
+        javaAvailable: false,
+        javaPath: null,
+        hostAbi: 'x86_64',
+        systemImages: [],
+      },
       tools: {
         hub: { requiredVersion: '0.22.1', installedVersions: ['0.22.1'], runningVersion: '0.22.1' },
         agent: {
@@ -73,6 +84,7 @@ describe('opening a simulator', () => {
     platform: 'android',
     id: 'Pixel_9',
     name: 'Pixel_9',
+    version: 'Android',
     booted: false,
     physical: false,
   }

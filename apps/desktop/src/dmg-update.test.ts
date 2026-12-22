@@ -122,7 +122,7 @@ describe.skipIf(process.platform !== 'darwin')('DMG update preparation', () => {
     ['a DMG with no app', 'empty', /exactly one app/],
     ['a DMG with two apps', 'twoApps', /exactly one app/],
     ['an app that is only a link', 'link', /real directory/],
-  ])(
+  ] as const)(
     'refuses %s',
     async (_label, fixture, error) => {
       const result = prepare(fixture)
