@@ -208,7 +208,8 @@ const underWay = (row: Row) =>
  */
 function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start)) {
   const at = sight === undefined ? -1 : earlierFrom(rows, start)
-  if (at < 0 || rows[at]!.kind === 'work') return undefined
+  // A turn that has only its message yet has no row there (`sight` is then the last turn's).
+  if (at < 0 || at >= rows.length || rows[at]!.kind === 'work') return undefined
   const begins = (row: ChatRowOf) => row.kind === 'item' && row.item.id === sight
   let to = at + 1
   while (to < rows.length && !begins(rows[to]!)) to++

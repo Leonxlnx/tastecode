@@ -431,6 +431,14 @@ describe('the earlier work of a turn that goes on', () => {
     expect(after[2]!.kind).toBe('earlier')
   })
 
+  it('leaves the next turn whole while the reader still has the sight of the last one', () => {
+    const done = [...long, text('x3', 'The footer'), turn('e1')]
+    for (const next of [[user('u2')], [user('u2'), text('x4', 'Yes')]]) {
+      const { rows, starts } = chatRowsOf([...done, ...next])
+      expect(foldEarlier(rows, starts.at(-1)!, 'x2')).toBe(rows)
+    }
+  })
+
   it('stays folded in a turn that was cut off, and does not come back when a turn ends well', () => {
     const stopped = { id: 'e1', kind: 'turn', state: 'stopped', files: [] } as unknown as ChatItem
     const list = [...long, text('x3', 'The footer')]
