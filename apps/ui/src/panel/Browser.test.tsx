@@ -64,6 +64,8 @@ vi.mock('./AgentBrowser', async (original) => ({
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+// The loading line's end is an animation, which happy-dom has none of.
+Element.prototype.animate = () => ({ cancel: () => undefined }) as unknown as Animation
 
 type FakeView = HTMLElement & {
   loadURL: ReturnType<typeof vi.fn>
@@ -216,6 +218,40 @@ describe('a page in the Browser that closes itself', () => {
     await openAddress('http://127.0.0.1:4703/notes')
     expect(view()).toBe(open)
     expect(open.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/notes')
+  })
+})
+
+describe('an address asked for while the first page has not loaded yet', () => {
+  const both = (
+    <>
+      <PanelOpener />
+      <BrowserPane active />
+    </>
+  )
+
+  it('loads the next typed address instead of only naming it', async () => {
+    await act(async () => root.render(both))
+    // A server that takes the connection and never answers: the view never gets a page.
+    await openAddress('http://127.0.0.1:4703/slow')
+    const hanging = view()!
+    await act(async () => hanging.dispatchEvent(new Event('did-start-loading')))
+    await openAddress('http://127.0.0.1:4703/page')
+    const next = view()!
+    expect(next).not.toBe(hanging)
+    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
+    expect(field().value).toBe('127.0.0.1:4703/page')
+  })
+
+  it('opens a link clicked in a chat, also after Stop', async () => {
+    await act(async () => root.render(both))
+    await openAddress('http://127.0.0.1:4703/slow')
+    const stopped = view()!
+    await act(async () => stopped.dispatchEvent(new Event('did-start-loading')))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    await act(async () => stopped.dispatchEvent(new Event('did-stop-loading')))
+    await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
+    expect(view()).not.toBe(stopped)
+    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4703/notes')
   })
 })
 

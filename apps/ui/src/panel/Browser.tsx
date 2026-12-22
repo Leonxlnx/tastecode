@@ -402,8 +402,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     setTrouble((was) => (was === 'crashed' ? null : was))
     setUrl(target)
     showAddress(shownIn(target, by))
-    // A view main refused at attach is gone: the next address needs a new one.
-    if (!first || refused.current || (real && session !== by)) {
+    // A view main refused at attach is gone: the next address needs a new one. So does one whose
+    // first page never came (still loading, stopped, or a file): it takes no address yet, and it
+    // has no page that could be lost.
+    if (!first || refused.current || (real && (!ready.current || session !== by))) {
       refused.current = false
       ready.current = false
       setGuest(null)
@@ -411,7 +413,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       setNav({ back: false, forward: false })
       mounts.current += 1
       setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
-    } else if (real && view.current && ready.current) {
+    } else if (real && view.current) {
       void view.current.loadURL(target).catch((error: unknown) => {
         // The Browser's own rules (https, and http only on this computer) cancel such a load
         // before it starts: no did-fail-load comes, the view shows an empty error page. Only its
