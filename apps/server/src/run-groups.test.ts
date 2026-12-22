@@ -444,6 +444,48 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(fake.prompts).toHaveLength(1)
   })
 
+  it('never prompts a run whose chat was still being started when the group was stopped', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const starts: RunGroupStarts = {
+      async startChat(input) {
+        const threadId = await fake.starts.startChat(input)
+        await groups.stop((await groups.list(repo))[0]!.id)
+        return threadId
+      },
+      sendPrompt: fake.starts.sendPrompt,
+    }
+    const { id } = await groups.start(
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      starts,
+    )
+    await groups.whenStarted(id)
+    const stopped = (await groups.get(id))!
+    expect(fake.prompts).toEqual([])
+    expect(stopped.runs.map((run) => run.state)).toEqual(['stopped', 'failed'])
+    expect(stopped.runs[0]?.threadId).toBe('thread-0')
+  })
+
+  it('stops a run whose chat starts to work only after the group was stopped', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const stopped = await startAll(
+      groups,
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }] },
+      {
+        startChat: fake.starts.startChat,
+        async sendPrompt(threadId, prompt) {
+          await groups.stop((await groups.list(repo))[0]!.id)
+          await fake.starts.sendPrompt(threadId, prompt)
+        },
+      },
+    )
+    expect(fake.interrupted).toEqual(['thread-0'])
+    expect(stopped.runs[0]?.state).toBe('stopped')
+  })
+
   it('writes nothing to the project until one run is kept, then only that run and every checkout goes', async () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)

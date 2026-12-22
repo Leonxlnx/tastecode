@@ -599,6 +599,11 @@ export class RunGroups {
         this.#table.update(id, position, { error: messageOf(error) })
         continue
       }
+      // Stopped while its checkout and its agent started: the chat stays, without the prompt.
+      if (this.#cancelled.has(id)) {
+        this.#table.update(id, position, { stoppedAt: Date.now() })
+        continue
+      }
       try {
         await starts.sendPrompt(threadId, request.prompt)
         this.#table.update(id, position, { promptSentAt: Date.now() })
@@ -611,6 +616,8 @@ export class RunGroups {
           ...(busy || NO_ANSWER.test(messageOf(error)) ? { unconfirmed: true } : {}),
         })
       }
+      // Stopped while the prompt was on its way, before the chat counted as working.
+      if (this.#cancelled.has(id)) await this.#interruptAll(this.#table.get(id)!)
     }
   }
 
@@ -924,7 +931,7 @@ export class RunGroups {
       } else if (run.promptSentAt !== undefined) {
         state = chat
         if (chat === 'failed') error = this.#reads.failure(run.threadId)
-      } else if (starting) {
+      } else if (starting && run.stoppedAt === undefined) {
         state = 'starting'
       } else if (run.error && !run.unconfirmed) {
         // The prompt was refused with a reason.
