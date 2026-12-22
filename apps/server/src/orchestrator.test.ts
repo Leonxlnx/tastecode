@@ -1864,6 +1864,47 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it('settles the turn and the approval a removed project left open', async () => {
+    const store = new Store(':memory:')
+    const { orchestrator, sessions } = harness(undefined, store)
+    const project = process.cwd()
+    try {
+      store.addProject(project)
+      const thread = await orchestrator.startThread('codex', project)
+      const session = sessions[0]!
+      await orchestrator.submitTurn(thread.id, 'run the tests')
+      session.emit({
+        type: 'turn.started',
+        turn: { id: 's1-turn', threadId: thread.id, status: 'running', createdAt: 1 },
+      })
+      session.emit({
+        type: 'approval.requested',
+        request: { id: 'approval-1', kind: 'command', command: 'npm test', createdAt: 1 },
+      })
+      expect(orchestrator.inboxStatus(thread.id)).toBe('approval')
+
+      // What projects.remove does.
+      await Promise.all(store.threads(project).map((t) => orchestrator.stopThread(t.id)))
+      orchestrator.forgetProject(project)
+      store.removeProject(project)
+      store.addProject(project)
+
+      const events = store.history(thread.id).map(({ event }) => event)
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: 'approval.resolved', id: 'approval-1' }),
+      )
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn.completed',
+        turnId: 's1-turn',
+        status: 'interrupted',
+      })
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('approval')
+      expect(() => orchestrator.settleThread(thread.id)).not.toThrow()
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('keeps a saved Design run when its project is removed', async () => {
     const store = new Store(':memory:')
     const { orchestrator } = harness(undefined, store)

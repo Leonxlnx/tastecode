@@ -6906,10 +6906,16 @@ export class Orchestrator {
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId, 'close')
     this.#recordedDeltas.flush(threadId)
+    const subagentsEnded = this.#endSubagents(threadId)
+    // The detached runtimes' own cleanup events are dropped, so settle their turns and
+    // requests here: a chat that comes back must not wait for an answer nobody can take. After
+    // the broker has settled TasteCode's own sub-agents, which no runtime owns.
+    for (const id of [threadId, ...this.#store.ownedThreadIds(threadId)])
+      this.#settleInterruptedLifecycles(id)
     await Promise.all([
       sideThreadId ? this.closeSideThread(sideThreadId) : undefined,
       runtimeDisposed,
-      ...this.#endSubagents(threadId),
+      ...subagentsEnded,
     ])
   }
 
