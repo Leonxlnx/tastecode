@@ -91,8 +91,8 @@ describe('release download and installation', () => {
       expect.objectContaining({ percent: 100 }),
     )
     expect(mocks.prepare).not.toHaveBeenCalled()
-    // The native installer has its own copy now.
-    expect(await readdir(downloads.directory)).toEqual([])
+    // Kept until this version is installed: it may be handed over again after a restart.
+    expect(await readFile(stored('exe'))).toEqual(bytes)
   })
 
   it('reports every byte present when an earlier attempt already fetched them all', async () => {
@@ -123,7 +123,6 @@ describe('release download and installation', () => {
       '0.1.0-beta.8',
       expect.any(AbortSignal),
     )
-    expect(await readdir(downloads.directory)).toEqual([])
   })
 
   it('does not install corrupt bytes and removes them', async () => {
@@ -176,7 +175,6 @@ describe('release download and installation', () => {
 
       await downloadRelease(updater, options(), async () => ['native-cache/update.exe'], downloads)
       expect(fetchAsset).toHaveBeenCalledOnce()
-      expect(await readdir(downloads.directory)).toEqual([])
     },
   )
 
@@ -195,7 +193,6 @@ describe('release download and installation', () => {
     await downloadRelease(updater, options('dmg'), install, downloads)
     expect(fetchAsset).toHaveBeenCalledOnce()
     expect(install).toHaveBeenCalledOnce()
-    expect(await readdir(downloads.directory)).toEqual([])
   })
 
   it('still removes a package rejected by the native signature check', async () => {
@@ -248,35 +245,15 @@ describe('release download and installation', () => {
     expect(await readFile(stored(ext))).toEqual(bytes)
     await downloadRelease(updater, options(ext), install, downloads)
     expect(fetchAsset).toHaveBeenCalledOnce()
-    expect(await readdir(downloads.directory)).toEqual([])
   })
 
-  it('removes the bytes once the native updater has them, even if quitting raced it', async () => {
-    const input = options()
-    await downloadRelease(
-      updater,
-      input,
-      async () => {
-        input.cancellationToken.emit('cancel')
-        return ['native-cache/update.exe']
-      },
-      downloads,
-    )
-    expect(await readdir(downloads.directory)).toEqual([])
-  })
-
-  it('finishes the update even when a file lock keeps its bytes from being removed', async () => {
-    const installed = await downloadRelease(
-      updater,
-      options(),
-      async () => {
-        // A read-only folder stands in for a Windows virus scanner's file lock.
-        await chmod(downloads.directory, 0o500)
-        return ['native-cache/update.exe']
-      },
-      downloads,
-    )
-    expect(installed).toEqual(['native-cache/update.exe'])
+  it('fetches an update once, also when the app starts again before it is installed', async () => {
+    const install = vi.fn(async () => ['native-cache/update.exe'])
+    // The first run hands it over; the person quits without installing and starts again.
+    await downloadRelease(updater, options(), install, downloads)
+    await downloadRelease(updater, options(), install, downloads)
+    expect(install).toHaveBeenCalledTimes(2)
+    expect(fetchAsset).toHaveBeenCalledOnce()
   })
 
   it('reports a cancelled download as cancelled', async () => {

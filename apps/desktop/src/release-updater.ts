@@ -74,13 +74,14 @@ export async function downloadRelease(
       percent: 100,
       bytesPerSecond: 0,
     })
-    let discardDownload = true
+    // The verified bytes stay until this version is installed (update-not-available, below, clears
+    // them): an update that waits for the next start would otherwise be fetched in full again.
     try {
       const file = asset.name.endsWith('.dmg')
         ? await prepareDmgUpdate(downloaded, directory, info.version, abort.signal)
         : downloaded
       if (abort.signal.aborted) throw cancelled()
-      const installed = await servePreparedUpdate(file, info, (url, prepared) =>
+      return await servePreparedUpdate(file, info, (url, prepared) =>
         install({
           ...options,
           disableDifferentialDownload: true,
@@ -94,18 +95,12 @@ export async function downloadRelease(
           },
         }),
       )
-      return installed
     } catch (error) {
-      // Keep verified bytes for a retry after a local copy or preparation failure.
-      // Signature and package validation failures still discard the download.
-      discardDownload = !abort.signal.aborted && isInvalidUpdate(error)
-      throw error
-    } finally {
-      // A completed handover leaves the native updater with its own copy, even
-      // when quitting raced the last step.
-      // A Windows file lock must not turn a finished update into a failure.
-      if (discardDownload)
+      // A local copy or preparation failure says nothing about them. Bytes that fail signature
+      // or package validation can never install.
+      if (!abort.signal.aborted && isInvalidUpdate(error))
         await rm(downloaded, { force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
+      throw error
     }
   }).finally(() => {
     activeDownloads.delete(updater)
