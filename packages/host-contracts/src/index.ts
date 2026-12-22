@@ -466,6 +466,9 @@ export type ChatSummary = {
   /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]
+  /** What the agent said last, on one short line of plain text. Absent when it has said nothing
+      yet, and from a host that doesn't say. */
+  said?: string
 } & ChatSummaryPlaces
 
 /** One thing a chat waits for you on (`ChatSummary.waiting`). */

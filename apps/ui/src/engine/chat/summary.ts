@@ -189,5 +189,6 @@ export function summaryOf(
     pinned: session.pinned === true,
     archived: more.archived,
     ...(more.waiting ? { waiting: more.waiting } : {}),
+    ...(session.lastSaid ? { said: session.lastSaid } : {}),
   }
 }

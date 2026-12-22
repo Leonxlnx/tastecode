@@ -65,7 +65,22 @@ export type DemoServerOptions = {
   now?: () => number
   /** Opt-in usage-limit scenario for exercising the real recovery UI. */
   usageResetMs?: number
+  /** Which chats there are, to see the New chat page with them. Absent: all of them, at rest. */
+  chats?: DemoChats
 }
+
+/** none: a first start. one: a single chat. busy: one asks for approval, one works.
+    long: titles that are hard to set. */
+export type DemoChats = 'none' | 'one' | 'busy' | 'long'
+export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long']
+
+const LONG_TITLES = [
+  'Why does the transcript lose its place when an answer streams',
+  'analysiere-mal-wieso-hier-der-server-nicht-startet',
+  'Donaudampfschifffahrtsgesellschaftskapitän umbenennen',
+  'Move the settings search into the header and keep its keyboard order',
+  'Rename',
+]
 
 type Handler<M extends MethodName> = (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>>
 type Handlers = { [M in MethodName]?: Handler<M> }
@@ -86,6 +101,8 @@ type DemoThread = {
   settings: ThreadSettings
   log: Array<{ seq: number; event: DomainEvent }>
   queue: QueuedTurn[]
+  /** What the list says it is at, when no run of this server is behind it (`DemoChats`). */
+  at?: 'approval' | 'working'
   /** A Stop holds the queue until the user writes again, as the real server does. */
   held: boolean
   tokens: number
@@ -190,6 +207,7 @@ export class DemoServer {
         completedAt: this.#now(),
       })
     }
+    if (options.chats) this.#arrange(options.chats)
     this.#handlers = this.#createHandlers()
   }
 
@@ -261,6 +279,61 @@ export class DemoServer {
         this.#threads.set(thread.id, thread)
       }
     }
+  }
+
+  #arrange(chats: DemoChats): void {
+    const now = this.#now()
+    if (chats === 'none') {
+      this.#threads.clear()
+      this.#projects = []
+    } else if (chats === 'one') {
+      for (const id of this.#threads.keys()) if (id !== 'demo-focus-ring') this.#threads.delete(id)
+      this.#projects = this.#projects.filter((project) => project.name === 'tastecode')
+    } else if (chats === 'long') {
+      const latest = [...this.#threads.values()].sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+      LONG_TITLES.forEach((title, i) => {
+        if (latest[i]) latest[i].title = title
+      })
+    } else {
+      const asks = this.#thread('demo-sidebar-audit')
+      this.#beginTurn(asks, 'demo-busy-ask', now - 3 * 60_000)
+      this.#append(asks, {
+        type: 'approval.requested',
+        request: {
+          id: 'demo-busy-approval',
+          kind: 'command',
+          command: 'pnpm test --filter sidebar',
+          cwd: asks.projectPath,
+          createdAt: now - 2 * 60_000,
+        },
+      })
+      asks.at = 'approval'
+      asks.lastActiveAt = now - 2 * 60_000
+      const works = this.#thread('demo-transcript-jump')
+      this.#beginTurn(works, 'demo-busy-work', now - 60_000)
+      works.at = 'working'
+      works.lastActiveAt = now - 60_000
+    }
+  }
+
+  #beginTurn(thread: DemoThread, id: string, createdAt: number): void {
+    this.#append(thread, {
+      type: 'turn.started',
+      turn: { id, threadId: thread.id, status: 'running', createdAt },
+    })
+  }
+
+  /** The end of its agent's last message, on one line, as the server lists it. */
+  #lastSaid(thread: DemoThread): string | undefined {
+    for (let i = thread.log.length - 1; i >= 0; i -= 1) {
+      const { event } = thread.log[i]!
+      if (event.type !== 'item.completed') continue
+      const { item } = event
+      if (item.type !== 'message' || item.role !== 'assistant' || !item.text) continue
+      const last = item.text.trim().split(/\n+/).at(-1)!
+      return oneLine(last.replace(/[*`_]+/g, ''), 180)
+    }
+    return undefined
   }
 
   #seedTurn(thread: DemoThread, turn: DemoTurn, index: number, now: number): void {
@@ -616,6 +689,7 @@ export class DemoServer {
 
   #sessionStatus(thread: DemoThread) {
     if (this.#runs.has(thread.id)) return 'working' as const
+    if (thread.at) return thread.at
     if (thread.queue.length > 0) return 'queued' as const
     return thread.unread ? ('ready' as const) : ('idle' as const)
   }
@@ -988,6 +1062,7 @@ export class DemoServer {
               lifecycle: thread.lifecycle,
               ...(thread.settings.model ? { model: thread.settings.model } : {}),
               lastActiveAt: thread.lastActiveAt,
+              lastSaid: this.#lastSaid(thread),
             })),
         })),
       }),
