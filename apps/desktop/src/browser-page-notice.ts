@@ -7,8 +7,10 @@
  *   Browser does not open (only https, and http on this computer).
  * - 'download': loading `url` gave a file, which is being saved; the page stays as it was. The
  *   load ends in the same error as a refused one, so only main can tell the two apart.
+ * - 'unsaved': the page asks before it is left (unsaved changes) and was kept up. `url` is where
+ *   the page itself was going, '' when that can't be known (a form, a button).
  */
-export const BROWSER_PAGE_NOTICES = ['refused', 'download'] as const
+export const BROWSER_PAGE_NOTICES = ['refused', 'download', 'unsaved'] as const
 export type BrowserPageNotice = (typeof BROWSER_PAGE_NOTICES)[number]
 export type BrowserPageNoticeMessage = { guestId: number; notice: BrowserPageNotice; url: string }
 

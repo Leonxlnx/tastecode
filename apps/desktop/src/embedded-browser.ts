@@ -137,6 +137,22 @@ export function setAgentDrivenGuest(webContentsId: number, driven: boolean): voi
   else agentDrivenGuests.delete(webContentsId)
 }
 
+/** Pages the user leaves without saving, and until when they are not held back. */
+const leaving = new WeakMap<object, number>()
+/** How long after Leave the user can press the page's own link or button again. */
+export const LEAVE_MS = 10_000
+
+/** The user leaves a page with unsaved changes: only a page the window that asks shows. */
+export function leaveBrowserPage(
+  page: Pick<WebContents, 'getType' | 'hostWebContents' | 'isDestroyed'> | undefined,
+  asker: unknown,
+): boolean {
+  if (!page || page.isDestroyed() || page.getType() !== 'webview') return false
+  if (page.hostWebContents !== asker) return false
+  leaving.set(page, Date.now() + LEAVE_MS)
+  return true
+}
+
 export interface EmbeddedBrowserOwner extends Partial<BrowserEmbedder> {
   on(
     event: 'will-attach-webview',
@@ -244,7 +260,16 @@ export function guardBrowserContents(
     gate.noteInput(input, now)
     if (!isKeyInput(input.type)) pressed.noteInput(input, now)
   })
-  contents.on('before-mouse-event', (_event, mouse) => pressed.noteInput(mouse, Date.now()))
+  // The link under the pointer, and the one the last click pressed ('' for none, or a key).
+  let pointed = ''
+  let pressedLink = ''
+  contents.on('update-target-url', (_event, url) => {
+    pointed = url
+  })
+  contents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseDown') pressedLink = pointed
+    pressed.noteInput(mouse, Date.now())
+  })
   contents.on('before-input-event', (_event, key) => {
     const now = Date.now()
     const input = {
@@ -252,6 +277,7 @@ export function guardBrowserContents(
       keyCode: key.code,
       modifiers: key.isAutoRepeat ? ['isautorepeat'] : [],
     }
+    pressedLink = ''
     pressed.noteInput(input, now)
     // A key-up also ends the key for the pop-up gate (a key-up only ever clears a key).
     if (key.type === 'keyUp') gate.noteInput(input, now)
@@ -409,10 +435,29 @@ export function guardBrowserContents(
     // A server's answer to a load, one each: the load that led there ends without a page.
     if (event.isMainFrame) tellBrowserPage(contents, 'refused', url)
   })
+  // A page with unsaved changes asks before it is left (beforeunload). Electron shows no
+  // question of its own: it keeps the page up without a word. The window asks the user (a
+  // question from here would stop every window until it is answered), and loads the address
+  // again once he leaves. Nobody is there to answer for an agent's page: it is left.
+  contents.on('will-prevent-unload', (event) => {
+    // A pop-up window's page is never held back (browser-popup-windows.ts).
+    if (!contents.hostWebContents) return
+    const now = Date.now()
+    if (!userTab() || (leaving.get(contents) ?? 0) > now) {
+      event.preventDefault()
+      return
+    }
+    // The link the user pressed; a page that moves by itself nearly always reloads (a dev server).
+    const to = pressed.recent(now) ? pressedLink : contents.getURL()
+    tellBrowserPage(contents, 'unsaved', isBrowserGuestUrl(to) || samePages(to) ? to : '')
+  })
   contents.on('did-navigate', (_event, url) => {
     // Another document in the main frame: a gesture on the last one opens nothing here.
     gate.reset()
     pressed.reset()
+    pointed = ''
+    pressedLink = ''
+    leaving.delete(contents)
     saidRefused = false
     // A page that still ends up off the web gets unloaded.
     if (!isBrowserGuestUrl(url, true) && !(userTab() && isPageUrl(url))) {

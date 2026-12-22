@@ -10,6 +10,7 @@ import {
   configureBrowserSession,
   browserUserAgent,
   configureEmbeddedBrowser,
+  leaveBrowserPage,
   guestPartition,
   isAgentSessionGuest,
   setAgentDrivenGuest,
@@ -442,6 +443,84 @@ describe('embedded browser guest', () => {
       open('about:blank')
       expect(go('will-navigate', 'https://docs.test/b')).toBe(false)
       expect(go('will-redirect', 'https://docs.test/c')).toBe(false)
+      expect(told()).toEqual([])
+    })
+  })
+
+  describe('a page with unsaved changes', () => {
+    /** A tab's page that asks before it is left, in the user's session or the agent's. */
+    const tab = (agents = false) => {
+      const owner = ownerHarness()
+      const session = {
+        webRequest: { onBeforeRequest: vi.fn() },
+        setPermissionCheckHandler: vi.fn(),
+        setPermissionRequestHandler: vi.fn(),
+        on: vi.fn(),
+      }
+      configureEmbeddedBrowser(owner.contents, {
+        agentSession: () => (agents ? session : {}) as never,
+        userSession: () => (agents ? {} : session) as never,
+      })
+      const listeners = new Map<string, (...args: any[]) => void>()
+      const hostWebContents = { isDestroyed: () => false, send: vi.fn() }
+      const guest = {
+        id: 5,
+        hostWebContents,
+        getType: () => 'webview',
+        isDestroyed: () => false,
+        getURL: () => 'https://app.test/edit',
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+          listeners.set(name, listener),
+        ),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      }
+      owner.listener('did-attach-webview')({}, guest)
+      return {
+        guest,
+        hostWebContents,
+        say: (event: string, ...args: unknown[]) => listeners.get(event)!({}, ...args),
+        /** Whether the page may go when it is asked to. */
+        leaves: () => {
+          const preventDefault = vi.fn()
+          listeners.get('will-prevent-unload')!({ preventDefault })
+          return preventDefault.mock.calls.length > 0
+        },
+        told: () => hostWebContents.send.mock.calls.map(([, message]) => message),
+      }
+    }
+
+    it('stays up, and the window is told where it was going', () => {
+      const { leaves, say, told } = tab()
+      expect(leaves()).toBe(false)
+      say('update-target-url', 'https://app.test/next')
+      say('before-mouse-event', { type: 'mouseDown' })
+      expect(leaves()).toBe(false)
+      // A key may do anything: where to is not known.
+      say('before-input-event', { type: 'keyDown', code: 'Enter' })
+      expect(leaves()).toBe(false)
+      expect(told()).toEqual([
+        { guestId: 5, notice: 'unsaved', url: 'https://app.test/edit' },
+        { guestId: 5, notice: 'unsaved', url: 'https://app.test/next' },
+        { guestId: 5, notice: 'unsaved', url: '' },
+      ])
+    })
+
+    it('goes once the window that shows it says so, and the next page asks again', () => {
+      const { guest, hostWebContents, leaves, say } = tab()
+      expect(leaveBrowserPage(guest as never, {})).toBe(false)
+      expect(leaves()).toBe(false)
+      expect(leaveBrowserPage(guest as never, hostWebContents)).toBe(true)
+      expect(leaves()).toBe(true)
+      say('did-navigate', 'https://app.test/next')
+      expect(leaves()).toBe(false)
+    })
+
+    it('is left without a question in the agent’s session', () => {
+      const { leaves, told } = tab(true)
+      expect(leaves()).toBe(true)
       expect(told()).toEqual([])
     })
   })

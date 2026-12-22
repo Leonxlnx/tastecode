@@ -940,7 +940,7 @@ describe('an address refused on the start page', () => {
 })
 
 /** What the shell says of a page (apps/desktop browser-page-notice.ts), and what it was asked. */
-type Notice = 'refused' | 'download'
+type Notice = 'refused' | 'download' | 'unsaved'
 const heard = new Set<(guestId: number, notice: Notice, url: string) => void>()
 const outsideOpened: string[] = []
 const tellPage = (guestId: number, notice: Notice, url: string) =>
@@ -953,10 +953,12 @@ const noticeShell = {
     return () => heard.delete(listener)
   },
   openExternal: async (url: string) => void outsideOpened.push(url),
+  leaveBrowserPage: vi.fn(async () => true),
 }
 const withShell = () => {
   beforeEach(() => {
     outsideOpened.length = 0
+    noticeShell.leaveBrowserPage.mockClear()
     ;(globalThis as { harness?: unknown }).harness = noticeShell
   })
   afterEach(() => {
@@ -967,7 +969,9 @@ const withShell = () => {
 const pageLine = () => host.querySelector('[data-page][data-open]')
 const press = (label: string) =>
   act(async () =>
-    [...host.querySelectorAll('button')].find((one) => one.textContent === label)!.click(),
+    [...host.querySelectorAll('button')]
+      .find((one) => one.textContent === label || one.getAttribute('aria-label') === label)!
+      .click(),
   )
 
 describe('a link on the page to an address the Browser doesn’t open', () => {
@@ -1075,6 +1079,60 @@ describe('an address that is a file to download', () => {
     await tellPage(7, 'download', FILE)
     expect(view()).toBe(page)
     expect(field().value).toBe('files.test')
+  })
+})
+
+describe('a page with unsaved changes', () => {
+  withShell()
+  const openEditor = async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://app.test/edit')
+    await navigated(page, 'https://app.test/edit')
+    return page
+  }
+
+  it('is asked about before Reload: Stay keeps it, Leave loads it again', async () => {
+    const page = await openEditor()
+    await press('Reload')
+    await tellPage(7, 'unsaved', '')
+    expect(pageLine()!.textContent).toContain('Leave without saving?')
+    await press('Stay')
+    expect(pageLine()).toBeNull()
+    expect(noticeShell.leaveBrowserPage).not.toHaveBeenCalled()
+    expect(page.reload).toHaveBeenCalledTimes(1)
+
+    await press('Reload')
+    await tellPage(7, 'unsaved', '')
+    await press('Leave')
+    expect(noticeShell.leaveBrowserPage).toHaveBeenCalledWith(7)
+    expect(page.reload).toHaveBeenCalledTimes(3)
+    expect(pageLine()).toBeNull()
+  })
+
+  it('keeps its own address until the user leaves it for the one typed', async () => {
+    const page = await openEditor()
+    await openAddress('docs.test')
+    await tellPage(7, 'unsaved', '')
+    expect(field().value).toBe('app.test/edit')
+    await press('Leave')
+    expect(page.loadURL).toHaveBeenCalledTimes(2)
+    expect(page.loadURL).toHaveBeenLastCalledWith('https://docs.test')
+    expect(field().value).toBe('docs.test')
+  })
+
+  it('goes where its own link led, or waits for another press when that is not known', async () => {
+    const page = await openEditor()
+    await tellPage(7, 'unsaved', 'https://app.test/next')
+    await press('Leave')
+    expect(page.loadURL).toHaveBeenLastCalledWith('https://app.test/next')
+    await navigated(page, 'https://app.test/next')
+
+    await tellPage(7, 'unsaved', '')
+    await press('Leave')
+    expect(page.loadURL).toHaveBeenCalledTimes(1)
+    expect(pageLine()!.textContent).toContain('Press again to leave')
+    await navigated(page, 'https://app.test/sent')
+    expect(pageLine()).toBeNull()
   })
 })
 

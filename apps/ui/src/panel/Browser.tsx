@@ -239,6 +239,8 @@ function outside(url: string, then?: () => void): PageAct | undefined {
 }
 /** How long the Browser says that a link on the page can't open here. */
 const REFUSED_MS = 10_000
+/** How long a page left without saving may be pressed again (LEAVE_MS in apps/desktop). */
+const LEFT_MS = 10_000
 
 /** What the Browser says of the page on screen: its address, and its own title and icon. */
 type Shown = { url: string; title: string | undefined; icon: string | undefined }
@@ -339,6 +341,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const asking = useRef<{ url: string; was: Shown } | null>(
     start && !waiting ? { url: start.url, was: NOTHING_SHOWN } : null,
   )
+  // How to do again what the user last asked of the page (an address, Back, Reload), until the
+  // page goes: one with unsaved changes is kept up, and is asked about first.
+  const repeat = useRef<(() => void) | null>(null)
+  const [unsaved, setUnsaved] = useState<{ again: (() => void) | null; left?: true } | null>(null)
   // A restart ends a page that doesn't answer before it loads it again: that end is no crash.
   const restarting = useRef(false)
   const [ports, setPorts] = useState<{ port: number; command: string }[] | null>(null)
@@ -434,9 +440,11 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const go = (target: string, by: BrowserSessionKind = 'user') => {
     const asked = ++loads.current
     asking.current = { url: target, was: asking.current?.was ?? { url, title, icon } }
+    repeat.current = () => go(target, by)
     endNotes()
     setWaiting(false)
     setRefusedLink(null)
+    setUnsaved(null)
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     if (target !== url) {
@@ -519,8 +527,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
 
   const closePage = () => {
     asking.current = null
+    repeat.current = null
     endNotes()
     setRefusedLink(null)
+    setUnsaved(null)
     setPage(null)
     setTitle(undefined)
     setIcon(undefined)
@@ -536,6 +546,20 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     setZoom(1)
     ready.current = false
     refused.current = false
+  }
+
+  /** Asks the page on screen to go: again once the user leaves it without saving. */
+  const move = (way: () => void) => {
+    repeat.current = way
+    way()
+  }
+  const goBack = () => move(() => view.current?.goBack())
+  const goForward = () => move(() => view.current?.goForward())
+  const leave = async () => {
+    const again = unsaved?.again
+    setUnsaved(again ? null : { again: null, left: true })
+    if (guest !== null) await browserShell().leaveBrowserPage?.(guest)
+    again?.()
   }
 
   const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
@@ -557,10 +581,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     else if (key === 'find') openFind()
     else if (key === 'zoomIn' || key === 'zoomOut' || key === 'zoomReset') zoomPage(key)
     else if (!el) return
-    else if (key === 'back') el.goBack()
-    else if (key === 'forward') el.goForward()
+    else if (key === 'back') goBack()
+    else if (key === 'forward') goForward()
     else if (key === 'reload') reload()
-    else if (key === 'hardReload') el.reloadIgnoringCache()
+    else if (key === 'hardReload') move(() => view.current?.reloadIgnoringCache())
   }
   useBrowserKeys(guest, onKey)
   useBrowserPageState(guest, (state) => {
@@ -577,9 +601,18 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   })
 
   // What the shell did with the page: it stopped it from going to an address the Browser
-  // doesn't open, or the address asked for is a file.
+  // doesn't open, the address asked for is a file, or it kept a page with unsaved changes up.
   useBrowserPageNotice(guest, (notice, to) => {
     const asked = asking.current
+    if (notice === 'unsaved') {
+      const again = repeat.current ?? (to ? () => go(to, session) : null)
+      asking.current = null
+      repeat.current = null
+      if (asked) putBack(asked.was)
+      setRefusedLink(null)
+      setUnsaved({ again })
+      return
+    }
     if (notice === 'download') {
       // A file the page itself offers changes nothing here; the list of downloads shows it.
       if (!asked || !sameUrl(asked.url, to)) return
@@ -600,6 +633,11 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     const timer = window.setTimeout(() => setRefusedLink(null), REFUSED_MS)
     return () => clearTimeout(timer)
   }, [refusedLink])
+  useEffect(() => {
+    if (!unsaved?.left) return
+    const timer = window.setTimeout(() => setUnsaved(null), LEFT_MS)
+    return () => clearTimeout(timer)
+  }, [unsaved])
 
   // Loads the page again in a new process: the shell ends one that doesn't answer first (a plain
   // reload would wait for it). Outside the desktop shell a reload is all there is.
@@ -652,6 +690,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       setLoading(false)
       sync()
     }
+    // The page lets go of what it showed: nothing asked of it waits for the user any more.
+    const onGoing = (e: Event) => {
+      if ((e as NavEvent).isMainFrame) repeat.current = null
+    }
     const onNavigate = (e: Event) => {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
@@ -659,7 +701,9 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       // A document came in: the page's process is up and answering.
       if (e.type === 'did-navigate') {
         asking.current = null
+        repeat.current = null
         setRefusedLink(null)
+        setUnsaved(null)
         // Notes were about the page that went.
         endNotes()
         setTitle(undefined)
@@ -719,6 +763,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       ['dom-ready', onReady],
       ['did-start-loading', onStart],
       ['did-stop-loading', onStop],
+      ['did-start-navigation', onGoing],
       ['did-navigate', onNavigate],
       ['did-navigate-in-page', onNavigate],
       ['did-fail-load', onFail],
@@ -845,17 +890,17 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       asking.current = null
       view.current?.stop()
     } else if (failed) go(failed.url, session)
-    else if (real) view.current?.reload()
+    else if (real) move(() => view.current?.reload())
     else if (frame.current) frame.current.src = url
   }
 
   return (
     <>
       <header className="yl-pane__head yl-browser__head">
-        <Tool label="Back" disabled={!nav.back} onClick={() => view.current?.goBack()}>
+        <Tool label="Back" disabled={!nav.back} onClick={goBack}>
           <ArrowIcon />
         </Tool>
-        <Tool label="Forward" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
+        <Tool label="Forward" disabled={!nav.forward} onClick={goForward}>
           <ArrowIcon forward />
         </Tool>
         <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first && !waiting} onClick={reload}>
@@ -955,13 +1000,21 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       <AgentBar use={agent.use} onStop={agent.stop} />
       <PageBar
         says={
-          refusedLink === null
-            ? null
-            : {
-                words: "This link can't open here",
-                about: refusedLink,
-                act: outside(refusedLink, () => setRefusedLink(null)),
-              }
+          unsaved?.left
+            ? { words: 'Press again to leave' }
+            : unsaved
+              ? {
+                  words: 'Leave without saving?',
+                  other: { label: 'Stay', onClick: () => setUnsaved(null) },
+                  act: { label: 'Leave', onClick: () => void leave() },
+                }
+              : refusedLink === null
+                ? null
+                : {
+                    words: "This link can't open here",
+                    about: refusedLink,
+                    act: outside(refusedLink, () => setRefusedLink(null)),
+                  }
         }
       />
       <NotesBar on={notesOn} round={round} images={images} said={said} onDone={endNotes} />

@@ -50,8 +50,10 @@ export type BrowserPageState = 'unresponsive' | 'responsive' | 'flooded'
  * What the Browser's rules did with a page, which its view never hears (apps/desktop
  * browser-page-notice.ts). 'refused': the page wanted to go to an address the Browser doesn't open.
  * 'download': the address loaded is a file, which is being saved; the page stays as it was.
+ * 'unsaved': the page has unsaved changes and was kept up; the address is where it was going by
+ * itself ('' when that can't be known).
  */
-export type BrowserPageNotice = 'refused' | 'download'
+export type BrowserPageNotice = 'refused' | 'download' | 'unsaved'
 
 /** One of the window's own keys, pressed inside a Browser page (apps/desktop browser-shortcuts.ts). */
 export type WindowKey = {
@@ -73,6 +75,7 @@ type BrowserShell = {
     listener: (guestId: number, notice: BrowserPageNotice, url: string) => void,
   ) => () => void
   restartBrowserPage?: (guestId: number) => Promise<boolean>
+  leaveBrowserPage?: (guestId: number) => Promise<boolean>
   onBrowserDownload?: (listener: (download: BrowserDownload) => void) => () => void
   browserDownloadAction?: (id: string, action: 'show' | 'cancel') => Promise<void>
   browserExtensions?: () => Promise<ExtensionsAnswer>

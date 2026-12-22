@@ -224,6 +224,9 @@ const api = {
   /** Loads an in-app Browser page of this window again in a new process (crashed or not answering). */
   restartBrowserPage: (guestId: number): Promise<boolean> =>
     ipcRenderer.invoke('harness:restartBrowserPage', guestId),
+  /** Lets the user leave a page that has unsaved changes (see embedded-browser.ts). */
+  leaveBrowserPage: (guestId: number): Promise<boolean> =>
+    ipcRenderer.invoke('harness:leaveBrowserPage', guestId),
   /** Downloads from in-app Browser pages: each goes to the Downloads folder, and how it goes. */
   onBrowserDownload: (listener: (download: BrowserDownloadMessage) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, message: unknown) => {
