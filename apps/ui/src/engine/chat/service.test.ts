@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // protocol, so what these tests feed the engine is what the server could send.
 import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
-import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
+import { PASSED_ON_PREFIX, type DomainEvent, type MethodName, type ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
@@ -811,6 +811,28 @@ describe('chat.send', () => {
     })
     await wait()
     expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
+  })
+
+  it('marks what another agent wrote, so the server takes it for no wish of the user', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Codex checked your changes.', passedOn: true }],
+      setup,
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    expect(asked('thread.sendTurn')).toMatchObject([
+      {
+        text: 'Codex checked your changes.',
+        clientSubmissionId: expect.stringMatching(new RegExp(`^${PASSED_ON_PREFIX}.`)),
+      },
+    ])
   })
 
   it('asks for a plan turn in plan mode, and for an ordinary one out of it', async () => {

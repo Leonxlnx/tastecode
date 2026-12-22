@@ -1186,6 +1186,12 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  * single source of truth that the server routes against and the client calls.
  */
 /** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
+/**
+ * How the `clientSubmissionId` of a message starts whose words another agent wrote and the
+ * user sends on, such as what a check found. A provider named in it is no wish of the user's.
+ */
+export const PASSED_ON_PREFIX = 'local:passed-on:'
+
 /** How often a chat's agent is sent back to work, when the user does not say. */
 export const UNTIL_ROUNDS = 5
 /** The most the user can ask for. */

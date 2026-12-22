@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CLAUDE_MCP_CAPABILITIES } from '@harness/adapter-claude-code/capabilities'
 import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
 import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
-import type { Capabilities, DomainEvent, Item, ProviderId } from '@harness/contracts'
+import {
+  PASSED_ON_PREFIX,
+  type Capabilities,
+  type DomainEvent,
+  type Item,
+  type ProviderId,
+} from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -45,6 +51,9 @@ class FakeSession implements AgentSession {
     this.sent.push(text)
     this.planned.push(options?.plan === true)
     return this.turnId
+  }
+  async steer(_threadId: string, text: string): Promise<void> {
+    this.sent.push(text)
   }
   async interrupt(): Promise<void> {
     this.interrupted = true
@@ -682,6 +691,35 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
     ).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
     await until(() => h.sessions[1]?.sent.length === 1)
     expect(h.started[1]!.provider).toBe('opencode')
+  })
+
+  it('takes what another agent found, which the user sends on, for no such wish', async () => {
+    const h = harness({ otherProviders: false })
+    await h.orchestrator.listModels('opencode')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const session = h.sessions[0]!
+    session.capabilities = { ...CAPABILITIES, steer: true }
+    const start = () =>
+      callTool(h.started[0]!.options, 'start_agent', { provider: 'opencode', task: 'Review a.ts' })
+    const found = 'OpenCode checked your changes and found this.'
+
+    await h.orchestrator.submitTurn(parent.id, found, [], {}, `${PASSED_ON_PREFIX}1`)
+    session.emit({
+      type: 'turn.started',
+      turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    expect(session.sent[0]).toContain(found)
+    expect((await start()).error).toContain('only allowed when the user')
+
+    // Nor when it goes into the turn that runs.
+    const id = `${PASSED_ON_PREFIX}2`
+    await h.orchestrator.submitTurn(parent.id, found, [], {}, id)
+    await h.orchestrator.steerQueuedTurn(parent.id, id)
+    expect(session.sent).toHaveLength(2)
+    expect((await start()).error).toContain('only allowed when the user')
+    expect(h.started).toHaveLength(1)
   })
 })
 

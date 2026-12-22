@@ -1239,7 +1239,8 @@ place is ours (`settings/place.ts`).
 - `chat/Check.tsx` with `styles/features/check.css` (ours): the button on a turn's line, its
   menu of agents and the card under the turn. `chat/items.tsx`: `Act` takes `menu` (the button
   a menu hangs from) and hands its click on; `Turn` takes `checks`, drawn after its line.
-  `chat/ChatView.tsx`: a turn's `more` is `flow.turn(...)` and it gets `checks`.
+  `chat/ChatView.tsx`: a turn's `more` is `flow.turn(...)` and it gets `checks`; `say` marks
+  what a check found as another agent's words (`passedOn` on a `ChatPart`).
 - `agents.ts`: `useAgentsSay`, a yes or no about the agents, for rows that draw only when it
   changes.
 

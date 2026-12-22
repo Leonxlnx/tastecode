@@ -4,6 +4,7 @@ import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
   BackgroundTaskSchema,
   DEFAULT_ACCOUNT_ID,
+  PASSED_ON_PREFIX,
   ProviderIdSchema,
   PRODUCT_NAME,
 } from '@harness/contracts'
@@ -4123,6 +4124,17 @@ export class Orchestrator {
     return { answer, error, changedPaths }
   }
 
+  /**
+   * Keeps the words the user sent; whatever the prompt carries in front of them is not theirs.
+   * Nor is what a command printed that the app sends on, or what another agent wrote and the
+   * user passes on: both can name any provider.
+   */
+  #noteUserPrompt(threadId: string, text: string, submissionId: string | undefined): void {
+    if (submissionId?.startsWith(UNTIL_PROMPT_PREFIX)) return
+    if (submissionId?.startsWith(PASSED_ON_PREFIX)) return
+    this.#latestUserPrompts.set(threadId, text)
+  }
+
   async sendTurn(
     threadId: string,
     text: string,
@@ -4130,9 +4142,7 @@ export class Orchestrator {
     options: TurnOptions = {},
     submission?: UserSubmission,
   ): Promise<string> {
-    // The words the user sent; whatever the prompt carries in front of them is not theirs,
-    // nor is what a command printed that the app sends on (it can name any provider).
-    if (!submission?.id.startsWith(UNTIL_PROMPT_PREFIX)) this.#latestUserPrompts.set(threadId, text)
+    this.#noteUserPrompt(threadId, text, submission?.id)
     if (options.plan) this.#planAsked.add(threadId)
     else this.#planAsked.delete(threadId)
     // Creatify's marker is no file. It asks for the creative skills note behind
@@ -4792,7 +4802,7 @@ export class Orchestrator {
       this.#notifyQueue(threadId)
     }
     try {
-      this.#latestUserPrompts.set(threadId, item.text)
+      this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId)
       // A prompt queued with Creatify on (or, before it, Design mode) carries TasteCode's
       // marker. It is no file: an agent handed it as one tries to read tastecode://….
       await session.steer(

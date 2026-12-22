@@ -376,7 +376,7 @@ const ChatRow = memo(function ChatRow({
   info: ChatInfo | null
   queue: Queue
   points: Points
-  say: (text: string) => void
+  say: (text: string, passedOn?: true) => void
   fork: (at: { before: string } | { after: string }) => void
   onChanges: () => void
   /** A run of steps: the one the agent is in now. */
@@ -459,7 +459,7 @@ const ChatRow = memo(function ChatRow({
           onSay={say}
           more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item.id)}
-          checks={flow.checks(item, say)}
+          checks={flow.checks(item, (text) => say(text, true))}
           folded={folded}
         />
       )
@@ -856,8 +856,8 @@ export function ChatView({
     )
   }
 
-  const say = (text: string) => {
-    if (info) sendMessage(id, [{ text }], info.setup)
+  const say = (text: string, passedOn?: true) => {
+    if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], info.setup)
   }
   const fork = (at: { before: string } | { after: string }) => {
     const made = forkChat(id, at)

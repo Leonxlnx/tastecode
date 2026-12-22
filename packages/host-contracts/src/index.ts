@@ -445,7 +445,8 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  | { text: string }
+  /** `passedOn`: another agent's words, which you send on (TasteCode's, chat/Check.tsx). */
+  | { text: string; passedOn?: true }
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
