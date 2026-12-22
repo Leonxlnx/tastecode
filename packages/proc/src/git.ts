@@ -90,11 +90,11 @@ const NO_HOOKS = ['core.hooksPath', NULL_DEVICE] as const
 function configVariables(
   env: NodeJS.ProcessEnv,
   entries: ReadonlyArray<readonly [string, string]>,
-): Record<string, string> {
+): NodeJS.ProcessEnv {
   const first = Number(env['GIT_CONFIG_COUNT'] ?? 0)
   // Git refuses to run at all with a malformed count, so there is nothing to add to.
   if (!Number.isSafeInteger(first) || first < 0) return {}
-  const added: Record<string, string> = { GIT_CONFIG_COUNT: String(first + entries.length) }
+  const added: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: String(first + entries.length) }
   entries.forEach(([key, value], index) => {
     added[`GIT_CONFIG_KEY_${first + index}`] = key
     added[`GIT_CONFIG_VALUE_${first + index}`] = value
@@ -103,7 +103,7 @@ function configVariables(
 }
 
 /** For a tool that runs git itself (gh): the settings above, and no hooks. */
-export function gitGuardEnvironment(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function gitGuardEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return configVariables(env, [...ALWAYS, NO_HOOKS])
 }
 
@@ -122,10 +122,9 @@ const SHOWS_DIFF = new Set(['diff', 'show', 'log'])
 const READS_SUBMODULES = new Set(['diff', 'status'])
 
 /** The command line of a guarded command, and which submodules git will still look into. */
-export function guardedArgs(args: readonly string[]): {
-  args: string[]
-  submodules: SubmoduleScan
-} {
+type GuardedCommand = { args: string[]; submodules: SubmoduleScan }
+
+export function guardedArgs(args: readonly string[]): GuardedCommand {
   const at = commandIndex(args)
   const command = args[at] ?? ''
   const rest = args.slice(at + 1)
