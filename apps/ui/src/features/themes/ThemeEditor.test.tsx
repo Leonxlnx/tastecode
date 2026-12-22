@@ -44,7 +44,7 @@ afterEach(() => {
   page.remove()
 })
 
-async function open(from = 'pines') {
+async function open(from = 'signal') {
   vi.resetModules()
   const look = await import('../../theme')
   const store = await import('./store')
@@ -150,14 +150,14 @@ describe('the editor', () => {
     await type('Accent colour', '#ff8800')
     await press(button('Ask an agent'))
     expect(written()).toMatchObject({ accent: '#ff8800' })
-    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('“My Pines” (its id is my-pines)'))
+    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('“My Signal” (its id is my-signal)'))
   })
 
   it('deletes the theme and says where Undo is', async () => {
     const app = await open()
     await press(button('Delete'))
     expect(app.editorView()).toBeUndefined()
-    expect(app.themesView().leaving?.id).toBe('my-pines')
+    expect(app.themesView().leaving?.id).toBe('my-signal')
     expect(onDeleted).toHaveBeenCalled()
   })
 })

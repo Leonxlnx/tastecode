@@ -37,7 +37,7 @@ float branch(vec2 p, vec2 root, float lean, float t, float soft) {
     vec2 l = spin(q - vec2(along, 0.22 * along * along), side * (0.85 - 0.35 * along) + shake);
     float far = 0.235 * (1.0 - 0.55 * along);
     float u = clamp(l.x / far, 0.0, 1.0);
-    float half_ = 0.23 * far * sin(3.1416 * pow(u, 0.70)) - soft * 0.7 * step(0.97, u);
+    float half_ = 0.23 * far * sin(3.1416 * pow(u, 0.70)) - soft * 0.7 * smoothstep(0.55, 1.0, u);
     float leaf = smoothstep(soft, -soft, abs(l.y - 0.10 * far * u * u) - half_);
     shade = max(shade, leaf * smoothstep(-soft, soft, l.x) * smoothstep(far + soft, far - soft, l.x));
   }
@@ -64,10 +64,10 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   leaf = max(leaf, branch(p, vec2(-0.05, 0.02), 0.62, t, blur * 1.6) * 0.8);
   sun *= 1.0 - leaf;
   float pass = 0.90 + 0.10 * sin(t * 0.10);
-  // Shadows on a warm wall are a little cool.
-  vec3 shade = mix(base, vec3(0.55, 0.52, 0.49), 0.24);
+  // Shadows on a warm wall are a little cool. By night it is the moon that comes in.
+  vec3 shade = dark ? base * 0.74 : mix(base, vec3(0.55, 0.52, 0.49), 0.24);
   vec3 low = mix(shade, base, 0.35 * away);
-  vec3 bright = mix(base, vec3(1.0, 0.985, 0.94), 0.8);
+  vec3 bright = dark ? mix(base, text, mix(0.20, 0.10, away)) : mix(base, vec3(1.0, 0.985, 0.94), 0.8);
   return mix(low, bright, sun * pass) + (hash(px) - 0.5) / 160.0;
 }
 `,

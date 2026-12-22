@@ -1,21 +1,29 @@
 import type { BuiltInSource } from './source.js'
 
+const WALLPAPER = {
+  program: 'pines.glsl',
+  sliders: {
+    mist: { label: 'Mist', min: 0, max: 1, step: 0.05, value: 0.6 },
+    wind: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.35 },
+  },
+}
+
 export const PINES: BuiltInSource = {
   source: {
     name: 'Pines',
-    look: 'dark',
-    base: '#0c1713',
-    text: '#dde8df',
-    accent: '#cfe08a',
+    look: 'both',
     corners: 1,
-    wallpaper: {
-      program: 'pines.glsl',
-      still: '#0c1713',
-      shade: 34,
-      sliders: {
-        mist: { label: 'Mist', min: 0, max: 1, step: 0.05, value: 0.6 },
-        wind: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.35 },
-      },
+    dark: {
+      base: '#0c1713',
+      text: '#dde8df',
+      accent: '#cfe08a',
+      wallpaper: { ...WALLPAPER, still: '#0c1713', shade: 34 },
+    },
+    light: {
+      base: '#f3f7f3',
+      text: '#16221c',
+      accent: '#2c6a4c',
+      wallpaper: { ...WALLPAPER, still: '#f3f7f3', shade: 30 },
     },
   },
   program: `// Mist moving between the slopes of a forest, the far ones pale and the near ones dark.
@@ -43,9 +51,12 @@ float wood(vec2 p, float n, float foot, float rise, float wide, float tall) {
 
 vec3 paint(vec2 uv, vec2 px, float t) {
   vec2 p = vec2(uv.x * size.x / size.y, uv.y);
-  vec3 pale = vec3(0.50, 0.66, 0.57);
+  // By day the mist is the light part, and only the nearest trees stand dark in it.
+  vec3 pale = dark ? vec3(0.50, 0.66, 0.57) : vec3(0.58, 0.72, 0.66);
+  vec3 deep = dark ? base * 0.36 : mix(base, vec3(0.14, 0.27, 0.22), 0.66);
+  vec3 far = mix(base, pale, dark ? 0.30 : 0.50);
   float up = smoothstep(0.25, 1.0, uv.y);
-  vec3 colour = mix(mix(base, pale, 0.42), base * 0.80, sqrt(up));
+  vec3 colour = mix(mix(base, pale, dark ? 0.42 : 0.34), dark ? base * 0.80 : base, sqrt(up));
   for (int i = 0; i < 6; i++) {
     float n = float(i);
     float near = n / 5.0;
@@ -53,14 +64,14 @@ vec3 paint(vec2 uv, vec2 px, float t) {
     float rise = mix(0.10, 0.17, near);
     float tall = mix(0.030, 0.26, near * near);
     float wide = mix(0.012, 0.085, near * near);
-    vec3 tree = mix(mix(base, pale, 0.30), base * 0.36, pow(near, 0.62));
+    vec3 tree = mix(far, deep, pow(near, dark ? 0.62 : 1.10));
     float w = wood(p, n, foot, rise, wide, tall);
     colour = mix(colour, tree, w);
     float line = foot + rise * slope(p.x, n);
     float drift = fbm(vec2(p.x * 1.4 - t * wind * (0.02 + 0.02 * n) + n * 9.0, p.y * 4.5 + n * 3.0));
     float low = smoothstep(line + 0.07, line - 0.10, p.y);
     float veil = low * smoothstep(0.30, 0.72, drift) * mist * mix(1.0, 0.55, near);
-    colour = mix(colour, mix(base, pale, mix(0.46, 0.26, near)), veil);
+    colour = mix(colour, mix(base, pale, dark ? mix(0.46, 0.26, near) : mix(0.20, 0.30, near)), veil);
   }
   return colour + (hash(px) - 0.5) / 200.0;
 }

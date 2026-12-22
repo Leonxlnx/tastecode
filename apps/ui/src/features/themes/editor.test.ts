@@ -13,8 +13,8 @@ vi.mock('../../host', async () => {
 const sheet = () => document.getElementById('yl-theme')?.textContent ?? ''
 const server = () => line.host!.themes()
 
-/** The app as it starts, with a copy of Pines open in the editor. */
-async function open(from = 'pines') {
+/** The app as it starts, with a copy of Signal open in the editor. */
+async function open(from = 'signal') {
   vi.resetModules()
   const look = await import('../../theme')
   const store = await import('./store')
@@ -39,9 +39,9 @@ afterEach(() => vi.useRealTimers())
 describe('making a theme of one’s own', () => {
   it('copies the one there is, puts it on and opens it', async () => {
     const app = await open()
-    expect(app.editorView()).toMatchObject({ id: 'my-pines', dirty: false, canUndo: false })
-    expect(app.themesView().selection.dark).toBe('my-pines')
-    expect(app.themesView().current.dark.name).toBe('My Pines')
+    expect(app.editorView()).toMatchObject({ id: 'my-signal', dirty: false, canUndo: false })
+    expect(app.themesView().selection.dark).toBe('my-signal')
+    expect(app.themesView().current.dark.name).toBe('My Signal')
   })
 
   it('finds a name nobody has', async () => {
@@ -118,6 +118,18 @@ describe('light and dark', () => {
   })
 })
 
+describe('a theme with two looks', () => {
+  it('changes the look on screen and leaves the other as it is', async () => {
+    const app = await open('pines')
+    const day = app.editorView()!.theme.sides.light
+    app.accent('#ff8800')
+    expect(app.editorView()!.theme.sides).toMatchObject({ dark: { accent: '#ff8800' }, light: day })
+    expect(app.editorView()!.file['light']).toEqual(
+      fileOf(server().list().themes[0]!.source)!['light'],
+    )
+  })
+})
+
 describe('Save', () => {
   it('writes the file, and what was before stays one Undo away', async () => {
     const app = await open()
@@ -125,7 +137,7 @@ describe('Save', () => {
     expect(await app.saveEditor()).toBe(true)
     expect(app.editorView()).toMatchObject({ dirty: false, canUndo: true, outside: false })
     const written = server().list().themes[0]!
-    expect(fileOf(written.source)).toMatchObject({ name: 'My Pines', accent: '#ff8800' })
+    expect(fileOf(written.source)).toMatchObject({ name: 'My Signal', accent: '#ff8800' })
     app.undo()
     expect(app.editorView()?.dirty).toBe(true)
     app.closeEditor()
@@ -135,13 +147,13 @@ describe('Save', () => {
   it('takes another wallpaper of the app’s along', async () => {
     const app = await open()
     const { builtInTheme } = await import('@harness/themes')
-    const program = Object.values(builtInTheme('signal')!.programs)[0]!
+    const program = Object.values(builtInTheme('pines')!.programs)[0]!
     app.change((step) => ({
-      file: { ...step.file, wallpaper: { program: 'signal.glsl' } },
-      programs: { ...step.programs, 'signal.glsl': program },
+      file: { ...step.file, wallpaper: { program: 'pines.glsl' } },
+      programs: { ...step.programs, 'pines.glsl': program },
     }))
     expect(await app.saveEditor()).toBe(true)
-    expect(server().list().themes[0]!.programs['signal.glsl']).toBe(program)
+    expect(server().list().themes[0]!.programs['pines.glsl']).toBe(program)
   })
 
   it('says why it could not and keeps the changes', async () => {
@@ -185,7 +197,7 @@ describe('a file somebody else changes meanwhile', () => {
 
   it('closes when the theme is deleted', async () => {
     const app = await open()
-    server().delete({ id: 'my-pines' })
+    server().delete({ id: 'my-signal' })
     expect(app.editorView()).toBeUndefined()
     expect(app.themesView().current.dark.id).toBe('syntax')
   })
@@ -197,11 +209,11 @@ describe('Delete', () => {
     app.closeEditor()
     const theme = app.themesView().state.list[0]!
     await app.takeThemeAway(theme)
-    expect(app.themesView()).toMatchObject({ state: { list: [] }, leaving: { id: 'my-pines' } })
+    expect(app.themesView()).toMatchObject({ state: { list: [] }, leaving: { id: 'my-signal' } })
     expect(app.themesView().selection.dark).toBe('syntax')
     expect(server().list().themes).toHaveLength(1)
     await app.bringThemeBack()
-    expect(app.themesView().selection.dark).toBe('my-pines')
+    expect(app.themesView().selection.dark).toBe('my-signal')
     expect(app.themesView().state.list).toHaveLength(1)
 
     await app.takeThemeAway(theme)
