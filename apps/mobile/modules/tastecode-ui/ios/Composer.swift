@@ -111,6 +111,7 @@ final class ComposerView: UIView, UITextViewDelegate {
     field.text = model.drafts[draftKey] ?? ""
     show(state, force: true)
     textChanged()
+    if let paths = model.returnedPictures.removeValue(forKey: draftKey) { hold(paths) }
     registerForTraitChanges([
       UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self, FontDesignTrait.self,
     ]) { (composer: ComposerView, _: UITraitCollection) in
@@ -484,16 +485,21 @@ final class ComposerView: UIView, UITextViewDelegate {
         let taken = try await onEdit(id)
         let typed = trimmed
         setText(typed.isEmpty ? taken.text : "\(taken.text)\n\n\(field.text ?? "")")
-        let placeholder = Tabler.image("photo")
-        for path in taken.attachments where !images.contains(where: { $0.path == path }) {
-          images.append(PendingImage(image: model.images[path] ?? placeholder, path: path))
-        }
-        imagesChanged()
+        hold(taken.attachments)
         focus()
       } catch {
         problem(error.localizedDescription)
       }
     }
+  }
+
+  /// Holds pictures the computer already has.
+  private func hold(_ paths: [String]) {
+    let placeholder = Tabler.image("photo")
+    for path in paths where !images.contains(where: { $0.path == path }) {
+      images.append(PendingImage(image: model.images[path] ?? placeholder, path: path))
+    }
+    imagesChanged()
   }
 
   private func problem(_ message: String) {

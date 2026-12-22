@@ -1,7 +1,8 @@
 import type { ApprovalMode } from '@harness/contracts'
 import { connection, projects, sessions } from './app'
 import { preferences, type SourceRef } from './catalog'
-import type { ThreadSession } from './thread-session'
+import { IndeterminateError } from '../link/errors'
+import { message, START_TIMEOUT_MS } from './thread-session'
 
 export type NewChatChoice = {
   projectPath: string
@@ -35,25 +36,32 @@ export function titleFrom(text: string): string {
  * Starts a chat and sends its first prompt, the way the desktop does: start,
  * name it after the prompt, send, then let the background model write a better
  * title. The session exists before the prompt goes out, so no event is missed.
+ *
+ * Once the chat exists it is always given back, with what went wrong with the
+ * prompt: trying again in it must not start a second chat.
  */
 export async function startChat(
   choice: NewChatChoice,
   text: string,
   attachments: string[],
-): Promise<{ threadId: string; session: ThreadSession }> {
+): Promise<{ threadId: string; error: string | null }> {
   const { source } = choice
-  const { threadId } = await connection.request('thread.start', {
-    provider: source.provider,
-    workspacePath: choice.projectPath,
-    approval: choice.approval,
-    ...(source.agent ? { agent: source.agent } : {}),
-    ...(source.connectionId ? { connectionId: source.connectionId } : {}),
-    ...(source.accountId ? { accountId: source.accountId } : {}),
-    ...(choice.model ? { model: choice.model } : {}),
-    ...(choice.effort ? { effort: choice.effort } : {}),
-    ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
-    ...(choice.isolate ? { isolate: true } : {}),
-  })
+  const { threadId } = await connection.request(
+    'thread.start',
+    {
+      provider: source.provider,
+      workspacePath: choice.projectPath,
+      approval: choice.approval,
+      ...(source.agent ? { agent: source.agent } : {}),
+      ...(source.connectionId ? { connectionId: source.connectionId } : {}),
+      ...(source.accountId ? { accountId: source.accountId } : {}),
+      ...(choice.model ? { model: choice.model } : {}),
+      ...(choice.effort ? { effort: choice.effort } : {}),
+      ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
+      ...(choice.isolate ? { isolate: true } : {}),
+    },
+    START_TIMEOUT_MS,
+  )
   // The computer keeps the chat's setup from here on; this only seeds the next new chat.
   rememberNewChatChoice(choice)
   projects.touch(threadId)
@@ -82,8 +90,14 @@ export async function startChat(
       },
       localId,
     )
+    return { threadId, error: null }
+  } catch (error) {
+    // Without an answer the prompt may be running: only one that is not goes back to be sent again.
+    if (error instanceof IndeterminateError && (await session.arrived(localId))) {
+      return { threadId, error: null }
+    }
+    return { threadId, error: message(error) }
   } finally {
     sessions.release(threadId)
   }
-  return { threadId, session }
 }

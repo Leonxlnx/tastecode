@@ -27,6 +27,8 @@ final class AppModel {
   @ObservationIgnored private var nextRequest = 0
   /// What was typed but not sent, per chat, while the app runs.
   @ObservationIgnored var drafts: [String: String] = [:]
+  /// Pictures of a new chat's first prompt that was not sent, by path, for the chat's composer to hold.
+  @ObservationIgnored var returnedPictures: [String: [String]] = [:]
   /// Pictures in chats, by the path the computer keeps them under: the ones
   /// this phone attached, and the ones read from the computer to show.
   var images: [String: UIImage] = [:]

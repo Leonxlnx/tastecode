@@ -38,6 +38,8 @@ const NEWEST_TURNS = 12
 const OLDER_TURNS = 20
 /** Streamed text reaches the screen at most this often. */
 const DELTA_FRAME_MS = 60
+/** A turn is confirmed once its agent runs, and a cold start can take over a minute. */
+export const START_TIMEOUT_MS = 120_000
 
 export type TurnOptions = { model?: string; effort?: string; serviceTier?: string }
 
@@ -328,15 +330,19 @@ export class ThreadSession {
       })
     }
     try {
-      const result = await this.connection.request('thread.sendTurn', {
-        threadId: this.threadId,
-        text,
-        clientSubmissionId: id,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(options.model ? { model: options.model } : {}),
-        ...(options.effort ? { effort: options.effort } : {}),
-        ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
-      })
+      const result = await this.connection.request(
+        'thread.sendTurn',
+        {
+          threadId: this.threadId,
+          text,
+          clientSubmissionId: id,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.effort ? { effort: options.effort } : {}),
+          ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
+        },
+        START_TIMEOUT_MS,
+      )
       if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
       if (result.queued) {
         this.#model.removeLocalMessage(id)
@@ -357,6 +363,12 @@ export class ThreadSession {
       }
       throw error
     }
+  }
+
+  /** Whether the computer has a prompt whose answer was lost, asked once the link is back. */
+  async arrived(id: string): Promise<boolean> {
+    await this.resync()
+    return this.#model.view().items.some((item) => item.id === id && item.turnId !== '')
   }
 
   async interrupt(): Promise<void> {

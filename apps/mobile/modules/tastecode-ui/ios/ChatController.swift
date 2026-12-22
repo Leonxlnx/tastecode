@@ -206,7 +206,12 @@ final class NewChatController: UIViewController {
         do {
           let chat = try await model.request(
             StartedChat.self, ["type": "newChat.start", "text": text, "attachments": attachments])
-          self?.started(chat.threadId)
+          if chat.error != nil {
+            // The chat exists, so its composer gets the prompt back: trying again must not start another.
+            model.drafts[chat.threadId] = text
+            model.returnedPictures[chat.threadId] = attachments
+          }
+          self?.started(chat)
         } catch {
           self?.pending = nil
           throw error
@@ -280,12 +285,13 @@ final class NewChatController: UIViewController {
     present(browser, animated: true)
   }
 
-  private func started(_ threadId: String) {
+  private func started(_ chat: StartedChat) {
     guard let navigation = navigationController else { return }
     var stack = navigation.viewControllers
     guard let index = stack.firstIndex(of: self) else { return }
-    stack[index] = ChatController(threadId: threadId)
+    stack[index] = ChatController(threadId: chat.threadId)
     navigation.setViewControllers(stack, animated: false)
+    if let error = chat.error { navigation.showProblem(error) }
   }
 }
 

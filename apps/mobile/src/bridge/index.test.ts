@@ -82,7 +82,7 @@ vi.mock('../../modules/tastecode-ui', () => ({
 }))
 
 const { startBridge } = await import('./index')
-const { projects, startLink } = await import('../state/app')
+const { catalog, connection, projects, startLink } = await import('../state/app')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
@@ -96,13 +96,31 @@ function open(host = '192.168.1.2'): void {
   })
 }
 
+/** The link drops and comes back, as on a change of network. */
+async function reconnect(): Promise<void> {
+  native.emit('onLinkState', {
+    attempt: native.attempt,
+    state: 'closed',
+    error: 'The link closed',
+    code: 'closed',
+  })
+  connection.reconnectNow()
+  open()
+  await settle()
+}
+
 let nextAction = 0
 
-/** What a screen asks for, with the answer it gets. */
-async function act(action: Action): Promise<{ result: unknown; error: string | null } | undefined> {
+/** What a screen asks for; its answer lands in `native.results`. */
+function ask(action: Action): string {
   nextAction += 1
   const id = `a${nextAction}`
   native.emit('onAction', { id, action: JSON.stringify(action) })
+  return id
+}
+
+async function act(action: Action): Promise<{ result: unknown; error: string | null } | undefined> {
+  const id = ask(action)
   await settle()
   return native.results.get(id)
 }
@@ -130,24 +148,25 @@ const patches = (threadId: string) =>
     .filter((update) => update.key === `thread:${threadId}`)
     .map((update) => update.value as ThreadPatch)
 
-const history = {
-  events: [
-    {
-      seq: 1,
-      event: {
-        type: 'item.completed',
-        item: {
-          id: 'u',
-          turnId: 't1',
-          type: 'message',
-          role: 'user',
-          status: 'completed',
-          text: 'Hi',
-          createdAt: 1,
-        },
-      },
+/** A prompt as the computer keeps it once its turn began. */
+const prompted = (id: string) => ({
+  seq: 1,
+  event: {
+    type: 'item.completed',
+    item: {
+      id,
+      turnId: 't1',
+      type: 'message',
+      role: 'user',
+      status: 'completed',
+      text: 'Hi',
+      createdAt: 1,
     },
-  ],
+  },
+})
+
+const history = {
+  events: [prompted('u')],
   running: false,
   page: { olderCursor: null, snapshotSeq: 1 },
 }
@@ -264,5 +283,53 @@ describe('the screens and the computer', () => {
     await act({ type: 'thread.open', threadId: 'fresh' })
     await vi.waitFor(() => expect(asked('projects.list')).toHaveLength(1))
     await act({ type: 'thread.close', threadId: 'fresh' })
+  })
+
+  it.each([
+    [
+      'gives the prompt back',
+      'lost',
+      'The link to the computer dropped. It may still have done it.',
+    ],
+    ['keeps a prompt that arrived', 'arrived', null],
+  ])('opens a new chat whose first send was not confirmed and %s', async (_, threadId, error) => {
+    projects.state.set((current) => ({
+      ...current,
+      projects: [{ path: '/p', name: 'p', pinned: false, createdAt: 1, sessions: [] }],
+    }))
+    const model = { id: 'm', displayName: 'M', isDefault: true }
+    catalog.state.set({
+      status: 'ready',
+      sources: [
+        {
+          provider: 'codex',
+          key: 'codex',
+          name: 'Codex',
+          capabilities: undefined,
+          status: 'ready',
+          models: [{ ...model, reasoningEfforts: [], serviceTiers: [] }],
+        },
+      ],
+    })
+    let recorded: object[] = []
+    native.answer = (request) => {
+      if (request.method === 'thread.start') return { threadId }
+      if (request.method === 'thread.history') return { events: recorded, running: false }
+      if (request.method !== 'thread.sendTurn') return computer(request)
+      if (threadId === 'arrived')
+        recorded = [prompted(String(request.params['clientSubmissionId']))]
+      return undefined
+    }
+    const starting = ask({ type: 'newChat.start', text: 'Do it', attachments: [] })
+    await settle()
+    await reconnect()
+    expect(native.results.get(starting)).toEqual({
+      result: { threadId, error },
+      error: null,
+    })
+    await act({ type: 'thread.open', threadId })
+    expect(patches(threadId).at(-1)?.meta.status).toBe('ready')
+    expect(asked('thread.start')).toHaveLength(1)
+    await act({ type: 'thread.close', threadId })
   })
 })

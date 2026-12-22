@@ -578,4 +578,21 @@ describe('thread session', () => {
     expect(session.state.get()).toMatchObject({ loadingOlder: false, olderCursor: 'second' })
     session.dispose()
   })
+
+  it('gives an agent two minutes to start, as the desktop does', async () => {
+    const fake = fakeConnection(async (method) => {
+      if (method === 'thread.queue') return { items: [], canSteer: false }
+      if (method === 'thread.sendTurn') return { queued: false, turnId: 'turn-1' }
+      return { events: [], running: false }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    await session.send('hello', [], {})
+    expect(fake.connection.request).toHaveBeenCalledWith(
+      'thread.sendTurn',
+      expect.objectContaining({ text: 'hello' }),
+      120_000,
+    )
+    session.dispose()
+  })
 })
