@@ -527,13 +527,16 @@ final class ImageBlockView: UIView {
   required init?(coder: NSCoder) { fatalError() }
 
   func apply(_ layout: ImageLayout, context: TranscriptContext?) {
+    let previous = self.layout?.key
     self.layout = layout
     self.context = context
     accessibilityLabel = layout.alt.isEmpty ? "Picture" : layout.alt
     isAccessibilityElement = true
     switch layout.state {
     case .loaded:
-      let image = context?.image(for: layout.key)
+      // The one shown here stays when it had to leave memory; otherwise it is loaded again.
+      let image = context?.image(for: layout.key) ?? (previous == layout.key ? picture.image : nil)
+      if image == nil { context?.loadImage(layout) }
       if picture.image !== image {
         picture.image = image
         if image != nil, picture.alpha == 0 {
@@ -542,7 +545,8 @@ final class ImageBlockView: UIView {
       }
       picture.frame = layout.frame
       picture.setHiddenIfChanged(false)
-      placeholder.setHiddenIfChanged(true)
+      placeholder.setHiddenIfChanged(image != nil)
+      placeholder.frame = layout.frame
       spinner.setAnimating(false)
       icon.setHiddenIfChanged(true)
       label.setHiddenIfChanged(true)

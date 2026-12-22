@@ -13,9 +13,11 @@ struct SetupActions {
 /// A picture on its way to the computer, shown in the composer until it is sent.
 struct PendingImage: Identifiable {
   let id = UUID()
-  let image: UIImage
+  var image: UIImage
   var path: String?
   var failed = false
+  /// Stands in for a picture this phone does not have.
+  var isPlaceholder = false
 }
 
 /// What the composer shows, as a chat or the new chat hands it over.
@@ -450,7 +452,7 @@ final class ComposerView: UIView, UITextViewDelegate {
     let kept = images
     let paths = kept.compactMap(\.path)
     for image in kept {
-      if let path = image.path { model.images[path] = image.image }
+      if let path = image.path, !image.isPlaceholder { model.images[path] = image.image }
     }
     sending = true
     setText("")
@@ -502,9 +504,10 @@ final class ComposerView: UIView, UITextViewDelegate {
 
   /// Holds pictures the computer already has.
   private func hold(_ paths: [String]) {
-    let placeholder = Tabler.image("photo")
     for path in paths where !images.contains(where: { $0.path == path }) {
-      images.append(PendingImage(image: model.images[path] ?? placeholder, path: path))
+      let image = model.images[path]
+      images.append(
+        PendingImage(image: image ?? Tabler.image("photo"), path: path, isPlaceholder: image == nil))
     }
     imagesChanged()
   }
@@ -535,7 +538,8 @@ final class ComposerView: UIView, UITextViewDelegate {
       // Taken out again while it waited.
       guard images.contains(where: { $0.id == pending.id }) else { return }
       do {
-        guard let data = image.scaledForUpload().jpegData(compressionQuality: 0.8) else {
+        let scaled = image.scaledForUpload()
+        guard let data = scaled.jpegData(compressionQuality: 0.8) else {
           throw ActionError(message: "That picture could not be prepared.")
         }
         let saved = try await model.request(
@@ -544,6 +548,8 @@ final class ComposerView: UIView, UITextViewDelegate {
         )
         if let index = images.firstIndex(where: { $0.id == pending.id }) {
           images[index].path = saved.path
+          // The chat keeps what was sent, not the photo at its full size.
+          images[index].image = scaled
         }
       } catch {
         images.removeAll { $0.id == pending.id }

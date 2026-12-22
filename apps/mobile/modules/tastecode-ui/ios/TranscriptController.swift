@@ -709,8 +709,7 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
 
   private func imageSizes() -> ImageSizes {
     var sizes = ImageSizes()
-    for (key, image) in model.images { sizes.loaded[key] = image.size }
-    for (key, size) in RemoteImages.shared.sizes() { sizes.loaded[key] = size }
+    sizes.loaded = model.images.sizes.merging(RemoteImages.shared.sizes()) { _, remote in remote }
     sizes.missing = model.missingImages.union(RemoteImages.shared.failures())
     return sizes
   }
@@ -915,13 +914,13 @@ final class GradientView: UIView {
 @MainActor
 final class RemoteImages {
   static let shared = RemoteImages()
-  private var images: [String: UIImage] = [:]
+  private let images = PictureStore()
   private var failed: Set<String> = []
   private var waiting: [String: [() -> Void]] = [:]
 
   func image(_ key: String) -> UIImage? { images[key] }
   func failed(_ key: String) -> Bool { failed.contains(key) }
-  func sizes() -> [String: CGSize] { images.mapValues(\.size) }
+  func sizes() -> [String: CGSize] { images.sizes }
   func failures() -> Set<String> { failed }
   func forgetFailures() { failed = [] }
 
@@ -936,11 +935,12 @@ final class RemoteImages {
       let image: UIImage?
       do {
         let (data, _) = try await URLSession.shared.data(from: url)
-        image = await Task.detached { UIImage(data: data)?.preparingForDisplay() }.value
+        image = await Task.detached { UIImage(data: data)?.scaledForUpload().preparingForDisplay() }.value
       } catch {
         image = nil
       }
-      if let image { images[key] = image } else { failed.insert(key) }
+      images[key] = image
+      if image == nil { failed.insert(key) }
       let callbacks = waiting.removeValue(forKey: key) ?? []
       callbacks.forEach { $0() }
     }

@@ -31,7 +31,7 @@ final class AppModel {
   @ObservationIgnored var returnedPictures: [String: [String]] = [:]
   /// Pictures in chats, by the path the computer keeps them under: the ones
   /// this phone attached, and the ones read from the computer to show.
-  var images: [String: UIImage] = [:]
+  let images = PictureStore()
   @ObservationIgnored private var loadingImages: Set<String> = []
   /// Paths the computer could not give, so a row does not ask again and again.
   private(set) var missingImages: Set<String> = []
@@ -174,12 +174,10 @@ final class AppModel {
         let scaled = image.scaledForUpload()
         return scaled.preparingForDisplay() ?? scaled
       }.value
-      guard let decoded else {
-        missingImages.insert(path)
-        return
-      }
       images[path] = decoded
+      if decoded == nil { missingImages.insert(path) }
     } catch {
+      images[path] = nil
       missingImages.insert(path)
     }
   }
@@ -217,6 +215,33 @@ final class AppModel {
     else { return false }
     emit(id, json)
     return true
+  }
+}
+
+/// Decoded pictures, up to a limit; iOS empties it when memory runs short. One
+/// that went is loaded again when it is shown, and its size stays known, so its
+/// row keeps its height meanwhile.
+@MainActor
+final class PictureStore {
+  private let cache = NSCache<NSString, UIImage>()
+  private(set) var sizes: [String: CGSize] = [:]
+
+  init() {
+    // About twenty pictures at the size they are sent in.
+    cache.totalCostLimit = 256 * 1024 * 1024
+  }
+
+  subscript(key: String) -> UIImage? {
+    get { cache.object(forKey: key as NSString) }
+    set {
+      sizes[key] = newValue?.size
+      if let newValue {
+        let bytes = newValue.size.width * newValue.size.height * newValue.scale * newValue.scale * 4
+        cache.setObject(newValue, forKey: key as NSString, cost: Int(bytes))
+      } else {
+        cache.removeObject(forKey: key as NSString)
+      }
+    }
   }
 }
 
