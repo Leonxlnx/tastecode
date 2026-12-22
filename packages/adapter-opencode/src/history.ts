@@ -97,7 +97,7 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   )
 }
 
-function hasTable(db: DatabaseSync, name: string): boolean {
+export function hasTable(db: DatabaseSync, name: string): boolean {
   return (
     db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !==
     undefined
