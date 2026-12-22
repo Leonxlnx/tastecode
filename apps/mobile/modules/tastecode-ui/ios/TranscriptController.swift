@@ -652,7 +652,11 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
       store.meta?.loadingOlder != true
     else { return }
     askedForOlder = true
-    model.send(["type": "thread.loadOlder", "threadId": store.id])
+    Task { [weak self, model, store] in
+      _ = try? await model.request(["type": "thread.loadOlder", "threadId": store.id])
+      // Also when it failed: scrolling to the row again asks again.
+      self?.askedForOlder = false
+    }
   }
 
   func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool { false }

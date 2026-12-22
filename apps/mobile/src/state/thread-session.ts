@@ -281,7 +281,9 @@ export class ThreadSession {
         loadingOlder: false,
       })
     } catch (error) {
-      this.#patch({ loadingOlder: false, error: message(error) })
+      this.#patch({ loadingOlder: false })
+      // The list hears of it, so scrolling up asks again.
+      throw error
     }
   }
 

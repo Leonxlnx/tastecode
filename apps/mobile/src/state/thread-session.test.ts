@@ -520,4 +520,33 @@ describe('thread session', () => {
     await expect(session.takeQueued('local:b')).rejects.toThrow('already started')
     session.dispose()
   })
+
+  it('says when an older page could not be read, so the list can ask again', async () => {
+    let refuse = true
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.queue') return { items: [], canSteer: false }
+      const page = params['page'] as { before?: string } | undefined
+      if (page?.before === undefined) {
+        return {
+          events: [{ seq: 5, event: reply('new', 'new') }],
+          running: false,
+          page: { olderCursor: 'older', snapshotSeq: 5 },
+        }
+      }
+      if (refuse) throw new IndeterminateError('dropped')
+      return {
+        events: [{ seq: 1, event: reply('old', 'old') }],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 5 },
+      }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    await expect(session.loadOlder()).rejects.toThrow('dropped')
+    expect(session.state.get()).toMatchObject({ loadingOlder: false, olderCursor: 'older' })
+    refuse = false
+    await session.loadOlder()
+    expect(session.state.get().view.items.map((item) => item.id)).toEqual(['old', 'new'])
+    session.dispose()
+  })
 })
