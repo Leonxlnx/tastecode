@@ -140,6 +140,13 @@ function hashFolder(folder: string): string {
 
 const PROMPT = 'Make the cart survive a sign-out.'
 
+/** Starts a group and waits until each of its runs was started; `start` answers before that. */
+async function startAll(groups: RunGroups, ...request: Parameters<RunGroups['start']>) {
+  const { id } = await groups.start(...request)
+  await groups.whenStarted(id)
+  return (await groups.get(id))!
+}
+
 /** Whether two paths are the same folder (macOS hands out /var for /private/var, Windows runners an 8.3 short name). */
 function isFolder(a: string, b: string): boolean {
   try {
@@ -164,7 +171,8 @@ async function startGroup(
   count: number,
   extra: { sourceThreadId?: string } = {},
 ) {
-  const group = await groups.start(
+  const group = await startAll(
+    groups,
     {
       projectPath: repo,
       prompt: PROMPT,
@@ -403,7 +411,8 @@ describe('keeping a run', { timeout: 120_000 }, () => {
         : undefined,
     )
     const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
-    const group = await groups.start(
+    const group = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -484,7 +493,8 @@ describe('keeping a run', { timeout: 120_000 }, () => {
       /chat you started these runs from/,
     )
     fake.statuses.set('source', 'idle')
-    const busy = await groups.start(
+    const busy = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -744,7 +754,8 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
         return fake.starts.startChat(input)
       },
     }
-    const starting = groups.start(
+    const starting = startAll(
+      groups,
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       slow,
     )

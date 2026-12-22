@@ -115,6 +115,13 @@ function open(database: string): Store {
 
 const PROMPT = 'Keep the cart when a signed-out person checks out.'
 
+/** Starts a group and waits until each of its runs was started; `start` answers before that. */
+async function startAll(groups: RunGroups, ...request: Parameters<RunGroups['start']>) {
+  const { id } = await groups.start(...request)
+  await groups.whenStarted(id)
+  return (await groups.get(id))!
+}
+
 /** Every file under a folder (its .git left out) with a hash of its bytes. */
 function hashFolder(folder: string): string {
   const hash = createHash('sha256')
@@ -145,7 +152,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
 
-    const group = await groups.start(
+    const group = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -185,13 +193,40 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     )
   })
 
+  it('answers with the group before its runs have started', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const group = await groups.start(
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      {
+        ...fake.starts,
+        async startChat(input) {
+          // A checkout that takes minutes.
+          await gate
+          return fake.starts.startChat(input)
+        },
+      },
+    )
+    expect(group.runs.map((run) => run.state)).toEqual(['starting', 'starting'])
+    expect(fake.prompts).toEqual([])
+    release()
+    await groups.whenStarted(group.id)
+    const after = await groups.get(group.id)
+    expect(after?.runs.map((run) => run.state)).toEqual(['working', 'working'])
+    expect(fake.prompts).toHaveLength(2)
+  })
+
   it('keeps a run that cannot start as failed and starts the others', async () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     fake.failing.add(1)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
 
-    const group = await groups.start(
+    const group = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -210,7 +245,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -251,7 +287,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -301,7 +338,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const first = open(database)
-    const started = await new RunGroups(first.runGroups, fake.reads).start(
+    const started = await startAll(
+      new RunGroups(first.runGroups, fake.reads),
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       fake.starts,
     )
@@ -324,7 +362,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const first = open(database)
     const groups = new RunGroups(first.runGroups, fake.reads)
     let midway: Awaited<ReturnType<RunGroups['list']>> = []
-    await groups.start(
+    await startAll(
+      groups,
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       {
         ...fake.starts,
@@ -358,7 +397,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -394,7 +434,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
         }
       },
     }
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       starts,
     )
@@ -408,7 +449,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
     const before = hashFolder(repo)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -454,7 +496,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const groups = new RunGroups(open(database).runGroups, fake.reads)
     const source = await createWorktree(repo, 'source', trees)
     fake.folders.set('source', source.workPath)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,

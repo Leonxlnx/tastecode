@@ -460,7 +460,7 @@ export class RunGroups {
   readonly #backups: string
   readonly #stopWaitMs: number
   /** Groups whose runs are being started now; their unstarted runs are `starting`, not lost. */
-  readonly #starting = new Set<string>()
+  readonly #starting = new Map<string, Promise<void>>()
   /** Groups the person stopped while their runs were still being started. */
   readonly #cancelled = new Set<string>()
   /** One change at a time per group: keep, stop and removing a checkout wait for each other. */
@@ -526,9 +526,8 @@ export class RunGroups {
   }
 
   /**
-   * Store the group first, then start its runs one after another: each makes a
-   * git worktree in the same repository, and one chat's failure must not stop
-   * the rest. Every run gets the prompt as soon as its chat exists.
+   * Store the group and answer with it; its runs start behind that answer, which may
+   * take minutes in a large repository, and `list` says how far they are.
    */
   async start(request: RunGroupStart, starts: RunGroupStarts): Promise<RunGroup> {
     const active = this.#activeRuns()
@@ -550,50 +549,69 @@ export class RunGroups {
       startTarget,
       runs: request.runs,
     })
-    this.#starting.add(id)
-    try {
-      for (const [position, setup] of request.runs.entries()) {
-        if (this.#cancelled.has(id)) {
-          this.#table.update(id, position, { error: RUN_STOPPED_BEFORE_START })
-          continue
-        }
-        let threadId: string | undefined
-        try {
-          threadId = await starts.startChat({
-            projectPath: request.projectPath,
-            ...(request.baseRef ? { baseRef: request.baseRef } : {}),
-            ...(request.approval ? { approval: request.approval } : {}),
-            setup,
-          })
-          const checkout = this.#reads.checkout(threadId)
-          const baseCommit = checkout ? await this.#head(checkout.path) : undefined
-          this.#table.update(id, position, {
-            threadId,
-            ...(checkout ? { branch: checkout.branch } : {}),
-            ...(baseCommit ? { baseCommit } : {}),
-          })
-        } catch (error) {
-          this.#table.update(id, position, { error: messageOf(error) })
-          continue
-        }
-        try {
-          await starts.sendPrompt(threadId, request.prompt)
-          this.#table.update(id, position, { promptSentAt: Date.now() })
-        } catch (error) {
-          // A request that timed out may still have started the turn, and a chat
-          // that works now plainly took it: neither is a failure.
-          const busy = BUSY.has(STATES[this.#reads.status(threadId)])
-          this.#table.update(id, position, {
-            error: messageOf(error),
-            ...(busy || NO_ANSWER.test(messageOf(error)) ? { unconfirmed: true } : {}),
-          })
-        }
-      }
-    } finally {
-      this.#starting.delete(id)
-      this.#cancelled.delete(id)
-    }
+    this.#starting.set(
+      id,
+      Promise.resolve()
+        .then(() => this.#startRuns(id, request, starts))
+        .catch((error: unknown) =>
+          console.error(`[parallel] starting the runs failed: ${messageOf(error)}`),
+        )
+        .finally(() => {
+          this.#starting.delete(id)
+          this.#cancelled.delete(id)
+        }),
+    )
     return this.#view(this.#table.get(id)!)
+  }
+
+  /** Settles once each run of the group was started, or could not be. */
+  async whenStarted(groupId: string): Promise<void> {
+    await this.#starting.get(groupId)
+  }
+
+  /**
+   * One run after another: each makes a git worktree in the same repository, and
+   * one chat's failure must not stop the rest. Every run gets the prompt as soon
+   * as its chat exists.
+   */
+  async #startRuns(id: string, request: RunGroupStart, starts: RunGroupStarts): Promise<void> {
+    for (const [position, setup] of request.runs.entries()) {
+      if (this.#cancelled.has(id)) {
+        this.#table.update(id, position, { error: RUN_STOPPED_BEFORE_START })
+        continue
+      }
+      let threadId: string | undefined
+      try {
+        threadId = await starts.startChat({
+          projectPath: request.projectPath,
+          ...(request.baseRef ? { baseRef: request.baseRef } : {}),
+          ...(request.approval ? { approval: request.approval } : {}),
+          setup,
+        })
+        const checkout = this.#reads.checkout(threadId)
+        const baseCommit = checkout ? await this.#head(checkout.path) : undefined
+        this.#table.update(id, position, {
+          threadId,
+          ...(checkout ? { branch: checkout.branch } : {}),
+          ...(baseCommit ? { baseCommit } : {}),
+        })
+      } catch (error) {
+        this.#table.update(id, position, { error: messageOf(error) })
+        continue
+      }
+      try {
+        await starts.sendPrompt(threadId, request.prompt)
+        this.#table.update(id, position, { promptSentAt: Date.now() })
+      } catch (error) {
+        // A request that timed out may still have started the turn, and a chat
+        // that works now plainly took it: neither is a failure.
+        const busy = BUSY.has(STATES[this.#reads.status(threadId)])
+        this.#table.update(id, position, {
+          error: messageOf(error),
+          ...(busy || NO_ANSWER.test(messageOf(error)) ? { unconfirmed: true } : {}),
+        })
+      }
+    }
   }
 
   /** Runs of every group that work now, or are about to start. */
