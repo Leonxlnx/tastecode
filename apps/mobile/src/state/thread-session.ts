@@ -57,6 +57,8 @@ export class ThreadSession {
   #model = new ThreadModel()
   /** Prompts queued from here whose `thread.sendTurn` has not answered yet. */
   #sending = new Map<string, QueuedTurn>()
+  /** Prompts whose send was never answered; the next read tells whether they arrived. */
+  #unsure = new Set<string>()
   #lastSeq = 0
   /** Live events that arrive while a read is in flight; they follow its answer. */
   #buffer: HistoryEntry[] | undefined
@@ -105,7 +107,6 @@ export class ThreadSession {
       connection.onGap(() => void this.resync()),
     )
     void this.load()
-    void this.#readQueue()
   }
 
   dispose(): void {
@@ -139,11 +140,28 @@ export class ThreadSession {
    */
   async #read(): Promise<void> {
     this.#buffer = []
+    let unsure: string[] = []
     while (this.#again || this.#stale) {
       this.#again = false
+      unsure = [...this.#unsure]
+      void this.#readQueue()
       const answered = this.#stale ? await this.#readNewest() : await this.#readMissed()
       if (!answered) return
     }
+    this.#dropUnarrived(unsure)
+  }
+
+  /** Takes prompts the computer never got out of the transcript; one that is queued shows there. */
+  #dropUnarrived(ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const items = this.#model.view().items
+    for (const id of ids) {
+      this.#unsure.delete(id)
+      if (items.some((item) => item.id === id && item.turnId === '')) {
+        this.#model.removeLocalMessage(id)
+      }
+    }
+    this.#patch({ view: this.#model.view() })
   }
 
   /** Applies the live events that waited, unless another read has to come first. */
@@ -229,7 +247,6 @@ export class ThreadSession {
         approval: result.approval ?? this.state.get().approval,
         elsewhere,
       })
-      void this.#readQueue()
       return true
     } catch {
       // With the link still open nothing would ask again, so the chat is read whole.
@@ -323,7 +340,9 @@ export class ThreadSession {
       }
     } catch (error) {
       if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
-      if (!(error instanceof IndeterminateError)) {
+      if (error instanceof IndeterminateError) {
+        this.#unsure.add(id)
+      } else {
         this.#model.removeLocalMessage(id)
         this.#dropQueued(id)
         this.#patch({ view: this.#model.view() })

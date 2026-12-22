@@ -447,4 +447,50 @@ describe('thread session', () => {
     expect(session.state.get().view.running).toBe(false)
     session.dispose()
   })
+
+  it('lets the next catch-up decide about a prompt whose answer was lost', async () => {
+    let tail: unknown[] = []
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.queue') return { items: [], canSteer: false }
+      if (method === 'thread.sendTurn') throw new IndeterminateError('dropped')
+      return { events: params['afterSeq'] === undefined ? [] : tail, running: false }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const texts = () => session.state.get().view.items.map((item) => item.text)
+
+    await expect(session.send('arrived', [], {})).rejects.toThrow('dropped')
+    const id = session.state.get().view.items[0]!.id
+    const item = { ...reply(id, 'arrived'), item: { id, turnId: 'turn-1', type: 'message' } }
+    tail = [{ seq: 1, event: { ...item, item: { ...item.item, role: 'user', text: 'arrived' } } }]
+    fake.reopen()
+    await settle()
+    expect(texts()).toEqual(['arrived'])
+
+    tail = []
+    await expect(session.send('never arrives', [], {})).rejects.toThrow('dropped')
+    expect(texts()).toEqual(['arrived', 'never arrives'])
+    fake.reopen()
+    await settle()
+    expect(texts()).toEqual(['arrived'])
+    session.dispose()
+  })
+
+  it('keeps a prompt still on its way through a catch-up', async () => {
+    const sent = deferred<unknown>()
+    const fake = fakeConnection(async (method) => {
+      if (method === 'thread.queue') return { items: [], canSteer: false }
+      if (method === 'thread.sendTurn') return sent.promise
+      return { events: [], running: false }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const sending = session.send('on its way', [], {})
+    fake.reopen()
+    await settle()
+    expect(session.state.get().view.items.map((item) => item.text)).toEqual(['on its way'])
+    sent.resolve({ queued: false, turnId: 'turn-1' })
+    await sending
+    session.dispose()
+  })
 })
