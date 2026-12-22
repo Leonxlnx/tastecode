@@ -9,7 +9,7 @@
  * shows. Every page must have an entry (SettingsSearch.test.tsx fails when one has none); a
  * setting whose name is not found on its page still opens the page.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SettingsSection } from '../Settings'
 
 export type SearchEntry = { label: string; words?: string }
@@ -224,6 +224,14 @@ export function SettingsSearch({
   const list = useId()
   useEffect(() => () => stopLooking(), [])
   const box = useRef<HTMLDivElement>(null)
+  const found = useRef<HTMLDivElement>(null)
+  const byKeys = useRef(false)
+  // The list scrolls inside itself: the row the arrow keys reach comes into view, with the
+  // page's name over it when it's that page's first.
+  useLayoutEffect(() => {
+    if (byKeys.current) found.current?.children[at]?.scrollIntoView({ block: 'nearest' })
+    byKeys.current = false
+  })
   const hits = searchSettings(query, sections)
   const showing = open && query.trim() !== ''
 
@@ -273,10 +281,12 @@ export function SettingsSearch({
             e.preventDefault()
             setOpen(true)
             setAt((at + 1) % hits.length)
+            byKeys.current = true
           } else if (e.key === 'ArrowUp' && hits.length) {
             e.preventDefault()
             setOpen(true)
             setAt((at - 1 + hits.length) % hits.length)
+            byKeys.current = true
           } else if (e.key === 'Enter' && hits[at]) {
             e.preventDefault()
             go(hits[at])
@@ -284,7 +294,13 @@ export function SettingsSearch({
         }}
       />
       {showing && (
-        <div className="yl-set__found" id={list} role="listbox" aria-label="Search results">
+        <div
+          ref={found}
+          className="yl-set__found"
+          id={list}
+          role="listbox"
+          aria-label="Search results"
+        >
           {hits.length === 0 ? (
             <p className="yl-set__hint">Nothing in Settings matches.</p>
           ) : (
@@ -301,7 +317,10 @@ export function SettingsSearch({
                   className="yl-set__navrow yl-hov"
                   aria-current={index === at ? 'true' : undefined}
                   onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => setAt(index)}
+                  // A move, not an enter: rows scrolling under a resting pointer don't choose.
+                  onPointerMove={() => {
+                    if (index !== at) setAt(index)
+                  }}
                   onClick={() => go(hit)}
                 >
                   {hit.label}
