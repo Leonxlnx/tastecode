@@ -31,6 +31,7 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
@@ -64,6 +65,7 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './prompts-extra'
 export * from './schedules-extra'
 export * from './tasks-extra'
 export * from './profile-extra'
@@ -238,6 +240,7 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | PromptsClientMessage
   | SchedulesClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
@@ -369,6 +372,7 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | PromptsHostMessage
   | SchedulesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
@@ -457,7 +461,14 @@ export type ChatPart =
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
-export type ChatCommand = { name: string; description: string; hint?: string; own?: boolean }
+export type ChatCommand = {
+  name: string
+  description: string
+  hint?: string
+  own?: boolean
+  /** A saved prompt of yours: what picking it puts into the box. */
+  text?: string
+}
 
 export type ChatState = 'idle' | 'running' | 'waiting' | 'failed'
 

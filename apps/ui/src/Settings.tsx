@@ -62,6 +62,7 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
@@ -632,6 +633,8 @@ function General() {
           />
         </div>
       </div>
+
+      <SavedPrompts />
 
       <Heading title="While an agent works" />
       <p className="yl-set__hint">

@@ -58,6 +58,7 @@ import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
 import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
+import { usePromptCommands } from './features/prompts/prompts'
 import { logoFor, nameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
@@ -415,6 +416,7 @@ export function Composer({
   // A chat in its own checkout reads its files, commands and skills there.
   const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
+  const saved = usePromptCommands()
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
@@ -429,7 +431,9 @@ export function Composer({
   }
   const commands = slash
     ? matching(
-        slash.mid ? midCommands(!!chat, context) : commandsFor(listed, !!chat, context),
+        slash.mid
+          ? midCommands(!!chat, context, saved)
+          : commandsFor(listed, !!chat, context, saved),
         slash.typed,
       )
     : []
@@ -601,14 +605,14 @@ export function Composer({
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
     }
     setMention(null)
-    const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
+    const typing = /^\/([\p{L}\p{N}_:.-]*)$/u.exec(box.textContent ?? '')
     if (typing && !chips.length) {
       if (cwd !== null) askCommands(cwd)
       return setSlash((was) =>
         was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
       )
     }
-    const mid = /(?:^|\s)\/([\w-]*)$/.exec(lineBefore(box) ?? '')
+    const mid = /(?:^|\s)\/([\p{L}\p{N}_-]*)$/u.exec(lineBefore(box) ?? '')
     if (!mid) return setSlash(null)
     setSlash((was) =>
       was?.typed === mid[1] && was?.mid ? was : { typed: mid[1]!, active: 0, mid: true },
@@ -619,6 +623,11 @@ export function Composer({
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
+    // A saved prompt goes in where its name was typed, and waits there for you.
+    if (command.text !== undefined) {
+      replaceBefore((slash?.typed.length ?? 0) + 1, command.text)
+      return setSlash(null)
+    }
     if (slash?.mid) {
       replaceBefore(slash.typed.length + 1, command.hint ? `/${command.name} ` : '')
       setSlash(null)

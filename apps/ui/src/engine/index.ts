@@ -47,6 +47,7 @@ import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createAppService } from './app/service'
 import { createComputerService, type ComputerClientMessage } from './computer/service'
+import { createPromptsService, type PromptsClientMessage } from './prompts/service'
 import { createSchedulesService, type SchedulesClientMessage } from './schedules/service'
 import { createRepoService } from './git/write'
 import { pickSkillFolder } from './core/dev-mcp'
@@ -77,8 +78,8 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.`, `computer.`, `imports.`, `tasks.` or `schedules.`, or it is
-      `profile.stats`. */
+      `engine.`, `browser.`, `devices.`, `computer.`, `imports.`, `tasks.`, `prompts.` or
+      `schedules.`, or it is `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -140,6 +141,8 @@ const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
   message.type.startsWith('devices.')
 const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
   message.type.startsWith('computer.')
+const isPrompts = (message: ClientMessage): message is PromptsClientMessage =>
+  message.type.startsWith('prompts.')
 const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
   message.type.startsWith('schedules.')
 const isImports = (message: ClientMessage): message is ImportsClientMessage =>
@@ -289,6 +292,7 @@ export function startEngine(
     threadOf: chat.threadOf,
     onThread: chat.onThread,
   })
+  const prompts = createPromptsService({ connection, emit })
   const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
   const imports = createImportsService({ connection, emit })
   const tasks = createTasksService({ connection, projects, emit })
@@ -333,6 +337,7 @@ export function startEngine(
       isBrowser(message) ||
       isDevices(message) ||
       isComputer(message) ||
+      isPrompts(message) ||
       isSchedules(message) ||
       isImports(message) ||
       isTasks(message) ||
@@ -364,6 +369,7 @@ export function startEngine(
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
       else if (isComputer(message)) computer.handle(message)
+      else if (isPrompts(message)) prompts.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
       else if (isImports(message)) imports.handle(message)
       else if (isTasks(message)) tasks.handle(message)
