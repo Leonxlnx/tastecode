@@ -153,8 +153,10 @@ export function bandSteps(
     const most = LOUD[dark ? 'dark' : 'light'][lit ? 'lit' : 'flat']
     while ((luminance(toRgb(flat, chroma, hue)) - most) * way > 0) flat -= way * 0.01
   }
-  // Drawn with ink on a flat colour that is nearly its own: the ink goes deeper to be seen there.
+  // On light, a chat that waits is drawn with ink on a flat colour that is nearly its own: the ink
+  // goes deeper to be seen there, and in even steps, so it lies along the bend and in no corner.
   const deep = tone === 'waiting' ? 0.09 : 0
+  const half = deep ? mix(flat, L - deep, 0.58) : mix(L, 0.74, 0.5)
   const stops: [at: number, L: number, C: number][] = dark
     ? [
         [0, flat, chroma],
@@ -164,7 +166,7 @@ export function bandSteps(
       ]
     : [
         [0, flat, chroma],
-        [0.5, Math.min(flat - 0.03, mix(L, 0.74, 0.5)), C],
+        [0.5, Math.min(flat - 0.03, half), C],
         [0.84, L - deep, C * 1.08],
         [1, L - 0.06 - deep, C * 1.1],
       ]

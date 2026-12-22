@@ -243,6 +243,13 @@ describe('the light in a band', () => {
     expect(running(0.1, 0.6)).toBe(0)
   })
 
+  it('comes up out of the flat colour, wherever its head is', () => {
+    for (let head = -0.1; head < 1; head += 0.05) {
+      expect(running(0, head)).toBe(0)
+      expect(running(0.03, head)).toBeLessThan(0.05)
+    }
+  })
+
   it('draws a moment of it the same way, all at once or one after the other', () => {
     const pictureAt = runner(band)
     const first = pictureAt(0.2)

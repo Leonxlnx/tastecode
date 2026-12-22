@@ -83,10 +83,13 @@ export const RUN_TO = 1.75
 /** Where it stands while nothing may move: in the bend, where it is seen best. */
 export const RUN_STILL = 0.56
 
-/** The light that runs along a band while its agent works, at `head`: a sharp front, a long tail. */
+/** The light that runs along a band while its agent works, at `head`: a sharp front, a long tail.
+    It comes up out of the flat colour, which has none, so it never stands at the bend's start as a
+    block with a straight side. */
 export function running(p: number, head: number): number {
   const behind = head - p
-  return behind < 0 ? smooth(1 + behind / 0.05) : smooth(1 - behind / 0.42)
+  const lit = behind < 0 ? smooth(1 + behind / 0.05) : smooth(1 - behind / 0.42)
+  return lit * smooth(p / 0.3)
 }
 
 /** What a picture is made of, cell by cell: what stays the same while light runs along a band. */
