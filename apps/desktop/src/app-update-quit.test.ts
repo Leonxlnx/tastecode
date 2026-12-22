@@ -421,6 +421,98 @@ describe('the last step of a quit', () => {
   })
 })
 
+describe('Update in the main process', () => {
+  /** Main's handler for Update and what it does with the updater's states after it. */
+  function updating(platform: NodeJS.Platform, installable = true) {
+    let press!: (event: { sender: unknown }) => boolean
+    let report!: (state: { status: string; error?: string }) => void
+    const context = {
+      ipcMain: { handle: (_channel: string, listener: typeof press) => (press = listener) },
+      requireOwnRenderer: () => {},
+      appUpdater: {
+        state: () => ({ status: 'ready', version: '0.6.4' }),
+        installable: vi.fn(() => installable),
+        install: vi.fn(() => true),
+        subscribe: (listener: typeof report) => (report = listener),
+      },
+      installAttempt: { clear: vi.fn() },
+      installingUpdate: false,
+      appIsQuitting: false,
+      updateWindowDismissed: false,
+      userTriggeredUpdate: false,
+      showUpdateWindow: vi.fn(),
+      hideUpdateWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      relaunch: vi.fn(),
+      mainWindow: undefined,
+      PRODUCT_NAME: 'Syntax',
+      app: { quit: vi.fn() },
+      process: { platform },
+      setImmediate: (run: () => void) => run(),
+    }
+    const slice = (from: string, to: string) => {
+      const start = main.indexOf(from)
+      return main.slice(start, main.indexOf(to, start))
+    }
+    vm.runInNewContext(
+      slice("ipcMain.handle('harness:installUpdate'", "\nipcMain.on('harness:setUpdateWindow'") +
+        slice('    appUpdater.subscribe((state) => {', '\n    appUpdater.start()'),
+      context,
+    )
+    return { context, press: () => press({ sender: {} }), report }
+  }
+
+  it('quits first on Windows, where the installer comes last', () => {
+    const { context, press } = updating('win32')
+    expect(press()).toBe(true)
+    expect(context.app.quit).toHaveBeenCalledOnce()
+    expect(context.appUpdater.install).not.toHaveBeenCalled()
+    // Pressed again while it quits, it changes nothing.
+    expect(press()).toBe(true)
+    expect(context.app.quit).toHaveBeenCalledOnce()
+  })
+
+  it('hands the update over first on macOS, which quits the app itself', () => {
+    const { context, press } = updating('darwin')
+    expect(press()).toBe(true)
+    expect(context.appUpdater.install).toHaveBeenCalledOnce()
+    expect(context.app.quit).not.toHaveBeenCalled()
+  })
+
+  it('stays open for an update that cannot be installed', () => {
+    const { context, press } = updating('win32', false)
+    expect(press()).toBe(false)
+    expect(context.installingUpdate).toBe(false)
+    expect(context.showUpdateWindow).not.toHaveBeenCalled()
+    expect(context.app.quit).not.toHaveBeenCalled()
+  })
+
+  it('brings the window back when the install fails after it was accepted', () => {
+    const { context, press, report } = updating('darwin')
+    press()
+    report({ status: 'error', error: 'read-only volume' })
+    expect(context.installingUpdate).toBe(false)
+    expect(context.hideUpdateWindow).toHaveBeenCalledOnce()
+    expect(context.showMainWindow).toHaveBeenCalledOnce()
+    // The window says why now, so the next start has nothing to add.
+    expect(context.installAttempt.clear).toHaveBeenCalledOnce()
+    // Retry and Update work as before.
+    expect(press()).toBe(true)
+    expect(context.appUpdater.install).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts the app again when the installer fails at the end of the quit', () => {
+    const { context, press, report } = updating('win32')
+    press()
+    context.appIsQuitting = true
+    report({ status: 'error', error: 'spawn EACCES' })
+    expect(context.relaunch).toHaveBeenCalledOnce()
+    expect(context.showMainWindow).not.toHaveBeenCalled()
+    // Kept, so the app says at its next start that the update did not install.
+    expect(context.installAttempt.clear).not.toHaveBeenCalled()
+  })
+})
+
 describe('quit with the interface host running', () => {
   it('waits for the host to end its terminals when no server is owned', async () => {
     let finish!: () => void
