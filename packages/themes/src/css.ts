@@ -201,7 +201,10 @@ const MENUS =
   ':is(.nd-tip, .yl-dd, .yl-mpi, .yl-slash__side, .yl-chats__ghost, .yl-mp__ghost, .yl-browser__agent, .yl-goto, .yl-thread__jump, .yl-vis__readout)'
 
 /** The prompt bar keeps its design; a theme gives it colours only (its edge and tray by name above). */
-const PROMPT = { '--yl-paper': 'prompt' } satisfies TokenTable
+const PROMPT = {
+  '--yl-paper': 'prompt',
+  '--yl-chat-hint': 'text-faint',
+} satisfies TokenTable
 
 /** The app's own radii, without and with the browser's squircles (desktop.css). */
 const RADII = { plain: [8, 18], squircle: [12, 26] } as const

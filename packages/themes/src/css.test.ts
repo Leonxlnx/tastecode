@@ -43,6 +43,11 @@ describe('a theme’s sheet', () => {
     expect(themeCss([paintOf(theme(), 'dark')])).not.toContain('--yl-r-')
   })
 
+  it('gives the prompt bar’s hint a colour that reads', () => {
+    const paint = paintOf(theme(), 'dark')!
+    expect(themeCss([paint])).toContain(`--yl-chat-hint: ${paint.colours['text-faint']};`)
+  })
+
   it('takes fonts by name with the app’s own behind them', () => {
     const css = themeCss([
       paintOf(theme({ fonts: { interface: 'Aptos', code: 'JetBrains Mono' } }), 'dark'),

@@ -67,6 +67,12 @@ describe('High contrast', () => {
     for (const word of words)
       for (const ground of grounds)
         expect(contrast(colour(colours[word]), ground), word).toBeGreaterThanOrEqual(7)
+    // The numbers beside the lines of a diff, over what tints a line added or removed (panel.css).
+    const tinted = (['added', 'removed'] as const).map((name) =>
+      over({ ...colour(colours[name]), a: 0.08 }, under('code')),
+    )
+    for (const ground of [under('code'), under('base'), ...tinted])
+      expect(contrast(colour(colours['text-off']), ground), 'text-off').toBeGreaterThanOrEqual(7)
     for (const name of COLOUR_NAMES.filter((one) => one.startsWith('code-')))
       expect(contrast(colour(colours[name]), under('code')), name).toBeGreaterThanOrEqual(7)
     for (const name of COLOUR_NAMES.filter((one) =>
