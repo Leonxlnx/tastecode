@@ -164,7 +164,7 @@ function OnceOpened({ children }: { children: ReactNode }) {
   return useContext(FoldSeen) ? children : null
 }
 
-function useOpen(id: string): [boolean, (open: boolean) => void] {
+export function useOpen(id: string): [boolean, (open: boolean) => void] {
   const shared = useContext(Folds)
   const [own, setOwn] = useState(false)
   return shared ? [shared.opened.has(id), (open) => shared.set(id, open)] : [own, setOwn]
@@ -182,7 +182,7 @@ export const isFoldOf = (fold: string, item: string) =>
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+export function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
   const searching = useContext(Folds)?.searching
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
@@ -542,7 +542,15 @@ export function Steps({
   )
 }
 
-function StepFold({ id, open, children }: { id?: string; open: boolean; children: ReactNode }) {
+export function StepFold({
+  id,
+  open,
+  children,
+}: {
+  id?: string
+  open: boolean
+  children: ReactNode
+}) {
   return (
     <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
@@ -552,9 +560,9 @@ function StepFold({ id, open, children }: { id?: string; open: boolean; children
 
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
-const GATHER_WAIT_MS = 400
+export const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
-const READING_MS = 250
+export const READING_MS = 250
 
 /** What a finished turn's line says: how long it worked, in how many steps, and its tokens when
     known. The files it changed have their own card under the answer. */
@@ -579,6 +587,7 @@ export function Work({
   end,
   steps = 0,
   gather,
+  stood,
   children,
 }: {
   id: string
@@ -586,11 +595,17 @@ export function Work({
   /** How many steps it took. */
   steps?: number
   gather: boolean
+  /** What of it was in sight as the turn ended, as it stood there: that is what folds up. What
+      had folded before (Earlier.tsx) doesn't come back for it. */
+  stood?: ReactNode
   children: ReactNode
 }) {
   const [opened, setOpened] = useOpen(id)
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
   const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  const searching = useContext(Folds)?.searching
+  const [whole, setWhole] = useState(!gathering || !stood)
+  if (!whole && (opened || searching)) setWhole(true)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!gathering) return
@@ -633,7 +648,11 @@ export function Work({
       </button>
       {has && (
         <Fold id={id} open={open}>
-          <div className="yl-work__body">{children}</div>
+          {whole ? (
+            <div className="yl-work__body">{children}</div>
+          ) : (
+            <div className="yl-work__stood">{stood}</div>
+          )}
         </Fold>
       )}
     </div>

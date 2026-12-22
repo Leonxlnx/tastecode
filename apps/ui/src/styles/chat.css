@@ -1851,6 +1851,14 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0;
 }
 
+/* What folds up in front of the reader keeps the look and the gaps it had in the column. */
+.yl-work__stood {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 8px 2px;
+}
+
 .yl-work__said {
   padding: 0 8px;
 }

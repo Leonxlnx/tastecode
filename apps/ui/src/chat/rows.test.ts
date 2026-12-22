@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@yolren/contracts'
-import { chatRowsOf, lineAfter, rowsOf, type ChatRowOf } from './rows'
+import {
+  chatRowsOf,
+  foldEarlier,
+  lineAfter,
+  rowsOf,
+  sightOf,
+  stepsIn,
+  type ChatRowOf,
+} from './rows'
 
 const tool = (id: string, more: Record<string, unknown> = {}) =>
   ({ id, kind: 'tool', name: 'Edit', state: 'done', ...more }) as unknown as ChatItem
@@ -113,14 +121,14 @@ describe('lineAfter', () => {
   })
 })
 
-describe('chatRowsOf', () => {
-  const name = (row: ChatRowOf): string =>
-    row.kind === 'steps'
-      ? `steps:${row.items.length}`
-      : row.kind === 'work'
-        ? `work[${row.rows.map(name).join(',')}]`
-        : row.item.id
+const name = (row: ChatRowOf): string =>
+  row.kind === 'steps'
+    ? `steps:${row.items.length}`
+    : row.kind === 'item'
+      ? row.item.id
+      : `${row.kind}[${row.rows.map(name).join(',')}]`
 
+describe('chatRowsOf', () => {
   it("folds a finished turn's work into one row over its answer", () => {
     const { rows, starts } = chatRowsOf([
       user('u1'),
@@ -341,5 +349,99 @@ describe('chatRowsOf', () => {
     expect(
       chatRowsOf([user('u1'), thought, text('x1', 'a'), turn('turn1')]).rows.map(name),
     ).toEqual(['u1', 'work[]', 'x1', 'turn1'])
+  })
+})
+
+describe('the earlier work of a turn that goes on', () => {
+  const view = (list: ChatItem[]) => {
+    const { rows, starts } = chatRowsOf(list)
+    const start = starts.at(-1)!
+    return foldEarlier(rows, start, sightOf(rows, start))
+  }
+  const long = [
+    user('u1'),
+    text('x0', 'I will bring it over'),
+    tool('t1'),
+    text('x1', 'The rows'),
+    tool('t2'),
+    tool('t3'),
+    text('x2', 'The headers'),
+    tool('t4'),
+  ]
+
+  it('is one line over the newest two stretches, which stay', () => {
+    // Two stretches after its first steps: those are one line of their own already.
+    expect(view(long).map(name)).toEqual(['u1', 'x0', 'steps:1', 'x1', 'steps:2', 'x2', 'steps:1'])
+    const more = view([...long, text('x3', 'The footer')])
+    expect(more.map(name)).toEqual([
+      'u1',
+      'x0',
+      'earlier[steps:1,x1,steps:2]',
+      'x2',
+      'steps:1',
+      'x3',
+    ])
+    const next = view([...long, text('x3', 'The footer'), tool('t5'), text('x4', 'The tests')])
+    expect(next.map(name)).toEqual([
+      'u1',
+      'x0',
+      'earlier[steps:1,x1,steps:2,x2,steps:1]',
+      'x3',
+      'steps:1',
+      'x4',
+    ])
+    expect(stepsIn(next)).toBe(5)
+    // Where the working line stands does not change with it.
+    expect(lineAfter(next, 0)).toBe('x0')
+  })
+
+  it('leaves in sight what does not fold, and what still runs', () => {
+    const runs = { ...tool('t2'), state: 'running' } as ChatItem
+    const list = [
+      user('u1'),
+      tool('t1'),
+      text('x1', 'The rows'),
+      runs,
+      { id: 'p1', kind: 'text', text: 'The plan', plan: 'native' } as ChatItem,
+      tool('t3'),
+      user('u2'),
+      text('x2', 'Yes, on the Mac too'),
+      tool('t4'),
+      text('x3', 'The footer'),
+      tool('t5'),
+      text('x4', 'The tests'),
+    ]
+    expect(view(list).map(name)).toEqual([
+      'u1',
+      'earlier[steps:1,x1,steps:1,steps:1]',
+      'steps:1',
+      'p1',
+      'u2',
+      'x2',
+      'x3',
+      'steps:1',
+      'x4',
+    ])
+  })
+
+  it('is the same row while nothing in it changed', () => {
+    const before = view([...long, text('x3', 'The')])
+    const after = view([...long, text('x3', 'The footer')])
+    expect(after[2]).toBe(before[2])
+    expect(after[2]!.kind).toBe('earlier')
+  })
+
+  it('stays folded in a turn that was cut off, and does not come back when a turn ends well', () => {
+    const stopped = { id: 'e1', kind: 'turn', state: 'stopped', files: [] } as unknown as ChatItem
+    const list = [...long, text('x3', 'The footer')]
+    const folded = ['u1', 'x0', 'earlier[steps:1,x1,steps:2]', 'x2', 'steps:1', 'x3', 'e1']
+    expect(view([...list, stopped]).map(name)).toEqual(folded)
+    const later = chatRowsOf([...list, stopped, user('u2'), text('x4', 'Yes')])
+    expect(later.rows.map(name)).toEqual([...folded, 'u2', 'x4'])
+    expect(later.starts).toEqual([0, 7])
+
+    const done = chatRowsOf([...list, turn('e1')]).rows[2]!
+    expect(name(done)).toBe('work[steps:1,x1,steps:2,x2,steps:1]')
+    expect(done.kind === 'work' && done.early).toBe(3)
   })
 })

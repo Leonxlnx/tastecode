@@ -21,6 +21,8 @@ export type WorkRow = {
   end: TurnEnd
   /** How many steps it took. */
   steps: number
+  /** How many of `rows` had folded away before it ended (`EarlierRow`). */
+  early: number
   /** The rows it replaces. */
   from: Row[]
   /** Of `from`, what the agent said to your message before it set to work: in sight over the
@@ -32,8 +34,24 @@ export type WorkRow = {
   kept: Row[]
 }
 
+/** What a turn under way (or one that was cut off) did before its newest stretches, folded into
+    one row over them: a turn of twenty minutes stays as short as one that has just begun. */
+export type EarlierRow = {
+  kind: 'earlier'
+  id: string
+  /** What it opens to. */
+  rows: Row[]
+  turn: number
+  /** How many steps those took. */
+  steps: number
+  /** The rows it replaces. */
+  from: Row[]
+  /** What of `from` stays in sight under its line, in order. */
+  kept: Row[]
+}
+
 /** A row of the chat's own column: a finished turn's work comes as one row (`chatRowsOf`). */
-export type ChatRowOf = Row | WorkRow
+export type ChatRowOf = Row | WorkRow | EarlierRow
 
 /*
  * Rows and changes worked out before, by the item they start with (a run of steps by its
@@ -65,8 +83,6 @@ function keptItem(item: Other, turn: number) {
   items.set(item, row)
   return row
 }
-
-const works = new WeakMap<ChatItem, WorkRow>()
 
 const isAnswer = (row: Row) => row.kind === 'item' && row.item.kind === 'text' && !row.item.plan
 /** What folds into a finished turn's work: its steps, the texts it wrote on the way (a plan
@@ -141,10 +157,95 @@ export function stepsIn(rows: ChatRowOf[], start = 0) {
   let steps = 0
   for (let at = start; at < rows.length; at++) {
     const row = rows[at]!
+    if (row.kind === 'earlier') steps += row.steps
     if (row.kind !== 'steps') continue
     for (const step of row.items) if (step.kind === 'tool' && !step.parent) steps++
   }
   return steps
+}
+
+/** How many of a turn's newest stretches stay in sight while it goes on. */
+const IN_SIGHT = 2
+
+/** Where the part of a turn begins that may fold while it goes on: after your message and the
+    agent's reply to it. -1: a turn with no message of yours keeps every row. */
+function earlierFrom(rows: ChatRowOf[], start: number) {
+  const from = afterMessage(rows, start)
+  return from === start ? -1 : Math.max(from, replyAt(rows, from) + 1)
+}
+
+/**
+ * Where the newest stretches of a turn begin (`start`: its first row), as the item there; none:
+ * all of it is new. A stretch is what the agent says and the steps it takes after that. Looks at
+ * the turn's newest rows only.
+ */
+export function sightOf(rows: ChatRowOf[], start: number) {
+  const first = earlierFrom(rows, start)
+  let stretches = 0
+  for (let at = rows.length - 1; first >= 0 && at > first; at--) {
+    const row = rows[at] as Row
+    if (row.kind !== 'item' || !isAnswer(row) || isAnswer(rows[at - 1] as Row)) continue
+    if (++stretches === IN_SIGHT) return row.item.id
+  }
+  return undefined
+}
+
+const earlier = new WeakMap<Row, EarlierRow>()
+const works = new WeakMap<ChatItem, WorkRow>()
+
+/** A step that still runs or asks stays in sight, wherever it began. */
+const underWay = (row: Row) =>
+  row.kind === 'steps' &&
+  row.items.some(
+    (step) => step.kind === 'tool' && (step.state === 'running' || step.state === 'asking'),
+  )
+
+/**
+ * What of a turn folds while it goes on: its rows before the item `sight`, which is where its
+ * newest stretches begin, and where among the rows they start. The same row as last time when
+ * they are the same objects, as for a finished turn (foldWork). None when there is nothing but
+ * steps: a run of those has its own line already.
+ */
+function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start)) {
+  const at = sight === undefined ? -1 : earlierFrom(rows, start)
+  if (at < 0 || rows[at]!.kind === 'work') return undefined
+  const to = rows.findIndex((row, i) => i > at && row.kind === 'item' && row.item.id === sight)
+  if (to < 0) return undefined
+  const first = rows[at] as Row
+  const was = earlier.get(first)
+  if (
+    was &&
+    was.turn === first.turn &&
+    was.from.length === to - at &&
+    was.from.every((row, i) => row === rows[at + i])
+  )
+    return { at, row: was }
+  const from = rows.slice(at, to) as Row[]
+  const out = stays(from)
+  const kept = from.filter((one) => out.includes(one) || underWay(one))
+  const shown = from.filter((one) => !kept.includes(one) && !onlyThought(one))
+  const steps = stepsIn(shown)
+  if (steps === 0 || !shown.some(isAnswer)) return undefined
+  const row: EarlierRow = {
+    kind: 'earlier',
+    id: `work:${first.kind === 'item' ? first.item.id : first.id}`,
+    rows: shown,
+    turn: first.turn,
+    steps,
+    from,
+    kept,
+  }
+  earlier.set(first, row)
+  return { at, row }
+}
+
+/** A chat's rows with the newest turn (from `start`) folded up to the item `sight`: which one
+    that is waits for the reader (Earlier.tsx), so `chatRowsOf` leaves it to the view. */
+export function foldEarlier(rows: ChatRowOf[], start: number, sight: string | undefined) {
+  const found = sight === undefined ? undefined : earlierOf(rows, start, sight)
+  if (!found) return rows
+  const { at, row } = found
+  return [...rows.slice(0, at), row, ...row.kept, ...rows.slice(at + row.from.length)]
 }
 
 /**
@@ -158,7 +259,7 @@ export function stepsIn(rows: ChatRowOf[], start = 0) {
  * when its rows are the same objects (items are never changed in place): a settled turn costs
  * a comparison per row while an answer streams under it, no new arrays.
  */
-function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: number) {
+function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
   const from = afterMessage(rows, start)
   let to = rows.length
   while (to > from && isAnswer(rows[to - 1] as Row)) to--
@@ -181,6 +282,7 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
   const shown = inner.filter(
     (one) => !reply.includes(one) && !kept.includes(one) && !onlyThought(one),
   )
+  const sight = earlierOf(rows, start) && sightOf(rows, start)
   const row: WorkRow = {
     kind: 'work',
     id: `work:${end.id}`,
@@ -188,6 +290,10 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
     turn,
     end,
     steps: stepsIn(inner),
+    early: Math.max(
+      0,
+      shown.findIndex((one) => one.kind === 'item' && one.item.id === sight),
+    ),
     from: inner,
     reply,
     kept,
@@ -204,21 +310,32 @@ export function rowsOf(list: ChatItem[]) {
 }
 
 /** rowsOf for a chat's own column: each turn that ended well has its work folded into one
-    row over its answer (a side chat and a helper's panel keep every row). */
+    row over its answer, each earlier one that was cut off all but its newest stretches (the
+    chat's newest turn: `foldEarlier`). A side chat and a helper's panel keep every row. */
 export function chatRowsOf(list: ChatItem[]) {
   return rowsWith(list, true)
 }
 
 function rowsWith(list: ChatItem[], fold: boolean) {
-  const rows: (Row | WorkRow)[] = []
+  const rows: ChatRowOf[] = []
   const patches = new Map<string, Map<string, ChatHunk[]>>()
   const said = new Map<string, string>()
   const starts: number[] = []
   let started = -1
+  // The first row of a turn that was cut off, until the next one begins.
+  let cutOff = -1
   let run: Extract<Row, { kind: 'steps' }> | null = null
   let turn = 0
   let changed: Tool[] = []
   let words: string[] = []
+  const begin = () => {
+    if (turn === started) return
+    const found = cutOff < 0 ? undefined : earlierOf(rows, cutOff)
+    if (found) rows.splice(found.at, found.row.from.length, found.row, ...found.row.kept)
+    cutOff = -1
+    starts.push(rows.length)
+    started = turn
+  }
   const endRun = () => {
     if (run) rows[rows.length - 1] = keptRun(run)
     run = null
@@ -228,18 +345,18 @@ function rowsWith(list: ChatItem[], fold: boolean) {
       if (item.kind === 'tool' && item.file && item.hunks?.length && item.state === 'done')
         changed.push(item)
       if (!run) {
-        if (turn !== started) starts.push(rows.length)
-        started = turn
+        begin()
         rows.push((run = { kind: 'steps', id: item.id, items: [], turn }))
       }
       run.items.push(item)
       continue
     }
     endRun()
-    if (turn !== started) starts.push(rows.length)
-    started = turn
-    if (fold && item.kind === 'turn' && item.state === 'done')
-      foldWork(rows, starts[turn]!, item, turn)
+    begin()
+    if (fold && item.kind === 'turn') {
+      if (item.state === 'done') foldWork(rows, starts[turn]!, item, turn)
+      else cutOff = starts[turn]!
+    }
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())
     if (item.kind === 'turn') {

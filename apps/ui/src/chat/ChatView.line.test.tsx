@@ -186,6 +186,51 @@ describe('where the working line stands', () => {
     }
   })
 
+  it('folds what is older than the newest two stretches into one line that opens', async () => {
+    vi.useFakeTimers()
+    try {
+      const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      const inSight = () =>
+        [...page.querySelectorAll('.yl-say')]
+          .filter((el) => !el.closest('.yl-acc:not([data-open])'))
+          .map((el) => el.getAttribute('data-item'))
+      const head = () => page.querySelector<HTMLElement>('.yl-work__head')
+      await history([
+        asked('u1', 'Fix it'),
+        said('x0', 'On it.'),
+        step('t1'),
+        said('x1', 'The rows.'),
+        step('t2'),
+        said('x2', 'The headers.'),
+        step('t3'),
+      ])
+      await draw()
+      expect(head()).toBeNull()
+      await event({ item: said('x3', 'The foot', true) })
+      // Folds up in front of the reader: still there for a moment, then gone.
+      await pass(20)
+      expect(head()?.textContent).toBe('Earlier work · 2 steps')
+      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      await pass(500)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3'])
+      expect(rows()).toEqual(['u1', 'x0', 'line', 'work', 'x2', 'steps', 'x3'])
+      expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 3 steps')
+      await act(() => head()!.click())
+      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      await act(() => head()!.click())
+      // It ends well: "Worked for" opens to all of it.
+      await event({ item: said('x3', 'The footer.') }, { item: ended() })
+      await state('idle')
+      await pass(1000)
+      expect(rows()).toEqual(['u1', 'x0', 'work', 'x3', 'turn'])
+      expect(inSight()).toEqual(['x0', 'x3'])
+      await act(() => head()!.click())
+      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('calls out a command past its time limit once it prints nothing either', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {

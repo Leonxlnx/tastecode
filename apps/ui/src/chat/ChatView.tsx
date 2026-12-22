@@ -89,7 +89,16 @@ import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
-import { chatRowsOf, lineAfter, stepsIn, type ChatRowOf, type Row } from './rows'
+import { Earlier, useSight } from './Earlier'
+import {
+  chatRowsOf,
+  foldEarlier,
+  lineAfter,
+  sightOf,
+  stepsIn,
+  type ChatRowOf,
+  type Row,
+} from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
 import {
@@ -379,12 +388,15 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
 
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
 
-/** One row inside a finished turn's work: its steps (each its own row) and its short texts. */
-function WorkRowView({ row, chat }: { row: Row; chat: string }) {
-  if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} flat />
+/** One row inside a finished turn's work: its steps (each its own row) and its short texts.
+    `stood`: as it stood in the column, while it folds up in front of the reader. */
+function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boolean }) {
+  if (row.kind === 'steps')
+    return <Steps chat={chat} items={row.items} live={false} flat={!stood} />
   const item = row.item
   if (item.kind === 'question') return <Question chat={chat} item={item} />
   if (item.kind !== 'text') return null
+  if (stood) return <SayRow item={item} chat={chat} />
   return (
     <div className="yl-work__said">
       <SayRow item={item} chat={chat} />
@@ -451,20 +463,33 @@ const ChatRow = memo(function ChatRow({
   answer: string | undefined
   /** A turn: its work is folded over its answer. */
   folded: boolean
-  /** A turn's work: it has just ended in front of the reader (Work folds it up). */
+  /** A turn's work: it has just ended in front of the reader (Work folds it up). A turn's earlier
+      work: the reader saw it done (Earlier). */
   gather: boolean
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
-  if (row.kind === 'work')
+  if (row.kind === 'work' || row.kind === 'earlier') {
+    const inside = row.rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={id} />)
+    const stood = row.rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={id} stood />)
+    if (row.kind === 'earlier')
+      return (
+        <Earlier id={row.id} steps={row.steps} gather={gather} stood={stood}>
+          {inside}
+        </Earlier>
+      )
     return (
-      <Work id={row.id} end={row.end} steps={row.steps} gather={gather}>
-        {row.rows.length > 0 &&
-          row.rows.map((one) => (
-            <WorkRowView key={one.kind === 'item' ? one.item.id : one.id} row={one} chat={id} />
-          ))}
+      <Work
+        id={row.id}
+        end={row.end}
+        steps={row.steps}
+        gather={gather}
+        stood={stood.slice(row.early)}
+      >
+        {inside}
       </Work>
     )
+  }
   const item = row.item
   switch (item.kind) {
     case 'user':
@@ -547,9 +572,16 @@ export function ChatView({
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
   const [sawWorking, setSawWorking] = useState<string | null>(null)
   if (working && sawWorking !== id) setSawWorking(id)
-  const { rows, patches, said, starts } = chatRowsOf(
-    data.items.filter((item) => !(item.kind === 'user' && item.queued)),
-  )
+  const {
+    rows: every,
+    patches,
+    said,
+    starts,
+  } = chatRowsOf(data.items.filter((item) => !(item.kind === 'user' && item.queued)))
+  const column = useRef<HTMLDivElement>(null)
+  const newest = starts.at(-1) ?? 0
+  const sight = useSight(id, sightOf(every, newest), data.loaded, column)
+  const rows = foldEarlier(every, newest, sight)
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
   // TasteCode's: where the chat can go back to (Restore.tsx). Its waiting-messages queue (Queued.tsx:
   // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
@@ -645,7 +677,6 @@ export function ChatView({
     setFinding(true)
   }
   const scroller = useRef<HTMLDivElement>(null)
-  const column = useRef<HTMLDivElement>(null)
   useLineGlide(column, nowAfter)
   const [away, setAway] = useState(false)
   const follower = useRef<Follower | null>(null)
@@ -1046,7 +1077,12 @@ export function ChatView({
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
         folded={item?.kind === 'turn' && folded}
-        gather={row.kind === 'work' && row.end.id === lastTurn && sawWorking === id}
+        gather={
+          sawWorking === id &&
+          (row.kind === 'work'
+            ? row.end.id === lastTurn
+            : row.kind === 'earlier' && row.turn === starts.length - 1)
+        }
       />
     )
     // Restore's card goes under a message of yours or a turn's line; the working line under
