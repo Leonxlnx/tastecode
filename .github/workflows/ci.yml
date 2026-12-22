@@ -1,52 +1,115 @@
 name: CI
 
+# Started by hand only (Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`).
 on:
   workflow_dispatch:
 
-# Hosted CI is manual to preserve the account's included Actions minutes. Local
-# verification is the default; start this workflow only when Leon asks for it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+# One shell for every system: PowerShell would read `@harness/server` as a variable.
+defaults:
+  run:
+    shell: bash
+
+# The parts run side by side and none stops another. `pnpm check` runs the same ones locally.
 jobs:
-  check:
-    # When manually requested, check both platforms in one run.
+  static:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-
-    runs-on: ${{ matrix.os }}
-
+        include:
+          - name: Format and lint
+            run: pnpm lint
+          - name: Types
+            run: pnpm typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
     steps:
       - uses: actions/checkout@v5
-
       - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ${{ matrix.run }}
 
-      - name: Install
+  tests:
+    name: Tests, ${{ matrix.part.name }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        part:
+          - name: server 1/3
+            args: --project @harness/server --shard 1/3
+          - name: server 2/3
+            args: --project @harness/server --shard 2/3
+          - name: server 3/3
+            args: --project @harness/server --shard 3/3
+          - name: interface
+            args: --project @harness/ui
+          - name: desktop and packages
+            args: --project '!@harness/server' --project '!@harness/ui'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Against the sources: nothing is built before.
+      - run: pnpm exec vitest run ${{ matrix.part.args }}
+
+  build:
+    name: Build and tool tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - id: install
         run: pnpm install --frozen-lockfile
+      # The renderer and every package. Not the installer: signing and packaging belong to a release.
+      - run: pnpm build
+      - run: pnpm test:tools
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
 
-      - name: Format
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm -r typecheck
-
-      # Hosted runners have four cores. Four packages at once, each with a
-      # worker per core, overloaded windows-latest until tests with real file
-      # I/O missed their time limits, a different one on every attempt.
-      - name: Test
-        run: pnpm -r --workspace-concurrency=2 test
-        env:
-          VITEST_MAX_WORKERS: 2
-
-      # Builds the renderer and every package. Not the installer — signing and
-      # packaging belong to the release workflow, not to every pull request.
-      - name: Build
-        run: pnpm -r build
+  phone:
+    name: Phone app
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - id: install
+        run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
