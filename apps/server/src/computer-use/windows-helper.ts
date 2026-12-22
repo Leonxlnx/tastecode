@@ -428,8 +428,35 @@ public static class HarnessComputer {
     bool extended;
     ushort[] held = new ushort[modifiers.Length];
     bool[] heldExtended = new bool[modifiers.Length];
+  // How a one-character key is pressed, from what VkKeyScan says of it on this keyboard (the key,
+  // and in the high byte what it needs held: 1 Shift, 6 AltGr): "key" as it is, "shift" with
+  // Shift held too, "text" as typed text. A shortcut cannot hold AltGr: its Ctrl and Alt would
+  // make it another one.
+  public static string Way(char ch, int scan, bool held) {
+    bool known = scan != -1 && (scan & 0xFF) != 0xFF;
+    int state = known ? (scan >> 8) & 0xFF : 0;
+    if (!held) return known && state == 0 ? "key" : "text";
+    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) return "key";
+    if (state > 1) throw new Exception("This keyboard cannot press \"" + ch + "\" together with other keys, so nothing was pressed. Use the app's own menu instead.");
+    return state == 1 ? "shift" : "key";
+  }
+
     for (int i = 0; i < modifiers.Length; i++) {
       held[i] = VirtualKey(modifiers[i], out extended);
+    if (key.Length == 1) {
+      string way = Way(key[0], VkKeyScan(key[0]), modifiers.Length > 0);
+      if (way == "text") {
+        GuardFocus();
+        Send(new INPUT[] { Unicode(key[0], false), Unicode(key[0], true) });
+        return;
+      }
+      if (way == "shift" && Array.IndexOf(modifiers, "shift") < 0) {
+        string[] shifted = new string[modifiers.Length + 1];
+        modifiers.CopyTo(shifted, 0);
+        shifted[modifiers.Length] = "shift";
+        modifiers = shifted;
+      }
+    }
       heldExtended[i] = extended;
     }
     ushort main = VirtualKey(key, out extended);
