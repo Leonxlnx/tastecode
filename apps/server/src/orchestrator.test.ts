@@ -7023,6 +7023,92 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it.each(['ends no turn', 'refuses the Stop'] as const)(
+      'keeps a prompt that was being steered for the user when the agent %s',
+      async (failure) => {
+        const { orchestrator, sessions, store } = harness(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          20,
+        )
+        try {
+          const thread = await orchestrator.startThread('codex', '/repo')
+          const session = sessions[0]!
+          await orchestrator.submitTurn(thread.id, 'running', [], {}, 'running')
+          session.emit({
+            type: 'turn.started',
+            turn: { id: 's1-turn', threadId: thread.id, status: 'running', createdAt: 1 },
+          })
+          const queued = await orchestrator.submitTurn(thread.id, 'steer this', [], {}, 'steer')
+          if (!queued.queued) throw new Error('expected the prompt to queue')
+          // The agent hangs: it neither answers the steer nor ends the turn it was told to stop.
+          let refuseSteer!: (error: Error) => void
+          session.steerBarriers.push(new Promise<void>((_, reject) => (refuseSteer = reject)))
+          const steering = orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+          const refused = expect(steering).rejects.toThrow('transport disposed')
+          await vi.waitFor(() => expect(session.steered).toEqual(['steer this']))
+          if (failure === 'refuses the Stop') session.interruptError = new Error('Stop failed')
+
+          await orchestrator.interrupt(thread.id)
+          await vi.waitFor(() => expect(session.disposed).toBe(true))
+          refuseSteer(new Error('transport disposed'))
+          await refused
+          await new Promise((resolve) => setTimeout(resolve, 20))
+
+          // Back in the queue, and held: nothing goes out on its own after a Stop.
+          expect(orchestrator.queue(thread.id)).toMatchObject({
+            items: [{ text: 'steer this' }],
+            held: true,
+          })
+          expect(store.queuedThreadIds().has(thread.id)).toBe(true)
+          expect(sessions).toHaveLength(1)
+
+          await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+          expect(sessions[1]!.sent).toEqual(['steer this'])
+        } finally {
+          await orchestrator.disposeAll()
+        }
+      },
+    )
+
+    it('holds a prompt whose steer the agent turned down after the Stop', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        await orchestrator.submitTurn(thread.id, 'running', [], {}, 'running')
+        session.emit({
+          type: 'turn.started',
+          turn: { id: 's1-turn', threadId: thread.id, status: 'running', createdAt: 1 },
+        })
+        const queued = await orchestrator.submitTurn(thread.id, 'steer this', [], {}, 'steer')
+        if (!queued.queued) throw new Error('expected the prompt to queue')
+        let refuseSteer!: (error: Error) => void
+        session.steerBarriers.push(new Promise<void>((_, reject) => (refuseSteer = reject)))
+        const steering = orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+        const refused = expect(steering).rejects.toThrow('no active turn')
+        await vi.waitFor(() => expect(session.steered).toEqual(['steer this']))
+
+        await orchestrator.interrupt(thread.id)
+        session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+        refuseSteer(new Error('no active turn'))
+        await refused
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+        expect(session.sent).toEqual(['running'])
+        expect(orchestrator.queue(thread.id)).toMatchObject({
+          items: [{ text: 'steer this' }],
+          held: true,
+        })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it('ends the agent process when the agent refuses the Stop', async () => {
       const { orchestrator, thread, session, logs, confirm, stopping } =
         await stoppedWhileUnconfirmed()

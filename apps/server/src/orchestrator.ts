@@ -320,7 +320,12 @@ type PendingTurnStart = {
   /** How many Stops the chat had been asked for when this turn's prompt was sent. */
   stopsBefore: number
 }
-type QueueDrain = { queueId: string; completedTurnId?: string }
+type QueueDrain = {
+  queueId: string
+  completedTurnId?: string
+  /** A Stop came while the prompt was on its way: should it come back, it waits for the user. */
+  stoppedBy?: StopCause
+}
 /** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
 const TASK_DESCRIPTION_MAX = 2000
 /** A background task's description within that bound: cut on a character boundary, with an ellipsis. */
@@ -4448,6 +4453,8 @@ export class Orchestrator {
 
   /** A Stop holds what waits in the chat's queue until the user sends again. */
   #holdQueue(threadId: string, by: StopCause): void {
+    const draining = this.#drainingQueues.get(threadId)
+    if (draining) draining.stoppedBy ??= by
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
     this.#heldQueues.add(threadId)
     const count = this.#queueEntries(threadId).length
@@ -4458,6 +4465,7 @@ export class Orchestrator {
 
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
+    delete this.#drainingQueues.get(threadId)?.stoppedBy
     if (!this.#heldQueues.has(threadId)) return
     this.#heldQueues.delete(threadId)
     this.#logQueue(
@@ -4465,6 +4473,19 @@ export class Orchestrator {
       `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,
     )
     // Always told: the window stops saying they wait for the user, whatever the agent can steer.
+    this.#pushQueue(threadId)
+  }
+
+  /**
+   * A prompt claimed for dispatch or steering has not been accepted yet, and its drain gives
+   * up once the runtime is gone. Return it to the queue before the runtime goes, or it stays
+   * hidden until a restart runs it.
+   */
+  #returnClaimedPrompt(threadId: string): void {
+    const draining = this.#drainingQueues.get(threadId)
+    if (!draining || !this.#store.restoreQueuedTurn(threadId, draining.queueId)) return
+    this.#reloadQueueEntries(threadId, this.#queuedTurns.get(threadId) ?? [])
+    if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
     this.#pushQueue(threadId)
   }
 
@@ -4622,6 +4643,7 @@ export class Orchestrator {
       // The empty array may have been evicted or replaced while steering.
       // Reload durable order so prompts added or moved meanwhile stay intact.
       this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), item])
+      if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
       this.#notifyQueue(threadId)
     }
     try {
@@ -5841,6 +5863,7 @@ export class Orchestrator {
           // An empty cached array can be evicted while the send is pending.
           // Restore from storage so newer queued prompts remain visible.
           this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), next])
+          if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
           this.#notifyQueue(threadId)
         }
       }
@@ -6695,6 +6718,7 @@ export class Orchestrator {
       return Promise.resolve()
     }
     this.#onLog(`${why}; ending its process`)
+    this.#returnClaimedPrompt(threadId)
     const stopped = this.#disposeThreadRuntime(threadId, 'disconnect')
     void this.#resumeQueuedAfterDisconnect(threadId, stopped, stop.sendFirst)
     return stopped.catch((error: unknown) =>
@@ -6878,11 +6902,7 @@ export class Orchestrator {
       await this.closeSideThread(threadId)
       return
     }
-    // A prompt claimed for dispatch or steering has not been accepted yet, and
-    // its drain gives up once the runtime is gone. Return it to the queue, as
-    // a disconnect does, or it stays hidden until a restart runs it.
-    const draining = this.#drainingQueues.get(threadId)
-    if (draining) this.#store.restoreQueuedTurn(threadId, draining.queueId)
+    this.#returnClaimedPrompt(threadId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId, 'close')
     this.#recordedDeltas.flush(threadId)
@@ -8063,8 +8083,7 @@ export class Orchestrator {
       }
       // A terminal event can claim the next queued prompt before disconnect
       // arrives. Return that unaccepted prompt before removing its runtime.
-      const draining = this.#drainingQueues.get(thread.id)
-      if (draining) this.#store.restoreQueuedTurn(thread.id, draining.queueId)
+      this.#returnClaimedPrompt(thread.id)
       this.#recordedDeltas.flush(thread.id)
       const stopped = this.#disposeThreadRuntime(thread.id, 'disconnect')
       void this.#resumeQueuedAfterDisconnect(thread.id, stopped)
