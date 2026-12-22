@@ -780,10 +780,12 @@ previous row in the same transaction; a sub-agent's row, sent whole at every ste
 previous one too, but the first stays because it holds the row's place. An older row stays when a
 checkpoint lies between it and the next, or when it belongs to a provider's own history
 (`superseded-events.ts`). Rows an earlier release kept go in the background after a start, a few
-milliseconds at a time, with the place reached saved in `app_settings`; the file itself shrinks only
-with `history compact`. In a patch over 4 MB the largest files keep their names and line counts but not
-their lines (`turn-diff-limit.ts`): the turn's card still lists them, going back to before the turn
-still puts them back, and Undo refuses such a turn, since it could take only a part of it back.
+milliseconds at a time, with the place reached saved in `app_settings`. The file itself shrinks with
+`history compact`, or by itself at a start when at least 512 MB of it are unused and at most 128 MB
+are kept (`Store.reclaimUnusedSpace`); the rewrite holds the start up, so a larger history keeps its
+file size. In a patch over 4 MB the largest files keep their names and line counts but not their
+lines (`turn-diff-limit.ts`): the turn's card still lists them, going back to before the turn still
+puts them back, and Undo refuses such a turn, since it could take only a part of it back.
 
 |             | Windows                     | macOS                                      |
 | ----------- | --------------------------- | ------------------------------------------ |

@@ -63,9 +63,10 @@ reports how many fragments it removed as `foldedDeltaEvents`. It also removes th
 versions of a turn's patch (`removedTurnDiffs`) and of a sub-agent's row
 (`removedSubagentUpdates`), which the newest version repeats whole; one that a checkpoint
 needs stays. The app itself keeps no such older versions, and removes those of an earlier
-release in the background, but only compact makes the file smaller. Records imported from a
-provider's own history files stay exact. Run `history export` first if you want to keep the
-raw stream records.
+release in the background. The file gets smaller with compact, or by itself at an app start when
+at least 512 MB of it are unused and at most 128 MB are kept. Records imported from a provider's
+own history files stay exact. Run `history export` first if you want to keep the raw stream
+records.
 
 `HARNESS_DATA_DIR` selects a different data folder. Default locations are listed in
 [Architecture](./ARCHITECTURE.md). The `tastecode.db.owner.sqlite` file is a stable lock
