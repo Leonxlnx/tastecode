@@ -271,6 +271,7 @@ export function SettingsSearch({
           setOpen(true)
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
           if (e.key === 'Escape' && query) {
             // The words go first; what Escape did before comes on the next press.
             e.preventDefault()
@@ -280,13 +281,13 @@ export function SettingsSearch({
           } else if (e.key === 'ArrowDown' && hits.length) {
             e.preventDefault()
             setOpen(true)
-            setAt((at + 1) % hits.length)
             byKeys.current = true
+            setAt((at + 1) % hits.length)
           } else if (e.key === 'ArrowUp' && hits.length) {
             e.preventDefault()
             setOpen(true)
-            setAt((at - 1 + hits.length) % hits.length)
             byKeys.current = true
+            setAt((at - 1 + hits.length) % hits.length)
           } else if (e.key === 'Enter' && hits[at]) {
             e.preventDefault()
             go(hits[at])

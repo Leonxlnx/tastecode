@@ -147,7 +147,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
   // Escape closes it, but its own menu closes first (the menu sees to that).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || kindMenu) return
+      if (e.key !== 'Escape' || e.isComposing || kindMenu) return
       e.preventDefault()
       e.stopPropagation()
       close()

@@ -119,6 +119,29 @@ describe('New project', () => {
     expect(done).not.toHaveBeenCalled()
   })
 
+  it('takes Enter and Escape of an input method as typing', async () => {
+    made.value = { path: 'E:/code/shop' }
+    const done = vi.fn()
+    await act(async () => root.render(<NewProject start="empty" onDone={done} />))
+    await settle()
+    const name = page.querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    await typeInto(name, 'にほん')
+    const press = (init: KeyboardEventInit) =>
+      act(async () => {
+        name.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+        )
+      })
+    await press({ key: 'Enter', isComposing: true })
+    await press({ key: 'Escape', isComposing: true })
+    await settle()
+    expect(addFolder).not.toHaveBeenCalled()
+    expect(closeNewProject).not.toHaveBeenCalled()
+    await press({ key: 'Enter' })
+    await settle()
+    expect(addFolder).toHaveBeenCalledOnce()
+  })
+
   it('closes at once when there is nothing to say', async () => {
     made.value = { path: 'E:/code/shop' }
     await create()

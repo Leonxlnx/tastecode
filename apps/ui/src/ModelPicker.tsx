@@ -701,6 +701,7 @@ export function ModelPicker({
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return
     const keys = rows.map((row) => row.key)
     const at = active === null ? -1 : keys.indexOf(active)
     const row = at < 0 ? null : rows[at]!

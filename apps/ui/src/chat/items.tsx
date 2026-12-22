@@ -833,11 +833,12 @@ function EditMessage({
               }}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
                 if (e.key === 'Escape') {
                   e.preventDefault()
                   e.stopPropagation()
                   cancel()
-                } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                } else if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   send()
                 }

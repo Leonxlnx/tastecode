@@ -117,7 +117,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || kindMenu || iconMenu) return
+      if (e.key !== 'Escape' || e.isComposing || kindMenu || iconMenu) return
       e.preventDefault()
       e.stopPropagation()
       close()
@@ -205,6 +205,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         onKeyDown={(e) => {
           const target = e.target as HTMLElement
           if (e.key !== 'Enter' || e.shiftKey || target.tagName !== 'INPUT') return
+          // Enter that takes a word from an input method (Japanese, Chinese) is only typing.
+          if (e.nativeEvent.isComposing) return
           if (!sheet.current?.contains(target)) return
           e.preventDefault()
           void submit()

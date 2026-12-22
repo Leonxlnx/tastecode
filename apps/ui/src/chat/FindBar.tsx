@@ -185,7 +185,7 @@ export function FindBar({
       role="search"
       data-closing={closing || undefined}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
         e.preventDefault()
         e.stopPropagation()
         close()

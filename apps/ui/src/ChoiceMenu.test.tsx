@@ -91,4 +91,10 @@ describe('a menu of folders', () => {
     press({ key: 'Enter' })
     expect(onPick).toHaveBeenCalledExactlyOnceWith(FOLDERS[2])
   })
+
+  it('takes no key an input method is using', () => {
+    open(FOLDERS[0]!)
+    press({ key: 'Enter', isComposing: true })
+    expect(onPick).not.toHaveBeenCalled()
+  })
 })
