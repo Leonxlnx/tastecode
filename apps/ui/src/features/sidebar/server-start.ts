@@ -1,7 +1,7 @@
 /**
- * Why this window's server failed to start, as the desktop reports it (a port another program
- * holds, or the server's own last error line), and Retry. Null in a browser, and while the
- * server starts or runs.
+ * Why this window's server isn't there, as the desktop reports it (a port another program holds,
+ * or the server's own last error line when it can't start or keeps stopping), and Retry. Null in a
+ * browser, and while the server starts or runs.
  */
 import { useSyncExternalStore } from 'react'
 import {
@@ -31,8 +31,10 @@ export const useServerStartFailure = () => useSyncExternalStore(follow, () => fa
 
 /** The one sentence the window shows for it. */
 export function startFailureText(failed: ServerStartFailure): string {
-  return failed.kind === 'port-taken'
-    ? `Port ${failed.port} is in use by another program, so ${PRODUCT} can’t start its server. Close that program, then press Retry.`
+  if (failed.kind === 'port-taken')
+    return `Port ${failed.port} is in use by another program, so ${PRODUCT} can’t start its server. Close that program, then press Retry.`
+  return failed.kind === 'stopping'
+    ? `${PRODUCT}’s server keeps stopping: ${failed.reason}`
     : `${PRODUCT}’s server couldn’t start: ${failed.reason}`
 }
 

@@ -76,6 +76,7 @@ import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
+import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
   allowsMicrophoneRequest,
@@ -116,6 +117,7 @@ import { configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecy
 import {
   COMPUTER_USE_STOP_MESSAGE,
   ServerSupervisor,
+  type ServerExit,
   type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
@@ -368,6 +370,8 @@ let appIsQuitting = false
 let serverSupervisor: ServerSupervisor | undefined
 /** Proves to this app's window that the server it reaches is the one this app started. */
 let ownServerToken: string | undefined
+/** The running server's process, to measure its memory. */
+let serverPid: number | undefined
 /** The line the server writes once its port is bound. */
 const SERVER_READY_LINE = '[server] listening on '
 let serverFailureNoticeOpen = false
@@ -396,18 +400,55 @@ function showServerFailureNotice(): void {
       title: nativeAppName,
       message: 'The core server keeps crashing.',
       detail: 'Restart the server to try again. If this keeps happening, reinstall the app.',
-      buttons: ['Restart server', 'Not now'],
+      buttons: ['Restart server', 'Open log', 'Not now'],
       defaultId: 0,
-      cancelId: 1,
+      cancelId: 2,
     })
     .then(({ response }) => {
       if (response === 0 && !appIsQuitting) serverSupervisor?.restart()
+      // The window goes on saying why, with Retry.
+      if (response === 1) return openCrashLog()
     })
     .catch(() => {})
     .finally(() => {
       serverFailureNoticeOpen = false
     })
 }
+/** Why the server, the window or the app itself stopped: always on, on this computer only. */
+const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
+let serverMemory: ServerMemory | undefined
+/** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
+const SERVER_MEMORY_SAMPLE_MS = 30_000
+
+function sampleServerMemory(): void {
+  if (serverPid === undefined) return
+  const used = app.getAppMetrics().find((metric) => metric.pid === serverPid)?.memory
+  if (!used) return
+  const mb = (bytes: number) => Math.round(bytes / 1024 / 1024)
+  serverMemory = {
+    at: Date.now(),
+    usedMb: mb(used.workingSetSize * 1024),
+    freeMb: mb(os.freemem()),
+    totalMb: mb(os.totalmem()),
+  }
+}
+
+function recordServerExit(exit: ServerExit): void {
+  crashLog.record('server', serverExitReport(exit, { build: buildName(), memory: serverMemory }))
+  serverMemory = undefined
+}
+
+/** Which build ran, as one line of the crash log. */
+function buildName(): string {
+  return `${PRODUCT_NAME} ${app.getVersion()}, Electron ${process.versions.electron}, ${process.platform} ${process.arch} ${os.release()}`
+}
+
+/** Shows the crash log in the app that opens text files, or else in its folder. */
+async function openCrashLog(): Promise<void> {
+  const file = crashLog.ready()
+  if ((await shell.openPath(file)) !== '') shell.showItemInFolder(file)
+}
+
 let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
 let updateProgressWindow: UpdateProgressWindowController | undefined
@@ -756,6 +797,7 @@ function startOwnedServer(): boolean {
     onGaveUp: showServerFailureNotice,
     // The window says why instead of "Connecting to the server…".
     onStartFailed: setServerStartFailure,
+    onExited: recordServerExit,
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => showComputerUse(using),
@@ -807,8 +849,12 @@ function launchUtilityServer(
     signalCode: null,
     kill: () => child.kill(),
   }
+  child.on('spawn', () => {
+    serverPid = child.pid
+  })
   child.on('exit', (code) => {
     server.exitCode = code
+    serverPid = undefined
   })
   return {
     get stdout() {
@@ -947,6 +993,11 @@ function createWindow(): void {
       `[desktop] main window renderer exited: ${details.reason} (code ${details.exitCode})`,
     )
     void diagnostics?.record('renderer crash', `${details.reason} (code ${details.exitCode})`)
+    if (appIsQuitting || details.reason === 'clean-exit') return
+    crashLog.record(
+      'window',
+      `The window stopped: ${details.reason}, exit code ${details.exitCode}\n${buildName()}`,
+    )
   })
   let recoveryPromptOpen = false
   configureRendererLifecycle(window.webContents, {
@@ -969,11 +1020,13 @@ function createWindow(): void {
           title: nativeAppName,
           message: 'The window stopped unexpectedly.',
           detail: 'Your core server is still running. Reload the window to reconnect.',
-          buttons: ['Reload', 'Not now'],
-          cancelId: 1,
+          buttons: ['Reload', 'Open log', 'Not now'],
+          defaultId: 0,
+          cancelId: 2,
         })
         .then(({ response }) => {
           if (response === 0 && !appIsQuitting && !window.isDestroyed()) window.webContents.reload()
+          if (response === 1) return openCrashLog()
         })
         .catch(() => {})
         .finally(() => {
@@ -1516,6 +1569,7 @@ ipcMain.on('harness:setWindowKeys', (event, value: unknown) => {
 ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || typeof value !== 'string' || value.length > 8_192) return
   void diagnostics?.record('renderer', value)
+  crashLog.record('page', [...crashLines(value.split('\n')), buildName()].join('\n'))
 })
 
 ipcMain.handle('harness:getUpdateState', (event): AppUpdateState => {
@@ -2009,10 +2063,16 @@ if (ownsSingleInstance) {
     logStartupMilestone('app-ready')
     await mkdir(productDataPath, { recursive: true, mode: 0o700 })
     diagnostics = new LocalDiagnostics(localDiagnosticsDirectory(app.getPath('userData')))
-    process.on('uncaughtExceptionMonitor', (error) =>
-      diagnostics?.recordSync('main crash', error.stack ?? String(error)),
-    )
-    process.on('unhandledRejection', (error) => void diagnostics?.record('main rejection', error))
+    process.on('uncaughtExceptionMonitor', (error) => {
+      const text = error.stack ?? String(error)
+      diagnostics?.recordSync('main crash', text)
+      crashLog.record('app', [...crashLines(text.split('\n')), buildName()].join('\n'))
+    })
+    process.on('unhandledRejection', (error) => {
+      // This listener stands in for Node's own warning, which would have said it here.
+      console.error('[desktop] unhandled rejection:', error)
+      void diagnostics?.record('main rejection', error)
+    })
     await diagnostics.initialize()
     logStartupMilestone('diagnostics-ready')
 
@@ -2058,6 +2118,9 @@ if (ownsSingleInstance) {
     appUpdater.start()
     powerMonitor.on('resume', () => appUpdater?.resume())
     if (!startOwnedServer()) return
+    // Not in a startup benchmark, whose own readings each sample would cut short.
+    if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] !== '1')
+      setInterval(sampleServerMemory, SERVER_MEMORY_SAMPLE_MS).unref()
     // The interface's host boots while the window loads, not after.
     startLuneriHost()
     configureAttachmentPreviews()

@@ -43,6 +43,7 @@ function fixture(
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
     browserPopups: { closeAll: vi.fn() },
+    closeSideChat: vi.fn(),
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
     utilityPipes: { closeAll: vi.fn((_limitMs: number) => closePipes()) },
