@@ -18,6 +18,7 @@ function fixture(
   platform: NodeJS.Platform = 'win32',
   luneriHost?: { running: boolean; stop: () => Promise<void> },
   closePipes: () => Promise<void> = () => Promise.resolve(),
+  asked: { installingUpdate?: boolean; startAgainAfterQuit?: boolean } = {},
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -51,6 +52,16 @@ function fixture(
     console: { warn: vi.fn() },
     process: { platform },
     Promise,
+    setImmediate,
+    installingUpdate: false,
+    startAgainAfterQuit: false,
+    quitFinished: false,
+    // The installer or a relaunch comes first (app-end.test.ts); then the app quits.
+    finishQuitting: vi.fn(() => {
+      context.quitFinished = true
+      app.quit()
+    }),
+    ...asked,
   }
   vm.runInNewContext(main.slice(start, end), context)
   return { ...context, context, events }
@@ -329,6 +340,84 @@ describe('quit during an app update', () => {
     expect(calls).toEqual(['update', 'hide', 'server'])
     expect(events).toHaveLength(3)
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('the last step of a quit', () => {
+  it('comes once, after the server has stopped', async () => {
+    const order: string[] = []
+    const stop = vi.fn(async () => void order.push('server'))
+    const { app, events, finishQuitting } = fixture(
+      () => {},
+      'ready',
+      { stop },
+      0,
+      undefined,
+      'win32',
+      undefined,
+      () => Promise.resolve(void order.push('pipes')),
+      { installingUpdate: true },
+    )
+    finishQuitting.mockImplementationOnce(() => {
+      order.push('installer')
+      app.quit()
+    })
+    app.quit()
+    await flush()
+    await flush()
+    // The installer ends every process of the app by force, so nothing may still be saving.
+    expect(order).toEqual(['server', 'pipes', 'installer'])
+    expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it.each([{ installingUpdate: true }, { startAgainAfterQuit: true }])(
+    'also comes when there was no server to wait for: %o',
+    async (asked) => {
+      const { app, events, finishQuitting } = fixture(
+        () => {},
+        'ready',
+        undefined,
+        0,
+        undefined,
+        'win32',
+        undefined,
+        undefined,
+        asked,
+      )
+      app.quit()
+      expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+      await flush()
+      await flush()
+      expect(finishQuitting).toHaveBeenCalledOnce()
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+    },
+  )
+
+  it('opens the app again for a launch that came while it was quitting', () => {
+    const source = main.slice(
+      main.indexOf('function openAgain(): void {'),
+      main.indexOf('\n/** The last step of every quit'),
+    )
+    const context = {
+      appIsQuitting: false,
+      waitingForUpdateCleanup: false,
+      startAgainAfterQuit: false,
+      showMainWindow: vi.fn(),
+    }
+    // Drop the return type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(`${source.replace('(): void', '()')}\nopenAgain()`, context)
+    expect(context.showMainWindow).toHaveBeenCalledOnce()
+    expect(context.startAgainAfterQuit).toBe(false)
+    for (const state of ['appIsQuitting', 'waitingForUpdateCleanup'] as const) {
+      Object.assign(context, { appIsQuitting: false, waitingForUpdateCleanup: false })
+      Object.assign(context, { [state]: true, startAgainAfterQuit: false })
+      vm.runInNewContext('openAgain()', context)
+      expect(context.startAgainAfterQuit).toBe(true)
+    }
+    expect(context.showMainWindow).toHaveBeenCalledOnce()
+    expect(main).toContain("app.on('second-instance', openAgain)")
+    expect(main).toContain("app.on('activate', openAgain)")
   })
 })
 

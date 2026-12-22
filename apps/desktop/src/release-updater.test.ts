@@ -14,7 +14,7 @@ vi.mock('electron-updater/out/electronHttpExecutor.js', () => ({
   ElectronHttpExecutor: class {},
 }))
 vi.mock('./dmg-update.js', () => ({ prepareDmgUpdate: mocks.prepare }))
-import { downloadRelease, type ReleaseDownloads } from './release-updater.js'
+import { downloadRelease, installOnce, type ReleaseDownloads } from './release-updater.js'
 
 const bytes = Buffer.from('trusted installer fixture')
 const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -265,5 +265,38 @@ describe('release download and installation', () => {
     await expect(downloadRelease(updater, input, vi.fn(), downloads)).rejects.toThrow(
       'Update download was cancelled.',
     )
+  })
+})
+
+describe('installing on macOS', () => {
+  /** What electron-updater does while Squirrel does not hold the update yet. */
+  function mac() {
+    const native = new EventEmitter()
+    const quit = vi.fn()
+    const own = vi.fn()
+    native.on('update-downloaded', own)
+    native.on('error', () => {})
+    return { native, quit, own, click: () => native.on('update-downloaded', quit) }
+  }
+
+  it('quits for the update once Squirrel has it', () => {
+    const { native, quit, click } = mac()
+    installOnce(native, click)
+    native.emit('update-downloaded')
+    expect(quit).toHaveBeenCalledOnce()
+  })
+
+  it('does not quit by itself when the update is fetched again after a failure', () => {
+    const { native, quit, own, click } = mac()
+    installOnce(native, click)
+    native.emit('error', new Error('Cannot update while running on a read-only volume.'))
+    // The hourly check downloads it again; nobody pressed Update.
+    native.emit('update-downloaded')
+    expect(quit).not.toHaveBeenCalled()
+    expect(own).toHaveBeenCalledOnce()
+    // Update pressed again works as the first time.
+    installOnce(native, click)
+    native.emit('update-downloaded')
+    expect(quit).toHaveBeenCalledOnce()
   })
 })

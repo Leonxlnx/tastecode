@@ -76,8 +76,10 @@ import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
+import { endApp } from './app-end.js'
 import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
 import { CrashGuard, REPEATED_CRASH_MS } from './crash-guard.js'
+import { InstallAttempt } from './install-attempt.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
   allowsMicrophoneRequest,
@@ -473,7 +475,15 @@ let loadingUpdateWindow: Promise<typeof import('./update-window.js')> | undefine
 /** Pending state while the update window module loads lazily. */
 let pendingUpdateWindowState: UpdateWindowState | null | undefined
 let userTriggeredUpdate = false
+/** Update was pressed: the app ends, the installer runs and opens the new version. */
 let installingUpdate = false
+/** Remembers across the restart which update was being installed (install-attempt.ts). */
+let installAttempt: InstallAttempt | undefined
+/** The app was started again while it was still quitting. */
+let startAgainAfterQuit = false
+/** The last step of the quit ran; what is left is only to exit. */
+let quitFinished = false
+let relaunching = false
 let updateWindowDismissed = false
 
 function loadUpdateWindowModule(): Promise<typeof import('./update-window.js')> {
@@ -489,7 +499,8 @@ function showUpdateWindow(state: UpdateWindowState): void {
   }
   void loadUpdateWindowModule()
     .then((mod) => {
-      if (pendingUpdateWindowState === null || appIsQuitting) return
+      // Update says that it restarts the app until the app is gone.
+      if (pendingUpdateWindowState === null || (appIsQuitting && !installingUpdate)) return
       updateProgressWindow ??= mod.createUpdateProgressWindow({
         iconPath: productIconPath,
         anchorWindow: () => mainWindow,
@@ -1622,7 +1633,10 @@ ipcMain.handle('harness:checkForUpdates', (event) => {
 
 ipcMain.handle('harness:installUpdate', (event) => {
   requireOwnRenderer(event.sender)
+  if (installingUpdate || appIsQuitting) return true
   const current = appUpdater?.state()
+  // Otherwise the state says why, and Retry fetches it again.
+  if (!appUpdater?.installable()) return false
   installingUpdate = true
   updateWindowDismissed = false
   showUpdateWindow({
@@ -1630,12 +1644,11 @@ ipcMain.handle('harness:installUpdate', (event) => {
     status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
-  const started = appUpdater?.install() ?? false
-  if (!started) {
-    installingUpdate = false
-    hideUpdateWindow()
-  }
-  return started
+  // macOS hands the update over first and quits the app itself. On Windows the installer starts
+  // as the last step of this quit (finishQuitting): it ends whatever still runs of the app.
+  if (process.platform === 'darwin') return appUpdater.install()
+  setImmediate(() => app.quit())
+  return true
 })
 
 ipcMain.on('harness:setUpdateWindow', (event, value: unknown) => {
@@ -1970,8 +1983,40 @@ ipcMain.handle('harness:savePastedFile', async (event, payload: unknown) => {
   return pickedAttachment(destination, attachmentPreviewSecret)
 })
 
+/** Starts the app again once this one is gone. */
+function relaunch(): void {
+  if (relaunching) return
+  relaunching = true
+  // An AppImage runs from a mount that goes with it: the file itself is what starts again.
+  const appImage = process.env['APPIMAGE']
+  app.relaunch(appImage ? { execPath: appImage, args: process.argv.slice(1) } : undefined)
+}
+
+/** A second launch, or the Dock icon. This process holds the lock, so it opens the app itself. */
+function openAgain(): void {
+  if (appIsQuitting || waitingForUpdateCleanup) startAgainAfterQuit = true
+  else showMainWindow()
+}
+
+/** The last step of every quit: see endApp. */
+function finishQuitting(): void {
+  quitFinished = true
+  const mac = process.platform === 'darwin'
+  endApp({
+    updater: appUpdater,
+    installRequested: installingUpdate && !mac,
+    // The update that macOS is installing opens the app by itself.
+    startAgain: startAgainAfterQuit && !(installingUpdate && mac),
+    onInstall: () => {
+      installingUpdate = true
+    },
+    relaunch,
+    quit: () => app.quit(),
+  })
+}
+
 if (ownsSingleInstance) {
-  app.on('second-instance', showMainWindow)
+  app.on('second-instance', openAgain)
   app.on('before-quit', (event) => {
     // Pop-ups go first, so that no page in one can hold up the quit.
     browserPopups.closeAll()
@@ -2011,7 +2056,7 @@ if (ownsSingleInstance) {
       const host = luneriHost
       const quitNow = () => {
         waitingForServerShutdown = false
-        app.quit()
+        finishQuitting()
       }
       // The server's and host's output pipes close before the app ends (see
       // utility-pipes.ts), within UTILITY_PIPES_CLOSE_LIMIT_MS; a failure still quits.
@@ -2053,7 +2098,7 @@ if (ownsSingleInstance) {
       const quitNow = () => {
         waitingForHostShutdown = false
         luneriHost = undefined
-        app.quit()
+        finishQuitting()
       }
       const finishQuit = () =>
         void Promise.resolve()
@@ -2065,6 +2110,12 @@ if (ownsSingleInstance) {
       return
     }
     appIsQuitting = true
+    // Neither ran, so nothing above came to the last step.
+    if (!quitFinished && (installingUpdate || startAgainAfterQuit)) {
+      event.preventDefault()
+      setImmediate(finishQuitting)
+      return
+    }
     previewCaptures.cancelAll()
     // A save that failed before the server stopped is tried again here; a
     // second failure must not throw out of the quit either.
@@ -2077,6 +2128,9 @@ if (ownsSingleInstance) {
   app.on('will-quit', () => {
     // A notification left in the notification centre would reopen a chat of a closed app.
     chatNotifier.dispose()
+    // electron-updater installs a ready update as the app exits, when nobody can hear it fail.
+    const installs = installingUpdate ? undefined : appUpdater?.installsOnQuit()
+    if (installs) installAttempt?.started(installs)
     appUpdater?.dispose()
     appUpdater = undefined
     updateProgressWindow?.dispose()
@@ -2107,6 +2161,11 @@ if (ownsSingleInstance) {
     await diagnostics.initialize()
     logStartupMilestone('diagnostics-ready')
 
+    const packagedEdition = app.isPackaged ? readPackagedEdition() : undefined
+    installAttempt = new InstallAttempt(
+      path.join(productDataPath, 'update-install.json'),
+      app.getVersion(),
+    )
     appUpdater = createAppUpdateController({
       loadUpdater: async () =>
         (await import('./release-updater.js')).createReleaseUpdater({
@@ -2115,17 +2174,32 @@ if (ownsSingleInstance) {
           fetch: (url, init) =>
             session.fromPartition('electron-updater', { cache: false }).fetch(url, init),
           // A developer build asks the team's private preview feed first.
-          edition: app.isPackaged ? readPackagedEdition() : undefined,
+          edition: packagedEdition,
         }),
       currentVersion: app.getVersion(),
       enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),
-      installOnQuit: installsUpdateOnQuit(app.isPackaged ? readPackagedEdition() : undefined),
+      installOnQuit: (info) => installsUpdateOnQuit(packagedEdition, info),
+      failedInstall: installAttempt.failedVersion,
+      onInstall: (version) => installAttempt?.started(version),
       onError: (cause) => void diagnostics?.record('updater', cause),
     })
     appUpdater.subscribe((state) => {
       const window = mainWindow
       if (window && !window.isDestroyed()) window.webContents.send('harness:updateState', state)
-      if (installingUpdate) return
+      if (installingUpdate) {
+        if (state.status !== 'error') return
+        installingUpdate = false
+        hideUpdateWindow()
+        if (appIsQuitting) {
+          // Too late to show it here: the app comes back and says that it did not install.
+          relaunch()
+          return
+        }
+        installAttempt?.clear()
+        // macOS may have closed the window for the restart already.
+        showMainWindow()
+        return
+      }
       if (state.status === 'downloading' || state.status === 'preparing') {
         if (!userTriggeredUpdate || updateWindowDismissed) return
         void loadUpdateWindowModule()
@@ -2163,7 +2237,7 @@ if (ownsSingleInstance) {
     browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
-    app.on('activate', showMainWindow)
+    app.on('activate', openAgain)
     if (process.platform === 'darwin') {
       app.on('did-become-active', () => {
         const window = mainWindow
