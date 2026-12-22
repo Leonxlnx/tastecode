@@ -40,6 +40,7 @@ import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
+import { BesideRow } from './BesideRow'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
 import { followEnd, type Follower } from './follow'
@@ -1152,6 +1153,7 @@ export function ChatView({
           Latest
         </button>
         <ComputerRow chat={id} />
+        <BesideRow chat={summary} onOpen={onFork} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
             {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
