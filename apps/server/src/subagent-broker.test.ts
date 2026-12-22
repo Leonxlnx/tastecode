@@ -232,6 +232,49 @@ describe('SubagentBroker', () => {
     expect(tokens()).toBe(1_050)
   })
 
+  it('reports what a sub-agent wrote before an error ended it, with the error', async () => {
+    const f = fixture()
+    f.state.outcome = { answer: 'The first half.', changedPaths: [] }
+    const started = await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', {
+      type: 'turn.started',
+      turn: { id: 'child-turn', threadId: 'child-1', status: 'running', createdAt: 1 },
+    })
+    // An ACP agent at its output limit: the error, then a turn that counts as completed.
+    f.broker.childEvent('child-1', {
+      type: 'thread.error',
+      threadId: 'child-1',
+      message: 'The turn stopped early (max tokens).',
+    })
+    f.broker.childEvent('child-1', {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+
+    // The row still says why it failed.
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'failed',
+      summary: 'The turn stopped early (max tokens).',
+    })
+    const unread = f.broker.unreadResults('parent')?.text
+    expect(unread).toContain('The turn stopped early (max tokens).')
+    expect(unread).toContain('The first half.')
+    const read = await f.broker.wait(
+      caller,
+      { agent_ids: [started.agent_id], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+    )
+    expect(read.agents).toMatchObject([
+      {
+        status: 'failed',
+        result: 'The first half.',
+        error: 'The turn stopped early (max tokens).',
+      },
+    ])
+  })
+
   it('starts a child at once and hands its final answer back to a wait', async () => {
     const f = fixture()
     const started = await start(f.broker)
