@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
 import type {
   ApprovalDecision,
   ApprovalMode,
@@ -85,6 +86,9 @@ const OPENCODE_PROTOCOL_PROBE_TIMEOUT_MS = 30_000
 const OPENCODE_CATALOG_SETTLE_TIMEOUT_MS = 90_000
 /** How often the settled read is polled; two equal answers mean it is done. */
 const OPENCODE_CATALOG_POLL_MS = 1_500
+/** How long to wait before the server is asked again whose session it is that asks something. */
+const OWNER_LOOKUP_PAUSES_MS = [250, 1_000, 2_000]
+const OWNER_LOOKUP_TIMEOUT_MS = 5_000
 /** What the agent reads when a form ends without an answer. */
 const FORM_UNANSWERED = 'The user did not answer.'
 const FORM_UNREADABLE = 'This app cannot show this question. Ask it in your reply instead.'
@@ -482,6 +486,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #childSessions = new Set<string>()
   /** The sessions a 2.x server was asked about that are none of this chat's. */
   #otherSessions = new Set<string>()
+  /** The sessions it did not say anything about: the user answers what they ask. */
+  #unprovenSessions = new Set<string>()
   /** What a session asks while the server is asked whose it is, in order. */
   #heldRequests = new Map<string, OpenCodeV2Event[]>()
   #replyingApprovals = new Map<string, Promise<void>>()
@@ -999,6 +1005,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#pendingQuestions.clear()
     this.#childSessions.clear()
     this.#otherSessions.clear()
+    this.#unprovenSessions.clear()
     this.#heldRequests.clear()
     // A new server has its own catalog; a cached read would outlive it.
     this.#v2CatalogReads.clear()
@@ -1483,7 +1490,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #onPermission(asked: AskedPermission): void {
     const request = permissionRequest(asked)
     const allowed =
-      this.#approval === 'full' || (this.#approval === 'auto' && this.#staysInProject(asked))
+      !this.#unprovenSessions.has(asked.sessionId) &&
+      (this.#approval === 'full' || (this.#approval === 'auto' && this.#staysInProject(asked)))
     this.#pendingApprovals.set(asked.id, {
       request,
       surfaced: !allowed,
@@ -1528,7 +1536,9 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
 
   /**
    * A sub-agent that is continued after its chat was resumed sends no `session.created`, so
-   * the server is asked once whose session it is before what it asks for is dropped.
+   * the server is asked whose session it is before what it asks for is dropped. When that
+   * cannot be learned, the chat shows the request: nobody else can answer it, since the server
+   * works for this chat alone.
    */
   #holdRequest(from: string, event: OpenCodeV2Event): void {
     const held = this.#heldRequests.get(from)
@@ -1536,25 +1546,44 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       held.push(event)
       return
     }
-    const asked = event.type === 'permission.asked' || event.type === 'form.created'
-    if (!asked || this.#otherSessions.has(from)) return
+    if (!asksSomething(event) || this.#otherSessions.has(from)) return
     const requests = [event]
     this.#heldRequests.set(from, requests)
     const signal = this.#eventController!.signal
-    void this.#findOwner(from, signal)
-      .then((own) => {
-        if (signal.aborted) return
-        // Before they are handled, so that nothing that arrives from here on is held as well.
-        this.#heldRequests.delete(from)
-        if (!own) this.#otherSessions.add(from)
-        else if (!this.#streamFailure) for (const request of requests) this.#onEvent(request)
-      })
-      .catch(() => {
-        if (!signal.aborted) this.emit('log', 'OpenCode session lookup failed')
-      })
-      .finally(() => {
-        if (this.#heldRequests.get(from) === requests) this.#heldRequests.delete(from)
-      })
+    void this.#findOwnerAgain(from, signal).then((own) => {
+      if (signal.aborted) return
+      // Before they are handled, so that nothing that arrives from here on is held as well.
+      this.#heldRequests.delete(from)
+      if (own === false) {
+        this.#otherSessions.add(from)
+        return
+      }
+      if (own === undefined) {
+        this.#unprovenSessions.add(from)
+        this.emit('log', 'OpenCode session lookup failed')
+      }
+      if (this.#streamFailure) return
+      for (const request of requests) this.#onSubagentRequest(from, request)
+    })
+  }
+
+  /** What a sub-agent asks, an answer to it, or the end of its work, which withdraws it. */
+  #onSubagentRequest(from: string, event: OpenCodeV2Event): void {
+    if (V2_EXECUTION_ENDS.has(event.type)) this.#withdrawRequests(from)
+    else this.#onV2Event(event)
+  }
+
+  /** Whether a session belongs to this chat; undefined when the server never said. */
+  async #findOwnerAgain(session: string, signal: AbortSignal): Promise<boolean | undefined> {
+    for (const wait of [0, ...OWNER_LOOKUP_PAUSES_MS]) {
+      try {
+        if (wait > 0) await pause(wait, undefined, { signal })
+        return await this.#findOwner(session, signal)
+      } catch {
+        if (signal.aborted) return undefined
+      }
+    }
+    return undefined
   }
 
   /** Follows a session to the one that started it, until it is this chat's or has no parent. */
@@ -1569,7 +1598,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       line.push(id)
       const { data }: z.infer<typeof SessionEnvelopeSchema> = await this.#v2RequestParsed(
         `/api/session/${encodeURIComponent(id)}`,
-        { signal },
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(OWNER_LOOKUP_TIMEOUT_MS)]) },
         SessionEnvelopeSchema,
       )
       id = data.parentID
@@ -1587,12 +1616,15 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     if (from !== undefined && from !== this.#sessionId && from !== GLOBAL_FORM_SESSION) {
       const ends = 'data' in event && V2_EXECUTION_ENDS.has(event.type)
       if (!asks && !ends) return
-      if (!this.#childSessions.has(from) || this.#heldRequests.has(from)) {
+      // The server may know by now what it could not say for an earlier request.
+      if ('data' in event && asksSomething(event)) this.#unprovenSessions.delete(from)
+      const known = this.#childSessions.has(from) || this.#unprovenSessions.has(from)
+      if (!known || this.#heldRequests.has(from)) {
         if ('data' in event) this.#holdRequest(from, event)
         return
       }
-      if (ends) {
-        this.#withdrawRequests(from)
+      if ('data' in event) {
+        this.#onSubagentRequest(from, event)
         return
       }
     }
@@ -1995,6 +2027,11 @@ async function readOpenCodeSse(
       // A malformed event does not invalidate the following durable event.
     }
   }
+}
+
+/** Whether a 2.x session waits for an answer to this event. */
+function asksSomething(event: OpenCodeV2Event): boolean {
+  return event.type === 'permission.asked' || event.type === 'form.created'
 }
 
 function sessionId(event: OpenCodeWireEvent): string | undefined {

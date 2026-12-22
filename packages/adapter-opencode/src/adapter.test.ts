@@ -1413,6 +1413,45 @@ describe('OpenCode adapter', () => {
         }
       })
 
+      it('is asked about again when the server could not say whose it is', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        mock.parents.set('child', 'session-v2')
+        mock.sessionFailures = 2
+        try {
+          mock.broadcast(asks('permission-1', 'child'))
+          const reply = await mock.waitFor('/api/session/child/permission/permission-1/reply')
+          expect(reply.body).toMatchObject({ decision: 'once' })
+          expect(requested(events)).toEqual([])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('is put to the user, also under Full access, while the server never says', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        mock.parents.set('child', 'session-v2')
+        mock.sessionFailures = 4
+        const answered = (id: string) =>
+          mock.waitFor(`/api/session/child/permission/${id}/reply`).then(({ body }) => body)
+        try {
+          for (const id of ['permission-1', 'permission-2']) mock.broadcast(asks(id, 'child'))
+          await expect.poll(() => requested(events), { timeout: 20_000 }).toHaveLength(2)
+          adapter.respondToApproval('permission-1', 'approve')
+          expect(await answered('permission-1')).toMatchObject({ decision: 'once' })
+          mock.broadcast(ended('child', 'interrupted'))
+          await expect
+            .poll(() => events.flatMap((e) => (e.type === 'approval.resolved' ? [e.id] : [])))
+            .toEqual(['permission-1', 'permission-2'])
+
+          // The next request asks the server again, which knows by now.
+          mock.broadcast(asks('permission-3', 'child'))
+          expect(await answered('permission-3')).toMatchObject({ decision: 'once' })
+          expect(requested(events)).toHaveLength(2)
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
       it.each(['completed', 'interrupted', 'failed'] as const)(
         'can still be answered when the turn that started it has %s',
         async (status) => {
@@ -2505,6 +2544,8 @@ async function serveOpenCodeV2(
   parents: Map<string, string | undefined>
   /** Refusals for the next answers to a form, oldest first. */
   formRefusals: { status: number; message: string }[]
+  /** How many reads of a further session fail with 500 before the server answers. */
+  sessionFailures: number
   releaseHeldPermissionReply(): Promise<void>
   /** Serve the web UI at `/config/providers`, as opencode 2.4.0 does. */
   serveUiForConfigProviders: boolean
@@ -2537,6 +2578,7 @@ async function serveOpenCodeV2(
   let configProvidersStatus: number | undefined
   const parents = new Map<string, string | undefined>()
   const formRefusals: { status: number; message: string }[] = []
+  let sessionFailures = 0
   const session = {
     id: 'session-v2',
     title: 'TasteCode v2 session',
@@ -2681,6 +2723,11 @@ async function serveOpenCodeV2(
     }
     const known = request.url?.split('/').at(-1) ?? ''
     if (request.method === 'GET' && parents.has(known)) {
+      if (sessionFailures > 0) {
+        sessionFailures -= 1
+        response.writeHead(500, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'busy' }))
+      }
       const parentID = parents.get(known)
       return json(response, { data: { ...session, id: known, ...(parentID ? { parentID } : {}) } })
     }
@@ -2771,6 +2818,9 @@ async function serveOpenCodeV2(
     },
     set catalogFailures(value: number) {
       catalogFailures = value
+    },
+    set sessionFailures(value: number) {
+      sessionFailures = value
     },
     set holdCatalog(value: boolean) {
       holdCatalog = value
