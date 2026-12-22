@@ -17,13 +17,13 @@ export function settleTimes(
   chat: { createdAt: number; updatedAt: number },
 ): number[] {
   // The next own turn after each step: nothing before it can have happened later.
-  const limits = new Array<number>(moments.length)
+  const limits: number[] = []
   let limit = Infinity
   for (let index = moments.length - 1; index >= 0; index -= 1) {
     limit = Math.min(limit, moments[index]!.own ?? Infinity)
     limits[index] = limit
   }
-  const times = new Array<number>(moments.length)
+  const times: number[] = []
   /** The last time known, and the first step after it that has none. */
   let last: number | undefined
   let open = 0

@@ -262,8 +262,10 @@ export function protobufFields(data: Uint8Array): Field[] {
   return fields
 }
 
+type Prompt = { words: string; files: string[] }
+
 /** A prompt the user typed, from Cursor's `<user_query>` wrapper: its words and files. */
-function prompt(message: Message): { words: string; files: string[] } | undefined {
+function prompt(message: Message): Prompt | undefined {
   const words = contentText(message.content)
   const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(words)
   const asked = withoutFiles(withoutInstructions(match?.[1]?.trim() ?? ''))
@@ -274,7 +276,7 @@ function prompt(message: Message): { words: string; files: string[] } | undefine
  * The adapter names a prompt's files in a list at its end (adapter.ts); they are its
  * attachments. A list with anything but whole paths in it is the user's own.
  */
-function withoutFiles(words: string): { words: string; files: string[] } {
+function withoutFiles(words: string): Prompt {
   const list = /(?:^|\n\n)Attached files:\n((?:- [^\n]+(?:\n|$))+)$/.exec(words)
   const files =
     list?.[1]
