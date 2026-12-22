@@ -2599,14 +2599,18 @@ export class Orchestrator {
   /**
    * The id the chat's model list has for a model its agent named by its own: a list may show an
    * alias. Undefined when the list has no such model or is not read yet; a chat set to a model
-   * outside its list would run on the default one.
+   * outside its list would run on the default one. Clients list models for the active account
+   * only: a chat on another one whose list was never read has the list the picker shows.
    */
   #listedModel(
     { provider, agent, accountId }: StoredThread,
     model: SwitchedModel,
   ): string | undefined {
     const scope = this.#threadScope({ provider, accountId: sourceAccount(agent, accountId) })
-    const models = scope?.modelLists.peek(provider, agent) ?? []
+    const models =
+      scope?.modelLists.peek(provider, agent) ??
+      (agent === undefined ? this.#heldModelList(provider) : undefined) ??
+      []
     const same =
       models.find((entry) => entry.id === model.id) ??
       models.find(
