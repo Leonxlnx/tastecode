@@ -71,7 +71,7 @@ jobs:
             platform: macos
             label: macos-arm64
           # Intel Macs: an x64 runner, so the native-binding proof runs on its own architecture.
-          - os: macos-13
+          - os: macos-15-intel
             platform: macos-x64
             label: macos-x64
     runs-on: ${{ matrix.os }}
@@ -91,8 +91,8 @@ jobs:
       - run: pnpm licenses:verify
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: node --test tools/scripts/release-licenses.test.js tools/scripts/release-tools.test.js
-      - run: pnpm -r --workspace-concurrency=1 test
+      - run: pnpm test:tools
+      - run: pnpm test
         env:
           VITEST_MAX_WORKERS: '2'
       - run: pnpm build
