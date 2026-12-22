@@ -23,6 +23,8 @@ export type UpdateState = {
   version?: string
   progress?: number
   error?: string
+  /** With `ready`: this version was being installed when the app last ended, and is not here. */
+  installFailed?: boolean
 }
 
 /** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */

@@ -46,7 +46,7 @@ vi.mock('../agents', async (original) => ({
 
 const { Settings } = await import('../Settings')
 const { applies } = await import('./McpServers')
-const { plainUpdateError } = await import('./About')
+const { plainUpdateError } = await import('../updates')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 HTMLElement.prototype.showPopover ??= () => {}
