@@ -76,6 +76,13 @@ export function oneLine(text: string, most = 240): string {
   return end < 0 ? line : `${line} …`
 }
 
+/** A command as a row carries it: its first line to show, and all of it when that isn't all. */
+export function commandWords(command: string | undefined): { detail?: string; full?: string } {
+  const whole = command?.trim() ?? ''
+  const detail = oneLine(whole)
+  return { ...(detail ? { detail } : {}), ...(whole !== detail ? { full: whole } : {}) }
+}
+
 /** An address without its scheme. */
 const site = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
@@ -205,6 +212,24 @@ export function askedTool(
     if (args && !Array.isArray(args)) return { name, args }
   }
   return { name, args: undefined }
+}
+
+/**
+ * What a call an ask is about was given, as far as its row's words don't already say it: one
+ * line per field, each value whole. A row names the tool and what it works on, cut to a line;
+ * nobody can allow what they can't see.
+ */
+export function askedWith(
+  args: Record<string, unknown> | undefined,
+  detail: string | undefined,
+  cwd: string,
+): { full?: string } {
+  const lines = Object.entries(args ?? {}).flatMap(([name, value]) => {
+    const said = typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
+    const known = [said, site(said), shown(said, cwd)].some((one) => one === (detail ?? ''))
+    return !said || known ? [] : [`${name}: ${said}`]
+  })
+  return lines.length > 0 ? { full: lines.join('\n') } : {}
 }
 
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
@@ -395,14 +420,13 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
-    const detail = oneLine(item.command ?? '')
     return {
       id,
       kind: 'tool',
       tool: 'run',
       name: 'shell',
       title: TOOL.run,
-      ...(detail ? { detail } : {}),
+      ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
       ...clip(item.text),
     }

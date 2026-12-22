@@ -43,7 +43,9 @@ import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
 import {
   askedTool,
+  askedWith,
   clip,
+  commandWords,
   describe,
   oneLine,
   samePath,
@@ -875,14 +877,20 @@ export class ChatMirror {
     const call = askedCall(request)
     if (call) {
       const said = describe(call.name, call.args, this.cwd)
-      return { id, kind: 'tool', name: call.name, ...said, state: 'asking', always: ALWAYS }
+      return {
+        id,
+        kind: 'tool',
+        name: call.name,
+        ...said,
+        ...askedWith(call.args, said.detail, this.cwd),
+        state: 'asking',
+        always: ALWAYS,
+      }
     }
     const detail =
-      request.kind === 'command'
-        ? oneLine(request.command ?? '')
-        : request.kind === 'file_change'
-          ? shown(request.path ?? '', this.cwd)
-          : oneLine(request.reason ?? '') || shown(request.path ?? '', this.cwd)
+      request.kind === 'file_change'
+        ? shown(request.path ?? '', this.cwd)
+        : oneLine(request.reason ?? '') || shown(request.path ?? '', this.cwd)
     return {
       id,
       kind: 'tool',
@@ -894,12 +902,28 @@ export class ChatMirror {
           : request.kind === 'file_change'
             ? TOOL.edit
             : EXTRA_ACCESS,
-      ...(detail ? { detail } : {}),
+      ...(request.kind === 'command'
+        ? commandWords(request.command)
+        : {
+            ...(detail ? { detail } : {}),
+            // All that a request for more access asks for, and its reason when that was cut.
+            ...(request.kind === 'permissions' ? this.accessOf(request, detail) : {}),
+          }),
       state: 'asking',
       always: ALWAYS,
       // Why the agent says it needs it, in its words.
       ...(request.kind !== 'permissions' ? clip(request.reason) : {}),
     }
+  }
+
+  /** All that a request for more access says: what it asks for, after its reason when the row
+      shows only the reason's start. */
+  private accessOf(request: ApprovalRequest, detail: string): { full?: string } {
+    const reason = request.reason?.trim() ?? ''
+    const full = [reason === detail ? '' : reason, request.command?.trim() ?? '']
+      .filter(Boolean)
+      .join('\n')
+    return full ? { full } : {}
   }
 
   /** The folder a new chat's agent works in, once the server made it (a chat with no project
@@ -925,9 +949,11 @@ export class ChatMirror {
     this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
     this.askRows.set(row, request.id)
     const item = step === undefined ? undefined : this.rowAt(step)
-    if (item?.kind === 'tool')
-      this.put(turnWide({ ...item, state: 'asking', always: ALWAYS }, request))
-    else this.put(turnWide(this.ownRow(row, request), request))
+    if (item?.kind === 'tool') {
+      const call = askedCall(request)
+      const all = call ? askedWith(call.args, item.detail, this.cwd) : {}
+      this.put(turnWide({ ...item, ...all, state: 'asking', always: ALWAYS }, request))
+    } else this.put(turnWide(this.ownRow(row, request), request))
   }
 
   private showOpenAsks(): void {

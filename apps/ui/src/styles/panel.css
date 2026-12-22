@@ -4338,6 +4338,16 @@
   white-space: nowrap;
 }
 
+.yl-ask__what {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  color: var(--nd-text-2);
+  font: 400 11.5px / 17px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .yl-ask__reply {
   margin: 0;
   color: var(--nd-text);

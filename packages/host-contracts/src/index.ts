@@ -597,6 +597,9 @@ export type ChatItem =
       name: string
       title: string
       detail?: string
+      /** All of what the step does, when `detail` is only its start: a long command, or what
+          an ask wants to be allowed. Shown inside the row, and always while it asks. */
+      full?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
       always?: string
       output?: string

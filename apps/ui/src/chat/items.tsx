@@ -321,9 +321,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       : object
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
   const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
-  const cut = short !== full
+  // All of a command replaces the row's one line of it; anything else a step has to say in full
+  // (what an ask wants to be allowed) comes under it.
+  const whole = item.tool === 'run' ? (item.full ?? full) : full
+  const more = item.tool === 'run' ? undefined : item.full
+  const cut = short !== whole
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
-  const body = Boolean(item.hunks?.length || item.output || kids.length || cut)
+  const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
@@ -361,7 +365,12 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
         <Fold open={Boolean(open)}>
           {cut && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
-              {full}
+              {whole}
+            </p>
+          )}
+          {more && (
+            <p className="yl-tl__full" data-mono>
+              {more}
             </p>
           )}
           {asking && item.hunks && item.hunks.length > 0 && (
