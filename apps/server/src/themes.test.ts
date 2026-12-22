@@ -12,23 +12,21 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { THEME_LIMITS, ThemeSchema, type Theme } from '@harness/contracts'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pictureKind, ThemeLibrary, type ThemesChange } from './themes.js'
 
 let data: string
 let folder: string
 let library: ThemeLibrary
-let told: (ThemesChange & { at: number })[]
+let told: ThemesChange[]
 
 beforeEach(() => {
   data = realpathSync(mkdtempSync(path.join(tmpdir(), 'harness-themes-')))
   folder = path.join(data, 'themes')
   told = []
-  library = new ThemeLibrary({
-    folder,
-    changed: (change) => told.push({ ...change, at: Date.now() }),
-  })
+  library = new ThemeLibrary({ folder, changed: (change) => told.push(change) })
 })
 afterEach(() => {
   library.close()
@@ -55,7 +53,7 @@ async function until<T>(look: () => T | undefined, within = 15_000): Promise<T> 
     const found = look()
     if (found !== undefined) return found
     if (Date.now() > end) throw new Error('it did not happen in time')
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await wait(10)
   }
 }
 const heard = (is: (theme: Theme) => boolean) =>
@@ -107,21 +105,24 @@ describe('the themes folder', () => {
 })
 
 describe('an edit in any editor', () => {
-  it('is told within half a second, once, and only when something changed', async () => {
+  it('is told soon, once, and only when something changed', async () => {
     put('tokyo.json', TOKYO)
     await library.list()
     // The system may still be telling of the file made before the watch began.
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await wait(300)
     told.length = 0
-    const at = Date.now()
+    const waits = vi.spyOn(globalThis, 'setTimeout')
     put('tokyo.json', { ...TOKYO, accent: '#ff0066' })
     const theme = await heard((one) => one.sides.dark?.accent === '#ff0066')
     expect(theme.id).toBe('tokyo')
-    // A busy computer may be slow to say so; the wait here itself is 50 ms.
-    expect(told[0]!.at - at).toBeLessThan(process.env['CI'] ? 5_000 : 2_000)
+    // What the library waits by itself. A clock would measure how busy the computer is.
+    const asked = waits.mock.calls.map(([, ms]) => ms ?? 0)
+    waits.mockRestore()
+    expect(asked.length).toBeGreaterThan(0)
+    expect(Math.max(...asked)).toBeLessThanOrEqual(100)
     const count = told.length
     put('tokyo.json', { ...TOKYO, accent: '#ff0066' })
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await wait(400)
     expect(told).toHaveLength(count)
   })
 
@@ -146,7 +147,7 @@ describe('an edit in any editor', () => {
   it('is not called broken while it is half written', async () => {
     put('tokyo.json', TOKYO)
     await library.list()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await wait(300)
     told.length = 0
     put('tokyo.json', '{ "name": "To')
     setTimeout(() => put('tokyo.json', { ...TOKYO, name: 'Whole' }), 70)
@@ -230,7 +231,7 @@ describe('saving a theme', () => {
       replace: true,
     })
     expect(third).toMatchObject({ id: 'tokyo', name: 'Again' })
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await wait(400)
     expect(told.map((one) => one.changed.map((theme) => theme.name))).toEqual([
       ['Tokyo'],
       ['Tokyo'],
