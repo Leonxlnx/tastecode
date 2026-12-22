@@ -61,6 +61,38 @@ describe('the line over the chat box while a step runs', () => {
     expect(doingAfter([started, step(server), step(words), step(read), step(read, false)])).toBe('')
   })
 
+  it("calls the steps the agent announced by the agent's own words", () => {
+    const says = (text: string, id = 'm'): DomainEvent[] => [
+      step({ id, type: 'message', role: 'assistant' }),
+      step({ id, type: 'message', role: 'assistant', text }, false),
+    ]
+    const read = (id: string) => ({
+      id,
+      type: 'tool_call' as const,
+      text: `Read\n{"file_path":"${id}.ts"}`,
+    })
+    const look = [started, ...says('Found it. Let me look at the routes.')]
+    // Nothing runs yet: it thinks.
+    expect(doingAfter(look)).toBe('')
+    const both = [...look, step(read('a')), step(read('b'))]
+    expect(doingAfter(both)).toBe('Look at the routes')
+    expect(doingAfter([...both, step(read('b'), false)])).toBe('Look at the routes')
+    const over = [...both, step(read('a'), false), step(read('b'), false)]
+    expect(doingAfter(over)).toBe('')
+    // The next step is its next move, and so is one after it thought.
+    expect(doingAfter([...over, step(read('c'))])).toBe('Reading c.ts')
+    const thought = step({ id: 'k', type: 'reasoning' })
+    expect(doingAfter([...look, thought, step(read('c'))])).toBe('Reading c.ts')
+    // Words that only say what is so name nothing.
+    expect(doingAfter([started, ...says('The tests pass.'), step(read('c'))])).toBe('Reading c.ts')
+    expect(doingAfter([...both, ...says('Both are fine.', 'n'), step(read('c'))])).toBe(
+      'Reading c.ts',
+    )
+    // What it waits for by itself comes first.
+    const wait = step({ id: 'w', type: 'notice', text: 'Compacting the conversation' })
+    expect(doingAfter([...both, wait])).toBe('Compacting the conversation')
+  })
+
   it('counts several helpers at work, and goes back to them after a step of its own', () => {
     const helper = (id: string, state: 'running' | 'completed' = 'running') =>
       step(

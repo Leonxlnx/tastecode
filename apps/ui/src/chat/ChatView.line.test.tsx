@@ -157,6 +157,35 @@ describe('where the working line stands', () => {
     expect(steps()).toBe('· 2 steps')
   })
 
+  it('holds the words of a step for a moment, so quick steps do not flicker', async () => {
+    vi.useFakeTimers()
+    try {
+      const doing = () => page.querySelector('.yl-now__doing')?.textContent
+      const now = (words: string) => event({ info: { doing: words } })
+      const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+      await history([asked('u1', 'Fix it'), step('t1')])
+      await draw()
+      expect(doing()).toContain('Thinking')
+      await now('Reading a.ts')
+      expect(doing()).toBe('Reading a.ts')
+      await pass(300)
+      // Between two steps nothing runs for a moment.
+      await now('')
+      await now('Reading b.ts')
+      expect(doing()).toBe('Reading a.ts')
+      await now('Reading c.ts')
+      await pass(700)
+      expect(doing()).toBe('Reading c.ts')
+      await now('')
+      await pass(700)
+      expect(doing()).toBe('Reading c.ts')
+      await pass(300)
+      expect(doing()).toContain('Thinking')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('calls out a command past its time limit once it prints nothing either', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {

@@ -39,6 +39,7 @@ import type {
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, mergeFiles } from './diff'
 import { Doing, overdueFrom } from './doing'
+import { leadOf } from './lead'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
@@ -549,6 +550,8 @@ export class ChatMirror {
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
     if (live && !was) this.movesOn()
+    else if (!live && item.type === 'message' && this.turn?.id === item.turnId)
+      this.doing.announces(leadOf(text))
     // A plan the agent's own plan mode handed back. A plan turn's last words become its plan
     // only when the turn ends with none (endTurn).
     // A plan that ended with no words isn't drawn as one (the turn's last words stand in).

@@ -227,6 +227,28 @@ const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   )
 })
 
+/** The least the line shows one step's words, and how long the last ones stay when nothing new
+    has begun: quick steps in a row read as words, not as a line that flickers. */
+const HOLD_MS = 900
+
+/** What the agent does now: `doing` while something runs, else `word` (Thinking, Writing). */
+function NowWords({ doing, word }: { doing: string; word: string }) {
+  const [held, setHeld] = useState(() => ({ doing, at: Date.now() }))
+  useEffect(() => {
+    if (doing === held.doing) return
+    const now = Date.now()
+    // From Thinking to a step's words at once.
+    const wait = held.doing ? (doing ? held.at + HOLD_MS - now : HOLD_MS) : 0
+    const timer = setTimeout(() => setHeld({ doing, at: Date.now() }), Math.max(0, wait))
+    return () => clearTimeout(timer)
+  }, [doing, held])
+  const words = held.doing || doing
+  // `still`: a new word mid-turn (the agent's text arrived) swapped letter by letter, the old
+  // word's letters flying out over the new one's: the line read "Th" doubled and blurred for
+  // most of a second.
+  return words ? <DoingWords key={words} text={words} /> : <SwapText text={word} still />
+}
+
 const STUCK_MS = 60_000
 
 const sizeOf = (item: ChatItem | undefined) => {
@@ -959,16 +981,7 @@ export function ChatView({
           {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
         </span>
         <span className="yl-now__doing">
-          {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
-            letter, the old word's letters flying out over the new one's: the line
-            read "Th" doubled and blurred for most of a second. */}
-          {waiting ? (
-            'Waiting for you'
-          ) : info?.doing ? (
-            <DoingWords key={info.doing} text={info.doing} />
-          ) : (
-            <SwapText text={word} still />
-          )}
+          {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
         {info?.since ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}

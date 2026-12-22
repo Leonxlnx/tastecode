@@ -8,6 +8,10 @@
  * is on; a helper is: the agent waits for it. What the agent waits for by itself (a compaction,
  * its service answering again) holds everything up, so it is said before any step.
  *
+ * Where the agent said what it does next (lead.ts), the steps it announced go by its words: files
+ * read side by side are one thing it does, not three names in turn. A step that starts after one of
+ * them has ended, or after it wrote or thought again, is its next move and has its own name.
+ *
  * It also knows when what runs is past its own time limit: a command that hangs read as work for
  * as long as it hung.
  */
@@ -33,9 +37,13 @@ export const overdueFrom = (at: number, limit = LIMIT_MS) => at + limit + GRACE_
 export class Doing {
   /** By row, in the order they started. */
   private readonly running = new Map<string, Running>()
+  /** What the agent calls the steps it began last, and whether one of them has ended. */
+  private lead = ''
+  private leadDone = false
 
   /** A step runs, or one that does has other words (its file has come). */
   runs(row: string, step: Pick<Running, 'words' | 'helper' | 'overdue'>): void {
+    if (this.leadDone && !this.running.has(row)) this.lead = ''
     this.running.set(row, { ...this.running.get(row), ...step })
   }
 
@@ -45,15 +53,25 @@ export class Doing {
   }
 
   ended(row: string): void {
+    const was = this.running.get(row)
+    if (was && !was.wait && !was.behind) this.leadDone = true
     this.running.delete(row)
+  }
+
+  /** The agent's text is whole, and calls what comes next so ('': it announced nothing). */
+  announces(lead: string): void {
+    this.lead = lead
+    this.leadDone = false
   }
 
   /** The agent writes or thinks: what it says next is about something new. */
   movesOn(): void {
+    this.lead = ''
     for (const one of this.running.values()) if (!one.helper) one.behind = true
   }
 
   clear(): void {
+    this.lead = ''
     this.running.clear()
   }
 
@@ -75,6 +93,7 @@ export class Doing {
     const last = all.findLast((one) => one.wait) ?? all.findLast((one) => !one.behind)
     if (!last) return ''
     const helpers = all.filter((one) => one.helper).length
-    return last.helper && helpers > 1 ? runningHelpers(helpers) : last.words
+    if (last.wait) return last.words
+    return last.helper && helpers > 1 ? runningHelpers(helpers) : this.lead || last.words
   }
 }
