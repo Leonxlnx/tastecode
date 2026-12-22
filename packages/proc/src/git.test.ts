@@ -298,7 +298,7 @@ describe('an opened repository that names programs', () => {
     edit(joined)
     await runGit(['status', '--porcelain', '--ignore-submodules=none'], { cwd: repo })
     expect(marks()).toEqual([])
-    plain(repo, 'rm', '-q', '--cached', 'joined')
+    plain(repo, 'update-index', '--force-remove', 'joined')
 
     plain(repo, 'add', 'lib')
     expect(marks()).toEqual(['ran-clean'])
