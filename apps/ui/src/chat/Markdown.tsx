@@ -23,6 +23,7 @@ import {
 } from '../features/links/ChatLinks'
 import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
+import { closesFence, fenceAt } from './fence'
 import { Glide } from './glide'
 import { MermaidBlock } from './Mermaid'
 import {
@@ -51,7 +52,6 @@ type Block =
   | { kind: 'hr' }
   | { kind: 'math'; tex: string; source: string }
 
-const FENCE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const BULLET = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
@@ -75,16 +75,14 @@ function parse(source: string): Block[] {
       at++
       continue
     }
-    const fence = FENCE.exec(line)
+    const fence = fenceAt(line)
     if (fence) {
-      const [, indent = '', mark = '', lang = ''] = fence
+      const { mark, lang } = fence
+      const inset = new RegExp(`^\\s{0,${fence.indent}}`)
       const body: string[] = []
       at++
-      while (
-        at < lines.length &&
-        !new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(lines[at]!)
-      )
-        body.push(lines[at++]!.replace(new RegExp(`^\\s{0,${indent.length}}`), ''))
+      while (at < lines.length && !closesFence(lines[at]!, mark))
+        body.push(lines[at++]!.replace(inset, ''))
       const closed = at < lines.length
       at++
       blocks.push({ kind: 'code', lang, text: body.join('\n'), closed })
@@ -157,7 +155,7 @@ function parse(source: string): Block[] {
     at++
     while (at < lines.length) {
       const next = lines[at]!
-      if (!next.trim() || FENCE.test(next) || HEADING.test(next) || RULE.test(next)) break
+      if (!next.trim() || fenceAt(next) || HEADING.test(next) || RULE.test(next)) break
       if (/^\s{0,3}>/.test(next) || BULLET.test(next)) break
       if (DISPLAY_OPEN.test(next) && displayMathAt(lines, at)) break
       body.push(next)
@@ -360,9 +358,9 @@ function chunks(text: string): string[] {
   let blank = false
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   for (const line of lines) {
-    const mark = FENCE.exec(line)?.[2]
+    const mark = fence ? undefined : fenceAt(line)?.mark
     if (fence) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
+      if (closesFence(line, fence)) fence = null
     } else if (math) {
       if (mark) {
         math = null
