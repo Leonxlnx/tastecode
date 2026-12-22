@@ -712,12 +712,13 @@ export function NewDesign() {
 
   const findMessages = async (query: string): Promise<PaletteItem[]> => {
     const hits = await searchMessages(query)
-    return hits.flatMap((hit) => {
+    return hits.flatMap((hit, at) => {
       const where = chats.find((one) => one.id === hit.chat)
       if (!where) return []
       return [
         {
-          id: `m:${hit.chat}:${hit.item}`,
+          // A chat that is not loaded names no item: its hits are told apart by their place.
+          id: `m:${hit.chat}:${hit.item || at}`,
           group: 'Messages' as const,
           label: hit.text,
           detail: where.title || 'New chat',
