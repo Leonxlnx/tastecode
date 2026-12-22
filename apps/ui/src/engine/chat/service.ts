@@ -174,6 +174,9 @@ type Open = {
   /** The server's newest list of its waiting messages heard while its log was read, and when
       (`heardQueue`): the read's own answer may be older. */
   queueWhileRead?: Heard
+  /** The last read of its log failed: what's here is only what came since. It is read again
+      when the window opens it, and after a reconnect. */
+  unread: boolean
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
   /** The window asked for it (`chat.open`). */
@@ -484,6 +487,7 @@ export function createChatService(deps: {
       folder,
       loading: false,
       buffer: [],
+      unread: false,
       sent: false,
       wanted: false,
       timer: undefined,
@@ -522,7 +526,12 @@ export function createChatService(deps: {
     // What's queued is in the history itself.
     chat.mirror.drain()
     chat.sent = true
-    emit({ type: 'chat.history', chat: chat.ui, ...chat.mirror.history() })
+    emit({
+      type: 'chat.history',
+      chat: chat.ui,
+      ...chat.mirror.history(),
+      ...(chat.unread ? { failed: true } : {}),
+    })
   }
 
   function flush(chat: Open) {
@@ -699,7 +708,9 @@ export function createChatService(deps: {
     if (known) {
       known.wanted = true
       // Being read, or being started: it's sent when there's something to send.
-      if (!known.loading) sendHistory(known)
+      if (known.loading) return
+      if (known.unread) void load(known)
+      else sendHistory(known)
       return
     }
     const thread = threadOf(ui)
@@ -814,6 +825,7 @@ export function createChatService(deps: {
       for (const said of chat.mirror.unsaid(!queue))
         if (!mirror.has(said.id)) mirror.addUser(said.id, said.parts, said.at, said.queued === true)
       chat.mirror = mirror
+      chat.unread = false
       chat.settings = settings
       chat.older = history.page?.olderCursor ?? null
       settle(chat, history)
@@ -841,6 +853,7 @@ export function createChatService(deps: {
           missing: true,
         })
       }
+      chat.unread = true
       chat.mirror.note('note:load', notRead(why(error)))
       sendHistory(chat)
     }
@@ -855,7 +868,7 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
-    if (cursor === undefined || lost) return load(chat)
+    if (cursor === undefined || lost || chat.unread) return load(chat)
     chat.loading = true
     chat.queueWhileRead = undefined
     try {

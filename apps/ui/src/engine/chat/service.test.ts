@@ -1767,6 +1767,58 @@ describe('a chat read again', () => {
   })
 })
 
+describe('a chat that could not be read', () => {
+  it('is read again when it is opened again, and shows its turns instead of the error', async () => {
+    let calls = 0
+    const { service, of, asked } = engine({
+      'thread.history': (params: never) => {
+        if (++calls === 1) throw new Error('The database is locked.')
+        return paged(1)(params)
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history').at(-1)).toMatchObject({ failed: true })
+    expect(
+      of('chat.history')
+        .at(-1)
+        ?.items.map((item) => item.id),
+    ).toEqual(['note:load'])
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+    const again = of('chat.history').at(-1)
+    expect(again?.items.map((item) => item.id)).toEqual(['u1', 'm1', 'turn:t1'])
+    expect(again).not.toHaveProperty('failed')
+    // Read now: opening it once more asks for nothing.
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+  })
+
+  it('is read again after a reconnect', async () => {
+    let calls = 0
+    const { service, of, transport } = engine({
+      'thread.history': (params: never) => {
+        if (++calls === 1) throw new Error('The database is locked.')
+        return paged(1)(params)
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(
+      of('chat.history')
+        .at(-1)
+        ?.items.map((item) => item.id),
+    ).toEqual(['u1', 'm1', 'turn:t1'])
+  })
+})
+
 describe('what else the window asks', () => {
   it('stops a turn', async () => {
     const { service, asked } = engine({ 'thread.interrupt': () => ({}) })

@@ -24,6 +24,8 @@ type ChatData = {
   info: ChatInfo | null
   loaded: boolean
   missing?: boolean
+  /** Its log could not be read: `items` says why, and `openChat` asks for it again. */
+  failed?: boolean
 }
 
 type State = {
@@ -258,6 +260,7 @@ function hear(message: HostMessage) {
           info: message.missing ? null : message.info,
           loaded: true,
           ...(message.missing ? { missing: true } : {}),
+          ...(message.failed ? { failed: true } : {}),
         },
       },
     })
@@ -397,8 +400,12 @@ export function askCommands(cwd: string) {
 }
 
 export function openChat(id: string) {
-  if (state.open[id]) return
-  set({ open: { ...state.open, [id]: BLANK } })
+  const held = state.open[id]
+  if (held && !held.failed) return
+  // One whose log could not be read is asked for again each time it is opened; what it shows
+  // stays until the answer comes.
+  const { failed: _failed, ...shown } = held ?? BLANK
+  set({ open: { ...state.open, [id]: shown } })
   send({ type: 'chat.open', chat: id })
 }
 
