@@ -2509,6 +2509,9 @@ export class Orchestrator {
   #noteEngineSubagent(threadId: string, item: Item): void {
     const subagent = item.subagent
     if (!subagent || subagent.threadId !== undefined) return
+    // The app's own sub-agents and checks have a chat and a session of their own, though their
+    // rows name none until it has started.
+    if (this.#store.subagents.get(item.id)) return
     let running = this.#engineSubagents.get(threadId)
     if (subagent.state === 'running') {
       if (!running) this.#engineSubagents.set(threadId, (running = new Set()))
