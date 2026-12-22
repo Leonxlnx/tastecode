@@ -3513,7 +3513,7 @@ export class Orchestrator {
     if (existing) return existing.thread
     if (existingId) {
       this.#sideThreads.delete(parentThreadId)
-      this.#sideParents.delete(existingId)
+      this.#forgetSideParent(existingId)
     }
 
     const starting = this.#startingSideThreads.get(parentThreadId)
@@ -3619,7 +3619,7 @@ export class Orchestrator {
       await started?.session.dispose()
       const sideThreadId = started?.thread.id
       if (sideThreadId) {
-        this.#sideParents.delete(sideThreadId)
+        this.#forgetSideParent(sideThreadId)
         if (this.#store.thread(sideThreadId)?.ephemeral) {
           this.#store.forgetWorktree(sideThreadId)
           this.#store.deleteThread(sideThreadId)
@@ -7207,7 +7207,7 @@ export class Orchestrator {
       if (stored.parentThreadId && this.#sideThreads.get(stored.parentThreadId) === threadId) {
         this.#sideThreads.delete(stored.parentThreadId)
       }
-      this.#sideParents.delete(threadId)
+      this.#forgetSideParent(threadId)
       // This is a borrowed checkout, never owned by the temporary chat.
       this.#store.forgetWorktree(threadId)
       this.#store.deleteThread(threadId)
@@ -7529,6 +7529,12 @@ export class Orchestrator {
       this.#endWritingBeside(threadId)
       this.#checkoutAccess.endTurn(threadId)
     }
+  }
+
+  /** A side chat's files count as its parent's until here: the parent is worked out again. */
+  #forgetSideParent(threadId: string): void {
+    this.#endWritingBeside(threadId)
+    this.#sideParents.delete(threadId)
   }
 
   /**

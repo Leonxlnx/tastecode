@@ -1810,6 +1810,49 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it('ends the folder warning of a chat whose Side chat closes in the middle of a turn', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const base = mkdtempSync(path.join(os.tmpdir(), 'tc-beside-'))
+    const change = (at: number, turnId: string, file: string) =>
+      sessions[at]!.emit({
+        type: 'item.completed',
+        item: {
+          id: file,
+          turnId,
+          type: 'file_change',
+          status: 'completed',
+          path: file,
+          createdAt: 1,
+        },
+      })
+    let release = () => {}
+    try {
+      const parent = await orchestrator.startThread('codex', base)
+      store.append(parent.id, userMessage('parent-user', 'Explain this failure.', 'parent-turn'))
+      const side = await orchestrator.startSideThread(parent.id)
+      const other = await orchestrator.startThread('codex', base)
+      change(1, await orchestrator.sendTurn(side.id, 'Fix it'), 'a.ts')
+      change(2, await orchestrator.sendTurn(other.id, 'Rename the module'), 'b.ts')
+      expect(orchestrator.writingBeside(parent.id)).toEqual([other.id])
+      expect(orchestrator.writingBeside(other.id)).toEqual([parent.id])
+
+      // Its agent takes a while to stop; the chat is gone at once.
+      sessions[1]!.disposeBarrier = new Promise<void>((resolve) => (release = resolve))
+      const closing = orchestrator.closeSideThread(side.id)
+      await vi.waitFor(() => expect(store.thread(side.id)).toBeUndefined())
+      expect(orchestrator.writingBeside(parent.id)).toBeUndefined()
+      expect(orchestrator.writingBeside(other.id)).toBeUndefined()
+      release()
+      await closing
+      expect(orchestrator.writingBeside(parent.id)).toBeUndefined()
+    } finally {
+      release()
+      await orchestrator.disposeAll()
+      store.close()
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it('keeps an idle runtime alive while its agent runs background work that will report', async () => {
     vi.useFakeTimers()
     const { orchestrator, sessions, received } = harness(undefined, new Store(':memory:'), 8, 1_000)
