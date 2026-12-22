@@ -191,6 +191,7 @@ const isSession = objectValidator<Project['sessions'][number]>({
   worktreePath: optional(isNonEmptyString),
   model: optional(isNonEmptyString),
   lastActiveAt: optional(isFiniteNumber),
+  lastSaid: optional((value) => typeof value === 'string' && value.length <= 200),
 })
 const isProject = objectValidator<Project>({
   path: isString,

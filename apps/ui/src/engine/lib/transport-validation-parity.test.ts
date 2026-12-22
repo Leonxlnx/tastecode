@@ -26,6 +26,7 @@ const project = {
       closedAt: 5,
       worktreeBranch: 'work',
       worktreePath: '/checkouts/thread/project',
+      lastSaid: 'All tests pass now.',
       lifecycle: { state: 'active', keepActive: true, wokeAt: 3 },
     },
   ],
