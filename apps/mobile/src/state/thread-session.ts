@@ -58,11 +58,15 @@ export class ThreadSession {
   /** Prompts queued from here whose `thread.sendTurn` has not answered yet. */
   #sending = new Map<string, QueuedTurn>()
   #lastSeq = 0
-  /** Live events that arrive while a full read is in flight. */
+  /** Live events that arrive while a read is in flight; they follow its answer. */
   #buffer: HistoryEntry[] | undefined
   #frame: ReturnType<typeof setTimeout> | undefined
   #subscriptions: Array<() => void> = []
-  #loading: Promise<void> | undefined
+  #reading: Promise<void> | undefined
+  /** What is shown cannot be caught up, so the next read replaces it. */
+  #stale = true
+  /** Pushes were missed during a read, so another follows it. */
+  #again = false
 
   constructor(
     readonly threadId: string,
@@ -88,7 +92,7 @@ export class ThreadSession {
         if (threadId === this.threadId) this.#listQueue(items, canSteer)
       }),
       connection.on('providerHistory.changed', ({ threadIds }) => {
-        if (threadIds.includes(this.threadId)) void this.load()
+        if (threadIds.includes(this.threadId)) void this.#reload()
       }),
       connection.onOpen(() => void this.resync()),
       connection.onGap(() => void this.resync()),
@@ -103,31 +107,68 @@ export class ThreadSession {
     this.#subscriptions = []
   }
 
-  /** Reads the newest turns, replacing whatever is shown. */
+  /** Reads the newest turns, replacing whatever is shown; a read under way already does. */
   load(): Promise<void> {
-    this.#loading ??= this.#load().finally(() => {
-      this.#loading = undefined
-    })
-    return this.#loading
+    return this.#reading ?? this.#reload()
   }
 
-  async #load(): Promise<void> {
+  #reload(): Promise<void> {
+    this.#stale = true
+    return this.resync()
+  }
+
+  /** Catches up after a reconnect or a missed push, without reloading what is shown. */
+  resync(): Promise<void> {
+    this.#again = true
+    this.#reading ??= this.#read().finally(() => {
+      this.#reading = undefined
+    })
+    return this.#reading
+  }
+
+  /**
+   * One read at a time. Live events wait for the last one: an event applied
+   * before the answer it overtook would have that answer refused as old.
+   */
+  async #read(): Promise<void> {
     this.#buffer = []
+    while (this.#again || this.#stale) {
+      this.#again = false
+      const answered = this.#stale ? await this.#readNewest() : await this.#readMissed()
+      if (!answered) return
+    }
+  }
+
+  /** Applies the live events that waited, unless another read has to come first. */
+  #applyWaiting(): void {
+    if (this.#again || this.#stale) return
+    const waiting = this.#buffer ?? []
+    this.#buffer = undefined
+    for (const entry of waiting) this.#apply(entry.event, entry.seq)
+  }
+
+  async #readNewest(): Promise<boolean> {
+    this.#stale = false
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         page: { turnLimit: NEWEST_TURNS },
       })
       this.#adopt(result)
+      return true
     } catch (error) {
-      const buffered = this.#buffer
-      this.#buffer = undefined
       // Keep what is on screen; live events that arrived meanwhile still apply.
-      for (const entry of buffered ?? []) this.#apply(entry.event, entry.seq)
+      this.#again = false
+      this.#stale = false
+      this.#applyWaiting()
+      // Still owed: the next reconnect reads the chat whole again.
+      this.#stale = true
       this.#patch({
         status: this.state.get().status === 'ready' ? 'ready' : 'error',
         error: message(error),
+        view: this.#model.view(),
       })
+      return false
     }
   }
 
@@ -140,11 +181,9 @@ export class ThreadSession {
     for (const entry of result.events) lastSeq = Math.max(lastSeq, entry.seq)
     const elsewhere = runsElsewhere(result)
     model.setRunning(result.running || elsewhere)
-    const buffered = this.#buffer ?? []
-    this.#buffer = undefined
     this.#model = model
     this.#lastSeq = lastSeq
-    for (const entry of buffered) this.#apply(entry.event, entry.seq)
+    this.#applyWaiting()
     // A prompt sent while this read was in flight stays until the computer confirms it.
     for (const item of local) {
       if (!model.view().items.some((existing) => existing.id === item.id)) {
@@ -161,32 +200,36 @@ export class ThreadSession {
     })
   }
 
-  /** Catches up after a reconnect or a missed push, without reloading what is shown. */
-  async resync(): Promise<void> {
-    if (this.state.get().status !== 'ready' || this.#loading) {
-      await this.load()
-      return
-    }
+  async #readMissed(): Promise<boolean> {
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         afterSeq: this.#lastSeq,
       })
       if (result.reset) {
-        await this.load()
-        return
+        this.#stale = true
+        return true
       }
       for (const entry of result.events) this.#apply(entry.event, entry.seq)
       const elsewhere = runsElsewhere(result)
       this.#model.setRunning(result.running || elsewhere)
+      this.#applyWaiting()
       this.#patch({
         view: this.#model.view(),
         approval: result.approval ?? this.state.get().approval,
         elsewhere,
       })
       void this.#readQueue()
+      return true
     } catch {
-      // The next open or gap tries again.
+      // With the link still open nothing would ask again, so the chat is read whole.
+      if (this.connection.status.get().phase === 'open') {
+        this.#stale = true
+        return true
+      }
+      // The next open asks from the same event; the ones that waited come with it.
+      this.#buffer = undefined
+      return false
     }
   }
 
@@ -201,7 +244,7 @@ export class ThreadSession {
       })
       if (result.reset) {
         this.#patch({ loadingOlder: false })
-        await this.load()
+        await this.#reload()
         return
       }
       this.#model.prepend(modelFrom(result.events))

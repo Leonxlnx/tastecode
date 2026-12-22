@@ -9,6 +9,8 @@ type Handler = (method: string, params: Record<string, unknown>) => Promise<unkn
 function fakeConnection(handler: Handler) {
   const channels = new Map<string, Set<(data: unknown) => void>>()
   const openListeners = new Set<() => void>()
+  const gapListeners = new Set<() => void>()
+  const link = { phase: 'open' }
   const requests: Array<{ method: string; params: Record<string, unknown> }> = []
   const connection = {
     request: vi.fn((method: string, params: Record<string, unknown>) => {
@@ -25,16 +27,25 @@ function fakeConnection(handler: Handler) {
       openListeners.add(listener)
       return () => openListeners.delete(listener)
     },
-    onGap: () => () => undefined,
+    onGap: (listener: () => void) => {
+      gapListeners.add(listener)
+      return () => gapListeners.delete(listener)
+    },
+    status: { get: () => link },
   }
   return {
     connection: connection as unknown as Connection,
     requests,
+    link,
     push: (channel: string, data: unknown) => {
       for (const listener of channels.get(channel) ?? []) listener(data)
     },
     reopen: () => {
+      link.phase = 'open'
       for (const listener of openListeners) listener()
+    },
+    gap: () => {
+      for (const listener of gapListeners) listener()
     },
   }
 }
@@ -50,6 +61,41 @@ function deferred<T>() {
     resolve = done
   })
   return { promise, resolve }
+}
+
+const delta = (seq: number, textDelta: string) => ({
+  seq,
+  event: { type: 'item.delta', turnId: 'turn-1', itemId: 'a', textDelta } as DomainEvent,
+})
+
+/** A chat whose reply "one " is still streaming, as a first read finds it. */
+const streaming = {
+  events: [
+    {
+      seq: 1,
+      event: {
+        type: 'turn.started',
+        turn: { id: 'turn-1', threadId: 't', status: 'running', createdAt: 1 },
+      },
+    },
+    {
+      seq: 2,
+      event: {
+        type: 'item.started',
+        item: {
+          id: 'a',
+          turnId: 'turn-1',
+          type: 'message',
+          role: 'assistant',
+          status: 'started',
+          createdAt: 1,
+        },
+      },
+    },
+    delta(3, 'one '),
+  ],
+  running: true,
+  page: { olderCursor: null, snapshotSeq: 3 },
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -118,6 +164,106 @@ describe('thread session', () => {
     })
     expect(session.state.get().view.items.map((item) => item.id)).toEqual(['a', 'b'])
     expect(reads).toBe(2)
+    session.dispose()
+  })
+
+  /** The chat above after the link came back: its tail is asked for and not answered yet. */
+  async function catchingUp() {
+    const reads: Array<(answer: unknown) => void> = []
+    const failures: Array<(error: Error) => void> = []
+    let first = true
+    const fake = fakeConnection((method) => {
+      if (method === 'thread.queue') return Promise.resolve({ items: [], canSteer: false })
+      if (method !== 'thread.history') return Promise.reject(new Error(method))
+      if (first) {
+        first = false
+        return Promise.resolve(streaming)
+      }
+      return new Promise((resolve, reject) => {
+        reads.push(resolve)
+        failures.push(reject)
+      })
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const text = () => session.state.get().view.items.find((item) => item.id === 'a')?.text
+    const live = (entry: { seq: number; event: DomainEvent }) =>
+      fake.push('thread.event', { threadId: 't', ...entry })
+    const tails = () =>
+      fake.requests
+        .filter((request) => request.method === 'thread.history')
+        .map((request) => request.params['afterSeq'])
+    return { fake, session, reads, failures, text, live, tails }
+  }
+
+  const missed = [
+    delta(4, 'two '),
+    delta(5, 'three '),
+    {
+      seq: 6,
+      event: {
+        type: 'approval.requested',
+        request: { id: 'ask', kind: 'command', createdAt: 1 },
+      },
+    },
+  ]
+
+  it('keeps what it missed when a live event overtakes the answer', async () => {
+    const { fake, session, reads, text, live } = await catchingUp()
+    fake.reopen()
+    live(delta(7, 'four '))
+    reads[0]!({ events: [...missed, delta(7, 'four ')], running: true })
+    await settle()
+    expect(text()).toBe('one two three four ')
+    expect(session.state.get().view.approvals.map((request) => request.id)).toEqual(['ask'])
+    session.dispose()
+  })
+
+  it('asks once more after a push missed while it was catching up', async () => {
+    const { fake, session, reads, text, live, tails } = await catchingUp()
+    fake.reopen()
+    fake.gap()
+    live(delta(7, 'four '))
+    // Answered before event 6 was recorded, which is the push that got lost.
+    reads[0]!({ events: missed.slice(0, 2), running: true })
+    await settle()
+    expect(tails()).toEqual([undefined, 3, 5])
+    reads[1]!({ events: [missed[2], delta(7, 'four ')], running: true })
+    await settle()
+    expect(text()).toBe('one two three four ')
+    expect(session.state.get().view.approvals).toHaveLength(1)
+    session.dispose()
+  })
+
+  it('catches up from the same event when the link drops before the answer', async () => {
+    const { fake, session, failures, reads, text, live, tails } = await catchingUp()
+    fake.reopen()
+    live(delta(7, 'four '))
+    fake.link.phase = 'connecting'
+    failures[0]!(new IndeterminateError('dropped'))
+    await settle()
+    expect(text()).toBe('one ')
+    fake.reopen()
+    expect(tails()).toEqual([undefined, 3, 3])
+    reads[1]!({ events: [...missed, delta(7, 'four ')], running: true })
+    await settle()
+    expect(text()).toBe('one two three four ')
+    session.dispose()
+  })
+
+  it('reads the chat whole when catching up fails on an open link', async () => {
+    const { fake, session, failures, reads, text, tails } = await catchingUp()
+    fake.reopen()
+    failures[0]!(new Error('history failed'))
+    await settle()
+    expect(tails()).toEqual([undefined, 3, undefined])
+    reads[1]!({
+      ...streaming,
+      events: [...streaming.events, ...missed],
+      page: { olderCursor: null, snapshotSeq: 6 },
+    })
+    await settle()
+    expect(text()).toBe('one two three ')
     session.dispose()
   })
 
