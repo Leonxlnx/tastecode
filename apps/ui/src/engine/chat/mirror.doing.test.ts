@@ -186,6 +186,49 @@ describe('the line over the chat box while a step runs', () => {
     expect(items).toMatchObject([{ state: 'running', at: 90_000 }])
   })
 
+  it('names nothing for more access you granted: it is there, and nothing runs by it', () => {
+    const ask: DomainEvent = {
+      type: 'approval.requested',
+      request: {
+        id: 'p',
+        kind: 'permissions',
+        reason: 'Network access to fetch packages',
+        command: 'Requested access:\n{ "network": true }',
+        createdAt: 5000,
+      },
+    }
+    const run = { id: 'r', type: 'command' as const, command: 'npm ci' }
+    const after = (answer: (chat: ChatMirror) => void) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+      for (const event of [started, ask]) chat.apply(event)
+      answer(chat)
+      expect(chat.history().info.doing ?? '').toBe('')
+      const [row] = chat.history().items
+      expect(row).toMatchObject({ title: 'Grant extra access', state: 'done' })
+      expect(row).not.toHaveProperty('at')
+      chat.apply(step(run))
+      expect(chat.history().info.doing).toBe('Running npm ci')
+      chat.apply(step(run, false))
+      expect(chat.history().info.doing).toBe('')
+    }
+    after((chat) => chat.settleApproval('ask:p', true))
+    after((chat) => chat.apply({ type: 'approval.resolved', id: 'p' }))
+  })
+
+  it('names no step whose Allow did not go', () => {
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+    const request = { id: 'q', kind: 'command' as const, command: 'npm test', createdAt: 5000 }
+    for (const event of [started, { type: 'approval.requested' as const, request }])
+      chat.apply(event)
+    chat.settleApproval('ask:q', true)
+    expect(chat.history().info.doing).toBe('Running npm test')
+    chat.settleApproval('ask:q', null)
+    expect(chat.history()).toMatchObject({
+      items: [{ state: 'asking' }],
+      info: { doing: '', overdue: 0 },
+    })
+  })
+
   it('starts each turn with nothing left of the last', () => {
     const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
     const next: DomainEvent = {

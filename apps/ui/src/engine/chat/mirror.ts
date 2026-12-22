@@ -1047,6 +1047,11 @@ export class ChatMirror {
       this.tellDoing()
       return this.put({ ...rest, state: 'denied' })
     }
+    // More access was all it asked for: it has it, and nothing runs by that.
+    if (ask.own && ask.request.kind === 'permissions' && !askedCall(ask.request)) {
+      this.put({ ...rest, state: 'done' })
+      return
+    }
     const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
     // It runs from now on: the time it waited for the answer is none of its own.
     if (step) step.item.createdAt = this.now()
@@ -1363,7 +1368,10 @@ export class ChatMirror {
     if (allow === null) {
       ask.state = 'open'
       const item = this.rowAt(row)
-      if (item?.kind === 'tool') this.put(this.asking(item))
+      if (item?.kind !== 'tool') return
+      const asking = this.asking(item)
+      this.put(asking)
+      this.doingNow(asking)
       return
     }
     ask.state = allow ? 'allowed' : 'denied'
