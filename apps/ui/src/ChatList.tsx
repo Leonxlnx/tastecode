@@ -84,6 +84,7 @@ import {
   saveChatOrder,
   saveProjectOrder,
 } from './features/sidebar/order'
+import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
 import {
   archiveChat,
@@ -1156,6 +1157,8 @@ export function ChatList({
         data-renaming={isRenaming || undefined}
         data-dragged={drag?.id === chat.id && !drag.returning ? '' : undefined}
         style={isPinned && drag ? { translate: `0 ${shiftOf(pinAt)}px` } : undefined}
+        onPointerEnter={() => chat.real && restOn(chat.id)}
+        onPointerLeave={restOff}
       >
         <span className="yl-crow__field" aria-hidden />
         <button
@@ -1167,6 +1170,8 @@ export function ChatList({
               ? 'Alt+ArrowUp Alt+ArrowDown F2'
               : 'F2'
           }
+          onFocus={() => chat.real && restOn(chat.id)}
+          onBlur={restOff}
           onPointerDown={(e) => press(e, chat)}
           onClick={(e) => {
             if (!suppressClick.current) open(chat, e.metaKey || e.ctrlKey)

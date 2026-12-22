@@ -806,6 +806,34 @@ describe('chat.open', () => {
     ])
   })
 
+  it('reads a chat ahead without the server taking it for read, once', async () => {
+    const { service, of, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          { seq: 2, event: text('m1', 'Here') },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 2 },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1', ahead: true })
+    await wait()
+    expect(asked('thread.history')).toEqual([
+      { threadId: 'th-1', peek: true, page: { turnLimit: 30 } },
+    ])
+    expect(
+      of('chat.history')
+        .at(-1)
+        ?.items.some((item) => item.id === 'm1'),
+    ).toBe(true)
+    // The click finds it here.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(1)
+  })
+
   it('reads a chat whole when events came on top of what it missed unseen', async () => {
     const { service, transport, asked } = engine({
       'thread.history': (params: { afterSeq?: number }) => ({

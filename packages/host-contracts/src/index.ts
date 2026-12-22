@@ -115,7 +115,9 @@ export type ClientMessage =
       person's own click. The app types nothing into it. */
   | { type: 'agents.openReset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
-  | { type: 'chat.open'; chat: string }
+  /** With `ahead` nothing shows it yet (`chat.shown`): the pointer rests on its row, and it is
+      read so the click finds it here. It stays unread. */
+  | { type: 'chat.open'; chat: string; ahead?: boolean }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */

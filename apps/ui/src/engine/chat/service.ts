@@ -727,7 +727,7 @@ export function createChatService(deps: {
 
   /* ---------- Opening ---------- */
 
-  function open(ui: string) {
+  function open(ui: string, ahead = false) {
     const known = chats.get(ui)
     if (known) {
       known.wanted = true
@@ -736,7 +736,7 @@ export function createChatService(deps: {
         if (known.unread) void load(known)
         else sendHistory(known)
       }
-      looked(known, true)
+      looked(known, !ahead)
       return
     }
     const thread = threadOf(ui)
@@ -761,6 +761,7 @@ export function createChatService(deps: {
       entry.project.path,
     )
     chat.wanted = true
+    chat.shown = !ahead
     void load(chat)
   }
 
@@ -1910,7 +1911,7 @@ export function createChatService(deps: {
         watching = true
         return tellList()
       case 'chat.open':
-        return open(message.chat)
+        return open(message.chat, message.ahead === true)
       case 'chat.older': {
         const chat = chats.get(message.chat)
         if (chat) askOlder(chat, message.all === true)

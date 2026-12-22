@@ -139,3 +139,59 @@ describe('chats out of sight', () => {
     tab.unmount()
   })
 })
+
+describe('reading a chat ahead', () => {
+  const list = (ids: string[], more: Record<string, object> = {}) =>
+    hear({
+      type: 'chat.list',
+      chats: ids.map((id) => ({ id, title: id, state: 'idle', unread: true, ...more[id] })),
+    } as unknown as HostMessage)
+  const opens = () => sent.flatMap((m) => (m.type === 'chat.open' ? [m.chat] : []))
+  const closes = () => sent.flatMap((m) => (m.type === 'chat.close' ? [m.chat] : []))
+
+  it('goes one at a time, the row rested on last next, and leaves the chat unread', async () => {
+    const store = await import('./store')
+    act(() => list(['a', 'b', 'c', 'busy'], { busy: { state: 'running' } }))
+    store.readAhead('a')
+    store.readAhead('b')
+    store.readAhead('c')
+    expect(sent.filter((m) => m.type === 'chat.open')).toEqual([
+      { type: 'chat.open', chat: 'a', ahead: true },
+    ])
+    act(() => history('a', [answer('m')]))
+    expect(opens()).toEqual(['a', 'c'])
+    act(() => history('c', [answer('m')]))
+    // Held already, or at work: nothing to read.
+    store.readAhead('a')
+    store.readAhead('busy')
+    expect(opens()).toEqual(['a', 'c'])
+    expect(sent.some((m) => m.type === 'chat.read')).toBe(false)
+    // The click finds it here, tells the engine that it's looked at, and only then it's read.
+    const view = renderHook(() => store.useChat('a'))
+    act(() => store.setCurrentChat('a'))
+    expect(view.result.current.items).toEqual([answer('m')])
+    expect(opens()).toEqual(['a', 'c'])
+    expect(sent).toContainEqual({ type: 'chat.shown', chat: 'a', shown: true })
+    expect(sent).toContainEqual({ type: 'chat.read', chat: 'a', unread: false })
+    view.unmount()
+  })
+
+  it('keeps the last few nobody opened, and none that could not be read', async () => {
+    const store = await import('./store')
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+    act(() => list(ids))
+    for (const id of ids) {
+      store.readAhead(id)
+      if (id === 'c') act(() => store.openChat('c'))
+      act(() => history(id, [answer('m')], id === 'b' ? { failed: true } : {}))
+    }
+    // b was not read, c was opened: of the others all four are held.
+    expect(closes()).toEqual(['b'])
+    expect(store.chatNow('b').data).toBeUndefined()
+    act(() => list([...ids, 'g']))
+    store.readAhead('g')
+    act(() => history('g', [answer('m')]))
+    expect(closes()).toEqual(['b', 'a'])
+    expect(store.chatNow('c').data?.loaded).toBe(true)
+  })
+})
