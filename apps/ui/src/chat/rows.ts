@@ -209,8 +209,10 @@ const underWay = (row: Row) =>
 function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start)) {
   const at = sight === undefined ? -1 : earlierFrom(rows, start)
   if (at < 0 || rows[at]!.kind === 'work') return undefined
-  const to = rows.findIndex((row, i) => i > at && row.kind === 'item' && row.item.id === sight)
-  if (to < 0) return undefined
+  const begins = (row: ChatRowOf) => row.kind === 'item' && row.item.id === sight
+  let to = at + 1
+  while (to < rows.length && !begins(rows[to]!)) to++
+  if (to === rows.length) return undefined
   const first = rows[at] as Row
   const was = earlier.get(first)
   if (
