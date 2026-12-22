@@ -11,6 +11,10 @@ const SLICE_ROWS = 200
 const TRACKED_SNAPSHOTS = 512
 
 type Snapshot = { seq: number; completed: boolean }
+/** How far one pass over the turn patches got. */
+type DiffPass = { cursor: number; removed: number; done: boolean }
+/** How many rows were removed. */
+export type SupersededCounts = { turnDiffs: number; subagentUpdates: number }
 type DiffRow = { event_seq: number | bigint; thread_id: string; turn_id: string }
 
 /**
@@ -125,7 +129,7 @@ export class SupersededEvents {
   }
 
   /** Explicit maintenance, with nothing else using the database: everything, at once. */
-  removeAll(): { turnDiffs: number; subagentUpdates: number } {
+  removeAll(): SupersededCounts {
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       let turnDiffs = 0
@@ -146,10 +150,7 @@ export class SupersededEvents {
     }
   }
 
-  #dropDiffsAfter(
-    cursor: number,
-    forMs: number,
-  ): { cursor: number; removed: number; done: boolean } {
+  #dropDiffsAfter(cursor: number, forMs: number): DiffPass {
     const until = performance.now() + forMs
     const rows = this.#diffsAfter.all(cursor, SLICE_ROWS) as DiffRow[]
     let removed = 0

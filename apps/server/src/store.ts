@@ -71,7 +71,7 @@ import {
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
-import { SupersededEvents } from './superseded-events.js'
+import { SupersededEvents, type SupersededCounts } from './superseded-events.js'
 import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
 import {
   affectsInboxProjection,
@@ -3658,7 +3658,7 @@ export class Store {
    * Explicit maintenance: remove the turn patches and the sub-agent rows that a newer one
    * repeats whole. The transcript reads the newest, so it is unchanged.
    */
-  removeSupersededEvents(): { turnDiffs: number; subagentUpdates: number } {
+  removeSupersededEvents(): SupersededCounts {
     return this.#superseded.removeAll()
   }
 
