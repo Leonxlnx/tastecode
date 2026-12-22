@@ -2924,6 +2924,27 @@ describe('provider account contracts', () => {
     ).toBe(false)
   })
 
+  it('says what a chat goes on with outside its turn, what of it was lost, and who writes beside it', () => {
+    const session = { id: 'th2', title: 'Task', provider: 'codex', createdAt: 1, running: false }
+    // A server that predates the fields says nothing about them.
+    expect(ProjectSessionSchema.parse(session)).toEqual(session)
+    const at = {
+      ...session,
+      background: { agents: 1, commands: 1, since: 5, newestCommandAt: 9 },
+      lostBackground: { count: 7, names: ['pnpm test', 'Read the parser'] },
+      writingBeside: ['th3'],
+    }
+    expect(ProjectSessionSchema.parse(at)).toEqual(at)
+    for (const wrong of [
+      { background: { agents: -1, commands: 0, since: 5 } },
+      { background: { agents: 1, commands: 0 } },
+      { lostBackground: { count: 0, names: [] } },
+      { lostBackground: { count: 6, names: ['a', 'b', 'c', 'd', 'e', 'f'] } },
+      { writingBeside: [''] },
+    ])
+      expect(ProjectSessionSchema.safeParse({ ...session, ...wrong }).success).toBe(false)
+  })
+
   it("says where a continued chat's earlier uncommitted changes went", () => {
     const result = methods['thread.start'].result
     expect(result.parse({ threadId: 'th2' })).toEqual({ threadId: 'th2' })

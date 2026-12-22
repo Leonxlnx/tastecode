@@ -1211,6 +1211,35 @@ export const ComposerDefaultsSchema = z.object({
 })
 export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
 
+/**
+ * What a chat's agent goes on with outside its turn: helpers (sub-agents) and background
+ * commands (a shell command, a monitor). Said while a turn runs too, so a client already knows
+ * of it when the turn ends.
+ */
+export const ThreadBackgroundSchema = z.object({
+  agents: z.number().int().nonnegative(),
+  commands: z.number().int().nonnegative(),
+  /** When the oldest of them started, as far as the server heard. */
+  since: z.number(),
+  /**
+   * When the newest command started; absent without one. Nothing says which command is a local
+   * server that never ends, so a client lets only a young one hold back a restart or sleep.
+   */
+  newestCommandAt: z.number().optional(),
+})
+export type ThreadBackground = z.infer<typeof ThreadBackgroundSchema>
+
+/**
+ * Background work of a chat that ended unfinished with its agent's process or the app, and that
+ * the agent has not heard of yet: it is told with the chat's next prompt.
+ */
+export const LostBackgroundSchema = z.object({
+  count: z.number().int().positive(),
+  /** What the first of them were, in the agent's words, shortened. */
+  names: z.array(z.string().max(200)).max(5),
+})
+export type LostBackground = z.infer<typeof LostBackgroundSchema>
+
 /** One chat in `projects.list`, as listed inside its project. */
 export const ProjectSessionSchema = z.object({
   id: z.string(),
@@ -1245,6 +1274,15 @@ export const ProjectSessionSchema = z.object({
    * another turn ends. Absent from servers that predate it.
    */
   stopped: z.boolean().optional(),
+  /** Work its agent goes on with outside its turn. Absent: none. */
+  background: ThreadBackgroundSchema.optional(),
+  /** Background work that was lost and that its agent has not heard of. Absent: none. */
+  lostBackground: LostBackgroundSchema.optional(),
+  /**
+   * The other listed chats that change files in the same checkout as this one right now: the
+   * turns of all of them run, and each has changed a file. Absent: none.
+   */
+  writingBeside: z.array(z.string().min(1)).optional(),
   /** Absent until the server supports the inbox lifecycle. */
   lifecycle: ThreadLifecycleSchema.optional(),
   closedAt: z.number().optional(),
