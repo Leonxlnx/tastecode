@@ -330,6 +330,36 @@ describe('phone access', () => {
     expect(off.devices).toEqual([expect.objectContaining({ name: 'iPhone', connected: false })])
   })
 
+  it('keeps a link that is still uploading and drops one that went silent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { access, links } = harness()
+      const { pairing, status } = await access.startPairing()
+      const payload = payloadOf(pairing.uri)
+      const phone = generateNoiseKeyPair()
+      const { socket, closed } = await link(status.port, payload.key, phone, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      // A pong cannot overtake the picture being sent, so the phone's comes too late.
+      socket.pong = () => undefined
+      for (let part = 0; part < 4; part += 1) {
+        const arrived = new Promise((resolve) => socket.once('pong', resolve))
+        socket.send(Buffer.alloc(1_000), { fin: false })
+        socket.ping()
+        await arrived
+        vi.advanceTimersByTime(20_000)
+      }
+      expect(links[0]?.readyState).toBe(1)
+
+      vi.advanceTimersByTime(20_000)
+      expect(await closed).toBe(1006)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('drops a link whose frame fails authentication', async () => {
     const { access, links } = harness()
     const { pairing, status } = await access.startPairing()

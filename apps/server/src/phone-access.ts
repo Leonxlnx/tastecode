@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
-import { isIPv4, isIPv6 } from 'node:net'
+import { isIPv4, isIPv6, type Socket } from 'node:net'
 import os, { type NetworkInterfaceInfo } from 'node:os'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
@@ -273,8 +273,11 @@ export class PhoneAccess {
   #pendingHandshakes = 0
   #failures = new Map<string, number[]>()
   #pingTimer: ReturnType<typeof setInterval> | undefined
-  /** Whether each socket answered the last ping. */
-  #alive = new WeakMap<WebSocket, boolean>()
+  /**
+   * What each link had sent by the last ping. Bytes rather than pongs: a phone
+   * sending a picture over a slow network cannot answer until it is through.
+   */
+  #heard = new WeakMap<WebSocket, { from: Socket; bytes: number }>()
 
   constructor(options: {
     /** Whether this build offers phone access at all; see `phoneAccessAvailable`. */
@@ -510,11 +513,13 @@ export class PhoneAccess {
 
   #ping(): void {
     for (const socket of this.#wss?.clients ?? []) {
-      if (this.#alive.get(socket) === false) {
+      const heard = this.#heard.get(socket)
+      if (!heard) continue
+      if (heard.bytes === heard.from.bytesRead) {
         socket.terminate()
         continue
       }
-      this.#alive.set(socket, false)
+      heard.bytes = heard.from.bytesRead
       socket.ping()
     }
   }
@@ -561,8 +566,7 @@ export class PhoneAccess {
   #handshake(ws: WebSocket, request: IncomingMessage): void {
     const remote = request.socket.remoteAddress ?? ''
     this.#pendingHandshakes += 1
-    this.#alive.set(ws, true)
-    ws.on('pong', () => this.#alive.set(ws, true))
+    this.#heard.set(ws, { from: request.socket, bytes: 0 })
     let settled = false
     const settle = () => {
       if (settled) return false
