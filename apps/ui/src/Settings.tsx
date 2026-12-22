@@ -38,6 +38,8 @@ import {
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
+import { WAITING_WORDS } from './features/waiting/items'
+import { WAITING_PAGE_KEYS } from './features/waiting/keys'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
 import {
@@ -1012,6 +1014,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Right panel',
       keys: pairs(panelKeyRows()),
     },
+    { name: WAITING_WORDS.title, keys: WAITING_PAGE_KEYS },
     {
       name: 'Files',
       keys: [

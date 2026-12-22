@@ -2,12 +2,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentType,
   type CSSProperties,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from 'react'
 import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
@@ -1118,10 +1120,42 @@ export function isLongPrompt(text: string): boolean {
   return false
 }
 
-export function Question({ chat, item }: { chat: string; item: Of<'question'> }) {
+/** An open question's card, answered from the keyboard of the page it's on (features/waiting). */
+export type QuestionKeys = {
+  /** The nth option of the first question without an answer; with all answered, of the last. */
+  pick: (nth: number) => void
+  /** What was picked, once every question has an answer. */
+  send: () => void
+  skip: () => void
+}
+
+export function Question({
+  chat,
+  item,
+  keys,
+}: {
+  chat: string
+  item: Of<'question'>
+  keys?: Ref<QuestionKeys>
+}) {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
   const done = item.state !== 'open'
+  useImperativeHandle(keys, () => ({
+    pick: (nth) => {
+      if (done) return
+      const open = item.questions.find((one) => !answeredAll([one], picked, own))
+      const one = open ?? item.questions.at(-1)
+      const option = one?.options[nth]
+      if (one && option) pick(one.question, option.label, one.multi)
+    },
+    send: () => {
+      if (!done && complete) send(picked)
+    },
+    skip: () => {
+      if (!done) answerAsk(chat, item.id, false)
+    },
+  }))
   const root = useRef<HTMLElement>(null)
   const height = useRef(0)
   const closing = useRef<Animation | null>(null)

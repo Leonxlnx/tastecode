@@ -76,7 +76,13 @@ describe('the other account a failed chat could carry on in', () => {
     const day = 86_400_000
     const week = (percent: number, days: number) => ({
       limits: [
-        { id: 'weekly', label: 'Weekly', kind: 'week' as const, percent, resetsAt: now + days * day },
+        {
+          id: 'weekly',
+          label: 'Weekly',
+          kind: 'week' as const,
+          percent,
+          resetsAt: now + days * day,
+        },
       ],
     })
     const pick = (accounts: AgentAccount[], over: Partial<Agent> = {}) =>
