@@ -1,4 +1,3 @@
-import type { Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { CursorEventMapper, CursorEventSchema } from './events.js'
 
@@ -7,7 +6,7 @@ import { CursorEventMapper, CursorEventSchema } from './events.js'
  * the ones its bundle (2026.07.23) declares for each tool, written as protobuf JSON like the
  * captured `writeToolCall` of fixtures/stream.jsonl; no failing call was captured.
  */
-function call(tool: string, args: object, result: object): { started: Item; ended: Item } {
+function call(tool: string, args: object, result: object) {
   const mapper = new CursorEventMapper('turn-1')
   const [started, ended] = (['started', 'completed'] as const).flatMap((subtype) =>
     mapper.translate(
