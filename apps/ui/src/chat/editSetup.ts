@@ -7,10 +7,10 @@
  * With no agent heard from it names none, and the engine starts the chat on its default.
  */
 import type { ChatSetup } from '@yolren/contracts'
-import { loadRecent, modelById, modelKey } from '../models'
+import { lastChatModel, modelById, modelKey } from '../models'
 import { newSetup, runnableMode } from './outgoing'
 
-export function editSetup(model: string | undefined = loadRecent()[0]): ChatSetup {
+export function editSetup(model: string | undefined = lastChatModel()): ChatSetup {
   const { agent, model: own } = newSetup(model)
   const efforts = agent ? modelById(modelKey(agent, own)).efforts : []
   return {

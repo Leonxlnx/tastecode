@@ -128,7 +128,7 @@ import {
   effortName,
   findModel,
   modelById,
-  rememberModel,
+  rememberChatModel,
   startModel,
   usable,
   versionOf,
@@ -674,7 +674,7 @@ export function Composer({
       const id = runner && named ? pickerModel(runner.id, named.id) : null
       if (id) {
         setModel(id)
-        rememberModel(id)
+        rememberChatModel(id)
         choose({ model: id })
       }
     } else if (name === 'effort') {
@@ -1595,6 +1595,7 @@ export function Composer({
         onSelect={(id) => {
           setModel(id)
           choose({ model: id })
+          rememberChatModel(id)
         }}
         onClose={(returnFocus) => {
           setPicker(null)
