@@ -179,14 +179,19 @@ function parse(source: string): Block[] {
   return blocks
 }
 
+/** What stands between two marks of emphasis: anything, code whole (a star in it closes nothing). */
+const WITHIN = String.raw`(?:\x60[^\x60]*\x60|[^\x60]|\x60(?![^\x60]*\x60))+?`
+
 /** Code spans first (no formula starts inside one), then formulas (math.ts), links, emphasis
     and escapes (`\$` is a dollar). */
 const INLINE = new RegExp(
   [
     /(`+)([\s\S]+?)\1/.source,
     INLINE_MATH,
-    /\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>$])/
-      .source,
+    /\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)/.source,
+    String.raw`\*\*(?=\S)(${WITHIN})\*\*|__(?=\S)(${WITHIN})__|~~(?=\S)(${WITHIN})~~`,
+    String.raw`\*(?=[^\s*])(${WITHIN})\*|(?<!\w)_(?=[^\s_])(${WITHIN})_(?!\w)`,
+    /\\([\\`*_{}[\]()#+\-.!~|>$])/.source,
   ].join('|'),
   'g',
 )
@@ -384,7 +389,7 @@ function chunks(text: string): string[] {
   let blank = false
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   for (const line of lines) {
-    const mark = fence ? undefined : fenceAt(line)?.mark
+    const mark: string | undefined = fence ? undefined : fenceAt(line)?.mark
     if (fence) {
       if (closesFence(line, fence)) fence = null
     } else if (math) {

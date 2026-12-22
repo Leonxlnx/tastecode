@@ -99,3 +99,14 @@ describe('a heading', () => {
     expect(texts(drawn('## Closed ##'), 'h3')).toEqual(['Closed'])
   })
 })
+
+describe('emphasis', () => {
+  it('is not closed by a mark inside code', () => {
+    const page = drawn('**Use `a**b` here** and *match `*.ts` files* only.')
+    expect(texts(page, 'strong')).toEqual(['Use a**b here'])
+    expect(texts(page, 'em')).toEqual(['match *.ts files'])
+    expect(texts(page, 'code')).toEqual(['a**b', '*.ts'])
+    expect(texts(drawn('**bold** `one` and `two`'), 'code')).toEqual(['one', 'two'])
+    expect(texts(drawn('**a ` tick** and more'), 'strong')).toEqual(['a ` tick'])
+  })
+})
