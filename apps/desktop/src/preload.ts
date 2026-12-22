@@ -8,6 +8,7 @@ import {
   type BrowserDownloadMessage,
 } from './browser-download-message.js'
 import { agentActAnswer } from './agent-browser-answer.js'
+import { isBrowserPageNoticeMessage, type BrowserPageNotice } from './browser-page-notice.js'
 import { isBrowserPageStateMessage, type BrowserPageState } from './browser-page-state.js'
 import {
   isBrowserShortcutMessage,
@@ -208,6 +209,17 @@ const api = {
     }
     ipcRenderer.on('harness:browserPageState', handler)
     return () => ipcRenderer.removeListener('harness:browserPageState', handler)
+  },
+  /** What the Browser's rules did with a page of this window (browser-page-notice.ts). */
+  onBrowserPageNotice: (
+    listener: (guestId: number, notice: BrowserPageNotice, url: string) => void,
+  ): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isBrowserPageNoticeMessage(message))
+        listener(message.guestId, message.notice, message.url)
+    }
+    ipcRenderer.on('harness:browserPageNotice', handler)
+    return () => ipcRenderer.removeListener('harness:browserPageNotice', handler)
   },
   /** Loads an in-app Browser page of this window again in a new process (crashed or not answering). */
   restartBrowserPage: (guestId: number): Promise<boolean> =>

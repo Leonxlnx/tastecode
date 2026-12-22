@@ -46,6 +46,13 @@ export type SitePermissionEntry = {
     so hard that the shell slowed it down or ended it (apps/desktop browser-console.ts). */
 export type BrowserPageState = 'unresponsive' | 'responsive' | 'flooded'
 
+/**
+ * What the Browser's rules did with a page, which its view never hears (apps/desktop
+ * browser-page-notice.ts). 'refused': the page wanted to go to an address the Browser doesn't open.
+ * 'download': the address loaded is a file, which is being saved; the page stays as it was.
+ */
+export type BrowserPageNotice = 'refused' | 'download'
+
 /** One of the window's own keys, pressed inside a Browser page (apps/desktop browser-shortcuts.ts). */
 export type WindowKey = {
   key: string
@@ -62,6 +69,9 @@ type BrowserShell = {
   setWindowKeys?: (chords: unknown) => void
   onWindowKey?: (listener: (key: WindowKey) => void) => () => void
   onBrowserPageState?: (listener: (guestId: number, state: BrowserPageState) => void) => () => void
+  onBrowserPageNotice?: (
+    listener: (guestId: number, notice: BrowserPageNotice, url: string) => void,
+  ) => () => void
   restartBrowserPage?: (guestId: number) => Promise<boolean>
   onBrowserDownload?: (listener: (download: BrowserDownload) => void) => () => void
   browserDownloadAction?: (id: string, action: 'show' | 'cancel') => Promise<void>

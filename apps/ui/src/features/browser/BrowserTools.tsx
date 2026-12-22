@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { CloseIcon, ChevronIcon } from '../../pages/NavIcons'
-import { FileIcon, SearchIcon } from '../../icons'
+import { BrowserIcon, FileIcon, SearchIcon } from '../../icons'
 import { Tool } from '../../panel/parts'
 import { SHOW_IN } from '../../system'
 import {
@@ -24,10 +24,13 @@ import {
   useBrowserDownloads,
   type BrowserDownload,
   type BrowserKey,
+  type BrowserPageNotice,
   type BrowserPageState,
 } from './shell'
 // The find box is the chat's own (chat/FindBar.tsx), so its look comes from the chat's sheet.
 import '../../styles/chat.css'
+// The bar under the address is the agent's bar (panel/AgentBar.tsx) with other words.
+import '../../styles/features/browser.css'
 import '../../styles/features/browser-page.css'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -121,6 +124,109 @@ export function useBrowserPageState(
     if (guest === null) return
     return hearStates(guest, (state) => latest.current(state))
   }, [guest])
+}
+
+/* ---------- What the shell did with a page ---------- */
+
+type NoticeHandler = (notice: BrowserPageNotice, url: string) => void
+
+/**
+ * Each page's notice handlers, by its webContents id, behind one listener on the shell. A page's
+ * first address can be refused before the window knows the page's id, so a notice nobody takes
+ * yet waits for its page (the newest few).
+ */
+const noticeHandlers = new Map<number, Set<NoticeHandler>>()
+const untaken = new Map<number, [BrowserPageNotice, string]>()
+const MOST_UNTAKEN = 8
+let hearingNotices = false
+
+function hearNotices(guest: number, handler: NoticeHandler): () => void {
+  const handlers = noticeHandlers.get(guest) ?? new Set()
+  handlers.add(handler)
+  noticeHandlers.set(guest, handlers)
+  const waiting = untaken.get(guest)
+  untaken.delete(guest)
+  if (waiting) handler(...waiting)
+  return () => {
+    handlers.delete(handler)
+    if (!handlers.size) noticeHandlers.delete(guest)
+  }
+}
+
+/** Calls `onNotice` with what the shell did with the page `guest` (its webContents id). */
+export function useBrowserPageNotice(guest: number | null, onNotice: NoticeHandler) {
+  const latest = useRef(onNotice)
+  useEffect(() => {
+    latest.current = onNotice
+  })
+  useEffect(() => {
+    // Heard from the first Browser on, for the window's life: before a page's id is known.
+    const hear = browserShell().onBrowserPageNotice
+    if (hearingNotices || !hear) return
+    hearingNotices = true
+    hear((from, notice, url) => {
+      const handlers = noticeHandlers.get(from)
+      for (const one of handlers ?? []) one(notice, url)
+      if (handlers) return
+      untaken.set(from, [notice, url])
+      if (untaken.size > MOST_UNTAKEN) untaken.delete(untaken.keys().next().value!)
+    })
+  }, [])
+  useEffect(() => {
+    if (guest === null) return
+    return hearNotices(guest, (notice, url) => latest.current(notice, url))
+  }, [guest])
+}
+
+export type PageAct = { label: string; onClick: () => void }
+export type PageWords = {
+  words: string
+  /** The whole address the words are about, for the tooltip. */
+  about?: string
+  /** What can be done about it; `other` stands before it. */
+  act?: PageAct | undefined
+  other?: PageAct
+}
+
+/**
+ * A line under the address about the page on screen, with what can be done: the agent's bar
+ * (panel/AgentBar.tsx) with other words. It folds in and out, keeping its words while it goes.
+ */
+export function PageBar({ says }: { says: PageWords | null }) {
+  const [last, setLast] = useState(says)
+  if (says && says !== last) setLast(says)
+  const { words, about, act, other }: PageWords = says ?? last ?? { words: '' }
+  return (
+    <div
+      className="yl-acc f-browser-agent"
+      data-page=""
+      data-open={!!says || undefined}
+      inert={!says}
+    >
+      <div className="yl-acc__inner">
+        <div className="f-browser-agent__bar" role="status">
+          <span className="f-browser-agent__mark">
+            <BrowserIcon size={14} />
+          </span>
+          <span className="f-browser-agent__words" title={about}>
+            {words}
+          </span>
+          {[other, act].map(
+            (one) =>
+              one && (
+                <button
+                  key={one.label}
+                  className="yl-textbtn f-browser-agent__stop"
+                  onClick={one.onClick}
+                >
+                  {one.label}
+                </button>
+              ),
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /* ---------- Zoom ---------- */

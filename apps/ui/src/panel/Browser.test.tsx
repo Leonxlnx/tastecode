@@ -148,6 +148,12 @@ async function openAddress(address: string) {
   })
 }
 
+/** The page's view says it shows this address now. */
+const navigated = (el: Element, url: string) =>
+  act(async () => {
+    el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+  })
+
 /** Opens a page and lets its view say it is ready, as a loaded page does. */
 async function openPage(address: string) {
   await openAddress(address)
@@ -930,6 +936,145 @@ describe('an address refused on the start page', () => {
     await act(async () => page.closeItself())
     expect(host.textContent).not.toContain("This address can't open here")
     expect(host.querySelector('webview')).toBeNull()
+  })
+})
+
+/** What the shell says of a page (apps/desktop browser-page-notice.ts), and what it was asked. */
+type Notice = 'refused' | 'download'
+const heard = new Set<(guestId: number, notice: Notice, url: string) => void>()
+const outsideOpened: string[] = []
+const tellPage = (guestId: number, notice: Notice, url: string) =>
+  act(async () => {
+    for (const listener of heard) listener(guestId, notice, url)
+  })
+const noticeShell = {
+  onBrowserPageNotice: (listener: (guestId: number, notice: Notice, url: string) => void) => {
+    heard.add(listener)
+    return () => heard.delete(listener)
+  },
+  openExternal: async (url: string) => void outsideOpened.push(url),
+}
+const withShell = () => {
+  beforeEach(() => {
+    outsideOpened.length = 0
+    ;(globalThis as { harness?: unknown }).harness = noticeShell
+  })
+  afterEach(() => {
+    delete (globalThis as { harness?: unknown }).harness
+  })
+}
+/** The line under the address about the page, while it shows. */
+const pageLine = () => host.querySelector('[data-page][data-open]')
+const press = (label: string) =>
+  act(async () =>
+    [...host.querySelectorAll('button')].find((one) => one.textContent === label)!.click(),
+  )
+
+describe('a link on the page to an address the Browser doesn’t open', () => {
+  withShell()
+
+  it('says so under the address, keeps the page and offers the system’s browser', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://docs.test/')
+    await navigated(page, 'https://docs.test/')
+    expect(pageLine()).toBeNull()
+    await tellPage(7, 'refused', 'http://old.test/guide')
+    expect(pageLine()!.textContent).toContain("This link can't open here")
+    expect(pageLine()!.querySelector('[title]')!.getAttribute('title')).toBe(
+      'http://old.test/guide',
+    )
+    // The page is not covered, and the address is still its own.
+    expect(host.querySelector('.yl-browser__over')).toBeNull()
+    expect(field().value).toBe('docs.test')
+    await press('Open in your browser')
+    expect(outsideOpened).toEqual(['http://old.test/guide'])
+    expect(pageLine()).toBeNull()
+  })
+
+  it('offers nothing for an address no program is known for, and goes with the page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://docs.test/')
+    await navigated(page, 'https://docs.test/')
+    await tellPage(7, 'refused', 'file:///C:/notes.txt')
+    expect(pageLine()!.querySelector('button')).toBeNull()
+    await navigated(page, 'https://docs.test/next')
+    expect(pageLine()).toBeNull()
+  })
+
+  it('says it over the pane when the first address leads there, also before the page is known', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('https://short.test/x')
+    // The shell refuses the redirect before the window has the page's id.
+    await tellPage(7, 'refused', 'http://old.test/guide')
+    await act(async () => view()!.dispatchEvent(new Event('did-attach')))
+    expect(host.textContent).toContain("This address can't open here")
+    expect(host.textContent).toContain('old.test/guide')
+    await press('Open in your browser')
+    expect(outsideOpened).toEqual(['http://old.test/guide'])
+    // The next address still opens.
+    await openAddress('https://docs.test/')
+    expect(view()!.getAttribute('src')).toBe('https://docs.test/')
+  })
+})
+
+describe('an address that is a file to download', () => {
+  withShell()
+  const FILE = 'https://files.test/report.zip'
+  /** How a load that became a download ends: as a refused one does. */
+  const notAPage = async () => {
+    throw new Error(
+      `Error invoking remote method 'GUEST_VIEW_MANAGER_CALL': Error: ERR_FAILED (-2) loading '${FILE}'`,
+    )
+  }
+  const refusal = () => host.textContent!.includes("This address can't open here")
+
+  it('leaves the page on screen with its own address, and says nothing over it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => root.render(<BrowserPane active />))
+      const page = await openPage('https://docs.test/')
+      await navigated(page, 'https://docs.test/')
+      page.loadURL.mockImplementationOnce(notAPage)
+      await openAddress('files.test/report.zip')
+      expect(refusal()).toBe(false)
+      await tellPage(7, 'download', FILE)
+      await act(async () => vi.advanceTimersByTime(5_000))
+      expect(refusal()).toBe(false)
+      expect(view()).toBe(page)
+      expect(field().value).toBe('docs.test')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still says when an address the Browser opens leads to one it does not', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://docs.test/')
+    await navigated(page, 'https://docs.test/')
+    page.loadURL.mockImplementationOnce(notAPage)
+    await openAddress(FILE)
+    await tellPage(7, 'refused', 'http://old.test/report.zip')
+    expect(refusal()).toBe(true)
+    expect(host.textContent).toContain('old.test/report.zip')
+  })
+
+  it('goes back to the start page when nothing was open before', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress(FILE)
+    await act(async () => view()!.dispatchEvent(new Event('did-attach')))
+    await tellPage(7, 'download', FILE)
+    expect(view()).toBeNull()
+    expect(host.textContent).toContain('Open a page')
+    expect(field().value).toBe('')
+  })
+
+  it('leaves the page alone when the page itself offers the file', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://files.test/')
+    await navigated(page, 'https://files.test/')
+    await tellPage(7, 'download', FILE)
+    expect(view()).toBe(page)
+    expect(field().value).toBe('files.test')
   })
 })
 

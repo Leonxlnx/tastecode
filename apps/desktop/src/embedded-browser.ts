@@ -10,6 +10,7 @@ import type {
 } from 'electron'
 import { boundConsoleMessages, endFloodingPage, slowDownPage } from './browser-console.js'
 import { isPageUrl, PAGE_SCHEME, projectPages, refuseFileRequest } from './project-pages.js'
+import { tellBrowserPage } from './browser-page-notice.js'
 import { tellBrowserPageFlooded, type BrowserEmbedder } from './browser-page-state.js'
 import type { BrowserPermissions } from './browser-permissions.js'
 import {
@@ -300,8 +301,24 @@ export function guardBrowserContents(
     return window.webContents
   }
 
+  /**
+   * An address the page may not go to, said to the window (a click that does nothing says
+   * nothing): each time after an input on the page, and once for a document without one, so a
+   * page's own script can't keep saying it.
+   */
+  let saidRefused = false
+  const refused = (url: string) => {
+    if (saidRefused && !pressed.recent(Date.now())) return
+    saidRefused = true
+    tellBrowserPage(contents, 'refused', url)
+  }
+
   contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
-    if (!isBrowserGuestUrl(url)) return { action: 'deny' }
+    if (!isBrowserGuestUrl(url)) {
+      // A script's own address (javascript:, about:) was never a page to go to.
+      if (pressed.recent(Date.now()) && !/^(?:javascript|about):/i.test(url)) refused(url)
+      return { action: 'deny' }
+    }
     const popups = services.popups
     const kind = browserSessionKind(contents.session)
     const now = Date.now()
@@ -384,14 +401,19 @@ export function guardBrowserContents(
     if (isBrowserGuestUrl(url)) return
     if (userTab() && isPageUrl(url) && samePages(url)) return
     event.preventDefault()
+    refused(url)
   })
   contents.on('will-redirect', (event, url) => {
-    if (!isBrowserGuestUrl(url)) event.preventDefault()
+    if (isBrowserGuestUrl(url)) return
+    event.preventDefault()
+    // A server's answer to a load, one each: the load that led there ends without a page.
+    if (event.isMainFrame) tellBrowserPage(contents, 'refused', url)
   })
   contents.on('did-navigate', (_event, url) => {
     // Another document in the main frame: a gesture on the last one opens nothing here.
     gate.reset()
     pressed.reset()
+    saidRefused = false
     // A page that still ends up off the web gets unloaded.
     if (!isBrowserGuestUrl(url, true) && !(userTab() && isPageUrl(url))) {
       void contents.loadURL('about:blank').catch(() => {})
@@ -561,6 +583,8 @@ export function configureBrowserSession(
       return
     }
     services.download?.(item, embedder)
+    // The address asked for, not the one a redirect led to: the window compares it with its own.
+    if (contents) tellBrowserPage(contents, 'download', item.getURLChain()[0] ?? item.getURL())
   })
 }
 

@@ -130,7 +130,7 @@ describe('embedded browser guest', () => {
     const download = (id: number) => {
       const event = { preventDefault: vi.fn() }
       // A tab's page: shown in its embedder, the window that hosts it.
-      willDownload(event, {}, { id, hostWebContents: {} })
+      willDownload(event, file, { id, hostWebContents: { isDestroyed: () => true } })
       return event.preventDefault
     }
     setAgentDrivenGuest(7, true)
@@ -241,10 +241,16 @@ describe('embedded browser guest', () => {
       item: unknown,
       contents: { id: number; hostWebContents: unknown },
     ) => void
-    const item = { getFilename: () => 'a.zip' }
-    const embedder = { id: 1 }
+    const item = { ...file, getFilename: () => 'a.zip' }
+    const embedder = { id: 1, isDestroyed: () => false, send: vi.fn() }
     willDownload({ preventDefault: vi.fn() }, item, { id: 33, hostWebContents: embedder })
     expect(download).toHaveBeenCalledExactlyOnceWith(item, embedder)
+    // The window hears that the address it asked for is a file, not a refused page.
+    expect(embedder.send).toHaveBeenCalledExactlyOnceWith('harness:browserPageNotice', {
+      guestId: 33,
+      notice: 'download',
+      url: 'https://files.test/get',
+    })
   })
 
   it('asks the main process about page loads only, not about every request of a page', () => {
@@ -359,6 +365,85 @@ describe('embedded browser guest', () => {
     beforeRequest({ resourceType: 'image', url: 'https://example.com/image.png' }, subresource)
     expect(subresource).toHaveBeenCalledWith({ cancel: false })
     expect(guestListeners.has('did-start-navigation')).toBe(false)
+  })
+
+  describe('an address the page may not go to', () => {
+    /** A tab's page and the window that shows it. */
+    const tab = () => {
+      const owner = ownerHarness()
+      configureEmbeddedBrowser(owner.contents)
+      const listeners = new Map<string, (...args: any[]) => void>()
+      const hostWebContents = { isDestroyed: () => false, send: vi.fn() }
+      const guest = {
+        id: 5,
+        hostWebContents,
+        getURL: () => 'https://docs.test/',
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+          listeners.set(name, listener),
+        ),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session: {
+          webRequest: { onBeforeRequest: vi.fn() },
+          setPermissionCheckHandler: vi.fn(),
+          setPermissionRequestHandler: vi.fn(),
+          on: vi.fn(),
+        },
+      }
+      owner.listener('did-attach-webview')({}, guest)
+      const go = (event: string, url: string, isMainFrame = true) => {
+        const preventDefault = vi.fn()
+        listeners.get(event)!({ preventDefault, isMainFrame }, url)
+        return preventDefault.mock.calls.length > 0
+      }
+      return {
+        guest,
+        go,
+        click: () => listeners.get('input-event')!({}, { type: 'mouseDown' }),
+        open: (url: string) => guest.setWindowOpenHandler.mock.calls[0]![0]({ url }),
+        commit: (url: string) => listeners.get('did-navigate')!({}, url),
+        told: () => hostWebContents.send.mock.calls.map(([, message]) => message.url),
+        hostWebContents,
+      }
+    }
+
+    it('is said to the window: a clicked link, a new window and a redirect', () => {
+      const { go, click, open, told, hostWebContents } = tab()
+      click()
+      expect(go('will-navigate', 'http://old.test/a')).toBe(true)
+      expect(open('http://old.test/b')).toEqual({ action: 'deny' })
+      expect(go('will-redirect', 'http://old.test/c')).toBe(true)
+      expect(hostWebContents.send).toHaveBeenNthCalledWith(1, 'harness:browserPageNotice', {
+        guestId: 5,
+        notice: 'refused',
+        url: 'http://old.test/a',
+      })
+      expect(told()).toEqual(['http://old.test/a', 'http://old.test/b', 'http://old.test/c'])
+    })
+
+    it('is said once for a page that asks by itself, and again for the next page', () => {
+      const { go, open, commit, told } = tab()
+      expect(go('will-navigate', 'http://old.test/a')).toBe(true)
+      expect(go('will-navigate', 'http://old.test/b')).toBe(true)
+      expect(open('http://old.test/c')).toEqual({ action: 'deny' })
+      expect(told()).toEqual(['http://old.test/a'])
+      commit('https://docs.test/next')
+      go('will-navigate', 'http://old.test/d')
+      expect(told()).toEqual(['http://old.test/a', 'http://old.test/d'])
+    })
+
+    it('says nothing of a frame’s redirect, a script’s address or one the page may go to', () => {
+      const { go, click, open, told } = tab()
+      expect(go('will-redirect', 'http://ads.test/', false)).toBe(true)
+      click()
+      open('javascript:void(0)')
+      open('about:blank')
+      expect(go('will-navigate', 'https://docs.test/b')).toBe(false)
+      expect(go('will-redirect', 'https://docs.test/c')).toBe(false)
+      expect(told()).toEqual([])
+    })
   })
 
   it('shows a chat page of the app scheme only in the user tab and refuses every file: request', () => {
@@ -1231,7 +1316,7 @@ describe('embedded browser guest', () => {
     it('lists a pop-up’s download in the app window, and never saves one unseen', () => {
       const { userSession, download, appWindow } = setup()
       const willDownload = userSession.on.mock.calls.find(([name]) => name === 'will-download')![1]
-      const item = { getFilename: () => 'report.txt' }
+      const item = { ...file, getFilename: () => 'report.txt' }
       // From a pop-up (no host webContents): the app window the pop-up belongs to lists it.
       const fromPopup = { preventDefault: vi.fn() }
       willDownload(fromPopup, item, { id: 50 })
@@ -1320,6 +1405,12 @@ describe('embedded browser guest', () => {
     expect(guest.loadURL).toHaveBeenCalledOnce()
   })
 })
+
+/** A file a page downloads, as far as the window is told of it. */
+const file = {
+  getURLChain: () => ['https://files.test/get', 'https://cdn.files.test/a.zip'],
+  getURL: () => 'https://cdn.files.test/a.zip',
+}
 
 function ownerHarness() {
   const listeners = new Map<string, (...args: never[]) => void>()
