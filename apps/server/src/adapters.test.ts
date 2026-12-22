@@ -306,6 +306,8 @@ describe('resumable provider setup', () => {
     async (provider) => {
       const { session } = await providerRuntime(provider, () => {}).start('/repo', {
         approval: 'full',
+        // Any other print session of Grok is resumed instead (below).
+        ...(provider === 'grok' ? { ephemeral: true } : {}),
       })
       await session.setApproval!('ask')
       expect(turnAdapters.at(-1)!.approval).toBe('ask')
@@ -975,6 +977,58 @@ describe('one-shot provider turn options', () => {
     expect(
       turnAdapters[0]?.launchOptions?.argsFor?.({ model: 'grok-4.6', effort: 'xhigh' }),
     ).toEqual(['agent', '--model', 'grok-4.6', '--reasoning-effort', 'xhigh', 'stdio'])
+  })
+
+  it.each(['ask', 'auto'] as const)(
+    'opens a print session of Grok over ACP under %s, so it can ask',
+    async (approval) => {
+      const runtime = providerRuntime('grok', () => {})
+      // Under full access it ran in print mode, which cannot change to asking by itself.
+      const printed = await runtime.start('/repo', { approval: 'full' })
+      expect(printed.session.setApproval).toBeUndefined()
+
+      const { thread } = await runtime.resume!('grok-thread', '/repo', {
+        providerSessionId: 'native-session',
+        approval,
+      })
+
+      expect(thread.id).toBe('grok-thread')
+      expect(turnAdapters.at(-1)).toBeInstanceOf(FakeAcpAdapter)
+      expect(turnAdapters.at(-1)).toMatchObject({
+        acpResume: { threadId: 'acp-grok-native-session', workspacePath: '/repo' },
+        startOptions: { approval },
+      })
+    },
+  )
+
+  it('goes on in print mode where ACP cannot open the session', async () => {
+    const logs: string[] = []
+    const runtime = providerRuntime('grok', (line) => logs.push(line))
+    openingFailure = 'session'
+
+    const { thread } = await runtime.resume!('grok-thread', '/repo', {
+      providerSessionId: 'native-session',
+      approval: 'auto',
+    })
+
+    expect(thread.id).toBe('grok-thread')
+    expect(turnAdapters).toHaveLength(2)
+    expect(turnAdapters[0]).toMatchObject({ disposed: true })
+    expect(turnAdapters[1]).toBeInstanceOf(FakeGrokAdapter)
+    expect(turnAdapters[1]?.resume).toMatchObject({ providerSessionId: 'native-session' })
+    expect(logs.at(-1)).toContain('session failed')
+
+    // One that is cancelled meanwhile starts nothing else.
+    const cancelled = new AbortController()
+    cancelled.abort()
+    await expect(
+      runtime.resume!('grok-thread', '/repo', {
+        providerSessionId: 'native-session',
+        approval: 'auto',
+        cancel: cancelled.signal,
+      }),
+    ).rejects.toThrow('cancelled')
+    expect(turnAdapters).toHaveLength(3)
   })
 
   it('explains how to recover when Grok never reported a native session id', async () => {
