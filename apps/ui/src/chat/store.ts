@@ -144,8 +144,15 @@ export type WhileWorking = 'queue' | 'now'
 const WHILE_KEY = 'yolren.chat.whileWorking'
 export const whileWorking = (): WhileWorking =>
   localStorage.getItem(WHILE_KEY) === 'now' ? 'now' : 'queue'
+const whileListeners = new Set<() => void>()
+export const useWhileWorking = () =>
+  useSyncExternalStore((listener) => {
+    whileListeners.add(listener)
+    return () => void whileListeners.delete(listener)
+  }, whileWorking)
 export function setWhileWorking(how: WhileWorking) {
   localStorage.setItem(WHILE_KEY, how)
+  for (const listener of whileListeners) listener()
 }
 
 const notified = new Set<(chat: string) => void>()

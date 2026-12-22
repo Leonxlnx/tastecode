@@ -79,10 +79,12 @@ import {
   takeDraft,
   useBullets,
   useCommands,
+  useWhileWorking,
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
 import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { whileWorkingWords } from './chat/whileWorking'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -184,6 +186,7 @@ export function Composer({
   chat: chatIn,
   info: infoIn,
   visible = true,
+  canSteer = false,
   onSent,
   onCommand,
 }: {
@@ -191,6 +194,8 @@ export function Composer({
   info?: ChatInfo | null
   /** Whether its page is the one that's up (a visited tab's stays mounted behind it). */
   visible?: boolean
+  /** Whether the chat's agent takes a message into its running turn (chat/Queued.tsx). */
+  canSteer?: boolean
   onSent?: (id: string) => void
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
@@ -405,6 +410,7 @@ export function Composer({
     gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
+  const whileBusy = whileWorkingWords(useWhileWorking(), canSteer)
   const [dropping, setDropping] = useState(false)
   // A chat in its own checkout reads its files, commands and skills there.
   const cwd = chat ? chat.checkout || chat.cwd : folder
@@ -1213,7 +1219,9 @@ export function Composer({
           <div className="yl-chat__placeholder" data-typed={!empty || undefined} aria-hidden>
             <span className="yl-chat__ask">
               {chat
-                ? 'Reply, or ask for more'
+                ? working
+                  ? whileBusy.ask
+                  : 'Reply, or ask for more'
                 : none
                   ? 'What’s next?'
                   : `What’s next for ${here.name}?`}
@@ -1314,7 +1322,13 @@ export function Composer({
             <StopIcon />
           </button>
         ) : (
-          <button type="submit" className="yl-chat__send" aria-label="Send" disabled={!ready}>
+          <button
+            type="submit"
+            className="yl-chat__send"
+            aria-label="Send"
+            title={working ? whileBusy.send : undefined}
+            disabled={!ready}
+          >
             <SendIcon />
           </button>
         )}

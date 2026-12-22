@@ -1230,6 +1230,7 @@ export function ChatView({
         <Composer
           chat={summary}
           info={info}
+          canSteer={queue.steer}
           onCommand={(name) => {
             if (name === 'clear') return onNew()
             const turn = data.items.findLast((item) => item.kind === 'turn')

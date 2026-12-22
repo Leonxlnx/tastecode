@@ -30,6 +30,7 @@ import {
 } from './chat/store'
 import { Avatar } from './Avatar'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
+import { STEER_KEYS } from './chat/whileWorking'
 import {
   githubStatus,
   setGitHubPrefs,
@@ -1000,6 +1001,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Chat',
       keys: [
         ['Send', '↵'],
+        ['Send now, into the running turn', STEER_KEYS],
         ['New line', '⇧↵'],
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
