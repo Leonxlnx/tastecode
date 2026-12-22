@@ -19,8 +19,8 @@ first saves their history to a new archive. All other tasks and tasks with
 private checkouts stay.
 Close ${PRODUCT_NAME} and its core server before using history commands.
 Archives contain conversation records, not a backup of workspace files.
-Compact removes streamed text fragments that completed messages already contain,
-then reclaims free database pages. HARNESS_DATA_DIR selects the data folder.
+Compact removes streamed text fragments that completed messages already contain
+and older versions of a turn's changes, then reclaims free database pages. HARNESS_DATA_DIR selects the data folder.
 `
 
 export async function runHistoryCli(
@@ -80,8 +80,20 @@ export async function runHistoryCli(
     }
     if (command === 'compact') {
       const foldedDeltaEvents = store.foldCompletedItemDeltas()
+      const superseded = store.removeSupersededEvents()
       store.reclaimHistorySpace()
-      output(JSON.stringify({ foldedDeltaEvents, ...store.historyStorage() }, null, 2))
+      output(
+        JSON.stringify(
+          {
+            foldedDeltaEvents,
+            removedTurnDiffs: superseded.turnDiffs,
+            removedSubagentUpdates: superseded.subagentUpdates,
+            ...store.historyStorage(),
+          },
+          null,
+          2,
+        ),
+      )
       return
     }
     const date = flags.get('--before')

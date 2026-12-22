@@ -66,6 +66,7 @@ import {
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
+import { SupersededEvents } from './superseded-events.js'
 import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
 import {
   affectsInboxProjection,
@@ -1137,6 +1138,7 @@ export class Store {
   /** What deleted chats left behind, removed in bounded batches. */
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
+  #superseded: SupersededEvents
   #closed = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
@@ -1421,6 +1423,7 @@ export class Store {
       }
     }
     this.#threadDeletes = new ThreadDeletes(this.#db)
+    this.#superseded = new SupersededEvents(this.#db)
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
        ON CONFLICT (path) DO NOTHING`,
@@ -3527,6 +3530,14 @@ export class Store {
     }
   }
 
+  /**
+   * Removes the turn patches an earlier build kept beside the newest one, in short transactions
+   * with a `pause` after each. A quit in between leaves the rest to the next start.
+   */
+  async cleanUpSupersededEvents(pause: () => Promise<void>): Promise<void> {
+    while (!this.#closed && this.#superseded.cleanUpSlice()) await pause()
+  }
+
   /** Whether the chat was deleted and its rows are still being removed. */
   #deleting(threadId: string): boolean {
     return this.#threadDeletes.pending.has(threadId)
@@ -3629,6 +3640,14 @@ export class Store {
     this.#queuedThreadIdsCache = undefined
     this.#invalidateSidebarThreads()
     return closed
+  }
+
+  /**
+   * Explicit maintenance: remove the turn patches and the sub-agent rows that a newer one
+   * repeats whole. The transcript reads the newest, so it is unchanged.
+   */
+  removeSupersededEvents(): { turnDiffs: number; subagentUpdates: number } {
+    return this.#superseded.removeAll()
   }
 
   /**
@@ -4221,6 +4240,7 @@ export class Store {
       if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
       if (turnDiffId !== undefined) this.#indexTurnDiff(seq, threadId, turnDiffId)
       if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, serializedEvent)
+      this.#superseded.added(seq, threadId, event)
       this.#db.exec('COMMIT')
       return seq
     } catch (error) {
@@ -4306,6 +4326,7 @@ export class Store {
     if (event.type === 'diff.updated') this.#indexTurnDiff(seq, threadId, event.turnId)
     const recovery = recoveryMutation(event)
     if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, payload)
+    this.#superseded.added(seq, threadId, event)
     return seq
   }
 

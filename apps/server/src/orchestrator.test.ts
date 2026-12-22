@@ -4381,7 +4381,7 @@ describe('history replay', () => {
 })
 
 describe('turn diff recording', () => {
-  it('records each changed turn patch and skips unchanged repeats', async () => {
+  it('sends each changed turn patch, skips unchanged repeats and keeps the newest', async () => {
     const { orchestrator, sessions, store, received } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
     sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
@@ -4397,16 +4397,32 @@ describe('turn diff recording', () => {
       events.flatMap((event) =>
         event.type === 'diff.updated' ? [`${event.turnId}:${event.diff}`] : [],
       )
-    const recorded = [
+    expect(diffs(received.map(({ event }) => event))).toEqual([
       'turn-1:patch-a',
       'turn-1:patch-b',
       'turn-1:patch-a',
       'turn-2:patch-a',
       'turn-2:patch-a',
-    ]
-    expect(diffs(store.history(thread.id).map(({ event }) => event))).toEqual(recorded)
-    expect(diffs(received.map(({ event }) => event))).toEqual(recorded)
+    ])
+    expect(diffs(store.history(thread.id).map(({ event }) => event))).toEqual([
+      'turn-1:patch-a',
+      'turn-2:patch-a',
+    ])
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('patch-a')
+  })
+
+  it('leaves the largest files out of a patch too large to keep', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', '/repo')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    const small = 'diff --git a/a.ts b/a.ts\n+one\n'
+    const huge = `diff --git a/huge.json b/huge.json\n${'+line\n'.repeat(800_000)}`
+    sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: small + huge })
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(small)
+    // Alone it leaves nothing, which must not read as changes that were undone.
+    sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: huge })
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(small)
+    await orchestrator.disposeAll()
   })
 })
 

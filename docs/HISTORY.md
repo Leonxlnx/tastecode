@@ -59,7 +59,11 @@ node apps/server/dist/cli.js history compact
 
 Compact first removes the streamed text fragments of messages and tool output whose completed
 record already contains the full text. Conversations read the same afterwards; the output
-reports how many fragments it removed as `foldedDeltaEvents`. Records imported from a
+reports how many fragments it removed as `foldedDeltaEvents`. It also removes the older
+versions of a turn's patch (`removedTurnDiffs`) and of a sub-agent's row
+(`removedSubagentUpdates`), which the newest version repeats whole; one that a checkpoint
+needs stays. The app itself keeps no such older versions, and removes those of an earlier
+release in the background, but only compact makes the file smaller. Records imported from a
 provider's own history files stay exact. Run `history export` first if you want to keep the
 raw stream records.
 

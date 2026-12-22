@@ -216,6 +216,7 @@ import {
   type InboxProjection,
 } from './inbox-projection.js'
 import { dataFolder } from './data-location.js'
+import { limitTurnDiff, MAX_TURN_DIFF_CHARS } from './turn-diff-limit.js'
 
 type RecordedEventHandler = (
   threadId: string,
@@ -277,12 +278,6 @@ const MODEL_WINDOW_WAIT_MS = 2_000
  * longer lets the send through, as a failed read does.
  */
 const LAUNCH_SIGN_IN_WAIT_MS = 20_000
-/**
- * A turn diff built from a checkpoint is kept in the chat's log like an
- * agent's own. One that grew past this (generated files, a vendored folder)
- * is left out rather than stored with every replay of the chat.
- */
-const MAX_CHECKPOINT_TURN_DIFF_CHARS = 4 * 1024 * 1024
 /** Each file is one pathspec on the git command line, which Windows caps at 32k characters. */
 const MAX_CHECKPOINT_TURN_DIFF_FILES = 200
 
@@ -4741,7 +4736,14 @@ export class Orchestrator {
       // Codex repeats the whole unchanged turn patch after most items. Each
       // copy would be another full patch in the log that replay then discards.
       const recorded = this.#recordedTurnDiffs.get(threadId)
-      if (recorded?.turnId === event.turnId && recorded.diff === event.diff) return
+      const diff = limitTurnDiff(event.diff)
+      if (recorded?.turnId === event.turnId && recorded.diff === diff) return
+      if (diff !== event.diff) {
+        this.#onLog(`Turn patch cut to its smaller files: ${event.diff.length} characters`)
+        // An empty patch would say that the turn's changes were undone.
+        if (!diff) return
+        event = { ...event, diff }
+      }
     }
     if ((event.type === 'item.started' || event.type === 'item.completed') && event.item.subagent)
       this.#noteEngineSubagent(threadId, event.item)
@@ -6094,7 +6096,7 @@ export class Orchestrator {
     try {
       const diff = await patchSince(start.repoPath, start.commit, files)
       if (!diff) return
-      if (diff.length > MAX_CHECKPOINT_TURN_DIFF_CHARS) {
+      if (diff.length > MAX_TURN_DIFF_CHARS) {
         this.#onLog(`Turn diff from checkpoint left out: ${diff.length} characters`)
         return
       }
