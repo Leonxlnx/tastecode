@@ -1,71 +1,679 @@
-/* The line above the chat box on New chat (features/home/HomeLine.tsx).
-   The page's grid gets three rows: the line hangs from the bottom of the first, the chat box
-   keeps the middle one, and the two outer rows share what is left, so the box stays exactly where
-   it stood without the line. While the first-run sheet is up the page keeps its own layout and
-   the line is not shown. */
+/* New chat (features/home/Home.tsx): the chats on bands around the chat box, or Quiet's list. */
 
-.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) {
-  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+/* The drawing's colours: one for each band, from the one at the chat box outwards, and the light
+   on them. The bands' flat colours and the steps of their light are mixed from these
+   (features/home/palette.ts), so a theme only sets these six. Light has its own five: deeper, and
+   further apart, since they are drawn with ink on white. */
+:root {
+  --home-1: #e557b0;
+  --home-2: #a854dc;
+  --home-3: #7660e6;
+  --home-4: #5a62dc;
+  --home-5: #4a5cc4;
+  --home-light: #fff0fa;
 }
 
-.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) > .yl-chat {
-  grid-row: 2;
+:root[data-theme='light'] {
+  --home-1: #dd3f9c;
+  --home-2: #a044dc;
+  --home-3: #6a4be0;
+  --home-4: #3f66e2;
+  --home-5: #2f78d8;
+  --home-light: #5a1450;
 }
 
-.f-home-line {
-  container: f-home-line / size;
-  grid-row: 1;
-  grid-column: 1;
-  align-self: stretch;
-  justify-self: stretch;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  min-width: 0;
+:root[data-accent='ocean'] {
+  --home-1: #3fb6dc;
+  --home-2: #3f94e4;
+  --home-3: #4a78e2;
+  --home-4: #5064cc;
+  --home-5: #4d58ae;
+  --home-light: #eafaff;
 }
 
-.nd-body:has(> .f-agentset-welcome) > .f-home-line {
+:root[data-accent='forest'] {
+  --home-1: #8ed05e;
+  --home-2: #4fb56a;
+  --home-3: #2c9c86;
+  --home-4: #2f8496;
+  --home-5: #3f7396;
+  --home-light: #f8ffe4;
+}
+
+:root[data-accent='sunset'] {
+  --home-1: #f98a3e;
+  --home-2: #e85a48;
+  --home-3: #c84a6c;
+  --home-4: #94508e;
+  --home-5: #6c5a9e;
+  --home-light: #fff4dc;
+}
+
+:root[data-accent='amber'] {
+  --home-1: #ecae3c;
+  --home-2: #e0863a;
+  --home-3: #c4643e;
+  --home-4: #98564e;
+  --home-5: #74545c;
+  --home-light: #fff8de;
+}
+
+:root[data-accent='rose'] {
+  --home-1: #f0668c;
+  --home-2: #d65490;
+  --home-3: #ae5098;
+  --home-4: #845296;
+  --home-5: #64548c;
+  --home-light: #fff0f2;
+}
+
+:root[data-accent='lavender'] {
+  --home-1: #b38cf0;
+  --home-2: #927ee8;
+  --home-3: #7676dc;
+  --home-4: #6470c4;
+  --home-5: #586aa8;
+  --home-light: #f8f2ff;
+}
+
+:root[data-theme='light'][data-accent='ocean'] {
+  --home-1: #1597c8;
+  --home-2: #2478da;
+  --home-3: #355cda;
+  --home-4: #4a4cc6;
+  --home-5: #5a4aa8;
+  --home-light: #06364c;
+}
+
+:root[data-theme='light'][data-accent='forest'] {
+  --home-1: #5da12c;
+  --home-2: #259a4c;
+  --home-3: #11887a;
+  --home-4: #1c7296;
+  --home-5: #345fa0;
+  --home-light: #1c3a08;
+}
+
+:root[data-theme='light'][data-accent='sunset'] {
+  --home-1: #ee7620;
+  --home-2: #e04a3a;
+  --home-3: #c43a6c;
+  --home-4: #944098;
+  --home-5: #6648b0;
+  --home-light: #571d02;
+}
+
+:root[data-theme='light'][data-accent='amber'] {
+  --home-1: #d8930e;
+  --home-2: #d87222;
+  --home-3: #c2532e;
+  --home-4: #a04450;
+  --home-5: #7c4470;
+  --home-light: #4c2e02;
+}
+
+:root[data-theme='light'][data-accent='rose'] {
+  --home-1: #e44270;
+  --home-2: #cc3a84;
+  --home-3: #a23c98;
+  --home-4: #7844a4;
+  --home-5: #5a50b0;
+  --home-light: #560a24;
+}
+
+:root[data-theme='light'][data-accent='lavender'] {
+  --home-1: #925ee0;
+  --home-2: #7354dc;
+  --home-3: #5658d4;
+  --home-4: #4266c8;
+  --home-5: #3f78b4;
+  --home-light: #2e1458;
+}
+
+:root[data-accent='custom'] {
+  --home-1: var(--custom-accent);
+  --home-2: oklch(from var(--custom-accent) l c calc(h - 24));
+  --home-3: oklch(from var(--custom-accent) calc(l - 0.04) c calc(h - 48));
+  --home-4: oklch(from var(--custom-accent) calc(l - 0.08) calc(c * 0.9) calc(h - 66));
+  --home-5: oklch(from var(--custom-accent) calc(l - 0.12) calc(c * 0.75) calc(h - 80));
+  --home-light: #ffffff;
+}
+
+/* The page. The chat box keeps its look and stands where Home.tsx's layout says: one distance from
+   the page's left edge and from its bottom. While the first-run sheet is up the page keeps its own
+   layout and there are no chats to show. */
+.nd-body:has(> .f-home):not(:has(> .f-agentset-welcome)) {
+  display: block;
+  padding: 0;
+}
+
+.nd-body:has(> .f-home):not(:has(> .f-agentset-welcome)) > .yl-chat {
+  position: absolute;
+  z-index: 2;
+  bottom: var(--home-gap, 56px);
+  left: var(--home-gap, 56px);
+  width: var(--home-box, 720px);
+  max-width: calc(100% - 2 * var(--home-gap, 56px));
+}
+
+.nd-body:has(> .f-agentset-welcome) > .f-home {
   display: none;
 }
 
-/* The bottom margin keeps the room of the chat box's note (one line of `.yl-chat__note`, two
-   where the box is narrow), so a note coming or going moves nothing. */
-.f-home-line__text {
-  margin: 0 0 44px;
-  color: var(--nd-text);
-  font: 400 24px / 30px var(--font-ui);
-  letter-spacing: -0.015em;
-  text-align: center;
+.f-home {
+  --f-ink: 255 255 255;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  overflow: clip;
+  contain: strict;
+  user-select: none;
+}
+
+:root[data-theme='light'] .f-home {
+  --f-ink: 22 12 32;
+}
+
+.f-home__stage {
+  position: absolute;
+  inset: 0 0 auto;
+  transition: translate 280ms var(--nd-glide);
+}
+
+.f-home__sky,
+.f-home__list {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.f-home__sky {
+  z-index: 0;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.f-home__list {
+  z-index: 1;
+}
+
+.f-home__shape {
+  position: absolute;
+  inset: 0;
+  transition: background-color 400ms ease;
+}
+
+.f-home__light {
+  position: absolute;
+  image-rendering: pixelated;
+  transition: opacity 520ms ease;
+}
+
+.f-home__light:not([data-drawn]) {
+  opacity: 0;
+}
+
+/* While there is something in the box, the drawing steps back: the box leads. */
+.f-home__sky,
+.f-home__words {
+  transition: opacity 420ms ease;
+}
+
+.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed]) > .f-home .f-home__sky {
+  opacity: 0.62;
+}
+
+/* One chat: its whole band is the button, so the pointer finds it anywhere on it. */
+.f-home__chat {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--f-ink) / var(--f-strength));
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  outline: none;
+  --f-strength: var(--f-rest, 1);
+}
+
+.f-home__chat:is([data-reason='waiting'], [data-reason='failed'], [data-reason='news']),
+.f-home__chat:is(:hover, :focus-visible) {
+  --f-strength: 1;
+}
+
+.f-home__list[data-moving] .f-home__chat {
+  clip-path: none !important;
+  pointer-events: none;
+}
+
+.f-home__lit {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+
+.f-home__chat:is(:hover, :focus-visible) > .f-home__lit {
+  opacity: 1;
+  transition-duration: 120ms;
+}
+
+.f-home__list[data-moving] .f-home__lit {
+  display: none;
+}
+
+.f-home__words {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transform-origin: 0 50%;
+}
+
+.f-home__chat[data-cut] {
+  pointer-events: none;
+}
+
+.f-home__chat[data-cut] > .f-home__words {
+  opacity: 0;
+  transition-duration: 140ms;
+}
+
+.f-home__chat:focus-visible > .f-home__words::before {
+  content: '';
+  position: absolute;
+  inset: 8px -16px;
+  border: 2px solid rgb(var(--f-ink) / 85%);
+  border-radius: 14px;
+}
+
+.f-home__title {
+  display: block;
+  /* A line's own box is a little lower than its longest letters. */
+  padding-bottom: 0.06em;
+  margin-bottom: -0.06em;
+  overflow: hidden;
+  font-weight: 500;
+  letter-spacing: -0.032em;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-@container f-home-line (width < 520px) {
-  .f-home-line__text {
-    margin-bottom: 58px;
-  }
+.f-home__title[data-lines='2'] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  white-space: normal;
 }
 
-/* Too low for the line and the note's room: the chat box wins. */
-@container f-home-line (height < 96px) {
-  .f-home-line__text {
-    visibility: hidden;
-  }
+.f-home :is(.f-home__title, .f-home__name)[data-naming] {
+  visibility: hidden;
 }
 
-.f-home-line__text[data-arrive] {
-  animation: f-home-line-in 400ms var(--nd-glide) backwards;
+.f-home__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 1.4em;
+  color: rgb(var(--f-ink) / calc(var(--f-strength) * var(--f-small, 0.76)));
+  line-height: 1.4;
+  letter-spacing: -0.006em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-@keyframes f-home-line-in {
+.f-home__meta > * {
+  flex: none;
+}
+
+.f-home__folder {
+  overflow: hidden;
+  max-width: 12em;
+  text-overflow: ellipsis;
+}
+
+.f-home__mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgb(var(--f-ink));
+  font-weight: 500;
+}
+
+.f-home__mark svg {
+  color: inherit;
+}
+
+/* Waiting for you is the one mark that is filled: it is read before any word on the page. */
+.f-home__mark[data-reason='waiting'] {
+  height: 1.55em;
+  margin: -0.1em 0;
+  padding: 0 0.62em;
+  border-radius: 999px;
+  background: rgb(var(--f-ink));
+  color: var(--f-on-ink, #1b0f1c);
+  font-size: 0.92em;
+}
+
+:root[data-theme='light'] .f-home {
+  --f-on-ink: #ffffff;
+}
+
+.f-home__mark[data-reason='running'] {
+  color: inherit;
+}
+
+.f-home__agent .yl-logo {
+  display: block;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+}
+
+/* What the agent said last: always on a chat that wants you, on the others when you come near. */
+.f-home__line {
+  overflow: hidden;
+  flex: 1 1 0;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.f-home__chat:not([data-reason='waiting'], [data-reason='failed'], [data-reason='news'])[data-chat]
+  .f-home__line {
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.f-home__chat[data-chat]:is(:hover, :focus-visible) .f-home__line {
+  opacity: 1;
+}
+
+.f-home__rename {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  box-shadow: 0 2px 0 rgb(var(--f-ink) / 70%);
+  color: rgb(var(--f-ink));
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: -0.032em;
+  user-select: text;
+}
+
+/* A title's hint also comes with the keyboard. */
+.f-home__chat:focus-visible .nd-tip {
+  display: flex;
+  opacity: 1;
+  translate: round(-50%, 1px) 0;
+  scale: 1;
+}
+
+/* The first time in a window: the bands open from the bend, the words follow from the box
+   outwards, the box comes to its place. Once, and nothing waits for it. */
+.f-home[data-arrive] .f-home__sky {
+  animation: f-home-open 720ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.f-home[data-arrive] .f-home__words {
+  animation: f-home-words 520ms var(--nd-glide) backwards;
+  animation-delay: 160ms;
+}
+
+.f-home[data-arrive] [data-slot='1'] > .f-home__words {
+  animation-delay: 210ms;
+}
+
+.f-home[data-arrive] [data-slot='2'] > .f-home__words {
+  animation-delay: 260ms;
+}
+
+.f-home[data-arrive] [data-slot='3'] > .f-home__words {
+  animation-delay: 310ms;
+}
+
+.f-home[data-arrive] [data-slot='4'] > .f-home__words {
+  animation-delay: 360ms;
+}
+
+.nd-body:has(> .f-home[data-arrive]):not(:has(> .f-agentset-welcome)) > .yl-chat {
+  animation: f-home-box 520ms var(--nd-glide) backwards;
+}
+
+@keyframes f-home-open {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    scale: 0.94;
   }
+}
+
+@keyframes f-home-words {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+
+@keyframes f-home-box {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+
+/* A chat opens from here (flight.ts): the drawing goes behind it, the title to its top. */
+.f-home-leave {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  overflow: clip;
+  pointer-events: none;
+  --f-ink: 255 255 255;
+}
+
+:root[data-theme='light'] .f-home-leave {
+  --f-ink: 22 12 32;
+}
+
+.f-home-leave .f-home__words {
+  opacity: 0;
+  transition-duration: 160ms;
+}
+
+.f-home-flight {
+  position: fixed;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  transform-origin: 0 0;
+  will-change: transform, opacity;
+}
+
+/* Quiet: a short plain list over the box, as wide as it, on one calm panel. */
+.f-home[data-look='quiet'] {
+  --f-ink: 255 255 255;
+  pointer-events: none;
+}
+
+:root[data-theme='light'] .f-home[data-look='quiet'] {
+  --f-ink: 20 20 24;
+}
+
+.f-home__quiet {
+  position: absolute;
+  bottom: calc(var(--home-gap) + var(--home-over) + 12px);
+  left: var(--home-gap);
+  width: var(--home-box);
+  max-height: calc(100% - 2 * var(--home-gap) - var(--home-over) - 12px);
+  margin: 0;
+  padding: 6px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--nd-main-bg) 88%, transparent);
+  list-style: none;
+  pointer-events: auto;
+}
+
+.f-home__quiet > li {
+  position: relative;
+}
+
+.f-home__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--nd-text);
+  font: 400 14px / 20px var(--font-ui);
+  text-align: left;
+  cursor: default;
+  outline: none;
+}
+
+.f-home__row:hover {
+  background: rgb(var(--f-ink) / 6%);
+}
+
+.f-home__row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--nd-text);
+}
+
+.f-home__name {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-home__row .f-home__mark {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.f-home__row .f-home__mark[data-reason='waiting'] {
+  background: var(--nd-text);
+  color: var(--nd-main-bg);
+  font-size: 13px;
+}
+
+.f-home__when {
+  flex: none;
+  color: var(--nd-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-home__quiet .f-home__rename {
+  inset: 7px 12px auto;
+  width: calc(100% - 24px);
+  height: 22px;
+  color: var(--nd-text);
+  font: 400 14px / 20px var(--font-ui);
+  letter-spacing: normal;
+}
+
+/* Settings › Appearance: the two pages as small pictures. */
+.f-home-mini {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  container-type: inline-size;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
+  transition: box-shadow var(--dur-hover) ease;
+}
+
+.f-home-mini__looks .yl-bg__look .f-home-mini img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.f-home-mini__page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 320px;
+  height: 200px;
+  /* The width over 320 px, as a number. */
+  transform: scale(tan(atan2(100cqw, 320px)));
+  transform-origin: 0 0;
+}
+
+.f-home-mini__title,
+.f-home-mini__box,
+.f-home-mini__list {
+  position: absolute;
+}
+
+.f-home-mini__title,
+.f-home-mini__list i {
+  border-radius: 3px;
+  background: var(--nd-text);
+}
+
+.f-home-mini__box,
+.f-home-mini__list {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--nd-text) 12%, var(--nd-main-bg));
+}
+
+.f-home-mini__list {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 10px;
+}
+
+.f-home-mini__list i {
+  height: 4px;
+  opacity: 0.6;
+}
+
+.yl-bg__look:is([aria-checked='true'], :focus-visible) .f-home-mini {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-home-line__text[data-arrive] {
+  .f-home__stage,
+  .f-home__sky,
+  .f-home__words,
+  .f-home__shape,
+  .f-home__lit,
+  .f-home__line {
+    transition: none !important;
+  }
+
+  .f-home[data-arrive] :is(.f-home__sky, .f-home__words),
+  .nd-body > .yl-chat {
     animation: none;
   }
 }

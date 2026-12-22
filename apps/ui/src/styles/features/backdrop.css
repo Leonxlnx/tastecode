@@ -430,15 +430,11 @@
   border-radius: 4px;
 }
 
-/* New chat's loose text (its heading and the note under it) sits on the picture: over the gradient
-   or a picture (dark theme) it gets one soft, wide shadow in the picture's navy, close enough to the
-   glyphs to hold the small note at 4.5:1. Nothing changes on the plain ground or in a chat. */
-:root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--gradient)
-  :is(.f-home-line__text, .yl-chat__note),
-:root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--picture)
-  :is(.f-home-line__text, .yl-chat__note) {
+/* The note over New chat's box sits on the picture: over the gradient or a picture (dark theme) it
+   gets one soft, wide shadow in the picture's navy, close enough to the glyphs to hold the small
+   note at 4.5:1. Nothing changes on the plain ground or in a chat. */
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--gradient) .yl-chat__note,
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .yl-chat__note {
   text-shadow:
     0 0 3px rgb(14 16 44 / 90%),
     0 0 8px rgb(14 16 44 / 85%),

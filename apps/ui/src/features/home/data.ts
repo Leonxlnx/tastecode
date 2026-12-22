@@ -1,0 +1,109 @@
+/**
+ * What New chat shows, from the lists the window already holds: the sidebar's chats with their
+ * folders' names and the one line each has to say. Reads no chat.
+ */
+import { useEffect, useState } from 'react'
+import type { ChatSummary, Place } from '@yolren/contracts'
+import { ago, listed } from '../../chats'
+import { useChats, useChatsKnown } from '../../chat/store'
+import { folderName, NO_FOLDER } from '../../places'
+import { useWorkspace } from '../../workspace'
+import { placed, shelved, usePlaces, useWishes } from '../sidebar/store'
+import { heldOrder, homeOrder, reasonOf, type HomeChat, type Reason } from './order'
+import { HOME_WORDS, STARTS, type StartId } from './words'
+
+export type HomeEntry =
+  | {
+      kind: 'chat'
+      id: string
+      title: string
+      reason: Reason
+      age: string
+      chat: HomeChat
+    }
+  | { kind: 'start'; id: StartId; title: string; line: string }
+
+/** The page never shows fewer than this many bands: ways to begin fill it up. */
+const LEAST = 3
+
+export function homeChat(summary: ChatSummary, names: ReadonlyMap<string, string>): HomeChat {
+  const chat: HomeChat = listed(summary)
+  if (summary.unread) chat.unread = true
+  if (chat.project !== NO_FOLDER.id)
+    chat.folder = names.get(chat.project) ?? folderName(chat.project)
+  // What it asks, while it asks; else what the agent said last.
+  const line = summary.waiting?.[0]?.text ?? summary.said
+  if (line) chat.line = line
+  return chat
+}
+
+export const folderNames = (places: readonly Place[] | null) =>
+  new Map((places ?? []).map((place) => [place.path, place.name]))
+
+/** The chats, then as many ways to begin as the page has room left for. */
+export function entriesOf(chats: readonly HomeChat[], now: number): HomeEntry[] {
+  const shown: HomeEntry[] = chats.map((chat) => ({
+    kind: 'chat',
+    id: chat.id,
+    title: chat.title.trim() || HOME_WORDS.untitled,
+    reason: reasonOf(chat, now),
+    age: ago(chat.updated, now),
+    chat,
+  }))
+  const starts = STARTS.slice(0, Math.max(0, LEAST - shown.length))
+  return [...shown, ...starts.map((start): HomeEntry => ({ kind: 'start', ...start }))]
+}
+
+/** The time, a minute at a time, while the page is up and its window can be seen. */
+function useMinute(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    let timer = 0
+    const tick = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      setNow((was) => (Date.now() - was > 20_000 ? Date.now() : was))
+      timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    }
+    tick()
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [on])
+  return now
+}
+
+/**
+ * The page's entries. `held`: the pointer or the focus is among them, so none of them moves now.
+ * `known` is false until the server has said which chats there are.
+ */
+export function useHomeEntries(
+  on: boolean,
+  held: boolean,
+  most: number,
+): { known: boolean; entries: HomeEntry[] } {
+  const summaries = useChats()
+  const known = useChatsKnown()
+  const wishes = useWishes()
+  const places = placed(usePlaces(), wishes)
+  const { project } = useWorkspace()
+  const minute = useMinute(on)
+  const [shown, setShown] = useState<{ ids: string[]; folder: string }>({ ids: [], folder: '' })
+
+  const names = folderNames(places)
+  const all = summaries.map((one) => homeChat(shelved(one, wishes), names))
+  const next = homeOrder(all, {
+    folder: project === NO_FOLDER.id ? null : project,
+    now: minute,
+    most,
+  })
+  // Another folder chosen is your own doing: the page follows it at once.
+  const kept = held && shown.folder === project ? heldOrder(shown.ids, next, all) : null
+  const chats = kept ?? next
+  if (shown.folder !== project || shown.ids.join() !== chats.map((chat) => chat.id).join())
+    setShown({ ids: chats.map((chat) => chat.id), folder: project })
+  return { known, entries: entriesOf(chats, minute) }
+}

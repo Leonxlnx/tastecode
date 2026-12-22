@@ -160,6 +160,7 @@ import {
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
 import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
+import { boxCameFrom, boxLeaves, enterHome } from './features/home/bar'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -170,8 +171,6 @@ const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
 /** Ends a goal with one full stop, unless the person already ended it themselves. */
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
-
-let sentFrom: { rect: DOMRect; at: number } | null = null
 
 const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
 
@@ -437,14 +436,13 @@ export function Composer({
   })
 
   useLayoutEffect(() => {
-    const from = sentFrom
-    sentFrom = null
+    const from = boxCameFrom()
     const box = form.current
-    if (!chat || !from || !box || performance.now() - from.at > 800) return
+    if (!chat || !from || !box) return
     field.current?.focus({ preventScroll: true })
     const to = box.getBoundingClientRect()
-    const dx = from.rect.left - to.left
-    const dy = from.rect.top - to.top
+    const dx = from.left - to.left
+    const dy = from.top - to.top
     if (reducedMotion() || Math.hypot(dx, dy) < 1) return
     box.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
       duration: 460,
@@ -806,7 +804,7 @@ export function Composer({
       if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       if (chat) return
       extras.started(id)
-      if (from) sentFrom = { rect: from, at: performance.now() }
+      if (from) boxLeaves(from)
       onSent?.(id)
     })
   }
@@ -1135,8 +1133,13 @@ export function Composer({
               }
               if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                 const box = e.currentTarget
-                const last =
-                  !box.textContent && !box.querySelector('.yl-inline') && lastSaid(chat?.id ?? null)
+                const empty = !box.textContent && !box.querySelector('.yl-inline')
+                // On New chat the chats are right over the box: the key goes to them.
+                if (empty && !chat && enterHome(box)) {
+                  e.preventDefault()
+                  return
+                }
+                const last = empty && lastSaid(chat?.id ?? null)
                 if (last) {
                   e.preventDefault()
                   document.execCommand('insertText', false, last)

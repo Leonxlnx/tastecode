@@ -126,9 +126,10 @@ import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
-import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
+import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
-import { HomeLine } from '../features/home/HomeLine'
+import { homeLeaves } from '../features/home/flight'
+import { Home } from '../features/home/Home'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
@@ -1171,9 +1172,21 @@ export function NewDesign() {
               data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
               inert={!on}
             >
-              {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <HomeLine />}
-              {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
+              {tab.page === 'new-chat' && (
+                <Composer
+                  onSent={(sent) => {
+                    homeLeaves()
+                    turn(`chat:${sent}`)
+                  }}
+                />
+              )}
+              {/* The chats around the box, or Quiet's list and wallpaper (features/home). */}
+              {tab.page === 'new-chat' && (
+                <Home
+                  on={on}
+                  onOpen={(id, another) => (another ? inTab(`chat:${id}`) : go(`chat:${id}`))}
+                />
+              )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
                   off by default), mounted only when on: off, nothing of it runs. */}
               {id && <BehindChat />}
