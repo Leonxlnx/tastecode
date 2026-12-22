@@ -620,6 +620,14 @@ export type ChatItem =
           an ask wants to be allowed. Shown inside the row, and always while it asks. */
       full?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
+      /** When it began, while it runs. */
+      at?: number
+      /** How long it took, once it has ended (what it waited for your answer left out). */
+      ms?: number
+      /** The code a command that failed ended with. */
+      exit?: number
+      /** Why it failed, in one line of what it gave. */
+      why?: string
       always?: string
       output?: string
       cut?: boolean

@@ -244,6 +244,7 @@ describe('streamed text', () => {
           title: 'Run',
           detail: 'pnpm test',
           state: 'running',
+          at: 1000,
           output: 'line 1\nline 2',
         },
       },

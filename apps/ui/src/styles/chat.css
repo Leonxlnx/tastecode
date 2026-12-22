@@ -1221,6 +1221,31 @@ html[data-render='soft'] .yl-thread__scroll {
   font-size: 12px;
 }
 
+.yl-tl__time {
+  flex: none;
+  color: var(--nd-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-tl__time:has(> :empty) {
+  display: none;
+}
+
+/* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
+.yl-tl__says {
+  margin: -2px 8px 4px 32px;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-tl__says[data-mono] {
+  font: 400 11.5px / 18px var(--font-mono);
+}
+
 .yl-tl[data-state='denied'] .yl-tl__title,
 .yl-tl[data-state='failed'] .yl-tl__title {
   color: var(--nd-text-2);

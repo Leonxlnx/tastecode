@@ -415,7 +415,7 @@ const ChatRow = memo(function ChatRow({
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
   if (row.kind === 'work')
     return (
-      <Work id={row.id} end={row.end} gather={gather}>
+      <Work id={row.id} end={row.end} steps={row.steps} gather={gather}>
         {row.rows.length > 0 &&
           row.rows.map((one) => (
             <WorkRowView key={one.kind === 'item' ? one.item.id : one.id} row={one} chat={id} />

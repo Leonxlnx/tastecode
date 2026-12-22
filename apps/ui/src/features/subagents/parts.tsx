@@ -31,16 +31,18 @@ function onTick(listener: () => void): () => void {
   }
 }
 
-/** How long since `since`, ticking: "8s", "1m 12s". */
-export function Clock({ since }: { since: number }) {
+/** How long since `since`, ticking: "8s", "1m 12s". `from`: says nothing before it has run
+    this long. */
+export function Clock({ since, from = 0 }: { since: number; from?: number }) {
   const text = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const draw = () => {
-      if (text.current) text.current.textContent = took(Date.now() - since)
+      const ms = Date.now() - since
+      if (text.current) text.current.textContent = ms < from ? '' : took(ms)
     }
     draw()
     return onTick(draw)
-  }, [since])
+  }, [since, from])
   return <span ref={text} className="f-subagents-clock" />
 }
 

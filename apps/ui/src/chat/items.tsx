@@ -38,7 +38,9 @@ import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { RunOut } from './RunOut'
+import { StepSays, StepTime } from './StepSays'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
+import { stepsSaid } from './words'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -324,7 +326,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const note = asking
     ? 'Waiting'
     : item.state === 'failed'
-      ? 'Failed'
+      ? item.exit
+        ? `Exit ${item.exit}`
+        : 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
         : null
@@ -384,9 +388,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
+          <StepTime item={item} />
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
         {menu}
+        <StepSays item={item} open={Boolean(open)} />
         <Fold id={item.id} open={Boolean(open)}>
           {cut && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
@@ -550,9 +556,16 @@ const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
 const READING_MS = 250
 
-/** What a finished turn's line says: how long it worked, and its tokens when known. */
-export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
-  `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
+/** What a finished turn's line says: how long it worked, in how many steps, and its tokens when
+    known. The files it changed have their own card under the answer. */
+export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>, steps = 0) =>
+  [
+    `Worked for ${took(turn.ms)}`,
+    steps > 0 && stepsSaid(steps),
+    turn.tokens && `${count(turn.tokens)} tokens`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 /**
  * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
@@ -564,11 +577,14 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
 export function Work({
   id,
   end,
+  steps = 0,
   gather,
   children,
 }: {
   id: string
   end: Of<'turn'>
+  /** How many steps it took. */
+  steps?: number
   gather: boolean
   children: ReactNode
 }) {
@@ -613,7 +629,7 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
-        <span className="yl-tl__detail">{workedFor(end)}</span>
+        <span className="yl-tl__detail">{workedFor(end, steps)}</span>
       </button>
       {has && (
         <Fold id={id} open={open}>

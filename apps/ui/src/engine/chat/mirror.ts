@@ -581,7 +581,9 @@ export class ChatMirror {
   private did(item: Item, was: Dev | undefined): void {
     const row = was?.row ?? this.rowOfAsk(item) ?? item.id
     // A tool's event without text keeps what streamed (its output so far).
-    const kept = !item.text && was?.item.text ? { ...item, text: was.item.text } : item
+    const said = !item.text && was?.item.text ? { ...item, text: was.item.text } : item
+    // It began when it was first heard of, whatever an update of it says.
+    const kept = was ? { ...said, createdAt: was.item.createdAt } : said
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     this.devs.set(item.id, dev)
@@ -1007,7 +1009,11 @@ export class ChatMirror {
     const { always: _always, ...rest } = item
     if (!allow) return this.put({ ...rest, state: 'denied' })
     const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
-    this.put(step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running' })
+    // It runs from now on: the time it waited for the answer is none of its own.
+    if (step) step.item.createdAt = this.now()
+    this.put(
+      step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running', at: this.now() },
+    )
   }
 
   /** `by`: the mode that allowed it (`null`: one the server didn't name), not the person. */

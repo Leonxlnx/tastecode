@@ -19,6 +19,8 @@ export type WorkRow = {
   rows: Row[]
   turn: number
   end: TurnEnd
+  /** How many steps it took. */
+  steps: number
   /** The rows it replaces. */
   from: Row[]
   /** Of `from`, what the agent said to your message before it set to work: in sight over the
@@ -179,6 +181,7 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
     rows: shown,
     turn,
     end,
+    steps: stepsIn(inner),
     from: inner,
     reply,
     kept,

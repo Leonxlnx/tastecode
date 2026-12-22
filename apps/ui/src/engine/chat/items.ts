@@ -13,6 +13,7 @@ import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '..
 import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { plainOutput } from './ansi'
 import { capped, parseDiff } from './diff'
+import { failureOf } from './failure'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
 import { TOOL } from './words'
@@ -442,8 +443,25 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
 /**
  * A command, a file change, a tool call, or something the adapter didn't recognise, as a
  * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
+ * It says how it went without being opened: since when it runs or how long it took, and of one
+ * that failed its exit code and a line of why (a helper's row says its own).
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  const row = rowOf(id, item, cwd)
+  if (row.helper) return row
+  if (row.state === 'running') return { ...row, at: item.createdAt }
+  if (item.durationMs !== undefined) row.ms = Math.round(item.durationMs)
+  if (row.state !== 'failed') return row
+  if (item.exitCode) row.exit = item.exitCode
+  const why = failureOf(item.type, item.type === 'file_change' ? item.text : row.output)
+  if (why) row.why = why
+  return row
+}
+
+/** The exit code a command's output starts with where an agent says it there: the row says it. */
+const EXIT_LINE = /^Exit code \d+(?:\r?\n|$)/
+
+function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
     return {
@@ -454,7 +472,7 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       title: TOOL.run,
       ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
-      ...clipEnd(item.text),
+      ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
     }
   }
   if (item.type === 'file_change') {
