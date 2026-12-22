@@ -19,14 +19,7 @@
  * value, the thumb slides, the tray's words hand over (out first, then in). Transform and
  * opacity only; none with reduced motion.
  */
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-} from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Agent, ImportJob, ImportsState } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
 import { RunningIcon, SearchIcon } from '../../icons'
