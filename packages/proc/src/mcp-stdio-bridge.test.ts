@@ -124,6 +124,7 @@ describe('a server with sessions', () => {
   async function sessionServer(answerAs: 'json' | 'sse') {
     const seen: Array<{ method: string; session?: string; version?: string }> = []
     let session = 0
+    let initializeWhileDown: number | 'dropped' | undefined
     const { url } = await listen((req, res) => {
       let body = ''
       req.on('data', (chunk) => (body += chunk.toString()))
@@ -136,6 +137,11 @@ describe('a server with sessions', () => {
           ...(sent ? { session: sent } : {}),
           ...(version ? { version } : {}),
         })
+        if (initializeWhileDown !== undefined) {
+          if (message.method !== 'initialize') return void res.writeHead(404).end()
+          if (initializeWhileDown === 'dropped') return void res.destroy()
+          return void res.writeHead(initializeWhileDown).end()
+        }
         if (message.method === 'initialize') session += 1
         else if (sent !== `session-${session}`) return void res.writeHead(sent ? 404 : 400).end()
         if (message.id === undefined) return void res.writeHead(202).end()
@@ -160,7 +166,14 @@ describe('a server with sessions', () => {
         )
       })
     })
-    return { url, seen, restart: () => (session += 1) }
+    return {
+      url,
+      seen,
+      restart: () => (session += 1),
+      /** Knows no session, and answers `initialize` this way, until it is up again. */
+      goDown: (initialize: number | 'dropped') => (initializeWhileDown = initialize),
+      comeBack: () => (initializeWhileDown = undefined),
+    }
   }
 
   function bridge(url: string) {
@@ -230,6 +243,29 @@ describe('a server with sessions', () => {
     await client.close()
     expect(seen.filter(({ method }) => method === 'initialize')).toHaveLength(2)
   })
+
+  it.each([404, 503, 'dropped'] as const)(
+    'opens a new session once the server is back when it could not at first (initialize: %s)',
+    async (initialize) => {
+      const { url, seen, restart, goDown, comeBack } = await sessionServer('json')
+      const client = bridge(url)
+      client.send({ id: 1, method: 'initialize' }, { id: 2, method: 'tools/list' })
+      await client.answer(2)
+      restart()
+      goDown(initialize)
+      client.send({ id: 3, method: 'tools/list' })
+      expect(await client.answer(3)).toEqual({ code: -32603, message: 'HTTP 404' })
+      client.send({ id: 4, method: 'tools/list' })
+      expect(await client.answer(4)).toEqual({ code: -32603, message: 'HTTP 404' })
+      comeBack()
+      client.send({ id: 5, method: 'tools/list' }, { id: 6, method: 'tools/list' })
+      expect(await client.answer(5)).toEqual({ tools: ['from session-3'] })
+      expect(await client.answer(6)).toEqual({ tools: ['from session-3'] })
+      await client.close()
+      // The client's own, one for each request while it was down, and the one that worked.
+      expect(seen.filter(({ method }) => method === 'initialize')).toHaveLength(4)
+    },
+  )
 })
 
 describe('bridge script on disk', () => {
