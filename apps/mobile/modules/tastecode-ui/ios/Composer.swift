@@ -79,6 +79,8 @@ final class ComposerView: UIView, UITextViewDelegate {
 
   private var state: ComposerState
   private var images: [PendingImage] = []
+  /// The pictures on their way, one after another: together they would hold up the link.
+  private var uploads: Task<Void, Never>?
   private var sending = false
 
   private let queueView = QueueView()
@@ -527,7 +529,11 @@ final class ComposerView: UIView, UITextViewDelegate {
     let pending = PendingImage(image: image)
     images.append(pending)
     imagesChanged()
-    Task {
+    let earlier = uploads
+    uploads = Task {
+      await earlier?.value
+      // Taken out again while it waited.
+      guard images.contains(where: { $0.id == pending.id }) else { return }
       do {
         guard let data = image.scaledForUpload().jpegData(compressionQuality: 0.8) else {
           throw ActionError(message: "That picture could not be prepared.")

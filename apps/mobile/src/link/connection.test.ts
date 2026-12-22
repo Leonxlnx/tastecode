@@ -211,4 +211,23 @@ describe('a name chosen for the computer', () => {
     expect(connection.pairing?.hosts).toEqual(['192.168.1.2', '100.64.0.7'])
     connection.stop()
   })
+
+  it('stays on a link that is busy sending a picture', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    const picture = connection.request(
+      'attachments.saveImage',
+      { mimeType: 'image/jpeg', data: '' },
+      120_000,
+    )
+    const failed = expect(picture).rejects.toBeInstanceOf(IndeterminateError)
+    await vi.advanceTimersByTimeAsync(110_000)
+    expect(native.attempts).toHaveLength(1)
+    // Past the picture's own time the link is checked like any quiet one.
+    await vi.advanceTimersByTimeAsync(60_000)
+    await failed
+    expect(native.attempts.length).toBeGreaterThan(1)
+    connection.stop()
+  })
 })

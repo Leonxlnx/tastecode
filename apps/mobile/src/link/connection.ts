@@ -293,7 +293,9 @@ export class Connection {
       if (this.#pending.has(entry.id)) this.#send(entry.id, entry.frame)
     }
     clearInterval(this.#healthTimer)
-    this.#healthTimer = setInterval(() => this.#checkHealth(), HEALTH_INTERVAL_MS)
+    this.#healthTimer = setInterval(() => {
+      if (!this.#sendingPicture()) this.#checkHealth()
+    }, HEALTH_INTERVAL_MS)
     for (const listener of this.#openListeners) listener()
   }
 
@@ -371,6 +373,14 @@ export class Connection {
       pending.reject(error)
     }
     this.#pending.clear()
+  }
+
+  /** A picture can fill a slow link for a minute, and nothing gets past it: no check either. */
+  #sendingPicture(): boolean {
+    for (const pending of this.#pending.values()) {
+      if (pending.sent && pending.method === 'attachments.saveImage') return true
+    }
+    return false
   }
 
   #checkHealth(): void {
