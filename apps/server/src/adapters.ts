@@ -83,6 +83,8 @@ export type StartOptions = {
    * Code plugin. Passed only to providers that declare `defaultSkillsPlugin`.
    */
   skillPlugin?: string | undefined
+  /** Aborted by a Stop or a shutdown while the session still starts: its process then ends. */
+  cancel?: AbortSignal | undefined
 }
 
 export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
@@ -542,12 +544,25 @@ async function customHarnessOperation<T>(
   }
 }
 
+/**
+ * The session once it has started; one that fails to start is disposed. `cancel` disposes a
+ * session that is still starting: an agent that never answers would otherwise keep every
+ * later prompt of its chat waiting, and its process running, until the app restarts.
+ */
 async function startedSession<TSession extends { dispose(): void | Promise<void> }>(
   session: TSession,
   start: () => Promise<Thread>,
+  cancel?: AbortSignal,
 ): Promise<{ thread: Thread; session: TSession }> {
+  let stop: (() => void) | undefined
   try {
-    return { thread: await start(), session }
+    if (!cancel) return { thread: await start(), session }
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      stop = () => reject(new Error('The session start was cancelled.'))
+      cancel.addEventListener('abort', stop, { once: true })
+      if (cancel.aborted) stop()
+    })
+    return { thread: await Promise.race([cancelled, start()]), session }
   } catch (error) {
     try {
       await session.dispose()
@@ -555,6 +570,8 @@ async function startedSession<TSession extends { dispose(): void | Promise<void>
       throw new StartupCleanupError(error, cleanup, session)
     }
     throw error
+  } finally {
+    if (stop) cancel?.removeEventListener('abort', stop)
   }
 }
 
@@ -630,16 +647,20 @@ function grokRuntime(
       if (projectMcp || mayAsk) {
         const adapter = await acpAdapterFor(harness, options)
         adapter.on('log', onLog)
-        return startedSession(adapter, async () => {
-          const starting = adapter.startThread(workspacePath, {
-            model: options.model,
-            approval: options.approval,
-            instructions: options.instructions,
-          })
-          return harness
-            ? await customHarnessOperation(harness, 'start an MCP-enabled ACP session', starting)
-            : await starting
-        })
+        return startedSession(
+          adapter,
+          async () => {
+            const starting = adapter.startThread(workspacePath, {
+              model: options.model,
+              approval: options.approval,
+              instructions: options.instructions,
+            })
+            return harness
+              ? await customHarnessOperation(harness, 'start an MCP-enabled ACP session', starting)
+              : await starting
+          },
+          options.cancel,
+        )
       }
       const { GrokAdapter } = await loadGrokAdapter()
       const adapter = new GrokAdapter(grokAdapterOptions(harness))
@@ -666,16 +687,24 @@ function grokRuntime(
         adapter.on('log', onLog)
         return mapProviderSession(
           threadId,
-          await startedSession(adapter, async () => {
-            const resuming = adapter.resumeThread(acpThreadId, workspacePath, {
-              model: options.model,
-              approval: options.approval,
-              instructions: options.instructions,
-            })
-            return harness
-              ? await customHarnessOperation(harness, 'resume an MCP-enabled ACP session', resuming)
-              : await resuming
-          }),
+          await startedSession(
+            adapter,
+            async () => {
+              const resuming = adapter.resumeThread(acpThreadId, workspacePath, {
+                model: options.model,
+                approval: options.approval,
+                instructions: options.instructions,
+              })
+              return harness
+                ? await customHarnessOperation(
+                    harness,
+                    'resume an MCP-enabled ACP session',
+                    resuming,
+                  )
+                : await resuming
+            },
+            options.cancel,
+          ),
         )
       }
       if (!options.providerSessionId) {
@@ -750,21 +779,25 @@ function antigravityRuntime(
       mcpServers: options.mcpServers,
       mcpCredentials: options.mcpCredentials,
     }
-    return startedSession(session, async () => {
-      const opening =
-        threadId === undefined
-          ? adapter.startThread(workspacePath, selection)
-          : adapter.resumeThread(threadId, workspacePath, selection)
-      return harness
-        ? await customHarnessOperation(
-            harness,
-            threadId === undefined
-              ? 'complete the Antigravity ACP handshake'
-              : 'resume the Antigravity ACP session',
-            opening,
-          )
-        : await opening
-    })
+    return startedSession(
+      session,
+      async () => {
+        const opening =
+          threadId === undefined
+            ? adapter.startThread(workspacePath, selection)
+            : adapter.resumeThread(threadId, workspacePath, selection)
+        return harness
+          ? await customHarnessOperation(
+              harness,
+              threadId === undefined
+                ? 'complete the Antigravity ACP handshake'
+                : 'resume the Antigravity ACP session',
+              opening,
+            )
+          : await opening
+      },
+      options.cancel,
+    )
   }
   return {
     start: open,
@@ -1018,26 +1051,30 @@ function acpRuntime(
       },
     )
     adapter.on('log', onLog)
-    return startedSession(adapter, async () => {
-      const selection = {
-        approval: options.approval,
-        model: options.model,
-        instructions: options.instructions,
-      }
-      const opening =
-        threadId === undefined
-          ? adapter.startThread(workspacePath, selection)
-          : adapter.resumeThread(threadId, workspacePath, selection)
-      return harness
-        ? await customHarnessOperation(
-            harness,
-            threadId === undefined
-              ? 'complete the ACP session handshake'
-              : 'resume the ACP session',
-            opening,
-          )
-        : await opening
-    })
+    return startedSession(
+      adapter,
+      async () => {
+        const selection = {
+          approval: options.approval,
+          model: options.model,
+          instructions: options.instructions,
+        }
+        const opening =
+          threadId === undefined
+            ? adapter.startThread(workspacePath, selection)
+            : adapter.resumeThread(threadId, workspacePath, selection)
+        return harness
+          ? await customHarnessOperation(
+              harness,
+              threadId === undefined
+                ? 'complete the ACP session handshake'
+                : 'resume the ACP session',
+              opening,
+            )
+          : await opening
+      },
+      options.cancel,
+    )
   }
   return {
     start: open,

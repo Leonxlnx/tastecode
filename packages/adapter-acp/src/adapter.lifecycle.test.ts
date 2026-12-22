@@ -53,6 +53,10 @@ class FakeAcpRpc implements AcpRpc {
   prompts: unknown[] = []
   methods: string[] = []
   configOptions: unknown[] = []
+  /** Methods this agent does not answer until `answer`. */
+  silent = new Set<string>()
+  #unanswered = new Map<string, () => void>()
+  disposed = false
   /** Client-to-agent notifications and permission answers, in wire order. */
   wire: string[] = []
 
@@ -88,6 +92,14 @@ class FakeAcpRpc implements AcpRpc {
       'result' in options ? options.result.parse(value) : value
     this.methods.push(method)
     if (method === 'session/set_config_option') this.configOptions.push(params)
+    if (this.silent.has(method)) {
+      this.silent.delete(method)
+      return new Promise<void>((resolve) => this.#unanswered.set(method, resolve)).then(() =>
+        'result' in options
+          ? this.request(method, params, options)
+          : this.request(method, params, options),
+      )
+    }
     if (method === 'initialize') {
       return Promise.resolve(
         parse({
@@ -113,7 +125,13 @@ class FakeAcpRpc implements AcpRpc {
   notify(method: string): void {
     this.wire.push(method)
   }
-  dispose(): void {}
+  dispose(): void {
+    this.disposed = true
+  }
+
+  answer(method: string): void {
+    this.#unanswered.get(method)?.()
+  }
 
   sessionUpdate(update: { [key: string]: JsonRpcValue }): void {
     this.#onNotification('session/update', { sessionId: 'sess-1', update })
@@ -686,6 +704,65 @@ describe('ACP spec-valid null fields', () => {
       }),
     )
     await adapter.dispose()
+  })
+})
+
+describe('an ACP agent that does not answer while a chat starts', () => {
+  const resuming = (silent: string) => {
+    const current = adapter()
+    const remote = activeRpc()
+    remote.loadSession = true
+    remote.silent.add(silent)
+    return { remote, resumed: current.resumeThread('acp-grok-sess-1', 'C:\\repo') }
+  }
+
+  it.each(['initialize', 'session/load'])('ends one stuck in %s and says so', async (method) => {
+    vi.useFakeTimers()
+    try {
+      const { remote, resumed } = resuming(method)
+      const failed = expect(resumed).rejects.toThrow('Grok did not answer in time. Try again.')
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(remote.disposed).toBe(false)
+      await vi.advanceTimersByTimeAsync(80_000)
+      await failed
+      expect(remote.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ends one stuck while a new chat opens', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = adapter()
+      const remote = activeRpc()
+      remote.silent.add('session/new')
+      const failed = expect(current.startThread('C:\\repo')).rejects.toThrow(
+        'Grok did not answer in time. Try again.',
+      )
+      await vi.advanceTimersByTimeAsync(130_000)
+      await failed
+      expect(remote.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits as long as one still replays a long chat', async () => {
+    vi.useFakeTimers()
+    try {
+      const { remote, resumed } = resuming('session/load')
+      for (let minute = 0; minute < 10; minute++) {
+        await vi.advanceTimersByTimeAsync(60_000)
+        remote.sessionUpdate({ sessionUpdate: 'user_message_chunk' })
+      }
+      remote.answer('session/load')
+      await expect(resumed).resolves.toMatchObject({ id: 'acp-grok-sess-1' })
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(remote.disposed).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -355,7 +355,12 @@ type BackgroundSourceEntry = {
   /** Infinite while the read is in flight. */
   expiresAt: number
 }
-type OperationGeneration = { cancelled: boolean; revision: number }
+type OperationGeneration = {
+  cancelled: boolean
+  revision: number
+  /** Aborted when the generation is cancelled, for a start that would otherwise run on. */
+  stop: AbortController
+}
 
 /** A cancelled operation keeps its token, even if another starts for the same key. */
 class OperationGenerations {
@@ -367,7 +372,7 @@ class OperationGenerations {
   ): Promise<T> {
     let generation = this.#current.get(key)
     if (!generation) {
-      generation = { cancelled: false, readers: 0, revision: 0 }
+      generation = { cancelled: false, readers: 0, revision: 0, stop: new AbortController() }
       this.#current.set(key, generation)
     }
     generation.readers++
@@ -390,6 +395,7 @@ class OperationGenerations {
     if (generation) {
       generation.cancelled = true
       this.#current.delete(key)
+      generation.stop.abort()
     }
   }
 }
@@ -7177,6 +7183,8 @@ export class Orchestrator {
   async disposeAll(): Promise<void> {
     this.#disposeGeneration += 1
     this.#cancelResumingPrompts('turn cancelled by panic stop or shutdown')
+    // An agent still starting belongs to no session yet, so nothing below would end it.
+    for (const generation of this.#resumeGenerations.values()) generation.stop.abort()
     // Their git runs work in the checkouts.
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
@@ -7419,6 +7427,7 @@ export class Orchestrator {
       ...(turnOptions.serviceTier ? { serviceTier: turnOptions.serviceTier } : {}),
       ...(stored.agent ? { agent: stored.agent } : {}),
       ...(approval ? { approval } : {}),
+      cancel: generation.stop.signal,
       // Side chats and sub-agents never get the agent tools: one level deep.
       ...(stored.ephemeral || !this.#offersAgentTools(stored.provider)
         ? this.#mcpRuntimeOptions(

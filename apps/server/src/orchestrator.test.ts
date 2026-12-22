@@ -7089,7 +7089,7 @@ describe('several sessions at once', () => {
   })
 
   it('cancels a prompt at Stop while its slow resume is still under way', async () => {
-    const { sessions, orchestrator, store, resumeBarriers } = harness()
+    const { sessions, orchestrator, store, resumeBarriers, resumedOptions } = harness()
     store.addProject('/repo')
     store.addThread({
       id: 'persisted-thread',
@@ -7106,6 +7106,8 @@ describe('several sessions at once', () => {
       // (Without the fix this waits for finishResume below and the test times out.)
       await expect(sending).rejects.toThrow('turn cancelled while resuming')
       expect(sessions).toHaveLength(0)
+      // The agent that is still starting hears it too: one that never answers ends now.
+      expect(resumedOptions[0]!.cancel?.aborted).toBe(true)
 
       // Sent again before the cancelled resume ended: it waits for that one, then resumes.
       const again = orchestrator.submitTurn('persisted-thread', 'send this', [], {}, 'next')
@@ -7115,6 +7117,7 @@ describe('several sessions at once', () => {
       expect(sessions[0]!.disposed).toBe(true)
       expect(sessions[0]!.sent).toEqual([])
       expect(sessions[1]!.sent).toEqual(['send this'])
+      expect(resumedOptions[1]!.cancel?.aborted).toBe(false)
       expect(store.hasUserSubmission('persisted-thread', 'stopped')).toBe(false)
     } finally {
       await orchestrator.disposeAll()

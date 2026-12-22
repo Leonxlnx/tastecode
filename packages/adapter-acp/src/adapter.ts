@@ -162,6 +162,13 @@ type AcpLaunchSpec = Pick<
 /** What a session started without a prompt says about the agent. */
 export type AcpSessionProbe = { signedIn: boolean; models: Model[] }
 
+/**
+ * How long a starting agent may say nothing before it counts as stuck. The first answer is only
+ * the program's own start, which took 36 s on a busy PC; opening a chat also starts its tools.
+ */
+const INITIALIZE_QUIET_MS = 60_000
+const SESSION_QUIET_MS = 120_000
+
 /** Longest wait for an agent to start and open a probe session. */
 const PROBE_TIMEOUT_MS = 30_000
 /**
@@ -273,6 +280,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
+  /** Called for everything the agent sends while a start waits for its answer (`#answered`). */
+  #heard: (() => void) | undefined
   #preparing: AbortController | undefined
   #rpc: AcpRpc | undefined
   #initialize: InitializeResult | undefined
@@ -360,28 +369,27 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#effort = options.effort
     const rpc = await this.#connect(workspacePath, options.model)
 
-    const session = await rpc
-      .request(
+    const session = await this.#answered(
+      rpc.request(
         'session/new',
         {
           cwd: workspacePath,
           mcpServers: this.#sessionMcpServers(),
         },
         { result: NewSessionResultSchema },
-      )
-      .catch((cause) => {
-        // Agents report an expired or missing login as a bare protocol error.
-        // Passing that through gives the user two words and no way forward, so
-        // it becomes the one instruction that actually fixes it.
-        if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
-        throw cause
-      })
+      ),
+      SESSION_QUIET_MS,
+    ).catch((cause) => {
+      // Agents report an expired or missing login as a bare protocol error.
+      // Passing that through gives the user two words and no way forward, so
+      // it becomes the one instruction that actually fixes it.
+      if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
+      throw cause
+    })
     if (!session.sessionId) throw new Error(`${this.#spec.name} started no session`)
     this.#sessionId = session.sessionId
     this.#recordConfigOptions(session)
-    await this.#selectSessionModel(options.model)
-    await this.#selectSessionEffort(options.effort)
-    await this.#selectSessionMode(this.#approval)
+    await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
 
     return {
       id: `acp-${this.#spec.id}-${session.sessionId}`,
@@ -408,17 +416,18 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       await this.dispose()
       throw new Error(`${this.#spec.name} does not support session resume`)
     }
-    const loaded = await rpc.request('session/load', {
-      sessionId,
-      cwd: workspacePath,
-      mcpServers: this.#sessionMcpServers(),
-    })
+    const loaded = await this.#answered(
+      rpc.request('session/load', {
+        sessionId,
+        cwd: workspacePath,
+        mcpServers: this.#sessionMcpServers(),
+      }),
+      SESSION_QUIET_MS,
+    )
     this.#sessionId = sessionId
     const reloaded = NewSessionResultSchema.safeParse(loaded ?? {})
     this.#recordConfigOptions(reloaded.success ? reloaded.data : undefined)
-    await this.#selectSessionModel(options.model)
-    await this.#selectSessionEffort(options.effort)
-    await this.#selectSessionMode(this.#approval)
+    await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
     return {
       id: `acp-${this.#spec.id}-${sessionId}`,
       provider: this.#provider,
@@ -746,11 +755,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       const rpc = await this.#connect(this.#workspacePath, next.model)
       if (!this.#loadSession)
         throw new Error(`${this.#spec.name} no longer supports session resume`)
-      await rpc.request('session/load', {
-        sessionId,
-        cwd: this.#workspacePath,
-        mcpServers: this.#sessionMcpServers(),
-      })
+      await this.#answered(
+        rpc.request('session/load', {
+          sessionId,
+          cwd: this.#workspacePath,
+          mcpServers: this.#sessionMcpServers(),
+        }),
+        SESSION_QUIET_MS,
+      )
       this.#sessionId = sessionId
       this.#model = next.model
     } catch (error) {
@@ -801,16 +813,25 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     )
     this.#rpc = rpc
     rpc.onStderr((text) => this.emit('log', text.trimEnd()))
-    rpc.onNotification((method, params) => this.#onNotification(method, params))
-    rpc.onServerRequest((method, params, respond) => this.#onRequest(method, params, respond))
-    const init = await rpc.request(
-      'initialize',
-      {
-        protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-        clientInfo: { name: 'tastecode', version: '0.0.0' },
-      },
-      { result: InitializeResultSchema },
+    rpc.onNotification((method, params) => {
+      this.#heard?.()
+      this.#onNotification(method, params)
+    })
+    rpc.onServerRequest((method, params, respond) => {
+      this.#heard?.()
+      this.#onRequest(method, params, respond)
+    })
+    const init = await this.#answered(
+      rpc.request(
+        'initialize',
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+          clientInfo: { name: 'tastecode', version: '0.0.0' },
+        },
+        { result: InitializeResultSchema },
+      ),
+      INITIALIZE_QUIET_MS,
     )
     this.#initialize = init
     if (init.protocolVersion !== undefined && init.protocolVersion !== PROTOCOL_VERSION) {
@@ -833,6 +854,34 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#images = init.agentCapabilities?.promptCapabilities?.image ?? false
     this.#loadSession = init.agentCapabilities?.loadSession ?? false
     return rpc
+  }
+
+  /**
+   * What a start waits for. An agent that said nothing at all for `quietMs` is not going to
+   * answer any more: its process ends and the chat says so, where it would otherwise connect
+   * for ever and keep every later prompt waiting. Whatever the agent sends meanwhile, such as
+   * a long chat it replays, gives it the full time again.
+   */
+  async #answered<T>(answer: Promise<T>, quietMs: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stuck = false
+    const quiet = new Promise<never>((_, reject) => {
+      this.#heard = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          stuck = true
+          reject(new Error(`${this.#spec.name} did not answer in time. Try again.`))
+        }, quietMs)
+      }
+    })
+    this.#heard?.()
+    try {
+      return await Promise.race([answer, quiet])
+    } finally {
+      clearTimeout(timer)
+      this.#heard = undefined
+      if (stuck) await this.dispose()
+    }
   }
 
   /**
@@ -868,6 +917,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const modeOption = data ? modeConfigOption(data) : undefined
     this.#modeConfigId = modeOption?.id
     this.#modeValues = configOptionValues(modeOption)
+  }
+
+  async #selectStartSettings(options: AcpStartOptions): Promise<void> {
+    await this.#selectSessionModel(options.model)
+    await this.#selectSessionEffort(options.effort)
+    await this.#selectSessionMode(this.#approval)
   }
 
   async #selectSessionModel(model: string | undefined): Promise<void> {
