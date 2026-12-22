@@ -4,6 +4,8 @@ import type { LinkStatus } from './connection'
 const native = vi.hoisted(() => ({
   listeners: new Map<string, (event: never) => void>(),
   attempts: [] as number[],
+  /** Frames the open link took; nothing answers them unless a test does. */
+  frames: [] as Array<{ id: string; method: string }>,
   emit(name: string, event: unknown): void {
     native.listeners.get(name)?.(event as never)
   },
@@ -23,13 +25,16 @@ vi.mock('../../modules/tastecode-link', () => ({
       native.attempts.push(Date.now())
       return native.attempts.length
     },
-    send: () => false,
+    send: (frame: string) => {
+      native.frames.push(JSON.parse(frame) as { id: string; method: string })
+      return true
+    },
     close: () => undefined,
     writePairing: () => undefined,
   },
 }))
 
-const { Connection } = await import('./connection')
+const { Connection, IndeterminateError } = await import('./connection')
 
 const pairing = { name: 'Mac', key: 'k', port: 4317, hosts: ['192.168.1.2'] }
 
@@ -63,9 +68,21 @@ async function refuseFor(ms: number, step = 50): Promise<void> {
   }
 }
 
+/** The computer answers the newest attempt. */
+function open(): void {
+  native.emit('onLinkState', {
+    attempt: native.attempts.length,
+    state: 'open',
+    host: '192.168.1.2',
+    deviceId: 'd',
+    serverName: 'Mac',
+  })
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   native.attempts = []
+  native.frames = []
   answered = 0
 })
 
@@ -123,6 +140,35 @@ describe('the link while the computer refuses it', () => {
       phase: 'waiting',
       error: 'The computer is not accepting phone links.',
     })
+    connection.stop()
+  })
+})
+
+describe('a link that is replaced', () => {
+  it('fails what was sent over it at once when it died without a word', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    await vi.advanceTimersByTimeAsync(35_000)
+    const history = connection.request('thread.history', { threadId: 't' })
+    const failed = expect(history).rejects.toBeInstanceOf(IndeterminateError)
+    // The next health check goes unanswered, and a new link takes the dead one's place.
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(native.attempts).toHaveLength(2)
+    await failed
+    expect(connection.status.get().phase).toBe('connecting')
+    connection.stop()
+  })
+
+  it('never hands one computer what was meant for another', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    const history = connection.request('thread.history', { threadId: 't' })
+    const failed = expect(history).rejects.toThrow('Disconnected from the computer.')
+    connection.start({ ...pairing, key: 'other' })
+    await failed
+    open()
+    expect(native.frames).toEqual([])
     connection.stop()
   })
 })

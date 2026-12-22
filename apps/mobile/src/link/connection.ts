@@ -79,6 +79,11 @@ export class Connection {
   }
 
   start(pairing: Pairing): void {
+    // What waits for one computer must not reach another.
+    if (this.#pairing && this.#pairing.key !== pairing.key) {
+      this.#rejectAll(new Error('Disconnected from the computer.'))
+      this.#queue = []
+    }
     this.#pairing = pairing
     this.#retryDelay = 0
     this.#connect()
@@ -187,6 +192,8 @@ export class Connection {
     const pairing = this.#pairing
     if (!pairing) return
     clearTimeout(this.#retryTimer)
+    // A link replaced while it looked open died in silence: nothing will answer what it took.
+    this.#rejectSent()
     const previous = this.status.get()
     if (shown || previous.phase !== 'waiting') {
       this.status.set({
