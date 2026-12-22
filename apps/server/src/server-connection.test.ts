@@ -282,6 +282,9 @@ vi.mock('./orchestrator.js', () => ({
     async history() {
       return state.historyEvents
     }
+    async historyHas(_threadId: string, test: (entry: unknown) => boolean) {
+      return state.historyEvents.some(test)
+    }
     async historyAfter(_threadId: string, afterSeq: number) {
       state.historyReads.push(afterSeq)
       return state.historyTail

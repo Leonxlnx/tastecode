@@ -2118,8 +2118,7 @@ export function startServer(
         // show as a Markdown image (agents show screenshots that way); never
         // any file by name.
         await loadProviderHistoryForRead(p.threadId)
-        const history = await orchestrator.history(p.threadId)
-        const named = history.some(({ event }) => {
+        const named = await orchestrator.historyHas(p.threadId, ({ event }) => {
           if (event.type !== 'item.started' && event.type !== 'item.completed') return false
           const { item } = event
           if (item.attachments?.includes(p.path)) return true

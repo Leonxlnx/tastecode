@@ -65,7 +65,7 @@ import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
 import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
-import { readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
+import { historyHas, readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
   lostTasksNotice,
@@ -4979,6 +4979,12 @@ export class Orchestrator {
     const item = await readHistoryItem(this.#store, threadId, itemId)
     if (!item) throw new Error('This step is no longer in the chat.')
     return item
+  }
+
+  /** Whether a row of a chat's history passes a test; the newest rows are looked at first. */
+  async historyHas(threadId: string, test: (entry: HistoryEntry) => boolean): Promise<boolean> {
+    await this.#readyToRead(threadId)
+    return historyHas(this.#store, threadId, test)
   }
 
   /** A turn's change whole, for a page that sent it shortened. */

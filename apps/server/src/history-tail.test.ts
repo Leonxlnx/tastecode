@@ -7,6 +7,7 @@ import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
 import {
   HISTORY_PAGE_LIMITS,
+  historyHas,
   readHistoryItem,
   readHistoryPage,
   type HistoryPageLimits,
@@ -416,6 +417,18 @@ describe('a page read from the end of the log', () => {
     expect(await readHistoryItem(store, THREAD, 'step-500')).toMatchObject({
       text: `500 ${'x'.repeat(50_000)}`,
     })
+
+    // Looking for something in the chat begins at its end and stops where it is.
+    const reads = vi.spyOn(store, 'historyRowsFrom')
+    const named = (id: string) => (entry: HistoryPage['events'][number]) =>
+      entry.event.type === 'item.completed' && entry.event.item.id === id
+    const newest = pages[0]!.events.flatMap(({ event }) =>
+      event.type === 'item.completed' ? [event.item.id] : [],
+    )
+    expect(await historyHas(store, THREAD, named(newest.at(-1)!))).toBe(true)
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect(await historyHas(store, THREAD, named('ask'))).toBe(true)
+    expect(await historyHas(store, THREAD, named('no such step'))).toBe(false)
     store.close()
   })
 

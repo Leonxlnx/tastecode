@@ -174,6 +174,30 @@ export function readHistoryAfter(
   })
 }
 
+/** Whether a row of a chat passes a test, asked from the newest one back. */
+export function historyHas(
+  source: HistorySource,
+  threadId: string,
+  test: (entry: HistoryEntry) => boolean,
+): Promise<boolean> {
+  return readSteadily(source, threadId, async (pause) => {
+    let rows = HISTORY_PAGE_LIMITS.rows
+    for (let before = source.lastSeq(threadId) + 1; before > 0;) {
+      const read = source.historyRowsFrom(
+        'newest',
+        threadId,
+        { from: 0, before },
+        { rows, characters: READ_CHARACTERS },
+      )
+      if (read.rows.some(test)) return true
+      before = read.reached
+      rows = Math.min(rows * 2, MAX_READ_ROWS)
+      await pause()
+    }
+    return false
+  })
+}
+
 /** One item of a chat whole, as its rows leave it. */
 export function readHistoryItem(
   source: HistorySource,
