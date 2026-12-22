@@ -41,6 +41,7 @@ import {
 import { ToastHold } from './toast-hold.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
+import { surviveClosedOutput } from '@harness/proc/output'
 import {
   ATTACHMENT_PREVIEW_SCHEME,
   attachmentByteRange,
@@ -166,6 +167,9 @@ import {
   SIDE_CHAT_MIN_SIZE,
   sideChatBounds,
 } from './luneri-window.js'
+
+// Whatever started the app may be gone long before it.
+surviveClosedOutput()
 
 applyDesktopPath()
 
@@ -2176,6 +2180,7 @@ if (ownsSingleInstance) {
             session.fromPartition('electron-updater', { cache: false }).fetch(url, init),
           // A developer build asks the team's private preview feed first.
           edition: packagedEdition,
+          log: (text) => void diagnostics?.record('updater', text),
         }),
       currentVersion: app.getVersion(),
       enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),

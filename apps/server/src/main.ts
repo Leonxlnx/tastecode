@@ -1,3 +1,4 @@
+import { surviveClosedOutput } from '@harness/proc/output'
 import { dataFolder } from './data-location.js'
 import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
@@ -6,6 +7,8 @@ import { DEFAULT_PORT, startServer } from './server.js'
 import { takeAccessToken } from './server-config.js'
 import { enterSignedOutStart } from './signed-out-start.js'
 
+// The desktop reads this server's output, and can be gone while it still saves.
+surviveClosedOutput()
 // The desktop's legacy launch runs this server as Electron in Node mode.
 // Electron reads the switch only while it starts; left here, every terminal
 // and provider CLI would inherit it, and an Electron app started from one of

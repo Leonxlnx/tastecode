@@ -17,6 +17,7 @@ import type { BuildEdition } from './owned-server-env.js'
 import { previewFeedFor } from './preview-channel.js'
 import { servePreparedUpdate, withUpdateDirectory } from './prepared-update.js'
 import { downloadVerified } from './update-download.js'
+import { updaterLogger } from './update-log.js'
 import { isInvalidUpdate } from './update-validation.js'
 
 export type ReleaseDownloads = {
@@ -183,6 +184,8 @@ export function createReleaseUpdater(release: {
   fetch: ReleaseFetch
   /** The packaged edition; only the developer edition follows the preview feed. */
   edition?: BuildEdition | undefined
+  /** Takes what electron-updater says. */
+  log: (text: string) => void
 }): AppUpdater & { dispose: () => Promise<void>; installProblem?: () => string | undefined } {
   // Installers are about 500 MB. An interrupted download waits in the machine's
   // cache (Library/Caches, or local AppData on Windows, never roaming AppData).
@@ -204,6 +207,7 @@ export function createReleaseUpdater(release: {
         ? new ExeUpdater(options, downloads)
         : undefined
   if (!updater) throw new Error('App updates are supported on Windows and macOS.')
+  updater.logger = updaterLogger(release.log)
   updater.disableDifferentialDownload = true
   updater.disableWebInstaller = true
   // Bytes of an update that is no longer needed, for example after a manual

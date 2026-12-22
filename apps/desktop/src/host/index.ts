@@ -52,8 +52,11 @@ import { hostBackground } from './background'
 import { claudeSeat } from './seat'
 import { openInBrowser } from './tools'
 import { killTree } from '@harness/proc/kill'
+import { surviveClosedOutput } from '@harness/proc/output'
 
 enableCompileCache()
+// Its handler for uncaught errors logs them: a closed output would be one more each time.
+surviveClosedOutput()
 
 const isWindows = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
