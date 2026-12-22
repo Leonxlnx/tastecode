@@ -59,7 +59,13 @@ const MAC = navigator.userAgent.includes('Mac')
 /** What every tool is given: whether it's the one up in an open panel, a way to close its
     own tab (the side chat's pop out), and one to open another tool by its id (Info's
     Review changes). */
-export type PaneProps = { active: boolean; close?: () => void; open?: (tool: string) => void }
+export type PaneProps = {
+  active: boolean
+  /** The chat of the tab it stands beside; null for a tab with none. */
+  chat?: string | null
+  close?: () => void
+  open?: (tool: string) => void
+}
 
 type Keys = { key: string; shift?: boolean } | { code: string; fallback: string }
 
@@ -350,6 +356,7 @@ const SHUT_MS = 300
 export function RightPanel({
   ref,
   owner,
+  chat,
   held,
   open,
   shown,
@@ -362,6 +369,8 @@ export function RightPanel({
 }: {
   ref: Ref<HTMLElement>
   owner: string
+  /** The chat of the tab in front, if it shows one. */
+  chat?: string | null
   held: { owner: string; tabs: TabId[] }[]
   open: boolean
   shown: boolean
@@ -608,6 +617,7 @@ export function RightPanel({
                   <Suspense fallback={null}>
                     <Pane
                       active={open && on}
+                      {...(mine && chat !== undefined ? { chat } : {})}
                       close={() => onClose(tab)}
                       open={(tool) => {
                         if (isTool(tool)) onOpen(tool)
