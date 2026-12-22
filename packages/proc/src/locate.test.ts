@@ -1,4 +1,13 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -61,6 +70,13 @@ describe('the folders a program may come from', () => {
       `${project}-tools`,
     ])
     expect(programFolders(entries.join(path.delimiter))).toContain(project)
+  })
+
+  it('knows the project’s own folders when it was opened through a link', () => {
+    const link = path.join(root, 'link')
+    symlinkSync(project, link, 'junction')
+    const bin = path.join(realpathSync.native(project), 'bin')
+    expect(programFolders([bin, tools].join(path.delimiter), link)).toEqual([tools])
   })
 
   it('keeps the user’s own tools when the home folder is the project', () => {

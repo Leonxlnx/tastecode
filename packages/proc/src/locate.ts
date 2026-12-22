@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -23,6 +23,15 @@ function holds(folder: string, inside: string): boolean {
   return relative !== '..' && !relative.startsWith(`..${style.sep}`) && !style.isAbsolute(relative)
 }
 
+/** `folder` as it was opened, and by its own name when that was a link or a short name. */
+function spellings(folder: string): string[] {
+  try {
+    return [...new Set([folder, realpathSync.native(folder)])]
+  } catch {
+    return [folder]
+  }
+}
+
 /**
  * The PATH entries a program may be started from: absolute ones, and none inside `outside`,
  * the folder the program is about to run in. A folder that holds the user's home (the home
@@ -32,7 +41,8 @@ function holds(folder: string, inside: string): boolean {
 export function programFolders(searchPath: string, outside?: string): string[] {
   const windows = process.platform === 'win32'
   const style = windows ? path.win32 : path.posix
-  const project = outside && !holds(outside, homedir()) ? outside : undefined
+  const opened = outside ? spellings(outside) : []
+  const project = opened.some((folder) => holds(folder, homedir())) ? [] : opened
   return searchPath
     .split(style.delimiter)
     .map((entry) => (windows ? entry.replace(/^"|"$/g, '') : entry))
@@ -40,7 +50,7 @@ export function programFolders(searchPath: string, outside?: string): string[] {
       (entry) =>
         // `\\tools` and `C:tools` depend on the current drive and folder.
         (windows ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(entry) : style.isAbsolute(entry)) &&
-        !(project && holds(project, entry)),
+        !project.some((folder) => holds(folder, entry)),
     )
 }
 
