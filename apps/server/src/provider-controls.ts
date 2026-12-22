@@ -774,8 +774,13 @@ export class ProviderControls {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
     inventory?.outdateServers(projectPath, options?.removedServerId)
-    if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
+    if (PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart) this.#replaceShared()
+  }
+
+  /** Retires the shared control process: the next read starts a fresh one. */
+  #replaceShared(): void {
     const shared = this.#shared
+    if (!shared) return
     this.#shared = undefined
     // The browser sign-in listens on the retired process, whose events are no
     // longer heard and which stops once its reads are done: fail it now, as
