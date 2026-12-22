@@ -123,7 +123,8 @@ export function Tool({
       onClick={onClick}
     >
       {children}
-      <Tip label={label} {...(keys ? { keys } : {})} end />
+      {/* The hint would sit over the open menu. */}
+      {!menu && <Tip label={label} {...(keys ? { keys } : {})} end />}
     </button>
   )
 }

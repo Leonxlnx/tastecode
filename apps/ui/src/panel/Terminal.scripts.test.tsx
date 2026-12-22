@@ -44,8 +44,14 @@ vi.mock('./parts', async () => ({
   useFolder: () => state.folder,
   Empty: () => null,
   PaneHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
-  Tool: ({ label, onClick, children, ref }: React.ComponentProps<'button'> & { label: string }) => (
-    <button ref={ref} aria-label={label} onClick={onClick}>
+  Tool: ({
+    label,
+    menu,
+    onClick,
+    children,
+    ref,
+  }: React.ComponentProps<'button'> & { label: string; menu?: boolean }) => (
+    <button ref={ref} aria-label={label} aria-expanded={menu} onClick={onClick}>
       {children}
     </button>
   ),
@@ -105,9 +111,11 @@ describe('Run in a terminal’s head', () => {
     expect(runs()).toEqual([undefined])
     await click('Run a script')
     expect(rows().map((row) => row.textContent)).toEqual(['devvite', 'buildmake build'])
+    expect(button('Run a script')!.getAttribute('aria-expanded')).toBe('true')
     await act(async () => rows()[0]!.click())
     expect(tabs()).toEqual([expect.stringMatching(/^Shell \d+$/), 'dev'])
     expect(current()).toBe('dev')
+    expect(button('Run a script')!.getAttribute('aria-expanded')).toBe('false')
     expect([...state.terminals.values()][1]).toMatchObject({
       run: 'pnpm run dev',
       cwd: 'E:/work/app',
