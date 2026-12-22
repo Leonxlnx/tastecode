@@ -16,6 +16,8 @@ const settle = async () => {
 type Extra = {
   roster: string[] | null
   hidden: string[]
+  /** How many reads of the hidden models fail before one is answered. */
+  hiddenFails?: number
   helpers: boolean | undefined
   /** `subagents.settings`' `accounts`; absent until set, as the server keeps it. */
   accounts?: 'same' | 'spread'
@@ -59,6 +61,10 @@ function start(change: Partial<Extra> = {}) {
         extra.roster = p['keys'] as string[]
         return {}
       case 'models.hidden':
+        if (extra.hiddenFails) {
+          extra.hiddenFails -= 1
+          throw new Error('The request expired before it could be sent.')
+        }
         return { keys: extra.hidden }
       case 'models.setHidden':
         extra.hidden = p['keys'] as string[]
@@ -375,6 +381,22 @@ describe('agents setup', () => {
     setup.handle({ type: 'agents.hide', keys: ['codex:gpt-b'], hidden: false })
     await settle()
     expect(agent('codex')!.models?.map((one) => one.hidden ?? false)).toEqual([true, false])
+  })
+
+  it('keeps the models hidden before when their list could not be read at the start', async () => {
+    const { setup, extra, asked } = start({ hidden: ['codex:gpt-b'], hiddenFails: 1 })
+    await settle()
+    setup.handle({ type: 'agents.hide', keys: ['codex:gpt-a'], hidden: true })
+    setup.handle({ type: 'agents.hide', keys: ['claude-code:claude-opus'], hidden: true })
+    await settle()
+    expect(extra.hidden).toEqual(['claude-code:claude-opus', 'codex:gpt-a', 'codex:gpt-b'])
+    // Never read: nothing is sent that would replace what the server keeps.
+    const lost = start({ hidden: ['codex:gpt-b'], hiddenFails: 9 })
+    await settle()
+    lost.setup.handle({ type: 'agents.hide', keys: ['codex:gpt-a'], hidden: true })
+    await settle()
+    expect(lost.asked('models.setHidden')).toEqual([])
+    expect(asked('models.setHidden')).toHaveLength(2)
   })
 
   it('marks a model hidden under another of its names, and shows it again under all of them', async () => {

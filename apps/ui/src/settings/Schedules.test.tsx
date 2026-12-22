@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({
   only: undefined as string | undefined,
   saved: [] as unknown[],
   shownAll: 0,
+  reads: 0,
   /** Keys the picker lists and that can run now. */
   runnable: new Set<string>(['codex:gpt-5.5']),
 }))
@@ -21,6 +22,7 @@ vi.mock('../features/schedules/schedules', async (real) => {
     useSchedulesProject: () => fake.only,
     saveSchedule: (draft: unknown) => fake.saved.push(draft),
     showAllSchedules: () => (fake.shownAll += 1),
+    readSchedules: () => (fake.reads += 1),
   }
 })
 
@@ -112,6 +114,7 @@ beforeEach(() => {
     only: undefined,
     saved: [],
     shownAll: 0,
+    reads: 0,
     runnable: new Set(['codex:gpt-5.5']),
   })
   el = document.createElement('div')
@@ -125,6 +128,20 @@ afterEach(() => {
 })
 
 describe('Settings › Schedules', () => {
+  it('says that the schedules could not be read, and reads them again when asked', async () => {
+    fake.schedules = {
+      known: false,
+      available: true,
+      list: [],
+      failed: { action: 'read', error: 'The server is busy.' },
+    } satisfies SchedulesState
+    await draw()
+    expect(text()).toContain('could not be read. The server is busy.')
+    expect(text()).not.toContain('Looking for schedules')
+    await act(async () => button('Try again').click())
+    expect(fake.reads).toBe(1)
+  })
+
   it('names a listed model by its name and its agent', async () => {
     await draw()
     expect(text()).toContain('GPT-5.5 · Codex')

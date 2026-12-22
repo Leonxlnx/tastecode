@@ -327,12 +327,29 @@ export function createSetupService(deps: {
     say()
   }
 
-  async function readHidden() {
-    try {
-      setHidden((await connection.request('models.hidden', {})).keys)
-    } catch {
+  /** The kept list was read: until then `hidden` is only empty, not what the server keeps. */
+  let hiddenKnown = false
+  let hiddenRead: Promise<void> = Promise.resolve()
+
+  function readHidden() {
+    hiddenRead = connection.request('models.hidden', {}).then(
+      ({ keys }) => {
+        hiddenKnown = true
+        setHidden(keys)
+      },
       // An older server keeps none: every model shows.
-    }
+      () => undefined,
+    )
+    return hiddenRead
+  }
+
+  /** Whether the kept list is known, read again when the last read of it failed. */
+  async function knowHidden(): Promise<boolean> {
+    if (hiddenKnown) return true
+    const read = hiddenRead
+    await read
+    if (!hiddenKnown) await (hiddenRead === read ? readHidden() : hiddenRead)
+    return hiddenKnown
   }
 
   function setHidden(keys: readonly string[]) {
@@ -439,6 +456,9 @@ export function createSetupService(deps: {
   }
 
   async function hide(keys: readonly string[], on: boolean) {
+    // The server keeps the list it's sent whole: one made before its own was read would show
+    // every model hidden before.
+    if (!(await knowHidden())) return
     const next = new Set(hidden)
     for (const key of keys) {
       if (on) {
@@ -643,7 +663,10 @@ export function createSetupService(deps: {
     rosterKeys = keys
     say()
   })
-  connection.on('models.hidden', ({ keys }) => setHidden(keys))
+  connection.on('models.hidden', ({ keys }) => {
+    hiddenKnown = true
+    setHidden(keys)
+  })
   connection.on('accounts.changed', () => {
     if (watching) void readFound()
   })

@@ -121,6 +121,7 @@ export function createSchedulesService(deps: {
 
   const accept = (next: Schedule[]) => {
     list = next
+    failures.delete(keyOf({ action: 'read' }))
     say()
   }
 
@@ -128,7 +129,6 @@ export function createSchedulesService(deps: {
     connection.request('schedules.list', {}).then(
       ({ schedules }) => {
         available = true
-        failures.delete(keyOf({ action: 'read' }))
         accept(schedules)
       },
       (error: unknown) => {
@@ -179,7 +179,11 @@ export function createSchedulesService(deps: {
     handle(message) {
       switch (message.type) {
         case 'schedules.watch':
-          if (watching) return say()
+          if (watching) {
+            // Asked again after a read that failed: "Try again".
+            if (!list && failures.delete(keyOf({ action: 'read' }))) read()
+            return say()
+          }
           watching = true
           say()
           read()

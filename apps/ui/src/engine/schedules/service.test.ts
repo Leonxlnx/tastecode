@@ -210,6 +210,25 @@ describe('the schedules half of the engine', () => {
     expect(t.last().list).toEqual([])
   })
 
+  it('says that the first read failed and reads again when asked', async () => {
+    let up = false
+    const t = setup(() => {
+      if (!up) throw new Error('The server is busy.')
+      return { schedules: [SCHEDULE] }
+    })
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    expect(t.last()).toMatchObject({
+      known: false,
+      failed: { action: 'read', error: 'The server is busy.' },
+    })
+    up = true
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    expect(t.last().known).toBe(true)
+    expect(t.last().failed).toBeUndefined()
+  })
+
   it('says there is nowhere to keep schedules on a server without them', async () => {
     const t = setup(() => {
       throw new Error('Unknown method: schedules.list')

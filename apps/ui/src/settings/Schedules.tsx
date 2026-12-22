@@ -21,6 +21,7 @@ import {
   dayName,
   lastText,
   pauseSchedule,
+  readSchedules,
   removeSchedule,
   runSchedule,
   runTime,
@@ -74,15 +75,25 @@ export function Schedules() {
     setEditing(null)
   }, [])
   if (!schedules.known) {
+    const unread = schedules.failed?.action === 'read' ? schedules.failed.error : undefined
     return (
       <>
         <Heading title="Schedules" />
         <div className="yl-set__sheet">
           <div className="yl-set__card">
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for schedules…
-            </p>
+            {unread ? (
+              <div className="yl-set__ask">
+                <span>Your schedules could not be read. {unread}</span>
+                <button className="yl-set__btn" onClick={readSchedules}>
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Looking for schedules…
+              </p>
+            )}
           </div>
         </div>
       </>
