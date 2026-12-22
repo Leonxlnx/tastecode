@@ -56,7 +56,6 @@ const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const BULLET = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
 const TASK = /^\[([ xX])\]\s+/
-const DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
 const cells = (line: string) =>
   line
@@ -64,6 +63,19 @@ const cells = (line: string) =>
     .replace(/^\||\|$/g, '')
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
+
+/** Whether a table starts at `lines[at]`: a line of cells over a divider with as many of them
+    (`|---|:-:|`, one dash is enough). */
+function tableAt(lines: readonly string[], at: number): boolean {
+  const divider = lines[at + 1]
+  if (!divider?.includes('-') || !lines[at]!.includes('|')) return false
+  const marks = cells(divider)
+  return (
+    marks.every((mark) => /^:?-+:?$/.test(mark)) &&
+    marks.length === cells(lines[at]!).length &&
+    (marks.length > 1 || divider.includes('|'))
+  )
+}
 
 function parse(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
@@ -112,7 +124,7 @@ function parse(source: string): Block[] {
       blocks.push({ kind: 'quote', blocks: parse(body.join('\n')) })
       continue
     }
-    if (line.includes('|') && DIVIDER.test(lines[at + 1] ?? '')) {
+    if (tableAt(lines, at)) {
       const head = cells(line)
       const rows: string[][] = []
       at += 2
@@ -158,6 +170,7 @@ function parse(source: string): Block[] {
       if (!next.trim() || fenceAt(next) || HEADING.test(next) || RULE.test(next)) break
       if (/^\s{0,3}>/.test(next) || BULLET.test(next)) break
       if (DISPLAY_OPEN.test(next) && displayMathAt(lines, at)) break
+      if (tableAt(lines, at)) break
       body.push(next)
       at++
     }

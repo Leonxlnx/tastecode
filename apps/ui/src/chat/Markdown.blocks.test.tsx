@@ -53,3 +53,24 @@ describe('a code fence', () => {
     expect(texts(page, 'p')).toEqual(['npm test runs them.', 'Then stop.'])
   })
 })
+
+describe('a table', () => {
+  it('may stand right under a line of text', () => {
+    const page = drawn('Results:\n| a | b |\n|---|---|\n| 1 | 2 |')
+    expect(texts(page, 'p')).toEqual(['Results:'])
+    expect(texts(page, 'th')).toEqual(['a', 'b'])
+    expect(texts(page, 'td')).toEqual(['1', '2'])
+  })
+
+  it('needs no more than one dash a column', () => {
+    const page = drawn('| a | b |\n|:-:|-|\n| 1 | 2 |')
+    expect(texts(page, 'th')).toEqual(['a', 'b'])
+    expect(texts(page, 'td')).toEqual(['1', '2'])
+  })
+
+  it('has a divider with as many cells as its head, else it is text', () => {
+    expect(texts(drawn('a | b\n---\n\nmore'), 'th')).toEqual([])
+    expect(texts(drawn('Use a | b here\n- one\n- two'), 'li')).toEqual(['one', 'two'])
+    expect(texts(drawn('| a | b |\n|---|---|---|'), 'th')).toEqual([])
+  })
+})
