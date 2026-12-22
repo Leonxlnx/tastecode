@@ -1,7 +1,11 @@
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { configureRendererLifecycle } from './renderer-lifecycle.js'
+import {
+  configureRendererLifecycle,
+  HEALTHY_PAGE_MS,
+  reviveCrashedPage,
+} from './renderer-lifecycle.js'
 
 function fixture() {
   const contents = Object.assign(new EventEmitter(), {
@@ -13,12 +17,36 @@ function fixture() {
     onPageReplaced: vi.fn(),
     isQuitting: vi.fn(() => false),
     onRepeatedCrash: vi.fn(),
+    now: vi.fn(() => 0),
   }
   configureRendererLifecycle(contents as unknown as WebContents, options)
   return { contents, ...options }
 }
 
 describe('renderer lifecycle', () => {
+  it('recovers by itself again when the page ran well since its last crash', () => {
+    const test = fixture()
+    test.contents.emit('render-process-gone')
+    test.now.mockReturnValue(HEALTHY_PAGE_MS)
+    test.contents.emit('render-process-gone')
+    expect(test.contents.reload).toHaveBeenCalledTimes(2)
+    expect(test.onRepeatedCrash).not.toHaveBeenCalled()
+    // Straight after that one it asks again.
+    test.now.mockReturnValue(HEALTHY_PAGE_MS + 1_000)
+    test.contents.emit('render-process-gone')
+    expect(test.contents.reload).toHaveBeenCalledTimes(2)
+    expect(test.onRepeatedCrash).toHaveBeenCalledOnce()
+  })
+
+  it('loads a crashed page again when its window is shown, and leaves a running one alone', () => {
+    const contents = { isCrashed: vi.fn(() => true), reload: vi.fn() }
+    reviveCrashedPage(contents)
+    expect(contents.reload).toHaveBeenCalledOnce()
+    contents.isCrashed.mockReturnValue(false)
+    reviveCrashedPage(contents)
+    expect(contents.reload).toHaveBeenCalledOnce()
+  })
+
   it('recovers a crashed renderer once without restarting the server or looping', () => {
     const test = fixture()
     test.contents.emit('render-process-gone')

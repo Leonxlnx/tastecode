@@ -15,6 +15,8 @@ import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
+import { CHAT_LEFT_OUT } from '../features/sidebar/server-start'
+import { sayNotice } from '../features/sidebar/store'
 import { useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
 import { useOnboardAsked } from '../features/onboard/state'
@@ -75,6 +77,7 @@ import {
   closeTab,
   moveTab,
   goTo,
+  leftChatOut,
   loadPages,
   NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
@@ -1046,6 +1049,10 @@ export function NewDesign() {
   )
 
   useEffect(() => onNotified((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
+  // The app kept crashing with a chat up: it started without it, and says so.
+  useEffect(() => {
+    if (leftChatOut()) sayNotice(CHAT_LEFT_OUT)
+  }, [])
   // The desktop shell hears which chats work or need you; its notifications open them too.
   useEffect(() => watchChats((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
 

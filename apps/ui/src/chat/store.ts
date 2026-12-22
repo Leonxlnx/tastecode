@@ -185,6 +185,9 @@ export async function testNotification() {
 }
 
 function notify(was: ChatSummary[], now: ChatSummary[]) {
+  // The popped-out side chat holds the same list: the main window says it, once, and knows
+  // whether you are looking at it.
+  if (location.hash.startsWith('#side-chat')) return
   if (!state.known || document.hasFocus()) return
   const level = notifyLevel()
   if (level === 'off') return

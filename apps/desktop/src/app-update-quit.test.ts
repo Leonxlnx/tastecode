@@ -18,6 +18,7 @@ function fixture(
   platform: NodeJS.Platform = 'win32',
   luneriHost?: { running: boolean; stop: () => Promise<void> },
   closePipes: () => Promise<void> = () => Promise.resolve(),
+  asked: { installingUpdate?: boolean; startAgainAfterQuit?: boolean } = {},
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -43,6 +44,7 @@ function fixture(
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
     browserPopups: { closeAll: vi.fn() },
+    closeSideChat: vi.fn(),
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
     utilityPipes: { closeAll: vi.fn((_limitMs: number) => closePipes()) },
@@ -50,6 +52,16 @@ function fixture(
     console: { warn: vi.fn() },
     process: { platform },
     Promise,
+    setImmediate,
+    installingUpdate: false,
+    startAgainAfterQuit: false,
+    quitFinished: false,
+    // The installer or a relaunch comes first (app-end.test.ts); then the app quits.
+    finishQuitting: vi.fn(() => {
+      context.quitFinished = true
+      app.quit()
+    }),
+    ...asked,
   }
   vm.runInNewContext(main.slice(start, end), context)
   return { ...context, context, events }
@@ -331,6 +343,204 @@ describe('quit during an app update', () => {
   })
 })
 
+describe('the last step of a quit', () => {
+  it('comes once, after the server has stopped', async () => {
+    const order: string[] = []
+    const stop = vi.fn(async () => void order.push('server'))
+    const { app, events, finishQuitting } = fixture(
+      () => {},
+      'ready',
+      { stop },
+      0,
+      undefined,
+      'win32',
+      undefined,
+      () => Promise.resolve(void order.push('pipes')),
+      { installingUpdate: true },
+    )
+    finishQuitting.mockImplementationOnce(() => {
+      order.push('installer')
+      app.quit()
+    })
+    app.quit()
+    await flush()
+    await flush()
+    // The installer ends every process of the app by force, so nothing may still be saving.
+    expect(order).toEqual(['server', 'pipes', 'installer'])
+    expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it.each([{ installingUpdate: true }, { startAgainAfterQuit: true }])(
+    'also comes when there was no server to wait for: %o',
+    async (asked) => {
+      const { app, events, finishQuitting } = fixture(
+        () => {},
+        'ready',
+        undefined,
+        0,
+        undefined,
+        'win32',
+        undefined,
+        undefined,
+        asked,
+      )
+      app.quit()
+      expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+      await flush()
+      await flush()
+      expect(finishQuitting).toHaveBeenCalledOnce()
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+    },
+  )
+
+  it('opens the app again for a launch that came while it was quitting', () => {
+    const source = main.slice(
+      main.indexOf('function openAgain(): void {'),
+      main.indexOf('\n/** The last step of every quit'),
+    )
+    const context = {
+      appIsQuitting: false,
+      waitingForUpdateCleanup: false,
+      startAgainAfterQuit: false,
+      showMainWindow: vi.fn(),
+    }
+    // Drop the return type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(`${source.replace('(): void', '()')}\nopenAgain()`, context)
+    expect(context.showMainWindow).toHaveBeenCalledOnce()
+    expect(context.startAgainAfterQuit).toBe(false)
+    for (const state of ['appIsQuitting', 'waitingForUpdateCleanup'] as const) {
+      Object.assign(context, { appIsQuitting: false, waitingForUpdateCleanup: false })
+      Object.assign(context, { [state]: true, startAgainAfterQuit: false })
+      vm.runInNewContext('openAgain()', context)
+      expect(context.startAgainAfterQuit).toBe(true)
+    }
+    expect(context.showMainWindow).toHaveBeenCalledOnce()
+    expect(main).toContain("app.on('second-instance', openAgain)")
+    expect(main).toContain("app.on('activate', openAgain)")
+  })
+})
+
+describe('Update in the main process', () => {
+  /** Main's handler for Update and what it does with the updater's states after it. */
+  function updating(platform: NodeJS.Platform, installable = true) {
+    let press!: (event: { sender: unknown }) => boolean
+    let report!: (state: { status: string; error?: string }) => void
+    const context = {
+      ipcMain: { handle: (_channel: string, listener: typeof press) => (press = listener) },
+      requireOwnRenderer: () => {},
+      appUpdater: {
+        state: () => ({ status: 'ready', version: '0.6.4' }),
+        installable: vi.fn(() => installable),
+        install: vi.fn(() => true),
+        subscribe: (listener: typeof report) => (report = listener),
+      },
+      installAttempt: { clear: vi.fn() },
+      installingUpdate: false,
+      appIsQuitting: false,
+      updateWindowDismissed: false,
+      userTriggeredUpdate: false,
+      showUpdateWindow: vi.fn(),
+      hideUpdateWindow: vi.fn(),
+      showMainWindow: vi.fn(),
+      relaunch: vi.fn(),
+      mainWindow: undefined,
+      PRODUCT_NAME: 'Syntax',
+      app: { quit: vi.fn() },
+      process: { platform },
+      setImmediate: (run: () => void) => run(),
+    }
+    const slice = (from: string, to: string) => {
+      const start = main.indexOf(from)
+      return main.slice(start, main.indexOf(to, start))
+    }
+    vm.runInNewContext(
+      slice("ipcMain.handle('harness:installUpdate'", "\nipcMain.on('harness:setUpdateWindow'") +
+        slice('    appUpdater.subscribe((state) => {', '\n    appUpdater.start()'),
+      context,
+    )
+    return { context, press: () => press({ sender: {} }), report }
+  }
+
+  it('quits first on Windows, where the installer comes last', () => {
+    const { context, press } = updating('win32')
+    expect(press()).toBe(true)
+    expect(context.app.quit).toHaveBeenCalledOnce()
+    expect(context.appUpdater.install).not.toHaveBeenCalled()
+    // Pressed again while it quits, it changes nothing.
+    expect(press()).toBe(true)
+    expect(context.app.quit).toHaveBeenCalledOnce()
+  })
+
+  it('hands the update over first on macOS, which quits the app itself', () => {
+    const { context, press } = updating('darwin')
+    expect(press()).toBe(true)
+    expect(context.appUpdater.install).toHaveBeenCalledOnce()
+    expect(context.app.quit).not.toHaveBeenCalled()
+  })
+
+  it('stays open for an update that cannot be installed', () => {
+    const { context, press } = updating('win32', false)
+    expect(press()).toBe(false)
+    expect(context.installingUpdate).toBe(false)
+    expect(context.showUpdateWindow).not.toHaveBeenCalled()
+    expect(context.app.quit).not.toHaveBeenCalled()
+  })
+
+  it('brings the window back when the install fails after it was accepted', () => {
+    const { context, press, report } = updating('darwin')
+    press()
+    report({ status: 'error', error: 'read-only volume' })
+    expect(context.installingUpdate).toBe(false)
+    expect(context.hideUpdateWindow).toHaveBeenCalledOnce()
+    expect(context.showMainWindow).toHaveBeenCalledOnce()
+    // The window says why now, so the next start has nothing to add.
+    expect(context.installAttempt.clear).toHaveBeenCalledOnce()
+    // Retry and Update work as before.
+    expect(press()).toBe(true)
+    expect(context.appUpdater.install).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts the app again when the installer fails at the end of the quit', () => {
+    const { context, press, report } = updating('win32')
+    press()
+    context.appIsQuitting = true
+    report({ status: 'error', error: 'spawn EACCES' })
+    expect(context.relaunch).toHaveBeenCalledOnce()
+    expect(context.showMainWindow).not.toHaveBeenCalled()
+    // Kept, so the app says at its next start that the update did not install.
+    expect(context.installAttempt.clear).not.toHaveBeenCalled()
+  })
+})
+
+describe('an update that installs as the app exits', () => {
+  it.each([
+    ['is remembered, because nobody hears it fail', '0.6.4', false, ['0.6.4']],
+    ['is not there when the quit installs nothing', undefined, false, []],
+    ['was remembered at the press of Update already', '0.6.4', true, []],
+  ])('%s', (_case, version, installingUpdate, remembered) => {
+    let exit!: () => void
+    const stop = () => {}
+    const started = vi.fn()
+    const from = main.indexOf("  app.on('will-quit'")
+    vm.runInNewContext(main.slice(from, main.indexOf('\n  void app.whenReady()', from)), {
+      app: { on: (_name: string, listener: () => void) => (exit = listener) },
+      chatNotifier: { dispose: stop },
+      installingUpdate,
+      installAttempt: { started },
+      appUpdater: { installsOnQuit: () => version, dispose: stop },
+      updateProgressWindow: undefined,
+      macOSHaptics: { stop },
+      keepAwake: { dispose: stop },
+      serverSupervisor: undefined,
+      luneriHost: undefined,
+      tray: undefined,
+    })
+    exit()
+    expect(started.mock.calls.flat()).toEqual(remembered)
+  })
+})
+
 describe('quit with the interface host running', () => {
   it('waits for the host to end its terminals when no server is owned', async () => {
     let finish!: () => void
@@ -472,6 +682,7 @@ describe('while the app quits', () => {
       mainWindow: window as typeof window | undefined,
       createWindow: vi.fn(),
       restoreMainWindowPresence: vi.fn(),
+      reviveCrashedPage: vi.fn(),
       process,
       app: {},
     }

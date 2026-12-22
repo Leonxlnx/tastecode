@@ -76,6 +76,15 @@ describe('the sidebar line when the window’s server could not start', () => {
     )
   })
 
+  it('says why, with Retry, once a server that starts keeps stopping', async () => {
+    engine.state = 'reconnecting'
+    await draw()
+    await say({ kind: 'stopping', reason: 'it ran out of memory' })
+    expect(text()).toBe(`${PRODUCT_NAME}’s server keeps stopping: it ran out of memory Retry`)
+    await act(async () => place.querySelector('button')!.click())
+    expect(desktop.retries).toBe(1)
+  })
+
   it('goes once the server answers', async () => {
     await draw()
     await say({ kind: 'port-taken', port: 4311 })

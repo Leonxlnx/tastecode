@@ -55,6 +55,8 @@ let root: Root
 let host: HTMLElement
 const row = () => host.querySelector<HTMLButtonElement>('.yl-foot__update')
 const settings = () => host.querySelector<HTMLButtonElement>('.yl-foot__settings')!
+/** The line over the row, when something went wrong. */
+const why = () => host.querySelector('[role="alert"]')?.textContent?.trim()
 const menuText = () => document.body.textContent ?? ''
 const toggle = vi.fn()
 
@@ -92,9 +94,9 @@ describe('the update row at the sidebar foot', () => {
     expect(buttons[0]).toBe(row())
     expect(buttons[1]).toBe(settings())
     expect(row()!.dataset.state).toBe('ready')
-    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Restart to update')
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Update')
     expect(row()!.querySelector('.yl-foot__version')!.textContent).toBe('0.5.0')
-    expect(row()!.getAttribute('aria-label')).toBe('Restart to update Syntax to 0.5.0')
+    expect(row()!.getAttribute('aria-label')).toBe('Update Syntax to 0.5.0 and restart')
     await act(async () => row()!.click())
     await settle()
     expect(fake.installUpdate).toHaveBeenCalledTimes(1)
@@ -131,14 +133,50 @@ describe('the update row at the sidebar foot', () => {
     expect(row()!.disabled).toBe(false)
   })
 
-  it('retries after a failure', async () => {
-    await push({ status: 'error', currentVersion: '0.4.2', error: 'offline' })
+  it('says why it failed, and retries', async () => {
+    await push({
+      status: 'error',
+      currentVersion: '0.4.2',
+      error: 'ENOSPC: no space left on device, write',
+    })
     expect(row()!.dataset.state).toBe('error')
-    expect(row()!.textContent).toBe('Try the update again')
+    expect(row()!.textContent).toBe('Retry update')
+    expect(why()).toBe('There isn’t enough free disk space for the update.')
     await act(async () => row()!.click())
     await settle()
     expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
     expect(fake.installUpdate).not.toHaveBeenCalled()
+  })
+
+  it('can be pressed again after an install that failed once it had started', async () => {
+    fake.installUpdate.mockImplementationOnce(async () => true)
+    await push(READY)
+    await act(async () => row()!.click())
+    await settle()
+    expect(row()!.disabled).toBe(true)
+    await push({ status: 'error', currentVersion: '0.4.2', error: 'net::ERR_FAILED' })
+    expect(row()!.disabled).toBe(false)
+    expect(row()!.textContent).toBe('Retry update')
+    expect(why()).toBe('Check your connection, then try again.')
+  })
+
+  it('installs a ready update again when it did not start, without another download', async () => {
+    await push(READY)
+    await act(async () => row()!.click())
+    await settle()
+    expect(why()).toBe('The update couldn’t be installed. Try again.')
+    await act(async () => row()!.click())
+    await settle()
+    expect(fake.installUpdate).toHaveBeenCalledTimes(2)
+    expect(fake.checkForUpdates).not.toHaveBeenCalled()
+  })
+
+  it('says that the last install did not take, and still offers it', async () => {
+    await push({ ...READY, installFailed: true })
+    expect(why()).toBe('Version 0.5.0 didn’t install last time. Press Update to try again.')
+    expect(row()!.dataset.state).toBe('ready')
+    await push(READY)
+    expect(why()).toBeUndefined()
   })
 
   it('leaves Settings opening Settings, by pointer and by keyboard', async () => {

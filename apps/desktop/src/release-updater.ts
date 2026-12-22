@@ -1,3 +1,5 @@
+import type { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import electronUpdater, { type AppUpdater, type CancellationToken } from 'electron-updater'
@@ -74,13 +76,14 @@ export async function downloadRelease(
       percent: 100,
       bytesPerSecond: 0,
     })
-    let discardDownload = true
+    // The verified bytes stay until this version is installed (update-not-available, below, clears
+    // them): an update that waits for the next start would otherwise be fetched in full again.
     try {
       const file = asset.name.endsWith('.dmg')
         ? await prepareDmgUpdate(downloaded, directory, info.version, abort.signal)
         : downloaded
       if (abort.signal.aborted) throw cancelled()
-      const installed = await servePreparedUpdate(file, info, (url, prepared) =>
+      return await servePreparedUpdate(file, info, (url, prepared) =>
         install({
           ...options,
           disableDifferentialDownload: true,
@@ -94,18 +97,12 @@ export async function downloadRelease(
           },
         }),
       )
-      return installed
     } catch (error) {
-      // Keep verified bytes for a retry after a local copy or preparation failure.
-      // Signature and package validation failures still discard the download.
-      discardDownload = !abort.signal.aborted && isInvalidUpdate(error)
-      throw error
-    } finally {
-      // A completed handover leaves the native updater with its own copy, even
-      // when quitting raced the last step.
-      // A Windows file lock must not turn a finished update into a failure.
-      if (discardDownload)
+      // A local copy or preparation failure says nothing about them. Bytes that fail signature
+      // or package validation can never install.
+      if (!abort.signal.aborted && isInvalidUpdate(error))
         await rm(downloaded, { force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {})
+      throw error
     }
   }).finally(() => {
     activeDownloads.delete(updater)
@@ -116,6 +113,22 @@ export async function downloadRelease(
 }
 
 type ReleaseOptions = ConstructorParameters<typeof electronUpdater.MacUpdater>[0]
+
+/**
+ * Runs `quitAndInstall` of electron-updater's MacUpdater so that a failure leaves nothing behind.
+ * While Squirrel does not hold the update yet, that call adds a listener which ends the app as
+ * soon as it does. Kept after a failure, the next background download would restart the app
+ * unasked, with chats running.
+ */
+export function installOnce(native: EventEmitter, quitAndInstall: () => void): void {
+  const before = native.listeners('update-downloaded')
+  native.once('error', () => {
+    for (const listener of native.listeners('update-downloaded'))
+      if (!before.includes(listener))
+        native.removeListener('update-downloaded', listener as (...args: unknown[]) => void)
+  })
+  quitAndInstall()
+}
 
 class DmgUpdater extends electronUpdater.MacUpdater {
   constructor(
@@ -132,6 +145,13 @@ class DmgUpdater extends electronUpdater.MacUpdater {
       (prepared) => super.doDownloadUpdate(prepared),
       this.downloads,
     )
+  }
+
+  override quitAndInstall(): void {
+    // Electron's autoUpdater, private to MacUpdater. Not imported here: this file's tests run
+    // without Electron.
+    const native = Reflect.get(this, 'nativeUpdater') as EventEmitter
+    installOnce(native, () => super.quitAndInstall())
   }
 }
 
@@ -151,13 +171,19 @@ class ExeUpdater extends electronUpdater.NsisUpdater {
       this.downloads,
     )
   }
+
+  /** The installer can be gone hours after its download: a cleaner or a virus scanner took it. */
+  installProblem(): string | undefined {
+    const file = this.installerPath
+    return file && existsSync(file) ? undefined : 'The downloaded update is no longer there.'
+  }
 }
 
 export function createReleaseUpdater(release: {
   fetch: ReleaseFetch
   /** The packaged edition; only the developer edition follows the preview feed. */
   edition?: BuildEdition | undefined
-}): AppUpdater & { dispose: () => Promise<void> } {
+}): AppUpdater & { dispose: () => Promise<void>; installProblem?: () => string | undefined } {
   // Installers are about 500 MB. An interrupted download waits in the machine's
   // cache (Library/Caches, or local AppData on Windows, never roaming AppData).
   const downloads = {
