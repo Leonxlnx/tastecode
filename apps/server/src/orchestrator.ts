@@ -684,8 +684,9 @@ export class Orchestrator {
   #serverOwnedUserTurns = new Set<string>()
   #suppressedUserItems = new Map<string, Set<string>>()
   #inFlightSubmissionIds = new Map<string, Set<string>>()
-  /** Prompts on their way to each thread that have not started or queued yet. */
-  #incomingSubmissions = new Map<string, Set<Promise<unknown>>>()
+  /** Prompts on their way to each thread that have not started or queued yet, with their
+      sender's id for them, if it gave one. */
+  #incomingSubmissions = new Map<string, Map<Promise<unknown>, string | undefined>>()
   #startingTurns = new Set<string>()
   /** Each chat's last turn the user stopped, until its next turn starts. */
   #userStoppedTurns = new Map<string, string>()
@@ -1445,7 +1446,7 @@ export class Orchestrator {
       // The provider names a chat after its first prompt, which may still be on
       // its way. One that went out wrapped, such as a handover, would get
       // the chat named after TasteCode's wrapping, so the title model names it.
-      await Promise.allSettled(this.#incomingSubmissions.get(threadId) ?? [])
+      await Promise.allSettled(this.#incomingSubmissions.get(threadId)?.keys() ?? [])
       if (!this.#wrappedPrompts.has(threadId)) {
         this.#store.setProvisionalTitle(threadId, expectedTitle)
         this.#providerNamePrompts.set(threadId, request)
@@ -4192,19 +4193,28 @@ export class Orchestrator {
             : error
         },
       )
-    return this.trackSubmission(threadId, () => {
-      const signIn =
-        thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
-      return signIn ? signIn.then(submit) : submit()
-    })
+    return this.trackSubmission(
+      threadId,
+      () => {
+        const signIn =
+          thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
+        return signIn ? signIn.then(submit) : submit()
+      },
+      clientSubmissionId,
+    )
   }
 
   /**
    * Runs `submit`, which hands a prompt to `threadId`, as a prompt on its way: a Stop sent
    * meanwhile reaches the agent once the prompt has started or queued. The server also runs
    * the work it does before `submitTurn` under this, so a Stop cannot overtake that either.
+   * Until then `startingPrompts` names it by `clientSubmissionId`.
    */
-  trackSubmission<T>(threadId: string, submit: () => Promise<T>): Promise<T> {
+  trackSubmission<T>(
+    threadId: string,
+    submit: () => Promise<T>,
+    clientSubmissionId?: string,
+  ): Promise<T> {
     let submission: Promise<T>
     try {
       // The server's own tracking wraps submitTurn's; the prompt was sent under the outer one.
@@ -4226,8 +4236,9 @@ export class Orchestrator {
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)))
     }
-    const incoming = this.#incomingSubmissions.get(threadId) ?? new Set<Promise<unknown>>()
-    incoming.add(submission)
+    const incoming =
+      this.#incomingSubmissions.get(threadId) ?? new Map<Promise<unknown>, string | undefined>()
+    incoming.set(submission, clientSubmissionId)
     this.#incomingSubmissions.set(threadId, incoming)
     const arrived = () => {
       incoming.delete(submission)
@@ -4387,6 +4398,21 @@ export class Orchestrator {
       canSteer: this.#canSteerQueue(threadId),
       held: this.#queueWaitsForUser(threadId),
     }
+  }
+
+  /**
+   * Prompts taken from a client or off the queue whose turn is still starting, by the id their
+   * sender or the queue knows them under. A resume, a checkpoint and the agent's own start can
+   * take a minute, and only then is the prompt in the chat's history. So a prompt that is not
+   * here, not queued and not in the history read after this never arrived.
+   */
+  startingPrompts(threadId: string): string[] {
+    const ids = new Set<string>()
+    for (const id of this.#incomingSubmissions.get(threadId)?.values() ?? [])
+      if (id !== undefined) ids.add(id)
+    const draining = this.#drainingQueues.get(threadId)
+    if (draining) ids.add(draining.queueId)
+    return [...ids]
   }
 
   #canSteerQueue(threadId: string): boolean {
@@ -6492,7 +6518,7 @@ export class Orchestrator {
     try {
       this.#resumeStops.advance(threadId)
       // Only prompts already on their way when Stop came can start the turn it stops.
-      const incoming = [...(this.#incomingSubmissions.get(threadId) ?? [])]
+      const incoming = [...(this.#incomingSubmissions.get(threadId)?.keys() ?? [])]
       // "Stop" on a thread that is not live must be a no-op, not an error the
       // user cannot act on.
       if (!this.#threads.has(threadId)) {

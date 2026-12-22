@@ -2822,6 +2822,13 @@ export const methods = {
        * them). False while they go one per turn. Absent: an older server that does not say.
        */
       held: z.boolean().optional(),
+      /**
+       * Prompts the server has taken, sent or off the queue, whose turn is still starting: they
+       * are neither in `items` nor in `thread.history` yet. Named by their
+       * `clientSubmissionId` or queue id. A client that lost the answer to a prompt asks here
+       * before it sends the prompt again. Absent: an older server that does not say.
+       */
+      starting: z.array(z.string()).optional(),
     }),
   },
   'thread.deleteQueuedTurn': {
