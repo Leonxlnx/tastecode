@@ -53,10 +53,13 @@ describe('listed', () => {
     expect(status({ background: { ...command, busy: false } })).toBe('idle')
   })
 
-  it('reads a chat whose background work was lost as stopped', () => {
-    expect(listed(summary({ id: 'a', lost: { count: 1, names: ['pnpm test'] } })).status).toBe(
-      'stopped',
-    )
+  it('reads a chat whose background work was lost as stopped, once its answer was read', () => {
+    const lost = { count: 1, names: ['pnpm test'] }
+    expect(listed(summary({ id: 'a', lost })).status).toBe('stopped')
+    // The only sign of an answer you have not read, also after a restart.
+    expect(listed(summary({ id: 'a', lost, unread: true })).status).toBe('ready')
+    // A turn that was cut has no answer to read.
+    expect(listed(summary({ id: 'a', lost, unread: true, stopped: true })).status).toBe('stopped')
   })
 })
 
