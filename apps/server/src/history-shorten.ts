@@ -1,4 +1,5 @@
 import type { ChangedFile, DomainEvent, Item } from '@harness/contracts'
+import { countsLeftOut } from './turn-diff-limit.js'
 
 /**
  * What a history page sends of a step. A row shows one line of it until it is opened, and
@@ -217,6 +218,7 @@ const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
  */
 export function shortenDiff(diff: string, head: number, tail: number): ShortenedDiff {
   const files: ChangedFile[] = []
+  const withoutLines = new Set<ChangedFile>()
   let file: ChangedFile | undefined
   /** The next line of each side, while inside a hunk. */
   let hunk: { before: number; after: number } | undefined
@@ -275,11 +277,18 @@ export function shortenDiff(diff: string, head: number, tail: number): Shortened
       // A kept empty line whose leading space an editor took.
       hunk.before += 1
       hunk.after += 1
-    } else if (first !== 92) hunk = undefined
+    } else if (first !== 92) {
+      const counts = file && !hunk && first === 76 ? countsLeftOut(line()) : undefined
+      if (file && counts) {
+        Object.assign(file, counts)
+        withoutLines.add(file)
+      }
+      hunk = undefined
+    }
     at = next
     if (end === diff.length) break
   }
-  const changed = files.filter((one) => one.added > 0 || one.removed > 0)
+  const changed = files.filter((one) => one.added > 0 || one.removed > 0 || withoutLines.has(one))
   // One line longer than a whole part (a minified file): there is no line to cut at.
   if (headEnd === 0 || tailStart === undefined || tailStart <= headEnd) {
     const cut = cutText(diff, head, tail)

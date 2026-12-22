@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { shortenDiff, shortenEvent } from './history-shorten.js'
+import { limitTurnDiff } from './turn-diff-limit.js'
 
 const step = (item: Partial<Item>): DomainEvent => ({
   type: 'item.completed',
@@ -124,6 +125,17 @@ describe('a long diff', () => {
       ],
     })
     expect(event.diff.length).toBeLessThan(4_300)
+  })
+
+  it('names a file whose lines were too many for the chat to keep', () => {
+    const whole = `${file('a.ts', 4)}${file('huge.ts', 20_000)}${file('c.ts', 2_000)}`
+    const diff = limitTurnDiff(whole, 60_000)
+    expect(diff).toContain('Lines left out: +10000 -10000')
+    expect(shortenDiff(diff, 3_000, 1_000).files).toEqual([
+      { path: 'a.ts', added: 2, removed: 2 },
+      { path: 'huge.ts', added: 10_000, removed: 10_000 },
+      { path: 'c.ts', added: 1_000, removed: 1_000 },
+    ])
   })
 
   it('stays a diff whose last part has its own header and line numbers', () => {
