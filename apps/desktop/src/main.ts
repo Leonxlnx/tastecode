@@ -110,6 +110,7 @@ import {
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
 import { openProjectFile } from './open-project-file.js'
+import { openThemeFile } from './open-theme-file.js'
 import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
@@ -1891,6 +1892,15 @@ ipcMain.handle(
     })
   },
 )
+
+// "Open file" for a theme (Settings > Appearance, the theme editor), with the person's own editor.
+ipcMain.handle('harness:openThemeFile', async (event, value: unknown): Promise<string> => {
+  requireOwnRenderer(event.sender)
+  return openThemeFile(value, path.join(productDataPath, 'themes'), {
+    openPath: (file) => shell.openPath(file),
+    showItemInFolder: (file) => shell.showItemInFolder(file),
+  })
+})
 
 // The address a page of the chat's folder shows at in the Browser, or null (project-pages.ts).
 ipcMain.handle(
