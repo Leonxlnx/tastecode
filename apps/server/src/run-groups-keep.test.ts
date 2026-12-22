@@ -66,6 +66,8 @@ function chats(repo: string, trees: string) {
   const checkouts = new Map<string, RunCheckout & { repoPath: string }>()
   const statuses = new Map<string, ThreadInboxStatus>()
   const folders = new Map<string, string>()
+  /** Each entry answers one look at the target folder: whether a chat works there. */
+  const busyLooks: boolean[] = []
   const interrupted: string[] = []
   const removed: Array<{ threadId: string; force: boolean }> = []
   let started = 0
@@ -90,6 +92,10 @@ function chats(repo: string, trees: string) {
     },
     failure: () => undefined,
     folder: (threadId: string) => folders.get(threadId),
+    async whileIdle<T>(_folder: string, work: () => Promise<T>): Promise<T> {
+      if (busyLooks.shift()) throw new Error('Chats are still working in this folder.')
+      return work()
+    },
     checkout: (threadId: string) => {
       const checkout = checkouts.get(threadId)
       return checkout ? { path: checkout.path, branch: checkout.branch } : undefined
@@ -108,6 +114,7 @@ function chats(repo: string, trees: string) {
     reads,
     statuses,
     folders,
+    busyLooks,
     checkouts,
     interrupted,
     removed,
@@ -509,6 +516,31 @@ describe('keeping a run', { timeout: 120_000 }, () => {
         fake.starts,
       ),
     ).rejects.toThrow(/at once/)
+  })
+
+  it('leaves the folder alone while any chat works in it, before and after the runs stop', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 2)
+    const [kept, other] = group.runs.map((run) => run.threadId!)
+    writeFileSync(path.join(group.runs[0]!.checkout!, 'new.txt'), 'from run 1\n')
+    fake.statuses.set(other!, 'working')
+    const before = hashFolder(repo)
+
+    // Busy when Keep is pressed: refused before a run is stopped.
+    fake.busyLooks.push(true)
+    await expect(groups.keep(group.id, kept!)).rejects.toThrow(/still working in this folder/)
+    expect(fake.interrupted).toEqual([])
+
+    // A chat that began there while the runs stopped: nothing is written.
+    fake.busyLooks.push(false, true)
+    await expect(groups.keep(group.id, kept!)).rejects.toThrow(/still working in this folder/)
+    expect(fake.interrupted).toEqual([other])
+    expect(hashFolder(repo)).toBe(before)
+
+    await groups.keep(group.id, kept!)
+    expect(readFileSync(path.join(repo, 'new.txt'), 'utf8')).toBe('from run 1\n')
   })
 
   it('saves a run work before removing its checkout on request', async () => {

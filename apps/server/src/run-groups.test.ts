@@ -86,6 +86,7 @@ function chats(repo: string, trees: string) {
     },
     failure: (threadId: string) => failures.get(threadId),
     folder: (threadId: string) => folders.get(threadId),
+    whileIdle: <T>(_folder: string, work: () => Promise<T>) => work(),
     checkout: (threadId: string) => {
       const checkout = checkouts.get(threadId)
       return checkout ? { path: checkout.path, branch: checkout.branch } : undefined

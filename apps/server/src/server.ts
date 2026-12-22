@@ -632,6 +632,7 @@ export function startServer(
       interrupt: (threadId) => orchestrator.interrupt(threadId),
       failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
       folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
+      whileIdle: (folder, work) => orchestrator.whileCheckoutIdle(folder, work),
     },
     {
       // Keep's byte copies of the files it changes, beside the database so a restart finds them.

@@ -373,6 +373,8 @@ export type RunGroupReads = {
   failure(threadId: string): string | undefined
   /** The chat's own checkout, when it has one; a kept run's changes go there, else to the project. */
   folder(threadId: string): string | undefined
+  /** Do this while no chat works in the folder and none may start to; refuses when one does. */
+  whileIdle<T>(folder: string, work: () => Promise<T>): Promise<T>
   /** Absent means the project folder itself, which is where a removed run's branch is read. */
   git?: GitCommand
 }
@@ -735,7 +737,7 @@ export class RunGroups {
 
   /**
    * Keep one run. In order, one Keep per group at a time:
-   * 1. refuse while the source chat works, or when the target folder or its branch
+   * 1. refuse while the source chat or any other chat in the target folder works, or when the target folder or its branch
    *    changed since the start and the person has not agreed to the new one;
    * 2. stop every run and wait until none works (a run whose prompt was never
    *    confirmed may be working, so it is asked too);
@@ -780,6 +782,9 @@ export class RunGroups {
       )
     }
 
+    // Asked before anything is stopped, so a refused Keep leaves the runs working.
+    await this.#reads.whileIdle(target.folder, () => Promise.resolve())
+
     const backup = path.join(this.#backups, groupId)
     rmSync(backup, { recursive: true, force: true })
     this.#table.startKeeping(groupId, Date.now(), backup)
@@ -807,7 +812,9 @@ export class RunGroups {
         const top = await this.#git(target.folder, ['rev-parse', '--show-toplevel'])
         const root =
           top.code === 0 && top.stdout.trim() ? path.resolve(top.stdout.trim()) : target.folder
-        await applyPatch(this.#git, root, patchFile, backup)
+        await this.#reads.whileIdle(target.folder, () =>
+          applyPatch(this.#git, root, patchFile, backup),
+        )
       }
       this.#table.keep(groupId, threadId, Date.now(), target)
     } catch (error) {
