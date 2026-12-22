@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   closeTab,
   goTo,
+  leftChatOut,
   loadPages,
   moveTab,
   openTab,
@@ -104,6 +105,37 @@ describe('the top tabs', () => {
       pane: 'browser',
       wide: false,
     })
+  })
+})
+
+describe('the top tabs after repeated crashes', () => {
+  const shell = window as unknown as { harness?: { crashedRepeatedly: boolean } }
+  afterEach(() => {
+    delete shell.harness
+  })
+
+  it('put New chat in front instead of the chat that was up, and keep its tab', () => {
+    localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
+    shell.harness = { crashedRepeatedly: true }
+    const pages = loadPages()
+    expect(pageOn(pages)).toBe('new-chat')
+    expect(pagesOf(pages)).toEqual(['chat:a', 'new-chat'])
+    expect(leftChatOut()).toBe(true)
+  })
+
+  it('come back as they were when another page was up, or after a single crash', () => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ tabs: [{ page: 'chat:a' }, { page: 'settings' }], on: 1 }),
+    )
+    shell.harness = { crashedRepeatedly: true }
+    expect(pageOn(loadPages())).toBe('settings')
+    expect(leftChatOut()).toBe(false)
+
+    localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
+    delete shell.harness
+    expect(pageOn(loadPages())).toBe('chat:a')
+    expect(leftChatOut()).toBe(false)
   })
 })
 

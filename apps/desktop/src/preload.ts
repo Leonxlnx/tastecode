@@ -44,6 +44,8 @@ const startupBenchmarkEnabled = Number.isFinite(startupStartedAt) && startupStar
 const edition = editionFromArguments(process.argv)
 // Asked once, before the page connects. Not an argument: command lines are readable by other processes.
 const ownServerToken: unknown = ipcRenderer.sendSync('harness:ownServerToken')
+// After repeated crashes the page starts without the chat it had open (crash-guard.ts).
+const crashedRepeatedly = ipcRenderer.sendSync('harness:crashedRepeatedly') === true
 // Settles once that server listens (or a start attempt failed); the page's first socket waits for it.
 const ownServerListening: Promise<void> | undefined = isOwnServerToken(ownServerToken)
   ? Promise.resolve(ipcRenderer.invoke('harness:ownServerListening')).then(
@@ -287,6 +289,8 @@ const api = {
           ),
       }
     : {}),
+  /** The app kept crashing: this page does not open its last chat by itself. */
+  ...(crashedRepeatedly ? { crashedRepeatedly } : {}),
   isDesktop: true,
 }
 

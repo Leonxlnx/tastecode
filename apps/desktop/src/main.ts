@@ -77,6 +77,7 @@ import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
+import { CrashGuard, REPEATED_CRASH_MS } from './crash-guard.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
   allowsMicrophoneRequest,
@@ -416,6 +417,10 @@ function showServerFailureNotice(): void {
 }
 /** Why the server, the window or the app itself stopped: always on, on this computer only. */
 const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
+/** After repeated crashes the page starts without the chat it had open. */
+const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
+/** When the page last started over because of that. */
+let leftChatAt: number | undefined
 let serverMemory: ServerMemory | undefined
 /** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
 const SERVER_MEMORY_SAMPLE_MS = 30_000
@@ -441,6 +446,18 @@ function recordServerExit(exit: ServerExit): void {
 /** Which build ran, as one line of the crash log. */
 function buildName(): string {
   return `${PRODUCT_NAME} ${app.getVersion()}, Electron ${process.versions.electron}, ${process.platform} ${process.arch} ${os.release()}`
+}
+
+/**
+ * The server went down twice while the page had a chat open: the page starts over without it,
+ * so the server is not asked for that chat again the moment it is back.
+ */
+function leaveOpenChat(): void {
+  const window = mainWindow
+  if (!crashGuard.repeated() || appIsQuitting || !window || window.isDestroyed()) return
+  if (leftChatAt !== undefined && Date.now() - leftChatAt < REPEATED_CRASH_MS) return
+  leftChatAt = Date.now()
+  window.webContents.reload()
 }
 
 /** Shows the crash log in the app that opens text files, or else in its folder. */
@@ -798,6 +815,12 @@ function startOwnedServer(): boolean {
     // The window says why instead of "Connecting to the server…".
     onStartFailed: setServerStartFailure,
     onExited: recordServerExit,
+    onCrashed: (ready: boolean) => {
+      // One that never listened did not get as far as a chat.
+      if (!ready) return
+      crashGuard.crashed()
+      leaveOpenChat()
+    },
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => showComputerUse(using),
@@ -998,6 +1021,7 @@ function createWindow(): void {
       'window',
       `The window stopped: ${details.reason}, exit code ${details.exitCode}\n${buildName()}`,
     )
+    crashGuard.crashed()
   })
   let recoveryPromptOpen = false
   configureRendererLifecycle(window.webContents, {
@@ -1570,6 +1594,13 @@ ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || typeof value !== 'string' || value.length > 8_192) return
   void diagnostics?.record('renderer', value)
   crashLog.record('page', [...crashLines(value.split('\n')), buildName()].join('\n'))
+  if (event.sender === mainWindow?.webContents) crashGuard.crashed()
+})
+
+// Asked once by the main window's page as it loads: true makes it start without its last chat.
+ipcMain.on('harness:crashedRepeatedly', (event) => {
+  event.returnValue =
+    isOwnRenderer(event.sender) && event.sender === mainWindow?.webContents && crashGuard.take()
 })
 
 ipcMain.handle('harness:getUpdateState', (event): AppUpdateState => {

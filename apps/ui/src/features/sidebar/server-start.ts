@@ -38,6 +38,9 @@ export function startFailureText(failed: ServerStartFailure): string {
     : `${PRODUCT}’s server couldn’t start: ${failed.reason}`
 }
 
+/** Why the window came up without the chat that was open (PageTabs.tsx, loadPages). */
+export const CHAT_LEFT_OUT = `${PRODUCT} stopped twice, so your last chat was not opened again. It’s still in the list.`
+
 /** Retry: the desktop starts the server again; the line goes until it fails again. */
 export function retryServer(): void {
   void retryOwnServer()

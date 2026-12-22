@@ -38,6 +38,8 @@ type Off = () => void
 /** The calls this interface makes, each one possibly missing. */
 export type ShellBridge = {
   isDesktop?: true
+  /** The app kept crashing with the last chat open: this page starts without it. */
+  crashedRepeatedly?: boolean
   getUpdateState?: () => Promise<UpdateState>
   checkForUpdates?: () => Promise<UpdateState>
   installUpdate?: () => Promise<boolean>

@@ -32,8 +32,15 @@ const api = exposeInMainWorld.mock.calls[0]![1] as HarnessBridge
 
 describe('preload own-server token', () => {
   it('asks main once, before the page connects, and exposes the answer', () => {
-    expect(sendSync).toHaveBeenCalledExactlyOnceWith('harness:ownServerToken')
+    expect(sendSync.mock.calls.filter(([channel]) => channel === 'harness:ownServerToken')).toEqual(
+      [['harness:ownServerToken']],
+    )
     expect(api.ownServerToken).toBe('dGhpcy1pcy1hLXRva2VuLWZvci10ZXN0cw')
+  })
+
+  it('says nothing about crashes while main knows of none', () => {
+    expect(sendSync).toHaveBeenCalledWith('harness:crashedRepeatedly')
+    expect(api.crashedRepeatedly).toBeUndefined()
   })
 })
 
