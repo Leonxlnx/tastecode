@@ -1845,7 +1845,7 @@ describe('OpenCode adapter', () => {
     })
   })
 
-  it('keeps a permission retryable when the reply request fails', async () => {
+  it('asks a permission again when the reply request fails', async () => {
     const mock = await serveOpenCodeV2(1)
     const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
     const requested: string[] = []
@@ -1873,10 +1873,14 @@ describe('OpenCode adapter', () => {
     adapter.respondToApproval('permission-retry', 'approve')
     await expect.poll(() => logs).toContain('OpenCode permission response failed')
     expect(mock.requests.filter(isPermissionReply)).toHaveLength(1)
+    // Clients took the card away with the answer, so it is closed and asked once more.
+    expect(resolved).toEqual(['permission-retry'])
+    expect(requested).toEqual(['permission-retry', 'permission-retry'])
     adapter.respondToApproval('permission-retry', 'approve')
 
     await expect.poll(() => mock.requests.filter(isPermissionReply)).toHaveLength(2)
-    await expect.poll(() => resolved).toEqual(['permission-retry'])
+    await expect.poll(() => resolved).toEqual(['permission-retry', 'permission-retry'])
+    expect(requested).toHaveLength(2)
     adapter.dispose()
   })
 

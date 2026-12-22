@@ -822,14 +822,20 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         )
           this.emit('event', { type: 'approval.resolved', id: approvalId })
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (this.#replyingApprovals.get(approvalId) !== reply) return
         this.#replyingApprovals.delete(approvalId)
-        if (this.#pendingApprovals.get(approvalId) === pending && !pending.surfaced) {
-          pending.surfaced = true
-          this.emit('event', { type: 'approval.requested', request: pending.request })
-        }
         this.emit('log', 'OpenCode permission response failed')
+        if (this.#pendingApprovals.get(approvalId) !== pending) return
+        // Clients show it as answered, and OpenCode still waits: it is asked again, unless
+        // nothing waits any more.
+        const settled = isSettled(error)
+        if (settled) this.#pendingApprovals.delete(approvalId)
+        if (settled || pending.surfaced)
+          this.emit('event', { type: 'approval.resolved', id: approvalId })
+        if (settled) return
+        pending.surfaced = true
+        this.emit('event', { type: 'approval.requested', request: pending.request })
       })
       .finally(() => {
         if (this.#replyingApprovals.get(approvalId) === reply)
