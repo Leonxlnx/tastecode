@@ -1,4 +1,9 @@
-import type { ResultOf, ThreadInboxStatus } from '@harness/contracts'
+import type {
+  LostBackground,
+  ResultOf,
+  ThreadBackground,
+  ThreadInboxStatus,
+} from '@harness/contracts'
 import type { StoredProject, StoredSidebarThread } from './store.js'
 
 type ProjectList = ResultOf<'projects.list'>
@@ -12,6 +17,12 @@ export type ProjectListState = {
   isRunningElsewhere?: ((threadId: string) => boolean) | undefined
   /** The chat's last turn was cut when the app closed (and none has ended since). */
   isStopped?: ((threadId: string) => boolean) | undefined
+  /**
+   * What the chat goes on with outside its turn, and what of it was lost: each the same object
+   * until it changes.
+   */
+  background?: ((threadId: string) => ThreadBackground | undefined) | undefined
+  lostBackground?: ((threadId: string) => LostBackground | undefined) | undefined
   revision: () => number
   changesSince?: ((revision: number) => readonly string[] | undefined) | undefined
   /**
@@ -26,6 +37,8 @@ type SessionProjection = {
   status: ThreadInboxStatus
   elsewhere: boolean
   stopped: boolean
+  background: ThreadBackground | undefined
+  lostBackground: LostBackground | undefined
   value: SessionResult
 }
 
@@ -46,6 +59,8 @@ function sessionState(
     elsewhere,
     status: elsewhere && (resting || status === 'failed') ? 'working' : status,
     stopped: !running && !elsewhere && resting && state.isStopped?.(threadId) === true,
+    background: state.background?.(threadId),
+    lostBackground: state.lostBackground?.(threadId),
   }
 }
 
@@ -53,7 +68,9 @@ const sameState = (cached: SessionProjection | undefined, now: Omit<SessionProje
   cached?.running === now.running &&
   cached.status === now.status &&
   cached.elsewhere === now.elsewhere &&
-  cached.stopped === now.stopped
+  cached.stopped === now.stopped &&
+  cached.background === now.background &&
+  cached.lostBackground === now.lostBackground
 
 type ProjectProjection = {
   source: StoredProject
@@ -262,9 +279,10 @@ export function createProjectListProjector(
 
 function projectSession(
   thread: StoredSidebarThread,
-  { running, status, elsewhere, stopped }: Omit<SessionProjection, 'value'>,
+  now: Omit<SessionProjection, 'value'>,
   includeDefaults: boolean,
 ): SessionResult {
+  const { running, status, elsewhere, stopped } = now
   const session: SessionResult = {
     id: thread.id,
     title: thread.title,
@@ -281,6 +299,8 @@ function projectSession(
   if (includeDefaults || status !== 'idle') session.status = status
   if (includeDefaults || thread.unread) session.unread = thread.unread
   if (stopped) session.stopped = true
+  if (now.background) session.background = now.background
+  if (now.lostBackground) session.lostBackground = now.lostBackground
   if (
     includeDefaults ||
     thread.lifecycle.state !== 'active' ||

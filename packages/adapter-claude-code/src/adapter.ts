@@ -580,7 +580,7 @@ export type ClaudeAdapterEvents = {
   backgroundWorkChanged: []
   /** The process ended before its last reported tasks delivered their results. */
   backgroundTasksLost: [readonly string[]]
-  /** The background shell commands and monitors that still run changed (`backgroundTaskList`). */
+  /** The background work that still runs changed (`backgroundTaskList`, `backgroundAgentList`). */
   backgroundTasksChanged: []
   /** A run was refused because the account is signed out or its sign-in ran out. */
   signedOut: []
@@ -595,6 +595,12 @@ const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage M
 /** The bounds of a background task in the contract (BackgroundTaskSchema: id 200, description 2000). */
 const BACKGROUND_TASK_ID_MAX = 200
 const BACKGROUND_TASK_DESCRIPTION_MAX = 2000
+
+type BackgroundRow = { id: string; description: string }
+
+const sameRows = (a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean =>
+  a.length === b.length &&
+  a.every((row, i) => row.id === b[i]!.id && row.description === b[i]!.description)
 
 /**
  * A task's description within the contract's bound. Claude Code reports a shell task by its
@@ -941,7 +947,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /** The process still runs background work that reports by starting a turn of its own. */
   #backgroundTasks: Array<string | undefined> = []
   /** The live background tasks a user can see and stop: no helper, nothing ambient. */
-  #stoppableTasks: Array<{ id: string; description: string }> = []
+  #stoppableTasks: BackgroundRow[] = []
+  /** The live background helpers and workflows. */
+  #backgroundAgents: BackgroundRow[] = []
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -1669,23 +1677,25 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     await query.stopTask(taskId)
   }
 
-  #setStoppableTasks(next: Array<{ id: string; description: string }>): void {
-    const same =
-      next.length === this.#stoppableTasks.length &&
-      next.every(
-        (task, i) =>
-          task.id === this.#stoppableTasks[i]!.id &&
-          task.description === this.#stoppableTasks[i]!.description,
-      )
-    if (same) return
-    this.#stoppableTasks = next
+  /**
+   * The background helpers and workflows of this process that still work, as Claude last
+   * reported them. A workflow is one of `backgroundTaskList` too, where a user can stop it.
+   */
+  backgroundAgentList(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#backgroundAgents
+  }
+
+  #setBackgroundLists(tasks: BackgroundRow[], agents: BackgroundRow[]): void {
+    if (sameRows(tasks, this.#stoppableTasks) && sameRows(agents, this.#backgroundAgents)) return
+    this.#stoppableTasks = tasks
+    this.#backgroundAgents = agents
     this.emit('backgroundTasksChanged')
   }
 
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
     const lost = this.#backgroundTasks.filter((label) => label !== undefined)
-    this.#setStoppableTasks([])
+    this.#setBackgroundLists([], [])
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
       this.#wakes.clear()
@@ -2573,20 +2583,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               })
           : []
       })
-      // What a user can see and stop: a shell command, a monitor, a workflow. A helper
-      // (local_agent) already shows as its call's helper.
-      this.#setStoppableTasks(
-        (Array.isArray(message.tasks) ? message.tasks : []).flatMap((task) =>
-          task &&
-          typeof task === 'object' &&
-          task.ambient !== true &&
-          task.task_type !== 'local_agent' &&
-          typeof task.task_id === 'string' &&
-          task.task_id.trim() &&
-          // An id past the contract's bound cannot be named in a Stop: it is not listed.
-          task.task_id.length <= BACKGROUND_TASK_ID_MAX
-            ? [
-                {
+      const rows = (Array.isArray(message.tasks) ? message.tasks : []).flatMap((task) =>
+        task &&
+        typeof task === 'object' &&
+        task.ambient !== true &&
+        typeof task.task_id === 'string' &&
+        task.task_id.trim() &&
+        // An id past the contract's bound cannot be named in a Stop: it is not listed.
+        task.task_id.length <= BACKGROUND_TASK_ID_MAX
+          ? [
+              {
+                type: task.task_type,
+                row: {
                   id: task.task_id,
                   description: boundedTaskDescription(
                     this.#redactor.redact(
@@ -2595,9 +2603,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                     ),
                   ),
                 },
-              ]
-            : [],
-        ),
+              },
+            ]
+          : [],
+      )
+      this.#setBackgroundLists(
+        // What a user can see and stop: a shell command, a monitor, a workflow. A helper
+        // (local_agent) already shows as its call's helper.
+        rows.filter((one) => one.type !== 'local_agent').map((one) => one.row),
+        // What works like a helper, however long it takes: a workflow runs helpers of its own.
+        rows
+          .filter((one) => one.type === 'local_agent' || one.type === 'local_workflow')
+          .map((one) => one.row),
       )
       return
     }

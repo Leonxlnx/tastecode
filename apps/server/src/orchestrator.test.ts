@@ -284,6 +284,11 @@ class FakeSession implements AgentSession {
   async stopBackgroundTask(taskId: string): Promise<void> {
     this.stoppedTasks.push(taskId)
   }
+  /** The background helpers that still work, reported with the next `showTasks`. */
+  shownAgents: Array<{ id: string; description: string }> = []
+  backgroundAgents(): ReadonlyArray<{ id: string; description: string }> {
+    return this.shownAgents
+  }
   /** The agent reports the background shells that still run. */
   showTasks(tasks: Array<{ id: string; description: string }>): void {
     this.shownTasks = tasks
@@ -475,6 +480,7 @@ function harness(
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
+  const chatRowChanges = { count: 0 }
   const queueNotificationError: QueueNotificationError = {}
   const lifecycleHook: LifecycleHook = {}
 
@@ -566,6 +572,7 @@ function harness(
     onModelSwitched: (threadId, model) => modelSwitches.push({ threadId, model }),
     onBackgroundTasks: (tasks) =>
       backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`)),
+    onChatRow: () => void (chatRowChanges.count += 1),
     mcpConfig: temporaryMcpConfig(),
     readCredential: (reference) => {
       if (credentialFailure.current) throw credentialFailure.current
@@ -606,6 +613,7 @@ function harness(
     commandChanges,
     modelSwitches,
     backgroundTaskPushes,
+    chatRowChanges,
     queueNotificationError,
     lifecycleHook,
     orchestrator,
@@ -1626,6 +1634,89 @@ describe('idle thread runtime retention', () => {
       await orchestrator.disposeAll()
     }
   })
+
+  it('says what a chat goes on with outside its turn, and tells the list of each change once', async () => {
+    const { orchestrator, sessions, chatRowChanges } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      expect(orchestrator.background(thread.id)).toBeUndefined()
+
+      session.shownAgents = [
+        { id: 'a1', description: 'Read the parser' },
+        // A workflow can be stopped like a command, and works like a helper: it counts once.
+        { id: 'w1', description: 'Review everything' },
+      ]
+      session.showTasks([
+        { id: 'b1', description: 'pnpm test' },
+        { id: 'w1', description: 'Review everything' },
+      ])
+      const running = orchestrator.background(thread.id)
+      expect(running).toEqual({
+        agents: 2,
+        commands: 1,
+        since: expect.any(Number),
+        newestCommandAt: orchestrator.backgroundTasks()[0]!.startedAt,
+      })
+      expect(chatRowChanges.count).toBe(1)
+      expect(orchestrator.sidebarStatusChangesSince(0)).toContain(thread.id)
+
+      // The same report again changes nothing, and the answer stays the same object.
+      session.showTasks([...session.shownTasks])
+      expect(orchestrator.background(thread.id)).toBe(running)
+      expect(chatRowChanges.count).toBe(1)
+
+      session.shownAgents = []
+      session.showTasks([])
+      expect(orchestrator.background(thread.id)).toBeUndefined()
+      expect(chatRowChanges.count).toBe(2)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it.each(['quit', 'crash'] as const)(
+    'reports the background work a %s ended, and tells the agent with the next prompt',
+    async (end) => {
+      const store = new Store(':memory:')
+      const before = harness(undefined, store)
+      const thread = await before.orchestrator.startThread('codex', process.cwd())
+      const done = await before.orchestrator.startThread('codex', process.cwd())
+      const [session, other] = before.sessions
+      session!.shownAgents = [{ id: 'a1', description: 'Read the parser' }]
+      session!.showTasks([{ id: 'b1', description: 'pnpm test' }])
+      // Work that ended before the app did is not lost.
+      other!.showTasks([{ id: 'b2', description: 'pnpm build' }])
+      other!.showTasks([])
+      if (end === 'quit') await before.orchestrator.disposeAll()
+
+      const after = harness(undefined, store)
+      try {
+        expect(after.orchestrator.background(thread.id)).toBeUndefined()
+        expect(after.orchestrator.lostBackground(thread.id)).toEqual({
+          count: 2,
+          names: ['Read the parser', 'pnpm test'],
+        })
+        expect(after.orchestrator.lostBackground(done.id)).toBeUndefined()
+
+        await after.orchestrator.submitTurn(thread.id, 'Continue')
+        expect(after.sessions[0]!.sent).toEqual([
+          lostTasksNotice(['Read the parser', 'pnpm test']) + 'Continue',
+        ])
+        expect(after.orchestrator.lostBackground(thread.id)).toBeUndefined()
+        expect(after.chatRowChanges.count).toBeGreaterThan(0)
+
+        // Told once: the start after this one has nothing left to say.
+        const third = harness(undefined, store)
+        expect(third.orchestrator.lostBackground(thread.id)).toBeUndefined()
+        await third.orchestrator.disposeAll()
+      } finally {
+        await after.orchestrator.disposeAll()
+        if (end === 'crash') await before.orchestrator.disposeAll()
+        store.close()
+      }
+    },
+  )
 
   it('keeps an idle runtime alive while its agent runs background work that will report', async () => {
     vi.useFakeTimers()

@@ -7,7 +7,7 @@ import {
   ProviderIdSchema,
   PRODUCT_NAME,
 } from '@harness/contracts'
-import type { BackgroundTask } from '@harness/contracts'
+import type { BackgroundTask, LostBackground, ThreadBackground } from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -67,6 +67,7 @@ import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './worksp
 import { compactHistoryReplay } from './history-replay.js'
 import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
 import { readIndexedNewestHistoryPage } from './history-tail.js'
+import { BackgroundLedger, type LostWork } from './background-ledger.js'
 import {
   isProviderSessionMissing,
   lostTasksNotice,
@@ -645,8 +646,11 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
-  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
-  #lostBackgroundTasks = new Map<string, readonly string[]>()
+  /**
+   * What each chat goes on with outside its turn, and the work whose completion its next prompt
+   * can no longer expect, across runtime replacements and restarts.
+   */
+  #background: BackgroundLedger
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -809,6 +813,7 @@ export class Orchestrator {
   #onSideEvent: RecordedEventHandler
   #onQueue: (threadId: string, state: QueueState) => void
   #onBackgroundTasks: (tasks: BackgroundTask[]) => void
+  #onChatRow: () => void
   /** Each chat's background work a user can see and stop, by chat, in the order it started. */
   #backgroundTaskLists = new Map<string, BackgroundTask[]>()
   #onLog: (line: string) => void
@@ -912,6 +917,11 @@ export class Orchestrator {
       onQueue?: (threadId: string, state: QueueState) => void
       /** A chat's background work that still runs changed: every chat's, oldest first. */
       onBackgroundTasks?: (tasks: BackgroundTask[]) => void
+      /**
+       * A chat's row in the list says something new that no event of the chat carries: what it
+       * goes on with in the background, what was lost.
+       */
+      onChatRow?: () => void
       onLog: (line: string) => void
       /** `accountId` is absent for the default account. */
       onLogin: (
@@ -995,6 +1005,13 @@ export class Orchestrator {
     },
   ) {
     this.#store = store
+    this.#background = new BackgroundLedger({
+      read: () => store.backgroundWorkSnapshot(),
+      write: (value) => store.setBackgroundWorkSnapshot(value),
+      exists: (threadId) => store.thread(threadId) !== undefined,
+      changed: (threadId) => this.#chatRowChanged(threadId),
+      log: (line) => handlers.onLog(line),
+    })
     this.#recordedDeltas = new RecordedDeltaBuffer(
       (threadId, event) => this.#commitRecordedDelta(threadId, event),
       { commitBatch: (records) => this.#commitRecordedDeltas(records) },
@@ -1036,7 +1053,15 @@ export class Orchestrator {
       releaseChild: (threadId) => this.close(threadId),
       outcome: (threadId, turnId) => this.#subagentOutcome(threadId, turnId),
       recordOnParent: (parentThreadId, event) => {
-        if (this.#store.thread(parentThreadId)) this.#record(parentThreadId, event)
+        if (!this.#store.thread(parentThreadId)) return
+        this.#record(parentThreadId, event)
+        this.#background.set(
+          parentThreadId,
+          'subagents',
+          this.#subagents
+            .working(parentThreadId)
+            .map((one) => ({ ...one, kind: 'agent' as const })),
+        )
       },
       interruptParent: (parentThreadId) =>
         this.interrupt(parentThreadId, 'a sub-agent (its parent chat)'),
@@ -1090,6 +1115,7 @@ export class Orchestrator {
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onBackgroundTasks = handlers.onBackgroundTasks ?? (() => {})
+    this.#onChatRow = handlers.onChatRow ?? (() => {})
     this.#onLog = handlers.onLog
     this.#onLogin = handlers.onLogin
     this.#onMcpOAuth = handlers.onMcpOAuth ?? (() => {})
@@ -4115,7 +4141,7 @@ export class Orchestrator {
       })
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
     const disposeGeneration = this.#disposeGeneration
-    let lostTasks: readonly string[] | undefined
+    let lostWork: readonly LostWork[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -4144,7 +4170,7 @@ export class Orchestrator {
           handover ||
           continuation ||
           instructed ||
-          this.#lostBackgroundTasks.has(threadId) ||
+          this.#background.hasLost(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
@@ -4153,9 +4179,9 @@ export class Orchestrator {
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
-      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
-      if (lostTasks) {
-        this.#lostBackgroundTasks.delete(threadId)
+      if (!command) lostWork = this.#background.takeLost(threadId)
+      const lostTasks = lostWork?.flatMap((one) => (one.reported ? [] : [one.name]))
+      if (lostTasks?.length) {
         prompt = lostTasksNotice(lostTasks) + prompt
         pendingStart.submission ??= {
           id: crypto.randomUUID(),
@@ -4181,7 +4207,7 @@ export class Orchestrator {
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
-      lostTasks = undefined
+      lostWork = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
@@ -4210,14 +4236,11 @@ export class Orchestrator {
       // The agent had begun the turn a Stop ended with it: the prompt was sent, and is recorded.
       if (turnStartBarrier.abandonedTurnId !== undefined) return turnStartBarrier.abandonedTurnId
       if (
-        lostTasks &&
+        lostWork &&
         this.#disposeGeneration === disposeGeneration &&
         this.#store.thread(threadId)
       ) {
-        this.#lostBackgroundTasks.set(threadId, [
-          ...lostTasks,
-          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
-        ])
+        this.#background.giveBack(threadId, lostWork)
       }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
@@ -5291,6 +5314,30 @@ export class Orchestrator {
     await session.stopBackgroundTask(taskId)
   }
 
+  /** What a chat goes on with outside its turn, for its row in the list. */
+  background(threadId: string): ThreadBackground | undefined {
+    return this.#background.running(threadId)
+  }
+
+  /** The background work a chat lost and its agent has not heard of. */
+  lostBackground(threadId: string): LostBackground | undefined {
+    return this.#background.lost(threadId)
+  }
+
+  /** What a chat's agent goes on with as it now reports it; nothing without a session. */
+  #noteBackground(threadId: string, session?: AgentSession): void {
+    const agents = session?.backgroundAgents?.() ?? []
+    this.#setBackgroundTasks(threadId, session?.backgroundTasks?.() ?? [])
+    const helpers = new Set(agents.map((one) => one.id))
+    this.#background.set(threadId, 'process', [
+      ...agents.map(({ id, description }) => ({ id, description, kind: 'agent' as const })),
+      ...(this.#backgroundTaskLists.get(threadId) ?? []).flatMap(
+        ({ id, description, startedAt }) =>
+          helpers.has(id) ? [] : [{ id, description, startedAt, kind: 'command' as const }],
+      ),
+    ])
+  }
+
   /** A chat's background tasks as its agent now reports them; a known one keeps its start. */
   #setBackgroundTasks(
     threadId: string,
@@ -5407,7 +5454,7 @@ export class Orchestrator {
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
     this.#reviewUndos.delete(threadId)
-    this.#lostBackgroundTasks.delete(threadId)
+    this.#background.forget(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
@@ -5421,7 +5468,7 @@ export class Orchestrator {
         this.#forgetDeletedTurnPaths(childId)
         this.#reviewUndos.delete(childId)
         this.#subagentParents.delete(childId)
-        this.#lostBackgroundTasks.delete(childId)
+        this.#background.forget(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
@@ -5447,6 +5494,12 @@ export class Orchestrator {
   #deleteSidebarStatus(set: Set<string>, threadId: string): void {
     if (!set.delete(threadId)) return
     this.#recordSidebarStatusChange(threadId)
+  }
+
+  /** A chat's row changed by something no event of the chat tells the clients. */
+  #chatRowChanged(threadId: string): void {
+    this.#recordSidebarStatusChange(threadId)
+    this.#onChatRow()
   }
 
   #recordSidebarStatusChange(threadId: string): void {
@@ -7228,7 +7281,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
-    this.#setBackgroundTasks(threadId, [])
+    this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
     this.#runtimeOperationCounts.delete(threadId)
     this.#mcpOAuthThreads.delete(threadId)
@@ -7394,7 +7447,7 @@ export class Orchestrator {
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
     this.#backgroundTaskLists.clear()
-    this.#lostBackgroundTasks.clear()
+    this.#background.end()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
@@ -7960,7 +8013,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
-    this.#setBackgroundTasks(threadId, [])
+    this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
     // The tracked stop path keeps a failed stop for shutdown to retry, and a
     // resume waits for it rather than starting a second process alongside.
@@ -8201,12 +8254,12 @@ export class Orchestrator {
     })
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
-    this.#setBackgroundTasks(thread.id, [])
+    this.#noteBackground(thread.id)
     this.#openRequests.delete(thread.id)
     session.onBackgroundTasksChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session || !this.#store.thread(thread.id))
         return
-      this.#setBackgroundTasks(thread.id, session.backgroundTasks?.() ?? [])
+      this.#noteBackground(thread.id, session)
     })
     // A final loss report also counts during dispose, after the runtime has been detached.
     const disposeGeneration = this.#disposeGeneration
@@ -8217,10 +8270,7 @@ export class Orchestrator {
         !this.#store.thread(thread.id)
       )
         return
-      this.#lostBackgroundTasks.set(thread.id, [
-        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
-        ...tasks,
-      ])
+      this.#background.lose(thread.id, tasks)
     })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return

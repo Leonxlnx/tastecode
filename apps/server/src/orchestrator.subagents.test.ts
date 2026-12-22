@@ -313,6 +313,33 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
+  it('counts a sub-agent as work its parent chat goes on with, and as lost when the app ends it', async () => {
+    const h = harness()
+    const { parent, childSession } = await runningChild(h, 'Review src/a.ts')
+    const working = { agents: 1, commands: 0, since: expect.any(Number) }
+    expect(h.orchestrator.background(parent.id)).toEqual(working)
+    // It goes on past the end of the turn that started it.
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    expect(h.orchestrator.background(parent.id)).toEqual(working)
+
+    const restarted = () =>
+      new Orchestrator(h.store, {
+        onEvent: () => {},
+        onLog: () => {},
+        onLogin: () => {},
+        mcpConfig: new McpConfigStore(path.join(h.directory, 'mcp.json')),
+      })
+    const lost = restarted()
+    cleanups.push(() => lost.disposeAll())
+    expect(lost.lostBackground(parent.id)).toEqual({ count: 1, names: ['Review src/a.ts'] })
+
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => h.orchestrator.background(parent.id) === undefined)
+    const whole = restarted()
+    cleanups.push(() => whole.disposeAll())
+    expect(whole.lostBackground(parent.id)).toBeUndefined()
+  })
+
   it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
     const h = harness()
     // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.

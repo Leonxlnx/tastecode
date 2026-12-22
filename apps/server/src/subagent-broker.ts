@@ -621,6 +621,21 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 
+  /** The sub-agents of a chat that work now, in its turn or past its end. */
+  working(parentThreadId: string): Array<{ id: string; description: string; startedAt: number }> {
+    return [...this.#live.values()].flatMap(({ run }) =>
+      run.parentThreadId === parentThreadId && run.state === 'running'
+        ? [
+            {
+              id: run.itemId,
+              description: run.name ?? oneLine(run.task, 200),
+              startedAt: run.createdAt,
+            },
+          ]
+        : [],
+    )
+  }
+
   /** The parent's turn ended: what still runs carries on in the background. */
   parentTurnEnded(parentThreadId: string): void {
     for (const live of this.#live.values()) {

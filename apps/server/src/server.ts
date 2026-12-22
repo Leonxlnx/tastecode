@@ -523,6 +523,7 @@ export function startServer(
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
     onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
+    onChatRow: () => announceListChange(),
     onLog: (line) => console.log(`[agent] ${line}`),
     onLogin: (provider, result, accountId) => {
       push.broadcast('auth.event', { provider, ...(accountId ? { accountId } : {}), ...result })
@@ -646,6 +647,8 @@ export function startServer(
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
     isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
     isStopped: (threadId) => orchestrator.isStopped(threadId),
+    background: (threadId) => orchestrator.background(threadId),
+    lostBackground: (threadId) => orchestrator.lostBackground(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
     missingFolders: () => projectFolders.missing(),

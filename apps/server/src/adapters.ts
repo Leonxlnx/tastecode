@@ -176,7 +176,13 @@ export interface AgentSession {
    * monitor; not a helper), as the agent last reported it. Absent: the agent reports none.
    */
   backgroundTasks?(): ReadonlyArray<{ id: string; description: string }>
-  /** The answer of `backgroundTasks` changed. */
+  /**
+   * The helpers (sub-agents, workflows) that work in the background of the agent's process, as
+   * it last reported them. One that `backgroundTasks` lists too, by the same id, counts as a
+   * helper. Absent: the agent reports none.
+   */
+  backgroundAgents?(): ReadonlyArray<{ id: string; description: string }>
+  /** The answer of `backgroundTasks` or `backgroundAgents` changed. */
   onBackgroundTasksChanged?(listener: () => void): () => void
   /** Ends one of `backgroundTasks`; one that already ended is no error. */
   stopBackgroundTask?(taskId: string): Promise<void>
@@ -1135,6 +1141,7 @@ function claudeRuntime(
       return () => adapter.off('backgroundWorkChanged', listener)
     },
     backgroundTasks: () => adapter.backgroundTaskList(),
+    backgroundAgents: () => adapter.backgroundAgentList(),
     onBackgroundTasksChanged: (listener) => {
       adapter.on('backgroundTasksChanged', listener)
       return () => adapter.off('backgroundTasksChanged', listener)
