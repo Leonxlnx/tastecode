@@ -5,6 +5,7 @@ import {
   type ChildProcessWithoutNullStreams,
   type SpawnOptions,
 } from 'node:child_process'
+import { programFile, systemProgram } from './locate.js'
 
 export type KillableProcess = Pick<ChildProcess, 'exitCode' | 'signalCode' | 'pid' | 'kill'>
 
@@ -25,7 +26,10 @@ export type OwnedSpawnOptions = SpawnOptions & {
   keepGroupAfterExit?: boolean
 }
 
-/** Native executable spawn with a private process group on POSIX. */
+/**
+ * Native executable spawn with a private process group on POSIX. A bare `command` is looked
+ * up on PATH here and started by its full path, never from `cwd` (locate.ts).
+ */
 export function spawnOwned(
   command: string,
   args: readonly string[],
@@ -42,7 +46,9 @@ export function spawnOwned(
   options: OwnedSpawnOptions = {},
 ): ChildProcess {
   const { keepGroupAfterExit, ...spawnOptions } = options
-  const child = spawn(command, args, { ...spawnOptions, detached: process.platform !== 'win32' })
+  const cwd = typeof spawnOptions.cwd === 'string' ? spawnOptions.cwd : undefined
+  const program = programFile(command, spawnOptions.env, cwd)
+  const child = spawn(program, args, { ...spawnOptions, detached: process.platform !== 'win32' })
   if (child.pid) ownUntilExit(child)
   if (process.platform !== 'win32' && child.pid) {
     const group = child.pid
@@ -243,7 +249,7 @@ function runTaskkillBeforeExit(args: string[]): void {
     // Waited for on purpose. Once this process is gone, Node's job object ends
     // the shims at once, and taskkill can only walk a tree from a live root: a
     // detached run started here found them gone, and the CLIs behind them ran on.
-    spawnSync('taskkill', args, {
+    spawnSync(systemProgram('taskkill'), args, {
       stdio: 'ignore',
       windowsHide: true,
       timeout: EXIT_TASKKILL_TIMEOUT_MS,
@@ -274,7 +280,7 @@ const TASKKILL_BUDGET_MS = 15_000
 const launchTaskkillProcess: TaskkillLauncher = (pid) => {
   let killer: ChildProcess
   try {
-    killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+    killer = spawn(systemProgram('taskkill'), ['/pid', String(pid), '/T', '/F'], {
       windowsHide: true,
       stdio: 'ignore',
     })
@@ -405,11 +411,15 @@ function onlyZombiesRemain(group: number): boolean {
   // of declaring a surviving, possibly live group stopped after a timeout.
   // One -o per column: BSD ps on macOS takes everything after the first `=`
   // as that column's header, so `pid=,pgid=,stat=` would print one column.
-  const result = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='], {
-    encoding: 'utf8',
-    timeout: 500,
-    maxBuffer: 1024 * 1024,
-  })
+  const result = spawnSync(
+    systemProgram('ps'),
+    ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='],
+    {
+      encoding: 'utf8',
+      timeout: 500,
+      maxBuffer: 1024 * 1024,
+    },
+  )
   if (result.error || result.status !== 0) return false
   const members = result.stdout.split('\n').flatMap((line) => {
     const row = /^\s*\d+\s+(\d+)\s+(\S+)/.exec(line)

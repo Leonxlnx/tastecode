@@ -80,7 +80,10 @@ describe('owned trees when their owner exits', () => {
       writeFileSync(
         owner,
         `import { existsSync } from 'node:fs'
-import { spawnOwned } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'kill.ts')).href)}
+import { registerHooks } from 'node:module'
+// kill.ts names its own imports .js, as TypeScript writes them.
+registerHooks({ resolve: (name, context, next) => next(name.replace(/^(\\.\\/.*)\\.js$/, '$1.ts'), context) })
+const { spawnOwned } = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, 'kill.ts')).href)})
 spawnOwned('cmd.exe', ['/d', '/s', '/c', ${JSON.stringify(`""${shimFile}""`)}], { stdio: 'pipe', windowsHide: true, windowsVerbatimArguments: true })
 const wait = setInterval(() => { if (existsSync(${JSON.stringify(file)})) { clearInterval(wait); process.exit(0) } }, 20)
 `,
