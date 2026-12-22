@@ -30,6 +30,7 @@ let shuttingDown = false
 let ownRecord
 
 function run(name, packageDir, args, env = {}) {
+  if (shuttingDown) return
   // npm/pnpm shims are .cmd files on Windows, which must go through cmd.exe.
   const child = isWin
     ? spawn('cmd.exe', ['/d', '/s', '/c', 'pnpm', ...args], {
@@ -192,36 +193,54 @@ async function stopProcessTree(pid, signal = 'SIGTERM') {
   }
 }
 
-async function waitForDevPortsToClose(timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  let listeners = await devPortListeners()
-  while (listeners.size > 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    listeners = await devPortListeners()
+function processExists(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (error?.code === 'ESRCH') return false
+    if (error?.code === 'EPERM') return true
+    throw error
   }
-  return listeners
 }
 
-async function clearDevPorts() {
+/** Waits until the ports are closed and the launchers are gone; resolves to what is left. */
+async function waitForPreviousRun(launchers, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const listeners = await devPortListeners()
+    const running = [...launchers].filter(processExists)
+    if ((listeners.size === 0 && running.length === 0) || Date.now() >= deadline)
+      return { listeners, running }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+async function stopPreviousRun() {
   const listeners = await devPortListeners()
-  if (listeners.size === 0) return
+  const owner = await readOwner()
+  if (listeners.size === 0 && !owner) return
 
   const byPid = new Map((await processSnapshot()).map((process) => [process.pid, process]))
-  const targets = devStopTargets(listeners, byPid, root, await readOwner())
+  const targets = devStopTargets(listeners, byPid, root, owner)
+  if (targets.size === 0) return
   const owned = descendantProcesses(targets, byPid)
-  console.log(`[dev] stopping previous run on ports ${[...listeners.keys()].join(', ')}`)
+  console.log('[dev] stopping the previous run')
   await Promise.all([...targets].map((pid) => stopProcessTree(pid)))
 
-  let remaining = await waitForDevPortsToClose(6_000)
-  if (remaining.size > 0) {
+  // Not only its ports: a launcher that stops removes its record, which must not become ours.
+  let remaining = await waitForPreviousRun(targets, 6_000)
+  if (remaining.listeners.size > 0 || remaining.running.length > 0) {
     const current = new Map((await processSnapshot()).map((process) => [process.pid, process]))
-    const pids = verifiedRemainingPids(remaining, current, owned)
+    const pids = verifiedRemainingPids(remaining.listeners, current, owned)
+    for (const pid of remaining.running)
+      if (sameProcess(owned.get(pid), current.get(pid))) pids.add(pid)
     // A listener may share a process group with unrelated terminal jobs.
     await Promise.all([...pids].map((pid) => stopProcessTree(pid, 'SIGKILL')))
-    remaining = await waitForDevPortsToClose(2_000)
+    remaining = await waitForPreviousRun(targets, 2_000)
   }
-  if (remaining.size > 0) {
-    throw new Error(`dev ports did not close: ${[...remaining.keys()].join(', ')}`)
+  if (remaining.listeners.size > 0) {
+    throw new Error(`dev ports did not close: ${[...remaining.listeners.keys()].join(', ')}`)
   }
 }
 
@@ -282,21 +301,24 @@ process.on('SIGTERM', () => void shutdown(0))
 // Children lead their own process groups, so a closed terminal's hangup reaches only this launcher.
 process.on('SIGHUP', () => void shutdown(0))
 
-/** Compiles what the desktop shell and the interface load as built files. */
+/** Compiles what the desktop shell loads as built files. */
 async function build() {
   console.log('[dev] building')
   const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
   const child = spawn(process.execPath, [tsc, '-b', 'apps/server', 'apps/desktop'], {
     cwd: root,
     stdio: 'inherit',
+    detached: !isWin,
   })
+  // A start that replaces this one stops the compiler too: both would write the same files.
+  children.push(child)
   const [code] = await once(child, 'exit')
   if (code !== 0) throw new Error('The build failed; nothing was started.')
 }
 
 /** Fixed ports mean one stack per checkout: the record tells the next start which one to replace. */
 async function claimPorts() {
-  await clearDevPorts()
+  await stopPreviousRun()
   const self = (await processSnapshot()).find((candidate) => candidate.pid === process.pid)
   if (!self?.started)
     throw new Error('Cannot verify ownership of this dev launcher; no servers started.')
@@ -313,6 +335,6 @@ if (stack.isolated) {
 try {
   await startDevStack(stack, { build, run, waitForPort })
 } catch (error) {
-  console.error(`[dev] ${error.message}`)
+  if (!shuttingDown) console.error(`[dev] ${error.message}`)
   await shutdown(1)
 }

@@ -38,8 +38,19 @@ export function previousRunTarget(listenerPid, byPid, root, owner, platform = pr
   return undefined
 }
 
+/** The recorded launcher of this checkout, if that very process still runs. */
+function recordedRun(byPid, root, owner) {
+  return owner?.root === root && sameProcess(owner, byPid.get(owner.pid)) ? owner.pid : undefined
+}
+
+/**
+ * The launchers a new start replaces: those that hold one of the ports, and the recorded one,
+ * which holds none for as long as it is still building.
+ */
 export function devStopTargets(listeners, byPid, root, owner, platform) {
   const targets = new Set()
+  const recorded = recordedRun(byPid, root, owner)
+  if (recorded !== undefined) targets.add(recorded)
   for (const [port, pids] of listeners) {
     for (const pid of pids) {
       const target = previousRunTarget(pid, byPid, root, owner, platform)

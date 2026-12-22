@@ -56,6 +56,23 @@ test('recognizes a recorded relative launcher only while its process identity ma
   assert.equal(previousRunTarget(3, processes, root, { ...owner, root: '/other' }), undefined)
 })
 
+test('replaces a recorded launcher that still builds and holds no port yet', () => {
+  const launcher = row(2, 1, 'node tools/scripts/dev.js')
+  const processes = snapshot(launcher, row(3, 2, 'node tsc -b'))
+  const none = new Map()
+  const owner = { ...launcher, root }
+  assert.deepEqual([...devStopTargets(none, processes, root, owner)], [2])
+  // Its number may belong to another program by now, and another checkout is not ours.
+  for (const other of [
+    undefined,
+    { ...owner, started: 'another run' },
+    { ...owner, command: 'node other.js' },
+    { ...owner, root: '/other' },
+    { ...owner, pid: 9 },
+  ])
+    assert.equal(devStopTargets(none, processes, root, other).size, 0)
+})
+
 test('recognizes quoted Windows launcher paths without trusting a path prefix', () => {
   const windowsRoot = 'C:\\Projects\\Taste Code'
   const processes = snapshot(
