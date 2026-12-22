@@ -51,13 +51,25 @@ const FORBIDDEN = {
 } satisfies Record<string, string>
 const isForbidden = (word: string): word is keyof typeof FORBIDDEN => Object.hasOwn(FORBIDDEN, word)
 
+/**
+ * A program without its comments; the line breaks stay, so a fault's line is the file's own. This
+ * is what is checked and also what is built: a compiler that ends a comment elsewhere (it joins
+ * lines at a \) would otherwise find a loop where the check saw none.
+ */
+const bare = (source: string) =>
+  source
+    .replace(/\r\n?/g, '\n')
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (comment) => comment.replace(/[^\n]/g, ' '))
+
 function tokenize(source: string): Tokens {
   const faults: ProgramFault[] = []
   const tokens: Token[] = []
-  // Comments go, line breaks stay, so a fault's line is the file's own.
-  const text = source
-    .replaceAll('\r\n', '\n')
-    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (comment) => comment.replace(/[^\n]/g, ' '))
+  const text = bare(source)
+  const open = text.indexOf('/*')
+  if (open >= 0) {
+    const line = text.slice(0, open).split('\n').length
+    return { tokens, faults: [{ line, reason: 'The comment that starts with /* has no end.' }] }
+  }
   const pattern =
     /\n|[ \t]+|[A-Za-z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[uUfF]?|0[xX][\da-fA-F]+|<<=|>>=|&&|\|\||\^\^|[+\-*/%&|^=!<>]=|\+\+|--|<<|>>|[-+*/%&|^~!=<>?:;,.(){}[\]]/y
   let line = 1
@@ -116,23 +128,48 @@ function measure(tokens: readonly Token[]): Measured {
     return cost
   }
 
-  // A count may have a name, as long as that name is one number everywhere.
+  /** Whether the name at `k` is written to there, in whatever brackets it stands: `(i) = 0`. */
+  const written = (k: number) => {
+    let [before, after] = [k - 1, k + 1]
+    while (at(before) === '(' && at(after) === ')') {
+      before -= 1
+      after += 1
+    }
+    return (
+      /^(?:[-+*/%&|^]|<<|>>)?=$|^(?:\+\+|--)$/.test(at(after)) || /^(?:\+\+|--)$/.test(at(before))
+    )
+  }
+
+  // A count may have a name, as long as that name is one number everywhere: nothing else is called
+  // so, not behind a comma either (`int a = 0, N = 9;`).
   const named = new Map<string, string>()
+  const listed = new Set<string>()
+  let round = 0
+  tokens.forEach(({ text }, k) => {
+    if (text === '(' || text === '[') round += 1
+    else if (text === ')' || text === ']') round -= 1
+    else if (round <= 0 && at(k - 1) === ',') listed.add(text)
+  })
   tokens.forEach((_, i) => {
     if (at(i) !== 'const' || at(i + 1) !== 'int' || at(i + 3) !== '=' || at(i + 5) !== ';') return
     const name = at(i + 2)
-    const said = tokens.filter(
-      (token, k) => token.text === name && /^(?:u?int|float)$/.test(at(k - 1)),
+    const again = tokens.some(
+      ({ text }, k) =>
+        text === name && k !== i + 2 && (/^(?:u?int|float)$/.test(at(k - 1)) || written(k)),
     )
-    if (/^\d+$/.test(at(i + 4)) && said.length === 1) named.set(name, at(i + 4))
+    if (/^\d+$/.test(at(i + 4)) && !again && !listed.has(name)) named.set(name, at(i + 4))
   })
 
+  /** The loops that were counted; one that was not is refused at the end. */
+  const counted = new Set<number>()
   const rounds = (i: number, end: number): number => {
+    counted.add(i)
     // for ( int i = 0 ; i < 8 ; i ++ )
     const head = tokens.slice(i + 2, end - 1).map(({ text }) => named.get(text) ?? text)
-    const shape = /^int (\w+) = (-?) ?(\d+) ; (\w+) (<|<=|>|>=) (-?) ?(\d+) ; (.*)$/.exec(
-      head.join(' '),
-    )
+    const shape =
+      /^int (\w+) = (-?) ?(0|[1-9]\d*) ; (\w+) (<|<=|>|>=) (-?) ?(0|[1-9]\d*) ; (.*)$/.exec(
+        head.join(' '),
+      )
     const wrong = () => {
       fail(i, 'A loop needs a fixed count written as numbers, such as for (int i = 0; i < 8; i++).')
       return 1
@@ -152,12 +189,12 @@ function measure(tokens: readonly Token[]): Measured {
     if (tested !== name) return wrong()
     const escaped = name.replace(/\W/g, '')
     const by = new RegExp(
-      `^(?:(\\+\\+|--) ${escaped}|${escaped} (\\+\\+|--)|${escaped} (\\+=|-=) (\\d+))$`,
+      `^(?:(\\+\\+|--) ${escaped}|${escaped} (\\+\\+|--)|${escaped} (\\+=|-=) ([1-9]\\d*))$`,
     ).exec(step)
     if (!by) return wrong()
     const up = !(by[1] ?? by[2] ?? by[3] ?? '').startsWith('-')
     const size = by[4] === undefined ? 1 : Number(by[4])
-    if (size === 0 || up !== test.startsWith('<')) return wrong()
+    if (up !== test.startsWith('<')) return wrong()
     const from = Number(start) * (minus ? -1 : 1)
     const to = Number(stop) * (negative ? -1 : 1)
     const count = Math.ceil((Math.abs(to - from) + (test.endsWith('=') ? 1 : 0)) / size)
@@ -181,11 +218,13 @@ function measure(tokens: readonly Token[]): Measured {
       }
       return [k + 1, cost]
     }
+    if (word === 'case' || word === 'default') {
+      let k = i
+      while (k < tokens.length && at(k) !== ':' && at(k) !== ';' && at(k) !== '}') k += 1
+      return [at(k) === '}' ? k : k + 1, words(i, k)]
+    }
     if (word === 'for') {
-      if (at(i + 1) !== '(') {
-        fail(i, 'A loop needs a fixed count, such as for (int i = 0; i < 8; i++).')
-        return [i + 1, 1]
-      }
+      if (at(i + 1) !== '(') return [i + 1, 1]
       const end = close(i + 1, '(', ')')
       if (depth >= MAX_DEPTH) fail(i, `Loops may sit in each other ${MAX_DEPTH} deep at most.`)
       const count = rounds(i, end)
@@ -210,12 +249,7 @@ function measure(tokens: readonly Token[]): Measured {
       else if (text === ')' || text === ']') round -= 1
       else if (text === ';' && round <= 0) break
       else if (text === '}' && round <= 0) return [k, words(i, k)]
-      if (
-        counters.includes(text) &&
-        at(k - 1) !== '.' &&
-        (/^(?:[-+*/%&|^]|<<|>>)?=$|^(?:\+\+|--)$/.test(at(k + 1)) ||
-          /^(?:\+\+|--)$/.test(at(k - 1)))
-      )
+      if (counters.includes(text) && at(k - 1) !== '.' && written(k))
         fail(k, `"${text}" counts the rounds of a loop and may not be changed inside it.`)
       k += 1
     }
@@ -252,6 +286,11 @@ function measure(tokens: readonly Token[]): Measured {
     else while (i < tokens.length && at(i) !== ';') i += 1
     i += 1
   }
+  // Wherever a loop hides, one that was not counted is not run.
+  tokens.forEach(({ text }, k) => {
+    if (text === 'for' && !counted.has(k))
+      fail(k, 'A loop stands on its own, such as for (int i = 0; i < 8; i++) { ... }.')
+  })
   if (!paint && faults.length === 0)
     faults.push({ reason: 'It has no function vec3 paint(vec2 uv, vec2 px, float t).' })
   const work = costs.get('paint') ?? 0
@@ -342,7 +381,7 @@ uniform vec3 card;
 ${sliders.map(({ name }) => `uniform float ${name};\n`).join('')}out vec4 yl_out;
 ${HELPERS}
 #line 1
-${source}
+${bare(source)}
 #line 100000
 void main() {
   vec2 yl_uv = gl_FragCoord.xy / yl_pixels;

@@ -70,6 +70,51 @@ ${paint(`float a = 0.0; ${loop('a += slow(a);')} return vec3(a);`)}`
     )
   })
 
+  // Each of these ran without end, or nearly, while the check counted a few rounds or none.
+  it.each([
+    ['a loop behind a label', 'switch (1) { case 1: for (int i = 0; i < 900000; i++) {} }'],
+    ['a loop behind default', 'switch (1) { default: for (int i = 0; i < 900000; i++) {} }'],
+    ['a counter written in brackets', 'for (int i = 0; i < 8; i++) { ((i)) = 0; }'],
+    ['a counter stepped in brackets', 'for (int i = 0; i < 8; i++) { --(i); }'],
+    ['a count hidden by a second name', 'int a = 0, N = 900000; for (int i = 0; i < N; i++) {}'],
+    ['a count hidden without a value', 'int a, N; for (int i = 0; i < N; i++) {}'],
+    ['a start in base eight', 'for (int i = 0777777777; i < 777777777; i++) {}'],
+  ])('sees %s', (_, body) => {
+    expect(reasons(`const int N = 4;\n${paint(`${body}\nreturn base;`)}`)).not.toEqual([])
+  })
+
+  it('takes a label before a loop that is counted', () => {
+    expect(
+      reasons(
+        paint(`vec3 c = base;
+  switch (int(uv.x * 2.0)) {
+    case 0: for (int i = 0; i < 8; i++) c += 0.01; break;
+    default: c = accent;
+  }
+  return c;`),
+      ),
+    ).toEqual([])
+  })
+
+  it('gives the compiler exactly the words it read', () => {
+    const endless = 'for (int i = 0; i < 900000000; i++) {}'
+    // A comment ends elsewhere for a compiler that joins lines at \\ or takes \r as a line's end.
+    const hidden = [
+      `// one \\\n/*\n${endless}\n// */`,
+      `// one \r${endless}`,
+      `/* one */ // \u2028 ${endless}`,
+    ]
+    for (const comment of hidden) {
+      const source = paint(`${comment}\nreturn base;`)
+      const shader = fragmentShader(source, [])
+      // Either it is no part of what is built, or it was seen and refused.
+      if (shader.includes('900000000')) expect(reasons(source), comment).not.toEqual([])
+      expect(shader, comment).not.toMatch(/[\\\r]/)
+    }
+    expect(reasons(paint(`float a = 1.0; \\\n return base;`))[0]).toContain('does not belong')
+    expect(reasons(paint('return base; /* no end'))[0]).toContain('has no end')
+  })
+
   it('has no way around the app’s own part', () => {
     expect(reasons(`#define A 1\n${paint('return base;')}`)[0]).toContain('#')
     expect(reasons(paint('return gl_FragCoord.xyx;'))[0]).toContain('gl_FragCoord')
