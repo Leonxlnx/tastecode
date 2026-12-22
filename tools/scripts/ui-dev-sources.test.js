@@ -14,7 +14,10 @@ const uiConfig = (command) => vite.resolveConfig({ root: ui, logLevel: 'silent' 
 
 test('the interface of `pnpm dev` reads the sources of the contracts, as its server does', async () => {
   const config = await uiConfig('serve')
-  const resolved = await config.createResolver()('@harness/contracts', path.join(ui, 'src/main.tsx'))
+  const resolved = await config.createResolver()(
+    '@harness/contracts',
+    path.join(ui, 'src/main.tsx'),
+  )
   assert.equal(path.resolve(resolved), path.join(root, 'packages', 'contracts', 'src', 'index.ts'))
   // Naming conditions replaces Vite's own list, which other packages depend on.
   const { conditions } = config.environments.client.resolve
