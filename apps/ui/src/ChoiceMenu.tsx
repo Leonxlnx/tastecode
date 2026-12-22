@@ -225,7 +225,7 @@ export function ChoiceMenu({
     if (!open || !place) return
     ;(input.current ?? sheet.current)?.focus({ preventScroll: true })
     view.current
-      ?.querySelector(`[data-row="choice:${value}"]`)
+      ?.querySelector(`[data-row="${CSS.escape(`choice:${value}`)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
   }, [open, place])
 
@@ -264,7 +264,9 @@ export function ChoiceMenu({
   }, [query])
 
   useLayoutEffect(() => {
-    const row = active && sheet.current?.querySelector<HTMLElement>(`[data-row="${active}"]`)
+    // A row's key can hold a Windows path, whose backslashes mean something in a selector.
+    const row =
+      active && sheet.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(active)}"]`)
     light(listLight.current, row && row.closest('.yl-mp__list') ? row : null)
     light(trayLight.current, row && row.closest('.yl-dd__tray') ? row : null)
     if (row && byKeys.current) row.scrollIntoView({ block: 'nearest' })
