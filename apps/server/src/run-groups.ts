@@ -439,6 +439,10 @@ export function lastTurnFailure(history: readonly DomainEvent[]): string | undef
   return undefined
 }
 
+/** Runs start from a branch, and the chat's own checkout has none out. */
+export const CHAT_NOT_ON_A_BRANCH =
+  "This chat's checkout is not on a branch, so parallel runs cannot start from it. Create or switch to a branch in it first."
+
 /** Why a run has no chat: the person stopped the group before its turn came. */
 export const RUN_STOPPED_BEFORE_START = 'Stopped before this run started.'
 
@@ -537,6 +541,16 @@ export class RunGroups {
       )
     }
     const startTarget = await this.#targetOf(request.projectPath, request.sourceThreadId)
+    // A chat with a checkout of its own: the runs start from its branch, which has the code
+    // the prompt speaks of and is where Keep puts the changes.
+    if (
+      !request.baseRef &&
+      request.sourceThreadId &&
+      this.#reads.folder(request.sourceThreadId) !== undefined
+    ) {
+      if (!startTarget.branch) throw new Error(CHAT_NOT_ON_A_BRANCH)
+      request = { ...request, baseRef: startTarget.branch }
+    }
     const id = crypto.randomUUID()
     this.#table.add({
       id,

@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CHAT_NOT_ON_A_BRANCH,
   lastTurnFailure,
   RUN_INTERRUPTED,
   RUN_STOPPED_BEFORE_START,
@@ -564,6 +565,34 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     await groups.keep(started.id, started.runs[0]!.threadId!)
     expect(readFileSync(path.join(source.workPath, 'file.txt'), 'utf8')).toBe('run\n')
     expect(hashFolder(repo)).toBe(repoBefore)
+  })
+
+  it('starts from the branch of a source chat that has its own checkout', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const source = await fake.starts.startChat({
+      projectPath: repo,
+      setup: { provider: 'codex' },
+      name: 'The chat',
+    })
+    const checkout = fake.checkouts.get(source)!
+    fake.folders.set(source, checkout.path)
+    writeFileSync(path.join(checkout.path, 'new.test.txt'), 'the test we just added\n')
+    git(checkout.path, 'add', '.')
+    git(checkout.path, 'commit', '-m', 'add a test')
+    const request = { projectPath: repo, prompt: PROMPT, sourceThreadId: source }
+
+    const group = await startAll(groups, { ...request, runs: [{ provider: 'codex' }] }, fake.starts)
+    expect(group.baseRef).toBe(checkout.branch)
+    expect(group.runs[0]?.baseCommit).toBe(git(checkout.path, 'rev-parse', 'HEAD'))
+    expect(existsSync(path.join(group.runs[0]!.checkout!, 'new.test.txt'))).toBe(true)
+
+    // Not on a branch, there is nothing the runs and Keep could both mean.
+    git(checkout.path, 'checkout', '--detach')
+    await expect(
+      groups.start({ ...request, runs: [{ provider: 'codex' }] }, fake.starts),
+    ).rejects.toThrow(CHAT_NOT_ON_A_BRANCH)
   })
 
   it('says why the last turn failed: the server error or the agent error row, first line', () => {
