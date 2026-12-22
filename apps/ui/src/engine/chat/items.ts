@@ -393,6 +393,13 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
  * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  // The log gave the first and last part of a long text. One that still runs changes anyway.
+  const part = item.shortened?.text !== undefined || item.shortened?.summary !== undefined
+  const row = rowOfTool(id, item, cwd)
+  return part && item.status !== 'started' ? { ...row, more: true } : row
+}
+
+function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
     const detail = oneLine(item.command ?? '')

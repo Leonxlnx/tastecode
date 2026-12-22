@@ -226,11 +226,15 @@ export function createCheckpoints<C extends Restorable>(deps: {
           // Only the newest change, as it stands: the server checks the same.
           if (!last?.diff || `turn:${last.turnId}` !== message.turn)
             throw new Error('These changes can’t be undone any more.')
-          await request('thread.undoTurnChanges', {
-            threadId,
-            turnId: last.turnId,
-            expectedDiff: last.diff,
-          })
+          let expectedDiff = last.diff
+          if (last.whole !== undefined) {
+            // The log gave only a part of it, and the server compares all of it.
+            const { diff } = await request('thread.turnDiff', { threadId, turnId: last.turnId })
+            if (diff.length !== last.whole)
+              throw new Error('These changes can’t be undone any more.')
+            expectedDiff = diff
+          }
+          await request('thread.undoTurnChanges', { threadId, turnId: last.turnId, expectedDiff })
           return undefined
         })
     }

@@ -120,6 +120,10 @@ export type ClientMessage =
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
+  /** A row whose text came shortened (`more`) is opened: it's answered with the row again,
+      whole. With `file`, `item` is a turn's line and one of its files is opened: every step of
+      the turn that changed the file. */
+  | { type: 'chat.whole'; chat: string; item: string; file?: string }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under
@@ -601,6 +605,9 @@ export type ChatItem =
       always?: string
       output?: string
       cut?: boolean
+      /** `output` and `hunks` are only the first and last part of it: `chat.whole` asks for
+          the rest once it's looked at. */
+      more?: boolean
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string

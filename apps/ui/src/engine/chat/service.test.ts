@@ -682,6 +682,51 @@ describe('chat.open', () => {
     expect(whole?.items[2]).toBe(first?.items[0])
   })
 
+  it('reads a step whole when its row is opened, once', async () => {
+    const step = (words: string, shortened?: { text: number }) => ({
+      id: 'step',
+      turnId: 't1',
+      type: 'command' as const,
+      status: 'completed' as const,
+      command: 'pnpm test',
+      text: words,
+      createdAt: 1001,
+      ...(shortened ? { shortened } : {}),
+    })
+    const { service, of, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          {
+            seq: 2,
+            event: {
+              type: 'item.completed',
+              item: step('first\n… 9 more characters …\nlast', { text: 21 }),
+            },
+          },
+          { seq: 3, event: { type: 'turn.completed', turnId: 't1', status: 'completed' } },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 3 },
+      }),
+      'thread.item': () => ({ item: step('first\nthe middle\nlast') }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items[0]).toMatchObject({ id: 'step', more: true })
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    await wait()
+    expect(asked('thread.item')).toEqual([{ threadId: 'th-1', itemId: 'step' }])
+    const [event] = of('chat.events').at(-1)!.events
+    expect(event).toMatchObject({ item: { id: 'step', output: 'first\nthe middle\nlast' } })
+    expect(event).not.toHaveProperty('item.more')
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    await wait()
+    expect(asked('thread.item')).toHaveLength(1)
+  })
+
   it('says a chat the server does not have is missing', async () => {
     const { service, of } = engine()
     await wait()

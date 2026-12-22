@@ -694,6 +694,9 @@ export function createChatService(deps: {
 
   /* ---------- Opening ---------- */
 
+  /** The steps being read whole (`chat.whole`). */
+  const readingWhole = new Set<string>()
+
   function open(ui: string) {
     const known = chats.get(ui)
     if (known) {
@@ -804,7 +807,7 @@ export function createChatService(deps: {
       // the newest turn's plan doesn't turn it back on (the tester saw the chip go back to
       // Plan after a switch to Full access in a plan turn).
       if (chat.mirror.planWasChosen) mirror.keepPlanChoice()
-      mirror.replay(history.events)
+      mirror.replay(history.events, history.page?.opening)
       if (history.page) mirror.cursor = Math.max(mirror.cursor ?? 0, history.page.snapshotSeq)
       // What happened while the log was read: only what's after it counts.
       mirror.replay(chat.buffer)
@@ -904,17 +907,36 @@ export function createChatService(deps: {
         })
         // The conversation changed under the paging: read it again from its end.
         if (page.reset) return void load(chat)
-        // A page holds whole turns, so it reads on its own.
         const part = new ChatMirror({ cwd: chat.folder, setup: chat.mirror.info.setup, noticeText })
-        part.replay(page.events)
+        part.replay(page.events, page.page?.opening)
         chat.older = page.page?.olderCursor ?? null
-        chat.mirror.prepend(part.history().items, part.info)
+        chat.mirror.join(part)
         if (!all) break
       }
       chat.mirror.patchInfo({ older: chat.older !== null })
       flush(chat)
     } finally {
       chat.paging = false
+    }
+  }
+
+  /** Reads the steps behind a row that was opened, where the log gave only a part of them. */
+  async function whole(chat: Open, id: string, file: string | undefined): Promise<void> {
+    const threadId = chat.thread
+    if (!threadId) return
+    for (const { row, item } of chat.mirror.shortened(id, file)) {
+      const key = `${threadId}:${item}`
+      if (readingWhole.has(key)) continue
+      readingWhole.add(key)
+      try {
+        const step = await request('thread.item', { threadId, itemId: item })
+        chat.mirror.whole(row, step.item)
+        flush(chat)
+      } catch {
+        // The row keeps the part it has, and asks again the next time it's opened.
+      } finally {
+        readingWhole.delete(key)
+      }
     }
   }
 
@@ -1767,6 +1789,11 @@ export function createChatService(deps: {
       case 'chat.older': {
         const chat = chats.get(message.chat)
         if (chat) void older(chat, message.all === true).catch(() => undefined)
+        return
+      }
+      case 'chat.whole': {
+        const chat = chats.get(message.chat)
+        if (chat) void whole(chat, message.item, message.file)
         return
       }
       case 'chat.send':

@@ -56,6 +56,7 @@ import {
   PULL_REQUEST,
   took,
   useBullets,
+  wholeStep,
   wordsOf,
 } from './store'
 import {
@@ -325,6 +326,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut)
   const open = asking ? body : opened && body
+  // A long output comes as its first and last part: the rest is read once it's looked at.
+  const unread = open && item.more === true
+  useEffect(() => {
+    if (unread) wholeStep(chat, item.id)
+  }, [unread, chat, item.id])
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
@@ -1216,9 +1222,26 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
 const nameOf = baseName
 const dirOf = dirName
 
-function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatHunk[] }) {
+function FileRow({
+  id,
+  chat,
+  turn,
+  file,
+  hunks,
+}: {
+  id: string
+  chat?: string | undefined
+  turn: string
+  file: ChatFile
+  hunks: ChatHunk[]
+}) {
   const [open, setOpen] = useOpen(id)
   const has = hunks.length > 0
+  const shown = open && has
+  // Long changes come as their first and last part: the rest is read once it's looked at.
+  useEffect(() => {
+    if (shown && chat) wholeStep(chat, turn, file.path)
+  }, [shown, chat, turn, file.path])
   // The file in the chat's folder: Ctrl, Shift and the right button open it (features/links).
   const named = inFolder(useContext(FilesRoot), file.path)
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
@@ -1335,6 +1358,8 @@ export function Turn({
               <FileRow
                 key={file.path}
                 id={`file:${item.id}:${file.path}`}
+                chat={chat}
+                turn={item.id}
                 file={file}
                 hunks={patches.get(file.path) ?? []}
               />

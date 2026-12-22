@@ -565,6 +565,11 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
 export const olderChat = (chat: string, all = false) =>
   send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
 
+/** Asks for all of a step's text, whose row has only a part of it (`more`); with `file`, for
+    all of what a turn did to one of its files. */
+export const wholeStep = (chat: string, item: string, file?: string) =>
+  send({ type: 'chat.whole', chat, item, ...(file === undefined ? {} : { file }) })
+
 /** How long `wholeChat` waits for a long chat's earlier turns before it gives what came. */
 const WHOLE_WAIT_MS = 15_000
 
