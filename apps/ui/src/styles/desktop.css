@@ -7531,7 +7531,7 @@ button.yl-usage__use {
 }
 
 .yl-seg__tab:hover,
-.yl-seg__tab[aria-selected='true'] {
+.yl-seg__tab:is([aria-selected='true'], [aria-checked='true']) {
   color: var(--nd-text);
 }
 

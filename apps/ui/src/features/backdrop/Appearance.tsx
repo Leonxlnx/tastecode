@@ -38,7 +38,7 @@ import {
   usePictureLook,
 } from './picture'
 import { BackdropEffect } from './BackdropEffect'
-import { GRADIENT_PICTURES } from './GradientBackdrop'
+import { GRADIENT_PICTURES, GradientBackdrop } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
 import { useEditing } from '../themes/editor'
 import {
@@ -274,6 +274,8 @@ export function AppearanceNavIcon({ size = 16 }: { size?: number }) {
 
 /** The gradient's framings as small pictures of themselves, one to choose. */
 function LookTiles({ value }: { value: GradientLook }) {
+  // By day the page draws them pale, which the kept pictures do not show.
+  const day = useShownLook() === 'light'
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const at = Math.max(
     0,
@@ -302,7 +304,13 @@ function LookTiles({ value }: { value: GradientLook }) {
           className="yl-bg__look"
           onClick={() => setBackdrop({ look: one.id })}
         >
-          <img src={GRADIENT_PICTURES[one.id]} alt="" draggable={false} />
+          <span className="yl-bg__look-picture">
+            {day ? (
+              <GradientBackdrop look={one.id} />
+            ) : (
+              <img src={GRADIENT_PICTURES[one.id]} alt="" draggable={false} />
+            )}
+          </span>
           <span>{one.label}</span>
         </button>
       ))}

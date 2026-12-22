@@ -112,6 +112,13 @@ describe('Settings › Appearance', () => {
     const config = await open()
     const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
     expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
+    // By day they are drawn, pale as the page is; at night the kept pictures are the same.
+    const drawn = () =>
+      tiles.map((t) => t.querySelector<HTMLElement>('.yl-backdrop')?.dataset['look'])
+    expect(drawn()).toEqual(['logo', 'right', 'horizon'])
+    const { setThemeChoice } = await import('../../theme')
+    await act(async () => setThemeChoice('dark'))
+    expect(drawn()).toEqual([undefined, undefined, undefined])
     expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
     await act(async () => {
       tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
