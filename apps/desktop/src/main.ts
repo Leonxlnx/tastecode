@@ -97,6 +97,7 @@ import {
   isRendererFileUrl,
   rendererFileUrl,
 } from './own-renderer.js'
+import { canHideWindows, OwnWindowsHidden } from './own-windows-hidden.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -456,6 +457,7 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+let computerUsePill: BrowserWindow | undefined
 /** Over every app while an agent uses the computer, with the key that stops it. */
 const computerUseOverlay = new ComputerUseOverlay({
   words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
@@ -489,6 +491,7 @@ const computerUseOverlay = new ComputerUseOverlay({
     // The agent's clicks go to the app under it, and its screenshots do not show it.
     window.setIgnoreMouseEvents(true)
     window.setContentProtection(true)
+    computerUsePill = window
     if (process.platform === 'darwin')
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -516,10 +519,19 @@ const computerUseOverlay = new ComputerUseOverlay({
 app.once('will-quit', () => computerUseOverlay.dispose())
 /** The app's notifications wait while an agent uses the computer (they name chats). */
 const toastHold = new ToastHold()
-/** The pill (and the held notifications) follow the server's word on computer use. */
+/** This app's windows are left out of the agent's screenshots, before it takes the first one. */
+const ownWindowsHidden = new OwnWindowsHidden(() =>
+  BrowserWindow.getAllWindows().filter((window) => window !== computerUsePill),
+)
+if (canHideWindows(process.platform, process.getSystemVersion()))
+  // A window created meanwhile: once its creator is done with it (the pill is known by then).
+  app.on('browser-window-created', () => setImmediate(() => ownWindowsHidden.update()))
+/** The pill, the held notifications and the hidden windows follow the server's word on
+    computer use. */
 function showComputerUse(using: boolean): boolean {
   const up = computerUseOverlay.update(using)
   toastHold.setHeld(up)
+  if (canHideWindows(process.platform, process.getSystemVersion())) ownWindowsHidden.set(up)
   return up
 }
 let waitingForUpdateCleanup = false
