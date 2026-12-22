@@ -24,6 +24,17 @@ const IMAGE_LINE = /^!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)$/
     contacts that host, so it is never asked for. */
 const OTHER_COMPUTER = /^(?:[\\/]{2}|[\\/]net[\\/])/i
 
+/** Also where the system ends up on the way there: `/usr/../net/host` is `/net/host`. */
+function onOtherComputer(file: string): boolean {
+  if (OTHER_COMPUTER.test(file)) return true
+  const parts: string[] = []
+  for (const part of file.split(/[\\/]+/)) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  return /^[\\/]/.test(file) && OTHER_COMPUTER.test(`/${parts.join('/')}`)
+}
+
 /** A Markdown image source as a path on the computer the chat runs on: `/tmp/a.png`,
     `C:\Shots\a.png`, a `file:` URL; nothing for a web or network address. */
 export function localPath(source: string): string | undefined {
@@ -32,7 +43,7 @@ export function localPath(source: string): string | undefined {
       const url = new URL(source)
       if (url.host && url.host !== 'localhost') return undefined
       const file = decodeURIComponent(url.pathname)
-      if (OTHER_COMPUTER.test(file)) return undefined
+      if (onOtherComputer(file)) return undefined
       return /^\/[a-z]:\//i.test(file) ? file.slice(1) : file
     } catch {
       return undefined
@@ -44,7 +55,7 @@ export function localPath(source: string): string | undefined {
   } catch {
     // A stray % in a real file name: the path as written.
   }
-  if (OTHER_COMPUTER.test(decoded)) return undefined
+  if (onOtherComputer(decoded)) return undefined
   return decoded.startsWith('/') || /^[a-z]:[\\/]/i.test(decoded) ? decoded : undefined
 }
 
