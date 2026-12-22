@@ -51,6 +51,41 @@ describe('a new project with git', () => {
     })
   })
 
+  // The folder stayed, in no list, and making it again said it was already there.
+  it('takes the folder away again when it is called off while git sets it up', async () => {
+    const stop = new AbortController()
+    const path = join(parent, 'shop')
+    runGit.mockImplementation(
+      (_args: string[], { signal }: { signal: AbortSignal }) =>
+        new Promise((_done, fail) => {
+          mkdirSync(join(path, '.git', 'refs'), { recursive: true })
+          signal.addEventListener('abort', () => fail(new Error('ended')))
+        }),
+    )
+    const making = createProject(parent, 'shop', true, stop.signal)
+    await vi.waitFor(() => expect(existsSync(join(path, '.git', 'refs'))).toBe(true))
+    stop.abort()
+    await expect(making).resolves.toEqual({ error: 'The project was cancelled.' })
+    expect(readdirSync(parent)).toEqual([])
+    // Only the one that was called off: no second try with an older git's words.
+    expect(runGit).toHaveBeenCalledOnce()
+  })
+
+  it('leaves a called-off folder there when something was put in it meanwhile', async () => {
+    const stop = new AbortController()
+    const path = join(parent, 'shop')
+    runGit.mockImplementation(async () => {
+      mkdirSync(join(path, '.git'))
+      writeFileSync(join(path, 'notes.txt'), 'mine')
+      stop.abort()
+      return { stdout: '', stderr: '' }
+    })
+    await expect(createProject(parent, 'shop', true, stop.signal)).resolves.toEqual({
+      error: 'The project was cancelled.',
+    })
+    expect(readdirSync(path)).toEqual(['notes.txt'])
+  })
+
   it('runs no git for a plain folder', async () => {
     expect(await createProject(parent, 'shop', false)).toEqual({ path: join(parent, 'shop') })
     expect(runGit).not.toHaveBeenCalled()

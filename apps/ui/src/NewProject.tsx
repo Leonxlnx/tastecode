@@ -165,14 +165,15 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         ? { path: folder }
         : kind === 'clone'
           ? await cloneProject(parent, url.trim(), name.trim() || undefined, calledOff.signal)
-          : await createProject(parent, finalName, git)
-    // Cancelled meanwhile: nothing is added and nothing is opened.
-    if (calledOff.signal.aborted) return
+          : await createProject(parent, finalName, git, calledOff.signal)
     if (!made.path) {
+      // Cancelled meanwhile: the folder is gone again and the sheet is closed.
+      if (calledOff.signal.aborted) return
       setBusy(false)
       setError(made.error ?? 'That didn’t work.')
       return
     }
+    // Also when the cancel came too late to stop it: a folder that is there is listed.
     await addFolder(made.path, icon, color)
     if (calledOff.signal.aborted) return
     setBusy(false)

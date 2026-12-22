@@ -162,8 +162,8 @@ function serve(port: MessagePortMain): void {
   let unwatch: (() => void) | null = null
   const recording = new Set<string>()
   let stopSignIn: (() => void) | null = null
-  /** The clones under way, by the id each was asked for with. */
-  const clones = new Map<string, { stop: AbortController; made: Promise<void> }>()
+  /** The projects being made or cloned, by the id each was asked for with. */
+  const making = new Map<string, { stop: AbortController; made: Promise<void> }>()
   let unwatchProfile: (() => void) | null = null
   let unwatchBackground: (() => void) | null = null
 
@@ -446,9 +446,14 @@ function serve(port: MessagePortMain): void {
         break
       case 'project.create': {
         const { id, parent, name, git } = message
-        void createProject(String(parent), String(name), git === true).then((made) =>
-          send({ type: 'project.made', id, ...made }),
+        const stop = new AbortController()
+        const made = createProject(String(parent), String(name), git === true, stop.signal).then(
+          (made) => {
+            making.delete(id)
+            send({ type: 'project.made', id, ...made })
+          },
         )
+        making.set(id, { stop, made })
         break
       }
       case 'project.clone': {
@@ -460,14 +465,14 @@ function serve(port: MessagePortMain): void {
           typeof name === 'string' ? name : undefined,
           stop.signal,
         ).then((made) => {
-          clones.delete(id)
+          making.delete(id)
           send({ type: 'project.made', id, ...made })
         })
-        clones.set(id, { stop, made })
+        making.set(id, { stop, made })
         break
       }
       case 'project.cancel':
-        clones.get(message.id)?.stop.abort()
+        making.get(message.id)?.stop.abort()
         break
       case 'profile.watch':
         unwatchProfile ??= hostProfile().watch((profile) =>
@@ -509,11 +514,11 @@ function serve(port: MessagePortMain): void {
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()
-    // The sheet that waits for a clone goes with the window, so nobody would get the project.
-    for (const { stop } of clones.values()) stop.abort()
+    // The sheet that waits for a project goes with the window, so nobody would get it.
+    for (const { stop } of making.values()) stop.abort()
     const ending = [
       ...[...terminals.values()].map(endTerminal),
-      ...[...clones.values()].map(({ made }) => made),
+      ...[...making.values()].map(({ made }) => made),
     ]
     terminals.clear()
     pending.clear()

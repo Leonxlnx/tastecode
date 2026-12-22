@@ -17,8 +17,19 @@ const cloneProject = vi.hoisted(() =>
   >(),
 )
 
+const createProject = vi.hoisted(() =>
+  vi.fn<
+    (
+      parent: string,
+      name: string,
+      git: boolean,
+      signal?: AbortSignal,
+    ) => Promise<{ path?: string; error?: string; note?: string }>
+  >(),
+)
+
 vi.mock('./connect', () => ({
-  createProject: vi.fn(async () => made.value),
+  createProject,
   cloneProject,
   projectsHome: vi.fn(async () => 'E:/code'),
 }))
@@ -47,6 +58,8 @@ describe('New project', () => {
     root = createRoot(page)
     closeNewProject.mockReset()
     addFolder.mockClear()
+    createProject.mockReset().mockImplementation(async () => made.value)
+    cloneProject.mockReset()
   })
   afterEach(async () => {
     await act(async () => root.unmount())
@@ -97,7 +110,7 @@ describe('New project', () => {
     })
 
   // The clone went on and, once done, added the project and opened a new chat.
-  it('calls the clone off when it is closed, and adds nothing when git answers', async () => {
+  it('calls the clone off when it is closed, and adds nothing', async () => {
     let answer = (_made: { path?: string; error?: string }) => {}
     cloneProject.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     const done = vi.fn()
@@ -112,11 +125,42 @@ describe('New project', () => {
     expect(signal.aborted).toBe(false)
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__cancel')!.click())
     expect(signal.aborted).toBe(true)
-    await act(async () => answer({ path: 'E:/code/shop' }))
+    await act(async () => answer({ error: 'The clone was cancelled.' }))
     await settle()
     expect(closeNewProject).toHaveBeenCalledOnce()
     expect(addFolder).not.toHaveBeenCalled()
     expect(done).not.toHaveBeenCalled()
+  })
+
+  const cancelWhileCreating = async () => {
+    let answer = (_made: { path?: string; error?: string }) => {}
+    createProject.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const { done } = await create()
+    const signal = createProject.mock.calls[0]![3]!
+    expect(signal.aborted).toBe(false)
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-np__cancel')!.click())
+    expect(signal.aborted).toBe(true)
+    await settle()
+    return {
+      done,
+      answer: (made: { path?: string; error?: string }) => act(async () => answer(made)),
+    }
+  }
+
+  // The folder was made all the same, and was in no list.
+  it('calls a new folder off too when it is closed', async () => {
+    const { done, answer } = await cancelWhileCreating()
+    await answer({ error: 'The project was cancelled.' })
+    expect(addFolder).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+  })
+
+  it('lists a folder that was already made when the cancel came, and opens nothing', async () => {
+    const { done, answer } = await cancelWhileCreating()
+    await answer({ path: 'E:/code/shop' })
+    expect(addFolder).toHaveBeenCalledOnce()
+    expect(done).not.toHaveBeenCalled()
+    expect(closeNewProject).toHaveBeenCalledOnce()
   })
 
   it('takes Enter and Escape of an input method as typing', async () => {

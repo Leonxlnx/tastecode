@@ -48,29 +48,44 @@ function badName(name: string) {
   return null
 }
 
-export async function createProject(parent: string, name: string, git: boolean) {
+/** Makes a new folder, with a repository in it if asked to. Aborted, it goes again. */
+export async function createProject(
+  parent: string,
+  name: string,
+  git: boolean,
+  signal?: AbortSignal,
+) {
   const trimmed = name.trim()
   const why = badName(trimmed)
   if (why) return { error: why }
   if (!isAbsolute(parent) || !isFolder(parent)) return { error: 'That place isn’t a folder.' }
-  const path = join(parent, trimmed)
-  if (existsSync(path)) return { error: `${trimmed} is already there.` }
-  try {
-    await mkdir(path)
-  } catch {
-    return { error: 'The folder couldn’t be made there.' }
-  }
+  const made = await makeFolder(parent, trimmed)
+  if ('error' in made) return made
+  const { path } = made
   if (git) {
+    const options = { cwd: path, timeout: 10_000, ...(signal ? { signal } : {}) }
     try {
-      await runGit(['init', '-b', 'main'], { cwd: path, timeout: 10_000 })
+      await runGit(['init', '-b', 'main'], options)
     } catch (error) {
+      if (signal?.aborted) return await undoCreate(made)
       // The project is made either way; without git it says so (Changes says how to get git).
       if (gitMissing(error))
         return { path, note: `Git isn’t installed, so ${trimmed} was made without a repository.` }
-      await runGit(['init'], { cwd: path, timeout: 10_000 }).catch(() => undefined)
+      await runGit(['init'], options).catch(() => undefined)
     }
   }
+  if (signal?.aborted) return await undoCreate(made)
   return { path }
+}
+
+/** A new project called off: its repository goes, and the folder with it unless something
+    else was put in there meanwhile. */
+async function undoCreate(made: NewFolder) {
+  if (await isStill(made)) {
+    await remove(join(made.path, '.git'))
+    await rmdir(made.path).catch(() => {})
+  }
+  return { error: 'The project was cancelled.' }
 }
 
 /** runGit's failure when there is no git to run (git.ts `missing`, or execFile's own). */
@@ -110,6 +125,9 @@ async function makeFolder(parent: string, name: string): Promise<NewFolder | Ref
     return { error: 'The folder couldn’t be made there.' }
   }
 }
+
+const remove = (path: string) =>
+  rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
 
 /** Whether the folder in that place is still the one made here: only that one is removed. */
 const isStill = async ({ path, id }: NewFolder) => (await idOf(path).catch(() => '')) === id
@@ -163,9 +181,6 @@ export async function cloneProject(
 
 /** A clone called off: git has ended, and what it left goes. */
 async function undoClone(made: NewFolder) {
-  if (await isStill(made))
-    await rm(made.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
-      () => {},
-    )
+  if (await isStill(made)) await remove(made.path)
   return { error: 'The clone was cancelled.' }
 }
