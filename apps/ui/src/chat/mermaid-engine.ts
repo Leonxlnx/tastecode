@@ -7,7 +7,8 @@
  * Nothing in a diagram's text may run or reach out: Mermaid runs with securityLevel strict
  * (labels as plain SVG text, no links, no click handlers) and the diagram can't change that
  * or the look from inside (`secure` below); what it hands back is cleaned once more here
- * (`clean`) before it is put into the page as elements, never as HTML.
+ * (`clean`) before it is put into the page as elements, never as HTML. A diagram that names
+ * something to load isn't drawn at all (`loadsSomething`).
  */
 import type { MermaidConfig } from 'mermaid'
 
@@ -342,6 +343,28 @@ export function protectLabels(source: string): string {
     .join('\n')
 }
 
+/**
+ * Whether a diagram asks for something to be loaded: a picture in a node (`A@{ img: "…" }`),
+ * an icon on a participant (`properties A: {"icon": "…"}`), a `url(…)` or `@import` in a style.
+ * Mermaid loads these while it draws, in the page and before `clean` sees the drawing, and the
+ * packaged page's policy lets a `file://host/…` picture through, which contacts that host.
+ * Such a diagram stays its source. A name can be written around (escapes in the node's YAML or
+ * in a style, a directive Mermaid takes out of the middle of a word), so those count as well.
+ */
+export function loadsSomething(source: string): boolean {
+  if (/\b(?:url|image-set)\([^)]*[:/\\]|@import\b/i.test(source)) return true
+  if (/(?:^|[\n;])[ \t]*(?:classDef|style|linkStyle|Update\w*Style)\b[^\n]*\\/i.test(source))
+    return true
+  if (/\S[ \t]*%%\{/.test(source) && /@\{|\b(?:properties|classDef|style)\b/i.test(source))
+    return true
+  if (source.includes('@{') && (/\bimg\b/i.test(source) || /\\(?:[xu]|\r?\n)/i.test(source)))
+    return true
+  return (
+    /^[ \t]*sequenceDiagram\b/im.test(source) &&
+    /(?:^|[\n;])[ \t]*properties\s[^\n]*:\s*\{/i.test(source)
+  )
+}
+
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 /** Entities left as literal text in the drawing's labels, back to the characters they name. */
@@ -434,6 +457,10 @@ export function drawDiagram(
   const key = keyOf(look, source)
   const before = keptDiagram(look, source)
   if (before) return Promise.resolve(before)
+  if (loadsSomething(source)) {
+    keep(key, 'failed')
+    return Promise.resolve('failed')
+  }
   const job = turn.then(async (): Promise<SVGSVGElement | 'failed'> => {
     const again = keptDiagram(look, source)
     if (again) return again
