@@ -27,6 +27,11 @@ import { Tip } from '../Tip'
 
 type Known = { key: string; state?: PrState; error?: string }
 
+/** Its base holds it back (a review or check it requires, or commits it lacks): there is
+    something for Merge when ready to wait for. Waiting solves no conflicts. */
+const waits = (state: PrState) =>
+  (state.merge === 'blocked' || state.merge === 'behind') && state.mergeable !== 'conflicts'
+
 /** What the line says and offers, for where the pull request stands. */
 type Line = {
   title: string
@@ -204,7 +209,9 @@ export function PrActions({
         ...(state.checks > 0
           ? [{ id: 'rerun', label: 'Run all checks again', icon: <RefreshIcon /> }]
           : []),
-        ...(state.canPush && !state.draft
+        // Only while its base holds it back: GitHub merges a pull request that lacks nothing at
+        // once, and that is Merge's to ask about.
+        ...(state.canPush && !state.draft && (state.autoMerge || waits(state))
           ? [
               {
                 id: 'auto',

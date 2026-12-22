@@ -336,6 +336,10 @@ const RawFileSchema = z.object({
   blob_url: z.string().optional(),
 })
 const AccountSchema = z.object({ login: z.string().optional() })
+const MergeStateSchema = z.object({
+  id: z.string().min(1),
+  mergeStateStatus: z.string().nullable().optional(),
+})
 const CheckRunSchema = z.object({
   bucket: z.string().optional(),
   link: z.string().optional(),
@@ -362,6 +366,14 @@ const SEARCH_QUERY =
 // merge filters read it, so each search page reads its merge states by ID.
 const MERGE_STATE_QUERY =
   'query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{id mergeStateStatus}}}'
+
+const ENABLE_AUTO_MERGE_MUTATION =
+  'mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}'
+
+/** The merge states in which GitHub merges now: nothing the base requires is missing. */
+const MERGEABLE_NOW: ReadonlySet<string> = new Set(['CLEAN', 'HAS_HOOKS', 'UNSTABLE'])
+const NOTHING_TO_WAIT_FOR =
+  'It can be merged now: its base branch requires nothing more. Use Merge instead.'
 
 const REVIEW_THREADS_QUERY =
   'query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide comments(first:100){totalCount nodes{id databaseId body createdAt updatedAt url author{login}}}}pageInfo{hasNextPage endCursor}}}}}'
@@ -738,30 +750,25 @@ export class PullRequestService {
       }
 
       case 'merge':
+        await this.#run([
+          'pr',
+          'merge',
+          url,
+          `--${action.method}`,
+          '--match-head-commit',
+          action.expectedHeadOid,
+          ...(action.deleteBranch ? ['--delete-branch'] : []),
+        ]).catch((cause: unknown) => {
+          throw mergeFailure(cause)
+        })
+        message = 'Pull request merged'
+        break
+
       case 'enable_auto_merge':
-        try {
-          await this.#run([
-            'pr',
-            'merge',
-            url,
-            ...(action.type === 'enable_auto_merge' ? ['--auto'] : []),
-            `--${action.method}`,
-            '--match-head-commit',
-            action.expectedHeadOid,
-            ...(action.type === 'merge' && action.deleteBranch ? ['--delete-branch'] : []),
-          ])
-        } catch (cause) {
-          if (
-            cause instanceof Error &&
-            /head.*(?:match|changed|modified|moved)|(?:commit|sha).*mismatch/i.test(cause.message)
-          ) {
-            throw new Error(
-              'The pull request head changed since you reviewed it. Review the latest commits before merging.',
-            )
-          }
-          throw cause
-        }
-        message = action.type === 'merge' ? 'Pull request merged' : 'Auto-merge enabled'
+        await this.#enableAutoMerge(url, action).catch((cause: unknown) => {
+          throw mergeFailure(cause)
+        })
+        message = 'Auto-merge enabled'
         break
 
       case 'disable_auto_merge':
@@ -772,6 +779,35 @@ export class PullRequestService {
 
     this.#invalidate(repository, number, action)
     return { message }
+  }
+
+  /**
+   * `gh pr merge --auto` drops `--auto` and merges at once when nothing the base requires is
+   * missing, also while other checks run or have failed. So this asks GitHub for the auto-merge
+   * itself, which never merges, and says so when there is nothing to wait for.
+   */
+  async #enableAutoMerge(
+    url: string,
+    action: Extract<PullRequestAction, { type: 'enable_auto_merge' }>,
+  ): Promise<void> {
+    const { id, mergeStateStatus } = parseJson(
+      await this.#run(['pr', 'view', url, '--json', 'id,mergeStateStatus']),
+      'pull-request merge state',
+      MergeStateSchema,
+    )
+    if (MERGEABLE_NOW.has(mergeStateStatus ?? '')) throw new Error(NOTHING_TO_WAIT_FOR)
+    await this.#run([
+      'api',
+      'graphql',
+      '-f',
+      `query=${ENABLE_AUTO_MERGE_MUTATION}`,
+      '-f',
+      `id=${id}`,
+      '-f',
+      `method=${action.method.toUpperCase()}`,
+      '-f',
+      `head=${action.expectedHeadOid}`,
+    ])
   }
 
   async #loadMetadataOptions(repository: string): Promise<PullRequestMetadataOptions> {
@@ -1497,6 +1533,26 @@ function actionChangesReviewThreads(action: PullRequestAction): boolean {
     ((action.type === 'update_comment' || action.type === 'delete_comment') &&
       action.kind === 'review')
   )
+}
+
+/** Why GitHub did not merge, or did not take the auto-merge, in words the user can act on. */
+function mergeFailure(cause: unknown): Error {
+  const error = cause instanceof Error ? cause : new Error(String(cause))
+  const { message } = error
+  if (/head.*(?:match|changed|modified|moved)|(?:commit|sha).*mismatch/i.test(message)) {
+    return new Error(
+      'The pull request head changed since you reviewed it. Review the latest commits before merging.',
+    )
+  }
+  if (/is in (?:clean|unstable|has_hooks) status/i.test(message)) {
+    return new Error(NOTHING_TO_WAIT_FOR)
+  }
+  if (/auto.?merge is not allowed/i.test(message)) {
+    return new Error(
+      'This repository does not merge pull requests by itself. Turn on “Allow auto-merge” in its GitHub settings.',
+    )
+  }
+  return error
 }
 
 async function runApiMutation(

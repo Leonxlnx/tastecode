@@ -690,6 +690,8 @@ describe('PullRequestService', () => {
           },
         ])
       }
+      if (args[0] === 'pr' && args[1] === 'view')
+        return JSON.stringify({ id: 'PR_7', mergeStateStatus: 'BLOCKED' })
       return ''
     }
     const service = new PullRequestService({ run, installed: async () => true })
@@ -841,8 +843,21 @@ describe('PullRequestService', () => {
       args: ['pr', 'merge', url, '--squash', '--match-head-commit', 'abc123', '--delete-branch'],
       stdin: undefined,
     })
+    // Never `gh pr merge --auto`, which merges at once when nothing is required.
+    expect(calls.some(({ args }) => args.includes('--auto'))).toBe(false)
     expect(calls).toContainEqual({
-      args: ['pr', 'merge', url, '--auto', '--rebase', '--match-head-commit', 'abc123'],
+      args: [
+        'api',
+        'graphql',
+        '-f',
+        expect.stringContaining('enablePullRequestAutoMerge('),
+        '-f',
+        'id=PR_7',
+        '-f',
+        'method=REBASE',
+        '-f',
+        'head=abc123',
+      ],
       stdin: undefined,
     })
     expect(calls).toContainEqual({
@@ -891,7 +906,10 @@ describe('PullRequestService', () => {
   it.each(['merge', 'enable_auto_merge'] as const)(
     'explains a moved head without retrying %s',
     async (type) => {
-      const run = vi.fn<GhRunner>(async () => {
+      const writes: string[][] = []
+      const run = vi.fn<GhRunner>(async (args) => {
+        if (args[1] === 'view') return JSON.stringify({ id: 'PR_7', mergeStateStatus: 'BLOCKED' })
+        writes.push(args)
         throw new Error('the head of pull request #7 does not match abc123')
       })
       const service = new PullRequestService({ run })
@@ -903,10 +921,44 @@ describe('PullRequestService', () => {
           deleteBranch: false,
         }),
       ).rejects.toThrow('Review the latest commits before merging')
-      expect(run).toHaveBeenCalledOnce()
-      expect(run.mock.calls[0]?.[0]).toContain('--match-head-commit')
+      expect(writes).toHaveLength(1)
+      expect(writes[0]!.join(' ')).toContain('abc123')
     },
   )
+
+  it.each(['CLEAN', 'HAS_HOOKS', 'UNSTABLE'])(
+    'never turns "merge when ready" into a merge while GitHub would merge now (%s)',
+    async (mergeStateStatus) => {
+      const run = vi.fn<GhRunner>(async () => JSON.stringify({ id: 'PR_7', mergeStateStatus }))
+      const service = new PullRequestService({ run })
+      await expect(
+        service.action('Blueemi/harness', 7, {
+          type: 'enable_auto_merge',
+          method: 'squash',
+          expectedHeadOid: 'abc123',
+        }),
+      ).rejects.toThrow('It can be merged now')
+      // Only the read: nothing was sent that could merge or change it.
+      expect(run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([['pr', 'view']])
+    },
+  )
+
+  it.each([
+    ['Pull request Pull request is in clean status', 'It can be merged now'],
+    ['Auto merge is not allowed for this repository', 'Allow auto-merge'],
+  ])('says why GitHub did not take an auto-merge: %s', async (said, words) => {
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'view') return JSON.stringify({ id: 'PR_7', mergeStateStatus: 'UNKNOWN' })
+      throw new Error(`gh: ${said}`)
+    })
+    await expect(
+      new PullRequestService({ run }).action('Blueemi/harness', 7, {
+        type: 'enable_auto_merge',
+        method: 'merge',
+        expectedHeadOid: 'abc123',
+      }),
+    ).rejects.toThrow(words)
+  })
 
   it('restarts only the runs that have finished when every check is rerun', async () => {
     const run = vi.fn<GhRunner>(async (args) => {
