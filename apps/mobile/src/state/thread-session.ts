@@ -33,7 +33,7 @@ export type ThreadScreenState = {
   elsewhere: boolean
 }
 
-/** Whole turns in the first page; older turns load when asked. */
+/** The turns of the first page, which also ends at a size; older ones load when asked. */
 const NEWEST_TURNS = 12
 const OLDER_TURNS = 20
 /** Streamed text reaches the screen at most this often. */
@@ -132,7 +132,7 @@ export class ThreadSession {
   }
 
   #adopt(result: ResultOf<'thread.history'>): void {
-    const model = modelFrom(result.events)
+    const model = modelFrom(result.events, result.page?.opening)
     const local = this.#model
       .view()
       .items.filter((item) => item.id.startsWith(LOCAL_PREFIX) && item.turnId === '')
@@ -204,7 +204,7 @@ export class ThreadSession {
         await this.load()
         return
       }
-      this.#model.prepend(modelFrom(result.events))
+      this.#model.prepend(modelFrom(result.events, result.page?.opening))
       this.#patch({
         view: this.#model.view(),
         olderCursor: result.page?.olderCursor ?? undefined,
