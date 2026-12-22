@@ -15,7 +15,15 @@
  * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
  * No folder.
  */
-import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
@@ -96,6 +104,7 @@ import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { VisualAnswer } from './visualKit'
 import { atWork, nowWord } from './words'
+import { useLineGlide } from './lineGlide'
 import { REVEAL } from '../system'
 
 /**
@@ -511,8 +520,17 @@ export function ChatView({
   const busy = atWork(data.items, info?.doing)
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
   const [quietSince, setQuietSince] = useState(() => Date.now())
-  // The message the working line stands under (it stays a moment past the turn's end).
+  // The row the working line stood under last (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
+  // What the agent is doing now, in the column right under the message it answers, or under its
+  // reply to that once it set to work (rows.ts): the page is never empty while it works. A turn
+  // that began with no message of yours (carried on) has it at the column's end.
+  // Between the turn's state ending and its last item arriving the line stays (at most a moment):
+  // it gives its place to the turn's own line in the same frame, so the answer does not jump.
+  const nowAfter =
+    (working || lineFor !== null) && last && last.kind !== 'turn'
+      ? lineAfter(rows, starts.at(-1) ?? 0)
+      : undefined
   useEffect(() => {
     if (working || lineFor === null) return
     const timer = setTimeout(() => setLineFor(null), 1500)
@@ -582,6 +600,7 @@ export function ChatView({
   }
   const scroller = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
+  useLineGlide(column, nowAfter)
   const [away, setAway] = useState(false)
   const follower = useRef<Follower | null>(null)
   useEffect(() => {
@@ -903,15 +922,6 @@ export function ChatView({
       (row.kind === 'item' && (row.item.kind === 'text' || row.item.kind === 'turn')),
   )
   const flow = chatflow({ chat: id, working, queue, points })
-  // What the agent is doing now, in the column right under the message it answers (where the
-  // answer comes), its steps appearing under it: the page is never empty while it works. A
-  // turn that began with no message of yours (carried on) has it at the column's end.
-  // Between the turn's state ending and its last item arriving the line stays (at most a moment):
-  // it gives its place to the turn's own line in the same frame, so the answer does not jump.
-  const nowAfter =
-    (working || lineFor !== null) && last && last.kind !== 'turn'
-      ? lineAfter(rows, starts.at(-1) ?? 0)
-      : undefined
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
   const nowLine =
@@ -994,10 +1004,12 @@ export function ChatView({
       />
     )
     // Restore's card goes under a message of yours or a turn's line; the working line under
-    // the message the agent is answering now.
-    return item?.kind === 'user' || item?.kind === 'turn'
-      ? [drawn, flow.card(item.id), item.id === nowAfter ? nowLine : null]
-      : drawn
+    // the row it stands under now. Each keeps its key in the turn's one list: a line that moves
+    // leaves the rows it moves past as they are.
+    const own: ReactNode[] = [drawn]
+    if (item?.kind === 'user' || item?.kind === 'turn') own.push(flow.card(item.id))
+    if (item && item.id === nowAfter) own.push(nowLine)
+    return own
   }
   // The drawn turns (window.ts), each in a box of its own that lays out as if it weren't there.
   const drawTurn = (turn: number) => {
@@ -1007,7 +1019,7 @@ export function ChatView({
     const folded = own.some((row) => row.kind === 'work')
     return (
       <div key={key} data-turn={key} style={{ display: 'contents' }}>
-        {own.map((row) => drawRow(row, folded))}
+        {own.flatMap((row) => drawRow(row, folded))}
       </div>
     )
   }

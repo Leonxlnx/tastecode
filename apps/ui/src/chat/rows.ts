@@ -21,8 +21,12 @@ export type WorkRow = {
   end: TurnEnd
   /** The rows it replaces. */
   from: Row[]
+  /** Of `from`, what the agent said to your message before it set to work: in sight over the
+      line, under the message. */
+  reply: Row[]
   /** What of `from` stays in sight under its line, in order (a plan, a notice, a question
-      still open): drawn as before, between the work and the answer. */
+      still open, a message sent meanwhile and what was said to it): drawn as before, between
+      the work and the answer. */
   kept: Row[]
 }
 
@@ -74,6 +78,8 @@ const folds = (row: Row) =>
 const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
 const isAside = (row: Row) =>
   row.kind === 'item' && (row.item.kind === 'notice' || row.item.kind === 'wrap')
+const onlyThought = (row: Row) =>
+  row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking')
 
 /** Where a turn's own rows begin: after the message it answers (all of them, if more were sent
     before it began), which a notice may stand over. A turn with no message of yours: `start`. */
@@ -87,12 +93,31 @@ function afterMessage(rows: ChatRowOf[], start: number) {
   return from
 }
 
-/** The row the line of the turn under way stands under, `start` being the turn's first: your
-    message. None for a turn that began with no message of yours. */
+/** The agent's first words to your message, said before it set to work (it may have thought
+    first): their place among the rows, or -1. */
+function replyAt(rows: ChatRowOf[], from: number, to = rows.length) {
+  for (let at = from; at < to; at++) {
+    const row = rows[at] as Row
+    if (isAnswer(row)) return at
+    if (!onlyThought(row) && !isAside(row)) return -1
+  }
+  return -1
+}
+
+/**
+ * The row the line of the turn under way stands under, `start` being the turn's first: your
+ * message, and from the moment more than words follows the agent's reply to it, that reply (the
+ * same place the turn's "Worked for" line takes when it ends). None for a turn that began with
+ * no message of yours. Looks at the turn's first rows only.
+ */
 export function lineAfter(rows: ChatRowOf[], start: number) {
   const from = afterMessage(rows, start)
-  const row = from > start ? rows[from - 1] : undefined
-  return row?.kind === 'item' ? row.item.id : undefined
+  if (from === start) return undefined
+  const reply = replyAt(rows, from)
+  let next = reply + 1
+  while (reply >= 0 && next < rows.length && isAnswer(rows[next] as Row)) next++
+  const row = rows[reply >= 0 && next < rows.length ? reply : from - 1] as Row
+  return row.kind === 'item' ? row.item.id : undefined
 }
 
 /**
@@ -100,7 +125,8 @@ export function lineAfter(rows: ChatRowOf[], start: number) {
  * your message and the agent's last words becomes one work row (with nothing between, an
  * empty one: its line still stands over the answer). What must stay in sight (a plan, a
  * notice, a question still open) is not folded: it follows the work's line, in its order,
- * over the answer. Only the
+ * over the answer. So are the agent's words to you: its reply to your message stays right
+ * under it, over the line, and its reply to one sent meanwhile right under that one. Only the
  * turn's tail moves (its answer), and a turn already folded is handed back as the same row
  * when its rows are the same objects (items are never changed in place): a settled turn costs
  * a comparison per row while an answer streams under it, no new arrays.
@@ -116,15 +142,25 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
     was.from.length === to - from &&
     was.from.every((row, i) => row === rows[from + i])
   ) {
-    rows.splice(from, to - from, was, ...was.kept)
+    rows.splice(from, to - from, ...was.reply, was, ...was.kept)
     return
   }
   const inner = rows.slice(from, to) as Row[]
-  const kept = inner.filter((one) => !folds(one))
+  const first = from > start ? replyAt(rows, from, to) : -1
+  const reply = first < 0 ? [] : [rows[first] as Row]
+  const kept: Row[] = []
+  // A message sent meanwhile whose reply is still to come.
+  let asked = false
+  for (const one of inner) {
+    if (reply.includes(one)) continue
+    if (isUserRow(one)) asked = true
+    if (!folds(one) || (asked && isAnswer(one))) kept.push(one)
+    if (isAnswer(one)) asked = false
+  }
   // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
   // only thought has nothing to open.
   const shown = inner.filter(
-    (one) => folds(one) && (one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool')),
+    (one) => !reply.includes(one) && !kept.includes(one) && !onlyThought(one),
   )
   const row: WorkRow = {
     kind: 'work',
@@ -133,10 +169,11 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
     turn,
     end,
     from: inner,
+    reply,
     kept,
   }
   works.set(end, row)
-  rows.splice(from, to - from, row, ...kept)
+  rows.splice(from, to - from, ...reply, row, ...kept)
 }
 
 /** The items as rows, with each finished turn's changes by file (for its files card) and

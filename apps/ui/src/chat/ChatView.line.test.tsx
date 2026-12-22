@@ -1,0 +1,146 @@
+// @vitest-environment happy-dom
+// The working line of a turn under way: where it stands and what it says.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ChatInfo, ChatItem } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+
+vi.mock('../host', async (original) => ({
+  ...(await original<typeof import('../host')>()),
+  host: {
+    available: true,
+    engine: false,
+    demo: false,
+    send: () => {},
+    on: (listener: (message: unknown) => void) => {
+      heard.add(listener)
+      return () => heard.delete(listener)
+    },
+  },
+}))
+vi.mock('../Composer', () => ({ Composer: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
+
+const { ChatView } = await import('./ChatView')
+
+const tell = (message: unknown) => act(() => heard.forEach((listener) => listener(message)))
+const state = (now: string) =>
+  tell({
+    type: 'chat.list',
+    chats: [
+      {
+        id: 'c1',
+        title: 'A chat',
+        cwd: '',
+        agent: 'codex',
+        created: 0,
+        updated: 0,
+        state: now,
+        unread: false,
+      },
+    ],
+  })
+const history = (items: ChatItem[], info: Partial<ChatInfo> = {}) =>
+  tell({ type: 'chat.history', chat: 'c1', items, info: { setup: {}, tasks: [], ...info } })
+const event = (...events: unknown[]) => tell({ type: 'chat.events', chat: 'c1', events })
+
+const asked = (id: string, text: string): ChatItem => ({
+  id,
+  kind: 'user',
+  at: 0,
+  parts: [{ text }],
+})
+const said = (id: string, text: string, live = false): ChatItem => ({
+  id,
+  kind: 'text',
+  text,
+  ...(live ? { live } : {}),
+})
+const step = (id: string, over: Partial<Extract<ChatItem, { kind: 'tool' }>> = {}): ChatItem => ({
+  id,
+  kind: 'tool',
+  tool: 'read',
+  name: 'Read',
+  title: 'Read',
+  detail: `${id}.ts`,
+  state: 'done',
+  ...over,
+})
+const ended = (id = 'turn:t1'): ChatItem => ({
+  id,
+  kind: 'turn',
+  state: 'done',
+  ms: 5000,
+  files: [],
+})
+
+let root: Root | null = null
+let page: HTMLDivElement
+beforeEach(async () => {
+  Element.prototype.animate ??= (() => ({
+    cancel() {},
+    finish() {},
+    onfinish: null,
+  })) as unknown as Element['animate']
+  page = document.createElement('div')
+  document.body.append(page)
+  root = createRoot(page)
+  await state('running')
+})
+afterEach(async () => {
+  await act(() => root?.unmount())
+  root = null
+  page.remove()
+})
+
+const draw = () =>
+  act(() =>
+    root!.render(
+      <ChatView
+        id="c1"
+        onInfo={() => {}}
+        onChanges={() => {}}
+        onNew={() => {}}
+        onFork={() => {}}
+      />,
+    ),
+  )
+/** The newest turn's rows, in order: an item's id, or what the row is. */
+const rows = () => {
+  const turn = [...page.querySelectorAll('[data-turn]')].at(-1)!
+  return [...turn.children].map((el) =>
+    el.classList.contains('yl-thread__now')
+      ? 'line'
+      : el.classList.contains('yl-work')
+        ? 'work'
+        : el.classList.contains('yl-steps')
+          ? 'steps'
+          : (el.getAttribute('data-item') ?? 'turn'),
+  )
+}
+
+describe('where the working line stands', () => {
+  it('is under your message, and under the reply to it once work follows', async () => {
+    await history([asked('u1', 'Fix it')])
+    await draw()
+    expect(rows()).toEqual(['u1', 'line'])
+    await event({ item: said('x1', 'On it', true) })
+    expect(rows()).toEqual(['u1', 'line', 'x1'])
+    const reply = page.querySelector('[data-item="x1"]')
+    await event({ item: said('x1', 'On it.') }, { item: step('t1', { state: 'running' }) })
+    expect(rows()).toEqual(['u1', 'x1', 'line', 'steps'])
+    // The reply is the same row still: nothing of it is drawn anew.
+    expect(page.querySelector('[data-item="x1"]')).toBe(reply)
+    // "Worked for" takes the line's place when the turn ends.
+    await event({ item: said('x2', 'Fixed.') }, { item: ended() })
+    await state('idle')
+    expect(rows()).toEqual(['u1', 'x1', 'work', 'x2', 'turn'])
+    expect(page.querySelector('[data-item="x1"]')).toBe(reply)
+  })
+})
