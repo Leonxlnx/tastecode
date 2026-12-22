@@ -2267,4 +2267,75 @@ describe('a message on its way before its turn starts', () => {
     // It went with the first message; the second one runs.
     expect(asked('thread.interrupt')).toHaveLength(1)
   })
+
+  /** A chat whose agent answers each message when told: `answer[0]` is the first one's. */
+  async function answering() {
+    const answer: Array<{ take: () => void; refuse: () => void }> = []
+    const run = engine({
+      'thread.sendTurn': () =>
+        new Promise((resolve, reject) => {
+          const turnId = `t${String(answer.length + 1)}`
+          answer.push({
+            take: () => resolve({ queued: false, turnId }),
+            refuse: () => reject(new Error('it was stopped before the agent answered.')),
+          })
+        }),
+      'thread.interrupt': () => ({}),
+    })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const send = (text: string) =>
+      run.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text }], setup })
+    const stop = () => run.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    const calls = () =>
+      run.transport.requests
+        .map((request) => request.method)
+        .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
+    return { ...run, answer, send, stop, calls }
+  }
+
+  it('does not stop a message written after the Stop of one the agent never answered', async () => {
+    const { of, answer, send, stop, calls } = await answering()
+    send('never answered')
+    await wait()
+    stop()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    // The server takes a while to end the agent; the next message waits for that.
+    send('the next one')
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    expect(calls()).toEqual(['thread.sendTurn', 'thread.interrupt'])
+
+    answer[0]!.refuse()
+    await wait()
+    expect(calls()).toEqual(['thread.sendTurn', 'thread.interrupt', 'thread.sendTurn'])
+    answer[1]!.take()
+    await wait(FLUSH_MS)
+    expect(calls()).toEqual(['thread.sendTurn', 'thread.interrupt', 'thread.sendTurn'])
+    expect(stateOf(of, 'th-1')).toBe('running')
+  })
+
+  it('stops every message that was on its way when Stop was pressed', async () => {
+    const { of, answer, send, stop, calls } = await answering()
+    send('one')
+    send('two')
+    await wait()
+    stop()
+    await wait()
+    answer[0]!.take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    answer[1]!.take()
+    await wait()
+    expect(calls()).toEqual([
+      'thread.sendTurn',
+      'thread.interrupt',
+      'thread.sendTurn',
+      'thread.interrupt',
+    ])
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
 })
