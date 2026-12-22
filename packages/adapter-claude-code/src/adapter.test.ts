@@ -2242,6 +2242,78 @@ describe('Claude Agent SDK session', () => {
     })
   })
 
+  describe('when a request is refused and no other model takes over', () => {
+    const words = 'Safeguards flagged this message. Reword it or start a new chat.'
+    const refusal = (fields: object = {}) =>
+      ({
+        type: 'system',
+        subtype: 'model_refusal_no_fallback',
+        original_model: 'claude-fable-5-1',
+        request_id: null,
+        api_refusal_explanation: 'The request looks like a biology task.',
+        content: words,
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+        ...fields,
+      }) as unknown as SDKMessage
+    const error = (text: string) => apiErrorMessage(text, 'invalid_request')
+    const general = 'API Error: 400 The request was refused'
+
+    it.each([
+      ['its words beside a general error', [refusal(), error(general)], [words]],
+      ['its words after a general error', [error(general), refusal()], [words]],
+      ['nothing new after an error with its words', [error(`API Error: ${words}`), refusal()], []],
+      ['nothing new before an error with its words', [refusal(), error(words)], []],
+      [
+        'the explanation when it has no words',
+        [refusal({ content: '' }), error(general)],
+        ['The request looks like a biology task.'],
+      ],
+      [
+        'nothing without either',
+        [refusal({ content: '', api_refusal_explanation: null }), error(general)],
+        [],
+      ],
+    ] as const)('says %s', async (_case, messages, expected) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      const switched: object[] = []
+      adapter.on('event', (event) => events.push(event))
+      adapter.on('modelSwitched', (model) => switched.push(model))
+      try {
+        const thread = await adapter.startThread('/repo')
+        const turnId = await adapter.sendTurn(thread.id, 'Hello')
+        for (const message of messages) fake.queries[0]!.emitMessage(message)
+        fake.queries[0]!.emitMessage(apiErrorResult(general))
+        await tick()
+        expect(noticeTexts(events)).toEqual(expected.map((text) => ({ turnId, text })))
+        expect(switched).toEqual([])
+        expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'failed' })
+        expect(events.reduce(reduce, emptyThread).error).toBeDefined()
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('says it when the session ends before the result', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo')
+        const turnId = await adapter.sendTurn(thread.id, 'Hello')
+        fake.queries[0]!.emitMessage(refusal())
+        fake.queries[0]!.close()
+        await tick()
+        expect(noticeTexts(events)).toEqual([{ turnId, text: words }])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+  })
+
   describe('when a hook stops a prompt', () => {
     const reason = 'UserPromptSubmit operation blocked by hook:\nNo secrets in prompts.'
     const informational = (fields: object = {}) =>

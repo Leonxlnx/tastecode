@@ -865,6 +865,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #lastTurnId: string | undefined
   /** The turn showed an answer or a line of Claude Code's own, so its result says nothing new. */
   #turnSpoke = false
+  /** What Claude Code said about a refused request, until the run it ended is over. */
+  #refusal: { id: string; text: string } | undefined
+  /** The errors the turn has had, as the chat shows them. */
+  #turnErrors: string[] = []
   /** The live query runs in plan mode: set by a plan turn, until a turn without it. */
   #planMode = false
   #interruptRequested = false
@@ -1138,6 +1142,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#steerPreparation = Promise.resolve()
     this.#lastTurnId = turnId
     this.#turnSpoke = false
+    this.#refusal = undefined
+    this.#turnErrors = []
     this.#interruptRequested = false
     this.#turnSteers.clear()
     this.#waitingPrompt = undefined
@@ -1176,6 +1182,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!turnId || !shown) return
     this.#turnSpoke = true
     this.#emitNotice(`${id}-notice`, turnId, shown)
+  }
+
+  /** Shows why a request was refused, unless an error of the turn already says it. */
+  #tellRefusal(): void {
+    const refusal = this.#refusal
+    this.#refusal = undefined
+    if (!refusal || this.#turnErrors.some((error) => error.includes(refusal.text))) return
+    this.#showNotice(refusal.id, refusal.text)
   }
 
   /** Before a turn: servers still missing are tried again; connected ones are done. */
@@ -2306,6 +2320,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             }
           : event
       const events = toDomainEvents(filtered, turnId, this.#toolCalls)
+      if (message.error)
+        for (const block of event.message?.content ?? [])
+          if (block.type === 'text' && block.text)
+            this.#turnErrors.push(readableApiError(block.text))
       // Claude Code puts a request the API refused into a made-up assistant message that
       // names the error (claude 2.1.332: `isApiErrorMessage`, `error`, model `<synthetic>`).
       // Its run then ends on it, and the `success` result says is_error, which the CLI sets
@@ -2409,16 +2427,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         } else {
           // The error ended a run of Claude's own; as the chat's error it would end the turn.
           if (promptWaits) this.#log(`Claude's own run failed: ${text}`)
-          else
+          else {
+            this.#turnErrors.push(shown.join('\n'))
             this.emit('event', {
               type: 'thread.error',
               threadId: this.#threadId,
               message: this.#redactor.redact(shown.join('\n')),
             })
+          }
           if (shown.some((error) => typeof error === 'string' && signedOutError(error)))
             this.emit('signedOut')
         }
       }
+      this.#tellRefusal()
       // A prompt that never reached the model, such as one a hook blocked, has only its result.
       if (
         message.subtype === 'success' &&
@@ -2514,6 +2535,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // The session runs on this model from now on, so asking for the earlier one is a change.
       this.#options = { ...this.#options, model }
       this.emit('modelSwitched', { id: model, ...claudeLineage(model) })
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'model_refusal_no_fallback') {
+      // No other model takes over, so the run ends on an API error. Its message and this one
+      // come in either order and may say the same: the end of the run tells what is missing.
+      this.#tellRefusal()
+      const text = [message.content, message.api_refusal_explanation]
+        .map((words) => (typeof words === 'string' ? words.trim() : ''))
+        .find(Boolean)
+      if (text) this.#refusal = { id: message.uuid, text }
+      if (!this.#activeTurnId) this.#tellRefusal()
       return
     }
 
@@ -3063,6 +3096,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.emit('log', message)
       return
     }
+    this.#tellRefusal()
     // The run ended on a held API error and the process went before its result: that error
     // is the turn's one error, as saved history shows it, not the session's end after it.
     const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
