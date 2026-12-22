@@ -12,15 +12,21 @@ export interface ChatMenuAsk {
   point: { x: number; y: number } | null
   /** Rename is done where the menu was opened, not in the sidebar's row. */
   onRename: () => void
+  /** The menu has closed, whatever was picked. */
+  onClose: () => void
 }
 
-const listeners = new Set<(ask: ChatMenuAsk) => void>()
+/** Opens the menu; answers whether it did (the chat may be gone). */
+type Listener = (ask: ChatMenuAsk) => boolean
+const listeners = new Set<Listener>()
 
-export function onChatMenuAsk(listener: (ask: ChatMenuAsk) => void) {
+export function onChatMenuAsk(listener: Listener) {
   listeners.add(listener)
   return () => void listeners.delete(listener)
 }
 
-export function askChatMenu(ask: ChatMenuAsk) {
-  for (const listener of listeners) listener(ask)
+export function askChatMenu(ask: ChatMenuAsk): boolean {
+  let opened = false
+  for (const listener of listeners) opened = listener(ask) || opened
+  return opened
 }

@@ -244,6 +244,7 @@ export function Home({
       fromKeys: !point,
       point,
       onRename: () => setRenaming(entry.id),
+      onClose: () => {},
     })
 
   const rename = (id: string, title: string | null) => {

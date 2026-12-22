@@ -467,22 +467,32 @@ export function ChatList({
   ) => {
     menuAnchor.current = anchor
     menuReturn.current = back
-    renameThere.current = null
+    asked.current?.onClose()
+    asked.current = null
+    setMenuThere(false)
     setMenuPoint(point)
     setMenuChat(chat.id)
     setMenuKeys(fromKeys)
     setMenu('chat')
   }
 
-  // New chat shows chats too: this menu opens on them there, and Rename is done there.
-  const renameThere = useRef<(() => void) | null>(null)
+  // New chat shows chats too: this menu opens on them there, and Rename is done there. The row
+  // here stays at rest then: the menu does not belong to it.
+  const asked = useRef<ChatMenuAsk | null>(null)
+  const [menuThere, setMenuThere] = useState(false)
   const askedFor = useEffectEvent((ask: ChatMenuAsk) => {
     const chat = chats.find((one) => one.id === ask.chat)
-    if (!chat) return
+    if (!chat) return false
     openChatMenu(chat, ask.anchor, ask.back, ask.fromKeys, ask.point)
-    renameThere.current = ask.onRename
+    asked.current = ask
+    setMenuThere(true)
+    return true
   })
   useEffect(() => onChatMenuAsk(askedFor), [])
+  // It closes in more ways than one (a drag, another menu): who asked for it hears of each.
+  useEffect(() => {
+    if (menu !== 'chat') asked.current?.onClose()
+  }, [menu])
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
@@ -540,7 +550,7 @@ export function ChatList({
       else pin(menuOf.id)
     } else if (choice === 'rename') {
       keepFocus.current = true
-      if (renameThere.current) renameThere.current()
+      if (asked.current) asked.current.onRename()
       else startRename(menuOf.id)
     } else if (choice === 'read') {
       moving()
@@ -1156,7 +1166,7 @@ export function ChatList({
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
     const meta = ago(timeOf(chat, view.sort), now)
-    const menuOpen = menu === 'chat' && menuChat === chat.id
+    const menuOpen = menu === 'chat' && menuChat === chat.id && !menuThere
     const isRenaming = renaming === chat.id
     return (
       <div

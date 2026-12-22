@@ -62,18 +62,20 @@ afterEach(async () => {
   document.body.innerHTML = ''
 })
 
+let opened = false
 const choices = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-const ask = (chat: string, onRename: () => void) =>
-  act(async () =>
-    askChatMenu({
+const ask = (chat: string, onRename: () => void, onClose: () => void = () => {}) =>
+  act(async () => {
+    opened = askChatMenu({
       chat,
       anchor: there,
       back: there,
       fromKeys: false,
       point: { x: 10, y: 10 },
       onRename,
-    }),
-  )
+      onClose,
+    })
+  })
 
 describe('a chat’s menu, asked for from New chat', () => {
   it('is the sidebar’s, and Rename goes back to where it was asked for', async () => {
@@ -91,5 +93,20 @@ describe('a chat’s menu, asked for from New chat', () => {
   it('stays closed for a chat that is gone', async () => {
     await ask('gone', () => {})
     expect(choices()).toHaveLength(0)
+    expect(opened).toBe(false)
+  })
+
+  it('leaves the sidebar’s row at rest, and says when it has closed', async () => {
+    const onClose = vi.fn()
+    await ask('c1', () => {}, onClose)
+    expect(opened).toBe(true)
+    expect(host.querySelector('.yl-crow[data-menu]')).toBeNull()
+    onClose.mockClear()
+    await act(async () =>
+      document
+        .querySelector('.yl-cm')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    expect(onClose).toHaveBeenCalled()
   })
 })
