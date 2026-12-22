@@ -9,6 +9,13 @@ enum Route: Hashable {
 /// one group per project in the order its newest chat comes, so a row never
 /// has to repeat its project.
 struct ChatGroup {
+  /// A project by its folder: two can have the same name, or that of a group here.
+  enum ID: Hashable {
+    case pinned, needsYou
+    case project(path: String)
+  }
+
+  let id: ID
   let title: String
   let chats: [ChatView]
   /// Only projects fold away; what is pinned or needs you always shows.
@@ -21,16 +28,32 @@ struct ChatGroup {
     // A question or approval waits until answered; a failure only until it is seen.
     let waiting = rest.filter { $0.state.waitsForYou || ($0.state == .failed && !seen($0)) }
     var groups: [ChatGroup] = []
-    if !pinned.isEmpty { groups.append(ChatGroup(title: "Pinned", chats: pinned, foldable: false)) }
-    if !waiting.isEmpty { groups.append(ChatGroup(title: "Needs You", chats: waiting, foldable: false)) }
+    if !pinned.isEmpty { groups.append(ChatGroup(id: .pinned, title: "Pinned", chats: pinned, foldable: false)) }
+    if !waiting.isEmpty {
+      groups.append(ChatGroup(id: .needsYou, title: "Needs You", chats: waiting, foldable: false))
+    }
     var order: [String] = []
     var byProject: [String: [ChatView]] = [:]
     for chat in rest where !waiting.contains(chat) {
-      if byProject[chat.projectName] == nil { order.append(chat.projectName) }
-      byProject[chat.projectName, default: []].append(chat)
+      if byProject[chat.projectPath] == nil { order.append(chat.projectPath) }
+      byProject[chat.projectPath, default: []].append(chat)
     }
-    for name in order { groups.append(ChatGroup(title: name, chats: byProject[name] ?? [], foldable: true)) }
+    let names = order.compactMap { byProject[$0]?.first?.projectName }
+    for path in order {
+      guard let chats = byProject[path], let name = chats.first?.projectName else { continue }
+      let shared = names.filter { $0 == name }.count > 1
+      groups.append(
+        ChatGroup(
+          id: .project(path: path), title: shared ? withFolder(name, path: path) : name, chats: chats, foldable: true))
+    }
     return groups
+  }
+
+  /// "work/app": the folder a project lies in tells two of the same name apart.
+  /// The path is the computer's, so it may be a Windows one.
+  private static func withFolder(_ name: String, path: String) -> String {
+    guard let folder = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).dropLast().last else { return name }
+    return "\(folder)/\(name)"
   }
 }
 

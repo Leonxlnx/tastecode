@@ -22,7 +22,7 @@ final class AppNavigation: UINavigationController {
 /// a new chat sit at the bottom where the thumb is.
 final class ChatsController: UIViewController, UICollectionViewDelegate, UISearchResultsUpdating {
   private enum Section: Hashable {
-    case group(String)
+    case group(ChatGroup.ID)
     case archived
   }
 
@@ -39,9 +39,8 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
   private var modelName: String?
   private var status: StatusFilter = .all
   private var showArchived = false
-  /// Projects folded away, by name; kept on this phone across launches.
-  private var folded: Set<String> = Set(
-    (UserDefaults.standard.string(forKey: "foldedProjects") ?? "").split(separator: "\n").map(String.init))
+  /// Projects folded away, by path; kept on this phone across launches.
+  private var folded = Set(UserDefaults.standard.stringArray(forKey: "foldedProjectPaths") ?? [])
 
   /// What the list shows now, by section and by chat.
   private var sections: [(section: Section, title: String, chats: [ChatView], foldable: Bool)] = []
@@ -128,16 +127,17 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
       let entry = self.sections[indexPath.section]
       header.show(
         title: entry.title, count: entry.chats.count, foldable: entry.foldable,
-        folded: entry.foldable && self.isFolded(entry.title), traits: self.traitCollection)
-      header.onToggle = { [weak self] in self?.toggleFold(entry.title) }
+        folded: self.isFolded(entry.section), traits: self.traitCollection)
+      header.onToggle = { [weak self] in self?.toggleFold(entry.section) }
     }
     dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
       collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
     }
   }
 
-  private func isFolded(_ project: String) -> Bool {
-    folded.contains(project) && query.isEmpty
+  private func isFolded(_ section: Section) -> Bool {
+    guard case .group(.project(let path)) = section else { return false }
+    return folded.contains(path) && query.isEmpty
   }
 
   /// Rebuilds the sections from the model and the filters, and moves the rows.
@@ -159,7 +159,7 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
     let active = matching.filter { !$0.archived }
     let archived = matching.filter(\.archived)
     var next = ChatGroup.groups(active, seen: { [model] in model.seen($0) }).map {
-      (section: Section.group($0.title), title: $0.title, chats: $0.chats, foldable: $0.foldable)
+      (section: Section.group($0.id), title: $0.title, chats: $0.chats, foldable: $0.foldable)
     }
     if showArchived && !archived.isEmpty {
       next.append((section: .archived, title: "Archived", chats: archived, foldable: false))
@@ -171,7 +171,7 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
     var snapshot = NSDiffableDataSourceSnapshot<Section, String>()
     for entry in next {
       snapshot.appendSections([entry.section])
-      if !(entry.foldable && isFolded(entry.title)) {
+      if !isFolded(entry.section) {
         snapshot.appendItems(entry.chats.map(\.id), toSection: entry.section)
       }
     }
@@ -208,8 +208,8 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
       let entry = sections[indexPath.section]
       header.show(
         title: entry.title, count: entry.chats.count, foldable: entry.foldable,
-        folded: entry.foldable && isFolded(entry.title), traits: traitCollection)
-      header.onToggle = { [weak self] in self?.toggleFold(entry.title) }
+        folded: isFolded(entry.section), traits: traitCollection)
+      header.onToggle = { [weak self] in self?.toggleFold(entry.section) }
     }
   }
 
@@ -218,9 +218,10 @@ final class ChatsController: UIViewController, UICollectionViewDelegate, UISearc
     chat.pinned || chat.archived || chat.state.waitsForYou || (chat.state == .failed && !model.seen(chat))
   }
 
-  private func toggleFold(_ name: String) {
-    if folded.contains(name) { folded.remove(name) } else { folded.insert(name) }
-    UserDefaults.standard.set(folded.sorted().joined(separator: "\n"), forKey: "foldedProjects")
+  private func toggleFold(_ section: Section) {
+    guard case .group(.project(let path)) = section else { return }
+    if folded.contains(path) { folded.remove(path) } else { folded.insert(path) }
+    UserDefaults.standard.set(folded.sorted(), forKey: "foldedProjectPaths")
     reload(animated: true)
   }
 
