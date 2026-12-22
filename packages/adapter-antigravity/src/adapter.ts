@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { AcpAdapter, prepareAcpMcpServers } from '@harness/adapter-acp'
@@ -118,7 +119,6 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
   #effort: string | undefined
   #commandChild: ChildProcessWithoutNullStreams | undefined
   #commandKillReasons = new WeakMap<ChildProcessWithoutNullStreams, 'interrupt' | 'silent'>()
-  #commandCounter = 0
 
   constructor(options: AntigravityAdapterOptions = {}) {
     super()
@@ -189,7 +189,9 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     if ('model' in options) this.#model = options.model
     if ('effort' in options) this.#effort = options.effort
     if (attachments.length === 0 && isAgyAnsweredCommand(text)) {
-      return this.#answerCommand(threadId, `${threadId}-cmd-${++this.#commandCounter}`, text)
+      // An idle agent is stopped and the chat goes on in a new adapter, so a count would start
+      // over and the answer would replace an earlier one.
+      return this.#answerCommand(threadId, `${threadId}-cmd-${randomUUID()}`, text)
     }
     if (!this.#acp) throw new Error('Antigravity session has not started')
     const resolved = await this.#resolveSelection(this.#model, this.#effort)

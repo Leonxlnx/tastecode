@@ -193,6 +193,37 @@ describe('Antigravity commands', () => {
     await adapter.dispose()
   })
 
+  it('does not reuse a turn or answer when a fresh adapter resumes the chat', async () => {
+    const answer = async (threadId?: string) => {
+      const commandChildren: FakeChild[] = []
+      const { adapter, events, turnEnded } = adapterWith(commandChildren, [])
+      const thread = threadId
+        ? await adapter.resumeThread(threadId, 'C:\\repo')
+        : await adapter.startThread('C:\\repo')
+      const ended = turnEnded()
+      await adapter.sendTurn(thread.id, '/usage')
+      commandChildren[0]!.finish(
+        readFileSync(new URL('./fixtures/agy-usage-1.4.7.json', import.meta.url), 'utf8'),
+      )
+      await ended
+      await adapter.dispose()
+      const ids = events.flatMap((event) =>
+        event.type === 'turn.started'
+          ? [event.turn.id]
+          : event.type === 'item.completed'
+            ? [event.item.id]
+            : [],
+      )
+      return { threadId: thread.id, ids }
+    }
+
+    const first = await answer()
+    const second = await answer(first.threadId)
+
+    expect(second.threadId).toBe(first.threadId)
+    expect(new Set([...first.ids, ...second.ids]).size).toBe(4)
+  })
+
   it('fails an answered command that printed no answer, without agy text', async () => {
     const commandChildren: FakeChild[] = []
     const { adapter, events, turnEnded } = adapterWith(commandChildren, [])
