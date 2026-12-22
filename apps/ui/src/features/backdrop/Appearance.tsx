@@ -39,6 +39,8 @@ import {
 import { BackdropEffect } from './BackdropEffect'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import { useHomeLook } from '../home/config'
+import { HomeSetting } from '../home/HomeSetting'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
@@ -66,6 +68,7 @@ const EFFECT_HINT: Record<EffectKind, string> = {
 
 export function Appearance() {
   const cfg = useBackdrop()
+  const home = useHomeLook()
   // TasteCode's: an amount of 0 draws nothing (home.tsx), so the switch says off then. Taking
   // the amount down to 0 turns it off and keeps the strength it had, which turning it on
   // brings back; a 0 kept from before comes back at the default strength.
@@ -73,6 +76,7 @@ export function Appearance() {
   const custom = cfg.colour === 'custom'
   return (
     <>
+      <HomeSetting />
       <Heading title="Background">
         <button
           className="yl-set__btn"
@@ -109,6 +113,8 @@ export function Appearance() {
           </div>
           <p className="yl-bg__hint">
             {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
+            {/* The chats' own page has no wallpaper: say where this one shows then. */}
+            {home === 'bands' && ' Shown behind the quiet New chat page.'}
           </p>
           {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
           {cfg.source === 'gradient' && (
