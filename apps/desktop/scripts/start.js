@@ -155,9 +155,20 @@ export async function developmentElectronExecutable() {
   }
 }
 
+/**
+ * The environment Electron starts with. A shell that itself runs inside an Electron app (an
+ * agent's, an editor's) may export ELECTRON_RUN_AS_NODE: Electron would then start as plain
+ * Node, without a window.
+ */
+export function electronEnvironment(env) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => name.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'),
+  )
+}
+
 async function start() {
   const executable = await developmentElectronExecutable()
-  const environment = { ...process.env }
+  const environment = electronEnvironment(process.env)
   if (process.env.HARNESS_STARTUP_BENCHMARK === '1') {
     environment.HARNESS_STARTUP_STARTED_AT = String(Date.now())
   }

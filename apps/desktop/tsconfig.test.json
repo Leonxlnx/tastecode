@@ -1,5 +1,7 @@
 {
   "extends": "../../tsconfig.test.json",
+  // Two tests import a script of this package (scripts/*.js).
+  "compilerOptions": { "allowJs": true },
   "exclude": ["src/host/**/*"],
   "references": [
     {
