@@ -73,12 +73,22 @@ export function runningCount(chats: readonly ChatSummary[]): number {
   return count
 }
 
-/** Chats the computer stays awake for: those whose agent works, and those whose helpers or
-    commands go on after the turn (a command for a while: background.ts). */
+/** Whether a chat keeps the computer awake: its agent works, or its helpers or commands go on
+    after the turn (a command for a while: background.ts). One waiting on you does only while
+    more helpers go on than ask: the rest of it moves once you answer. */
+function keepsAwake(chat: ChatSummary, now: number): boolean {
+  const activity = activityOf(chat)
+  if (activity === 'approval' || activity === 'input') {
+    const asks = chat.waiting?.filter((one) => one.kind !== 'plan').length ?? 0
+    return (chat.background?.agents ?? 0) > Math.max(asks, 1)
+  }
+  return WORKING.has(activity) || holds(chat.background, now, COMMAND_AWAKE_MS)
+}
+
+/** Chats the computer stays awake for. */
 export function awakeCount(chats: readonly ChatSummary[], now = Date.now()): number {
   let count = 0
-  for (const chat of chats)
-    if (WORKING.has(activityOf(chat)) || holds(chat.background, now, COMMAND_AWAKE_MS)) count += 1
+  for (const chat of chats) if (keepsAwake(chat, now)) count += 1
   return count
 }
 

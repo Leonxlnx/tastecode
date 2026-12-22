@@ -122,6 +122,27 @@ describe('which chats count', () => {
     expect([helpers, young].map(reportedState)).toEqual(['working', undefined])
   })
 
+  it('lets the computer sleep while a chat waits on you, unless more helpers go on than ask', () => {
+    const now = 10 * COMMAND_AWAKE_MS
+    const ask = (id: string) => ({ id, kind: 'approval' as const, text: 'pnpm test', since: 1 })
+    const helpers = (agents: number, activity: ChatActivity, asks: number) =>
+      chat('a', activity, {
+        background: { agents, commands: 0, since: 1, busy: true },
+        waiting: Array.from({ length: asks }, (_, at) => ask(`w${at}`)),
+      })
+    // The only helper asks, or all of them do.
+    expect(awakeCount([helpers(1, 'approval', 1)], now)).toBe(0)
+    expect(awakeCount([helpers(1, 'input', 0)], now)).toBe(0)
+    expect(awakeCount([helpers(2, 'approval', 2)], now)).toBe(0)
+    // One asks and two work on.
+    expect(awakeCount([helpers(3, 'approval', 1)], now)).toBe(1)
+    // A turn waits beside a command that is still young.
+    const command = { agents: 0, commands: 1, since: 1, newestCommandAt: now, busy: true }
+    expect(awakeCount([chat('a', 'approval', { background: command })], now)).toBe(0)
+    // A restart would still end what goes on.
+    expect(runningCount([helpers(1, 'approval', 1)])).toBe(1)
+  })
+
   it('leaves side chats and the editor’s agent out of the notifications', () => {
     expect(attentionReport(chats, 'needs-you')).toEqual({
       mode: 'needs-you',
