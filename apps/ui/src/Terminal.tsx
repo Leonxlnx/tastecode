@@ -77,11 +77,17 @@ export function leftToApp(
 }
 
 export function Terminal({
+  id,
   cwd,
+  run,
   active,
   onExit,
 }: {
+  /** The terminal's id in the host, for a pane that stops it. */
+  id?: string
   cwd?: string
+  /** A command line it runs in place of a shell, and ends with. */
+  run?: string
   active: boolean
   onExit?: (code: number) => void
 }) {
@@ -101,7 +107,7 @@ export function Terminal({
 
     void document.fonts.load(`12px ${FONT}`).finally(() => {
       if (disposed) return
-      const made = mount(container, cwd, (code) => exit.current?.(code))
+      const made = mount(container, { id, cwd, run }, (code) => exit.current?.(code))
       term.current = made.term
       unmount = made.dispose
       if (activeNow.current) made.term.focus()
@@ -122,7 +128,15 @@ export function Terminal({
   return <div ref={ref} className="terminal" />
 }
 
-function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: number) => void) {
+function mount(
+  container: HTMLElement,
+  {
+    id: idIn,
+    cwd,
+    run,
+  }: { id: string | undefined; cwd: string | undefined; run: string | undefined },
+  onExit: (code: number) => void,
+) {
   const term = new XTerm({
     fontFamily: FONT,
     fontSize: 12,
@@ -171,7 +185,7 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     return { term, dispose: teardown }
   }
 
-  const id = crypto.randomUUID()
+  const id = idIn ?? crypto.randomUUID()
   const off = host.on((message) => {
     if (message.type === 'pty.data' && message.id === id) term.write(message.data)
     else if (message.type === 'pty.exit' && message.id === id) {
@@ -183,7 +197,14 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
   const resize = term.onResize(({ cols, rows }) =>
     host.send({ type: 'pty.resize', id, cols, rows }),
   )
-  host.send({ type: 'pty.open', id, cols: term.cols, rows: term.rows, ...(cwd ? { cwd } : {}) })
+  host.send({
+    type: 'pty.open',
+    id,
+    cols: term.cols,
+    rows: term.rows,
+    ...(cwd ? { cwd } : {}),
+    ...(run ? { run } : {}),
+  })
 
   return {
     term,

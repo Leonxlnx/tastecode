@@ -5,6 +5,7 @@ import {
   useState,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from 'react'
 import { FolderOpenIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
@@ -95,6 +96,8 @@ export function Tool({
   disabled,
   pressed,
   className: classNameIn,
+  ref,
+  menu,
   children,
 }: {
   label: string
@@ -103,14 +106,19 @@ export function Tool({
   disabled?: boolean
   pressed?: boolean
   className?: string
+  ref?: Ref<HTMLButtonElement>
+  /** It opens a menu: whether that is open. */
+  menu?: boolean
   children: ReactNode
 }) {
   const className = classNameIn ?? ''
   return (
     <button
+      ref={ref}
       className={`nd-top__icon yl-tool ${className}`}
       aria-label={label}
       aria-pressed={pressed}
+      {...(menu === undefined ? {} : { 'aria-haspopup': 'listbox', 'aria-expanded': menu })}
       disabled={disabled}
       onClick={onClick}
     >

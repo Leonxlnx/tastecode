@@ -756,6 +756,15 @@ export function ArrowIcon({
   )
 }
 
+export function PlayIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path d="M5.2 4.42v7.16a1.05 1.05 0 0 0 1.6.9l5.86-3.58a1.05 1.05 0 0 0 0-1.8L6.8 3.52a1.05 1.05 0 0 0-1.6.9Z" />
+    </svg>
+  )
+}
+
 export function StopIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
   return (

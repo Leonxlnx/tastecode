@@ -18,6 +18,7 @@ import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
 import type { ChatCheck, TurnCheckClientMessage, TurnCheckHostMessage } from './turn-check-extra'
 import type { ChatUntil, UntilClientMessage } from './until-extra'
+import type { ScriptsClientMessage, ScriptsHostMessage } from './scripts-extra'
 import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
@@ -61,6 +62,7 @@ export * from './queue-extra'
 export * from './restore-extra'
 export * from './turn-check-extra'
 export * from './until-extra'
+export * from './scripts-extra'
 export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
@@ -75,7 +77,8 @@ export * from './parallel-extra'
 
 /** Window → host. */
 export type ClientMessage =
-  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string }
+  /** `run`: a command line to run in place of a shell; the terminal ends with it. */
+  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string; run?: string }
   | { type: 'pty.input'; id: string; data: string }
   | { type: 'pty.resize'; id: string; cols: number; rows: number }
   | { type: 'pty.close'; id: string }
@@ -220,6 +223,7 @@ export type ClientMessage =
   | RestoreClientMessage
   | TurnCheckClientMessage
   | UntilClientMessage
+  | ScriptsClientMessage
   | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
@@ -345,6 +349,7 @@ export type HostMessage =
   | QueueHostMessage
   | RestoreHostMessage
   | TurnCheckHostMessage
+  | ScriptsHostMessage
   | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage

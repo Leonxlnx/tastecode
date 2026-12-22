@@ -58,6 +58,7 @@ const READS = new Set<ClientMessage['type']>([
   'git.read',
   'fs.list',
   'fs.files',
+  'scripts.list',
   'fs.read',
   'git.status',
   'git.diff',

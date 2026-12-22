@@ -43,6 +43,7 @@ import {
   HideChatIcon,
   NewTabIcon,
   NoFolderIcon,
+  PlayIcon,
   RightPanelIcon,
   SettingsIcon,
   StopIcon,
@@ -108,6 +109,8 @@ import {
   type PanelState,
   type TabId,
 } from '../RightPanel'
+import { useFolder } from '../panel/parts'
+import { askRun, useScripts } from '../panel/scripts'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
@@ -450,6 +453,9 @@ export function NewDesign() {
 
   const [search, setSearch] = useState<'open' | 'closing' | null>(null)
   const [searchRun, setSearchRun] = useState(0)
+  // The project's own scripts, among the palette's actions.
+  const { path: folderPath } = useFolder()
+  const scripts = useScripts(folderPath, search === 'open')
   const searchTimer = useRef(0)
   const workspace = useWorkspace()
   const newProject = useNewProject()
@@ -840,6 +846,17 @@ export function NewDesign() {
         keys: tool.keys,
         icon: <tool.icon />,
         run: () => openTool(tool.id),
+      })),
+      ...scripts.map((script) => ({
+        id: `run:${script.run}`,
+        label: `Run ${script.name}`,
+        detail: script.does ?? script.run,
+        icon: <PlayIcon />,
+        quiet: true,
+        run: () => {
+          if (folderPath) askRun(folderPath, script)
+          openTool('terminal')
+        },
       })),
     ]
     return [
