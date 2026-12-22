@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import os from 'node:os'
 import path from 'node:path'
 import type { ThreadInboxStatus } from '@harness/contracts'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { gitRepositoryTemplate } from './git-fixture.test-support.js'
 import {
   lastTurnFailure,
   RUN_INTERRUPTED,
@@ -30,20 +31,16 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim()
 }
 
+const template = gitRepositoryTemplate('harness-run-groups-', { 'file.txt': 'original\n' })
+beforeAll(() => void template.build())
+afterAll(() => template.dispose())
+
 /** A repository with one commit on `main`, a trees folder and a database file beside it. */
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'harness-run-groups-'))
   roots.push(root)
   const repo = path.join(root, 'repo')
-  execFileSync('git', ['init', '-b', 'main', repo], { windowsHide: true })
-  git(repo, 'config', 'user.email', 'test@example.com')
-  git(repo, 'config', 'user.name', 'Test')
-  git(repo, 'config', 'gc.auto', '0')
-  // Files keep the line ends they were written with, whatever the machine's git says.
-  git(repo, 'config', 'core.autocrlf', 'false')
-  writeFileSync(path.join(repo, 'file.txt'), 'original\n')
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-m', 'first')
+  template.create(repo)
   return { root, repo, trees: path.join(root, 'trees'), database: path.join(root, 'tc.db') }
 }
 

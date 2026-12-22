@@ -2,29 +2,23 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DESIGN_BRIEF_ATTACHMENT } from '@harness/design-agent'
 import * as checkpoint from './checkpoint.js'
+import { gitRepositoryTemplate, removeTestFolder } from './git-fixture.test-support.js'
 import { harness, message, turnStarted, text, fileEdit } from './orchestrator.test-support.js'
 
 describe('rolling a session back', () => {
   let repo: string
 
-  beforeEach(() => {
-    repo = mkdtempSync(path.join(os.tmpdir(), 'harness-cp-orch-'))
-    execFileSync('git', ['init', '-b', 'main', repo], { windowsHide: true })
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, windowsHide: true })
-    git('config', 'user.email', 'test@example.com')
-    git('config', 'user.name', 'Test')
-    git('config', 'core.autocrlf', 'false')
-    writeFileSync(path.join(repo, 'file.txt'), 'original\n')
-    git('add', '.')
-    git('commit', '-m', 'first')
-  })
+  const template = gitRepositoryTemplate('harness-cp-orch-', { 'file.txt': 'original\n' })
 
-  afterEach(() => {
-    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  beforeAll(() => void template.build())
+  afterAll(() => template.dispose())
+  beforeEach(() => {
+    repo = template.create()
   })
+  afterEach(() => removeTestFolder(repo))
 
   it('takes a checkpoint before the agent writes, not after', async () => {
     const { orchestrator } = harness()

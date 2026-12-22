@@ -874,12 +874,15 @@ describe('restoreSnapshot', () => {
 
   it('lists and removes more generated files than fit in a mebibyte of names', async () => {
     const before = await takeSnapshot(repo)
-    mkdirSync(path.join(repo, 'generated'))
     // About 1.2 MiB of NUL-separated paths: past Node's default output buffer
     // for a child process, which an agent scaffolding a project reaches easily.
-    const files = Array.from({ length: 7_200 }, (_, index) =>
-      path.join('generated', `${String(index).padStart(5, '0')}-${'x'.repeat(144)}.txt`),
+    // Three bytes a character keep the files few and the paths short enough for Windows.
+    const folder = '生'.repeat(80)
+    mkdirSync(path.join(repo, folder))
+    const files = Array.from({ length: 2_600 }, (_, index) =>
+      path.join(folder, `${String(index).padStart(4, '0')}-${'成'.repeat(78)}.txt`),
     )
+    expect(Buffer.byteLength(files.join('\0'))).toBeGreaterThan(1.2 * 1024 * 1024)
     for (const file of files) write(file, '')
 
     expect(await changedSince(repo, before.commit)).toHaveLength(files.length)
@@ -887,9 +890,8 @@ describe('restoreSnapshot', () => {
 
     expect(existsSync(path.join(repo, files[0]!))).toBe(false)
     expect(existsSync(path.join(repo, files.at(-1)!))).toBe(false)
-    // What this proves is the size of the name list, not speed: hashing, listing and removing
-    // 7,200 files took more than 60 s on a loaded hosted Windows runner (virus scan on every
-    // file), so the budget is generous.
+    // What this proves is the size of the name list, not speed: a loaded Windows machine takes
+    // its time to hash, list and remove thousands of files (virus scan on every file).
   }, 240_000)
 
   it('brings back a file the agent deleted', async () => {

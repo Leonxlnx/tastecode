@@ -56,9 +56,8 @@ export function gitRepositoryTemplate(prefix: string, files: Record<string, stri
   return {
     /** Builds the template; call it from beforeAll, so no test's own hook pays for it. */
     build,
-    /** A fresh copy of the template in its own temp folder. */
-    create(): string {
-      const repo = mkdtempSync(path.join(os.tmpdir(), prefix))
+    /** A fresh copy of the template, in a temp folder of its own unless the test names one. */
+    create(repo = mkdtempSync(path.join(os.tmpdir(), prefix))): string {
       cpSync(build(), repo, { recursive: true })
       return repo
     },

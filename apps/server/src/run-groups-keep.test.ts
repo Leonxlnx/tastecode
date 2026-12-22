@@ -15,7 +15,8 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { PRODUCT_NAME, type ThreadInboxStatus } from '@harness/contracts'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { gitRepositoryTemplate } from './git-fixture.test-support.js'
 import { RunGroups, type RunCheckout, type RunGroupStarts } from './run-groups.js'
 import { gitSentence, restoreBackup } from './run-keep.js'
 import { Store } from './store.js'
@@ -40,19 +41,18 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim()
 }
 
+const template = gitRepositoryTemplate('harness-run-keep-', {
+  'file.txt': 'original\n',
+  '.gitignore': 'build/\n',
+})
+beforeAll(() => void template.build())
+afterAll(() => template.dispose())
+
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'harness-run-keep-'))
   roots.push(root)
   const repo = path.join(root, 'repo')
-  execFileSync('git', ['init', '-b', 'main', repo], { windowsHide: true })
-  git(repo, 'config', 'user.email', 'test@example.com')
-  git(repo, 'config', 'user.name', 'Test')
-  git(repo, 'config', 'gc.auto', '0')
-  git(repo, 'config', 'core.autocrlf', 'false')
-  writeFileSync(path.join(repo, 'file.txt'), 'original\n')
-  writeFileSync(path.join(repo, '.gitignore'), 'build/\n')
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-m', 'first')
+  template.create(repo)
   return {
     root,
     repo,

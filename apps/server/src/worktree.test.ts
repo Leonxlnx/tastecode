@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { gitRepositoryTemplate } from './git-fixture.test-support.js'
 import { DubiousOwnership } from './git-ownership.js'
 import {
   carryUncommittedChanges,
@@ -28,17 +29,16 @@ let root: string
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, windowsHide: true }).toString()
 
+const template = gitRepositoryTemplate('harness-wt-', { 'file.txt': 'original\n' })
+beforeAll(() => void template.build())
+afterAll(() => template.dispose())
+
 beforeEach(() => {
   const base = mkdtempSync(path.join(os.tmpdir(), 'harness-wt-'))
   repo = path.join(base, 'repo')
   root = path.join(base, 'worktrees')
 
-  execFileSync('git', ['init', '-b', 'main', repo], { windowsHide: true })
-  git(repo, 'config', 'user.email', 'test@example.com')
-  git(repo, 'config', 'user.name', 'Test')
-  writeFileSync(path.join(repo, 'file.txt'), 'original\n')
-  git(repo, 'add', '.')
-  git(repo, 'commit', '-m', 'first')
+  template.create(repo)
 })
 
 afterEach(() => {

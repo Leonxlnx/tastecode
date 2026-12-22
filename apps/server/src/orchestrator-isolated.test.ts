@@ -45,7 +45,7 @@ function folderHash(folder: string): string {
 }
 
 // Real Git worktrees, checkpoints and restores can exceed 20 s on loaded Windows runners.
-describe('isolated sessions', { timeout: 60_000 }, () => {
+describe('isolated sessions', () => {
   let fixtureRepo: string
   let repo: string
   let trees: string
