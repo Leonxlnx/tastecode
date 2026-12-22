@@ -82,7 +82,7 @@ vi.mock('../../modules/tastecode-ui', () => ({
 }))
 
 const { startBridge } = await import('./index')
-const { startLink } = await import('../state/app')
+const { projects, startLink } = await import('../state/app')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
@@ -227,5 +227,42 @@ describe('the screens and the computer', () => {
     await act({ type: 'thread.open', threadId: 'seen' })
     expect(reads('seen')).toEqual([true])
     await act({ type: 'thread.close', threadId: 'seen' })
+  })
+
+  it('counts a turn that ends in front of the reader as read', async () => {
+    await act({ type: 'thread.open', threadId: 'watched' })
+    reads('watched')
+    turnEnds('watched')
+    await settle()
+    expect(reads('watched')).toEqual([true])
+    await act({ type: 'thread.close', threadId: 'watched' })
+  })
+
+  it('asks for the list again once an unread chat was opened', async () => {
+    projects.state.set((current) => ({
+      ...current,
+      status: 'ready',
+      projects: [
+        {
+          path: '/p',
+          name: 'p',
+          pinned: false,
+          createdAt: 1,
+          sessions: [
+            {
+              id: 'fresh',
+              title: 'Fresh',
+              provider: 'codex',
+              createdAt: 1,
+              running: false,
+              unread: true,
+            },
+          ],
+        },
+      ],
+    }))
+    await act({ type: 'thread.open', threadId: 'fresh' })
+    await vi.waitFor(() => expect(asked('projects.list')).toHaveLength(1))
+    await act({ type: 'thread.close', threadId: 'fresh' })
   })
 })

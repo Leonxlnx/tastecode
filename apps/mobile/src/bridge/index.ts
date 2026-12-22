@@ -1,6 +1,7 @@
 import { TasteLink } from '../../modules/tastecode-link'
 import { TasteUI, type ActionEvent } from '../../modules/tastecode-ui'
 import { catalog, connection, forgetComputer, pairing, pairWith, projects } from '../state/app'
+import { findSession } from '../state/projects'
 import { message } from '../state/thread-session'
 import { catalogView } from '../view/catalog'
 import { chatsView } from '../view/chats'
@@ -53,6 +54,10 @@ function openThread(threadId: string): OpenThread {
     TasteUI.update(`thread:${threadId}`, JSON.stringify(patch)),
   )
   threads.set(threadId, thread)
+  // Its read clears the mark on the computer, which announces that to nobody.
+  if (findSession(projects.state.get().projects, threadId)?.session.unread) {
+    void thread.session.load().then(() => projects.refreshSoon())
+  }
   return thread
 }
 

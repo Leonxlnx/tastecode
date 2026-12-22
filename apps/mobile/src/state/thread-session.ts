@@ -88,7 +88,12 @@ export class ThreadSession {
     })
     this.#subscriptions.push(
       connection.on('thread.event', ({ threadId, event, seq }) => {
-        if (threadId === this.threadId) this.#receive(event, seq)
+        if (threadId !== this.threadId) return
+        this.#receive(event, seq)
+        // The computer marks a chat unread when its turn ends; reading it says it was seen.
+        if (this.watched && (event.type === 'turn.completed' || event.type === 'thread.error')) {
+          void this.resync()
+        }
       }),
       connection.on('thread.queue', ({ threadId, items, canSteer }) => {
         if (threadId === this.threadId) this.#listQueue(items, canSteer)
