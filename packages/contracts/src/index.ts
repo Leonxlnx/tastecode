@@ -11,6 +11,7 @@ export * from './pull-requests.js'
 export * from './run-groups.js'
 export * from './schedules.js'
 export * from './simulator.js'
+export * from './themes.js'
 export * from './usage-history.js'
 export type {
   ProviderHistoryListOptions,

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ThemeIdSchema, ThemeLookSchema, ThemeSelectionSchema } from './themes.js'
 
 /**
  * What a chat's agent may read about the app and the few look and comfort
@@ -50,15 +51,28 @@ export const AppWindowStateSchema = z.object({
   chatShown: z.boolean(),
   /** The side panel open beside the chat ("changes", "files", "browser" ...), when one is. */
   panel: z.string().max(40).optional(),
+  /** The themes chosen for dark and light, and the look on screen. */
+  themes: ThemeSelectionSchema.extend({ shown: ThemeLookSchema }).optional(),
 })
 export type AppWindowState = z.infer<typeof AppWindowStateSchema>
 
 const commandBase = { commandId: z.string().uuid(), threadId: z.string().min(1) }
 
-/** Sent to one window: read its state, or change one setting. */
+/** Sent to one window: read its state, change one setting, or use a theme. */
 export const AppCommandSchema = z.discriminatedUnion('action', [
   z.object({ ...commandBase, action: z.literal('read') }),
   z.object({ ...commandBase, action: z.literal('change'), change: AppSettingChangeSchema }),
+  /**
+   * Use a theme for the looks it has (or only `look`). `show`: when the look on screen is none of
+   * them, the app turns to one that is, so what was asked for can be seen.
+   */
+  z.object({
+    ...commandBase,
+    action: z.literal('theme'),
+    theme: ThemeIdSchema,
+    look: ThemeLookSchema.optional(),
+    show: z.boolean(),
+  }),
 ])
 export type AppCommand = z.infer<typeof AppCommandSchema>
 
@@ -76,6 +90,8 @@ export const AppResultSchema = z.discriminatedUnion('ok', [
         after: SettingValueSchema,
       })
       .optional(),
+    /** A theme was used: what was chosen before it (for Undo) and after it. */
+    used: z.object({ before: ThemeSelectionSchema, after: ThemeSelectionSchema }).optional(),
   }),
   z.object({ commandId: z.string().uuid(), ok: z.literal(false), error: z.string().max(500) }),
 ])
