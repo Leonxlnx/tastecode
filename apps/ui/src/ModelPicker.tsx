@@ -689,7 +689,11 @@ export function ModelPicker({
     else if (row.kind === 'provider') toggle(row.provider.id)
     else if (row.kind === 'older') toggleOlder(row.provider.id)
     else if (row.kind === 'fast') toggleFast()
-    else onClose(returnFocus)
+    else {
+      // Settings takes the focus, so the box doesn't get it back.
+      onClose(false)
+      askSettings('agents')
+    }
   }
 
   const hover = (key: string) => {
@@ -981,10 +985,7 @@ export function ModelPicker({
             className="yl-dd__item"
             role="button"
             onPointerEnter={() => hover('connect')}
-            onClick={() => {
-              onClose(false)
-              askSettings('agents')
-            }}
+            onClick={() => pick({ key: 'connect', kind: 'connect' }, false)}
           >
             <span className="yl-dd__icon">
               <PlusIcon />
