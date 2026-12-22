@@ -14,14 +14,15 @@
 import { createHash } from 'node:crypto'
 import { open, lstat, readlink } from 'node:fs/promises'
 import path from 'node:path'
-import { deflateRawSync, inflateRawSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { deflateRaw, inflateRawSync } from 'node:zlib'
 import type { SeenChange } from '@harness/contracts'
 import { throughLink } from './diff-review.js'
 import { linePatch } from './line-patch.js'
 import type { DatabaseSync } from './sqlite.js'
 
-/** Files a chat keeps as seen. */
-const MAX_FILES = 500
+/** Files a chat keeps as seen: as many as one `thread.markChanges` may name. */
+const MAX_FILES = 5000
 /** The largest file (bytes) whose seen text is kept. */
 const TEXT_MAX = 256 * 1024
 /** Seen text a chat keeps in all, compressed. */
@@ -44,9 +45,12 @@ export const SEEN_CHANGES_TABLE = `CREATE TABLE IF NOT EXISTS seen_changes (
   PRIMARY KEY (thread_id, path)
 );`
 
+const deflated = promisify(deflateRaw)
+
 /** `id` is '' for a file the user wants as new again. */
 type Seen = { id: string; since: boolean }
-type SeenNow = { path: string; id: string; text?: string }
+/** `text`: what it says, compressed, where that is kept. */
+type SeenNow = { path: string; id: string; text?: Uint8Array | undefined }
 
 export class SeenChangeTable {
   readonly #db: DatabaseSync
@@ -82,14 +86,7 @@ export class SeenChangeTable {
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       for (const file of unseen) put.run(threadId, file, '', at, null)
-      for (const one of seen)
-        put.run(
-          threadId,
-          one.path,
-          one.id,
-          at,
-          one.text === undefined ? null : deflateRawSync(one.text),
-        )
+      for (const one of seen) put.run(threadId, one.path, one.id, at, one.text ?? null)
       this.#db
         .prepare(
           `DELETE FROM seen_changes WHERE thread_id = ? AND rowid NOT IN (
@@ -214,6 +211,30 @@ export async function readSeen(
   })
 }
 
+/**
+ * The texts these files hold, compressed, by path: of the ones changed last (they are the likeliest
+ * to change again) as many as a chat keeps. No more are read than that, and each few give way to
+ * the server's other work.
+ */
+async function textsOf(root: string, files: readonly (SeenNow & Now)[]) {
+  const texts = new Map<string, Uint8Array>()
+  const latest = [...files].sort((a, b) => (b.changedAt ?? 0) - (a.changedAt ?? 0))
+  let kept = 0
+  for (let at = 0; at < latest.length; at += AT_ONCE) {
+    const few = await each(latest.slice(at, at + AT_ONCE), async (one) => {
+      const text = await textOf(root, one.path)
+      return text?.id === one.id ? await deflated(text.text) : undefined
+    })
+    for (const [i, text] of few.entries()) {
+      if (!text) continue
+      kept += text.length
+      if (kept > TEXT_TOTAL) return texts
+      texts.set(latest[at + i]!.path, text)
+    }
+  }
+  return texts
+}
+
 /** Notes these files as seen, each only while it still holds what the user saw. */
 export async function markSeen(
   root: string,
@@ -222,14 +243,15 @@ export async function markSeen(
   unseen: readonly string[],
   table: SeenChangeTable,
 ): Promise<void> {
-  const now = await each(seen, async (one): Promise<SeenNow | undefined> => {
-    const text = await textOf(root, one.path)
-    if (text) return text.id === one.id ? { path: one.path, ...text } : undefined
-    return (await nameOf(root, one.path)).id === one.id ? one : undefined
-  })
+  const now = await each(seen, async ({ path: file }) => ({
+    path: file,
+    ...(await nameOf(root, file)),
+  }))
+  const same = now.filter((one, at) => one.id === seen[at]!.id)
+  const texts = await textsOf(root, same)
   table.mark(
     threadId,
-    now.filter((one) => one !== undefined),
+    same.map(({ path: file, id }) => ({ path: file, id, text: texts.get(file) })),
     unseen,
     Date.now(),
   )

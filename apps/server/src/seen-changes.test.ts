@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   mkdirSync,
   mkdtempSync,
@@ -119,15 +120,36 @@ describe('what the user has looked at', () => {
     }
   })
 
+  it('keeps every file of a large mark, and the texts of those changed last while they fit', async () => {
+    const small = Array.from({ length: 600 }, (_, at) => `small/${at}.ts`)
+    for (const file of small) write(file, file)
+    // Text that hardly gets smaller: about six of these are what a chat keeps.
+    const large = Array.from({ length: 16 }, (_, at) => `large/${at}.txt`)
+    for (const [at, file] of large.entries()) {
+      write(file, randomBytes(150 * 1024).toString('base64'))
+      const changed = new Date(Date.now() + (at + 1) * 60_000)
+      utimesSync(path.join(root, file), changed, changed)
+    }
+    await look(...small, ...large)
+    expect(new Set(await states([...small, ...large]))).toEqual(new Set(['seen']))
+    const kept = store.seenChanges.read('t1')
+    const told = large.filter((file) => kept.get(file)?.since)
+    expect(told.length).toBeGreaterThan(3)
+    expect(told).toEqual(large.slice(-told.length))
+    expect(small.some((file) => kept.get(file)?.since)).toBe(false)
+  })
+
   it('is kept per chat, bounded, and goes with the chat', async () => {
     store.addThread({ id: 't2', projectPath: root, provider: 'codex', title: 'Two' })
     write('a.ts', 'a\n')
     await look('a.ts')
     expect(await states(['a.ts'], 0, 't2')).toEqual(['new'])
-    const many = Array.from({ length: 600 }, (_, at) => ({ path: `f${at}`, id: 'x', text: 'x' }))
-    store.seenChanges.mark('t2', many, [], 2)
-    expect(store.seenChanges.read('t2').size).toBe(500)
-    expect(store.seenChanges.read('t2').has('f599')).toBe(true)
+    const many = (from: number, length: number) =>
+      Array.from({ length }, (_, at) => ({ path: `f${from + at}`, id: 'x' }))
+    store.seenChanges.mark('t2', many(0, 1000), [], 1)
+    store.seenChanges.mark('t2', many(1000, 5000), [], 2)
+    expect(store.seenChanges.read('t2').size).toBe(5000)
+    expect(store.seenChanges.read('t2').has('f1000')).toBe(true)
     store.deleteThread('t2')
     expect(store.seenChanges.read('t2').size).toBe(0)
     expect(await states(['a.ts'])).toEqual(['seen'])
