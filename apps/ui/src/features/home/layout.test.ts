@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import {
   bandPath,
@@ -8,6 +9,7 @@ import {
   type HomeLayout,
   type HomeSpace,
 } from './layout'
+import { measureTitle } from './words'
 
 const BOX = 153
 const at = (width: number, height: number, count = 9, more: Partial<HomeSpace> = {}) =>
@@ -149,6 +151,12 @@ describe('a title on its band', () => {
   it('takes the next size when that holds it, on one line or on two', () => {
     expect(fit(first, 'Soften the prompt bar focus')).toEqual({ size: 48, lines: 1 })
     expect(fit(first, 'Soften the prompt bar focus ring')).toEqual({ size: 48, lines: 2 })
+  })
+
+  it('breaks a name after its hyphens, so a long one stays large', () => {
+    const slug = measureTitle('analysiere-mal-wieso-hier-die-tests', 'sans-serif')
+    expect(slug.word).toBeLessThan(slug.width / 3)
+    expect(fitTitle(layout, first!, slug.width, slug.word)).toEqual({ size: 48, lines: 2 })
   })
 
   it('takes the smallest size when it is longer still', () => {

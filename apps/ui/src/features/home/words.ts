@@ -37,7 +37,7 @@ export const TITLE_TRACKING = -0.032
 export interface Measured {
   /** The title's width at a size of 1. */
   width: number
-  /** Its longest word's. */
+  /** Its longest word's; a hyphen ends one, as it does where a line breaks. */
   word: number
 }
 
@@ -58,7 +58,7 @@ export function measureTitle(title: string, family: string): Measured {
   }
   const measured = {
     width: across(title),
-    word: Math.max(0, ...title.split(/\s+/).map(across)),
+    word: Math.max(0, ...title.split(/\s+|(?<=-)/).map(across)),
   }
   if (widths.size > 200) widths.clear()
   widths.set(key, measured)
