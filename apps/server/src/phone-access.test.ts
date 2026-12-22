@@ -228,6 +228,34 @@ describe('phone access', () => {
     expect(late.answer).toEqual({ v: 1, ok: false, error: 'pairing_expired' })
   })
 
+  it('closes the code when a phone it already knows uses it', async () => {
+    const { access, changes } = harness()
+    const first = await access.startPairing()
+    const phone = generateNoiseKeyPair()
+    const key = payloadOf(first.pairing.uri).key
+    const hello = { v: 1, name: 'iPhone' }
+    await link(first.status.port, key, phone, {
+      ...hello,
+      pair: payloadOf(first.pairing.uri).secret,
+    })
+
+    const second = await access.startPairing()
+    // Coming back without the code leaves it open for the phone it is meant for.
+    await link(first.status.port, key, phone, hello)
+    expect(access.status().pairingExpiresAt).toBe(second.pairing.expiresAt)
+
+    const { secret } = payloadOf(second.pairing.uri)
+    const again = await link(first.status.port, key, phone, { ...hello, pair: secret })
+    expect(again.answer).toMatchObject({ ok: true })
+    expect(access.status().pairingExpiresAt).toBeUndefined()
+    expect(changes.at(-1)?.pairingExpiresAt).toBeUndefined()
+    const late = await link(first.status.port, key, generateNoiseKeyPair(), {
+      ...hello,
+      pair: secret,
+    })
+    expect(late.answer).toEqual({ v: 1, ok: false, error: 'pairing_expired' })
+  })
+
   it('refuses connections a browser page could open', async () => {
     const { access } = harness()
     const { pairing, status } = await access.startPairing()

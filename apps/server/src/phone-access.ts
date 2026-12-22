@@ -632,13 +632,17 @@ export class PhoneAccess {
     const publicKey = remoteKey.toString('base64url')
     const name = cleanDeviceName(hello.name)
     const now = Date.now()
+    const pairing = this.#pairing
     const known = this.#state.devices.find((device) => device.publicKey === publicKey)
     if (known) {
       this.#updateDevice(known.id, { name, lastSeenAt: now })
+      // Its code is used up as well, or the next phone could still pair with it.
+      if (pairing && hello.pair !== undefined && sameSecret(pairing.secretHash, hello.pair)) {
+        this.#closePairing()
+      }
       return this.#welcome(known.id)
     }
     if (hello.pair === undefined) return { v, ok: false, error: 'not_paired' }
-    const pairing = this.#pairing
     if (!pairing || pairing.expiresAt <= now || !sameSecret(pairing.secretHash, hello.pair)) {
       return { v, ok: false, error: 'pairing_expired' }
     }
