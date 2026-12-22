@@ -13,7 +13,7 @@ import { host, request, type Changes } from '../../host'
 
 /** How long a diff stands open before closing it says you looked at it. */
 export const READ_MS = 2000
-/** How long Changes waits to be told what's new before it lists everything. */
+/** How long Changes waits to be told what's new before it lists, or shows, everything. */
 const WAIT_MS = 3000
 /** Files asked about at once; past it a file counts as new. */
 const MOST = 5000
@@ -119,14 +119,21 @@ export function useSince(
   const id = path === undefined ? undefined : file?.id
   useEffect(() => {
     if (!open || chat === null || path === undefined || id === undefined) return
-    let alive = true
+    // Told once: an answer that comes after the whole diff was shown doesn't swap it under the
+    // reader's eyes.
+    let waiting = true
+    const tell = (patch: string | null) => {
+      if (!waiting) return
+      waiting = false
+      setGot({ path, id, patch: patch || null })
+    }
+    const late = window.setTimeout(() => tell(null), WAIT_MS)
     void request((ask) => ({ type: 'chat.since', id: ask, chat, path }), 'chat.sincePatch').then(
-      ({ patch }) => {
-        if (alive) setGot({ path, id, patch: patch || null })
-      },
+      ({ patch }) => tell(patch),
     )
     return () => {
-      alive = false
+      waiting = false
+      clearTimeout(late)
     }
   }, [chat, path, id, open])
   if (path === undefined) return null

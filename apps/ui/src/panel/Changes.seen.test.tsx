@@ -14,6 +14,8 @@ const server = vi.hoisted(() => ({
   /** What was looked at. */
   seen: {} as Record<string, string>,
   mute: false,
+  /** What is new since then is asked, and nothing answers. */
+  lost: false,
   items: [] as ChatItem[],
 }))
 const told = (path: string): SeenFile => {
@@ -52,6 +54,7 @@ vi.mock('../host', () => ({
       const named = [...message.seen.map((one) => one.path), ...message.unseen]
       return { type: reply, id: 'q', files: named.map(told) }
     }
+    if (message.type === 'chat.since' && server.lost) return new Promise(() => {})
     if (message.type === 'chat.since')
       return { type: reply, id: 'q', patch: '@@ -1,1 +1,1 @@\n-seen\n+since\n' }
     return { type: reply, id: 'q', files: [] }
@@ -120,6 +123,7 @@ beforeEach(async () => {
   server.disk = { 'a.ts': 'a1', 'b.ts': 'b1', 'lib/c.ts': 'c1' }
   server.seen = {}
   server.mute = false
+  server.lost = false
   server.items = []
   place = document.createElement('div')
   document.body.append(place)
@@ -170,6 +174,16 @@ describe('New', () => {
     expect(lines()).toEqual(['Lines 1–2', 'one', 'old', 'whole'])
     await press('Only what’s new')
     expect(lines()).toEqual(['Line 1', 'seen', 'since'])
+  })
+
+  it('shows the whole diff when what is new in it never comes', async () => {
+    server.seen = { 'a.ts': 'a0' }
+    server.lost = true
+    await draw()
+    await row('a.ts')
+    expect(lines()).toEqual([])
+    await settle(3200)
+    expect(lines()).toEqual(['Lines 1–2', 'one', 'old', 'whole'])
   })
 
   it('is cleared at once, says so, and can be taken back', async () => {
