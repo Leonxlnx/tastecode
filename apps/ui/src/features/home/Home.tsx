@@ -109,6 +109,30 @@ function usePlace(section: { current: HTMLElement | null }): Place | null {
   return place
 }
 
+/**
+ * False until the window has painted once, if `wait`: the interface's first paint does not wait for
+ * the drawing, which fades in then anyway.
+ */
+function usePainted(wait: boolean) {
+  const [painted, setPainted] = useState(!wait)
+  useEffect(() => {
+    if (painted) return
+    const show = () => setPainted(true)
+    let after = 0
+    const frame = requestAnimationFrame(() => {
+      after = window.setTimeout(show)
+    })
+    // A window nobody sees has no frames.
+    const late = window.setTimeout(show, 400)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(after)
+      clearTimeout(late)
+    }
+  }, [painted])
+  return painted
+}
+
 /** Somebody is about to pick a chat: the pointer moved over them just now, or one has the focus. */
 function useHold() {
   const [held, setHeld] = useState(false)
@@ -147,6 +171,7 @@ export function Home({
   const [arrive] = useState(() => !arrived && !reducedMotion())
   // The first pictures of a window wait for a free moment; later visits have them at once.
   const [first] = useState(() => !arrived)
+  const painted = usePainted(arrive)
   const [renaming, setRenaming] = useState<string | null>(null)
   const quiet = look === 'quiet'
 
@@ -248,6 +273,7 @@ export function Home({
       >
         <h1 className="yl-sr">{HOME_WORDS.title}</h1>
         {place &&
+          painted &&
           (quiet ? (
             <QuietList
               entries={shown}

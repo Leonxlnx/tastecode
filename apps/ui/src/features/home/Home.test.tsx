@@ -122,7 +122,13 @@ afterEach(() => {
   page.remove()
 })
 
-const show = () => act(async () => root.render(<Page />))
+const show = async () => {
+  await act(async () => root.render(<Page />))
+  // The first page of a window lets the window paint before it draws.
+  const waits = () => page.querySelector('.f-home')!.childElementCount < 2
+  for (let i = 0; i < 100 && waits(); i += 1)
+    await act(async () => new Promise((done) => setTimeout(done, 10)))
+}
 const change = (next: Partial<typeof state>) =>
   act(async () => {
     Object.assign(state, next)
