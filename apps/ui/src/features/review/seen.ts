@@ -149,8 +149,9 @@ export function turnFiles(items: readonly ChatItem[]): ChatFile[] {
     const item = items[at]!
     if (item.kind === 'turn') return atWork ? files : item.files
     if (item.kind === 'tool' && item.file && item.state === 'done') files.push(item.file)
-    // A message still waiting for its turn starts none.
-    if (item.kind !== 'user' || !item.queued) atWork = true
+    // Neither a message still waiting for its turn nor a note on the chat starts one.
+    const aside = item.kind === 'notice' || item.kind === 'wrap'
+    if (!aside && (item.kind !== 'user' || !item.queued)) atWork = true
   }
   return files
 }

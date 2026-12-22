@@ -255,6 +255,12 @@ describe('the files of a turn', () => {
     expect(paths([ended, said('u2')])).toEqual([])
     expect(paths([ended, said('u2'), edit('x', 'new.ts')])).toEqual(['new.ts'])
     expect(paths([])).toEqual([])
+    // A note after the turn (a message that couldn't be sent, say) is no turn.
+    const note: ChatItem = { id: 'n', kind: 'notice', text: 'Not sent', tone: 'warn' }
+    const recap: ChatItem = { id: 'w', kind: 'wrap', recap: 'Done' }
+    expect(paths([ended, note])).toEqual(['old.ts'])
+    expect(paths([ended, recap, note, said('u1', true)])).toEqual(['old.ts'])
+    expect(paths([ended, said('u2'), edit('x', 'new.ts'), note])).toEqual(['new.ts'])
   })
 
   it('are found among the folder’s, from a folder inside the repository too', () => {
