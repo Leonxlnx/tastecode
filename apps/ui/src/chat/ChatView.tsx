@@ -87,7 +87,7 @@ import {
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
-import { chatRowsOf, lineAfter, type ChatRowOf, type Row } from './rows'
+import { chatRowsOf, lineAfter, stepsIn, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
 import {
@@ -103,7 +103,7 @@ import {
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { VisualAnswer } from './visualKit'
-import { atWork, nowWord } from './words'
+import { atWork, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { REVEAL } from '../system'
 
@@ -924,32 +924,34 @@ export function ChatView({
   const flow = chatflow({ chat: id, working, queue, points })
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
-  const nowLine =
-    working || nowAfter === lineFor ? (
-      <div key="now" className="yl-thread__now">
-        <div className="yl-now" role="status">
-          <span className="yl-now__mark">
-            {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
-          </span>
-          <span className="yl-now__doing">
-            {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
+  const lined = working || nowAfter === lineFor
+  const steps = lined ? stepsIn(rows, starts.at(-1)) : 0
+  const nowLine = lined ? (
+    <div key="now" className="yl-thread__now">
+      <div className="yl-now" role="status">
+        <span className="yl-now__mark">
+          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+        </span>
+        <span className="yl-now__doing">
+          {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
             letter, the old word's letters flying out over the new one's: the line
             read "Th" doubled and blurred for most of a second. */}
-            {waiting ? (
-              'Waiting for you'
-            ) : info?.doing ? (
-              <DoingWords key={info.doing} text={info.doing} />
-            ) : (
-              <SwapText text={word} still />
-            )}
-          </span>
-          {info?.since ? <Clock since={info.since} /> : null}
-          {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
-          <span className="yl-thread__gap" />
-          <StopTurn chat={id} />
-        </div>
+          {waiting ? (
+            'Waiting for you'
+          ) : info?.doing ? (
+            <DoingWords key={info.doing} text={info.doing} />
+          ) : (
+            <SwapText text={word} still />
+          )}
+        </span>
+        {info?.since ? <Clock since={info.since} /> : null}
+        {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
+        {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
+        <span className="yl-thread__gap" />
+        <StopTurn chat={id} />
       </div>
-    ) : null
+    </div>
+  ) : null
   // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
   // Looked for only at rest, among the rows after your last message: nothing while it streams.
   let readyPlan: string | undefined

@@ -120,6 +120,17 @@ export function lineAfter(rows: ChatRowOf[], start: number) {
   return row.kind === 'item' ? row.item.id : undefined
 }
 
+/** How many steps the agent took from `start` on (a helper's own are the helper's). */
+export function stepsIn(rows: ChatRowOf[], start = 0) {
+  let steps = 0
+  for (let at = start; at < rows.length; at++) {
+    const row = rows[at]!
+    if (row.kind !== 'steps') continue
+    for (const step of row.items) if (step.kind === 'tool' && !step.parent) steps++
+  }
+  return steps
+}
+
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an

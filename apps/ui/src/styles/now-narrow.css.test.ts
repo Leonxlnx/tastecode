@@ -5,14 +5,36 @@ import { describe, expect, it } from 'vitest'
 
 // jsdom lays nothing out, so this reads the rules; the layout was seen in the packaged copy at 903 px
 // with the Browser open (the PR's pictures).
-const css = readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), 'chat.css'),
-  'utf8',
-)
+const read = (name: string) =>
+  readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), name), 'utf8')
+const css = read('chat.css')
+const desktop = read('desktop.css')
+
+describe('the working line scrolled past', () => {
+  it('stays at the top of the column, over its fade and inside its height', () => {
+    const line = /\.yl-thread__now \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(line).toMatch(/position:\s*sticky;/)
+    const place = (name: string, rule: string) =>
+      Number(new RegExp(`${name}:\\s*(\\d+)`).exec(rule)?.[1])
+    const edge = /\n\.yl-edge \{([^}]*)\}/.exec(desktop)?.[1] ?? ''
+    expect(place('z-index', line)).toBeGreaterThan(place('z-index', edge))
+    // Its top and its 28 px: a message gone to lands under the fade, so under the line too.
+    expect(place('top', line) + 28).toBeLessThan(place('--yl-edge-h', edge))
+  })
+
+  it('has the page behind it only while it stands over something', () => {
+    expect(css).toMatch(
+      /@container yl-now scroll-state\(stuck: top\) \{\s*\.yl-thread__now > \.yl-now::before \{/,
+    )
+  })
+})
 
 describe('the working line in a narrow chat', () => {
-  it('drops the "esc to stop" hint before it cuts what is happening', () => {
-    expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size;/)
+  it('drops the steps, then the "esc to stop" hint, before it cuts what is happening', () => {
+    expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size scroll-state;/)
+    expect(css).toMatch(
+      /@container yl-now \(width < 420px\) \{\s*\.yl-now__steps \{\s*display:\s*none;/,
+    )
     expect(css).toMatch(
       /@container yl-now \(width < 340px\) \{\s*\.yl-now__stop \{\s*display:\s*none;/,
     )

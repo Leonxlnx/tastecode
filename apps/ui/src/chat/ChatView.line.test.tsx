@@ -143,4 +143,17 @@ describe('where the working line stands', () => {
     expect(rows()).toEqual(['u1', 'x1', 'work', 'x2', 'turn'])
     expect(page.querySelector('[data-item="x1"]')).toBe(reply)
   })
+
+  it('says how many steps the turn has taken', async () => {
+    const steps = () => page.querySelector('.yl-now__steps')?.textContent
+    await history([asked('u0', 'Before'), step('t0'), ended('turn:t0'), asked('u1', 'Fix it')])
+    await draw()
+    expect(steps()).toBeUndefined()
+    await event({ item: step('t1', { state: 'running' }) })
+    expect(steps()).toBe('· 1 step')
+    await event({ item: said('x1', 'Now the tests.') }, { item: step('t2') })
+    // A helper's own steps are the helper's.
+    await event({ item: step('t3', { parent: 't2' }) })
+    expect(steps()).toBe('· 2 steps')
+  })
 })

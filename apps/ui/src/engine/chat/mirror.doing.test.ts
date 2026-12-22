@@ -39,6 +39,65 @@ describe('the line over the chat box while a step runs', () => {
     expect(doingAfter([started, step(read), step(read, false)])).toBe('')
   })
 
+  it('stays on a step that still runs when another beside it ends', () => {
+    const run = { id: 'r', type: 'command' as const, command: 'npm test' }
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    const both = [started, step(run), step(read)]
+    expect(doingAfter(both)).toBe('Reading a.ts')
+    expect(doingAfter([...both, step(read, false)])).toBe('Running npm test')
+    expect(doingAfter([...both, step(read, false), step(run, false)])).toBe('')
+  })
+
+  it('leaves a step the agent let run on once it writes or thinks again', () => {
+    const server = { id: 's', type: 'command' as const, command: 'npm run dev' }
+    const words = { id: 'm', type: 'message' as const, role: 'assistant' as const }
+    const thought = { id: 'k', type: 'reasoning' as const }
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    expect(doingAfter([started, step(server), step(words)])).toBe('')
+    expect(doingAfter([started, step(server), step(thought)])).toBe('')
+    // Text whose start was never said, too.
+    const piece: DomainEvent = { type: 'item.delta', turnId: 't1', itemId: 'm', textDelta: 'It' }
+    expect(doingAfter([started, step(server), piece])).toBe('')
+    expect(doingAfter([started, step(server), step(words), step(read), step(read, false)])).toBe('')
+  })
+
+  it('counts several helpers at work, and goes back to them after a step of its own', () => {
+    const helper = (id: string, state: 'running' | 'completed' = 'running') =>
+      step(
+        {
+          id,
+          type: 'tool_call',
+          text: 'Agent\n{"description":"Look around"}',
+          subagent: { id, description: `Look at ${id}`, state, background: true },
+        },
+        false,
+      )
+    const words = { id: 'm', type: 'message' as const, role: 'assistant' as const }
+    const run = { id: 'r', type: 'command' as const, command: 'npm test' }
+    const three = [started, helper('h1'), helper('h2'), helper('h3')]
+    expect(doingAfter([started, helper('h1')])).toBe('Helper: Look at h1')
+    expect(doingAfter(three)).toBe('Running 3 helpers')
+    // The agent waits for them, whatever it says meanwhile.
+    expect(doingAfter([...three, step(words), step(run)])).toBe('Running npm test')
+    expect(doingAfter([...three, step(words), step(run), step(run, false)])).toBe(
+      'Running 3 helpers',
+    )
+    expect(doingAfter([...three, helper('h2', 'completed')])).toBe('Running 2 helpers')
+    expect(doingAfter([...three, helper('h2', 'completed'), helper('h3', 'completed')])).toBe(
+      'Helper: Look at h1',
+    )
+  })
+
+  it('starts each turn with nothing left of the last', () => {
+    const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
+    const next: DomainEvent = {
+      type: 'turn.started',
+      turn: { id: 't2', threadId: 'th', status: 'running', createdAt: 9000 },
+    }
+    const run = { id: 'r', type: 'command' as const, command: 'npm run dev' }
+    expect(doingAfter([started, step(run), end, next])).toBe('')
+  })
+
   it('reads its words from the row', () => {
     expect(doingOf({ tool: 'other', title: 'Ask user question' })).toBe('Ask user question')
     expect(doingOf({ tool: 'read', title: 'Read', detail: 'C:\\a\\b\\notes.md' })).toBe(

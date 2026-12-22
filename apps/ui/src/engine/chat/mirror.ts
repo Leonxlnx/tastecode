@@ -38,6 +38,7 @@ import type {
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, mergeFiles } from './diff'
+import { Doing } from './doing'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
@@ -305,6 +306,7 @@ export class ChatMirror {
       }
       this.devs.set(itemId, dev)
       this.open.set(itemId, itemId)
+      this.movesOn()
       this.put({ id: itemId, kind: 'text', text: '', live: true })
     }
     const row = this.items[this.at.get(dev.row) ?? -1]
@@ -357,6 +359,7 @@ export class ChatMirror {
         }
         this.lastTurnPlan = plan !== undefined
         if (!this.quiet) this.planChosen = false
+        this.doing.clear()
         // A new turn starts with no plan: the last one's described work that's done.
         this.tell({ since: startedAt, doing: '', tasks: [] })
         break
@@ -530,6 +533,7 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
+    if (live && !was) this.movesOn()
     // A plan the agent's own plan mode handed back. A plan turn's last words become its plan
     // only when the turn ends with none (endTurn).
     // A plan that ended with no words isn't drawn as one (the turn's last words stand in).
@@ -550,6 +554,7 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
+    if (live && !was) this.movesOn()
     if (this.turn?.id === item.turnId && item.status !== 'failed') delete this.turn.lastFailed
     // How long it thought: what the agent says, else what this window watched (not a log's).
     const ms = live ? 0 : (item.durationMs ?? (was?.watched ? this.now() - seen : 0))
@@ -583,19 +588,23 @@ export class ChatMirror {
     this.doingNow(row, shown)
   }
 
-  /** The step the line over the chat box names: the one that started last and still runs.
-      Once it ends the line goes back to its word until the next step starts. Told only when
-      a step starts or ends, never per streamed piece. */
-  private doingStep: string | undefined
+  /** What the line of the turn under way names (doing.ts). Told only when a step starts or
+      ends or the agent begins to write or think, never per streamed piece. */
+  private readonly doing = new Doing()
   private doingNow(row: string, shown: ToolRow): void {
-    if (shown.state === 'running') {
-      this.doingStep = row
-      const doing = doingOf(shown)
-      if (this.info.doing !== doing) this.tell({ doing })
-    } else if (this.doingStep === row) {
-      this.doingStep = undefined
-      if (this.info.doing) this.tell({ doing: '' })
-    }
+    if (shown.state === 'running') this.doing.runs(row, doingOf(shown), shown.helper !== undefined)
+    else this.doing.ended(row)
+    this.tellDoing()
+  }
+
+  private movesOn(): void {
+    this.doing.movesOn()
+    this.tellDoing()
+  }
+
+  private tellDoing(): void {
+    const doing = this.doing.words
+    if ((this.info.doing ?? '') !== doing) this.tell({ doing })
   }
 
   /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
@@ -699,6 +708,7 @@ export class ChatMirror {
       ...(state === 'failed' && why ? { error: why } : {}),
     })
     this.turn = undefined
+    this.doing.clear()
     this.tell({
       doing: '',
       since: 0,

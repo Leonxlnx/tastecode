@@ -11,6 +11,9 @@ export function nowWord(items: ChatItem[]): 'Writing' | 'Thinking' {
   return last?.kind === 'text' && last.live ? 'Writing' : 'Thinking'
 }
 
+/** How much has been done: "1 step", "12 steps". */
+export const stepsSaid = (count: number) => `${count} ${count === 1 ? 'step' : 'steps'}`
+
 /**
  * Whether the agent is known to be at work although nothing new arrives: a thinking block is
  * open, or a step runs (`doing`: a command running, a tool's input still being written). Then
