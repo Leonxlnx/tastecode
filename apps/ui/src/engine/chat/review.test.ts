@@ -39,6 +39,46 @@ function setup(answers: Record<string, (params: Record<string, unknown>) => unkn
   return { review, asked, told, settle }
 }
 
+describe('what you have looked at', () => {
+  it('is asked and noted for the chat behind the window’s id', async () => {
+    const files = [{ path: 'src/a.ts', id: 'x1', state: 'again' as const, since: true }]
+    const { review, asked, told, settle } = setup({
+      'thread.seenChanges': () => ({ files }),
+      'thread.markChanges': () => ({ files: [{ ...files[0], state: 'seen' }] }),
+      'thread.changesSince': () => ({ patch: '@@ -1 +1 @@\n-a\n+b\n' }),
+    })
+    review.handle({ type: 'chat.seen', id: 's1', chat: 'c1', paths: ['src/a.ts'] })
+    review.handle({
+      type: 'chat.markSeen',
+      id: 's2',
+      chat: 'c1',
+      seen: [{ path: 'src/a.ts', id: 'x1' }],
+      unseen: [],
+    })
+    review.handle({ type: 'chat.since', id: 's3', chat: 'c1', path: 'src/a.ts' })
+    await settle()
+    expect(asked.map((one) => one.params['threadId'])).toEqual(['th-1', 'th-1', 'th-1'])
+    expect(told).toMatchObject([
+      { type: 'chat.seenFiles', id: 's1', files: [{ state: 'again', since: true }] },
+      { type: 'chat.seenFiles', id: 's2', files: [{ state: 'seen' }] },
+      { type: 'chat.sincePatch', id: 's3', patch: '@@ -1 +1 @@\n-a\n+b\n' },
+    ])
+  })
+
+  it('is answered without files when it cannot be told, so nothing waits for it', async () => {
+    const { review, told, settle } = setup({})
+    review.handle({ type: 'chat.seen', id: 's1', chat: 'c1', paths: [] })
+    review.handle({ type: 'chat.seen', id: 's2', chat: 'unknown', paths: [] })
+    review.handle({ type: 'chat.since', id: 's3', chat: 'c1', path: 'a' })
+    await settle()
+    expect(told).toEqual([
+      { type: 'chat.seenFiles', id: 's2' },
+      { type: 'chat.seenFiles', id: 's1' },
+      { type: 'chat.sincePatch', id: 's3', patch: null },
+    ])
+  })
+})
+
 describe('keeping or undoing a hunk, through the server', () => {
   it('reads the chat’s changes without their lines', async () => {
     const { review, told, settle } = setup({ 'thread.diff': () => diffOf('v1') })

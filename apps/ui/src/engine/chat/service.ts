@@ -1823,6 +1823,9 @@ export function createChatService(deps: {
       case 'chat.reviewHunk':
       case 'chat.reviewFile':
       case 'chat.undoReview':
+      case 'chat.seen':
+      case 'chat.markSeen':
+      case 'chat.since':
         return review.handle(message)
     }
   }

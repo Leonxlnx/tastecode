@@ -70,6 +70,8 @@ vi.mock('../../host', () => ({
   },
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make('ask-1')
+    // What was looked at isn't told here: Changes lists everything (panel/Changes.seen.test.tsx).
+    if (reply === 'chat.seenFiles') return { type: reply, id: 'ask-1' }
     sent.push(message)
     if (reply === 'chat.review') return { type: reply, id: 'ask-1', files: [server.file()] }
     if (server.answer.ok && message.type === 'chat.reviewHunk' && message.decision === 'reject')
@@ -84,6 +86,7 @@ vi.mock('../../chat/store', () => ({
   useSummary: (id: string | null) =>
     id ? { id, cwd: CHANGES.root, title: 'A chat', state: chat.state } : null,
   useChatInfo: () => null,
+  chatNow: () => ({}),
   sendMessage: () => 'c1',
 }))
 vi.mock('../../workspace', () => ({

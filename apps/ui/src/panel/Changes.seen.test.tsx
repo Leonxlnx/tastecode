@@ -1,0 +1,255 @@
+// @vitest-environment happy-dom
+/** What you have looked at in Changes: the lists New, This turn and All, and a file that changed
+    again. The server's side is a small stand-in: a file is what `disk` says it holds. */
+import type { ChatItem, ClientMessage, SeenFile } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Changes } from '../host'
+
+const ROOT = 'E:/work/site'
+const server = vi.hoisted(() => ({
+  /** What each changed file holds, by path. */
+  disk: {} as Record<string, string>,
+  /** What was looked at. */
+  seen: {} as Record<string, string>,
+  mute: false,
+  items: [] as ChatItem[],
+}))
+const told = (path: string): SeenFile => {
+  const id = server.disk[path]!
+  const was = server.seen[path]
+  return was === undefined
+    ? { path, id, state: 'new' }
+    : was === id
+      ? { path, id, state: 'seen' }
+      : { path, id, state: 'again', since: true }
+}
+
+vi.mock('../host', () => ({
+  host: { engine: true, available: true },
+  readChanges: async (): Promise<Changes> => ({
+    repo: true,
+    root: ROOT,
+    branch: 'main',
+    files: Object.keys(server.disk).map((file) => ({
+      file,
+      status: 'modified',
+      added: 1,
+      removed: 1,
+    })),
+  }),
+  readPatch: async () => ({ patch: '@@ -1,2 +1,2 @@\n one\n-old\n+whole\n' }),
+  request: async (make: (id: string) => ClientMessage, reply: string) => {
+    const message = make('q')
+    if (server.mute && reply === 'chat.seenFiles') return { type: reply, id: 'q' }
+    if (message.type === 'chat.seen')
+      return { type: reply, id: 'q', files: message.paths.map(told) }
+    if (message.type === 'chat.markSeen') {
+      for (const one of message.seen)
+        if (server.disk[one.path] === one.id) server.seen[one.path] = one.id
+      for (const path of message.unseen) delete server.seen[path]
+      const named = [...message.seen.map((one) => one.path), ...message.unseen]
+      return { type: reply, id: 'q', files: named.map(told) }
+    }
+    if (message.type === 'chat.since')
+      return { type: reply, id: 'q', patch: '@@ -1,1 +1,1 @@\n-seen\n+since\n' }
+    return { type: reply, id: 'q', files: [] }
+  },
+}))
+vi.mock('../chat/store', () => ({
+  useCurrentChat: () => 'c1',
+  useSummary: (id: string | null) =>
+    id ? { id, cwd: ROOT, title: 'A chat', state: 'idle' } : null,
+  useChatInfo: () => null,
+  chatNow: () => ({ data: { items: server.items } }),
+  sendMessage: () => 'c1',
+}))
+vi.mock('../workspace', () => ({
+  useWorkspace: () => ({}),
+  projectOf: () => ({ id: '', name: '', path: '', opened: false }),
+  openFolder: async () => {},
+}))
+vi.mock('../flip', () => ({ snapshot: () => null, play: () => {} }))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+const { ChangesPane } = await import('./Changes')
+const { among, turnFiles } = await import('../features/review/seen')
+
+const file = (path: string) => ({ path, added: 1, removed: 0 })
+
+let root: Root
+let place: HTMLDivElement
+let clock = 0
+const settle = (ms = 0) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)))
+const $$ = (selector: string) => [...place.querySelectorAll<HTMLElement>(selector)]
+const listed = () => $$('.yl-chg__name').map((one) => one.textContent)
+const lines = () => $$('.yl-diff__text').map((one) => one.textContent)
+const press = async (words: string) => {
+  const target = $$('button').find(
+    (one) => one.textContent === words || one.getAttribute('aria-label') === words,
+  )
+  if (!target) throw new Error(`no button ${words}`)
+  await act(async () => target.click())
+  await settle()
+}
+const scope = async (name: string) => {
+  await act(async () =>
+    $$('[role="radio"]')
+      .find((o) => o.textContent!.startsWith(name))!
+      .click(),
+  )
+  await settle()
+}
+const scopes = () => $$('[role="radio"]').map((one) => one.textContent)
+/** Opens or closes a file's row; `after`: how long it stood. */
+const row = async (name: string, after = 0) => {
+  clock += after
+  await act(async () =>
+    $$('.yl-chg__row')
+      .find((one) => one.querySelector('.yl-chg__name')?.textContent === name)!
+      .click(),
+  )
+  await settle()
+}
+
+beforeEach(async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  server.disk = { 'a.ts': 'a1', 'b.ts': 'b1', 'lib/c.ts': 'c1' }
+  server.seen = {}
+  server.mute = false
+  server.items = []
+  place = document.createElement('div')
+  document.body.append(place)
+  root = createRoot(place)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  place.remove()
+  vi.restoreAllMocks()
+})
+const draw = async () => {
+  await act(async () => root.render(<ChangesPane active close={() => {}} open={() => {}} />))
+  await settle()
+  await settle()
+}
+
+describe('New', () => {
+  it('lists what was not looked at, and a diff read and closed leaves it', async () => {
+    server.seen = { 'b.ts': 'b1' }
+    await draw()
+    expect(scopes()).toEqual(['New2', 'This turn0', 'All3'])
+    expect(listed()).toEqual(['a.ts', 'c.ts'])
+    await row('a.ts')
+    await row('a.ts', 2500)
+    await settle(300)
+    expect(server.seen).toEqual({ 'b.ts': 'b1', 'a.ts': 'a1' })
+    expect(listed()).toEqual(['c.ts'])
+    expect(scopes()[0]).toBe('New1')
+  })
+
+  it('does not take a diff that only flashed by for read', async () => {
+    await draw()
+    await row('a.ts')
+    await row('a.ts', 400)
+    await settle(300)
+    expect(server.seen).toEqual({})
+    expect(listed()).toHaveLength(3)
+  })
+
+  it('opens a file that changed again on what is new in it, with the whole diff at hand', async () => {
+    server.seen = { 'a.ts': 'a0', 'b.ts': 'b1', 'lib/c.ts': 'c1' }
+    await draw()
+    expect(listed()).toEqual(['a.ts'])
+    await row('a.ts')
+    expect(lines()).toEqual(['Line 1', 'seen', 'since'])
+    expect(place.textContent).toContain('New since you looked')
+    await press('Show all')
+    expect(lines()).toEqual(['Lines 1–2', 'one', 'old', 'whole'])
+    await press('Only what’s new')
+    expect(lines()).toEqual(['Line 1', 'seen', 'since'])
+  })
+
+  it('is cleared at once, says so, and can be taken back', async () => {
+    await draw()
+    await press('Mark all seen')
+    expect(place.textContent).toContain('Marked 3 files as seen')
+    expect(place.textContent).toContain('Nothing new')
+    expect(Object.keys(server.seen)).toHaveLength(3)
+    await press('Take back')
+    expect(server.seen).toEqual({})
+    expect(listed()).toHaveLength(3)
+  })
+})
+
+describe('the other lists', () => {
+  it('This turn has the files of the newest turn alone', async () => {
+    server.items = [
+      { id: 't1', kind: 'turn', state: 'done', ms: 1, files: [file('E:/work/site/a.ts')] },
+      { id: 't2', kind: 'turn', state: 'done', ms: 1, files: [file('lib/c.ts')] },
+    ]
+    await draw()
+    await scope('This turn')
+    expect(listed()).toEqual(['c.ts'])
+  })
+
+  it('All has every file, the seen ones marked, and one can be made new again', async () => {
+    server.seen = { 'b.ts': 'b1' }
+    await draw()
+    await scope('All')
+    expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts'])
+    expect($$('.yl-chg[data-seen]')).toHaveLength(1)
+    await row('b.ts')
+    await press('Mark as new')
+    expect(server.seen).toEqual({})
+    expect(scopes()[0]).toBe('New3')
+  })
+
+  it('lists everything, with nothing to choose, where it cannot be told', async () => {
+    server.mute = true
+    await draw()
+    expect(scopes()).toEqual([])
+    expect(listed()).toHaveLength(3)
+  })
+})
+
+describe('the files of a turn', () => {
+  const edit = (id: string, path: string): ChatItem => ({
+    id,
+    kind: 'tool',
+    tool: 'edit',
+    name: 'edit',
+    title: 'Edited',
+    state: 'done',
+    file: file(path),
+  })
+  const ended: ChatItem = { id: 'e', kind: 'turn', state: 'done', ms: 1, files: [file('old.ts')] }
+  const said = (id: string, queued = false): ChatItem => ({
+    id,
+    kind: 'user',
+    at: 1,
+    parts: [{ text: 'Go on' }],
+    queued,
+  })
+
+  it('are those of the turn at work, else of the one that ended last', () => {
+    const paths = (items: ChatItem[]) => turnFiles(items).map((one) => one.path)
+    expect(paths([ended])).toEqual(['old.ts'])
+    expect(paths([ended, said('u1', true)])).toEqual(['old.ts'])
+    expect(paths([ended, said('u2')])).toEqual([])
+    expect(paths([ended, said('u2'), edit('x', 'new.ts')])).toEqual(['new.ts'])
+    expect(paths([])).toEqual([])
+  })
+
+  it('are found among the folder’s, from a folder inside the repository too', () => {
+    const isIn = among(['src/a.ts', 'E:\\Work\\site\\b.ts'], 'E:/work', 'e:\\work\\site')
+    expect(isIn('site/src/a.ts')).toBe(true)
+    expect(isIn('site/b.ts')).toBe(true)
+    expect(isIn('src/a.ts')).toBe(false)
+    const there = among(['/home/me/site/A.ts'], '/home/me/site', '/home/me/site')
+    expect(there('A.ts')).toBe(true)
+    expect(there('a.ts')).toBe(false)
+  })
+})

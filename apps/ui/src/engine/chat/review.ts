@@ -6,6 +6,9 @@
  * since the hunks were read (`version`); an action is therefore taken on a fresh read, by the
  * hunk's id, so a change elsewhere in the folder doesn't refuse it, and a hunk that is no longer
  * there is said to be gone instead of undoing something else.
+ *
+ * And what you have looked at of those changes (`chat.seen`, `chat.markSeen`, `chat.since`, on
+ * `thread.seenChanges`, `thread.markChanges`, `thread.changesSince`), kept by the server.
  */
 import type { ReviewClientMessage, ReviewFile } from '@yolren/contracts'
 import type { ResultOf } from '../core/dev'
@@ -182,8 +185,41 @@ export function createReview(deps: {
     }
   }
 
+  /** Asks about what was looked at; without an answer Changes goes on without it. */
+  async function seen(
+    id: string,
+    chat: string,
+    ask: (threadId: string) => Promise<ResultOf<'thread.seenChanges'>>,
+  ) {
+    const threadId = threadOf(chat)
+    const answer = threadId ? await ask(threadId).catch(() => undefined) : undefined
+    emit({ type: 'chat.seenFiles', id, ...(answer ? { files: answer.files } : {}) })
+  }
+
+  async function since(id: string, chat: string, path: string) {
+    const threadId = threadOf(chat)
+    const answer = threadId
+      ? await request('thread.changesSince', { threadId, path }).catch(() => undefined)
+      : undefined
+    emit({ type: 'chat.sincePatch', id, patch: answer?.patch ?? null })
+  }
+
   function handle(message: ReviewClientMessage) {
     switch (message.type) {
+      case 'chat.seen':
+        return void seen(message.id, message.chat, (threadId) =>
+          request('thread.seenChanges', { threadId, paths: message.paths }),
+        )
+      case 'chat.markSeen':
+        return void seen(message.id, message.chat, (threadId) =>
+          request('thread.markChanges', {
+            threadId,
+            seen: message.seen,
+            unseen: message.unseen,
+          }),
+        )
+      case 'chat.since':
+        return void since(message.id, message.chat, message.path)
       case 'chat.diff':
         return void diff(message.id, message.chat)
       case 'chat.reviewHunk':

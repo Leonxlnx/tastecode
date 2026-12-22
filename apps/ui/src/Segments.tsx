@@ -8,8 +8,9 @@ export function Segments<T extends string>({
   label,
 }: {
   value: T
-  /** `disabled`: shown but not choosable (a window with nothing in it). */
-  options: { id: T; label: string; disabled?: boolean }[]
+  /** `disabled`: shown but not choosable (a window with nothing in it). `count`: how many it
+      holds, behind its label. */
+  options: { id: T; label: string; disabled?: boolean; count?: number }[]
   onChange: (value: T) => void
   label: string
 }) {
@@ -43,6 +44,7 @@ export function Segments<T extends string>({
           onClick={() => onChange(one.id)}
         >
           {one.label}
+          {one.count !== undefined && <span className="yl-seg__count">{one.count}</span>}
         </button>
       ))}
     </div>

@@ -1,9 +1,17 @@
-import type { Change } from '@yolren/contracts'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import type { Change, SeenFile } from '@yolren/contracts'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
 import { readChanges, readPatch, startRepository, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
-import { ChevronIcon } from '../pages/NavIcons'
+import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
 import type { OpenFile } from '../features/links/open'
 import type { PaneProps } from '../RightPanel'
@@ -14,9 +22,12 @@ import {
   HunkNotes,
   useHunkReview,
   type FileReview,
+  type FileSeen,
 } from '../features/review/hunks'
+import { among, READ_MS, turnFiles, useSeen, useSince } from '../features/review/seen'
 import { DiffLine, useDiffInk } from '../chat/DiffLine'
-import { useCurrentChat, useSummary } from '../chat/store'
+import { chatNow, useCurrentChat, useSummary } from '../chat/store'
+import { Segments } from '../Segments'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
@@ -24,6 +35,8 @@ const POLL_MS = 4000
 const FOLD_MS = 240
 const FIRST_ROWS = 400
 const FIRST_LINES = 1200
+/** How long "Mark all seen" can be taken back. */
+const TAKE_BACK_MS = 10_000
 const MAC = navigator.userAgent.includes('Mac')
 
 export const LETTER: Record<Change['status'], string> = {
@@ -57,6 +70,12 @@ const keyOf = (change: Change) => `${change.file}:${change.status}:${change.from
 
 type Patch = { patch: string | null; truncated?: boolean }
 
+/** Which of the folder's changes are listed: those you haven't looked at, those of the chat's
+    newest turn, or all. */
+type Scope = 'new' | 'turn' | 'all'
+
+const NONE: ReadonlySet<string> = new Set()
+
 export function ChangesPane({ active }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
@@ -71,13 +90,11 @@ export function ChangesPane({ active }: PaneProps) {
   const starting = useRef(false)
   const shownPath = useRef(folder.path)
   const current = useCurrentChat()
-  const summary = useSummary(folder.chat ? current : null)
-  const hunks = useHunkReview(
-    folder.chat ? current : null,
-    data,
-    openFiles.length > 0,
-    summary?.state === 'running' || summary?.state === 'waiting',
-    () => setSpins((n) => n + 1),
+  const chat = folder.chat ? current : null
+  const summary = useSummary(chat)
+  const running = summary?.state === 'running' || summary?.state === 'waiting'
+  const hunks = useHunkReview(chat, data, openFiles.length > 0, running, () =>
+    setSpins((n) => n + 1),
   )
   const settle = hunks.settle
   const forgetFresh = hunks.forget
@@ -93,6 +110,15 @@ export function ChangesPane({ active }: PaneProps) {
   opened.current = openFiles
   const shownPatches = useRef(patches)
   shownPatches.current = patches
+  const [scope, setScope] = useState<Scope>('new')
+  const seen = useSeen(chat, data, round)
+  const scopes = seen.on
+  /** Files of the newest turn, among the folder's changed ones. */
+  const [turned, setTurned] = useState(NONE)
+  /** When each open diff was opened. */
+  const openedAt = useRef(new Map<string, number>())
+  /** The files "Mark all seen" took out of New, while it can be taken back. */
+  const [cleared, setCleared] = useState<string[]>([])
 
   useEffect(() => {
     setData(null)
@@ -168,6 +194,42 @@ export function ChangesPane({ active }: PaneProps) {
     }
   }, [data, openFiles, round, settle])
 
+  // Read when the folder is, not with every streamed piece of the chat.
+  useEffect(() => {
+    if (!scopes || chat === null || !data || !folder.path) return setTurned(NONE)
+    const named = turnFiles(chatNow(chat).data?.items ?? []).map((one) => one.path)
+    const isNamed = among(named, data.root, folder.path)
+    const next = data.files.filter((one) => isNamed(one.file)).map((one) => one.file)
+    setTurned((was) =>
+      was.size === next.length && next.every((file) => was.has(file)) ? was : new Set(next),
+    )
+  }, [scopes, chat, data, round, running, folder.path])
+
+  useEffect(() => setCleared([]), [chat])
+  useEffect(() => {
+    if (cleared.length === 0) return
+    const timer = window.setTimeout(() => setCleared([]), TAKE_BACK_MS)
+    return () => clearTimeout(timer)
+  }, [cleared])
+
+  /** Rows about to come or go glide. */
+  const keepPlaces = () => {
+    if (list.current) flipFrom.current = snapshot(list.current)
+  }
+  const mark = seen.mark
+  /** Looked at: the diff folds, and then the row leaves New. */
+  const look = useCallback(
+    (file: string) => {
+      openedAt.current.delete(file)
+      setOpenFiles((all) => all.filter((one) => one !== file))
+      window.setTimeout(() => {
+        if (list.current) flipFrom.current = snapshot(list.current)
+        mark([file])
+      }, FOLD_MS)
+    },
+    [mark],
+  )
+
   // An action's answer carries the lines of the file it changed, read from disk after the
   // write: they show at once, until this panel's own read of that file arrives.
   const freshPatch = (file: string): Patch | undefined => {
@@ -175,14 +237,24 @@ export function ChangesPane({ active }: PaneProps) {
     return patch === undefined ? undefined : { patch }
   }
 
-  const toggle = (file: string) =>
-    setOpenFiles((all) => (all.includes(file) ? all.filter((one) => one !== file) : [...all, file]))
+  const toggle = (file: string, drawn: boolean) => {
+    if (!openFiles.includes(file)) {
+      openedAt.current.set(file, performance.now())
+      setOpenFiles((all) => (all.includes(file) ? all : [...all, file]))
+    } else if (drawn && performance.now() - (openedAt.current.get(file) ?? Infinity) >= READ_MS)
+      look(file)
+    else setOpenFiles((all) => all.filter((one) => one !== file))
+  }
 
-  const files = data?.files ?? []
+  const every = data?.files ?? []
+  const unseen = every.filter((one) => seen.files?.get(one.file)?.state !== 'seen')
+  const inTurn = every.filter((one) => turned.has(one.file))
+  const scoped = scopes && every.length > 0
+  const files = !scoped || scope === 'all' ? every : scope === 'new' ? unseen : inTurn
   const added = files.reduce((sum, one) => sum + one.added, 0)
   const removed = files.reduce((sum, one) => sum + one.removed, 0)
   const shown = more ? files : files.slice(0, FIRST_ROWS)
-  const listed = files.map((one) => one.file)
+  const listed = every.map((one) => one.file)
 
   return (
     <>
@@ -198,6 +270,20 @@ export function ChangesPane({ active }: PaneProps) {
           )
         }
       >
+        <ToolFold shown={scoped && scope === 'new' && unseen.length > 0}>
+          <Tool
+            label="Mark all seen"
+            onClick={() => {
+              const all = unseen.map((one) => one.file)
+              keepPlaces()
+              setOpenFiles([])
+              setCleared(all)
+              mark(all)
+            }}
+          >
+            <CheckIcon size={14} />
+          </Tool>
+        </ToolFold>
         <ToolFold shown={openFiles.length > 0}>
           <Tool label="Collapse all" onClick={() => setOpenFiles([])}>
             <CollapseIcon />
@@ -209,6 +295,23 @@ export function ChangesPane({ active }: PaneProps) {
           </span>
         </Tool>
       </PaneHead>
+      {scoped && (
+        <div className="yl-chgs__scope">
+          <Segments
+            label="Which changes"
+            value={scope}
+            options={[
+              { id: 'new', label: 'New', ...(seen.files ? { count: unseen.length } : {}) },
+              { id: 'turn', label: 'This turn', count: inTurn.length },
+              { id: 'all', label: 'All', count: every.length },
+            ]}
+            onChange={(next) => {
+              keepPlaces()
+              setScope(next)
+            }}
+          />
+        </div>
+      )}
       <div className="yl-pane__body">
         <HunkNotes
           notes={hunks.notes}
@@ -217,6 +320,26 @@ export function ChangesPane({ active }: PaneProps) {
           onPutBack={hunks.putBack}
           onDismiss={hunks.dismiss}
         />
+        {cleared.length > 0 && (
+          <div className="f-hunk-notes" role="status">
+            <div className="f-hunk-note">
+              <span className="f-hunk-note__text">
+                Marked {cleared.length} {cleared.length === 1 ? 'file' : 'files'} as seen
+              </span>
+              <button
+                type="button"
+                className="yl-set__btn"
+                onClick={() => {
+                  keepPlaces()
+                  mark([], cleared)
+                  setCleared([])
+                }}
+              >
+                Take back
+              </button>
+            </div>
+          </div>
+        )}
         {!folder.path ? (
           <NoFolder what="changes" />
         ) : folder.gone ? (
@@ -255,6 +378,18 @@ export function ChangesPane({ active }: PaneProps) {
               },
             }}
           />
+        ) : scoped && scope === 'new' && !seen.files ? (
+          <Skeleton />
+        ) : scoped && files.length === 0 ? (
+          <Empty
+            title={scope === 'new' ? 'Nothing new' : 'Nothing from this turn'}
+            detail={
+              scope === 'new'
+                ? 'You’ve looked at every changed file.'
+                : 'The chat’s last turn didn’t change any of these files.'
+            }
+            action={{ label: 'Show all', onClick: () => setScope('all') }}
+          />
         ) : files.length === 0 ? (
           <LeftComments
             files={listed}
@@ -274,12 +409,16 @@ export function ChangesPane({ active }: PaneProps) {
                 open={openFiles.includes(change.file)}
                 patch={freshPatch(change.file) ?? patches[keyOf(change)]}
                 review={hunks.review(change.file)}
+                chat={chat}
+                seen={scoped ? seen.files?.get(change.file) : undefined}
+                onSeen={() => look(change.file)}
+                onUnseen={() => mark([], [change.file])}
                 named={
                   change.status === 'deleted' || !data.root
                     ? null
                     : { root: data.root, path: change.file }
                 }
-                onToggle={() => toggle(change.file)}
+                onToggle={(drawn) => toggle(change.file, drawn)}
               />
             ))}
             {!more && files.length > FIRST_ROWS && (
@@ -294,9 +433,10 @@ export function ChangesPane({ active }: PaneProps) {
       <ReviewBar
         root={data?.repo ? data.root : null}
         folder={folder.path}
-        onShow={(shown) =>
+        onShow={(shown) => {
+          if (shown.some((one) => !files.some((file) => file.file === one))) setScope('all')
           setOpenFiles((all) => [...all, ...shown.filter((one) => !all.includes(one))])
-        }
+        }}
       />
       {folder.path && data?.repo && (
         <CommitBox
@@ -328,7 +468,11 @@ function ChangeRow({
   change,
   open,
   patch,
-  review,
+  review: reviewed,
+  chat,
+  seen,
+  onSeen,
+  onUnseen,
   named,
   onToggle,
 }: {
@@ -336,10 +480,25 @@ function ChangeRow({
   open: boolean
   patch: Patch | undefined
   review: FileReview | undefined
+  chat: string | null
+  /** What you looked at of it; undefined where that can't be told. */
+  seen: SeenFile | undefined
+  onSeen: () => void
+  onUnseen: () => void
   /** The file in the repository, for the four ways to open it (features/links); null when gone. */
   named: OpenFile | null
-  onToggle: () => void
+  /** `drawn`: its diff was there to be read. */
+  onToggle: (drawn: boolean) => void
 }) {
+  const since = useSince(chat, seen, open)
+  // Keeping a file says you looked at it.
+  const review = reviewed && {
+    ...reviewed,
+    decide: ((decision, hunk) => {
+      reviewed.decide(decision, hunk)
+      if (decision === 'accept' && !hunk && seen) onSeen()
+    }) satisfies FileReview['decide'],
+  }
   const { menuOn, keyedClick, menu } = useFileMenu(undefined, false)
   const { dir, name } = split(change.file)
   const [drawn, setDrawn] = useState(open)
@@ -350,14 +509,18 @@ function ChangeRow({
     return () => clearTimeout(timer)
   }, [open, drawn])
   return (
-    <div className="yl-chg" data-flip={change.file}>
+    <div
+      className="yl-chg"
+      data-flip={change.file}
+      data-seen={seen?.state === 'seen' ? '' : undefined}
+    >
       <button
         className="yl-row yl-chg__row"
         aria-expanded={open}
         title={change.from ? `${change.from} → ${change.file}` : change.file}
         onClick={(e) => {
           if (named && keyedClick(named, e)) return
-          onToggle()
+          onToggle(patch !== undefined && patch.patch !== '')
         }}
         {...(named ? menuOn(named) : {})}
       >
@@ -386,7 +549,20 @@ function ChangeRow({
       {menu}
       <div className="yl-acc" data-open={open || undefined}>
         <div className="yl-acc__inner">
-          {drawn && <Diff file={change.file} patch={patch} review={review} />}
+          {drawn && (
+            <Diff
+              file={change.file}
+              patch={patch}
+              since={since}
+              review={review}
+              seen={
+                seen && {
+                  on: seen.state === 'seen',
+                  toggle: seen.state === 'seen' ? onUnseen : onSeen,
+                }
+              }
+            />
+          )}
         </div>
       </div>
     </div>
@@ -432,17 +608,26 @@ function parse(patch: string): Line[] {
 function Diff({
   file,
   patch,
+  since,
   review: hunks,
+  seen,
 }: {
   file: string
   patch: Patch | undefined
+  /** What is new since you looked at it: undefined while it's read, null when there is only
+      the whole diff to show. */
+  since: string | null | undefined
   review?: FileReview | undefined
+  seen?: FileSeen | undefined
 }) {
   const [all, setAll] = useState(false)
+  /** The whole diff, where the file opened on what's new in it. */
+  const [whole, setWhole] = useState(false)
   // Kept hunks the user opened again; every other kept one is folded to its header.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const review = useLineComments(file)
-  if (!patch || patch.patch === '') {
+  const actions = (hunks || seen) && <FileActions review={hunks} seen={seen} />
+  if (!patch || patch.patch === '' || since === undefined) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
         <i />
@@ -454,18 +639,31 @@ function Diff({
   if (patch.patch === null)
     return (
       <>
-        {hunks && <FileActions review={hunks} />}
+        {actions}
         <p className="yl-diff__quiet">A binary file: no lines to show.</p>
       </>
     )
   return (
     <>
-      {hunks && <FileActions review={hunks} />}
+      {actions}
+      {since !== null && (
+        <div className="f-hunk-file">
+          <span className="f-hunk-file__state">
+            {whole ? 'All changes' : 'New since you looked'}
+          </span>
+          <span className="yl-side__gap" />
+          <button type="button" className="yl-set__btn" onClick={() => setWhole(!whole)}>
+            {whole ? 'Only what’s new' : 'Show all'}
+          </button>
+        </div>
+      )}
       <DiffLines
         file={file}
-        patch={patch.patch}
-        truncated={patch.truncated === true}
-        hunks={hunks}
+        patch={since !== null && !whole ? since : patch.patch}
+        truncated={patch.truncated === true && (since === null || whole)}
+        // What's new is cut from what you saw, not from the last commit: the hunks the
+        // actions stand for aren't in it.
+        hunks={since !== null && !whole ? undefined : hunks}
         review={review}
         all={all}
         onAll={() => setAll(true)}

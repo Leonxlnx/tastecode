@@ -1157,6 +1157,13 @@
   gap: 1px;
 }
 
+/* Which changes are listed, over the list. */
+.yl-chgs__scope {
+  display: flex;
+  flex: none;
+  padding: 0 14px 10px;
+}
+
 .yl-plus {
   color: var(--yl-add);
 }
@@ -1171,6 +1178,11 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* A file you looked at steps back, where it's still listed. */
+.yl-chg[data-seen] .yl-chg__name {
+  color: var(--nd-text-3);
 }
 
 .yl-chg__name[data-status='deleted'] {
