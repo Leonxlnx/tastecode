@@ -28,6 +28,7 @@ import {
   type NotifyLevel,
   type WhileWorking,
 } from './chat/store'
+import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
 import { Avatar } from './Avatar'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import {
@@ -561,6 +562,7 @@ function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
+  const thoughts = useThoughtsShown()
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
@@ -626,6 +628,12 @@ function General() {
             detail="A - at a line’s start turns into a bullet, and ⇧↵ starts the next one."
             on={bullets}
             onChange={setBullets}
+          />
+          <Toggle
+            label="Show thinking"
+            detail="What an agent thought between its steps, to open and read."
+            on={thoughts}
+            onChange={setThoughtsShown}
           />
         </div>
       </div>

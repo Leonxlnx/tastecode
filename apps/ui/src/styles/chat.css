@@ -1251,6 +1251,20 @@ html[data-render='soft'] .yl-thread__scroll {
   color: var(--nd-text-3);
 }
 
+/* What the agent thought, opened: quieter than its answer, on the row's words' edge. */
+.yl-tl__thought {
+  max-height: 300px;
+  margin: 2px 8px 8px 32px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.yl-tl__thought .yl-md {
+  color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
 /* An opened step's whole command, path or query (its row shows the first words). */
 .yl-tl__full {
   margin: 2px 8px 6px 32px;

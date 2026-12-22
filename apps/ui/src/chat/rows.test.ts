@@ -205,9 +205,16 @@ describe('chatRowsOf', () => {
   })
 
   it('gives a turn with nothing to open an empty work row (its line over the answer)', () => {
-    const thought = { id: 'th1', kind: 'thinking', text: 'hm' } as unknown as ChatItem
+    const thought = { id: 'th1', kind: 'thinking', ms: 900 } as unknown as ChatItem
     expect(
       chatRowsOf([user('u1'), thought, text('x1', 'a'), turn('turn1')]).rows.map(name),
     ).toEqual(['u1', 'work[]', 'x1', 'turn1'])
+  })
+
+  it('opens the work of a turn that only thought to what it thought, when that can be read', () => {
+    const thought = { id: 'th1', kind: 'thinking', text: 'Yes or no?' } as unknown as ChatItem
+    expect(
+      chatRowsOf([user('u1'), thought, text('x1', 'a'), turn('turn1')]).rows.map(name),
+    ).toEqual(['u1', 'work[steps:1]', 'x1', 'turn1'])
   })
 })

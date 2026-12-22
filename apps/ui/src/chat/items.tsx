@@ -27,6 +27,7 @@ import {
   SearchIcon,
   SideChatIcon,
   TerminalIcon,
+  ThoughtIcon,
   ToolIcon,
   WarningIcon,
 } from '../icons'
@@ -35,8 +36,10 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
-import { PictureChip } from './Lightbox'
 import { DiffLine, useDiffInk } from './DiffLine'
+import { PictureChip } from './Lightbox'
+import { Markdown } from './Markdown'
+import { useThoughtsShown } from './thoughts'
 import { refill } from './refill'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
@@ -416,6 +419,39 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   )
 }
 
+/** What the agent thought before its next step: how long, and what, once opened. Also while it
+    still thinks; it never opens by itself. */
+function ThoughtRow({ item }: { item: Of<'thinking'> }) {
+  const [opened, setOpened] = useOpen(item.id)
+  return (
+    <div className="yl-tl" data-state={item.live ? 'running' : 'done'}>
+      <div className="yl-tl__paper">
+        <button
+          className="yl-tl__row yl-hov"
+          aria-expanded={opened}
+          onClick={() => setOpened(!opened)}
+        >
+          <span className="yl-tl__icon">
+            {item.live ? <RunningIcon kind="chase" /> : <ThoughtIcon size={14} />}
+          </span>
+          <span className="yl-tl__words">
+            <span className="yl-tl__title">
+              {item.live ? 'Thinking' : item.ms ? `Thought for ${took(item.ms)}` : 'Thought'}
+            </span>
+          </span>
+          <ChevronIcon className="yl-tl__chev" size={14} />
+        </button>
+        <Fold open={opened}>
+          <div className="yl-tl__thought">
+            <Markdown text={item.text ?? ''} live={item.live === true} />
+            {item.cut && <p className="yl-tl__cut">… and more</p>}
+          </div>
+        </Fold>
+      </div>
+    </div>
+  )
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export function summary(tools: Tool[]) {
@@ -473,7 +509,16 @@ export function Steps({
         : unfinished
   const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
-  if (tops.length === 0) return null
+  // Its steps in order, and what it thought between them where that can be read. A thought folds
+  // away with the step after it.
+  const thoughts = useThoughtsShown()
+  const top = new Set(tops)
+  let before = 0
+  const rows = items.flatMap((item): { item: (typeof items)[number]; at: number }[] => {
+    if (item.kind === 'thinking') return thoughts && item.text ? [{ item, at: before }] : []
+    return top.has(item) ? [{ item, at: before++ }] : []
+  })
+  if (rows.length === 0) return null
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -489,9 +534,13 @@ export function Steps({
           <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
         </button>
       </StepFold>
-      {tops.map((tool, i) => (
-        <StepFold key={tool.id} open={!folds || opened || i >= count}>
-          <ToolRow chat={chat} item={tool} kids={kidsOf(tool.id)} />
+      {rows.map(({ item, at }) => (
+        <StepFold key={item.id} open={!folds || opened || at >= count}>
+          {item.kind === 'thinking' ? (
+            <ThoughtRow item={item} />
+          ) : (
+            <ToolRow chat={chat} item={item} kids={kidsOf(item.id)} />
+          )}
         </StepFold>
       ))}
     </div>

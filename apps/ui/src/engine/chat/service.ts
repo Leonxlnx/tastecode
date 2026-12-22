@@ -533,6 +533,8 @@ export function createChatService(deps: {
     const { events, reset } = chat.mirror.drain()
     if (reset) sendHistory(chat)
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
+    // A think is told in steps (mirror.ts): the rest of it follows, also when it falls silent.
+    if (chat.mirror.pending) schedule(chat)
   }
 
   const schedule = (chat: Open) => {

@@ -91,6 +91,7 @@ import {
 } from './navigator'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
+import { useThoughtsShown } from './thoughts'
 import { VisualAnswer } from './visualKit'
 import { atWork, nowWord } from './words'
 import { REVEAL } from '../system'
@@ -491,8 +492,13 @@ export function ChatView({
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
   const [sawWorking, setSawWorking] = useState<string | null>(null)
   if (working && sawWorking !== id) setSawWorking(id)
+  // What the agent thought leaves the rows with its setting: a turn that only thought has
+  // nothing to open then.
+  const thoughts = useThoughtsShown()
   const { rows, patches, said, starts } = chatRowsOf(
-    data.items.filter((item) => !(item.kind === 'user' && item.queued)),
+    data.items.filter((item) =>
+      item.kind === 'user' ? !item.queued : thoughts || item.kind !== 'thinking',
+    ),
   )
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
   // TasteCode's: where the chat can go back to (Restore.tsx). Its waiting-messages queue (Queued.tsx:

@@ -98,10 +98,13 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
   }
   const inner = rows.slice(from, to) as Row[]
   const kept = inner.filter((one) => !folds(one))
-  // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
-  // only thought has nothing to open.
+  // What the work opens to: thinking without words draws no step, so a turn that only thought,
+  // and didn't say what, has nothing to open.
   const shown = inner.filter(
-    (one) => folds(one) && (one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool')),
+    (one) =>
+      folds(one) &&
+      (one.kind !== 'steps' ||
+        one.items.some((step) => step.kind === 'tool' || Boolean(step.text))),
   )
   const row: WorkRow = {
     kind: 'work',

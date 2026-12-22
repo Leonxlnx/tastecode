@@ -495,6 +495,18 @@ export function WaitingIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
+/** A thought: a cloud with its two small ones under it. */
+export function ThoughtIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path d="M5.1 10.6a3.35 3.35 0 0 1-.55-6.65 4 4 0 0 1 7.2.6 3.05 3.05 0 0 1-.85 6.05Z" />
+      <circle cx="4.7" cy="12.6" r="1.3" />
+      <circle cx="2.4" cy="14.6" r="0.8" />
+    </svg>
+  )
+}
+
 export function RunningIcon({
   kind: kindIn,
   phase: phaseIn,
