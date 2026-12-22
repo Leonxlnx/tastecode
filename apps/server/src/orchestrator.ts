@@ -691,10 +691,13 @@ export class Orchestrator {
   #userStoppedTurns = new Map<string, string>()
   /** The checkpoint each chat's latest turn started from, for agents that report no turn diff. */
   #turnStartSnapshots = new Map<string, { repoPath: string; commit: string }>()
-  /** The files each chat's running turn reported changing, as the agent named them. */
-  #turnWrittenPaths = new Map<string, Set<string>>()
+  /**
+   * The files each chat's running turn reported changing, as the agent named them, by the item
+   * that reported each: an edit that then failed or was refused leaves the list again.
+   */
+  #turnWrittenPaths = new Map<string, Map<string, string>>()
   /** The files each chat's last finished turn reported changing. */
-  #lastTurnWrittenPaths = new Map<string, Set<string>>()
+  #lastTurnWrittenPaths = new Map<string, ReadonlySet<string>>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
   /** Chats resuming their provider session for a prompt the user just sent. */
@@ -4812,8 +4815,9 @@ export class Orchestrator {
       event.item.type === 'file_change' &&
       event.item.path
     ) {
-      const paths = this.#turnWrittenPaths.get(threadId) ?? new Set<string>()
-      paths.add(event.item.path)
+      const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
+      if (event.item.status === 'failed') paths.delete(event.item.id)
+      else paths.set(event.item.id, event.item.path)
       this.#turnWrittenPaths.set(threadId, paths)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
@@ -5967,12 +5971,12 @@ export class Orchestrator {
   #noteTurnDiffFromCheckpoint(threadId: string, turnId: string): void {
     const start = this.#turnStartSnapshots.get(threadId)
     this.#turnStartSnapshots.delete(threadId)
-    const written = this.#turnWrittenPaths.get(threadId)
+    const written = new Set(this.#turnWrittenPaths.get(threadId)?.values())
     this.#turnWrittenPaths.delete(threadId)
     // A chat that shared this checkout and ends later compares its files with these.
-    if (written) this.#lastTurnWrittenPaths.set(threadId, written)
+    if (written.size > 0) this.#lastTurnWrittenPaths.set(threadId, written)
     else this.#lastTurnWrittenPaths.delete(threadId)
-    if (!start || !written) return
+    if (!start || written.size === 0) return
     const provider = this.#store.thread(threadId)?.provider
     if (!provider || PROVIDER_CAPABILITIES[provider].turnDiffs) return
     if (this.#recordedTurnDiffs.get(threadId)?.turnId === turnId) return
@@ -6006,7 +6010,7 @@ export class Orchestrator {
     for (const other of others) {
       if (other !== parent && this.#store.thread(other)?.ownerThreadId !== threadId) return false
       const theirs = [
-        ...(this.#turnWrittenPaths.get(other) ?? []),
+        ...(this.#turnWrittenPaths.get(other)?.values() ?? []),
         ...(this.#lastTurnWrittenPaths.get(other) ?? []),
       ]
       const otherFolder = path.resolve(this.#repoPath(other))

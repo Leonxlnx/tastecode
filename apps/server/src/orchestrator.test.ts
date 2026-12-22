@@ -10235,6 +10235,44 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('leaves an edit that was refused out of a turn diff built from its checkpoint', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('claude-code', repo)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.sendTurn(thread.id, 'change both files')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    const refused = (type: 'item.started' | 'item.completed', status: 'started' | 'failed') =>
+      sessions[0]!.emit({
+        type,
+        item: {
+          id: 'edit-refused',
+          turnId: 'turn-1',
+          type: 'file_change',
+          status,
+          path: 'notes.txt',
+          createdAt: 0,
+        },
+      })
+    refused('item.started', 'started')
+    refused('item.completed', 'failed')
+    // The agent never wrote it: what stands there is the user's own work.
+    writeFileSync(path.join(repo, 'notes.txt'), 'user work\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit(fileEdit('file.txt', 'turn-1'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    await vi.waitFor(() => expect(store.turnDiff(thread.id, 'turn-1')).toBeTruthy(), {
+      timeout: 15_000,
+    })
+    const diff = store.turnDiff(thread.id, 'turn-1')!
+    expect(diff).toContain('diff --git a/file.txt b/file.txt')
+    expect(diff).not.toContain('notes.txt')
+
+    await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('user work\n')
+    await orchestrator.disposeAll()
+  })
+
   it("keeps an agent's own turn diff", async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('claude-code', repo)
