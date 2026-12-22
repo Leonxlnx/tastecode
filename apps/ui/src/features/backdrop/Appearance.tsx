@@ -44,6 +44,7 @@ import {
   setSlider,
   useShownLook,
   useSliderValues,
+  useThemeProblems,
   useThemeWallpaper,
 } from '../themes'
 
@@ -82,6 +83,7 @@ export function Appearance() {
   // A theme with a wallpaper of its own is one more choice, and the one that stands until the
   // person takes another.
   const { wallpaper, used } = useThemeWallpaper()
+  const stoppedFor = useStoppedWallpaper()
   const source = used ? 'theme' : on || cfg.source !== 'pattern' ? cfg.source : 'off'
   return (
     <>
@@ -122,7 +124,7 @@ export function Appearance() {
               ]}
             />
           </div>
-          <p className="yl-bg__hint">{SOURCE_HINT[source]}</p>
+          <p className="yl-bg__hint">{(used && stoppedFor) || SOURCE_HINT[source]}</p>
           {used && <ThemeSliders />}
           {source === 'gradient' && <LookTiles value={cfg.look} />}
           {source === 'gradient' && (
@@ -643,6 +645,19 @@ function PictureRows() {
 }
 
 // ── the live result and the sliders ──
+
+/** Why the theme's wallpaper is not drawn, in a sentence; nothing while it is. */
+function useStoppedWallpaper(): string | undefined {
+  const { wallpaper } = useThemeWallpaper()
+  const problems = useThemeProblems()
+  if (!wallpaper || wallpaper.kind === 'colour') return undefined
+  const file = wallpaper.kind === 'program' ? wallpaper.program : wallpaper.picture
+  const found = problems.find((one) => one.kind === 'error' && one.file === file)
+  // A mistake in a line is for whoever writes the program; the person hears what it means.
+  return found?.key === undefined
+    ? found?.reason
+    : 'Your theme’s wallpaper has a mistake in it, so its plain colour is shown.'
+}
 
 /** The numbers a theme's wallpaper program lets people move. */
 function ThemeSliders() {
