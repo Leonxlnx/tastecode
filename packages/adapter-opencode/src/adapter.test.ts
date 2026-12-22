@@ -1348,6 +1348,10 @@ describe('OpenCode adapter', () => {
         type: 'permission.asked',
         data: { id, sessionID, action: 'bash', resources: ['ls'] },
       })
+      const ended = (sessionID: string, how: 'succeeded' | 'interrupted' | 'failed') => ({
+        type: `session.execution.${how}`,
+        data: { sessionID },
+      })
       const resumed = async (approval: 'ask' | 'full') => {
         const mock = await serveOpenCodeV2()
         const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
@@ -1398,8 +1402,11 @@ describe('OpenCode adapter', () => {
 
           mock.broadcast(asks('permission-other-2', 'other'))
           mock.broadcast(asks('permission-2', 'child'))
-          await expect.poll(() => requested(events)).toHaveLength(2)
+          // Stopped while the server is asked whose session it is.
+          mock.broadcast(ended('child', 'interrupted'))
+          await expect.poll(() => events).toHaveLength(4)
           expect(requested(events)[1]).toMatchObject({ id: 'permission-2' })
+          expect(events[3]).toEqual({ type: 'approval.resolved', id: 'permission-2' })
           expect([lookups('other'), lookups('child')]).toEqual([1, 1])
         } finally {
           await adapter.dispose()
@@ -1420,11 +1427,7 @@ describe('OpenCode adapter', () => {
 
             if (status === 'interrupted') await adapter.interrupt(thread.id)
             else {
-              const end = status === 'completed' ? 'succeeded' : 'failed'
-              mock.broadcast({
-                type: `session.execution.${end}`,
-                data: { sessionID: 'session-v2' },
-              })
+              mock.broadcast(ended('session-v2', status === 'completed' ? 'succeeded' : 'failed'))
             }
             await expect.poll(() => requested(events)).toHaveLength(1)
             // Clients drop what is open when a turn ends, so the sub-agent's request follows it.
@@ -1448,16 +1451,42 @@ describe('OpenCode adapter', () => {
         },
       )
 
+      it.each(['succeeded', 'interrupted', 'failed'] as const)(
+        'asks nothing any more once its own work has %s, and the turn goes on',
+        async (how) => {
+          const { mock, adapter, events, thread } = await resumed('ask')
+          try {
+            await adapter.sendTurn(thread.id, 'Use a sub-agent')
+            for (const id of ['child', 'sibling']) {
+              mock.broadcast(created(id, 'session-v2'))
+              mock.broadcast(asks(`permission-${id}`, id))
+            }
+            mock.broadcast(asks('permission-parent', 'session-v2'))
+            await expect.poll(() => requested(events)).toHaveLength(3)
+            events.length = 0
+
+            mock.broadcast(ended('child', how))
+            mock.broadcast(ended('session-v2', 'succeeded'))
+            await expect.poll(() => requested(events)).toHaveLength(1)
+            expect(events.slice(0, 3)).toEqual([
+              { type: 'approval.resolved', id: 'permission-child' },
+              { type: 'approval.resolved', id: 'permission-parent' },
+              expect.objectContaining({ type: 'turn.completed', status: 'completed' }),
+            ])
+            expect(requested(events)[0]).toMatchObject({ id: 'permission-sibling' })
+          } finally {
+            await adapter.dispose()
+          }
+        },
+      )
+
       it('asks nothing any more once its server is gone', async () => {
         const { mock, adapter, events, thread } = await resumed('ask')
         try {
           await adapter.sendTurn(thread.id, 'Use a sub-agent')
           mock.broadcast(created('child', 'session-v2'))
           mock.broadcast(asks('permission-child', 'child'))
-          mock.broadcast({
-            type: 'session.execution.succeeded',
-            data: { sessionID: 'session-v2' },
-          })
+          mock.broadcast(ended('session-v2', 'succeeded'))
           await expect.poll(() => requested(events)).toHaveLength(2)
           events.length = 0
           mock.endStreams()

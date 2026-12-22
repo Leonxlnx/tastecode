@@ -380,6 +380,12 @@ const V2SessionCreatedSchema = z.object({
   sessionID: z.string(),
   parentID: z.string().optional(),
 })
+/** How 2.x says that a session's work ended, whatever ended it. */
+const V2_EXECUTION_ENDS = new Set([
+  'session.execution.succeeded',
+  'session.execution.interrupted',
+  'session.execution.failed',
+])
 const LegacySessionPropertiesSchema = z.object({
   sessionID: z.string().optional(),
   part: z.object({ sessionID: z.string().optional() }).optional(),
@@ -1394,8 +1400,10 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     void this.#findOwner(from, signal)
       .then((own) => {
         if (signal.aborted) return
+        // Before they are handled, so that nothing that arrives from here on is held as well.
+        this.#heldRequests.delete(from)
         if (!own) this.#otherSessions.add(from)
-        else if (!this.#streamFailure) for (const request of requests) this.#onV2Event(request)
+        else if (!this.#streamFailure) for (const request of requests) this.#onEvent(request)
       })
       .catch(() => {
         if (!signal.aborted) this.emit('log', 'OpenCode session lookup failed')
@@ -1432,9 +1440,14 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     // it asks waits for an answer without a limit, and the chat's turn waits for it.
     const asks = event.type.startsWith('permission.') || event.type.startsWith('question.')
     if (from !== undefined && from !== this.#sessionId) {
-      if (!asks) return
+      const ends = 'data' in event && V2_EXECUTION_ENDS.has(event.type)
+      if (!asks && !ends) return
       if (!this.#childSessions.has(from) || this.#heldRequests.has(from)) {
         if ('data' in event) this.#holdRequest(from, event)
+        return
+      }
+      if (ends) {
+        this.#withdrawRequests(from)
         return
       }
     }
@@ -1555,6 +1568,18 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     for (const domainEvent of this.#mapper.translate(event)) this.emit('event', domainEvent)
   }
 
+  /**
+   * Closes what a sub-agent still asked when its work ended. A 2.x server forgets the request of
+   * a stopped sub-agent without a word, and refuses an answer to it.
+   */
+  #withdrawRequests(session: string): void {
+    for (const [id, { sessionId }] of this.#pendingApprovals) {
+      if (sessionId !== session) continue
+      this.#pendingApprovals.delete(id)
+      this.emit('event', { type: 'approval.resolved', id })
+    }
+  }
+
   #finishTurn(status: 'completed' | 'interrupted'): void {
     if (!this.#turnId) return
     const turnId = this.#turnId
@@ -1572,7 +1597,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
 
   /**
    * Closes what the ending turn still asks. A 2.x sub-agent works in the background, also after
-   * a Stop, so what it asks stays open until its server is gone.
+   * a Stop, so what it asks stays open until the sub-agent stops or its server is gone.
    */
   #settleRequests(): DomainEvent[] {
     const settled: DomainEvent[] = []
