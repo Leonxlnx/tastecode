@@ -348,6 +348,9 @@ describe('an opened repository that names programs', () => {
       edit(path.join(repo, 'lib'))
       await runGit(args, { cwd: repo })
       expect(marks(), args.join(' ')).toEqual([])
+      if (args[0] === 'add') continue
+      await runGit(args, { cwd: repo, submodules: 'configured' })
+      expect(marks(), `${args.join(' ')}, as configured`).toEqual([])
     }
     edit(path.join(repo, 'lib'))
     const { stdout } = await runGit(['status', '--porcelain', '--ignore-submodules=none'], {
@@ -368,6 +371,36 @@ describe('an opened repository that names programs', () => {
     plain(repo, 'add', 'lib')
     expect(marks()).toEqual(['ran-clean'])
   }, 120_000)
+
+  it('shows submodules as the repository’s settings say when that is asked for', async () => {
+    committed(repo)
+    const library = committed(path.join(repo, 'lib'))
+    const head = plain(library, 'rev-parse', 'HEAD').trim()
+    plain(repo, 'update-index', '--add', '--cacheinfo', `160000,${head},lib`)
+    writeFileSync(
+      path.join(repo, '.gitmodules'),
+      '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n',
+    )
+    plain(repo, 'add', '.gitmodules')
+    plain(repo, 'commit', '-q', '-m', 'library')
+    const args = ['status', '--porcelain']
+    const listed = async () =>
+      (await runGit(args, { cwd: repo, submodules: 'configured' })).stdout.trim()
+    edit(library)
+    expect(await listed()).toBe('M lib')
+    expect((await runGit(args, { cwd: repo })).stdout).toBe('')
+
+    plain(repo, 'config', 'submodule.lib.ignore', 'dirty')
+    writeFileSync(path.join(repo, 'a.txt'), 'changed\n')
+    expect(await listed()).toBe(plain(repo, ...args).trim())
+    expect(await listed()).toBe('M a.txt')
+
+    // One that cannot be read any more costs nothing but its own line.
+    plain(repo, 'config', 'submodule.lib.ignore', 'none')
+    rmSync(path.join(library, '.git'), { recursive: true, force: true })
+    writeFileSync(path.join(library, '.git'), 'gitdir: ../gone\n')
+    expect(await listed()).toBe('M a.txt')
+  }, 60_000)
 
   it('finds a submodule where the repository puts it, whoever owns it', async () => {
     const filter = (name: string) => `[filter "x"]\n\tclean = ${value(`${mark(name)}; cat`)}`
@@ -652,6 +685,11 @@ describe('the guards on the command line', () => {
     expect(submodules).toBe('none')
     expect(guardedArgs(['add', '-A']).submodules).toBe('direct')
     expect(guardedArgs(['status', '--ignore-submodules=none']).submodules).toBe('all')
+    expect(guardedArgs(['status', '--ignore-submodules=untracked']).submodules).toBe('all')
+    expect(guardedArgs(['status', '--ignore-submodules']).submodules).toBe('none')
+    const configured = guardedArgs(['diff', 'HEAD'], true)
+    expect(configured.args.join(' ')).not.toMatch(/ignore-?submodules/i)
+    expect(configured.submodules).toBe('all')
   })
 
   it('reach the git another tool starts, after the settings already there', () => {

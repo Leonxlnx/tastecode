@@ -225,6 +225,20 @@ describe('a repository that arrives with its own config', () => {
     expect((await readChanges(opened)).files).toEqual([])
   }, 60_000)
 
+  it('leaves out a submodule the repository says to ignore, which no commit takes', async () => {
+    const library = path.join(root, 'library')
+    execFileSync('git', ['clone', '-q', repo, library], { windowsHide: true })
+    plain('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'lib')
+    plain('commit', '-q', '-m', 'library')
+    writeFileSync(path.join(repo, 'lib', 'a.txt'), 'built\n')
+    expect((await readChanges(repo)).files.map((one) => one.file)).toEqual(['lib'])
+
+    plain('config', '-f', '.gitmodules', 'submodule.lib.ignore', 'dirty')
+    plain('commit', '-q', '-a', '-m', 'ignore')
+    expect(plain('status', '--porcelain')).toBe('')
+    expect((await readChanges(repo)).files).toEqual([])
+  }, 60_000)
+
   it('names only real branches, as git switch takes them', async () => {
     plain('branch', 'release')
     plain('tag', 'release')
