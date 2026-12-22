@@ -79,6 +79,52 @@ describe('thread rows', () => {
     })
   })
 
+  it('says what the agent waits for only while it does', () => {
+    const wait = step({
+      id: 'w',
+      type: 'notice',
+      status: 'started',
+      text: 'Compacting the conversation',
+    })
+    const lines = (model: ThreadModel) => {
+      const view = model.view()
+      return buildRows(view).flatMap((row) => (row.kind === 'notice' ? [rowView(row, view)] : []))
+    }
+    const waiting = () => {
+      const model = new ThreadModel()
+      model.apply({
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'x', status: 'running', createdAt: 1_000 },
+      })
+      model.apply({ type: 'item.started', item: wait })
+      expect(lines(model)).toMatchObject([{ text: 'Compacting the conversation' }])
+      return model
+    }
+    // The turn ended in it: failed, or left open by a Stop.
+    for (const status of ['failed', 'started'] as const) {
+      const model = waiting()
+      model.apply({ type: 'item.completed', item: { ...wait, status } })
+      model.apply({
+        type: 'turn.completed',
+        turnId: 't1',
+        status: 'interrupted',
+        completedAt: 9_000,
+      })
+      expect(lines(model)).toEqual([])
+      model.apply({
+        type: 'turn.started',
+        turn: { id: 't2', threadId: 'x', status: 'running', createdAt: 10_000 },
+      })
+      expect(lines(model)).toEqual([])
+    }
+    // How it went stays, and so does a line that never was a wait.
+    const model = waiting()
+    const said = 'Compacted the conversation: 168k tokens are now 21k'
+    model.apply({ type: 'item.completed', item: { ...wait, status: 'completed', text: said } })
+    model.apply({ type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 9_000 })
+    expect(lines(model)).toMatchObject([{ text: said }])
+  })
+
   it('folds a settled turn into one Worked for group above its answer, notes inside', () => {
     const model = new ThreadModel()
     const say = (id: string, text: string, createdAt: number) =>
