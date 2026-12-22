@@ -584,7 +584,12 @@ export type ClaudeAdapterEvents = {
   backgroundTasksChanged: []
   /** A run was refused because the account is signed out or its sign-in ran out. */
   signedOut: []
+  /** Claude Code moved the session to another model by itself, and stays on it. */
+  modelSwitched: [SwitchedClaudeModel]
 }
+
+/** A model by Claude Code's own id, with the lineage a model list row has (`claudeLineage`). */
+export type SwitchedClaudeModel = { id: string } & Pick<Model, 'family' | 'generation'>
 
 const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
 /** The bounds of a background task in the contract (BackgroundTaskSchema: id 200, description 2000). */
@@ -597,13 +602,19 @@ const BACKGROUND_TASK_DESCRIPTION_MAX = 2000
  * refuse the whole list: a longer one is cut on a character boundary and ends in an ellipsis.
  */
 export function boundedTaskDescription(text: string): string {
-  if (text.length <= BACKGROUND_TASK_DESCRIPTION_MAX) return text
-  let end = BACKGROUND_TASK_DESCRIPTION_MAX - 1
+  return cutText(text, BACKGROUND_TASK_DESCRIPTION_MAX)
+}
+
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = max - 1
   // Never half of a surrogate pair.
   const last = text.charCodeAt(end - 1)
   if (last >= 0xd800 && last <= 0xdbff) end -= 1
   return `${text.slice(0, end)}…`
 }
+/** The longest line of Claude Code's own the chat shows. */
+const NOTICE_MAX = 1000
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 /** How long a started session waits for the MCP servers it was given before it takes turns
@@ -852,6 +863,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #activeTurnId: string | undefined
   /** The latest turn, running or not: a question asked between turns belongs to it. */
   #lastTurnId: string | undefined
+  /** The turn showed an answer or a line of Claude Code's own, so its result says nothing new. */
+  #turnSpoke = false
   /** The live query runs in plan mode: set by a plan turn, until a turn without it. */
   #planMode = false
   #interruptRequested = false
@@ -1124,6 +1137,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#activeTurnId = turnId
     this.#steerPreparation = Promise.resolve()
     this.#lastTurnId = turnId
+    this.#turnSpoke = false
     this.#interruptRequested = false
     this.#turnSteers.clear()
     this.#waitingPrompt = undefined
@@ -1143,17 +1157,25 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!issue || this.#mcpIssueTold) return
     this.#mcpIssueTold = true
     const names = issue.servers.map((id) => this.#mcpNames.get(id) ?? id)
+    this.#emitNotice(`${turnId}-mcp-missing`, turnId, startedWithoutText(names, issue.refused))
+  }
+
+  #emitNotice(id: string, turnId: string, text: string): void {
     this.emit('event', {
       type: 'item.completed',
-      item: {
-        id: `${turnId}-mcp-missing`,
-        turnId,
-        type: 'notice',
-        status: 'completed',
-        text: startedWithoutText(names, issue.refused),
-        createdAt: Date.now(),
-      },
+      item: { id, turnId, type: 'notice', status: 'completed', text, createdAt: Date.now() },
     })
+  }
+
+  /** Shows a line Claude Code wrote for the user itself, in the turn it belongs to. */
+  #showNotice(id: string, text: string): void {
+    const turnId = this.#activeTurnId ?? this.#lastTurnId
+    // A hook's reason repeats the whole prompt after it, which stands right above.
+    const own = text.replace(/\n+Original prompt:[\s\S]*$/, '').trim()
+    const shown = cutText(this.#redactor.redact(own), NOTICE_MAX)
+    if (!turnId || !shown) return
+    this.#turnSpoke = true
+    this.#emitNotice(`${id}-notice`, turnId, shown)
   }
 
   /** Before a turn: servers still missing are tried again; connected ones are done. */
@@ -2261,6 +2283,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       // Output that no turn waits for, such as a steer that outlived its turn, gets its own.
       const turnId = this.#activeTurnId ?? this.#startTurn()
+      this.#turnSpoke = true
       const event = parsed.data
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name)
@@ -2396,6 +2419,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             this.emit('signedOut')
         }
       }
+      // A prompt that never reached the model, such as one a hook blocked, has only its result.
+      if (
+        message.subtype === 'success' &&
+        !message.is_error &&
+        message.num_turns === 0 &&
+        !promptWaits &&
+        !this.#turnSpoke
+      )
+        this.#showNotice(message.uuid, message.result ?? '')
       const status =
         this.#interruptRequested || cutShort
           ? 'interrupted'
@@ -2459,6 +2491,29 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (message.type === 'system' && message.subtype === 'commands_changed') {
       // The SDK keeps supportedCommands() current with this push.
       this.emit('commandsChanged')
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'informational') {
+      // Hook feedback above all, such as why a prompt was blocked. 'info' is for transcripts,
+      // and the tag marks a hint about Claude Code's own settings files.
+      if (message.level === 'info' || message.tag === 'settings_not_in_effect') return
+      if (typeof message.content === 'string')
+        this.#showNotice(message.tool_use_id ?? message.uuid, message.content)
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'model_refusal_fallback') {
+      // 'local': one answer of a helper or side question; the session's model is unchanged.
+      if (message.scope === 'local' || typeof message.fallback_model !== 'string') return
+      const model = message.fallback_model
+      this.#showNotice(
+        message.uuid,
+        message.content || `Claude goes on with ${versionedClaudeModelName(model) ?? model}.`,
+      )
+      // The session runs on this model from now on, so asking for the earlier one is a change.
+      this.#options = { ...this.#options, model }
+      this.emit('modelSwitched', { id: model, ...claudeLineage(model) })
       return
     }
 

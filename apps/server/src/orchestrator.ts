@@ -15,6 +15,7 @@ import {
   type ProviderRuntime,
   type SavedSession,
   type StartOptions,
+  type SwitchedModel,
   type TurnOptions,
 } from './runtime-loader.js'
 import { existsSync, statSync } from 'node:fs'
@@ -83,7 +84,7 @@ import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
-import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
+import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread } from './store.js'
 import {
   carryUncommittedChanges,
   createWorktree,
@@ -807,6 +808,7 @@ export class Orchestrator {
   #onUsageChanged: (provider: ProviderId, accountId?: AccountId) => void
   #onLimitsChanged: (source: ProviderLimitSource) => void
   #onModelsChanged: (provider: ProviderId, agent: string | undefined, accountId?: AccountId) => void
+  #onModelSwitched: (threadId: string, model: string) => void
   #onLifecycle: (threadId: string, lifecycle: ThreadLifecycle) => void
   #onLifecycleScheduleChanged: (hint?: LifecycleScheduleHint) => void
   #inboxProjections = new Map<string, InboxProjection>()
@@ -921,6 +923,8 @@ export class Orchestrator {
         agent: string | undefined,
         accountId?: AccountId,
       ) => void
+      /** An agent moved a chat to another model of its list by itself. */
+      onModelSwitched?: (threadId: string, model: string) => void
       onLifecycle?: (threadId: string, lifecycle: ThreadLifecycle) => void
       onLifecycleScheduleChanged?: (hint?: LifecycleScheduleHint) => void
       mcpConfig?: McpConfigStore
@@ -1074,6 +1078,7 @@ export class Orchestrator {
     this.#onUsageChanged = handlers.onUsageChanged ?? (() => {})
     this.#onLimitsChanged = handlers.onLimitsChanged ?? (() => {})
     this.#onModelsChanged = handlers.onModelsChanged ?? (() => {})
+    this.#onModelSwitched = handlers.onModelSwitched ?? (() => {})
     this.#onLifecycle = handlers.onLifecycle ?? (() => {})
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
@@ -2589,6 +2594,28 @@ export class Orchestrator {
       .catch((error: unknown) =>
         this.#onLog(`Could not read the sign-in again: ${errorMessage(error)}`),
       )
+  }
+
+  /**
+   * The id the chat's model list has for a model its agent named by its own: a list may show an
+   * alias. Undefined when the list has no such model or is not read yet; a chat set to a model
+   * outside its list would run on the default one.
+   */
+  #listedModel(
+    { provider, agent, accountId }: StoredThread,
+    model: SwitchedModel,
+  ): string | undefined {
+    const scope = this.#threadScope({ provider, accountId: sourceAccount(agent, accountId) })
+    const models = scope?.modelLists.peek(provider, agent) ?? []
+    const same =
+      models.find((entry) => entry.id === model.id) ??
+      models.find(
+        (entry) =>
+          model.family !== undefined &&
+          entry.family === model.family &&
+          entry.generation === model.generation,
+      )
+    return same?.id
   }
 
   /** Spends a reset the account earned, in its own folder; absent, the default account's. */
@@ -8088,6 +8115,12 @@ export class Orchestrator {
     })
     session.onSignedOut?.(() => {
       if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
+    })
+    session.onModelSwitched?.((model) => {
+      const stored = this.#store.thread(thread.id)
+      if (this.#threads.get(thread.id)?.session !== session || !stored) return
+      const listed = this.#listedModel(stored, model)
+      if (listed) this.#onModelSwitched(thread.id, listed)
     })
     session.on('event', (event) => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {

@@ -2176,6 +2176,128 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  describe('when Claude Code goes on with another model after a refusal', () => {
+    const fallback = (fields: object = {}) =>
+      ({
+        type: 'system',
+        subtype: 'model_refusal_fallback',
+        trigger: 'refusal',
+        direction: 'retry',
+        scope: 'session',
+        original_model: 'claude-fable-5-1',
+        fallback_model: 'claude-opus-5-5-20261001',
+        request_id: null,
+        content: 'Fable 5.1 declined this message. Switched to Opus 5.5.',
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+        ...fields,
+      }) as unknown as SDKMessage
+
+    async function refused(message: SDKMessage) {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      const switched: object[] = []
+      adapter.on('event', (event) => events.push(event))
+      adapter.on('modelSwitched', (model) => switched.push(model))
+      const thread = await adapter.startThread('/repo', { model: 'claude-fable-5-1' })
+      const turnId = await adapter.sendTurn(thread.id, 'Hello', [], { model: 'claude-fable-5-1' })
+      const query = fake.queries[0]!
+      query.emitMessage(message)
+      query.emitMessage(assistantMessage('answer', 'Hi'))
+      query.emitMessage(resultMessage(false))
+      await tick()
+      return { adapter, query, thread, turnId, switched, notices: () => noticeTexts(events) }
+    }
+
+    it('says so and lets the earlier model be chosen again', async () => {
+      const { adapter, query, thread, turnId, switched, notices } = await refused(fallback())
+      expect(notices()).toEqual([
+        { turnId, text: 'Fable 5.1 declined this message. Switched to Opus 5.5.' },
+      ])
+      expect(switched).toEqual([
+        { id: 'claude-opus-5-5-20261001', family: 'claude-opus', generation: '5.5' },
+      ])
+      expect(query.modelsSet).toEqual([])
+      await adapter.sendTurn(thread.id, 'Again', [], { model: 'claude-fable-5-1' })
+      expect(query.modelsSet).toEqual(['claude-fable-5-1'])
+      await adapter.dispose()
+    })
+
+    it('names the new model itself when Claude Code gives no words', async () => {
+      const { adapter, notices } = await refused(fallback({ content: '', scope: undefined }))
+      expect(notices().map(({ text }) => text)).toEqual(['Claude goes on with Opus 5.5.'])
+      await adapter.dispose()
+    })
+
+    it('keeps quiet about one answer of a helper', async () => {
+      const { adapter, query, thread, switched, notices } = await refused(
+        fallback({ scope: 'local' }),
+      )
+      expect(notices()).toEqual([])
+      expect(switched).toEqual([])
+      await adapter.sendTurn(thread.id, 'Again', [], { model: 'claude-fable-5-1' })
+      expect(query.modelsSet).toEqual([])
+      await adapter.dispose()
+    })
+  })
+
+  describe('when a hook stops a prompt', () => {
+    const reason = 'UserPromptSubmit operation blocked by hook:\nNo secrets in prompts.'
+    const informational = (fields: object = {}) =>
+      ({
+        type: 'system',
+        subtype: 'informational',
+        content: `${reason}\n\nOriginal prompt: the whole prompt again`,
+        level: 'warning',
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+        ...fields,
+      }) as unknown as SDKMessage
+    const blocked = (result: string) =>
+      ({ ...(resultMessage(false) as object), num_turns: 0, result }) as SDKMessage
+
+    it.each([
+      ['its line', [informational(), blocked('')], [reason]],
+      ['the result', [blocked(`${reason}\n\nOriginal prompt: Hello`)], [reason]],
+      ['both, once', [informational(), blocked(reason)], [reason]],
+      ['a line meant for the transcript', [informational({ level: 'info' }), blocked('')], []],
+      ['a settings hint', [informational({ tag: 'settings_not_in_effect' }), blocked('')], []],
+    ] as const)('shows why, from %s', async (_source, messages, expected) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo')
+        const turnId = await adapter.sendTurn(thread.id, 'Hello')
+        for (const message of messages) fake.queries[0]!.emitMessage(message)
+        await tick()
+        expect(noticeTexts(events)).toEqual(expected.map((text) => ({ turnId, text })))
+        expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'completed' })
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('leaves the result of an answered prompt alone', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo')
+        await adapter.sendTurn(thread.id, '/status')
+        fake.queries[0]!.emitMessage(assistantMessage('answer', 'All good'))
+        fake.queries[0]!.emitMessage(blocked('All good'))
+        await tick()
+        expect(noticeTexts(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+  })
+
   it('shows a turn that ended on an API error as an error, as its saved history does', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
@@ -4182,6 +4304,14 @@ function lifecycle(commandUuid: string, state: string): SDKMessage {
     uuid: crypto.randomUUID(),
     session_id: 'session-1',
   } as unknown as SDKMessage
+}
+
+function noticeTexts(events: DomainEvent[]) {
+  return events.flatMap((event) =>
+    event.type === 'item.completed' && event.item.type === 'notice'
+      ? [{ turnId: event.item.turnId, text: event.item.text }]
+      : [],
+  )
 }
 
 function messageTexts(events: DomainEvent[]) {

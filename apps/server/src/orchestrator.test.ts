@@ -313,6 +313,12 @@ class FakeSession implements AgentSession {
     this.emitSignedOut = listener
   }
 
+  /** The agent moved the session to another model by itself. */
+  emitModelSwitched: Parameters<NonNullable<AgentSession['onModelSwitched']>>[0] = () => {}
+  onModelSwitched(listener: typeof this.emitModelSwitched): void {
+    this.emitModelSwitched = listener
+  }
+
   onMcpOAuth(listener: Parameters<NonNullable<AgentSession['onMcpOAuth']>>[0]): void {
     this.emitMcpOAuth = listener
   }
@@ -467,6 +473,7 @@ function harness(
   const usageChanges: ProviderId[] = []
   const mcpChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
+  const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
   const queueNotificationError: QueueNotificationError = {}
   const lifecycleHook: LifecycleHook = {}
@@ -556,6 +563,7 @@ function harness(
     onUsageChanged: (provider) => usageChanges.push(provider),
     onMcpChanged: (provider, projectPath) => mcpChanges.push({ provider, projectPath }),
     onCommandsChanged: (provider, projectPath) => commandChanges.push({ provider, projectPath }),
+    onModelSwitched: (threadId, model) => modelSwitches.push({ threadId, model }),
     onBackgroundTasks: (tasks) =>
       backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`)),
     mcpConfig: temporaryMcpConfig(),
@@ -596,6 +604,7 @@ function harness(
     usageChanges,
     mcpChanges,
     commandChanges,
+    modelSwitches,
     backgroundTaskPushes,
     queueNotificationError,
     lifecycleHook,
@@ -2157,6 +2166,37 @@ describe('structured user input', () => {
     expect(sessions[0]?.userInputs).toEqual([
       { requestId: 'brief-1', answers: { palette: ['Decide for me'] } },
     ])
+  })
+})
+
+describe('an agent that moves a chat to another model', () => {
+  it('names the row of the model list that shows it, and nothing outside that list', async () => {
+    const row = (id: string, family: string, generation: string) => ({
+      id,
+      displayName: id,
+      isDefault: false,
+      reasoningEfforts: [],
+      serviceTiers: [],
+      family,
+      generation,
+    })
+    const { orchestrator, sessions, models, modelSwitches } = harness()
+    models.push(row('deep', 'deep', '5'), row('quick', 'quick', '5.5'))
+    const thread = await orchestrator.startThread('codex', process.cwd())
+    const lineage = { family: 'quick', generation: '5.5' }
+    // Before the list is read there is no row to name.
+    sessions[0]!.emitModelSwitched({ id: 'vendor-quick-5-5', ...lineage })
+    expect(modelSwitches).toEqual([])
+
+    await orchestrator.listModels('codex')
+    sessions[0]!.emitModelSwitched({ id: 'vendor-quick-5-5', ...lineage })
+    sessions[0]!.emitModelSwitched({ id: 'deep' })
+    sessions[0]!.emitModelSwitched({ id: 'vendor-other-1', family: 'other', generation: '1' })
+    expect(modelSwitches).toEqual([
+      { threadId: thread.id, model: 'quick' },
+      { threadId: thread.id, model: 'deep' },
+    ])
+    await orchestrator.disposeAll()
   })
 })
 
