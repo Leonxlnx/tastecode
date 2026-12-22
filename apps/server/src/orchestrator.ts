@@ -325,6 +325,8 @@ type QueueDrain = {
   completedTurnId?: string
   /** A Stop came while the prompt was on its way: should it come back, it waits for the user. */
   stoppedBy?: StopCause
+  /** The session its turn needed in place of the attached one, or why there is none. */
+  replaced?: { entry: AttachedThreadRuntime } | { failed: string }
 }
 /** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
 const TASK_DESCRIPTION_MAX = 2000
@@ -4008,9 +4010,19 @@ export class Orchestrator {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
     if (this.#failedCarries.has(threadId) && !this.isTurnRunning(threadId)) {
-      // Stopping it starts a fresh session, which the handover reaches.
-      await this.#disposeThreadRuntime(threadId, 'disconnect')
-      await this.#ensureThread(threadId, options)
+      // Stopping it starts a fresh session, which the handover reaches. A queued prompt this
+      // sends stays claimed by its drain meanwhile.
+      const draining = this.#drainingQueues.get(threadId)
+      const stopped = this.#disposeThreadRuntime(threadId, 'disconnect')
+      if (draining) this.#drainingQueues.set(threadId, draining)
+      try {
+        await stopped
+        await this.#ensureThread(threadId, options)
+      } catch (error) {
+        if (draining) draining.replaced = { failed: errorMessage(error) }
+        throw error
+      }
+      if (draining) draining.replaced = { entry: this.#get(threadId) }
     }
     const entry = this.#get(threadId)
     // A plan turn runs only where the engine declared how; an `instructed` one carries the
@@ -5834,6 +5846,12 @@ export class Orchestrator {
     this.#drainingQueues.set(threadId, draining)
     this.#notifyQueue(threadId)
     const generation = this.#panicGeneration
+    /** Whether the chat still has the session this prompt goes to. */
+    const attached = () => {
+      const current = this.#threads.get(threadId)
+      if (!draining.replaced) return current === entry
+      return 'entry' in draining.replaced && current === draining.replaced.entry
+    }
     let drainNext = false
     // A Creatify prompt is recorded by TasteCode in any case; its record then
     // also takes it off the queue, so a start that fails after the record
@@ -5860,11 +5878,11 @@ export class Orchestrator {
             }
           : undefined,
       )
-      if (this.#threads.get(threadId) !== entry) return
+      if (!attached()) return
       if (generation !== this.#panicGeneration) {
         // A panic landed while the adapter call was in flight: the user said
         // stop-everything, so this turn must neither run on nor re-queue.
-        await entry.session.interrupt(threadId)
+        await this.#threads.get(threadId)?.session.interrupt(threadId)
         return
       }
       if (!submissionId && !this.#store.completeQueuedTurn(threadId, next.id)) return
@@ -5877,7 +5895,9 @@ export class Orchestrator {
       // drain was blocked by this dispatch, so retry after releasing the latch.
       drainNext = draining.completedTurnId === turnId && !this.isTurnRunning(threadId)
     } catch {
-      if (this.#threads.get(threadId) !== entry) return
+      const failed =
+        draining.replaced && 'failed' in draining.replaced ? draining.replaced.failed : undefined
+      if (failed === undefined && !attached()) return
       // After a panic the queue was emptied on purpose; putting the grabbed
       // prompt back would resurrect it.
       let restored = false
@@ -5888,7 +5908,12 @@ export class Orchestrator {
           // Restore from storage so newer queued prompts remain visible.
           this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), next])
           if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
-          this.#notifyQueue(threadId)
+          if (failed === undefined) this.#notifyQueue(threadId)
+          else {
+            this.#pushQueue(threadId)
+            // A Stop that ended the start needs no word: its prompts wait for the user.
+            if (!draining.stoppedBy) this.#reportQueueNotResumed(threadId, failed)
+          }
         }
       }
       this.#onLog(
@@ -8228,14 +8253,18 @@ export class Orchestrator {
       // behind the prompt they sent since, which already released the hold.
       if (this.#heldQueues.has(threadId)) return
       if (stops?.cancelled) return
-      this.#onLog(`Could not resume queued prompts: ${errorMessage(error)}`)
-      if (this.#store.thread(threadId) && this.#hasQueuedTurns(threadId)) {
-        this.#record(threadId, {
-          type: 'thread.error',
-          threadId,
-          message: `Could not resume queued prompts: ${errorMessage(error)}. They remain queued; retry or remove them.`,
-        })
-      }
+      this.#reportQueueNotResumed(threadId, errorMessage(error))
+    }
+  }
+
+  #reportQueueNotResumed(threadId: string, why: string): void {
+    this.#onLog(`Could not resume queued prompts: ${why}`)
+    if (this.#store.thread(threadId) && this.#hasQueuedTurns(threadId)) {
+      this.#record(threadId, {
+        type: 'thread.error',
+        threadId,
+        message: `Could not resume queued prompts: ${why}. They remain queued; retry or remove them.`,
+      })
     }
   }
 }

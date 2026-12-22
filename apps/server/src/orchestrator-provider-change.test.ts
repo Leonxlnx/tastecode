@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { DomainEvent, ProviderId } from '@harness/contracts'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { AccountDirectory } from './account-directory.js'
 import type { AgentSession, ProviderRuntime, SavedSession, StartOptions } from './adapters.js'
 import { compactHistoryReplay } from './history-replay.js'
@@ -640,15 +640,15 @@ describe('moving a chat to another provider', () => {
 
 describe('another account of the same provider', () => {
   /** A chat on the default Codex account whose first turn is done. */
-  async function chatWithAnswer(behaviour: Parameters<typeof setup>[1]) {
-    const repo = repository()
+  async function chatWithAnswer(given: Parameters<typeof setup>[1], repo = repository()) {
     const work = mkdtempSync(path.join(root, 'account-'))
-    const setUp = setup(undefined, { accountHomes: { work }, ...behaviour })
+    const behaviour: NonNullable<typeof given> = { accountHomes: { work }, ...given }
+    const setUp = setup(undefined, behaviour)
     const chat = await setUp.orchestrator.startThread('codex', repo)
     await send(setUp.orchestrator, chat.id, 'Rename the config loader')
     await settle()
     setUp.sessions[0]!.finish('Renamed it in loader.ts.')
-    return { ...setUp, repo, work, chat }
+    return { ...setUp, behaviour, repo, work, chat }
   }
 
   it("moves the chat by carrying the provider's own session on there", async () => {
@@ -732,6 +732,74 @@ describe('another account of the same provider', () => {
     expect(withoutContinuationContext(handover)).toBe('Try again')
     expect(store.thread(chat.id)?.providerSessionId).toBe('codex-native-3')
     await orchestrator.disposeAll()
+  })
+
+  /** Long enough for a busy computer. */
+  const PATIENT = { timeout: 30_000 }
+
+  describe('with prompts queued behind the first turn of a carried session that fails', () => {
+    async function failedWithTwoQueued(failStart?: ProviderId) {
+      // A folder without Git, so no turn waits for a snapshot of it.
+      const context = await chatWithAnswer(
+        { forks: ['codex'] },
+        mkdtempSync(path.join(root, 'plain-')),
+      )
+      const { orchestrator, sessions, behaviour, chat } = context
+      await orchestrator.changeProvider(chat.id, { provider: 'codex', accountId: 'work' })
+      await send(orchestrator, chat.id, 'Now update the tests')
+      await settle()
+      await orchestrator.submitTurn(chat.id, 'Then the docs')
+      await orchestrator.submitTurn(chat.id, 'Then commit')
+      if (failStart) behaviour.failStart = failStart
+      sessions[1]!.finish(undefined, 'failed')
+      return context
+    }
+
+    it('keeps them and says why when no fresh session starts', async () => {
+      const { orchestrator, store, behaviour, sessions, chat } = await failedWithTwoQueued('codex')
+      try {
+        const why =
+          'Could not resume queued prompts: codex is not signed in. They remain queued; retry or remove them.'
+        await vi.waitFor(
+          () =>
+            expect(store.history(chat.id).at(-1)?.event).toMatchObject({
+              type: 'thread.error',
+              message: why,
+            }),
+          PATIENT,
+        )
+        expect(orchestrator.queue(chat.id).items.map(({ text }) => text)).toEqual([
+          'Then the docs',
+          'Then commit',
+        ])
+
+        // They go out in order once a session starts again.
+        delete behaviour.failStart
+        await send(orchestrator, chat.id, 'Signed in again')
+        await vi.waitFor(() => expect(sessions[2]?.sent).toHaveLength(1), PATIENT)
+        expect(withoutContinuationContext(sessions[2]!.sent[0]!)).toBe('Then the docs')
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('counts the first as sent once the fresh session took it', async () => {
+      const { orchestrator, store, sessions, chat } = await failedWithTwoQueued()
+      try {
+        await vi.waitFor(() => expect(sessions[2]?.sent).toHaveLength(1), PATIENT)
+        await settle()
+        sessions[2]!.finish('Documented.')
+        await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(2), PATIENT)
+        await settle()
+        expect(sessions[2]!.sent[1]).toBe('Then commit')
+        sessions[2]!.finish('Committed.')
+        // What a restart would find still on its way to an agent, and send again.
+        store.recoverInterruptedThreads()
+        expect(store.queuedTurns(chat.id)).toEqual([])
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
   })
 
   it('keeps a carried session whose first turn the user stopped', async () => {
