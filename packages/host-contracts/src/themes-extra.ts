@@ -1,6 +1,6 @@
 /**
  * The person's own themes: files in the app's themes folder, read, checked and watched by
- * TasteCode's server (`themes.*` there), told to the window whole on every change. Which one is
+ * the app's server (`themes.*` there), told to the window whole on every change. Which one is
  * chosen is the window's (features/themes); the server only keeps the files.
  */
 import type { Theme } from '@harness/contracts'

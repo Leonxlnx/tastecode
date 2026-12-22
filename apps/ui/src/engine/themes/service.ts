@@ -1,5 +1,5 @@
 /**
- * The window's `themes.*` messages: the person's own themes, kept as files by TasteCode's server
+ * The window's `themes.*` messages: the person's own themes, kept as files by the app's server
  * (`themes.*` there) and kept live by its `themes.changed` push, which comes for an edit in any
  * editor as for one here. A server that predates themes answers the first read with an unknown
  * method: then there are none, and only the app's own look.
