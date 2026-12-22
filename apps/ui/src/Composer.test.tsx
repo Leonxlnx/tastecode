@@ -388,3 +388,53 @@ describe('a model or a level that isn’t there', () => {
     expect(said()).toEqual([])
   })
 })
+
+describe('the menus and the caret', () => {
+  it('let go of the @ when the caret goes back into the sentence', async () => {
+    await draw()
+    await type('fix the bug in @app')
+    expect(document.querySelector('.yl-mention:not([data-closing])')).toBeTruthy()
+    await caret(7)
+    await wait()
+    expect(document.querySelector('.yl-mention:not([data-closing])')).toBeNull()
+    await press('Enter')
+    expect(said()).toEqual(['fix the bug in @app'])
+  })
+
+  it('let go of a slash command in a sentence the same way', async () => {
+    await draw()
+    await type('tidy up /sta')
+    await caret(3)
+    await wait()
+    await press('Enter')
+    expect(said()).toEqual(['tidy up /sta'])
+  })
+
+  const slashMenu = () => document.querySelector('.yl-slash:not([data-closing])')
+  const slashRow = async () => {
+    await act(async () => shell.querySelector<HTMLElement>('[aria-label="Attach"]')!.click())
+    const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) =>
+      one.textContent?.includes('Slash commands'),
+    )!
+    await act(async () => row.click())
+    await wait(20)
+  }
+
+  it('open from the + menu after a word', async () => {
+    await draw()
+    await type('fix the header')
+    await slashRow()
+    expect(field.textContent).toBe('fix the header /')
+    expect(slashMenu()).toBeTruthy()
+  })
+
+  it('open again for a slash after an earlier one was closed with Escape', async () => {
+    await draw()
+    await type('/')
+    await press('Escape')
+    expect(slashMenu()).toBeNull()
+    await type('')
+    await type('/')
+    expect(slashMenu()).toBeTruthy()
+  })
+})

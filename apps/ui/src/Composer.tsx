@@ -580,11 +580,14 @@ export function Composer({
     }
   }, [])
 
-  // Keeps the last place you were in the field.
+  // Keeps the last place you were in the field. An open menu goes with what's typed at the
+  // caret: once that is elsewhere, a pick would take out other words.
+  const menusFollow = useRef(() => {})
   useEffect(() => {
     const track = () => {
       const at = field.current && selectionIn(field.current)
       if (at) caret.current = at.cloneRange()
+      menusFollow.current()
     }
     document.addEventListener('selectionchange', track)
     return () => document.removeEventListener('selectionchange', track)
@@ -614,6 +617,11 @@ export function Composer({
     setStayed(null)
     if (put.current && !new RegExp(`/${put.current}\\s`).test(box.textContent ?? ''))
       put.current = null
+    readMenus(box)
+  }
+
+  /** What's typed at the caret, for the @ sheet and the slash menu. */
+  const readMenus = (box: HTMLElement) => {
     const named = root ? mentionTyped(lineBefore(box) ?? '') : null
     if (named !== null && !extras.serving()) {
       if (!mention) readFiles(root)
@@ -621,19 +629,28 @@ export function Composer({
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
     }
     setMention(null)
+    setMentionShut(null)
     const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
-    if (typing && !chips.length) {
+    if (typing && !box.querySelector('.yl-inline')) {
       if (cwd !== null) askCommands(cwd)
       return setSlash((was) =>
         was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
       )
     }
     const mid = /(?:^|\s)\/([\w-]*)$/.exec(lineBefore(box) ?? '')
-    if (!mid) return setSlash(null)
+    if (!mid) {
+      setSlashShut(null)
+      return setSlash(null)
+    }
     setSlash((was) =>
       was?.typed === mid[1] && was?.mid ? was : { typed: mid[1]!, active: 0, mid: true },
     )
   }
+  useEffect(() => {
+    menusFollow.current = () => {
+      if (field.current && (mention || slash)) readMenus(field.current)
+    }
+  })
 
   const putCommand = (command: ChatCommand, go: boolean) => {
     const box = field.current
@@ -641,6 +658,7 @@ export function Composer({
     box.focus({ preventScroll: true })
     if (slash?.mid) {
       const typed = slash.typed
+      if (!lineBefore(box)?.endsWith(`/${typed}`)) return setSlash(null)
       // Written out in full it may be a word of the sentence: it runs, and the word stays.
       if (command.hint || typed !== command.name)
         replaceBefore(typed.length + 1, command.hint ? `/${command.name} ` : '')
@@ -819,6 +837,7 @@ export function Composer({
     const box = field.current
     if (!box || !mention || !root) return
     box.focus({ preventScroll: true })
+    if (!lineBefore(box)?.endsWith(`@${mention.typed}`)) return setMention(null)
     replaceBefore(mention.typed.length + 1, '')
     setMention(null)
     setIn([mentionFor(joinPath(root, relative), relative)], selectionIn(box))
@@ -853,8 +872,11 @@ export function Composer({
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
-    caretAt(placeFor())
-    document.execCommand('insertText', false, '/')
+    const at = placeFor()
+    caretAt(at)
+    // After a word a space first: the menu opens for a slash at a word's start only.
+    const { before } = textAround(at)
+    document.execCommand('insertText', false, before && !/\s$/.test(before) ? ' /' : '/')
   }
 
   const focusField = () => {
