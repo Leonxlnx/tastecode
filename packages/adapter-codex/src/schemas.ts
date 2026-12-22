@@ -186,6 +186,16 @@ export const ConfiguredMcpServersSchema = z.object({
   }),
 })
 
+/** The tier of the user's own configuration, by the id models list it under ("fast" is its older name). */
+export const ConfiguredServiceTierSchema = z.object({
+  config: z.object({
+    service_tier: z
+      .string()
+      .transform((tier) => (tier === 'fast' ? 'priority' : tier))
+      .nullish(),
+  }),
+})
+
 const SkillToolDependencySchema = z.object({
   type: z.string(),
   value: z.string(),
@@ -229,6 +239,8 @@ const ThreadIdentitySchema = z.object({
 export const ThreadStartResponseSchema = z.object({
   thread: ThreadIdentitySchema,
   model: z.string(),
+  /** The tier the thread runs on, kept from its last turn; null on the standard one. */
+  serviceTier: z.string().nullish(),
 })
 
 export const ThreadResumeResponseSchema = ThreadStartResponseSchema.extend({
