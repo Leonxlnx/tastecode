@@ -83,7 +83,8 @@ export function globToRegExp(glob) {
 const TEST_FILE =
   /(?:\.test\.|\.test-support\.|\.bench\.|\.profile\.|(?:^|\/)(?:__tests__|fixtures?|test)\/)/
 const DOCS_FILE = /\.(?:md|html|txt)$|^docs\/|^[^/.]+$/
-const COMMENT_START = /^\s*(?:\/\/|\/\*|\*|#|;|<!--)/
+/** Also JSX comments (`{/* … *\/}`) and one behind a branch of a conditional (`? // …`). */
+const COMMENT_START = /^\s*(?:\/\/|\/\*|\*|#|;|<!--|\{\/\*|[?:]\s*\/\/)/
 
 /**
  * The lines of a file that sit inside a block comment (`/* … *\/`), by a plain line scan.

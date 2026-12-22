@@ -107,6 +107,8 @@ test('comments, tests and docs are reported, and fail only with --strict after a
     [
       match('apps/x/a.ts', '  // TasteCode runs it'),
       match('apps/x/block.ts', ' * TasteCode runs it', 3),
+      match('apps/x/a.tsx', "        {/* TasteCode's: the update row */}"),
+      match('apps/x/a.tsx', "          ? // TasteCode's: the update row"),
       match('apps/x/a.test.ts', "expect(x).toBe('TasteCode')"),
       match('docs/RELEASING.md', 'TasteCode releases'),
       match('NOTICE', 'TasteCode'),
@@ -116,11 +118,26 @@ test('comments, tests and docs are reported, and fail only with --strict after a
   )
   assert.deepEqual(
     classified.map((m) => m.kind),
-    ['comment', 'comment', 'test', 'docs', 'docs'],
+    ['comment', 'comment', 'comment', 'comment', 'test', 'docs', 'docs'],
   )
   assert.deepEqual(evaluate(classified, [], earlier, { strict: true }).problems, [])
   assert.deepEqual(evaluate(classified, [], renamed).problems, [])
-  assert.equal(evaluate(classified, [], renamed, { strict: true }).problems.length, 5)
+  assert.equal(evaluate(classified, [], renamed, { strict: true }).problems.length, 7)
+})
+
+test('a name in rendered text beside a comment form is still code', () => {
+  const classified = classify(
+    [
+      match('apps/x/a.tsx', "          {title ?? 'TasteCode'}"),
+      match('apps/x/a.tsx', "          : 'TasteCode'"),
+    ],
+    [],
+    noText,
+  )
+  assert.deepEqual(
+    classified.map((m) => m.kind),
+    ['code', 'code'],
+  )
 })
 
 test('a line after a closed block comment is code again', () => {

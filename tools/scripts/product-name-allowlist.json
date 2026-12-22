@@ -68,6 +68,12 @@
       "reason": "Database location of every installed copy (RENAME-SPEC 0.4, question 4)."
     },
     {
+      "files": "apps/server/src/data-location.ts",
+      "pattern": "baseFolder\\(env\\), 'TasteCode'\\)",
+      "kind": "identity",
+      "reason": "The same folder, asked for without opening the database (RENAME-SPEC 0.4, question 4)."
+    },
+    {
       "files": "apps/server/src/uploaded-attachment.ts",
       "pattern": "os\\.tmpdir\\(\\), 'TasteCode', 'attachments'",
       "kind": "identity",
