@@ -63,6 +63,7 @@ import {
   HISTORY_STATE_EVENT_TYPES,
   type HistoryTailRows,
 } from './history-tail.js'
+import { saidLine } from './said-line.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
@@ -213,6 +214,8 @@ export type StoredSidebarThread = {
   continuedFrom?: string | undefined
   /** The model of the chat's shared setup, from `thread_settings`. */
   model?: string | undefined
+  /** What its agent said last, as one short line (said-line.ts). */
+  lastSaid?: string | undefined
   lastActiveAt: number
 }
 
@@ -475,7 +478,8 @@ CREATE TABLE IF NOT EXISTS threads (
   restore_context_pending INTEGER NOT NULL DEFAULT 0,
   restored_at             INTEGER,
   history_rewrite_after   INTEGER,
-  history_rewrite_through INTEGER
+  history_rewrite_through INTEGER,
+  last_said               TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sidebar_settings (
@@ -764,6 +768,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'continued_changes', definition: 'TEXT' },
   { table: 'threads', column: 'handover_pending', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
+  // A chat from before it has none until its agent says something again.
+  { table: 'threads', column: 'last_said', definition: 'TEXT' },
   // The files a restore put back, which its Undo puts back in turn. Rows written
   // before it name none: their Undo puts back the whole folder, as they did.
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
@@ -820,6 +826,7 @@ type ThreadRow = {
   owner_thread_id: string | null
   continued_from: string | null
   continued_changes: string | null
+  last_said: string | null
 }
 type SidebarThreadRow = Pick<
   ThreadRow,
@@ -844,6 +851,7 @@ type SidebarThreadRow = Pick<
   | 'unread'
   | 'continued_from'
   | 'last_active_at'
+  | 'last_said'
 > & { settings_model: string | null }
 type InactiveThreadCandidateRow = Pick<ThreadRow, 'id' | 'unread'>
 type ThreadIdRow = Pick<ThreadRow, 'id'>
@@ -1051,6 +1059,8 @@ export class Store {
   #listProjectThreads: StatementSync
   #listThreads: StatementSync
   #listSidebarThreads: StatementSync
+  #updateLastSaid: StatementSync
+  #lastCompletedItems: StatementSync
   #findThread: StatementSync
   #threadHistory: StatementSync
   #threadInboxEvents: StatementSync
@@ -1436,11 +1446,26 @@ export class Store {
     this.#listThreads = this.#db.prepare(
       `SELECT * FROM threads WHERE ephemeral = 0 ORDER BY created_at DESC`,
     )
+    this.#updateLastSaid = this.#db.prepare(
+      `UPDATE threads SET last_said = ?1 WHERE id = ?2 AND last_said IS NOT ?1`,
+    )
+    // The last rows of one chat; the inner read is bounded, whatever they hold.
+    this.#lastCompletedItems = this.#db.prepare(
+      `SELECT payload FROM (
+         SELECT seq, payload FROM events WHERE thread_id = ? ORDER BY seq DESC LIMIT 200
+       ) AS latest
+       WHERE json_extract(payload, '$.type') = 'item.completed'
+         AND NOT EXISTS (
+           SELECT 1 FROM provider_history_events AS provider
+           WHERE provider.event_seq = latest.seq AND provider.active = 0
+         )
+       ORDER BY seq DESC`,
+    )
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
               t.pinned, t.created_at, t.closed_at,
               t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
-              t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at,
+              t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at, t.last_said,
               s.model AS settings_model
        FROM threads t LEFT JOIN thread_settings s ON s.thread_id = t.id
        WHERE t.ephemeral = 0 ORDER BY t.created_at DESC`,
@@ -2491,6 +2516,7 @@ export class Store {
       .run(revision, threadId)
     if (changed) {
       this.#deleteImportedEvents(replaced)
+      this.#rebuildLastSaid(threadId)
       this.#searchRevision += 1
       this.#deleteReplaySnapshot.run(threadId)
       this.#forgetReplaySnapshot(threadId)
@@ -4241,6 +4267,7 @@ export class Store {
       const seq = this.#insertEventRow(threadId, at, serializedEvent)
       this.#indexHistory(seq, threadId, event)
       if (searchEntry) this.#indexSearchEntry(seq, threadId, at, searchEntry)
+      this.#noteSaid(threadId, event)
       if (usageEvent) this.#indexUsageEvent(seq, threadId, at, serializedEvent, true)
       if (inboxEvent) this.#indexInboxEvent(seq, threadId, event, serializedEvent)
       if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
@@ -4324,6 +4351,7 @@ export class Store {
     }
     this.#indexHistory(seq, threadId, event)
     if (!this.#ephemeralThreads.has(threadId)) this.#indexEvent(seq, threadId, at, event)
+    this.#noteSaid(threadId, event)
     if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload, true)
     if (affectsInboxProjection(event)) this.#indexInboxEvent(seq, threadId, event, payload)
     const userSubmissionId = userSubmissionItemId(event)
@@ -4332,6 +4360,33 @@ export class Store {
     const recovery = recoveryMutation(event)
     if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, payload)
     return seq
+  }
+
+  /** Keeps what an agent said last with its chat, once per whole message and never per delta. */
+  #noteSaid(threadId: string, event: DomainEvent): void {
+    if (this.#ephemeralThreads.has(threadId)) return
+    const said = agentSaid(event)
+    if (said !== undefined) this.#setLastSaid(threadId, said)
+  }
+
+  #setLastSaid(threadId: string, said: string | undefined): void {
+    this.#updateLastSaid.run(said ?? null, threadId)
+    this.#updateSidebarThread(threadId, (thread) => {
+      if (thread.lastSaid === said) return thread
+      const { lastSaid: _lastSaid, ...rest } = thread
+      return said === undefined ? rest : { ...rest, lastSaid: said }
+    })
+  }
+
+  /** After events were taken out or put in: read again from the chat's last ones, a few at most. */
+  #rebuildLastSaid(threadId: string): void {
+    if (this.#ephemeralThreads.has(threadId)) return
+    for (const row of sqliteRows<{ payload: string }>(this.#lastCompletedItems, threadId)) {
+      const event = parseDomainEvent(row.payload, `last message of thread ${threadId}`)
+      const said = event ? agentSaid(event) : undefined
+      if (said !== undefined) return this.#setLastSaid(threadId, said)
+    }
+    this.#setLastSaid(threadId, undefined)
   }
 
   /**
@@ -5585,6 +5640,7 @@ export class Store {
     // Terminal rows are compact tombstones. Rebuild this one thread so a
     // removed terminal event exposes the retained start again.
     this.#rebuildThreadRecoveryState(threadId)
+    this.#rebuildLastSaid(threadId)
   }
 
   threadNeedsRestoreContext(threadId: string): boolean {
@@ -5883,6 +5939,7 @@ export class Store {
         if (parsed === undefined) continue
         this.#indexHistory(event.seq, event.thread_id, parsed)
         this.#indexEvent(event.seq, event.thread_id, event.at, parsed)
+        this.#noteSaid(event.thread_id, parsed)
         if (parsed.type === 'usage.updated') {
           this.#indexUsageEvent(event.seq, event.thread_id, event.at, event.payload)
         }
@@ -5952,6 +6009,15 @@ function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
     createdAt: item.createdAt,
     text: item.type === 'message' ? text : boundedSearchText(text),
   }
+}
+
+/** An agent's whole message as one short line; nothing for any other event. */
+function agentSaid(event: DomainEvent): string | undefined {
+  if (event.type !== 'item.completed') return undefined
+  const { item } = event
+  return item.type === 'message' && item.role === 'assistant' && item.text
+    ? saidLine(item.text)
+    : undefined
 }
 
 function boundedSearchText(text: string): string {
@@ -6658,6 +6724,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     unread: row.unread === 1,
     ...(row.continued_from === null ? {} : { continuedFrom: row.continued_from }),
     ...(row.settings_model ? { model: row.settings_model } : {}),
+    ...(row.last_said ? { lastSaid: row.last_said } : {}),
     lastActiveAt: Number(row.last_active_at),
   }
 }

@@ -109,6 +109,20 @@ describe('projects.list projector', () => {
     ])
   })
 
+  it('sends what a chat’s agent said last, and nothing for one that said nothing', () => {
+    const project = createProjectListProjector()
+    const spoken = threads.map((thread) =>
+      thread.id === 'a' ? { ...thread, lastSaid: 'All tests pass.' } : thread,
+    )
+    const result = project(projects, spoken, new Set(), {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+    })
+    expect(result.projects[0]?.sessions[0]?.lastSaid).toBe('All tests pass.')
+    expect(result.projects[1]?.sessions[0]).not.toHaveProperty('lastSaid')
+  })
+
   it('omits renderer defaults but keeps non-default sidebar state', () => {
     const project = createProjectListProjector()
     const result = project(projects, threads, new Set(), {

@@ -293,6 +293,7 @@ function projectSession(
   if (thread.worktreePath) session.worktreePath = thread.worktreePath
   if (thread.closedAt !== undefined) session.closedAt = thread.closedAt
   if (thread.model !== undefined) session.model = thread.model
+  if (thread.lastSaid !== undefined) session.lastSaid = thread.lastSaid
   session.lastActiveAt = thread.lastActiveAt
   return session
 }
