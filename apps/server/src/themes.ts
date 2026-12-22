@@ -1,0 +1,598 @@
+/**
+ * The person's own themes: files in the `themes` folder of the app's data folder, `<id>.json` or
+ * `<id>/theme.json` with its wallpaper program and pictures beside it (docs/THEMES.md). This reads
+ * and checks them, keeps watching while anybody listens, and writes the ones the app or an agent
+ * saves.
+ *
+ * A theme's files may come from anywhere, so nothing is followed out of the folder: links are not
+ * read, names are plain names, sizes are bounded before a file is opened, and a picture is known
+ * by its bytes, never by its ending.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { watch, type FSWatcher } from 'node:fs'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import path from 'node:path'
+import {
+  BUILT_IN_THEME_ID,
+  THEME_LIMITS,
+  type ParamsOf,
+  type ResultOf,
+  type Theme,
+  type ThemePicture,
+  type ThemeProblem,
+} from '@harness/contracts'
+import {
+  isPictureFile,
+  isProgramFile,
+  isThemeId,
+  namedFiles,
+  readTheme,
+  syntaxSource,
+  themeId,
+} from '@harness/themes'
+
+/** A refusal the person (or the agent) should read. */
+export class ThemeRefusedError extends Error {}
+
+export type ThemesChange = { changed: Theme[]; removed: string[] }
+
+/** Where a theme sits: its own folder, or one file. */
+type Place = { entry: string; folder: boolean }
+type Known = Place & { theme: Theme }
+
+const THEME_FILE = 'theme.json'
+const PROGRAM_FILE = 'wallpaper.glsl'
+/** An editor's writes arrive in bursts; this waits for the last of one. */
+const SETTLE_MS = 50
+/** A file caught half written is read once more before it is called broken. */
+const AGAIN_MS = 120
+/** The most points a picture may have: decoding is what costs, not its bytes. */
+const PICTURE_POINTS = 50_000_000
+
+const code = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code
+const pause = (ms: number) => new Promise<void>((resolve) => void setTimeout(resolve, ms))
+const inside = (folder: string, file: string) => {
+  const way = path.relative(folder, file)
+  return way !== '' && !path.isAbsolute(way) && way.split(path.sep)[0] !== '..'
+}
+
+type PictureKind = { mimeType: ThemePicture['mimeType']; width: number; height: number }
+
+/** The kind and size a picture's own first bytes say it has. */
+export function pictureKind(bytes: Buffer): PictureKind | undefined {
+  if (bytes.length >= 24 && bytes.readUInt32BE(0) === 0x89504e47)
+    return { mimeType: 'image/png', width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+  if (
+    bytes.length >= 30 &&
+    bytes.toString('latin1', 0, 4) === 'RIFF' &&
+    bytes.toString('latin1', 8, 12) === 'WEBP'
+  ) {
+    const form = bytes.toString('latin1', 12, 16)
+    if (form === 'VP8X')
+      return {
+        mimeType: 'image/webp',
+        width: bytes.readUIntLE(24, 3) + 1,
+        height: bytes.readUIntLE(27, 3) + 1,
+      }
+    if (form === 'VP8L') {
+      const packed = bytes.readUInt32LE(21)
+      return {
+        mimeType: 'image/webp',
+        width: (packed & 0x3fff) + 1,
+        height: ((packed >>> 14) & 0x3fff) + 1,
+      }
+    }
+    if (form === 'VP8 ')
+      return {
+        mimeType: 'image/webp',
+        width: bytes.readUInt16LE(26) & 0x3fff,
+        height: bytes.readUInt16LE(28) & 0x3fff,
+      }
+    return undefined
+  }
+  if (bytes.length >= 4 && bytes.readUInt16BE(0) === 0xffd8) {
+    // A JPEG says its size in the first frame header (SOF), after any number of other parts.
+    let at = 2
+    while (at + 9 < bytes.length && bytes[at] === 0xff) {
+      const marker = bytes[at + 1]!
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+        return {
+          mimeType: 'image/jpeg',
+          height: bytes.readUInt16BE(at + 5),
+          width: bytes.readUInt16BE(at + 7),
+        }
+      at += marker === 0xff ? 1 : 2 + bytes.readUInt16BE(at + 2)
+    }
+  }
+  return undefined
+}
+
+export class ThemeLibrary {
+  readonly folder: string
+  readonly #changed: (change: ThemesChange) => void
+  readonly #known = new Map<string, Known>()
+  #ready: Promise<void> | undefined
+  #watcher: FSWatcher | undefined
+  #closed = false
+  /** One thing at a time: a save's own files are never read half written. */
+  #turn: Promise<unknown> = Promise.resolve()
+  /** What moved since the last look, by its name in the folder; '' is everything. */
+  #moved = new Set<string>()
+  #settle: NodeJS.Timeout | undefined
+
+  constructor(options: { folder: string; changed: (change: ThemesChange) => void }) {
+    this.folder = options.folder
+    this.#changed = options.changed
+  }
+
+  async list(): Promise<ResultOf<'themes.list'>> {
+    await this.#start()
+    return { themes: this.#sorted(), folder: this.folder }
+  }
+
+  async get(id: string): Promise<Theme | undefined> {
+    await this.#start()
+    return this.#known.get(id)?.theme
+  }
+
+  async save(asked: ParamsOf<'themes.save'>): Promise<Theme> {
+    await this.#start()
+    return this.#one(async () => {
+      const name = typeof asked.theme['name'] === 'string' ? asked.theme['name'] : ''
+      let id = asked.id ?? themeId(name || 'theme')
+      this.#free(id)
+      const before = this.#known.get(id)
+      if (before && !asked.replace) {
+        if (asked.id)
+          throw new ThemeRefusedError(
+            `There is a theme "${id}" already. Save it with replace, or under another id.`,
+          )
+        id = this.#unused(id)
+      }
+      const place = asked.replace ? before : undefined
+      if (!place && this.#known.size >= THEME_LIMITS.themes)
+        throw new ThemeRefusedError(
+          `There are ${THEME_LIMITS.themes} themes already; delete one first.`,
+        )
+
+      const theme = { ...asked.theme }
+      if (asked.program !== undefined) {
+        // The program needs a name in the file; without one it gets the usual.
+        const named = namedFiles(JSON.stringify(theme)).programs[0]
+        if (!named) {
+          const own = theme['wallpaper']
+          theme['wallpaper'] = {
+            ...(typeof own === 'object' && own !== null && !Array.isArray(own) ? own : {}),
+            program: PROGRAM_FILE,
+          }
+        }
+      }
+      const source = `${JSON.stringify(theme, null, 2)}\n`
+      if (Buffer.byteLength(source) > THEME_LIMITS.fileBytes)
+        throw new ThemeRefusedError(
+          `The theme's file is over ${THEME_LIMITS.fileBytes / 1024} KB, the most one may have.`,
+        )
+      const files: { name: string; data: string | Buffer }[] = []
+      if (asked.program !== undefined) {
+        if (Buffer.byteLength(asked.program) > THEME_LIMITS.programBytes)
+          throw new ThemeRefusedError(
+            `The program is over ${THEME_LIMITS.programBytes / 1024} KB, the most one may have.`,
+          )
+        files.push({ name: namedFiles(source).programs[0] ?? PROGRAM_FILE, data: asked.program })
+      }
+      for (const picture of asked.pictures ?? []) {
+        const data = Buffer.from(picture.data, 'base64')
+        const wrong = isPictureFile(picture.name)
+          ? this.#pictureFault(data, data.length)
+          : 'its name has to be a plain file name such as "city.webp"'
+        if (wrong)
+          throw new ThemeRefusedError(`The picture "${picture.name}" cannot be used: ${wrong}.`)
+        files.push({ name: picture.name, data })
+      }
+
+      if (files.length === 0 && (!place || !place.folder)) {
+        const entry = place?.entry ?? `${id}.json`
+        await this.#write(path.join(this.folder, entry), source)
+        return this.#took(id, { entry, folder: false })
+      }
+      if (place?.folder) {
+        const folder = path.join(this.folder, place.entry)
+        // The theme's file last: whoever reads meanwhile finds what it names.
+        for (const { name: file, data } of files) await this.#write(path.join(folder, file), data)
+        await this.#write(path.join(folder, THEME_FILE), source)
+        return this.#took(id, place)
+      }
+      await this.#makeFolder(id, [...files, { name: THEME_FILE, data: source }])
+      // One file until now: its folder takes its place.
+      if (place) await rm(path.join(this.folder, place.entry), { force: true })
+      return this.#took(id, { entry: id, folder: true })
+    })
+  }
+
+  async duplicate({ id, name }: ParamsOf<'themes.duplicate'>): Promise<Theme> {
+    await this.#start()
+    if (id === BUILT_IN_THEME_ID) return this.save({ theme: syntaxSource(name) })
+    return this.#one(async () => {
+      const own = this.#need(id)
+      let raw: unknown
+      try {
+        raw = JSON.parse(own.theme.source)
+      } catch {
+        raw = undefined
+      }
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+        throw new ThemeRefusedError('Its file cannot be read, so there is nothing to copy.')
+      const next = this.#unused(themeId(name))
+      const source = `${JSON.stringify({ ...raw, name }, null, 2)}\n`
+      if (!own.folder) {
+        await this.#write(path.join(this.folder, `${next}.json`), source)
+        return this.#took(next, { entry: `${next}.json`, folder: false })
+      }
+      const from = path.join(this.folder, own.entry)
+      const beside = [
+        ...Object.keys(own.theme.programs),
+        ...own.theme.pictures.map((picture) => picture.name),
+      ]
+      await this.#makeFolder(next, [{ name: THEME_FILE, data: source }], beside, from)
+      return this.#took(next, { entry: next, folder: true })
+    })
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.#start()
+    await this.#one(async () => {
+      const own = this.#need(id)
+      // `rm` takes a link itself, never what it points to; #read let none in to begin with.
+      await rm(path.join(this.folder, own.entry), { recursive: true, force: true, maxRetries: 3 })
+      this.#known.delete(id)
+      this.#changed({ changed: [], removed: [id] })
+    })
+  }
+
+  async picture({ id, name }: ParamsOf<'themes.picture'>): Promise<ResultOf<'themes.picture'>> {
+    await this.#start()
+    const own = this.#known.get(id)
+    const listed = own?.theme.pictures.find((one) => one.name === name)
+    const missing = new ThemeRefusedError('The theme has no such picture.')
+    if (!own?.folder || !listed || !isPictureFile(name)) throw missing
+    const folder = path.join(this.folder, own.entry)
+    const data = await this.#bytes(folder, name, THEME_LIMITS.pictureBytes)
+    if (typeof data === 'string') throw missing
+    const kind = pictureKind(data)
+    if (!kind || this.#pictureFault(data, data.length)) throw missing
+    return { mimeType: kind.mimeType, data: data.toString('base64') }
+  }
+
+  close(): void {
+    this.#closed = true
+    clearTimeout(this.#settle)
+    this.#watcher?.close()
+    this.#watcher = undefined
+  }
+
+  // ── reading ──
+
+  /** The folder made, read once and watched, on the first ask: an app nobody themes pays nothing. */
+  #start(): Promise<void> {
+    this.#ready ??= this.#one(async () => {
+      await mkdir(this.folder, { recursive: true })
+      this.#watch()
+      await this.#readAll()
+    }).catch((error: unknown) => {
+      this.#ready = undefined
+      throw error
+    })
+    return this.#ready
+  }
+
+  #one<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.#turn.then(run)
+    this.#turn = next.catch(() => undefined)
+    return next
+  }
+
+  #watch(): void {
+    if (this.#closed || this.#watcher) return
+    try {
+      const watcher = watch(this.folder, { recursive: true, persistent: false }, (_kind, name) => {
+        this.#stir(name ? (String(name).split(/[\\/]/)[0] ?? '') : '')
+      })
+      watcher.on('error', () => {
+        watcher.close()
+        if (this.#watcher === watcher) this.#watcher = undefined
+        // The folder went or the system lost count: look at everything again, and watch anew.
+        const again = setTimeout(() => {
+          if (this.#closed) return
+          void mkdir(this.folder, { recursive: true }).then(
+            () => {
+              this.#watch()
+              this.#stir('')
+            },
+            () => undefined,
+          )
+        }, 2_000)
+        again.unref()
+      })
+      this.#watcher = watcher
+    } catch {
+      // Without a watcher a change shows at the next list.
+    }
+  }
+
+  #stir(entry: string): void {
+    if (this.#closed) return
+    this.#moved.add(entry)
+    clearTimeout(this.#settle)
+    this.#settle = setTimeout(() => {
+      const moved = this.#moved
+      this.#moved = new Set()
+      void this.#one(() => this.#look(moved)).catch(() => undefined)
+    }, SETTLE_MS)
+  }
+
+  /** Reads what moved again and says what really changed. */
+  async #look(moved: ReadonlySet<string>): Promise<void> {
+    if (this.#closed) return
+    if (moved.has('')) {
+      const before = new Map([...this.#known].map(([id, one]) => [id, one.theme.version]))
+      await this.#readAll()
+      const removed = [...before.keys()].filter((id) => !this.#known.has(id))
+      const changed = this.#sorted().filter((theme) => before.get(theme.id) !== theme.version)
+      if (changed.length > 0 || removed.length > 0) this.#changed({ changed, removed })
+      return
+    }
+    const changed: Theme[] = []
+    const removed: string[] = []
+    for (const entry of moved) {
+      const known = [...this.#known].find(([, one]) => one.entry === entry)
+      const place = await this.#place(entry)
+      if (!place) {
+        if (!known) continue
+        this.#known.delete(known[0])
+        removed.push(known[0])
+        continue
+      }
+      const id = known?.[0] ?? this.#idFor(entry)
+      if (id === undefined) continue
+      let theme = await this.#read(id, place)
+      if (theme && Object.keys(theme.sides).length === 0) {
+        await pause(AGAIN_MS)
+        theme = (await this.#read(id, place)) ?? theme
+      }
+      if (!theme || theme.version === known?.[1].theme.version) continue
+      this.#known.set(id, { ...place, theme })
+      changed.push(theme)
+    }
+    if (!this.#closed && (changed.length > 0 || removed.length > 0))
+      this.#changed({ changed, removed })
+  }
+
+  async #readAll(): Promise<void> {
+    const entries = (await readdir(this.folder)).toSorted()
+    const before = new Map([...this.#known].map(([id, one]) => [one.entry, id]))
+    this.#known.clear()
+    for (const entry of entries) {
+      if (this.#known.size >= THEME_LIMITS.themes) break
+      const place = await this.#place(entry)
+      if (!place) continue
+      const id = before.get(entry) ?? this.#idFor(entry)
+      if (id === undefined || this.#known.has(id)) continue
+      const theme = await this.#read(id, place)
+      if (theme) this.#known.set(id, { ...place, theme })
+    }
+  }
+
+  /** What an entry of the folder is: a theme's file, a theme's folder, or nothing of ours. */
+  async #place(entry: string): Promise<Place | undefined> {
+    if (entry.startsWith('.')) return undefined
+    const at = path.join(this.folder, entry)
+    try {
+      // `lstat`: a link is not followed, so it is neither a file nor a folder here.
+      const is = await lstat(at)
+      if (is.isFile()) return /\.json$/i.test(entry) ? { entry, folder: false } : undefined
+      if (!is.isDirectory()) return undefined
+      return (await lstat(path.join(at, THEME_FILE))).isFile() ? { entry, folder: true } : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** The id of a file somebody put here, whatever they called it. */
+  #idFor(entry: string): string | undefined {
+    const bare = entry.replace(/\.json$/i, '')
+    const id = isThemeId(bare) ? bare : themeId(bare)
+    if (id !== BUILT_IN_THEME_ID && !this.#known.has(id)) return id
+    return this.#unused(id === BUILT_IN_THEME_ID ? `my-${id}` : id)
+  }
+
+  async #read(id: string, place: Place): Promise<Theme | undefined> {
+    const folder = place.folder ? path.join(this.folder, place.entry) : this.folder
+    const file = place.folder ? THEME_FILE : place.entry
+    const problems: ThemeProblem[] = []
+    const wrong = (name: string, reason: string) =>
+      void problems.push({ file: name.slice(0, 200), reason, kind: 'error' })
+    const hash = createHash('sha256').update(id)
+    const read = await this.#bytes(folder, file, THEME_LIMITS.fileBytes)
+    if (read === 'ENOENT') return undefined
+    if (typeof read === 'string') {
+      wrong(file, read)
+      return readTheme(
+        { id, file, source: undefined, problems },
+        hash.update(read).digest('hex').slice(0, 16),
+      )
+    }
+    const source = read.toString('utf8').replace(/^\uFEFF/, '')
+    hash.update(source)
+
+    const programs: Record<string, string> = {}
+    const pictures: ThemePicture[] = []
+    if (place.folder) {
+      const named = namedFiles(source)
+      for (const name of named.programs) {
+        const program = await this.#bytes(folder, name, THEME_LIMITS.programBytes)
+        hash.update(name).update(typeof program === 'string' ? program : new Uint8Array(program))
+        if (program === 'ENOENT') continue
+        if (typeof program === 'string') wrong(name, program)
+        else programs[name] = program.toString('utf8').replace(/^\uFEFF/, '')
+      }
+      for (const name of named.pictures) {
+        const picture = await this.#bytes(folder, name, THEME_LIMITS.pictureBytes)
+        hash.update(name).update(typeof picture === 'string' ? picture : new Uint8Array(picture))
+        if (picture === 'ENOENT') continue
+        const fault =
+          typeof picture === 'string' ? picture : this.#pictureFault(picture, picture.length)
+        const kind = typeof picture === 'string' ? undefined : pictureKind(picture)
+        if (fault || !kind || typeof picture === 'string')
+          wrong(name, fault ?? 'It is not a PNG, JPEG or WebP picture')
+        else
+          pictures.push({
+            name,
+            mimeType: kind.mimeType,
+            bytes: picture.length,
+            version: createHash('sha256')
+              .update(new Uint8Array(picture))
+              .digest('hex')
+              .slice(0, 16),
+          })
+      }
+    }
+    return readTheme(
+      { id, file, source, programs, pictures, problems },
+      hash.digest('hex').slice(0, 16),
+    )
+  }
+
+  #pictureFault(data: Buffer, bytes: number): string | undefined {
+    if (bytes > THEME_LIMITS.pictureBytes)
+      return `it is over ${THEME_LIMITS.pictureBytes / 1024 / 1024} MB`
+    const kind = pictureKind(data)
+    if (!kind) return 'it is not a PNG, JPEG or WebP picture'
+    if (kind.width < 1 || kind.height < 1 || kind.width * kind.height > PICTURE_POINTS)
+      return `it has more than ${PICTURE_POINTS / 1_000_000} million points`
+    return undefined
+  }
+
+  /**
+   * A file of a theme, whole and no larger than it may be, or why not: `ENOENT`, or a sentence.
+   * Only a plain file that really sits in that folder is opened.
+   */
+  async #bytes(folder: string, name: string, most: number): Promise<Buffer | string> {
+    const file = path.join(folder, name)
+    try {
+      const is = await lstat(file)
+      if (!is.isFile()) return 'It is a link or a folder; only a file of the theme itself is read.'
+      const [root, home, real] = await Promise.all([
+        realpath(this.folder),
+        realpath(folder),
+        realpath(file),
+      ])
+      if ((folder !== this.folder && !inside(root, home)) || !inside(home, real))
+        return 'It leads out of the theme’s own folder.'
+      const handle = await open(file, 'r')
+      try {
+        const { size } = await handle.stat()
+        if (size > most)
+          return `It is over ${most >= 1024 * 1024 ? `${most / 1024 / 1024} MB` : `${most / 1024} KB`}, the most it may have.`
+        const whole = Buffer.alloc(size + 1)
+        let filled = 0
+        for (;;) {
+          const { bytesRead } = await handle.read(whole, filled, whole.length - filled, null)
+          filled += bytesRead
+          if (bytesRead === 0 || filled === whole.length) break
+        }
+        // It grew while it was read: whoever writes it is not done, and its change is on its way.
+        if (filled > size) return 'It cannot be read right now.'
+        return Buffer.from(whole.subarray(0, filled))
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      return code(error) === 'ENOENT' || code(error) === 'ENOTDIR'
+        ? 'ENOENT'
+        : 'It cannot be read right now.'
+    }
+  }
+
+  // ── writing ──
+
+  /** Beside its place first, then moved there: nobody ever reads half a file. */
+  async #write(file: string, data: string | Buffer): Promise<void> {
+    const draft = path.join(path.dirname(file), `.${randomUUID()}.tmp`)
+    try {
+      await writeFile(draft, data, { flag: 'wx' })
+      await rename(draft, file)
+    } catch (error) {
+      await rm(draft, { force: true }).catch(() => undefined)
+      throw new ThemeRefusedError(`The theme could not be written (${code(error) ?? 'unknown'}).`)
+    }
+  }
+
+  async #makeFolder(
+    id: string,
+    files: readonly { name: string; data: string | Buffer }[],
+    copies: readonly string[] = [],
+    from = '',
+  ): Promise<void> {
+    const draft = path.join(this.folder, `.${randomUUID()}.tmp`)
+    try {
+      await mkdir(draft)
+      for (const { name, data } of files) await writeFile(path.join(draft, name), data)
+      for (const name of copies)
+        if (isPictureFile(name) || isProgramFile(name))
+          await copyFile(path.join(from, name), path.join(draft, name))
+      await rename(draft, path.join(this.folder, id))
+    } catch (error) {
+      await rm(draft, { recursive: true, force: true }).catch(() => undefined)
+      throw new ThemeRefusedError(`The theme could not be written (${code(error) ?? 'unknown'}).`)
+    }
+  }
+
+  /** Reads what was just written as anybody would find it, and tells every window. */
+  async #took(id: string, place: Place): Promise<Theme> {
+    const theme = await this.#read(id, place)
+    if (!theme) throw new ThemeRefusedError('The theme could not be read back.')
+    const before = this.#known.get(id)?.theme.version
+    this.#known.set(id, { ...place, theme })
+    if (theme.version !== before) this.#changed({ changed: [theme], removed: [] })
+    return theme
+  }
+
+  #need(id: string): Known {
+    this.#free(id)
+    const own = this.#known.get(id)
+    if (!own) throw new ThemeRefusedError(`There is no theme "${id}".`)
+    return own
+  }
+
+  #free(id: string): void {
+    if (id === BUILT_IN_THEME_ID)
+      throw new ThemeRefusedError(
+        'Syntax is the app’s own look and stays as it is. Make a copy of it instead.',
+      )
+    if (!isThemeId(id)) throw new ThemeRefusedError(`"${id}" cannot be a theme's id.`)
+  }
+
+  #unused(id: string): string {
+    if (!this.#known.has(id) && id !== BUILT_IN_THEME_ID) return id
+    for (let count = 2; ; count += 1) {
+      const next = `${id.slice(0, 40 - `-${count}`.length).replace(/-$/, '')}-${count}`
+      if (!this.#known.has(next)) return next
+    }
+  }
+
+  #sorted(): Theme[] {
+    return [...this.#known.values()]
+      .map((one) => one.theme)
+      .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1))
+  }
+}
