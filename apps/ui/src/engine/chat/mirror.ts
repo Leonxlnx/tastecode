@@ -1332,11 +1332,20 @@ export class ChatMirror {
     return this.devs.has(id)
   }
 
-  /** The message that holds some found words: one of yours or the agent's, for search. */
-  find(words: string): { id: string; who: 'you' | 'agent' } | undefined {
-    const needle = words.replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase()
+  /** The message of a turn that holds some found words: one of yours or the agent's, for
+      search, whose words come with an ellipsis where they were cut. */
+  find(words: string, turnId: string): { id: string; who: 'you' | 'agent' } | undefined {
+    const needle = words
+      .replace(/\s+/g, ' ')
+      .replace(/^ ?… | … ?$/g, '')
+      .trim()
+      .slice(0, 60)
+      .toLowerCase()
     if (!needle) return undefined
-    for (const item of this.items) {
+    // A turn's rows end with its own; the turn under way has none yet.
+    const end = this.at.get(`turn:${turnId}`) ?? this.items.length
+    const before = this.items.findLastIndex((item, at) => at < end && item.kind === 'turn')
+    for (const item of this.items.slice(before + 1, end)) {
       const text =
         item.kind === 'text'
           ? item.text

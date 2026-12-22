@@ -339,12 +339,13 @@ export async function searchMessages(query: string): Promise<ChatHit[]> {
   return hits
 }
 
-type FindAsk = { chat: string; query: string; item: string; run: number }
+type FindAsk = { chat: string; query: string; item: string; turn?: string; run: number }
 let findAsk: FindAsk | null = null
 let findRuns = 0
 const findListeners = new Set<() => void>()
-export function askFind(chat: string, query: string, item: string) {
-  findAsk = { chat, query, item, run: ++findRuns }
+/** Opens Find in a chat at a hit: its message, or its turn where only that is known. */
+export function askFind(chat: string, query: string, item: string, turn?: string) {
+  findAsk = { chat, query, item, ...(turn ? { turn } : {}), run: ++findRuns }
   for (const listener of findListeners) listener()
 }
 export function doneFind(run: number) {

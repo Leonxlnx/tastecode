@@ -240,6 +240,38 @@ describe('Find while an answer streams', () => {
   })
 })
 
+describe('a hit of the palette', () => {
+  const turns = [
+    asked('u1', 'login'),
+    said('m1', 'login one'),
+    ended(1),
+    asked('u2', 'And?'),
+    said('m2', 'login two'),
+    ended(2),
+  ]
+
+  it('starts at the first match of its turn where its message is not known', async () => {
+    await history(turns)
+    await draw()
+    await act(async () => askFind('c1', 'login', '', 't2'))
+    await wait(400)
+    expect(count()).toBe('3/3')
+    expect(current()?.startContainer.nodeValue).toBe('login two')
+  })
+
+  it('waits for the turn when it is one of the earlier ones', async () => {
+    const late = [asked('u3', 'login'), ended(3)]
+    await history(late, { older: true })
+    await draw()
+    await act(async () => askFind('c1', 'login', '', 't2'))
+    await wait(400)
+    await history([...turns, ...late])
+    await wait(400)
+    expect(count()).toBe('3/4')
+    expect(current()?.startContainer.nodeValue).toBe('login two')
+  })
+})
+
 describe('a waiting message that is taken out', () => {
   const setup = {} as ChatSetup
   const rows = [

@@ -1733,12 +1733,14 @@ export function createChatService(deps: {
           if (count >= 3) continue
           perChat.set(result.threadId, count + 1)
           const text = result.snippet.map((part) => part.text).join('')
-          const found = threads.get(result.threadId)?.mirror.find(text)
+          const found = threads.get(result.threadId)?.mirror.find(text, result.turnId)
           hits.push({
             chat: local.uiId(result.threadId),
             item: found?.id ?? '',
             who: found?.who ?? 'agent',
             text: text.replace(/\s+/g, ' ').trim(),
+            turn: result.turnId,
+            ...(result.resultId ? { result: result.resultId } : {}),
           })
           if (hits.length >= 30) break
         }

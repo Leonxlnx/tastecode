@@ -2234,6 +2234,40 @@ describe('what else the window asks', () => {
     expect(found.find((one) => one.id === 'ask-2')?.hits).toEqual([])
   })
 
+  it('tells two hits of a chat apart, and says which turn each is in', async () => {
+    const hit = (turnId: string, resultId: string, words: string) => ({
+      resultId,
+      projectPath: 'E:/work/app',
+      projectName: 'app',
+      threadId: 'th-1',
+      threadTitle: 'A',
+      turnId,
+      provider: 'codex' as const,
+      createdAt: 1,
+      snippet: [{ text: words, highlighted: false }],
+    })
+    const { service, of } = engine({
+      'thread.history': paged(1),
+      'search.sessions': () => ({
+        results: [hit('t1', 'r1', '… assistant 1'), hit('t9', 'r2', 'assistant 1')],
+        nextCursor: null,
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.search', id: 'ask', query: 'assistant' })
+    await wait()
+    expect(of('chat.found')[0]?.hits).toMatchObject([
+      { item: '', turn: 't1', result: 'r1' },
+      { item: '', turn: 't9', result: 'r2' },
+    ])
+    // Of a chat that is open the message is known too, also from words cut out of its middle.
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.search', id: 'ask', query: 'assistant' })
+    await wait()
+    expect(of('chat.found')[1]?.hits[0]).toMatchObject({ item: 'm1', who: 'agent', turn: 't1' })
+  })
+
   it('lists a folder’s commands from the newest chat’s agent', async () => {
     const { service, of, asked } = engine({
       'commands.list': () => ({

@@ -487,7 +487,16 @@ export type ChatWaiting = {
   since: number
 }
 
-export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
+/** A message found by its words. `result` names the hit for good, `turn` the turn it is in;
+    `item` is empty where the chat isn't open (or a command holds the words). */
+export type ChatHit = {
+  chat: string
+  item: string
+  who: 'you' | 'agent'
+  text: string
+  result?: string
+  turn?: string
+}
 
 export type McpScope = 'user' | 'project' | 'local'
 
