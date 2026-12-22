@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -76,6 +77,7 @@ import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
 import { WorkingMark } from './WorkingMark'
 import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { onChatMenuAsk, type ChatMenuAsk } from './features/sidebar/menuAsk'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
@@ -465,11 +467,22 @@ export function ChatList({
   ) => {
     menuAnchor.current = anchor
     menuReturn.current = back
+    renameThere.current = null
     setMenuPoint(point)
     setMenuChat(chat.id)
     setMenuKeys(fromKeys)
     setMenu('chat')
   }
+
+  // New chat shows chats too: this menu opens on them there, and Rename is done there.
+  const renameThere = useRef<(() => void) | null>(null)
+  const askedFor = useEffectEvent((ask: ChatMenuAsk) => {
+    const chat = chats.find((one) => one.id === ask.chat)
+    if (!chat) return
+    openChatMenu(chat, ask.anchor, ask.back, ask.fromKeys, ask.point)
+    renameThere.current = ask.onRename
+  })
+  useEffect(() => onChatMenuAsk(askedFor), [])
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
@@ -527,7 +540,8 @@ export function ChatList({
       else pin(menuOf.id)
     } else if (choice === 'rename') {
       keepFocus.current = true
-      startRename(menuOf.id)
+      if (renameThere.current) renameThere.current()
+      else startRename(menuOf.id)
     } else if (choice === 'read') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)

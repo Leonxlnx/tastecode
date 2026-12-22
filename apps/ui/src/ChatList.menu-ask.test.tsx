@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+import type { ChatSummary } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// A chat's menu, asked for by New chat: the sidebar's own, with Rename done where it was asked for.
+vi.mock('./host', async (original) => {
+  const real = await original<typeof import('./host')>()
+  return { ...real, host: { ...real.host, demo: false, available: false, engine: false } }
+})
+vi.mock('./running', () => ({ drawRunning: () => {} }))
+const CHAT = {
+  id: 'c1',
+  title: 'A chat',
+  cwd: 'D:\\work',
+  created: 1,
+  updated: 2,
+  state: 'idle',
+} as unknown as ChatSummary
+vi.mock('./chat/store', async (original) => ({
+  ...(await original<typeof import('./chat/store')>()),
+  useChats: () => [CHAT],
+  useChatsKnown: () => true,
+}))
+
+const { ChatList } = await import('./ChatList')
+const { askChatMenu } = await import('./features/sidebar/menuAsk')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({
+  finished: Promise.resolve(),
+  cancel: () => {},
+  finish: () => {},
+  addEventListener: () => {},
+  onfinish: null,
+})
+
+let root: Root
+let host: HTMLElement
+let there: HTMLButtonElement
+beforeEach(async () => {
+  localStorage.clear()
+  const window = document.createElement('div')
+  window.className = 'nd'
+  host = document.createElement('div')
+  there = document.createElement('button')
+  window.append(host, there)
+  document.body.append(window)
+  root = createRoot(host)
+  await act(async () =>
+    root.render(
+      <ChatList selected={null} onSelect={() => {}} onNewChat={() => {}} onGone={() => {}} />,
+    ),
+  )
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.innerHTML = ''
+})
+
+const choices = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+const ask = (chat: string, onRename: () => void) =>
+  act(async () =>
+    askChatMenu({
+      chat,
+      anchor: there,
+      back: there,
+      fromKeys: false,
+      point: { x: 10, y: 10 },
+      onRename,
+    }),
+  )
+
+describe('a chat’s menu, asked for from New chat', () => {
+  it('is the sidebar’s, and Rename goes back to where it was asked for', async () => {
+    const onRename = vi.fn()
+    await ask('c1', onRename)
+    const names = choices().map((one) => one.textContent?.trim())
+    expect(names).toEqual(expect.arrayContaining(['Open in new tab', 'Pin', 'Rename']))
+    const rename = choices().find((one) => one.textContent?.trim() === 'Rename')!
+    await act(async () => rename.click())
+    expect(onRename).toHaveBeenCalledTimes(1)
+    // The sidebar's own row did not turn into a field.
+    expect(host.querySelector('.yl-crow input')).toBeNull()
+  })
+
+  it('stays closed for a chat that is gone', async () => {
+    await ask('gone', () => {})
+    expect(choices()).toHaveLength(0)
+  })
+})
