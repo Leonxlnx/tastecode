@@ -86,6 +86,7 @@ import {
 } from './store'
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
+import { tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { chatRowsOf, lineAfter, stepsIn, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
@@ -368,6 +369,7 @@ const ChatRow = memo(function ChatRow({
   queue,
   points,
   say,
+  again,
   fork,
   onChanges,
   live,
@@ -388,6 +390,8 @@ const ChatRow = memo(function ChatRow({
   queue: Queue
   points: Points
   say: (text: string) => void
+  /** Try again, under a turn that failed. */
+  again: (turn: string) => void
   fork: (at: { before: string } | { after: string }) => void
   onChanges: () => void
   /** A run of steps: the one the agent is in now. */
@@ -468,6 +472,7 @@ const ChatRow = memo(function ChatRow({
           onFork={forkable ? () => fork({ after: item.id }) : null}
           onChanges={onChanges}
           onSay={say}
+          onAgain={() => again(item.id)}
           more={flow.more(item.id, 'turn')}
           undo={flow.undo(item.id)}
           folded={folded}
@@ -902,6 +907,9 @@ export function ChatView({
   const say = (text: string) => {
     if (info) sendMessage(id, [{ text }], info.setup)
   }
+  const again = (turn: string) => {
+    if (info) void tryAgain(id, data.items, turn, info)
+  }
   const fork = (at: { before: string } | { after: string }) => {
     const made = forkChat(id, at)
     if (made) onFork(made)
@@ -985,6 +993,7 @@ export function ChatView({
         queue={queue}
         points={points}
         say={say}
+        again={again}
         fork={fork}
         onChanges={onChanges}
         live={row.kind === 'steps' && working && row === lastWork}

@@ -527,7 +527,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
  */
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
   const parts: ShownPart[] = (item.attachments ?? []).map((path) =>
-    IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) },
+    IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path), path },
   )
   if (item.text) parts.push({ text: item.text })
   return parts.length ? parts : [{ text: '' }]

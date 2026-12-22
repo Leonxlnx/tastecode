@@ -998,7 +998,7 @@ export function createChatService(deps: {
                   ? { thumb: part.image.thumb }
                   : {}),
               }
-            : { file: part.file.name },
+            : { file: part.file.name, ...(part.file.path ? { path: part.file.path } : {}) },
       )
 
   const titleOf = (parts: ChatPart[]) =>

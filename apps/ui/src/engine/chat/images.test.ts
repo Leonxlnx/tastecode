@@ -41,7 +41,7 @@ describe('where pictures were saved', () => {
   it('a message read from the server names each picture by its path', () => {
     expect(userParts({ text: 'look', attachments: ['/tmp/one.png', '/tmp/notes.txt'] })).toEqual([
       { image: 'one.png', path: '/tmp/one.png' },
-      { file: 'notes.txt' },
+      { file: 'notes.txt', path: '/tmp/notes.txt' },
       { text: 'look' },
     ])
   })

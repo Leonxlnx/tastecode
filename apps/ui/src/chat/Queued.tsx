@@ -155,17 +155,19 @@ export async function unqueue(chat: string, item: string): Promise<boolean> {
 }
 
 /** Whether Edit can put all of a waiting message back in the box: its words, and its
-    pictures by where they were saved. A file attached by its name only can't go back. */
+    pictures and files by where they are. One known by its name only can't go back. */
 export const editable = (item: Said) =>
-  item.parts.every((part) => 'text' in part || ('image' in part && Boolean(part.path)))
+  item.parts.every((part) => 'text' in part || Boolean(part.path))
 
-/** A waiting message's parts as the box takes a message handed back (DraftBack.tsx): each
-    picture read from where it was saved, or, where it can't be read, by that path. */
-async function draftOf(chat: string, item: Said): Promise<ChatPart[]> {
+/** A message's parts as they are sent (and as the box takes a message handed back,
+    DraftBack.tsx): each picture read from where it was saved, or, where it can't be read, by
+    that path. */
+export async function draftOf(chat: string, item: Said): Promise<ChatPart[]> {
   return Promise.all(
     item.parts.map(async (part): Promise<ChatPart> => {
       if ('text' in part) return { text: part.text }
-      if (!('image' in part)) return { file: { name: part.file } }
+      if (!('image' in part))
+        return { file: { name: part.file, ...(part.path ? { path: part.path } : {}) } }
       const url = part.path ? await pictureOf(chat, part.path) : null
       const data = url ? /^data:([^;,]+);base64,(.*)$/.exec(url) : null
       if (data) return { image: { name: part.image, mime: data[1]!, data: data[2]! } }

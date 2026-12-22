@@ -1332,6 +1332,7 @@ export function Turn({
   onFork,
   onChanges,
   onSay,
+  onAgain,
   more,
   undo,
   folded = false,
@@ -1347,6 +1348,8 @@ export function Turn({
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
+  /** Try again, under a turn that failed (again.ts). */
+  onAgain?: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
   more?: (hints: boolean) => ReactNode
   /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
@@ -1478,11 +1481,7 @@ export function Turn({
                 </button>
               )}
               {last && (
-                <button
-                  className="yl-set__btn"
-                  disabled={busy}
-                  onClick={() => onSay('Try that again.')}
-                >
+                <button className="yl-set__btn" disabled={busy} onClick={onAgain}>
                   Try again
                 </button>
               )}

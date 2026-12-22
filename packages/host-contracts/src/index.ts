@@ -600,9 +600,11 @@ export type ChatItem =
       kind: 'user'
       at: number
       /** An image's `path`: where it was saved on the computer the chat runs on, which
-          `chat.image` reads it from. */
+          `chat.image` reads it from. A file's: where it is there. */
       parts: (
-        { text: string } | { image: string; thumb?: string; path?: string } | { file: string }
+        | { text: string }
+        | { image: string; thumb?: string; path?: string }
+        | { file: string; path?: string }
       )[]
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
