@@ -25,6 +25,7 @@ vi.mock('node:fs/promises', async (original) => ({
 }))
 vi.mock('./kill.js', () => ({ spawnOwned: vi.fn(), killTree: vi.fn() }))
 
+const CMD = path.win32.join(process.env['SystemRoot'] || 'C:\\Windows', 'System32', 'cmd.exe')
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
 const options = {
   cwd: 'C:\\work',
@@ -100,7 +101,7 @@ describe('Windows CLI dispatch', () => {
   it('keeps cmd.exe from searching the working directory for an unresolved command', () => {
     spawnCli('missing-tool', [], options)
     expect(spawnOwned).toHaveBeenCalledWith(
-      'cmd.exe',
+      CMD,
       expect.anything(),
       expect.objectContaining({
         env: { ...options.env, NoDefaultCurrentDirectoryInExePath: '1' },
@@ -116,7 +117,7 @@ describe('Windows CLI dispatch', () => {
     const args = ['safe', 'a&b', '%PATH%', '!NAME!', '"quotes"']
     spawnCli('agent', args, options)
     expect(spawnOwned).toHaveBeenCalledWith(
-      'cmd.exe',
+      CMD,
       [
         '/d',
         '/s',
@@ -131,7 +132,7 @@ describe('Windows CLI dispatch', () => {
   it('escapes command paths containing spaces and cmd operators', () => {
     spawnCli('C:\\tool & kit\\agent.cmd', ['safe'], options)
     expect(spawnOwned).toHaveBeenCalledWith(
-      'cmd.exe',
+      CMD,
       ['/d', '/s', '/v:off', '/c', '"C:\\tool^ ^&^ kit\\agent.cmd safe"'],
       expect.objectContaining({ windowsVerbatimArguments: true }),
     )
@@ -179,7 +180,7 @@ describe('Windows command lookup cache', () => {
   it('looks for a missing command again after a few seconds', () => {
     vi.useFakeTimers()
     spawnCli('fresh-cli', [], search)
-    expect(launched()?.[0]).toBe('cmd.exe')
+    expect(launched()?.[0]).toBe(CMD)
     files('C:\\tools\\fresh-cli.EXE')
     vi.mocked(statSync).mockClear()
     spawnCli('fresh-cli', [], search)

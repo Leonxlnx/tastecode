@@ -29,6 +29,7 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { spawnCli } from '@harness/proc/cli'
 import { killTree, spawnOwned } from '@harness/proc/kill'
+import { programFolders, systemProgram } from '@harness/proc/locate'
 
 const isWindows = process.platform === 'win32'
 
@@ -37,7 +38,14 @@ const isWindows = process.platform === 'win32'
  * .cmd that only runs through the shell; `lead` goes before the arguments (the script, when a
  * shim's own program is a Node script started with node).
  */
-export type Tool = { file: string; env: NodeJS.ProcessEnv; shim: boolean; lead?: string[] }
+export type Tool = {
+  file: string
+  env: NodeJS.ProcessEnv
+  shim: boolean
+  lead?: string[]
+  /** What it was looked up as, to look again outside the folder it runs in. */
+  name?: string
+}
 
 /** Folders tools get installed to that an app opened from Finder or a launcher isn't told
     about (its PATH is the system's bare one). */
@@ -79,13 +87,17 @@ const unique = (dirs: string[]) => [...new Set(dirs)]
 
 /** The folders known without asking anything: the app's own PATH, then the usual ones. */
 const quickDirs = () =>
-  unique([...split(process.env['PATH'] ?? process.env['Path']), ...usualDirs()])
+  unique([
+    // A relative entry would be looked up in whatever folder the app happens to run in.
+    ...programFolders(process.env['PATH'] ?? process.env['Path'] ?? ''),
+    ...usualDirs(),
+  ])
 
 /** One PATH value from the registry, its %VARIABLES% filled in ([] if it isn't there). */
 function registryPath(key: string): Promise<string[]> {
   return new Promise((done) => {
     execFile(
-      'reg',
+      systemProgram('reg'),
       ['query', key, '/v', 'Path'],
       { timeout: 5000, encoding: 'utf8', windowsHide: true },
       (_error, stdout) => {
@@ -198,18 +210,36 @@ export async function locate(name: string): Promise<Tool | null> {
   let dirs = quickDirs()
   let hit = findIn(name, dirs)
   if (!hit || (!isWindows && isScript(hit.file) && !findIn('node', dirs))) {
-    dirs = unique([...dirs, ...(await shellDirs())])
+    dirs = unique([...dirs, ...programFolders((await shellDirs()).join(delimiter))])
     hit = findIn(name, dirs)
   }
   if (!hit) return null
+  const tool = toolAt(name, hit, dirs)
+  found.set(name, tool)
+  return tool
+}
+
+function toolAt(name: string, hit: { file: string; shim: boolean }, dirs: string[]): Tool {
   const direct = hit.shim ? unshim(hit.file, dirs) : null
-  const tool: Tool = {
+  return {
     ...hit,
     ...(direct ? { ...direct, shim: false } : {}),
     env: { ...process.env, PATH: dirs.join(delimiter) },
+    name,
   }
-  found.set(name, tool)
-  return tool
+}
+
+/**
+ * `tool` for a start in `cwd`, a folder the user merely opened: neither the tool nor what it
+ * starts by name comes from that folder, even when PATH has a folder inside it.
+ */
+function outside(tool: Tool, cwd: string): Tool {
+  const dirs = programFolders(tool.env['PATH'] ?? '', cwd)
+  if (programFolders(dirname(tool.lead?.[0] ?? tool.file), cwd).length > 0)
+    return { ...tool, env: { ...tool.env, PATH: dirs.join(delimiter) } }
+  const hit = tool.name === undefined ? null : findIn(tool.name, dirs)
+  if (!hit) throw new Error('It’s only installed inside this folder.')
+  return toolAt(tool.name!, hit, dirs)
 }
 
 /**
@@ -218,10 +248,11 @@ export async function locate(name: string): Promise<Tool | null> {
  * cmd. Either way the process is owned as a tree, so stopping it stops what it started.
  */
 function start(
-  tool: Tool,
+  found: Tool,
   args: string[],
   options: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
 ): ChildProcessWithoutNullStreams {
+  const tool = options.cwd ? outside(found, options.cwd) : found
   const env = { ...tool.env, ...options.env }
   if (tool.shim) {
     return spawnCli(tool.file, args, {
@@ -418,7 +449,7 @@ export function openInBrowser(address: string): boolean {
       : isWindows
         ? ['rundll32', ['url.dll,FileProtocolHandler', url.href]]
         : ['xdg-open', [url.href]]
-  execFile(file, args, { windowsHide: true }, () => {})
+  execFile(systemProgram(file), args, { windowsHide: true }, () => {})
   return true
 }
 

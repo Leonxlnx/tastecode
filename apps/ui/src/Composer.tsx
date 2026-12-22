@@ -177,15 +177,20 @@ const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>(
 
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
+/** On the branch chip while a tag or a commit is checked out. */
+const NO_BRANCH = 'No branch'
 
 export function Composer({
   chat: chatIn,
   info: infoIn,
+  visible = true,
   onSent,
   onCommand,
 }: {
   chat?: ChatSummary | null
   info?: ChatInfo | null
+  /** Whether its page is the one that's up (a visited tab's stays mounted behind it). */
+  visible?: boolean
   onSent?: (id: string) => void
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
@@ -238,6 +243,20 @@ export function Composer({
   const [readAt, setReadAt] = useState(0)
   const [switchError, setSwitchError] = useState<{ cwd: string; text: string } | null>(null)
   const repo = useRepo(!chat && here.opened ? here.id : null, readAt)
+  // An agent or a terminal may have moved the folder to another branch while this page was
+  // behind another tab, or the app behind another window: read it again.
+  const [wasVisible, setWasVisible] = useState(visible)
+  if (wasVisible !== visible) {
+    setWasVisible(visible)
+    if (visible) setReadAt(readAt + 1)
+  }
+  const fresh = !chat && visible
+  useEffect(() => {
+    if (!fresh) return
+    const read = () => setReadAt((at) => at + 1)
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
+  }, [fresh])
   const isolates = !real() || repo?.repo === true
   const runsIn: WorkspaceId = chat
     ? real()
@@ -249,6 +268,27 @@ export function Composer({
       ? workspace
       : 'local'
   const space = WORKSPACES.find((one) => one.id === runsIn)!
+  // The branch picked for a private checkout to start from: this box's own, never the
+  // folder's branch, which stays what it is.
+  const [base, setBase] = useState<{ project: string; branch: string } | null>(null)
+  const startsFrom =
+    !chat && runsIn === 'worktree' && base?.project === here.id ? base.branch : null
+  // A switch under way shows the branch picked, until git has been read again after it.
+  const [switching, setSwitching] = useState<{
+    cwd: string
+    branch: string
+    done?: { read: typeof repo }
+  } | null>(null)
+  const latest = useRef(repo)
+  useEffect(() => {
+    latest.current = repo
+  }, [repo])
+  const goingTo =
+    switching?.cwd === here.id && (!switching.done || switching.done.read === repo)
+      ? switching.branch
+      : null
+  // The branch a chat sent now would work on: git's answer, not the one saved last time.
+  const onBranch = startsFrom ?? goingTo ?? repo?.branch ?? (repo?.repo ? NO_BRANCH : branch)
   const changed = repo ? changedNote(repo.changed) : undefined
   // What the agent may do without asking: as you last left it (Ask first to begin with).
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)
@@ -615,7 +655,8 @@ export function Composer({
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
         },
-        ...(branch ? { where: { base: branch } } : {}),
+        // From the branch the box shows; from a chat, where that chat's folder is.
+        ...(!chat && (startsFrom ?? repo?.branch) ? { where: { base: onBranch } } : {}),
         ...(chat ? { source: chat.id } : {}),
         ...(runner?.models ? { models: runner.models } : {}),
       }).then(
@@ -772,6 +813,8 @@ export function Composer({
         ]
       : parts
     const files = new Map(attachments.current)
+    // Without a base a private checkout starts at the commit its folder is on, branch or not.
+    const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
     const from = form.current?.getBoundingClientRect()
     attachments.current.clear()
     shown.current.clear()
@@ -797,9 +840,7 @@ export function Composer({
         chat ? undefined : folder,
         undefined,
         undefined,
-        !chat && runsIn === 'worktree' && real()
-          ? { isolate: true, ...(branch !== repo?.branch ? { base: branch } : {}) }
-          : undefined,
+        !chat && runsIn === 'worktree' && real() ? { isolate: true, ...other } : undefined,
         steer,
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
@@ -817,11 +858,17 @@ export function Composer({
       only where that checkout starts. */
   const pickBranch = (name: string) => {
     setSwitchError(null)
-    setBranch(name)
-    if (!real() || runsIn === 'worktree' || name === repo?.branch) return
+    if (!real()) return setBranch(name)
     const cwd = here.id
+    if (runsIn === 'worktree') return setBase({ project: cwd, branch: name })
+    if (name === repo?.branch) return
+    setSwitching({ cwd, branch: name })
     void switchBranch(cwd, name).then((done) => {
       if (!done.ok) setSwitchError({ cwd, text: done.error ?? '' })
+      setSwitching((was) => {
+        if (was?.cwd !== cwd || was.branch !== name) return was
+        return done.ok ? { ...was, done: { read: latest.current } } : null
+      })
       void refreshProject(cwd, true)
       setReadAt((at) => at + 1)
     })
@@ -1300,8 +1347,8 @@ export function Composer({
                 ref={branchChip}
                 type="button"
                 className="yl-chat__chip"
-                aria-label={`Branch: ${chat?.branch ?? branch}`}
-                title={chat?.branch ?? held?.branch ?? branch}
+                aria-label={`Branch: ${chat?.branch ?? onBranch}`}
+                title={chat?.branch ?? held?.branch ?? onBranch}
                 aria-haspopup="dialog"
                 aria-expanded={tray?.which === 'branch' || undefined}
                 disabled={!!chat}
@@ -1312,7 +1359,7 @@ export function Composer({
                 }}
               >
                 <BranchIcon />
-                <SwapText key={opened} text={chat?.branch ?? held?.branch ?? branch} />
+                <SwapText key={opened} text={chat?.branch ?? held?.branch ?? onBranch} />
               </button>
             </span>
           </div>
@@ -1377,7 +1424,7 @@ export function Composer({
           icon: <BranchIcon />,
           ...(changed && name === repo?.branch ? { note: changed } : {}),
         }))}
-        value={branch}
+        value={onBranch}
         onPick={pickBranch}
         onCreate={(name) => {
           setMade((all) => ({ ...all, [project]: [...(all[project] ?? []), name] }))
@@ -1453,6 +1500,7 @@ export function Composer({
           setWorkspace(id as WorkspaceId)
           setWorkspaceMoved(true)
           // Back in the folder itself: the branch is the one it's on again.
+          if (id === 'local') setBase(null)
           if (id === 'local' && real() && here.opened) void refreshProject(here.id, true)
         }}
         onClose={(returnFocus) => closeTray(workspaceChip, returnFocus)}

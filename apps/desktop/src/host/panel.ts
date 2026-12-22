@@ -16,17 +16,25 @@ import { dirname, extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   Change,
+  ChangesExtras,
   ChangeStatus,
   FileEntry,
   SimAction,
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
-import { gitFile, runGit } from './git'
+import { GitError, gitFile, runGit } from '@harness/proc/git'
+import { systemProgram } from '@harness/proc/locate'
 
-const run = promisify(execFile)
+const execFileAsync = promisify(execFile)
+/** Runs a program that comes with the system, by its full path. */
+const run = (program: string, args: string[], options: { timeout: number; maxBuffer?: number }) =>
+  execFileAsync(systemProgram(program), args, { ...options, windowsHide: true })
 
 const GIT_TIMEOUT_MS = 6000
+/** For what the window waits on: a large repository, or a busy computer, may take its time. */
+const SLOW_GIT_TIMEOUT_MS = 60_000
+const LIST_TIMEOUT_MS = 6000
 const HIDDEN = new Set(['.git', '.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const TEXT_CAP = 400_000
 const IMAGE_CAP = 8_000_000
@@ -44,27 +52,19 @@ const IMAGES: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
-async function output(file: string, args: string[], cwd?: string): Promise<string> {
+async function output(program: string, args: string[]): Promise<string> {
   try {
-    return (
-      await run(file, args, {
-        cwd,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: 32 * 1024 * 1024,
-        windowsHide: true,
-      })
-    ).stdout
+    return (await run(program, args, { timeout: LIST_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }))
+      .stdout
   } catch (error) {
     return (error as { stdout?: string }).stdout ?? ''
   }
 }
 
-/** git's output in a folder, even when it exits with an error; empty without git. Started by
-    its full path, never by its name from inside the folder (see git.ts). */
-async function gitOutput(args: string[], cwd: string): Promise<string> {
+/** git's output in a folder, even when it exits with an error; empty without git. */
+async function gitOutput(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   try {
-    return (await runGit(args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }))
-      .stdout
+    return (await runGit(args, { cwd, timeoutMs })).stdout
   } catch (error) {
     return (error as { stdout?: string }).stdout ?? ''
   }
@@ -272,36 +272,118 @@ async function linesIn(path: string): Promise<number | null> {
   }
 }
 
+/** What the files are compared with: the last commit, or nothing where there is none yet. */
 async function baseOf(root: string) {
-  const head = (await gitOutput(['rev-parse', '--verify', '-q', 'HEAD'], root)).trim()
-  return head ? 'HEAD' : EMPTY_TREE
+  try {
+    await runGit(['rev-parse', '--verify', '-q', 'HEAD'], {
+      cwd: root,
+      timeoutMs: SLOW_GIT_TIMEOUT_MS,
+    })
+    return 'HEAD'
+  } catch (error) {
+    if (error instanceof GitError && error.code === 1) return EMPTY_TREE
+    throw error
+  }
 }
 
-export async function readChanges(path: string): Promise<{
-  repo: boolean
-  root: string
-  branch: string | null
-  files: Change[]
-  git?: 'missing'
-}> {
-  const root = (await gitOutput(['rev-parse', '--show-toplevel'], path)).trim()
-  if (!root) {
-    // Without git every folder reads as no repository; say which it is.
-    const missing = (await gitFile()) === undefined
-    return {
-      repo: false,
-      root: path,
-      branch: null,
-      files: [],
-      ...(missing ? { git: 'missing' } : {}),
-    }
+/** The top folder of the repository `path` is in; undefined in none. Throws if git can't say. */
+async function repositoryOf(path: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await runGit(['rev-parse', '--show-toplevel'], {
+      cwd: path,
+      env: { LC_ALL: 'C' },
+      timeoutMs: SLOW_GIT_TIMEOUT_MS,
+    })
+    return stdout.trim() || undefined
+  } catch (error) {
+    if (
+      error instanceof GitError &&
+      error.code === 128 &&
+      /not a git repository/i.test(error.stderr)
+    )
+      return undefined
+    throw error
   }
+}
+
+/** What git itself said about a failure, in one line; nothing for one that ran out of time. */
+function gitSaid(error: unknown): string | undefined {
+  if (!(error instanceof GitError) || error.timedOut) return undefined
+  return (
+    error.stderr
+      .trim()
+      .split(/\r?\n/, 1)[0]
+      ?.replace(/^(?:fatal|error): /, '') || undefined
+  )
+}
+
+/** A folder's local branches, by the names `git switch` takes, and the one it is on. */
+export async function readBranches(
+  path: string,
+): Promise<{ branch: string | null; branches: string[] }> {
+  const read = async (...args: string[]) =>
+    (await runGit(args, { cwd: path, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout.trim()
+  // The short form writes `heads/<name>` for a branch a tag shares its name with, and
+  // `git branch` lists "(no branch)" while a commit is checked out instead of a branch.
+  const short = (ref: string) => ref.replace(/^refs\/heads\//, '')
+  try {
+    const listed = await read('for-each-ref', '--format=%(refname)', 'refs/heads')
+    const branches = listed.split(/\r?\n/).filter(Boolean).map(short)
+    const branch = short(await read('symbolic-ref', '-q', 'HEAD').catch(() => ''))
+    if (branch && !branches.includes(branch)) branches.unshift(branch)
+    return { branch: branch || null, branches }
+  } catch {
+    return { branch: null, branches: [] }
+  }
+}
+
+type Listed = { repo: boolean; root: string; branch: string | null; files: Change[] }
+
+/**
+ * What isn't committed in a folder. In a project opened inside a larger repository that is
+ * the folder's own files, as a commit from here takes those alone; their names still start
+ * at the repository's top folder (`root`).
+ */
+export async function readChanges(path: string): Promise<Listed & ChangesExtras> {
+  const none: Listed = { repo: false, root: path, branch: null, files: [] }
+  try {
+    const root = await repositoryOf(path)
+    return root === undefined ? none : await listChanges(path, root)
+  } catch (error) {
+    if ((await gitFile()) === undefined) return { ...none, git: 'missing' }
+    const said = gitSaid(error)
+    return { ...none, git: 'failed', ...(said ? { error: said } : {}) }
+  }
+}
+
+async function listChanges(path: string, root: string): Promise<Listed> {
+  const read = async (...args: string[]) =>
+    (await runGit(args, { cwd: path, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
-    gitOutput(['status', '--porcelain=v1', '-z', '--untracked-files=all'], root),
+    read(
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--ignore-submodules=none',
+      '--untracked-files=all',
+      '--',
+      '.',
+    ),
   ])
-  const numstat = await gitOutput(['diff', '--numstat', '-z', base], root)
+  // The same names as status prints, also for someone whose own diffs are relative.
+  const numstat = await read(
+    '-c',
+    'diff.relative=false',
+    'diff',
+    '--numstat',
+    '-z',
+    '--ignore-submodules=none',
+    base,
+    '--',
+    '.',
+  )
   const counts = new Map<string, { added: number; removed: number; binary: boolean }>()
   const stats = numstat.split('\0')
   for (let i = 0; i < stats.length; i++) {
@@ -364,14 +446,18 @@ export async function startRepository(path: string): Promise<Done> {
     return { ok: false, error: 'That folder isn’t there any more.' }
   }
   if (!(await gitFile())) return { ok: false, error: 'Git isn’t installed.' }
-  if ((await gitOutput(['rev-parse', '--show-toplevel'], path)).trim())
-    return { ok: false, error: 'This folder is already in a repository.' }
   try {
-    await runGit(['init', '-b', 'main'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+    if ((await repositoryOf(path)) !== undefined)
+      return { ok: false, error: 'This folder is already in a repository.' }
+  } catch (error) {
+    return { ok: false, error: gitSaid(error) ?? 'Git didn’t answer. Try again.' }
+  }
+  try {
+    await runGit(['init', '-b', 'main'], { cwd: path, timeoutMs: GIT_TIMEOUT_MS })
     return { ok: true }
   } catch {
     try {
-      await runGit(['init'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+      await runGit(['init'], { cwd: path, timeoutMs: GIT_TIMEOUT_MS })
       return { ok: true }
     } catch (error) {
       const said = (error as { stderr?: string }).stderr?.trim()
@@ -397,9 +483,10 @@ export async function readPatch(root: string, change: Change) {
       return { patch: '' }
     }
   }
-  const base = await baseOf(root)
+  const base = await baseOf(root).catch(() => undefined)
+  if (base === undefined) return { patch: '' }
   const paths = change.from ? [change.from, change.file] : [change.file]
-  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root)
+  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root, SLOW_GIT_TIMEOUT_MS)
   if (/^Binary files /m.test(out)) return { patch: null }
   const start = out.indexOf('\n@@')
   return capped(start < 0 ? '' : out.slice(start + 1))
@@ -587,7 +674,11 @@ export async function powerSimulator(udid: string, on: boolean) {
 }
 
 export function openSimulator(udid: string) {
-  execFile('open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid], () => {})
+  execFile(
+    systemProgram('open'),
+    ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid],
+    () => {},
+  )
 }
 
 const FRAME_MS = 200
@@ -670,7 +761,14 @@ async function record(udid: string, name: string, on: boolean) {
   if (on) {
     if (going) return { ok: true }
     const path = await freePath(`Simulator Screen Recording - ${name} - ${stamp()}`, 'mov')
-    const child = spawn('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', path])
+    const child = spawn(systemProgram('xcrun'), [
+      'simctl',
+      'io',
+      udid,
+      'recordVideo',
+      '--codec=h264',
+      path,
+    ])
     const ended = new Promise<void>((done) => child.once('exit', () => done()))
     const started = await new Promise<string | null>((done) => {
       let said = ''

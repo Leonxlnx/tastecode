@@ -380,7 +380,9 @@ export async function applyPatch(
   patchFile: string,
   backupDir: string,
 ): Promise<void> {
-  git = keepGit(git)
+  const kept = keepGit(git)
+  // The person asked for these files in their folder, so the repository's own filters write them.
+  git = (cwd, args, options) => kept(cwd, args, { ...options, userAction: true })
   const check = await git(root, [...APPLY_CONFIG, ...APPLY_ARGS, '--check', patchFile], {
     timeoutMs: KEEP_GIT_TIMEOUT_MS,
   })

@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -10267,6 +10268,109 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
     // Refusing has to actually leave it there.
     expect(existsSync(store.thread(thread.id)!.worktreePath!)).toBe(true)
+  })
+
+  it('finishes a removal that got stuck, once whatever held the folder is gone', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+    const worktree = store.thread(thread.id)!.worktreePath!
+    // What git leaves when a file was still open: the folder, no longer known to git.
+    execFileSync('git', ['worktree', 'remove', '--force', worktree], {
+      cwd: repo,
+      windowsHide: true,
+    })
+    mkdirSync(worktree, { recursive: true })
+    writeFileSync(path.join(worktree, 'held.log'), 'left over\n')
+
+    // Nothing says a removal began, so this could be anyone's work.
+    expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(true)
+    await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+    await expect(orchestrator.discardWorktree(thread.id, true)).rejects.toThrow()
+    expect(existsSync(path.join(worktree, 'held.log'))).toBe(true)
+
+    // The user has said that this folder may go, and git no longer knows it.
+    expect(realpathSync(store.worktreeRemoval(thread.id)!)).toBe(realpathSync(worktree))
+    expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(false)
+    await orchestrator.discardWorktree(thread.id)
+    expect(existsSync(worktree)).toBe(false)
+    expect(store.thread(thread.id)?.worktreePath).toBeUndefined()
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+  })
+
+  it('lets git drop the saved states that only a deleted chat had', async () => {
+    const { store, orchestrator } = harness(trees)
+    const kept = await orchestrator.startThread('codex', repo)
+    const deleted = await orchestrator.startThread('codex', repo)
+    const retainIn = store.checkpointNamespace
+    const shared = await checkpoint.takeSnapshot(repo, { retainIn })
+    writeFileSync(path.join(repo, 'private.txt'), 'never committed\n')
+    const own = await checkpoint.takeSnapshot(repo, { retainIn })
+    const save = (threadId: string, commit: string) =>
+      store.addCheckpoint({ threadId, seq: 0, commit, label: 'a prompt' })
+    save(kept.id, shared.commit)
+    save(deleted.id, shared.commit)
+    save(deleted.id, own.commit)
+
+    const release = orchestrator.checkpointRelease(deleted.id)
+    store.beginThreadDelete(deleted.id)
+    await release()
+
+    const refs = execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+      cwd: repo,
+      windowsHide: true,
+      encoding: 'utf8',
+    })
+    expect(refs).not.toContain(own.commit)
+    expect(refs.trim().split('\n').sort()).toEqual([
+      `refs/harness/checkpoints/${retainIn}/${shared.commit}`,
+      `refs/harness/snapshots/${shared.commit}`,
+    ])
+  })
+
+  it('lets git drop the saved states a restore leaves to nobody', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    const save = async (seq: number, text: string) => {
+      writeFileSync(path.join(repo, 'file.txt'), text)
+      const { commit } = await checkpoint.takeSnapshot(repo, {
+        retainIn: store.checkpointNamespace,
+      })
+      return store.addCheckpoint({ threadId: thread.id, seq, commit, label: 'a prompt' })
+    }
+    const refs = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+        cwd: repo,
+        windowsHide: true,
+        encoding: 'utf8',
+      })
+    const first = await save(0, 'one\n')
+    const second = await save(1, 'two\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'three\n')
+
+    await orchestrator.restoreCheckpoint(thread.id, first.id)
+    // Undo would bring the later prompt back, with its saved state.
+    expect(refs()).toContain(second.commit)
+
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+    await vi.waitFor(() => expect(refs()).not.toContain(second.commit), 20_000)
+    const replaced = store.restoreUndo(thread.id, undo)!.commit
+    expect(refs()).toContain(replaced)
+    await orchestrator.undoRestore(thread.id, undo)
+    await vi.waitFor(() => expect(refs()).not.toContain(replaced), 20_000)
+    expect(refs()).toContain(first.commit)
+    await orchestrator.disposeAll()
+  })
+
+  it('does not count a removal git refused as begun', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+    const worktree = store.thread(thread.id)!.worktreePath!
+    execFileSync('git', ['worktree', 'lock', worktree], { cwd: repo, windowsHide: true })
+
+    await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/locked/)
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+    expect(existsSync(path.join(worktree, 'file.txt'))).toBe(true)
   })
 
   it('stops a live agent before discarding its checkout', async () => {

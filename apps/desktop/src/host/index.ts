@@ -9,7 +9,7 @@ import { spawn, type IPty } from 'node-pty'
 import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
-import { delimiter, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
@@ -22,6 +22,7 @@ import {
   listSimulators,
   openSimulator,
   powerSimulator,
+  readBranches,
   readChanges,
   readForView,
   readPatch,
@@ -44,7 +45,7 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
-import { runGit } from './git'
+import { programFolders, systemProgram } from '@harness/proc/locate'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -60,17 +61,18 @@ const isMac = process.platform === 'darwin'
 
 function terminalShell(): string {
   if (!isWindows) return process.env['SHELL'] ?? '/bin/bash'
-  const has = (dir: string) => {
-    try {
-      lstatSync(join(dir, 'pwsh.exe'))
-      return true
-    } catch {
-      return false
-    }
-  }
-  return (process.env['PATH'] ?? '').split(delimiter).filter(Boolean).some(has)
-    ? 'pwsh.exe'
-    : 'powershell.exe'
+  // By its full path: the terminal opens in a project, where a name could be a file of it.
+  const newest = programFolders(process.env['PATH'] ?? '')
+    .map((dir) => join(dir, 'pwsh.exe'))
+    .find((file) => {
+      try {
+        lstatSync(file)
+        return true
+      } catch {
+        return false
+      }
+    })
+  return newest ?? systemProgram('WindowsPowerShell\\v1.0\\powershell')
 }
 
 const shell = terminalShell()
@@ -78,25 +80,9 @@ const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
 
 const FLUSH_MS = 4
 
-const GIT_TIMEOUT_MS = 4000
-
 function display(path: string) {
   const home = homedir()
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
-}
-
-async function readGit(path: string) {
-  const git = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeout: GIT_TIMEOUT_MS })).stdout.trim()
-  try {
-    const listed = await git('branch', '--format=%(refname:short)')
-    const branches = listed ? listed.split('\n').filter(Boolean) : []
-    const branch = await git('symbolic-ref', '--short', '-q', 'HEAD').catch(() => '')
-    if (branch && !branches.includes(branch)) branches.unshift(branch)
-    return { branch: branch || null, branches }
-  } catch {
-    return { branch: null, branches: [] }
-  }
 }
 
 const isFolder = (path: string) => {
@@ -222,7 +208,7 @@ function serve(port: MessagePortMain): void {
       }
       case 'git.read': {
         const { id, path } = message
-        void readGit(path).then((git) =>
+        void readBranches(path).then((git) =>
           send({ type: 'git.info', id, path, display: display(path), ...git }),
         )
         break

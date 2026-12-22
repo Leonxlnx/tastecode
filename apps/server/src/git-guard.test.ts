@@ -1,19 +1,27 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { takeSnapshot } from './checkpoint.js'
+import { changedSince, patchSince, takeSnapshot } from './checkpoint.js'
+import { readWorkspaceDiff } from './diff-review.js'
 import { runGitCommand } from './workspace-git.js'
 import { readWorkspace, workspaceChanges } from './workspace.js'
-import { isRepository } from './worktree.js'
-import { gitEnvironment } from './git-environment.js'
+import { createWorktree, hasUncommittedChanges, isRepository } from './worktree.js'
 import { removeTestFolder } from './git-fixture.test-support.js'
 
 let root: string
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(os.tmpdir(), 'git-environment-'))
+  root = mkdtempSync(path.join(os.tmpdir(), 'git-guard-'))
 })
 
 afterEach(() => {
@@ -61,30 +69,6 @@ function committedRepository(folder: string): void {
   gitIn(folder, ['commit', '-q', '-m', 'first'])
 }
 
-describe('gitEnvironment', () => {
-  it('adds safe.bareRepository=explicit after the config entries already set', () => {
-    const before = { ...process.env }
-    try {
-      process.env['GIT_CONFIG_COUNT'] = '1'
-      process.env['GIT_CONFIG_KEY_0'] = 'core.quotePath'
-      process.env['GIT_CONFIG_VALUE_0'] = 'false'
-      const env = gitEnvironment({ LC_ALL: 'C' })
-      expect(env['GIT_CONFIG_COUNT']).toBe('2')
-      expect(env['GIT_CONFIG_KEY_0']).toBe('core.quotePath')
-      expect(env['GIT_CONFIG_KEY_1']).toBe('safe.bareRepository')
-      expect(env['GIT_CONFIG_VALUE_1']).toBe('explicit')
-      expect(env['LC_ALL']).toBe('C')
-      delete process.env['GIT_CONFIG_COUNT']
-      expect(gitEnvironment()['GIT_CONFIG_KEY_0']).toBe('safe.bareRepository')
-      expect(process.env['GIT_CONFIG_COUNT']).toBeUndefined()
-    } finally {
-      for (const key of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'])
-        if (before[key] === undefined) delete process.env[key]
-        else process.env[key] = before[key]
-    }
-  })
-})
-
 describe('server git in a folder that only looks like a bare repository', () => {
   it('runs nothing from its config: no snapshot, status or change list', async () => {
     const project = path.join(root, 'project')
@@ -129,4 +113,69 @@ describe('server git in a folder that only looks like a bare repository', () => 
       expect(await isRepository(checkout)).toBe(true)
     }
   }, 60_000)
+})
+
+describe('server git in a checkout whose own config names programs', () => {
+  /** A command that leaves `ran-<name>` beside the project; git runs it with its own sh. */
+  const mark = (name: string) =>
+    `echo ran >> '${path.join(root, `ran-${name}`).replaceAll('\\', '/')}'`
+  const ran = () => readdirSync(root).filter((name) => name.startsWith('ran-'))
+  const value = (command: string) => `"${command.replace(/["\\]/g, '\\$&')}"`
+
+  it('starts none of them to read, snapshot, compare or copy it', async () => {
+    const project = path.join(root, 'project')
+    committedRepository(project)
+    writeFileSync(path.join(project, '.gitattributes'), '*.txt filter=x diff=x\n')
+    gitIn(project, ['add', '.'])
+    gitIn(project, ['commit', '-q', '-m', 'attributes'])
+    const hooks = path.join(project, '.git', 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    for (const name of ['post-checkout', 'post-index-change', 'reference-transaction'])
+      writeFileSync(path.join(hooks, name), `#!/bin/sh\n${mark(name)}\n`, { mode: 0o755 })
+    appendFileSync(
+      path.join(project, '.git', 'config'),
+      [
+        '',
+        '[core]',
+        `\tfsmonitor = ${value(`${mark('fsmonitor')}; printf 'token\\0/\\0'`)}`,
+        '[filter "x"]',
+        `\tclean = ${value(`${mark('clean')}; cat`)}`,
+        `\tsmudge = ${value(`${mark('smudge')}; cat`)}`,
+        '[diff]',
+        `\texternal = ${value(mark('external'))}`,
+        '[diff "x"]',
+        `\ttextconv = ${value(`${mark('textconv')}; cat`)}`,
+        '',
+      ].join('\n'),
+    )
+    // Same size and an old time: git has to read the file to see that it changed.
+    writeFileSync(path.join(project, 'a.txt'), 'b\n')
+    utimesSync(path.join(project, 'a.txt'), 1_600_000_000, 1_600_000_000)
+
+    const steps: Array<[string, () => Promise<unknown>]> = [
+      ['workspace', () => readWorkspace(project)],
+      ['changes', () => workspaceChanges(project)],
+      ['review', () => readWorkspaceDiff(project)],
+      ['dirty', () => hasUncommittedChanges(project)],
+      [
+        'snapshot',
+        async () => {
+          const { commit } = await takeSnapshot(project)
+          writeFileSync(path.join(project, 'a.txt'), 'c\n')
+          expect(await changedSince(project, commit)).toEqual(['a.txt'])
+          expect(await patchSince(project, commit, ['a.txt'])).toContain('+c')
+        },
+      ],
+      ['checkout', () => createWorktree(project, 'side', path.join(root, 'checkouts'))],
+    ]
+    for (const [name, step] of steps) {
+      await step()
+      expect(ran(), name).toEqual([])
+    }
+
+    // A terminal does start them, or this test would prove nothing.
+    utimesSync(path.join(project, 'a.txt'), 1_600_000_001, 1_600_000_001)
+    gitIn(project, ['status', '--porcelain'])
+    expect(ran()).toEqual(expect.arrayContaining(['ran-clean', 'ran-fsmonitor']))
+  }, 180_000)
 })
