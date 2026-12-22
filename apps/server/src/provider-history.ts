@@ -89,7 +89,7 @@ export class ProviderHistory {
    * `grown`: asked for by a run that goes on, whose clients are told to read it.
    */
   #liveReads = new Map<string, { retry: boolean; grown?: true }>()
-  /** Chats that grew elsewhere since their clients were last told; see `#toldToRead`. */
+  /** Chats running elsewhere with more to read than their clients know of; see `#toldToRead`. */
   #untold = new Set<string>()
   /** When each chat that runs elsewhere was last read, and how long that took. */
   #lastReads = new Map<string, { ended: number; took: number }>()
@@ -307,24 +307,33 @@ export class ProviderHistory {
    * at every poll, the clients that show it would have the server read all the time.
    */
   #toldToRead(changed: ReadonlySet<string>): string[] {
-    const now = performance.now()
     return [...this.#untold].filter((threadId) => {
+      const entry = this.#byThread.get(threadId)
       // Announced as changed, over, or read since by a client that opened it.
       if (
         changed.has(threadId) ||
         !this.#elsewhere.has(threadId) ||
-        !this.#liveReads.has(threadId)
+        !entry ||
+        !this.#needsRead(entry)
       ) {
         this.#untold.delete(threadId)
         return false
       }
       // A read under way can predate this write, and a client would only join it.
-      if (this.#reading.has(threadId)) return false
-      const last = this.#lastReads.get(threadId)
-      if (last && now < last.ended + Math.min(last.took * READ_REST, READ_REST_MAX_MS)) return false
+      if (this.#reading.has(threadId) || this.#resting(threadId)) return false
       this.#untold.delete(threadId)
       return true
     })
+  }
+
+  /** Whether a chat that runs elsewhere was read so lately that showing it reads nothing. */
+  #resting(threadId: string): boolean {
+    const last = this.#lastReads.get(threadId)
+    return (
+      last !== undefined &&
+      this.#elsewhere.has(threadId) &&
+      performance.now() < last.ended + Math.min(last.took * READ_REST, READ_REST_MAX_MS)
+    )
   }
 
   /** The providers that have a saved-session source. */
@@ -773,7 +782,13 @@ export class ProviderHistory {
     return entry.loadedRevision !== entry.session.revision || this.#liveReads.has(entry.threadId)
   }
 
-  async load(threadId: string): Promise<boolean> {
+  /**
+   * Reads what the chat's session saved since it was last read. `toShow`: only to show the
+   * chat, for which its rows will do while it rests from the last read. Whatever has clients
+   * ask again (a poll, a listing, the end of a read they did not wait for) ends up here, so
+   * the rest is kept here; the next poll after it tells them that there is more.
+   */
+  async load(threadId: string, options: { toShow?: boolean } = {}): Promise<boolean> {
     if (this.#closed || this.hooks.isBusy(threadId)) return false
     const pending = this.#reading.get(threadId)
     if (pending) return pending
@@ -785,6 +800,10 @@ export class ProviderHistory {
       return false
     }
     if (!entry || entry.session.internal || !thread || !this.#needsRead(entry)) return false
+    if (options.toShow && this.#resting(threadId) && this.store.lastSeq(threadId) > 0) {
+      this.#untold.add(threadId)
+      return false
+    }
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
@@ -942,14 +961,19 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
-        // A run elsewhere can save more during every read slower than the poll gap. This
-        // read is over after one pass; a later poll tells the clients about the rest.
+        // A run elsewhere can save more, and a listing find it, during every read slower than
+        // the poll gap. This read is over after one pass, unless the run started or ended
+        // meanwhile; a later poll tells the clients about the rest.
+        const asked = this.#liveReads.get(threadId)
         if (
-          entry === current &&
-          current.loadedRevision === current.session.revision &&
-          this.#liveReads.get(threadId)?.grown
-        )
+          entry?.session.id === current.session.id &&
+          this.#needsRead(entry) &&
+          this.#elsewhere.has(threadId) &&
+          (!asked || asked.grown)
+        ) {
+          this.#untold.add(threadId)
           break
+        }
       }
       return changed
     })().finally(() => {
