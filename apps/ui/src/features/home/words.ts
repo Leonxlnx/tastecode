@@ -24,7 +24,7 @@ export const REASON_WORDS: Record<Reason, string> = {
 
 /** What a chat that waits asks for, before the command, the file or the plan itself. */
 export const ASK_WORDS = {
-  approval: 'Asks you to allow',
+  approval: 'Asks for',
   plan: 'Has a plan:',
 } as const
 

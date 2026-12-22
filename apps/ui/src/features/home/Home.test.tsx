@@ -179,15 +179,32 @@ describe('New chat with chats', () => {
     ])
     // What it asks goes before what it said, in a sentence with the command as code.
     expect(items().map((one) => one.getAttribute('aria-description'))).toEqual([
-      'Asks you to allow pnpm test',
+      'Asks for pnpm test',
       'All tests pass.',
       null,
     ])
     expect(items()[0]!.querySelector('code')?.textContent).toBe('pnpm test')
     expect(items()[0]!.querySelector('.f-home__say')?.textContent).toBe(
-      'Needs youAsks you to allow pnpm test',
+      'Needs youAsks for pnpm test',
     )
     expect(page.querySelector('h1')?.textContent).toBe('New chat')
+  })
+
+  it('says what is asked before the facts, also where a window has little room', async () => {
+    size = { width: 1032, height: 748, field: 66 }
+    const asks = (id: string, text: string) =>
+      chat(id, {
+        state: 'waiting',
+        waiting: [{ id, kind: 'approval', text, since: NOW }],
+      })
+    state.chats = [asks('a', 'pnpm test'), asks('b', 'pnpm lint'), chat('c'), chat('d'), chat('e')]
+    await show()
+    const said = (at: number, part: string) => items()[at]!.querySelector(part)?.textContent
+    expect(said(0, '.f-home__say')).toBe('Needs youAsks for pnpm test')
+    expect(said(1, '.f-home__meta')).toBe('Needs youAsks for pnpm lintwebsite2h')
+    expect(said(2, '.f-home__say')).toBeUndefined()
+    await act(async () => setHomeLook('quiet'))
+    expect(said(0, '.f-home__facts')).toBe('Needs youAsks for pnpm testwebsite2h')
   })
 
   it('opens one on click, and in another tab with Ctrl', async () => {

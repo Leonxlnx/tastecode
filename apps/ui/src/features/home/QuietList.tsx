@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import { BELOW } from './Bands'
 import type { HomeEntry } from './data'
-import { lineOf, Mark, nameOf, Said, StartMark } from './entry'
+import { lineOf, nameOf, SmallLine, StartMark } from './entry'
 import { onListKey } from './keys'
 import { bandPath, type QuietLayout } from './layout'
 import { Light } from './Light'
@@ -98,14 +98,6 @@ export function QuietList({
       {entries.slice(0, rows).map((entry, i) => {
         const chat = entry.kind === 'chat' ? entry : null
         const naming = entry.id === renaming
-        const folder = chat?.chat.folder
-        const facts = (
-          <>
-            {chat && <Mark reason={chat.reason} />}
-            {folder && <span className="f-home__folder">{folder}</span>}
-            {chat && <span className="f-home__when">{chat.age}</span>}
-          </>
-        )
         return (
           <li key={entry.id}>
             <button
@@ -148,12 +140,7 @@ export function QuietList({
                 {entry.title}
               </span>
               <span className="f-home__facts">
-                {facts}
-                {(i === 0 || !chat) && lineOf(entry) && (
-                  <span className="f-home__line">
-                    <Said entry={entry} />
-                  </span>
-                )}
+                <SmallLine entry={entry} said={i === 0 || !chat} />
               </span>
             </button>
             {naming && (

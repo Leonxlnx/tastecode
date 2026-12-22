@@ -334,6 +334,13 @@ const LEAST_STEP = 0.6
 /** The smallest title there is, in px. */
 const LEAST_SIZE = 17
 
+/** Whether a band holds a title so, with what stands under it and some air. */
+export const hasRoom = (
+  { height, meta }: HomeBand,
+  { size, lines }: Pick<TitleFit, 'size' | 'lines'>,
+  say: boolean,
+) => wordsHeight(size, meta, lines, say) <= height * FULL
+
 /** How many lines a title takes, broken the way a browser breaks it. */
 export function linesIn({ words, spaces }: TitleWidths, size: number, column: number): number {
   // A little air: kerning across a break is not in the pieces' widths.
@@ -360,12 +367,12 @@ export function linesIn({ words, spaces }: TitleWidths, size: number, column: nu
  * first never depends on how long its name is.
  */
 export function fitTitle(band: HomeBand, title: TitleWidths): TitleFit {
-  const { column, height, meta } = band
+  const { column } = band
   if (widthAt(title, band.title) <= column)
     return { size: band.title, lines: 1, say: band.say, cut: false }
   const step = Math.round(band.title * STEP)
   if (widthAt(title, step) <= column) return { size: step, lines: 1, say: band.say, cut: false }
-  const high = (size: number, say: boolean) => wordsHeight(size, meta, 2, say) <= height * FULL
+  const high = (size: number, say: boolean) => hasRoom(band, { size, lines: 2 }, say)
   for (const say of band.say ? [true, false] : [false]) {
     // Its own line is worth a little of the title's size, not more.
     const least = Math.max(LEAST_SIZE, Math.ceil(band.title * (say ? 0.72 : LEAST_STEP)))

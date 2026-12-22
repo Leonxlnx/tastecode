@@ -47,6 +47,38 @@ export function Said({ entry }: { entry: HomeEntry }) {
   return <>{line}</>
 }
 
+/** Where a chat is and when it last moved. */
+export function Facts({ entry }: { entry: HomeEntry }) {
+  if (entry.kind === 'start') return null
+  const { folder } = entry.chat
+  return (
+    <>
+      {folder && <span className="f-home__folder">{folder}</span>}
+      <span>{entry.age}</span>
+    </>
+  )
+}
+
+/** All there is to say of an entry on one line. What a waiting chat asks for comes before the
+    facts, which nobody has to act on. */
+export function SmallLine({ entry, said = true }: { entry: HomeEntry; said?: boolean }) {
+  const line = said && lineOf(entry) && (
+    <span className="f-home__line">
+      <Said entry={entry} />
+    </span>
+  )
+  if (entry.kind === 'start') return line
+  const asks = entry.reason === 'waiting'
+  return (
+    <>
+      <Mark reason={entry.reason} />
+      {asks && line}
+      <Facts entry={entry} />
+      {!asks && line}
+    </>
+  )
+}
+
 const SIGNS: Record<StartId, ReactNode> = {
   folder: <FolderOpenIcon />,
   clone: <CloneIcon />,

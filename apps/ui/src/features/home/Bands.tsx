@@ -2,11 +2,12 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { reducedMotion } from '../../pages/motion'
 import { Tip } from '../../Tip'
 import type { HomeEntry } from './data'
-import { lineOf, Mark, nameOf, Said, StartMark } from './entry'
+import { Facts, lineOf, Mark, nameOf, Said, SmallLine, StartMark } from './entry'
 import { onListKey } from './keys'
 import {
   bandPath,
   fitTitle,
+  hasRoom,
   metaGap,
   sayFor,
   trackingOf,
@@ -17,6 +18,7 @@ import {
   type TitleFit,
 } from './layout'
 import { Light } from './Light'
+import { wantsYou } from './order'
 import type { PaintBand } from './paint'
 import { bandSteps, css, INK, isDark, STEPS, type HomeColours, type Tone } from './palette'
 import { Rename } from './Rename'
@@ -128,8 +130,11 @@ export function Bands({
     const title = measureTitle(entry.title, family)
     const sign = entry.kind === 'start' ? 0.8 : 0
     const fit = fitTitle(band, { ...title, width: title.width + sign })
-    // Its line of its own is for what was said: without that, its words stand closer together.
-    if (fit.say && (entry.kind === 'start' || !lineOf(entry))) fit.say = false
+    // Its line of its own is for what was said: without that, its words stand closer together. A
+    // chat that wants you has one also where the others do not, if its band is high enough: what it
+    // asks is not to be cut for the name of its folder.
+    if (entry.kind === 'start' || !lineOf(entry)) fit.say = false
+    else if (wantsYou(entry.reason)) fit.say ||= hasRoom(band, fit, true)
     return { entry, band, fit, tone: toneOf(entry, chats, i === 0), side: sign ? 0.03 : title.side }
   })
 
@@ -369,16 +374,7 @@ export function Bands({
                   )}
                   {/* The small lines are as wide as the box: small letters do not run into the light. */}
                   <span className="f-home__meta" style={{ maxWidth: layout.box }}>
-                    {chat && !fit.say && <Mark reason={chat.reason} />}
-                    {chat?.chat.folder && (
-                      <span className="f-home__folder">{chat.chat.folder}</span>
-                    )}
-                    {chat && <span>{chat.age}</span>}
-                    {line && !fit.say && (
-                      <span className="f-home__line">
-                        <Said entry={entry} />
-                      </span>
-                    )}
+                    {fit.say ? <Facts entry={entry} /> : <SmallLine entry={entry} />}
                   </span>
                   {fit.cut && <Tip label={entry.title} above wide />}
                 </span>
