@@ -1592,10 +1592,11 @@ export function Composer({
         fromKeys={picker?.fromKeys ?? false}
         anchor={modelButton}
         value={inUse.id}
+        tiers
         onSelect={(id) => {
           setModel(id)
-          choose({ model: id })
           rememberChatModel(id)
+          choose({ model: id })
         }}
         onClose={(returnFocus) => {
           setPicker(null)

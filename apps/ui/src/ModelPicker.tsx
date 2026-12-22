@@ -189,6 +189,7 @@ export function ModelPicker({
   fromKeys,
   anchor,
   value,
+  tiers = false,
   onSelect,
   onClose,
 }: {
@@ -196,6 +197,8 @@ export function ModelPicker({
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
   value: string
+  /** What it picks for sends the tier with its messages: only then is there a Fast switch. */
+  tiers?: boolean
   onSelect: (id: string) => void
   onClose: (returnFocus: boolean) => void
 }) {
@@ -283,7 +286,7 @@ export function ModelPicker({
             : []),
         ]),
       ]
-  if (fastTierOf(value)) rows.push({ key: 'fast', kind: 'fast' })
+  if (tiers && fastTierOf(value)) rows.push({ key: 'fast', kind: 'fast' })
   rows.push({ key: 'connect', kind: 'connect' })
 
   useEffect(() => {
@@ -974,7 +977,7 @@ export function ModelPicker({
 
         <div className="yl-dd__tray">
           <span ref={trayLight} className="yl-dd__hl" aria-hidden />
-          <FastRow value={value} onEnter={() => hover('fast')} />
+          {tiers && <FastRow value={value} onEnter={() => hover('fast')} />}
           <div
             id={`${id}-connect`}
             data-row="connect"
