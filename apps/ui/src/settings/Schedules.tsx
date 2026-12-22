@@ -41,6 +41,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { PERMISSIONS } from '../places'
 import { Field, Heading, Segments } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
+import { useEscapeCloses } from './escape'
 import '../styles/features/schedules.css'
 
 const KINDS: { id: ScheduleWhen['kind']; label: string }[] = [
@@ -74,6 +75,8 @@ export function Schedules() {
     setAdding(false)
     setEditing(null)
   }, [])
+  const formOpen = adding || editing !== null
+  useEscapeCloses(formOpen, closeForm)
   if (!schedules.known) {
     const unread = schedules.failed?.action === 'read' ? schedules.failed.error : undefined
     return (
@@ -109,7 +112,6 @@ export function Schedules() {
       </>
     )
   }
-  const formOpen = adding || editing !== null
   const failedHere =
     schedules.failed && !schedules.failed.id && schedules.failed.action !== 'save'
       ? schedules.failed.error
@@ -212,6 +214,7 @@ function ScheduleRow({
 }) {
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
+  useEscapeCloses(asking, () => setAsking(false))
   useNow()
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)

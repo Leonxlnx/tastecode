@@ -1152,7 +1152,9 @@ export function Settings({
       if (e.key !== 'Escape' || e.defaultPrevented) return
       // A menu or a field of its own takes Escape first.
       if (document.querySelector('.yl-dd:not([data-warm])')) return
-      if ((e.target as HTMLElement | null)?.closest?.('input')) {
+      if (
+        (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')
+      ) {
         ;(e.target as HTMLElement).blur()
         return
       }

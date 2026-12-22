@@ -77,6 +77,7 @@ vi.mock('../ModelPicker', () => ({ ModelPicker: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 
 const { Schedules } = await import('./Schedules')
+const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -208,3 +209,13 @@ describe('Settings › Schedules', () => {
     expect(fake.shownAll).toBe(1)
   })
 })
+  it('closes the form with Escape, not the whole of Settings', async () => {
+    await draw()
+    expect(closeInnermost()).toBe(false)
+    await act(async () => button('New schedule').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    await act(async () => expect(closeInnermost()).toBe(true))
+    expect(el.querySelector('form')).toBeNull()
+    expect(closeInnermost()).toBe(false)
+  })
+
