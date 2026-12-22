@@ -930,8 +930,8 @@ export class ProviderHistory {
           duplicate && duplicateLocal.length === 0 && !this.store.thread(duplicateId)?.worktreePath
         // The canonical merge records the loaded revision that stops later repairs,
         // so a duplicate holding real replies is repaired first.
-        if (duplicate && !mirror)
-          await this.store.mergeProviderHistoryInSlices(
+        if (duplicate && !mirror) {
+          const repaired = await this.store.mergeProviderHistoryInSlices(
             duplicateId,
             current.session.revision,
             await keepPictures(
@@ -944,6 +944,8 @@ export class ProviderHistory {
             ),
             { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
+          if (!repaired.finished) return changed
+        }
         if (!proceed()) return changed
         const merged = await this.store.mergeProviderHistoryInSlices(
           threadId,

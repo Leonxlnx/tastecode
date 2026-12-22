@@ -2578,7 +2578,10 @@ describe('provider history after a restore', () => {
       store.applyRestoreUndo('local', undo)
       expect(store.history('local')).toEqual(before)
       await saved(history)
-      expect(store.history('local')).toEqual(before)
+      // Only the session's new title comes in, as for any chat.
+      const turns = (rows: typeof before) =>
+        rows.filter(({ event }) => event.type !== 'thread.started')
+      expect(turns(store.history('local'))).toEqual(turns(before))
     },
   )
 
