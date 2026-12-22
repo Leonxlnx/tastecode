@@ -70,6 +70,20 @@ describe('painting a block', () => {
     expect(await paint('ts', 'x'.repeat(200_001))).toBeNull()
   })
 
+  it('reads a long block in slices, so the window can draw between them', async () => {
+    // A string across the places where the colouring is cut stays one run.
+    const line = (n: number) => `export const value${n} = compute(${n}, "text") // line ${n}\n`
+    const text = Array.from({ length: 3000 }, (_, n) => line(n)).join('')
+    await paint('ts', 'warm()')
+    const before = counted.waits
+    const pieces = (await paint('ts', text))!
+    expect(counted.waits).toBeGreaterThan(before)
+    expect(joined(pieces)).toBe(text)
+    expect(kinds(pieces, 'const')).toHaveLength(3000)
+    expect(pieces.filter(([, kind]) => kind === 'f-code-s')).toHaveLength(3000)
+    expect(pieces.filter(([, kind]) => kind === 'f-code-c')).toHaveLength(3000)
+  })
+
   // QA round 6, bug 50: once CodeMirror's list was loaded, ```text read as LaTeX, whose
   // extensions include "text".
   it('says a text fence is plain text, downloads it as .txt and leaves it plain', async () => {
