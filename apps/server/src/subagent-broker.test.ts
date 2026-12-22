@@ -192,6 +192,89 @@ describe('SubagentBroker', () => {
     expect(result.agents).toMatchObject([{ result: 'All done.', changed_paths: ['src/a.ts'] }])
   })
 
+  it('counts the tokens a sub-agent used, not what is in its context', async () => {
+    const usage = (
+      totalTokens: number,
+      more: { inputTokens?: number; contextWindow?: number; cumulative?: true },
+    ): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        ...more,
+      },
+    })
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    let asked = 0
+    const tokens = () => {
+      // A request sends the row at once.
+      f.broker.childEvent('child-1', {
+        type: 'approval.requested',
+        request: { id: `ask-${++asked}`, turnId: 'child-turn', kind: 'command', title: 'Run' },
+      } as DomainEvent)
+      return f.lastRow().subagent.tokens
+    }
+    // Codex: the session's total, then what is in context now.
+    f.broker.childEvent('child-1', usage(1_000, { inputTokens: 1_000, cumulative: true }))
+    f.broker.childEvent('child-1', usage(900, { contextWindow: 200_000 }))
+    expect(tokens()).toBe(1_000)
+    // An ACP agent marks its context reading cumulative too.
+    f.broker.childEvent('child-1', usage(700, { contextWindow: 200_000, cumulative: true }))
+    expect(tokens()).toBe(1_000)
+    // Claude Code: each result's own tokens add up.
+    f.broker.childEvent('child-1', usage(50, { inputTokens: 50 }))
+    f.broker.childEvent('child-1', usage(950, { contextWindow: 200_000 }))
+    expect(tokens()).toBe(1_050)
+  })
+
+  it('reports what a sub-agent wrote before an error ended it, with the error', async () => {
+    const f = fixture()
+    f.state.outcome = { answer: 'The first half.', changedPaths: [] }
+    const started = await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', {
+      type: 'turn.started',
+      turn: { id: 'child-turn', threadId: 'child-1', status: 'running', createdAt: 1 },
+    })
+    // An ACP agent at its output limit: the error, then a turn that counts as completed.
+    f.broker.childEvent('child-1', {
+      type: 'thread.error',
+      threadId: 'child-1',
+      message: 'The turn stopped early (max tokens).',
+    })
+    f.broker.childEvent('child-1', {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+
+    // The row still says why it failed.
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'failed',
+      summary: 'The turn stopped early (max tokens).',
+    })
+    const unread = f.broker.unreadResults('parent')?.text
+    expect(unread).toContain('The turn stopped early (max tokens).')
+    expect(unread).toContain('The first half.')
+    const read = await f.broker.wait(
+      caller,
+      { agent_ids: [started.agent_id], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+    )
+    expect(read.agents).toMatchObject([
+      {
+        status: 'failed',
+        result: 'The first half.',
+        error: 'The turn stopped early (max tokens).',
+      },
+    ])
+  })
+
   it('starts a child at once and hands its final answer back to a wait', async () => {
     const f = fixture()
     const started = await start(f.broker)

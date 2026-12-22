@@ -287,6 +287,38 @@ describe('Antigravity ACP adapter', () => {
     await adapter.dispose()
   })
 
+  it('gives the answered commands of a resumed chat ids of their own', async () => {
+    const answered = async () => {
+      const adapter = new AntigravityAdapter({
+        spawn: (() => {
+          const child = new FakeAgyAcpChild()
+          queueMicrotask(() => {
+            child.stdout.end(JSON.stringify({ status: 'SUCCESS', response: 'Nothing new.' }))
+            child.stdout.on('end', () => child.emit('close', 0))
+          })
+          return child
+        }) as never,
+      })
+      const ids: string[] = []
+      const done = new Promise<void>((resolve) =>
+        adapter.on('event', (event) => {
+          if (event.type === 'item.completed') ids.push(event.item.id)
+          if (event.type === 'turn.completed') resolve()
+        }),
+      )
+      ids.push(await adapter.sendTurn('acp-antigravity-1', '/changelog'))
+      await done
+      return ids
+    }
+
+    // Each runtime of a chat is an adapter of its own.
+    const [firstTurn, firstAnswer] = await answered()
+    const [secondTurn, secondAnswer] = await answered()
+    expect(firstAnswer).toContain(firstTurn)
+    expect(secondTurn).not.toBe(firstTurn)
+    expect(secondAnswer).not.toBe(firstAnswer)
+  })
+
   it('resumes ACP sessions via session/load and marks legacy print-mode threads missing', async () => {
     let acpChild: FakeAgyAcpChild | undefined
     const adapter = new AntigravityAdapter({

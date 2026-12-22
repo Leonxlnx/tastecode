@@ -23,6 +23,7 @@ import {
 } from '../features/links/ChatLinks'
 import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
+import { closesFence, fenceAt } from './fence'
 import { Glide } from './glide'
 import { MermaidBlock } from './Mermaid'
 import {
@@ -37,6 +38,7 @@ import {
 } from './math'
 import { loadMath, MathFormula } from './MathFormula'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
+import { steadyEnd } from './steady'
 import { Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -51,12 +53,10 @@ type Block =
   | { kind: 'hr' }
   | { kind: 'math'; tex: string; source: string }
 
-const FENCE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const BULLET = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
 const TASK = /^\[([ xX])\]\s+/
-const DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
 const cells = (line: string) =>
   line
@@ -64,6 +64,19 @@ const cells = (line: string) =>
     .replace(/^\||\|$/g, '')
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
+
+/** Whether a table starts at `lines[at]`: a line of cells over a divider with as many of them
+    (`|---|:-:|`, one dash is enough). */
+function tableAt(lines: readonly string[], at: number): boolean {
+  const divider = lines[at + 1]
+  if (!divider?.includes('-') || !lines[at]!.includes('|')) return false
+  const marks = cells(divider)
+  return (
+    marks.every((mark) => /^:?-+:?$/.test(mark)) &&
+    marks.length === cells(lines[at]!).length &&
+    (marks.length > 1 || divider.includes('|'))
+  )
+}
 
 function parse(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
@@ -75,16 +88,14 @@ function parse(source: string): Block[] {
       at++
       continue
     }
-    const fence = FENCE.exec(line)
+    const fence = fenceAt(line)
     if (fence) {
-      const [, indent = '', mark = '', lang = ''] = fence
+      const { mark, lang } = fence
+      const inset = new RegExp(`^\\s{0,${fence.indent}}`)
       const body: string[] = []
       at++
-      while (
-        at < lines.length &&
-        !new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(lines[at]!)
-      )
-        body.push(lines[at++]!.replace(new RegExp(`^\\s{0,${indent.length}}`), ''))
+      while (at < lines.length && !closesFence(lines[at]!, mark))
+        body.push(lines[at++]!.replace(inset, ''))
       const closed = at < lines.length
       at++
       blocks.push({ kind: 'code', lang, text: body.join('\n'), closed })
@@ -114,7 +125,7 @@ function parse(source: string): Block[] {
       blocks.push({ kind: 'quote', blocks: parse(body.join('\n')) })
       continue
     }
-    if (line.includes('|') && DIVIDER.test(lines[at + 1] ?? '')) {
+    if (tableAt(lines, at)) {
       const head = cells(line)
       const rows: string[][] = []
       at += 2
@@ -157,9 +168,10 @@ function parse(source: string): Block[] {
     at++
     while (at < lines.length) {
       const next = lines[at]!
-      if (!next.trim() || FENCE.test(next) || HEADING.test(next) || RULE.test(next)) break
+      if (!next.trim() || fenceAt(next) || HEADING.test(next) || RULE.test(next)) break
       if (/^\s{0,3}>/.test(next) || BULLET.test(next)) break
       if (DISPLAY_OPEN.test(next) && displayMathAt(lines, at)) break
+      if (tableAt(lines, at)) break
       body.push(next)
       at++
     }
@@ -168,17 +180,36 @@ function parse(source: string): Block[] {
   return blocks
 }
 
+/** What stands between two marks of emphasis: anything, code whole (a star in it closes nothing). */
+const WITHIN = String.raw`(?:\x60[^\x60]*\x60|[^\x60]|\x60(?![^\x60]*\x60))+?`
+
 /** Code spans first (no formula starts inside one), then formulas (math.ts), links, emphasis
     and escapes (`\$` is a dollar). */
 const INLINE = new RegExp(
   [
     /(`+)([\s\S]+?)\1/.source,
     INLINE_MATH,
-    /\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>$])/
-      .source,
+    /\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)/.source,
+    String.raw`\*\*(?=\S)(${WITHIN})\*\*|__(?=\S)(${WITHIN})__|~~(?=\S)(${WITHIN})~~`,
+    String.raw`\*(?=[^\s*])(${WITHIN})\*|(?<!\w)_(?=[^\s_])(${WITHIN})_(?!\w)`,
+    /\\([\\`*_{}[\]()#+\-.!~|>$])/.source,
   ].join('|'),
   'g',
 )
+
+/** An address in the text, without the punctuation that follows it: a closing bracket is part
+    of it only when it opens there too (`…/wiki/Foo_(bar)`). */
+function addressIn(text: string): string {
+  let end = text.length
+  for (; end > 0; end--) {
+    const last = text[end - 1]!
+    if (last === ')') {
+      const inside = text.slice(0, end)
+      if (inside.split(')').length <= inside.split('(').length) break
+    } else if (!'.,;:!?]}\'"'.includes(last)) break
+  }
+  return text.slice(0, end)
+}
 
 /** Punctuation that sits close against a code span before it. */
 const TIGHT_AFTER = /^[,.:;!?)\]]$/
@@ -236,8 +267,7 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
         ),
       )
     } else if (bare !== undefined) {
-      // An address ends before the punctuation that follows it.
-      const address = bare.replace(/[.,;:!?)\]}'"]+$/, '')
+      const address = addressIn(bare)
       out.push(
         <WebLink key={k} url={address}>
           {address}
@@ -360,9 +390,9 @@ function chunks(text: string): string[] {
   let blank = false
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   for (const line of lines) {
-    const mark = FENCE.exec(line)?.[2]
+    const mark: string | undefined = fence ? undefined : fenceAt(line)?.mark
     if (fence) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
+      if (closesFence(line, fence)) fence = null
     } else if (math) {
       if (mark) {
         math = null
@@ -396,10 +426,13 @@ export function Markdown({ text, chat, live }: { text: string; chat?: string; li
   useSettledReply(!!live, folder)
   const parts = chunks(text)
   // While the reply arrives, a formula that has opened but not closed stays out of sight (math.ts).
-  const held = live && parts.length ? holdOpenFormula(parts[parts.length - 1]!) : null
-  if (held) {
-    if (held.shown.trim()) parts[parts.length - 1] = held.shown
-    else parts.pop()
+  const last = live ? parts.pop() : undefined
+  const held = last === undefined ? null : holdOpenFormula(last)
+  if (last !== undefined) {
+    const arrived = held ? held.shown : last
+    // What its last line has begun and not closed is shown as it will read (steady.ts).
+    const shown = held?.placeholder ? arrived : steadyEnd(arrived)
+    if (shown.trim()) parts.push(shown)
   }
   return (
     <PictureChat value={chat}>

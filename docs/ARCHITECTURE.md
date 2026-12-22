@@ -802,9 +802,19 @@ read the whole log anyway; that read also saves the replay older pages are cut f
 reader saves no replay itself: the first older page compacts the whole log once.
 On the 10,375-event benchmark a cold newest page takes about 9 ms instead of about 40 ms.
 
-**Streamed turn diffs are stored only when they change.** Providers can resend the same
-working-tree diff many times during one turn. The orchestrator skips an identical repeat for the
-running turn; the latest stored diff is unchanged.
+**Streamed turn diffs are stored only when they change, and only the newest stays.** Providers can
+resend the same working-tree diff many times during one turn. The orchestrator skips an identical
+repeat for the running turn. A changed one repeats the whole patch, so its row replaces the turn's
+previous row in the same transaction; a sub-agent's row, sent whole at every step, replaces the
+previous one too, but the first stays because it holds the row's place. An older row stays when a
+checkpoint lies between it and the next, or when it belongs to a provider's own history
+(`superseded-events.ts`). Rows an earlier release kept go in the background after a start, a few
+milliseconds at a time, with the place reached saved in `app_settings`. The file itself shrinks with
+`history compact`, or by itself at a start when at least 512 MB of it are unused and at most 128 MB
+are kept (`Store.reclaimUnusedSpace`); the rewrite holds the start up, so a larger history keeps its
+file size. In a patch over 4 MB the largest files keep their names and line counts but not their
+lines (`turn-diff-limit.ts`): the turn's card still lists them, going back to before the turn still
+puts them back, and Undo refuses such a turn, since it could take only a part of it back.
 
 |             | Windows                     | macOS                                      |
 | ----------- | --------------------------- | ------------------------------------------ |
@@ -818,12 +828,12 @@ overwriting an existing TasteCode file.
 Config is human-readable and hand-editable on purpose. It is never where secrets go.
 
 History retention is user controlled. The local `history` command reports storage size,
-exports records, previews eligible closed tasks, and archives them before explicit cleanup.
-Cleanup retains active tasks and private checkouts, then reclaims unused database pages.
+exports records, previews the tasks the user archived, and archives them before explicit cleanup.
+Cleanup retains all other tasks and private checkouts, then reclaims unused database pages.
 There is no automatic history expiry. Explicit compaction also removes streamed text fragments
 that a later completed event of the same item already holds in full; replay reads the completed
-text, so transcripts stay identical. This maintenance command is the only path that removes
-event rows without removing their task. See [History maintenance](./HISTORY.md).
+text, so transcripts stay identical. Apart from the superseded rows above, this maintenance command
+is the only path that removes event rows without removing their task. See [History maintenance](./HISTORY.md).
 
 Checkpoint and undo commits have database-scoped Git refs. Worktree cleanup combines all
 retained commits by Git common directory before removing unused refs. Its identity is the

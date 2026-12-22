@@ -66,6 +66,7 @@ import {
   CodexRateLimitResponseSchema,
   CodexRateLimitUpdateSchema,
   ConfiguredMcpServersSchema,
+  ConfiguredServiceTierSchema,
   ConsumeRateLimitResetResponseSchema,
   CommandOutputDeltaNotificationSchema,
   ErrorNotificationSchema,
@@ -783,6 +784,11 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** Threads whose last turn ran in Plan mode: their next turn sets the default mode back. */
   #planThreads = new Set<string>()
   /**
+   * The service tier Codex runs a thread on, by thread id. Codex keeps a turn's tier for the
+   * turns after it and saves it with the thread, so a turn without one has to take it back.
+   */
+  #threadTiers = new Map<string, string>()
+  /**
    * Threads this adapter started or resumed. Codex 0.163 streams the threads
    * its subagents run in over the same connection; their turns, items and
    * usage are not this chat's.
@@ -984,6 +990,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#processStop = Promise.resolve(rpc.dispose())
     this.#sessionThread = undefined
     this.#threadModels.clear()
+    this.#threadTiers.clear()
     this.#ownThreads.clear()
     this.#mcpStartup.clear()
     this.#mcpInventory.clear()
@@ -1527,6 +1534,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   ): Thread {
     this.#ownThreads.add(response.thread.id)
     this.#threadModels.set(response.thread.id, response.model)
+    this.#keepTier(response.thread.id, response.serviceTier ?? options.serviceTier)
     if (options.approval) this.#threadApprovals.set(response.thread.id, options.approval)
     const thread = {
       id: response.thread.id,
@@ -1580,6 +1588,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     }
     this.#ownThreads.add(response.thread.id)
     this.#threadModels.set(response.thread.id, response.model)
+    this.#keepTier(response.thread.id, response.serviceTier)
     if (options.approval) this.#threadApprovals.set(response.thread.id, options.approval)
     // A chat whose last turn planned is still in Plan mode: its next turn leaves it.
     if (response.collaborationMode?.mode === 'plan') this.#planThreads.add(response.thread.id)
@@ -1627,6 +1636,36 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     return this.#threadApprovals.get(threadId) !== 'full'
   }
 
+  #keepTier(threadId: string, tier: string | null | undefined): void {
+    if (tier) this.#threadTiers.set(threadId, tier)
+    else this.#threadTiers.delete(threadId)
+  }
+
+  /**
+   * The tier a turn names. Without one from the app the thread goes back to what the user's
+   * own Codex configuration says: its tier, or null, which clears the thread's. Nothing is
+   * named where the thread already runs like that.
+   */
+  async #turnTier(
+    threadId: string,
+    wanted: string | undefined,
+  ): Promise<string | null | undefined> {
+    if (wanted) return wanted
+    const kept = this.#threadTiers.get(threadId)
+    if (kept === undefined) return undefined
+    const cwd = this.#sessionThread?.id === threadId ? this.#sessionThread.workspacePath : undefined
+    const configured = await this.#callParsed(
+      'config/read',
+      { includeLayers: false, ...(cwd ? { cwd } : {}) },
+      ConfiguredServiceTierSchema,
+      CONTROL_READ_TIMEOUT_MS,
+    ).then(
+      ({ config }) => config.service_tier ?? null,
+      () => null,
+    )
+    return configured === kept ? undefined : configured
+  }
+
   async sendTurn(
     threadId: string,
     text: string,
@@ -1641,6 +1680,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // /init is a prompt in Codex's TUI, so it goes out as a normal turn.
     if (attachments.length === 0) text = codexPromptCommand(text) ?? text
     const rpc = this.#rpc
+    const serviceTier = await this.#turnTier(threadId, options.serviceTier)
+    if (this.#rpc !== rpc)
+      throw new Error('Codex disconnected while starting the turn; resume the thread')
     const planning = options.plan === true
     // Codex keeps a turn's collaboration mode and sandbox for the turns after it, so the turn
     // after a plan turn sets both back. A chat started without an access level goes back to
@@ -1679,11 +1721,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
               }
             : {}),
           ...(options.model ? { model: options.model } : {}),
-          ...(options.serviceTier
-            ? {
-                serviceTier: options.serviceTier,
-              }
-            : {}),
+          ...(serviceTier === undefined ? {} : { serviceTier }),
           ...(options.effort ? { effort: options.effort } : {}),
           ...(collaborationMode ? { collaborationMode } : {}),
           input: [
@@ -1711,6 +1749,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       this.#activeTurns.set(threadId, response.turn.id)
     }
     if (options.model) this.#threadModels.set(threadId, options.model)
+    this.#keepTier(threadId, options.serviceTier)
     if (planning) this.#planThreads.add(threadId)
     else if (leavingPlan) this.#planThreads.delete(threadId)
     return response.turn.id
@@ -1887,6 +1926,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#mcpInventoryLoads.clear()
     this.#mcpConfigured.clear()
     this.#threadModels.clear()
+    this.#threadTiers.clear()
     this.#ownThreads.clear()
     this.#threadApprovals.clear()
     this.#activeTurns.clear()

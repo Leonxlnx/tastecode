@@ -1,7 +1,7 @@
 /**
  * A chat's helpers as the window knows them: the list the engine keeps current while the
  * Helpers tool watches it (`chat.helpers`), and a helper's conversation, which the engine
- * sends as an ordinary chat under an id named here (`talkId`), so the chat store holds it
+ * sends as an ordinary chat under an id of its own (`talkId`), so the chat store holds it
  * and the chat's own parts draw it.
  *
  * Without the engine (a plain browser on the interface's own examples) there are none.
@@ -9,6 +9,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { ChatHelper } from '@yolren/contracts'
 import { host } from '../../host'
+import { talkId } from './talk'
 
 // Holds what the engine said: swapped in place by a hot update it would start over empty.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -45,9 +46,6 @@ export function useHelpers(chat: string | null, watch: boolean): readonly ChatHe
     !host.engine || !chat ? NONE : (lists.get(chat) ?? null),
   )
 }
-
-/** The id a helper's conversation is shown under: a chat of the window's that no list has. */
-export const talkId = (chat: string, item: string) => `helper:${chat}:${item}`
 
 /**
  * Keeps a helper's conversation coming while `open`, and asks for it again when what can be
