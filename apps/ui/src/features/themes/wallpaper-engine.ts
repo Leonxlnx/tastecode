@@ -5,7 +5,8 @@
  * and only what these measured allows decides how large and how often it is drawn. One frame is
  * under way at a time and is waited for without blocking. A program that does not build, loses the
  * context or takes too long is stopped for good and says why; the page then shows the theme's
- * still colour.
+ * still colour. A card that is busy with something else is not the program's fault: when even a
+ * few points take long, it waits and tries again.
  */
 import type { ProgramFault } from '@harness/themes'
 
@@ -52,8 +53,15 @@ const GOOD_MS = 9
 const STILL_MS = 22
 /** Above this for a single frame it is stopped. */
 const STOP_MS = 120
-/** The longest one try may take before its program is given up. */
+/** The longest a try may be expected to take, and to be waited for before it is given up. */
 const TRY_MS = 500
+const WAIT_MS = 6_000
+/** The first try's points: so few that a long wait for them is the computer's, not the program's. */
+const FEW_POINTS = 600
+const BUSY_MS = 60
+/** How long a program rests while the card is busy, and how often it does before it may start. */
+const REST_MS = 2_000
+const RESTS = 5
 const BUILD_MS = 10_000
 const LEAST_SCALE = 0.5
 
@@ -269,10 +277,15 @@ export class WallpaperEngine {
     gl.flush()
     if (!sync) throw new Stop('lost')
     const from = performance.now()
+    let said = 0
     for (;;) {
       await sleep(0)
       const state = gl.clientWaitSync(sync, 0, 0)
       const ms = performance.now() - from
+      if (ms - said > 1_000) {
+        said = ms
+        this.say({ type: 'alive' })
+      }
       if (state === gl.CONDITION_SATISFIED || state === gl.ALREADY_SIGNALED) {
         gl.deleteSync(sync)
         return ms
@@ -282,39 +295,51 @@ export class WallpaperEngine {
     }
   }
 
-  /** What a point costs, tried on few points before many: the first try is never a long one. */
-  async #measure(gl: WebGL2RenderingContext): Promise<number> {
+  /**
+   * About so many points drawn where nobody sees them, and how long they took: the better of two,
+   * as a busy computer makes one look slow and a slow program both.
+   */
+  async #try(gl: WebGL2RenderingContext, points: number): Promise<{ points: number; ms: number }> {
     const { width, height } = this.#scene
     const shape = Math.min(4, Math.max(0.25, width / Math.max(1, height)))
+    const h = Math.max(1, Math.round(Math.sqrt(points / shape)))
+    const w = Math.max(1, Math.round(h * shape))
     const target = gl.createFramebuffer()
-    let last = { points: 0, ms: 0 }
-    let perPoint = 0
-    for (const points of [600, 12_000, 120_000]) {
-      // What the try before says this one takes; past the line it is not begun.
-      if (perPoint * points > TRY_MS) break
-      const h = Math.max(1, Math.round(Math.sqrt(points / shape)))
-      const w = Math.max(1, Math.round(h * shape))
-      const surface = gl.createRenderbuffer()
-      gl.bindRenderbuffer(gl.RENDERBUFFER, surface)
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, surface)
-      let ms = Infinity
-      // The better of two: a busy computer makes one try look slow, a slow program both.
-      for (let i = 0; i < 2; i += 1) {
-        this.#draw(gl, w, h)
-        const took = await this.#took(gl, TRY_MS)
-        if (took === Infinity) throw new Stop('slow')
-        ms = Math.min(ms, took)
-        this.say({ type: 'alive' })
-      }
-      gl.deleteRenderbuffer(surface)
-      // The wait itself is in both; the difference is the program's.
-      perPoint = Math.max(0, ms - last.ms) / (w * h - last.points)
-      last = { points: w * h, ms }
+    const surface = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, surface)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, surface)
+    let ms = Infinity
+    for (let i = 0; i < 2; i += 1) {
+      this.#draw(gl, w, h)
+      const took = await this.#took(gl, WAIT_MS)
+      if (took === Infinity) throw new Stop('slow')
+      ms = Math.min(ms, took)
+      this.say({ type: 'alive' })
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.deleteFramebuffer(target)
+    gl.deleteRenderbuffer(surface)
+    return { points: w * h, ms }
+  }
+
+  /** What a point costs, tried on few points before many: the first try is never a long one. */
+  async #measure(gl: WebGL2RenderingContext): Promise<number> {
+    let last = await this.#try(gl, FEW_POINTS)
+    for (let i = 0; last.ms > BUSY_MS && i < RESTS && !this.#ended; i += 1) {
+      await sleep(REST_MS)
+      last = await this.#try(gl, FEW_POINTS)
+    }
+    let perPoint = last.ms > TRY_MS ? last.ms / last.points : 0
+    for (const points of [12_000, 120_000]) {
+      // What the try before says this one takes; past the line it is not begun.
+      if (perPoint * points > TRY_MS) break
+      const next = await this.#try(gl, points)
+      // The wait itself is in both; the difference is the program's.
+      perPoint = Math.max(0, next.ms - last.ms) / (next.points - last.points)
+      last = next
+    }
     return perPoint
   }
 
@@ -348,7 +373,7 @@ export class WallpaperEngine {
         canvas.height = h
       }
       this.#draw(gl, w, h)
-      const took = await this.#took(gl, 4_000)
+      const took = await this.#took(gl, WAIT_MS)
       if (this.#ended) return
       if (took === Infinity) throw new Stop('slow')
       if (!drawn) {
@@ -360,13 +385,18 @@ export class WallpaperEngine {
         said = now
         this.say({ type: 'alive' })
       }
-      // Late once is the computer's; late for long is the program's: smaller, then not at all.
+      // Late once is the computer's; late for long means smaller, then not at all.
       cost = cost ? cost * 0.9 + took * 0.1 : took
       slow = took > STOP_MS * 2 ? slow + 1 : Math.max(0, slow - 1)
       if (cost > FRAME_MS && this.#scale > LEAST_SCALE) {
         this.#scale = Math.max(LEAST_SCALE, this.#scale * 0.75)
         cost = 0
-      } else if (slow >= 6) throw new Stop('slow')
+      } else if (slow >= 6) {
+        if ((await this.#try(gl, FEW_POINTS)).ms <= BUSY_MS) throw new Stop('slow')
+        await sleep(REST_MS)
+        slow = 0
+        cost = 0
+      }
       const rest = Math.max(4, Math.max(FRAME_MS, took * 2) - (performance.now() - now))
       await Promise.race([sleep(rest), new Promise<void>((resolve) => (this.#wake = resolve))])
       this.#wake = undefined
