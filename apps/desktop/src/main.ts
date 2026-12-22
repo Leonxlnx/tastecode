@@ -76,6 +76,7 @@ import {
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
+import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { endApp } from './app-end.js'
@@ -170,6 +171,14 @@ import {
 
 // Whatever started the app may be gone long before it.
 surviveClosedOutput()
+
+// Asked for the version or for help, the app only answers: no window, no data folder, no lock.
+// (A Windows console may show nothing, because the app is not a console program.)
+const answer = commandLineAnswer(process.argv.slice(1), app.getVersion())
+if (answer !== undefined) {
+  process.stdout.write(`${answer}\n`)
+  process.exit(0)
+}
 
 applyDesktopPath()
 
