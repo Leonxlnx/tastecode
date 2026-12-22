@@ -114,10 +114,10 @@ export function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
   const [all, setAll] = useState(false)
   const lines = linesOf(hunks)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const { box, at } = useDiffInk(file, shown)
   return (
     <div className="yl-diff yl-th__diff" ref={box}>
       {shown.map((line, i) => (
-  const { box, at } = useDiffInk(file, shown)
         <DiffLine
           key={i}
           kind={line.kind === 'same' ? undefined : line.kind}
