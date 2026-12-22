@@ -37,6 +37,7 @@ import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
+import { RunOut } from './RunOut'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
@@ -404,6 +405,8 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
             {lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
+            ) : item.tool === 'run' && item.output && !asking ? (
+              <RunOut output={item.output} cut={Boolean(item.cut)} />
             ) : (
               item.output && (
                 <pre className="yl-tl__out">

@@ -46,6 +46,7 @@ import {
   askedTool,
   askedWith,
   clip,
+  keptOutput,
   commandWords,
   describe,
   oneLine,
@@ -104,6 +105,10 @@ function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): 
 const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 export type ProviderNotice = NonNullable<Item['notice']>
 
+/** How often a running command's row is told once its output is longer than what's kept: its
+    whole end goes out each time, and a build prints thousands of lines a second. */
+export const OUTPUT_MS = 250
+
 /** One of the server's items, and the row it's drawn as. */
 type Dev = {
   row: string
@@ -115,6 +120,8 @@ type Dev = {
   watched?: boolean
   /** Its output is past what's kept: more of it changes nothing. */
   full?: boolean
+  /** When a long output's row was last told. */
+  told?: number
   /** Its change is in the turn's files already. */
   counted?: boolean
 }
@@ -318,7 +325,8 @@ export class ChatMirror {
       if (last && 'add' in last && last.add === row.id) last.text += text
       else this.out.push({ add: row.id, text })
     } else if (row?.kind === 'tool') {
-      dev.item.text = (dev.item.text ?? '') + text
+      const grown = (dev.item.text ?? '') + text
+      dev.item.text = dev.item.type === 'command' ? keptOutput(grown) : grown
       if (!dev.full) this.dirty.add(itemId)
     }
     // Thinking has no text here.
@@ -624,17 +632,23 @@ export class ChatMirror {
     return row
   }
 
-  /** Tools whose output streamed since they were last told: told again, once each. */
-  private rebuildDirty(): void {
+  /** Tools whose output streamed since they were last told: told again, once each. `soon`: a
+      long output told less than OUTPUT_MS ago waits for a later call. */
+  private rebuildDirty(soon = false): void {
     if (this.dirty.size === 0) return
     for (const id of this.dirty) {
       const dev = this.devs.get(id)
-      if (!dev) continue
-      const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
-      if (row.cut) dev.full = true
-      this.put(row)
+      if (dev) {
+        const now = this.now()
+        if (soon && dev.told !== undefined && now - dev.told < OUTPUT_MS) continue
+        const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
+        // A command keeps its end, which goes on changing; anything else keeps its start.
+        if (row.cut && dev.item.type === 'command') dev.told = now
+        else if (row.cut) dev.full = true
+        this.put(row)
+      }
+      this.dirty.delete(id)
     }
-    this.dirty.clear()
   }
 
   /* ---------- Turns ---------- */
@@ -1085,7 +1099,7 @@ export class ChatMirror {
   /** What's queued for the window since the last time. `reset`: rows went, which events
       can't say, so the window gets the chat whole (`history`). */
   drain(): { events: ChatEvent[]; reset: boolean } {
-    this.rebuildDirty()
+    this.rebuildDirty(true)
     const events = this.out
     const reset = this.resetOwed
     this.out = []

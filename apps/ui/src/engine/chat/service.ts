@@ -545,6 +545,8 @@ export function createChatService(deps: {
     const { events, reset } = chat.mirror.drain()
     if (reset) sendHistory(chat)
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
+    // A long output is told in steps (mirror.ts): the rest follows, also when nothing more comes.
+    if (chat.mirror.pending) schedule(chat)
   }
 
   const schedule = (chat: Open) => {

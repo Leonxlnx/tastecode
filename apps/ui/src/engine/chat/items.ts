@@ -11,6 +11,7 @@ import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
+import { plainOutput } from './ansi'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
@@ -25,6 +26,8 @@ export type ShownPart = UserRow['parts'][number]
 
 /** The most of a tool's output that's kept (the host's limit). */
 const OUTPUT_MAX = 12_000
+/** The most of it that's read for that: a terminal's codes take part of it away. */
+const READ_MAX = 48_000
 
 export const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$/i
 
@@ -240,13 +243,36 @@ function plain(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
 }
 
+/** What a step gave, to read: of a long text its start. */
 export function clip(text: string | undefined): { output?: string; cut?: boolean } {
-  const clean = text?.trim()
+  const clean = text && plainOutput(text.slice(0, READ_MAX)).trim()
   if (!clean) return {}
-  return clean.length > OUTPUT_MAX
+  return clean.length > OUTPUT_MAX || text.length > READ_MAX
     ? { output: clean.slice(0, OUTPUT_MAX), cut: true }
     : { output: clean }
 }
+
+/** What a command printed, to read: of a long one its end, where it says how it went. */
+export function clipEnd(text: string | undefined): { output?: string; cut?: boolean } {
+  const clean = text && plainOutput(lastLines(text, READ_MAX)).trim()
+  if (!clean) return {}
+  return clean.length > OUTPUT_MAX || text.length > READ_MAX
+    ? { output: lastLines(clean, OUTPUT_MAX), cut: true }
+    : { output: clean }
+}
+
+/** The end of a text, from the start of a line where one starts near enough. */
+function lastLines(text: string, most: number): string {
+  if (text.length <= most) return text
+  const from = text.length - most
+  const line = text.indexOf('\n', from - 1) + 1
+  return text.slice(line > 0 && line - from < most / 4 ? line : from)
+}
+
+/** A command's output as it is kept while it grows: enough of its end to read (`clipEnd`), and
+    to know that there was more. */
+export const keptOutput = (text: string) =>
+  text.length > 4 * READ_MAX ? text.slice(-2 * READ_MAX) : text
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
@@ -428,7 +454,7 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       title: TOOL.run,
       ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
-      ...clip(item.text),
+      ...clipEnd(item.text),
     }
   }
   if (item.type === 'file_change') {
