@@ -43,6 +43,23 @@ describe('pictures in a reply', () => {
     expect(localPath('a.png')).toBeUndefined()
   })
 
+  it.each([
+    '/\\host.example/share/a.png',
+    '/%5Chost.example/share/a.png',
+    '%5C%5Chost.example%5Cshare%5Ca.png',
+    '\\\\host.example\\share\\a.png',
+    '\\/host.example/share/a.png',
+    '//host.example/share/a.png',
+    '%2F%2Fhost.example/share/a.png',
+    'file://host.example/share/a.png',
+    'file:////host.example/share/a.png',
+    'file:///%5Chost.example/share/a.png',
+    '/net/host.example/share/a.png',
+  ])('never asks for a picture on another computer: %s', (source) => {
+    expect(localPath(source)).toBeUndefined()
+    expect(picturesOf(`![chart](${source})`)).toBeNull()
+  })
+
   it('takes a paragraph as pictures only when it is nothing else', () => {
     expect(picturesOf('![The header](C:\\shots\\header.png)')).toEqual([
       { alt: 'The header', path: 'C:\\shots\\header.png' },

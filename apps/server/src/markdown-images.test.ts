@@ -39,6 +39,30 @@ describe('localImagePath', () => {
   })
 })
 
+/** Every spelling of a file on another computer: looking one up contacts that host. */
+const OTHER_COMPUTERS = [
+  '/\\host.example/share/a.png',
+  '/%5Chost.example/share/a.png',
+  '%5C%5Chost.example%5Cshare%5Ca.png',
+  '\\\\host.example\\share\\a.png',
+  '\\/host.example/share/a.png',
+  '//host.example/share/a.png',
+  '%2F%2Fhost.example/share/a.png',
+  '\\\\?\\UNC\\host.example\\share\\a.png',
+  'file://host.example/share/a.png',
+  'file:////host.example/share/a.png',
+  'file:///%5Chost.example/share/a.png',
+  '/net/host.example/share/a.png',
+]
+
+describe('a picture on another computer', () => {
+  it.each(OTHER_COMPUTERS)('is never a file to read: %s', (source) => {
+    expect(localImagePath(source)).toBeUndefined()
+    expect(markdownImagePaths(`![chart](${source})`)).toEqual([])
+    expect(showsImage(`![chart](${source})`, source)).toBe(false)
+  })
+})
+
 describe('showsImage', () => {
   it('matches the file however the reply spelled its path', () => {
     const reply = `![x](${pathToFileURL(shot).href})`
