@@ -19,6 +19,8 @@ const answers = {
   start: { ok: true } as Done,
   patch: '' as string,
 }
+/** Set: git takes until this is done to answer. */
+const hold: { wait?: (() => Promise<void>) | undefined } = {}
 const started: string[] = []
 /** The folders Changes read, and the chat's own checkout when it has one. */
 const read: string[] = []
@@ -28,6 +30,7 @@ vi.mock('../host', () => ({
   host: { engine: false, available: true },
   readChanges: async (path: string) => {
     read.push(path)
+    await hold.wait?.()
     return answers.changes
   },
   readPatch: async () => ({ patch: answers.patch }),
@@ -75,6 +78,7 @@ beforeEach(() => {
   started.length = 0
   read.length = 0
   delete chat.checkout
+  hold.wait = undefined
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -116,6 +120,55 @@ describe('Changes in a folder git cannot read', () => {
     expect(started).toEqual([FOLDER])
     expect(text()).toContain('Not a git repository')
     expect(text()).toContain('Permission denied')
+  })
+})
+
+describe('Changes while git gives no answer', () => {
+  const SILENT: Changes = { ...NO_REPO, git: 'failed' }
+  const look = async () => {
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await settle()
+    await settle()
+  }
+
+  it('never says that everything is committed, or that there is no repository', async () => {
+    answers.changes = SILENT
+    await draw()
+    expect(text()).toContain("Git couldn't read the changes")
+    expect(text()).not.toContain('No changes')
+    expect(text()).not.toContain('Not a git repository')
+    answers.changes = { ...SILENT, error: 'detected dubious ownership' }
+    await look()
+    expect(text()).toContain('detected dubious ownership')
+    answers.changes = STARTED
+    await look()
+    expect(text()).not.toContain("Git couldn't read the changes")
+    expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
+  })
+
+  it('keeps the list it had, and says that it is not up to date', async () => {
+    answers.changes = STARTED
+    await draw()
+    answers.changes = SILENT
+    await look()
+    expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
+    expect(text()).toContain("Git couldn't read the changes")
+  })
+
+  it('never has two looks at a folder under way at once', async () => {
+    let answer = () => {}
+    hold.wait = () => new Promise<void>((resolve) => (answer = resolve))
+    await draw()
+    await look()
+    await look()
+    expect(read).toHaveLength(1)
+    // What came in the meantime is asked once more, at once.
+    hold.wait = undefined
+    answer()
+    await settle()
+    await settle()
+    await settle()
+    expect(read).toHaveLength(2)
   })
 })
 

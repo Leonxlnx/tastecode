@@ -16,13 +16,14 @@ import { dirname, extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   Change,
+  ChangesExtras,
   ChangeStatus,
   FileEntry,
   SimAction,
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
-import { gitFile, runGit } from '@harness/proc/git'
+import { GitError, gitFile, runGit } from '@harness/proc/git'
 import { systemProgram } from '@harness/proc/locate'
 
 const execFileAsync = promisify(execFile)
@@ -31,6 +32,8 @@ const run = (program: string, args: string[], options: { timeout: number; maxBuf
   execFileAsync(systemProgram(program), args, { ...options, windowsHide: true })
 
 const GIT_TIMEOUT_MS = 6000
+/** Changes is asked again only after its answer, so a large repository may take its time. */
+const CHANGES_TIMEOUT_MS = 60_000
 const LIST_TIMEOUT_MS = 6000
 const HIDDEN = new Set(['.git', '.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const TEXT_CAP = 400_000
@@ -269,41 +272,117 @@ async function linesIn(path: string): Promise<number | null> {
   }
 }
 
+/** What the files are compared with: the last commit, or nothing where there is none yet. */
 async function baseOf(root: string) {
-  const head = (await gitOutput(['rev-parse', '--verify', '-q', 'HEAD'], root)).trim()
-  return head ? 'HEAD' : EMPTY_TREE
+  try {
+    await runGit(['rev-parse', '--verify', '-q', 'HEAD'], {
+      cwd: root,
+      timeoutMs: CHANGES_TIMEOUT_MS,
+    })
+    return 'HEAD'
+  } catch (error) {
+    if (error instanceof GitError && error.code === 1) return EMPTY_TREE
+    throw error
+  }
 }
 
-export async function readChanges(path: string): Promise<{
-  repo: boolean
-  root: string
-  branch: string | null
-  files: Change[]
-  git?: 'missing'
-}> {
-  const root = (await gitOutput(['rev-parse', '--show-toplevel'], path)).trim()
-  if (!root) {
-    // Without git every folder reads as no repository; say which it is.
-    const missing = (await gitFile()) === undefined
-    return {
-      repo: false,
-      root: path,
-      branch: null,
-      files: [],
-      ...(missing ? { git: 'missing' } : {}),
-    }
+/** The top folder of the repository `path` is in; undefined in none. Throws if git can't say. */
+async function repositoryOf(path: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await runGit(['rev-parse', '--show-toplevel'], {
+      cwd: path,
+      env: { LC_ALL: 'C' },
+      timeoutMs: CHANGES_TIMEOUT_MS,
+    })
+    return stdout.trim() || undefined
+  } catch (error) {
+    if (
+      error instanceof GitError &&
+      error.code === 128 &&
+      /not a git repository/i.test(error.stderr)
+    )
+      return undefined
+    throw error
   }
+}
+
+/** What git itself said about a failure, in one line; nothing for one that ran out of time. */
+function gitSaid(error: unknown): string | undefined {
+  if (!(error instanceof GitError) || error.timedOut) return undefined
+  return (
+    error.stderr
+      .trim()
+      .split(/\r?\n/, 1)[0]
+      ?.replace(/^(?:fatal|error): /, '') || undefined
+  )
+}
+
+/** A folder's local branches, by the names `git switch` takes, and the one it is on. */
+export async function readBranches(
+  path: string,
+): Promise<{ branch: string | null; branches: string[] }> {
+  const read = async (...args: string[]) =>
+    (await runGit(args, { cwd: path, timeoutMs: GIT_TIMEOUT_MS })).stdout.trim()
+  // The short form writes `heads/<name>` for a branch a tag shares its name with, and
+  // `git branch` lists "(no branch)" while a commit is checked out instead of a branch.
+  const short = (ref: string) => ref.replace(/^refs\/heads\//, '')
+  try {
+    const listed = await read('for-each-ref', '--format=%(refname)', 'refs/heads')
+    const branches = listed.split(/\r?\n/).filter(Boolean).map(short)
+    const branch = short(await read('symbolic-ref', '-q', 'HEAD').catch(() => ''))
+    if (branch && !branches.includes(branch)) branches.unshift(branch)
+    return { branch: branch || null, branches }
+  } catch {
+    return { branch: null, branches: [] }
+  }
+}
+
+type Listed = { repo: boolean; root: string; branch: string | null; files: Change[] }
+
+/**
+ * What isn't committed in a folder. In a project opened inside a larger repository that is
+ * the folder's own files, as a commit from here takes those alone; their names still start
+ * at the repository's top folder (`root`).
+ */
+export async function readChanges(path: string): Promise<Listed & ChangesExtras> {
+  const none: Listed = { repo: false, root: path, branch: null, files: [] }
+  try {
+    const root = await repositoryOf(path)
+    return root === undefined ? none : await listChanges(path, root)
+  } catch (error) {
+    if ((await gitFile()) === undefined) return { ...none, git: 'missing' }
+    const said = gitSaid(error)
+    return { ...none, git: 'failed', ...(said ? { error: said } : {}) }
+  }
+}
+
+async function listChanges(path: string, root: string): Promise<Listed> {
+  const read = async (...args: string[]) =>
+    (await runGit(args, { cwd: path, timeoutMs: CHANGES_TIMEOUT_MS })).stdout
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
-    gitOutput(
-      ['status', '--porcelain=v1', '-z', '--ignore-submodules=none', '--untracked-files=all'],
-      root,
+    read(
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--ignore-submodules=none',
+      '--untracked-files=all',
+      '--',
+      '.',
     ),
   ])
-  const numstat = await gitOutput(
-    ['diff', '--numstat', '-z', '--ignore-submodules=none', base],
-    root,
+  // The same names as status prints, also for someone whose own diffs are relative.
+  const numstat = await read(
+    '-c',
+    'diff.relative=false',
+    'diff',
+    '--numstat',
+    '-z',
+    '--ignore-submodules=none',
+    base,
+    '--',
+    '.',
   )
   const counts = new Map<string, { added: number; removed: number; binary: boolean }>()
   const stats = numstat.split('\0')
@@ -367,8 +446,12 @@ export async function startRepository(path: string): Promise<Done> {
     return { ok: false, error: 'That folder isn’t there any more.' }
   }
   if (!(await gitFile())) return { ok: false, error: 'Git isn’t installed.' }
-  if ((await gitOutput(['rev-parse', '--show-toplevel'], path)).trim())
-    return { ok: false, error: 'This folder is already in a repository.' }
+  try {
+    if ((await repositoryOf(path)) !== undefined)
+      return { ok: false, error: 'This folder is already in a repository.' }
+  } catch (error) {
+    return { ok: false, error: gitSaid(error) ?? 'Git didn’t answer. Try again.' }
+  }
   try {
     await runGit(['init', '-b', 'main'], { cwd: path, timeoutMs: GIT_TIMEOUT_MS })
     return { ok: true }
@@ -400,7 +483,8 @@ export async function readPatch(root: string, change: Change) {
       return { patch: '' }
     }
   }
-  const base = await baseOf(root)
+  const base = await baseOf(root).catch(() => undefined)
+  if (base === undefined) return { patch: '' }
   const paths = change.from ? [change.from, change.file] : [change.file]
   const out = await gitOutput(['diff', '-M', base, '--', ...paths], root)
   if (/^Binary files /m.test(out)) return { patch: null }

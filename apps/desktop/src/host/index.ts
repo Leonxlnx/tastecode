@@ -22,6 +22,7 @@ import {
   listSimulators,
   openSimulator,
   powerSimulator,
+  readBranches,
   readChanges,
   readForView,
   readPatch,
@@ -44,7 +45,6 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
-import { runGit } from '@harness/proc/git'
 import { programFolders, systemProgram } from '@harness/proc/locate'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
@@ -80,25 +80,9 @@ const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
 
 const FLUSH_MS = 4
 
-const GIT_TIMEOUT_MS = 4000
-
 function display(path: string) {
   const home = homedir()
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
-}
-
-async function readGit(path: string) {
-  const git = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeoutMs: GIT_TIMEOUT_MS })).stdout.trim()
-  try {
-    const listed = await git('branch', '--format=%(refname:short)')
-    const branches = listed ? listed.split('\n').filter(Boolean) : []
-    const branch = await git('symbolic-ref', '--short', '-q', 'HEAD').catch(() => '')
-    if (branch && !branches.includes(branch)) branches.unshift(branch)
-    return { branch: branch || null, branches }
-  } catch {
-    return { branch: null, branches: [] }
-  }
 }
 
 const isFolder = (path: string) => {
@@ -224,7 +208,7 @@ function serve(port: MessagePortMain): void {
       }
       case 'git.read': {
         const { id, path } = message
-        void readGit(path).then((git) =>
+        void readBranches(path).then((git) =>
           send({ type: 'git.info', id, path, display: display(path), ...git }),
         )
         break

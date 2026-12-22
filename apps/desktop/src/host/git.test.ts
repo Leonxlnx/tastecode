@@ -34,7 +34,8 @@ vi.mock('@harness/proc/git', async (original) => ({
 vi.mock('./tools', () => tools)
 
 const git = await vi.importActual<typeof import('@harness/proc/git')>('@harness/proc/git')
-const { listAllFiles, readChanges, readPatch, startRepository } = await import('./panel')
+const { listAllFiles, readBranches, readChanges, readPatch, startRepository } =
+  await import('./panel')
 const { cloneProject } = await import('./projects')
 const { checkoutPullRequest } = await import('./github')
 
@@ -76,6 +77,33 @@ it('says nothing about git for a folder outside any repository', async () => {
     root: project,
     branch: null,
     files: [],
+  })
+})
+
+describe('when git gives no answer', () => {
+  const nothing = { repo: false, root: project, branch: null, files: [], git: 'failed' }
+
+  it('never calls a folder committed because git status ran out of time', async () => {
+    runGit.mockImplementation(async (args) => {
+      if (args.includes('--show-toplevel')) return { stdout: `${project}\n`, stderr: '' }
+      if (args[0] === 'status') throw new git.GitError('too slow', null, '', ' M a.txt\0', true)
+      return { stdout: '', stderr: '' }
+    })
+    await expect(readChanges(project)).resolves.toEqual(nothing)
+  })
+
+  it('tells a folder git refuses from one that has no repository, in git’s words', async () => {
+    const words = "fatal: detected dubious ownership in repository at '/work/opened'\nTo add an"
+    runGit.mockRejectedValue(new git.GitError('refused', 128, words))
+    await expect(readChanges(project)).resolves.toEqual({
+      ...nothing,
+      error: "detected dubious ownership in repository at '/work/opened'",
+    })
+    await expect(startRepository(tmpdir())).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining('dubious ownership'),
+    })
+    expect(runGit.mock.calls.some(([args]) => args.includes('init'))).toBe(false)
   })
 })
 
@@ -162,6 +190,56 @@ describe('a repository that arrives with its own config', () => {
     expect(patch).toContain('+two')
     await listAllFiles(repo)
     expect(ran()).toEqual([])
+  }, 60_000)
+
+  it('lists the opened folder’s own files, the ones a commit from there takes', async () => {
+    const opened = path.join(repo, 'apps', 'web')
+    mkdirSync(opened, { recursive: true })
+    writeFileSync(path.join(opened, 'page.txt'), 'one\n')
+    writeFileSync(path.join(repo, 'move.txt'), 'a file that moves into the folder\n')
+    plain('add', '.')
+    plain('commit', '-q', '-m', 'web')
+    plain('config', 'diff.relative', 'true')
+    writeFileSync(path.join(opened, 'page.txt'), 'one\ntwo\n')
+    writeFileSync(path.join(opened, 'new.txt'), 'new\n')
+    writeFileSync(path.join(repo, 'a.txt'), 'changed outside\n')
+    plain('mv', 'move.txt', 'apps/web/move.txt')
+
+    const listed = await readChanges(opened)
+    expect(listed.files).toEqual([
+      { file: 'apps/web/move.txt', status: 'added', added: 1, removed: 0 },
+      { file: 'apps/web/new.txt', status: 'untracked', added: 1, removed: 0 },
+      { file: 'apps/web/page.txt', status: 'modified', added: 1, removed: 0 },
+    ])
+    expect(path.resolve(listed.root)).toBe(
+      path.resolve(plain('rev-parse', '--show-toplevel').trim()),
+    )
+    // As the server commits it.
+    execFileSync('git', ['add', '--all', '--', '.'], { cwd: opened, windowsHide: true })
+    execFileSync('git', ['commit', '-q', '-m', 'done', '--', '.'], {
+      cwd: opened,
+      windowsHide: true,
+    })
+    const committed = plain('show', '--no-relative', '--no-renames', '--name-only', '--format=')
+    expect(committed.trim().split('\n').sort()).toEqual(listed.files.map((one) => one.file))
+    expect((await readChanges(opened)).files).toEqual([])
+  }, 60_000)
+
+  it('names only real branches, as git switch takes them', async () => {
+    plain('branch', 'release')
+    plain('tag', 'release')
+    await expect(readBranches(repo)).resolves.toEqual({
+      branch: 'main',
+      branches: ['main', 'release'],
+    })
+    plain('switch', '-q', 'release')
+    expect((await readBranches(repo)).branch).toBe('release')
+    // A commit checked out instead of a branch: git's own list then starts with "(no branch)".
+    plain('checkout', '-q', '--detach')
+    await expect(readBranches(repo)).resolves.toEqual({
+      branch: null,
+      branches: ['main', 'release'],
+    })
   }, 60_000)
 
   it('leaves the index file alone, so an agent’s own git never finds it locked', async () => {
