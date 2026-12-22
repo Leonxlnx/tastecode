@@ -1753,7 +1753,8 @@ export function startServer(
 
       case 'mcp.cancelOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.cancelMcpOAuth(p.provider)
+        await orchestrator.cancelMcpOAuth(p.provider, p.projectPath, p.loginId)
+        return {}
       }
 
       case 'mcp.signOut': {

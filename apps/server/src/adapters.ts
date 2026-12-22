@@ -131,6 +131,8 @@ export interface AgentSession {
     credentials: Record<string, string>,
   ): Promise<void>
   startMcpOAuth?(serverId: string, threadId: string): Promise<{ loginId: string; authUrl: string }>
+  /** Ends a sign-in the person gave up on. Absent: it goes on in the agent until it times out. */
+  cancelMcpOAuth?(loginId: string): void
   /** Clears the server's stored sign-in; the session drops its connection to it too. */
   signOutMcpServer?(serverId: string, threadId: string): Promise<void>
   /** Connects to one server again, with the sign-in stored now. */
@@ -1123,6 +1125,7 @@ function claudeRuntime(
       return () => adapter.off('mcpChanged', listener)
     },
     startMcpOAuth: (serverId, threadId) => adapter.startMcpOAuth(serverId, threadId),
+    cancelMcpOAuth: (loginId) => adapter.cancelMcpOAuth(loginId),
     onMcpOAuth: (listener) => adapter.on('mcpOAuth', listener),
     signOutMcpServer: (serverId, threadId) => adapter.signOutMcpServer(serverId, threadId),
     reconnectMcpServer: (serverId, threadId) => adapter.reconnectMcpServer(serverId, threadId),

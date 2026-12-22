@@ -2372,10 +2372,29 @@ export class Orchestrator {
     return chats
   }
 
-  cancelMcpOAuth(provider: ProviderId): never {
-    throw new Error(
-      `provider "${provider}" cannot cancel MCP OAuth; close the browser flow instead`,
-    )
+  /**
+   * The person gave up on a sign-in to an MCP server: nothing waits for it any more, and its
+   * process ends where it had one of its own. The server may be signed out by now (an agent
+   * can drop the old sign-in to start a new one), so its list is read anew.
+   */
+  async cancelMcpOAuth(provider: ProviderId, projectPath: string, loginId: string): Promise<void> {
+    const changed = (accountId: AccountId | undefined) => {
+      this.#threadScope({ provider, accountId })?.controls.providerMcpChanged(provider, projectPath)
+      this.#onMcpChanged(provider, projectPath, this.#pushAccount(accountId))
+    }
+    for (const [threadId, pending] of this.#mcpOAuthThreads) {
+      if (!pending.logins.has(loginId)) continue
+      const entry = this.#threads.get(threadId)
+      entry?.session.cancelMcpOAuth?.(loginId)
+      this.#finishMcpOAuth(threadId, loginId)
+      return changed(entry?.thread.accountId)
+    }
+    for (const scope of [this.#defaultScope, ...this.#accountScopes.values()]) {
+      const cancelled = scope.controls.cancelMcpOAuth(loginId)
+      if (!cancelled) continue
+      await cancelled
+      return changed(scope.accountId)
+    }
   }
 
   /**

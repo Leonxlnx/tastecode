@@ -683,7 +683,7 @@ export class ProviderControls {
   readonly #mcpLoadHoldMs: number
   readonly #mcpHolds = new Set<ReturnType<typeof setTimeout>>()
   /** Sign-ins to MCP servers running in a process of their own, stopped on dispose. */
-  readonly #mcpSignIns = new Set<() => Promise<void>>()
+  readonly #mcpSignIns = new Map<string, () => Promise<void>>()
   readonly #loginTtlMs: number
   readonly #loginStartTimeoutMs: number
   readonly #limitCacheMs: number
@@ -918,7 +918,7 @@ export class ProviderControls {
     clearTimeout(this.#watchTimer)
     for (const timer of this.#mcpHolds) clearTimeout(timer)
     this.#mcpHolds.clear()
-    const signIns = [...this.#mcpSignIns]
+    const signIns = [...this.#mcpSignIns.values()]
     this.#mcpSignIns.clear()
     this.#skills.clear()
     this.#mcp.clear()
@@ -1833,20 +1833,25 @@ export class ProviderControls {
   ): Promise<{ loginId: string; authUrl: string }> {
     const generation = this.#generation
     this.#assertOpen(generation)
-    let cancel: (() => Promise<void>) | undefined
     let ended = false
     const login = await start(projectPath, serverId, this.#launch(provider), (result) => {
       ended = true
-      if (cancel) this.#mcpSignIns.delete(cancel)
+      this.#mcpSignIns.delete(result.loginId)
       if (!this.#closed && generation === this.#generation) onComplete(result)
     })
-    cancel = login.cancel
     if (this.#closed || generation !== this.#generation) {
-      await cancel()
+      await login.cancel()
       this.#assertOpen(generation)
     }
-    if (!ended) this.#mcpSignIns.add(cancel)
+    if (!ended) this.#mcpSignIns.set(login.loginId, login.cancel)
     return { loginId: login.loginId, authUrl: login.authUrl }
+  }
+
+  /** Ends a sign-in to an MCP server that `startMcpOAuth` began; undefined for any other. */
+  cancelMcpOAuth(loginId: string): Promise<void> | undefined {
+    const cancel = this.#mcpSignIns.get(loginId)
+    this.#mcpSignIns.delete(loginId)
+    return cancel?.()
   }
 
   async #read<T>(operation: () => Promise<T>): Promise<T> {

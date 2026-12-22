@@ -217,6 +217,10 @@ class FakeSession implements AgentSession {
     this.mcpOAuthStarts.push({ serverId, threadId })
     return { loginId: `login-${serverId}`, authUrl: `https://example.com/${serverId}` }
   }
+  mcpOAuthCancels: string[] = []
+  cancelMcpOAuth(loginId: string): void {
+    this.mcpOAuthCancels.push(loginId)
+  }
   async signOutMcpServer(serverId: string, threadId: string): Promise<void> {
     this.mcpSignOuts.push({ serverId, threadId })
   }
@@ -5633,6 +5637,45 @@ describe('MCP inventory', () => {
         await vi.waitFor(() =>
           expect(mcpChanges).toEqual([{ provider: 'claude-code', projectPath: '/repo' }]),
         )
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('ends a sign-in the user gave up on, with a chat or without, and reads the list again', async () => {
+      const cancel = vi.fn(async () => {})
+      const { orchestrator, sessions, mcpChanges } = harness(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          'claude-code': {
+            startMcpOAuth: async () => ({
+              loginId: 'login-1',
+              authUrl: 'https://auth.example.test/authorize',
+              cancel,
+            }),
+          },
+        },
+      )
+      try {
+        const changed = { provider: 'claude-code', projectPath: '/repo' }
+        await orchestrator.startMcpOAuth('claude-code', '/repo', 'docs')
+        await orchestrator.cancelMcpOAuth('claude-code', '/repo', 'login-1')
+        expect(cancel).toHaveBeenCalledTimes(1)
+        expect(mcpChanges).toEqual([changed])
+
+        await orchestrator.startThread('claude-code', '/repo')
+        await orchestrator.startMcpOAuth('claude-code', '/repo', 'docs')
+        await orchestrator.cancelMcpOAuth('claude-code', '/repo', 'login-docs')
+        expect(sessions[0]!.mcpOAuthCancels).toEqual(['login-docs'])
+        expect(mcpChanges).toEqual([changed, changed])
+
+        // One that ended meanwhile: nothing to do, and no error.
+        await orchestrator.cancelMcpOAuth('claude-code', '/repo', 'login-docs')
+        expect(sessions[0]!.mcpOAuthCancels).toHaveLength(1)
+        expect(mcpChanges).toHaveLength(2)
       } finally {
         await orchestrator.disposeAll()
       }
