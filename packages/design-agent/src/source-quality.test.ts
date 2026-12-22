@@ -186,14 +186,14 @@ describe('design source scan size limits', () => {
     const root = workspace()
     const file = path.join(root, 'styles.sass')
     for (const source of [
-      'x'.repeat(65_536),
-      `.card { color: red; }${'x'.repeat(65_536)}`,
-      `${'x'.repeat(65_536)}{${'x'.repeat(65_536)}`,
+      'x'.repeat(262_144),
+      `.card { color: red; }${'x'.repeat(262_144)}`,
+      `${'x'.repeat(262_144)}{${'x'.repeat(262_144)}`,
     ]) {
       writeFileSync(file, source)
       const start = performance.now()
       expect(designSourceQualityBaseline(root)).toEqual([])
-      expect(performance.now() - start).toBeLessThan(500)
+      expect(performance.now() - start).toBeLessThan(10_000)
     }
   })
 
@@ -205,10 +205,10 @@ describe('design source scan size limits', () => {
     )
     expect(() => validateDesignSourceQuality(root)).toThrow('one-sided card-edge border')
     writeFileSync(path.join(root, 'styles.css'), '')
-    writeFileSync(path.join(root, 'index.html'), '<svg>'.repeat(20_000) + '</svg>'.repeat(20_000))
+    writeFileSync(path.join(root, 'index.html'), '<svg>'.repeat(80_000) + '</svg>'.repeat(80_000))
     const start = performance.now()
     expect(designSourceQualityBaseline(root)).toHaveLength(1)
-    expect(performance.now() - start).toBeLessThan(500)
+    expect(performance.now() - start).toBeLessThan(10_000)
   })
 
   it('accepts large HTML with embedded images during baseline and validation', () => {

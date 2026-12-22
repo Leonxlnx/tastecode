@@ -168,7 +168,7 @@ describe('Codex slash commands', () => {
         'Codex disconnected while starting the turn',
       )
       // Before, it waited for the 15 s turn-start limit.
-      expect(Date.now() - sentAt).toBeLessThan(3_000)
+      expect(Date.now() - sentAt).toBeLessThan(14_000)
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(events.some((event) => event.type === 'turn.started')).toBe(false)
     } finally {

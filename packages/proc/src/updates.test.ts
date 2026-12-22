@@ -181,6 +181,5 @@ describe('vendor installers', () => {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }
     },
-    45_000,
   )
 })

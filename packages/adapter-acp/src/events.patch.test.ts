@@ -10,7 +10,7 @@ import type { SessionUpdate } from './protocol.js'
 // The reversal tests start git twice each (init, apply); on a loaded hosted Windows runner a git
 // start alone can take seconds, and one ran past the default 5 s. Speed is not what any test
 // here proves.
-describe('ACP reversible patches', { timeout: 30_000 }, () => {
+describe('ACP reversible patches', () => {
   it.each([
     ['old\n', 'new\n'],
     ['old', 'new'],

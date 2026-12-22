@@ -70,7 +70,7 @@ let tests = 0
 let chat = ''
 
 const template = gitRepositoryTemplate('harness-diff-edges-', { 'seed.txt': 'seed\n' })
-beforeAll(() => template.build(), 30_000)
+beforeAll(() => template.build())
 afterAll(() => template.dispose())
 
 beforeEach(() => {

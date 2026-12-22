@@ -27,7 +27,7 @@ describe('SQLite startup', () => {
           process.emitWarning('Other warning')
         `,
       ],
-      { encoding: 'utf8', windowsHide: true, timeout: 10_000 },
+      { encoding: 'utf8', windowsHide: true, timeout: 45_000 },
     )
     expect(result.error).toBeUndefined()
     expect(result.status, result.stderr).toBe(0)

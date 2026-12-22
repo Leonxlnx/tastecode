@@ -32,7 +32,7 @@ async function compare(base: string, commit: string, scope = '.') {
 }
 beforeAll(() => {
   template.build()
-}, 30_000)
+})
 afterAll(() => template.dispose())
 beforeEach(() => {
   repo = template.create()

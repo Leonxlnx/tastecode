@@ -60,7 +60,6 @@ describe('owned trees when their owner exits', () => {
         rmSync(directory, { recursive: true, force: true })
       }
     },
-    30_000,
   )
 
   it.runIf(process.platform === 'win32')(
@@ -100,7 +99,6 @@ const wait = setInterval(() => { if (existsSync(${JSON.stringify(file)})) { clea
         rmSync(directory, { recursive: true, force: true, maxRetries: 10 })
       }
     },
-    40_000,
   )
 
   it.skipIf(process.platform === 'win32')('stops the groups it still owns', async () => {

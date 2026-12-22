@@ -346,7 +346,7 @@ describe('continued Codex usage history', () => {
       // Only a cut while copied parent usage is buffered makes the next read start over.
       expect(startedOver, name).toEqual(name === 'plainRollout' ? [] : [5])
     }
-  }, 20_000)
+  })
 
   it('reads the whole rollout again when its saved state is not one it wrote', async () => {
     const filePath = await usageFile(plainRollout.slice(0, 4))

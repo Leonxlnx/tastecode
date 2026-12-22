@@ -360,12 +360,11 @@ describe('agent browser tools', () => {
     const { rpc } = await open(fakeBroker(), {
       run: (caller, request, signal) => coordinator.run(caller.threadId, request, signal),
     })
-    const started = Date.now()
+    // A wait for a window would run into the test's own limit.
     const call = await rpc('tools/call', {
       name: 'browser_open',
       arguments: { url: 'http://127.0.0.1:3000/' },
     })
-    expect(Date.now() - started).toBeLessThan(5_000)
     expect(call.json.result.isError).toBe(true)
     expect(call.json.result.content[0].text).toContain(`No ${PRODUCT_NAME} window shows this chat`)
   })

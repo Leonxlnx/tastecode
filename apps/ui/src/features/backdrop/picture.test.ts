@@ -45,7 +45,7 @@ describe('which files may be a background picture', () => {
     expect(pictureProblem({ type: '', size: 10 })).toMatch(/PNG, JPEG or WebP/)
     expect(pictureProblem({ type: 'image/png', size: 0 })).toMatch(/empty/)
     expect(pictureProblem({ type: 'image/png', size: PICTURE_FILE_MAX + 1 })).toMatch(/50 MB/)
-  }, 20_000) // the first case pays for loading the module; slow on a busy machine
+  }) // the first case pays for loading the module; slow on a busy machine
 
   it('goes by the bytes, not the name', async () => {
     const { looksLikePicture } = await load()

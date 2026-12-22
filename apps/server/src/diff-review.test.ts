@@ -58,7 +58,7 @@ const template = gitRepositoryTemplate('harness-diff-review-', {
 // Built once, before the first test's own hooks, with its own budget for a slow runner.
 beforeAll(() => {
   template.build()
-}, 30_000)
+})
 afterAll(() => template.dispose())
 
 beforeEach(() => {
@@ -269,7 +269,7 @@ describe('structured diff review', () => {
     )
 
     expect(diff.files[0]?.hunks[0]).toMatchObject({ id: accepted.id, decision: 'accept' })
-  }, 15_000)
+  })
 
   it('stores reject as the latest hunk decision', async () => {
     writeFileSync(path.join(repo, 'file.txt'), lines({ 2: 'review twice' }))
@@ -280,7 +280,7 @@ describe('structured diff review', () => {
     diff = await reviewDiffHunk(repo, 'thread-1', diff.version, file.path, hunk.id, 'accept', store)
     await reviewDiffHunk(repo, 'thread-1', diff.version, file.path, hunk.id, 'reject', store)
     expect(store.diffDecision('thread-1', `hunk:${hunk.id}`)).toBe('reject')
-  }, 15_000)
+  })
 
   it('stores reject as the latest file decision', async () => {
     writeFileSync(path.join(repo, 'file.txt'), lines({ 2: 'review twice' }))
@@ -293,7 +293,7 @@ describe('structured diff review', () => {
 
     writeFileSync(path.join(repo, 'file.txt'), lines({ 2: 'review twice' }))
     expect((await readSessionDiff(repo, 'thread-1', store)).files[0]?.decision).toBe('reject')
-  }, 15_000)
+  })
 
   it('rejects only one hunk without changing the index or unrelated work', async () => {
     writeFileSync(path.join(repo, 'file.txt'), lines({ 2: 'reject me', 18: 'keep me' }))

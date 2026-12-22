@@ -4,9 +4,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { ChatItem, HostMessage } from '@yolren/contracts'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Each case scrolls a long chat many times over.
-vi.setConfig({ testTimeout: 20_000 })
-
 // React's act() outside a test renderer.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

@@ -45,7 +45,7 @@ const template = gitRepositoryTemplate('harness-diff-undo-', {
 
 beforeAll(() => {
   template.build()
-}, 30_000)
+})
 afterAll(() => template.dispose())
 
 beforeEach(() => {
@@ -109,7 +109,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     expect(hunks).toHaveLength(3)
     // Put back, it is undecided again rather than shown as undone.
     expect(hunks.map((hunk) => hunk.decision)).toEqual([undefined, undefined, undefined])
-  }, 30_000)
+  })
 
   it('gives a kept hunk its keep back when its undo is put back', async () => {
     writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'kept, then undone' }))
@@ -121,7 +121,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     const back = await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(back.files[0]!.hunks[0]).toMatchObject({ id: hunk.id, decision: 'accept' })
-  }, 30_000)
+  })
 
   it('refuses to put an undo back over lines changed since, and writes nothing', async () => {
     writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 3: 'keep', 20: 'undo me' }))
@@ -134,7 +134,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
       StaleRejectError,
     )
     expect(read('three.txt')).toBe(meanwhile)
-  }, 30_000)
+  })
 
   it('refuses to put an undo back when a line next to it changed, and writes nothing', async () => {
     writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
@@ -147,7 +147,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
       StaleRejectError,
     )
     expect(read('three.txt')).toBe(meanwhile)
-  }, 30_000)
+  })
 
   it('puts an undo back when only lines far from it changed, where they now stand', async () => {
     writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
@@ -161,7 +161,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     expect(read('three.txt')).toBe(
       'added one\nadded two\n' + numbered(40, { 2: 'edited far away', 20: 'undo me' }),
     )
-  }, 30_000)
+  })
 
   it('puts back two undone hunks of one file in either order', async () => {
     const edited = numbered(40, { 5: 'first edit', 30: 'second edit' })
@@ -246,7 +246,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     // The newer one's lines are untouched, so it still goes back.
     await restoreRejectedFiles(repo, 'chat', newer, store)
     expect(read('three.txt')).toBe(numbered(40, { 5: 'written meanwhile', 30: 'second edit' }))
-  }, 30_000)
+  })
 
   it('keeps an LF file LF where Git would write CRLF (core.autocrlf true)', async () => {
     git('config', 'core.autocrlf', 'true')
@@ -258,7 +258,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(read('three.txt')).toBe(edited)
-  }, 30_000)
+  })
 
   it('keeps a CRLF checkout CRLF when the repository keeps LF (core.autocrlf true)', async () => {
     git('config', 'core.autocrlf', 'true')
@@ -270,7 +270,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(read('three.txt')).toBe(edited)
-  }, 30_000)
+  })
 
   it('undoes a hunk when nobody asks to put it back', async () => {
     writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
@@ -281,7 +281,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await reviewDiffHunk(repo, 'chat', diff.version, 'three.txt', hunk.id, 'reject', store)
 
     expect(read('three.txt')).toBe(numbered(40))
-  }, 30_000)
+  })
 
   it('writes nothing outside the chat folder when the chat works in a subfolder', async () => {
     const nested = path.join(repo, 'app')
@@ -305,7 +305,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     expect(rejected!.files).toHaveLength(1)
     expect(path.basename(rejected!.files[0]!.path)).toBe('inside.txt')
     expect(read('three.txt')).toBe(numbered(40, { 20: 'outside the chat folder' }))
-  }, 30_000)
+  })
 
   it('keeps CRLF line endings through an undo and its putting back', async () => {
     const edited = numbered(40, { 3: 'one', 20: 'two', 37: 'three' }, '\r\n')
@@ -316,7 +316,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(read('crlf.txt')).toBe(edited)
-  }, 30_000)
+  })
 
   it('keeps a file without a final newline exactly as it was', async () => {
     writeFileSync(path.join(repo, 'open-end.txt'), 'first\nsecond\nchanged last line')
@@ -326,7 +326,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(read('open-end.txt')).toBe('first\nsecond\nchanged last line')
-  }, 30_000)
+  })
 
   it('undoes a new file as one hunk and puts it back', async () => {
     writeFileSync(path.join(repo, 'made.txt'), 'made by the agent\nsecond\n')
@@ -341,7 +341,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(read('made.txt')).toBe('made by the agent\nsecond\n')
-  }, 30_000)
+  })
 
   it('undoes a deleted file as one hunk and deletes it again when put back', async () => {
     rmSync(path.join(repo, 'gone.txt'))
@@ -356,7 +356,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(existsSync(path.join(repo, 'gone.txt'))).toBe(false)
-  }, 30_000)
+  })
 
   it('undoes a rename with its edit as one action and puts both back', async () => {
     renameSync(path.join(repo, 'old-name.txt'), path.join(repo, 'new-name.txt'))
@@ -374,7 +374,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
 
     expect(existsSync(path.join(repo, 'old-name.txt'))).toBe(false)
     expect(read('new-name.txt')).toBe(numbered(20, { 10: 'renamed edit' }))
-  }, 30_000)
+  })
 
   it('undoes a binary file whole, with no hunks, and puts it back', async () => {
     const changed = Buffer.from([0, 9, 9, 3, 0])
@@ -390,7 +390,7 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     await restoreRejectedFiles(repo, 'chat', rejected, store)
 
     expect(readFileSync(path.join(repo, 'picture.bin'))).toEqual(changed)
-  }, 30_000)
+  })
 
   it('undoes one of 300 hunks in a 20,000-line file and puts it back', async ({ annotate }) => {
     const big = (edits: Record<number, string>) => numbered(20_000, edits)
@@ -469,7 +469,6 @@ describe('undo and put back never go through a symbolic link', () => {
       expect(readlinkSync(path.join(repo, 'cfg'))).toBe(path.join(outside, 'a.json'))
       expect(readFileSync(path.join(outside, 'a.json'), 'utf8')).toBe('shared\n')
     },
-    30_000,
   )
 
   it.skipIf(!canLink)(
@@ -492,6 +491,5 @@ describe('undo and put back never go through a symbolic link', () => {
       )
       expect(readFileSync(path.join(outside, 'x.txt'), 'utf8')).toBe(numbered(10))
     },
-    30_000,
   )
 })

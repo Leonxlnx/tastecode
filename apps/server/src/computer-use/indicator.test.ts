@@ -54,15 +54,13 @@ describe('the desktop indicator', () => {
   })
 
   it('remembers that the desktop said it cannot show this use, until the next notice', async () => {
-    const indicator = new DesktopIndicator(() => {}, 5_000)
+    const indicator = new DesktopIndicator(() => {}, 600_000)
     indicator.set(true)
     expect(indicator.refused()).toBe(false)
     indicator.confirm(1, false)
     expect(indicator.refused()).toBe(true)
     // A later wait for the same use does not sit out the timeout.
-    const started = Date.now()
     expect(await indicator.shown(never)).toBe(false)
-    expect(Date.now() - started).toBeLessThan(1_000)
     // The next use is asked anew.
     indicator.set(false)
     indicator.set(true)

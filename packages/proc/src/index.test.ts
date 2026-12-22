@@ -153,7 +153,7 @@ describe('runCli', () => {
       setTaskkillLauncherForTests()
       rmSync(directory, { recursive: true, force: true, maxRetries: 10 })
     }
-  }, 30_000)
+  })
 
   it('says which limit an unnamed capture missed', async () => {
     const child = spawnCli(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])

@@ -50,7 +50,7 @@ describe('Codex update source', () => {
           promisify(execFile)(path.join(system, 'cmd.exe'), ['/d', '/s', '/c', command], {
             env,
             windowsHide: true,
-            timeout: 15_000,
+            timeout: 45_000,
           })
         expect((await run()).stdout).toContain('standalone-install-test-ok')
         status = 500
@@ -60,7 +60,6 @@ describe('Codex update source', () => {
         await new Promise<void>((resolve) => server.close(() => resolve()))
       }
     },
-    30_000,
   )
 
   it.each(['darwin', 'linux', 'win32'] as const)(

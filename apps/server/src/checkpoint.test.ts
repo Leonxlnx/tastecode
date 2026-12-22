@@ -67,7 +67,7 @@ afterEach(() => {
 // Built once, before the first test's own hooks, with its own budget for a slow runner.
 beforeAll(() => {
   template.build()
-}, 30_000)
+})
 afterAll(() => template.dispose())
 
 describe('takeSnapshot', () => {

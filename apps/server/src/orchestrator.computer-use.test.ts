@@ -206,7 +206,7 @@ async function runningChat(h: ReturnType<typeof harness>) {
   return { chat, session, options }
 }
 
-describe('computer use in a chat', { timeout: 30_000 }, () => {
+describe('computer use in a chat', () => {
   it('is off until the user turns it on, and then offered to every chat', async () => {
     const h = harness()
     expect(h.orchestrator.computerUseStatus()).toEqual({
@@ -915,7 +915,7 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
   })
 })
 
-describe('a provider that ends without ending its turn', { timeout: 30_000 }, () => {
+describe('a provider that ends without ending its turn', () => {
   async function controllingChat(h: ReturnType<typeof harness>) {
     h.orchestrator.setComputerUseEnabled(true)
     const running = await runningChat(h)
@@ -1031,7 +1031,7 @@ describe('a provider that ends without ending its turn', { timeout: 30_000 }, ()
   })
 })
 
-describe('an action under way and input that reaches the chat', { timeout: 30_000 }, () => {
+describe('an action under way and input that reaches the chat', () => {
   /** The typing under way: its signal, and how to let it finish. */
   type Typing = { signal?: AbortSignal; finish?: () => void }
 
@@ -1103,7 +1103,7 @@ describe('an action under way and input that reaches the chat', { timeout: 30_00
   })
 })
 
-describe('computer use when the desktop cannot show its stop key', { timeout: 30_000 }, () => {
+describe('computer use when the desktop cannot show its stop key', () => {
   it('refuses, gives control back, refuses the rest of the turn at once and tries again next turn', async () => {
     // The desktop side as the overlay answers it: "cannot show" while another app holds the key.
     let keyFree = false
@@ -1111,7 +1111,7 @@ describe('computer use when the desktop cannot show its stop key', { timeout: 30
     const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
       notices.push(notice)
       if (notice.using) queueMicrotask(() => desktop.confirm(notice.seq, keyFree))
-    })
+    }, 600_000)
     const h = harness({ indicator: desktop })
     h.orchestrator.setComputerUseEnabled(true)
     const { chat, session, options } = await runningChat(h)
@@ -1121,10 +1121,9 @@ describe('computer use when the desktop cannot show its stop key', { timeout: 30
     expect((await shot).isError).toBe(true)
     expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
 
-    const started = Date.now()
+    // Refused at once: a new wait for the desktop would run into the test's own limit.
     const click = await tool(options, 'computer_click', { x: 1, y: 1 })
     expect(click.isError).toBe(true)
-    expect(Date.now() - started).toBeLessThan(1_500)
     expect(asks(h.events)).toHaveLength(1)
     expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
       [1, true],

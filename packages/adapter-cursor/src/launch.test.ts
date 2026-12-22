@@ -55,7 +55,7 @@ describe('Cursor Windows launcher', () => {
 
   // Speed is not what this proves: creating its eleven folders and files took more than 5 s
   // once on a hosted Windows runner whose disk was busy, so it has a wider budget.
-  it('picks the newest complete version the way cursor-agent.ps1 does', { timeout: 30_000 }, () => {
+  it('picks the newest complete version the way cursor-agent.ps1 does', () => {
     // 2026.7.9 sorts after 2026.07.23 as text; the shim compares dates.
     install('2026.7.9-0a1b2c')
     install('2026.07.23-e383d2b')

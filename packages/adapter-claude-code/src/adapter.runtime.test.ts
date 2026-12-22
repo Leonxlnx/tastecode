@@ -152,7 +152,7 @@ describe('Claude runtimes', () => {
     expect(cli.events).toContainEqual(expect.objectContaining({ type: 'approval.requested' }))
     expect(cli.commands.map((command) => command.name)).toContain('review')
     expect(cli.servers.map((server) => server.id)).toContain('fixture')
-  }, 30_000)
+  })
 
   const SENTENCES = {
     '400':
@@ -227,7 +227,6 @@ describe('Claude runtimes', () => {
         await adapter.dispose()
       }
     },
-    30_000,
   )
 
   it('passes the same session flags through claude -p', async () => {
@@ -270,7 +269,7 @@ describe('Claude runtimes', () => {
       ]),
     )
     expect(cli).toContain(`--plugin-dir=${path.join(tmpdir(), 'tastecode default skills')}`)
-  }, 30_000)
+  })
 
   it('creates a resumed session that claude -p has no transcript for, as through the SDK', async () => {
     const resume = async (runtime: ClaudeRuntime) => {
@@ -298,7 +297,7 @@ describe('Claude runtimes', () => {
     const cli = await resume('cli')
     expect(shapeOf(cli)).toEqual(['--resume=<id>', '--session-id=<id>'])
     expect(shapeOf(cli)).toEqual(shapeOf(sdk))
-  }, 30_000)
+  })
 
   it('starts claude -p itself, without the SDK entrypoint or the host NODE_OPTIONS', async () => {
     const sdk = await exercise('sdk')
@@ -324,7 +323,7 @@ describe('Claude runtimes', () => {
         .map((arg) => arg.replace(/^--session-id=.*/, '--session-id=<new>'))
         .sort()
     expect(flags(session(cli.launches))).toEqual(flags(session(sdk.launches)))
-  }, 30_000)
+  })
 
   it("reads a project's commands and MCP servers through claude -p as through the SDK", async () => {
     const discover = async (runtime: ClaudeRuntime) => {
@@ -341,7 +340,7 @@ describe('Claude runtimes', () => {
     expect(cli.inventory).toEqual(sdk.inventory)
     expect(cli.inventory.commands.map((command) => command.name)).toContain('review')
     expect(cli.launch.argv[0]).toBe('-p')
-  }, 15_000)
+  })
 
   it('reads plan limits through claude -p when the sessions run through it', async () => {
     const read = async (runtime: ClaudeRuntime) => {
@@ -359,7 +358,7 @@ describe('Claude runtimes', () => {
     expect(cli.limits).toMatchObject({ limits: [expect.objectContaining({ usedPercent: 12 })] })
     expect(cli.launch.argv[0]).toBe('-p')
     expect(sdk.launch.argv).not.toContain('-p')
-  }, 15_000)
+  })
 
   it('carries a chat on by itself when work it left running ends, through either runtime', async () => {
     const run = async (runtime: ClaudeRuntime) => {
@@ -408,5 +407,5 @@ describe('Claude runtimes', () => {
         )
     expect(said(0, ends[0]!)).toEqual(['assistant: Waiting for the check.'])
     expect(said(ends[0]!, sdk.length)).toEqual(['assistant: Hello there'])
-  }, 30_000)
+  })
 })

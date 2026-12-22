@@ -43,4 +43,4 @@ it('waits for a real Node child to flush through the shutdown IPC channel', asyn
     await supervisor.stop()
     await rm(directory, { recursive: true, force: true })
   }
-}, 10_000)
+})

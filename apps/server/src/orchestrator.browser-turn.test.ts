@@ -145,7 +145,7 @@ async function chatInAskFirst() {
   return { orchestrator, chat, session, browser, turn, ask, step, cards, reasons, settle }
 }
 
-describe('one Browser card per turn', { timeout: 30_000 }, () => {
+describe('one Browser card per turn', () => {
   it('lets the open card cover the next looking steps on its site', async () => {
     const c = await chatInAskFirst()
     const open = c.ask('browser_open', { url: 'https://example.com/a' })

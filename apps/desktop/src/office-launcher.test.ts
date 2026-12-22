@@ -109,7 +109,7 @@ describe.runIf(process.platform === 'win32')('readSigner on this machine', () =>
     const signer = await readSigner(powershell(), script)
     expect(signer?.status).toBe('Valid')
     expect(isOfficeLauncher('.docx', `"${powershell()}" "Microsoft Word"`, signer)).toBe(false)
-  }, 30000)
+  })
 
   it('refuses a planted unsigned look-alike under the launcher name', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'office-launcher-'))
@@ -121,11 +121,11 @@ describe.runIf(process.platform === 'win32')('readSigner on this machine', () =>
     await expect(
       officeOpens('.docx', read, (program) => readSigner(program, script)),
     ).resolves.toBe(false)
-  }, 30000)
+  })
 
   it('gives nothing for a program that is not there', async () => {
     await expect(readSigner('C:\\no\\such\\cvh.exe', script)).resolves.toBeNull()
-  }, 30000)
+  })
 
   // Office Starter 2010 is installed on the machine this was written on; elsewhere this is skipped.
   it.runIf(existsSync(CVH) && existsSync(SFTDDE))(
@@ -233,7 +233,7 @@ describe('startProgram', () => {
     } finally {
       delete process.env.HARNESS_PROBE_FOR_TEST
     }
-  }, 20000)
+  })
 
   it('refuses a program that is not a full path', async () => {
     await expect(startProgram('-n.exe', ['/x'])).resolves.toBe('not a full path')
@@ -282,6 +282,5 @@ describe('starterCommand', () => {
       expect(commandParts(derived)?.program.toLowerCase()).toBe(CVH.toLowerCase())
       expect(isOfficeLauncher('.xlsx', derived, await readSigner(CVH, script))).toBe(true)
     },
-    30000,
   )
 })

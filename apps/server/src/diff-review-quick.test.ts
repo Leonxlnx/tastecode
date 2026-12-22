@@ -42,7 +42,7 @@ const template = gitRepositoryTemplate('harness-diff-quick-', {
   'other.txt': numbered(20),
 })
 
-beforeAll(() => template.build(), 30_000)
+beforeAll(() => template.build())
 afterAll(() => template.dispose())
 
 beforeEach(() => {
