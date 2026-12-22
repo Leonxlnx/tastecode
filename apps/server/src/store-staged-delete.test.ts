@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { CleanUpThread } from './clean-up-thread.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 import {
@@ -20,6 +21,8 @@ const roots: string[] = []
 beforeEach(() => {
   // Deletes stamp when a chat left its session; every copy gets the same time.
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  // Without its thread (clean-up-thread.test.ts) every turn runs here, where a test can hold it.
+  vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
 })
 afterEach(() => {
   vi.restoreAllMocks()

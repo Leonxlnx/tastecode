@@ -85,6 +85,7 @@ export class ThreadDeletes {
   #mark: StatementSync | undefined
   #unmark: StatementSync | undefined
   #marked: StatementSync | undefined
+  #marks: StatementSync | undefined
   #searchEnd: StatementSync | undefined
   #searchLeftovers: StatementSync | undefined
   #nextEvents: StatementSync
@@ -182,12 +183,22 @@ export class ThreadDeletes {
     } catch {
       // Read past such marks below; the next start tries again.
     }
-    for (const row of db
-      .prepare(`SELECT thread_id FROM thread_deletions WHERE thread_id NOT IN (${live})`)
-      .all()) {
-      this.#pending.add(String((row as { thread_id: unknown }).thread_id))
-    }
-    if (this.#pending.size > 0) this.#jobs.push(newJob([...this.#pending]))
+    this.#marks = db.prepare(
+      `SELECT thread_id FROM thread_deletions WHERE thread_id NOT IN (${live})`,
+    )
+    this.followMarks()
+  }
+
+  /**
+   * Goes by the marks on disk, which the server and its clean-up thread share: one deletes the
+   * rows of a chat the other marked, and a new chat that took a deleted chat's id has no mark.
+   */
+  followMarks(): void {
+    if (!this.#marks) return
+    const marked = this.#marks.all().map((row) => String((row as { thread_id: unknown }).thread_id))
+    if (marked.length === this.#pending.size && marked.every((id) => this.#pending.has(id))) return
+    this.#pending = new Set(marked)
+    this.#jobs = marked.length > 0 ? [newJob(marked)] : []
   }
 
   /** Chats whose rows are still being deleted. Empty nearly always. */
@@ -226,11 +237,12 @@ export class ThreadDeletes {
 
   /** One transaction of some `STEP_MS`, at most `budget` cost units. Whether work is left. */
   runTurn(budget = THREAD_DELETE_TURN_BUDGET): boolean {
-    if (this.#jobs.length === 0) return false
     const finished: string[] = []
-    const until = performance.now() + STEP_MS
     this.#db.exec('BEGIN IMMEDIATE')
     try {
+      // Inside the transaction, so that no new chat takes one of the ids before its end.
+      this.followMarks()
+      const until = performance.now() + STEP_MS
       let left = budget
       while (left > 0 && this.#jobs.length > 0) {
         const job = this.#jobs[0]!

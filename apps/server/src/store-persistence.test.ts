@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CleanUpThread } from './clean-up-thread.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -418,6 +419,7 @@ describe('durable history ownership', () => {
       // hundred rows were one transaction, which held a loaded computer for up to 10 s.
       let clock = 0
       const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+      const thread = vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
       let pauses = 0
       try {
         const removed = await store.removeReplacedImports(async () => {
@@ -429,6 +431,7 @@ describe('durable history ownership', () => {
         expect(links(location)).toHaveLength(31 - removed)
       } finally {
         now.mockRestore()
+        thread.mockRestore()
       }
       stores.splice(stores.indexOf(store), 1)
       const next = new Store(location)

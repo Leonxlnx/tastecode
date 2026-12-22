@@ -108,9 +108,17 @@ export class SupersededEvents {
     this.#dropSnapshot.run(previous.seq, threadId, seq, event.item.id)
   }
 
+  cleanUpNeeded(): boolean {
+    return this.#cleanUpSaved() !== 'done'
+  }
+
+  #cleanUpSaved(): string | undefined {
+    return (this.#readSetting.get(CLEANUP_SETTING) as { value: string } | undefined)?.value
+  }
+
   /** The turn patches the next slices drop, so they can be read before: each may be megabytes. */
   upcoming(): number[] {
-    const saved = (this.#readSetting.get(CLEANUP_SETTING) as { value: string } | undefined)?.value
+    const saved = this.#cleanUpSaved()
     if (saved === 'done') return []
     const rows = this.#diffsAfter.all(Number(saved) || 0, SLICE_ROWS) as DiffRow[]
     return rows.flatMap((row) =>
@@ -123,7 +131,7 @@ export class SupersededEvents {
    * there is more to do. The place it got to in the turn patches is saved with it.
    */
   cleanUpSlice(): boolean {
-    const saved = (this.#readSetting.get(CLEANUP_SETTING) as { value: string } | undefined)?.value
+    const saved = this.#cleanUpSaved()
     if (saved === 'done') return false
     if (Number(this.#dropRestoreUndo.run().changes) > 0) return true
     this.#db.exec('BEGIN IMMEDIATE')

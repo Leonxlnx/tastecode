@@ -68,9 +68,9 @@ import {
   HISTORY_STATE_EVENT_TYPES,
   type HistoryTailRows,
 } from './history-tail.js'
-import { BackgroundCheckpoints, type Written } from './background-checkpoints.js'
-import { oneTurn, Pace, STEP_MS, type Pause } from './clean-up-steps.js'
-import { READ_AHEAD_ROWS, ReadAhead } from './read-ahead.js'
+import { oneTurn, STEP_MS, type Pause } from './clean-up-steps.js'
+import { CleanUpThread } from './clean-up-thread.js'
+import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
@@ -397,11 +397,10 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
   return Array.from(rowIds.subarray(start, end))
 }
 
-/** Turns a chat's delete takes before a thread reads its rows ahead: starting one takes longer. */
-const THREAD_DELETE_TURNS_ALONE = 10
-
-/** Every type `history_state_events` holds, for a statement that names them all. */
-const HISTORY_STATE_TYPES = JSON.stringify([...HISTORY_STATE_EVENT_TYPES])
+/** Steps of a chat's delete the server does itself while they are quick: a thread starts slower. */
+const QUICK_DELETE_STEPS = 10
+/** How long a write waits for a step of the clean-up thread, which locks the database. */
+const CLEAN_UP_BUSY_MS = 30_000
 
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
@@ -976,8 +975,6 @@ const REPLAY_SNAPSHOT_CACHE_LIMIT = 64
 // Disk snapshots duplicate a thread's compacted replay. Recently written threads
 // keep one; an older or closed thread rebuilds its replay from the log when reopened.
 const REPLAY_SNAPSHOT_DISK_LIMIT = REPLAY_SNAPSHOT_CACHE_LIMIT
-/** Rows of the retired queue mutation log one statement removes at most. */
-const QUEUED_TURN_LOG_DRAIN_BATCH = 10_000
 const REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT = 16 * 1024 * 1024
 // A replay is saved after the answer it was built for has gone out: writing a large chat's
 // replay held its cold open for 257 ms of SQLite work before the reply could leave.
@@ -1168,7 +1165,6 @@ export class Store {
    * written once per run, also while two items stream in turns.
    */
   #historyDeltaRuns = new Map<string, Set<string>>()
-  #checkpoints: BackgroundCheckpoints
 
   /** `:memory:` in tests; a file under the user's data directory in the app. */
   constructor(location: string) {
@@ -1193,7 +1189,6 @@ export class Store {
     this.#db.exec('PRAGMA synchronous = NORMAL')
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec(SCHEMA)
-    this.#checkpoints = new BackgroundCheckpoints(this.#db, location, () => this.#closed)
     this.#readSidebarSettings = this.#db.prepare(
       `SELECT mode, auto_settle_days FROM sidebar_settings WHERE id = 1`,
     )
@@ -2540,92 +2535,48 @@ export class Store {
   #deleteImportedEvents(seqs: readonly number[]): void {
     if (seqs.length === 0) return
     const list = JSON.stringify(seqs)
-    for (const statement of [
-      'DELETE FROM session_search WHERE rowid IN (SELECT value FROM json_each(?))',
-      // With the types the whole key is known. By chat and sequence alone, each removed row
-      // read every state row of its chat.
-      `DELETE FROM history_state_events WHERE (thread_id, type, seq) IN
-         (SELECT thread_id, type.value, seq FROM events, json_each('${HISTORY_STATE_TYPES}') type
-          WHERE seq IN (SELECT value FROM json_each(?)))`,
-      'DELETE FROM events WHERE seq IN (SELECT value FROM json_each(?))',
-    ])
-      this.#db.prepare(statement).run(list)
+    for (const statement of DELETE_IMPORTED_EVENTS) this.#db.prepare(statement).run(list)
   }
 
-  /**
-   * Older builds appended every queue change to queued_turn_events, which nothing ever
-   * read. Removes it like the other left-overs, in short steps.
-   */
+  /** Removes a log of older builds that nothing ever read. */
   async removeQueuedTurnLog(pause: Pause = oneTurn): Promise<void> {
-    const remove = this.#db.prepare(
-      `DELETE FROM queued_turn_events WHERE seq IN
-         (SELECT seq FROM queued_turn_events ORDER BY seq LIMIT ?)`,
-    )
-    const pace = new Pace(QUEUED_TURN_LOG_DRAIN_BATCH)
-    while (!this.#closed) {
-      const began = performance.now()
-      if (Number(remove.run(pace.rows).changes) < pace.rows) return
-      pace.took(performance.now() - began)
-      await pause()
-    }
+    await this.#cleanUp('queuedTurnLog', pause)
+  }
+
+  /** Removes the imported entries that a later read replaced. Returns how many went. */
+  removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
+    return this.#cleanUp('replacedImports', pause)
   }
 
   /**
-   * Builds before 0.6.4 kept every replaced imported entry, marked inactive. One Codex
-   * chat that was read twenty times held 2.4 GB of them. Removes them in steps of a few
-   * milliseconds with a `pause` after each, so an answer is not held up; a start resumes
-   * what a quit left. Returns how many went.
+   * Runs a clean-up (clean-ups.ts) to its end, in short steps with a `pause` after each. A
+   * thread does them, so that no request waits for the disk with them; the server only does the
+   * first ones of a chat's delete, while they are quick. A start resumes what a quit left.
+   * Returns how much went.
    */
-  removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
-    const replaced = this.#db.prepare(
-      `SELECT event_seq FROM provider_history_events
-       WHERE active = 0 AND event_seq > ? ORDER BY event_seq LIMIT ?`,
-    )
-    let through = 0
-    const next = (limit: number) =>
-      sqliteRows<{ event_seq: SqliteInteger }>(replaced, through, limit).map((row) =>
-        Number(row.event_seq),
-      )
-    const pace = new Pace(READ_AHEAD_ROWS)
-    return this.#cleanUp(async (written, ahead) => {
-      let removed = 0
-      while (!this.#closed) {
-        const read = await ahead.events(next(READ_AHEAD_ROWS))
-        if (read === 0 || this.#closed) break
-        removed += this.#transaction(() => {
-          const began = performance.now()
-          let gone = 0
-          for (let at = began; gone < read && at - began < STEP_MS;) {
-            const seqs = next(Math.min(pace.rows, read - gone))
-            if (seqs.length === 0) break
-            this.#deleteImportedEvents(seqs)
-            through = seqs.at(-1)!
-            gone += seqs.length
-            pace.took(performance.now() - at)
-            at = performance.now()
-          }
-          return gone
-        })
-        await written()
+  async #cleanUp(name: CleanUpName, pause: Pause): Promise<number> {
+    const here = new CleanUps(this.#db, this.#threadDeletes)
+    if (!here.needed(name)) return 0
+    this.#db.exec(`PRAGMA busy_timeout = ${CLEAN_UP_BUSY_MS}`)
+    const thread = new CleanUpThread(this.location)
+    let quick = name === 'deletedChats'
+    let removed = 0
+    try {
+      for (let steps = 1; !this.#closed; steps += 1) {
+        const began = performance.now()
+        let step = quick ? undefined : await thread.step(name)
+        if (this.#closed) break
+        if (step) this.#threadDeletes.followMarks()
+        else step = here.step(name)
+        removed += step.removed
+        if (!step.more) break
+        quick &&= steps < QUICK_DELETE_STEPS && performance.now() - began < 2 * STEP_MS
         await pause()
       }
-      return removed
-    })
-  }
-
-  /**
-   * Runs a clean-up that deletes for long. Threads read its rows first and copy the log behind
-   * it, so its own short steps wait for no disk.
-   */
-  async #cleanUp<Result>(
-    work: (written: Written, ahead: ReadAhead) => Promise<Result>,
-  ): Promise<Result> {
-    const ahead = new ReadAhead(this.location)
-    try {
-      return await this.#checkpoints.during((written) => work(written, ahead))
     } finally {
-      await ahead.stop()
+      await thread.stop()
     }
+    return removed
   }
 
   /**
@@ -3639,33 +3590,14 @@ export class Store {
     }
   }
 
-  #runThreadDeletes(): Promise<void> {
-    return this.#cleanUp(async (written, ahead) => {
-      for (let turn = 0; ; turn += 1) {
-        // A short chat is gone before a thread has started.
-        if (turn >= THREAD_DELETE_TURNS_ALONE && !this.#closed)
-          await ahead.events(this.#threadDeletes.nextEvents(READ_AHEAD_ROWS))
-        if (this.#closed) throw new Error('The store closed before deleted chats were removed.')
-        if (!this.#threadDeletes.runTurn()) return
-        await written()
-        await this.#threadDeletePause()
-      }
-    })
+  async #runThreadDeletes(): Promise<void> {
+    await this.#cleanUp('deletedChats', () => this.#threadDeletePause())
+    if (this.#closed) throw new Error('The store closed before deleted chats were removed.')
   }
 
-  /**
-   * Removes the turn patches an earlier build kept beside the newest one, in short transactions
-   * with a `pause` after each. A quit in between leaves the rest to the next start.
-   */
-  cleanUpSupersededEvents(pause: Pause): Promise<void> {
-    return this.#cleanUp(async (written, ahead) => {
-      while (!this.#closed) {
-        await ahead.events(this.#superseded.upcoming())
-        if (this.#closed || !this.#superseded.cleanUpSlice()) return
-        await written()
-        await pause()
-      }
-    })
+  /** Removes the turn patches an earlier build kept beside the newest one. */
+  async cleanUpSupersededEvents(pause: Pause): Promise<void> {
+    await this.#cleanUp('supersededEvents', pause)
   }
 
   /** Whether the chat was deleted and its rows are still being removed. */
