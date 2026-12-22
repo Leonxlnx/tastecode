@@ -53,7 +53,7 @@ pnpm dev
 ```
 
 `pnpm dev` starts the local server (`127.0.0.1:4311`), the interface from `apps/ui` (Vite on
-`127.0.0.1:5184`) and the desktop shell. On `dev` the interface is the designer's new one, which
+`127.0.0.1:5184`) and the desktop shell; `pnpm dev --isolated` runs beside the installed app. On `dev` the interface is the designer's new one, which
 replaced the previous interface (`apps/web`, deleted) on 2026-12-08; the published beta above still
 has the previous one. See [the designer's interface](./docs/luneri-ui-import.md).
 
@@ -81,7 +81,6 @@ your home folder name. Builds without a feedback inbox hide every entry point.
 | [Providers](./docs/PROVIDERS.md)                   | Integration model and provider matrix              |
 | [Design Agent](./docs/DESIGN-AGENT.md)             | Design Mode behavior and acceptance criteria       |
 | [Designer's interface](./docs/luneri-ui-import.md) | The interface in apps/ui: import, edits, re-import |
-| [UI handoff](./docs/UI-HANDOFF.md)                 | The previous interface's invariants (history)      |
 | [Roadmap](./docs/ROADMAP.md)                       | Product milestones                                 |
 | [Credits](./CREDITS.md)                            | Contributors and project references                |
 | [Third-party notices](./THIRD_PARTY_NOTICES.md)    | Dependency and attribution audit                   |

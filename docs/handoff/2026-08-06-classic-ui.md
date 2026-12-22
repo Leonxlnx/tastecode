@@ -1,12 +1,15 @@
 # UI handoff
 
+> History, do not act on this: a snapshot of its date. What is true today is in the documents
+> [AGENTS.md](../../AGENTS.md) names, and in GitHub's issues and pull requests.
+
 State of the chat surface, the invariants that hold it together, and what is still open.
 Written after the 2026-08-06 overnight session (PRs #298–#367, 73 merged) so the next
 session can pick the work up without re-deriving any of it.
 
 **Status 2026-12-08: this describes the classic client (`apps/web`), which is deleted on
 `dev`.** The interface is now the designer's (`apps/ui`, see
-[luneri-ui-import.md](./luneri-ui-import.md) and his rules in `apps/ui/DESIGN.md`). The
+[luneri-ui-import.md](../luneri-ui-import.md) and his rules in `apps/ui/DESIGN.md`). The
 client-side invariants and names below (`.thread-shell`, `App.tsx`, `Sidebar`, `StageHeader`,
 the virtualized rows, Shiki) belong to the deleted client and are kept as history and as lessons
 for the new one. The invariants that live in `AGENTS.md` and `rules/security.md`, and the

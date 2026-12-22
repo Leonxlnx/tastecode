@@ -1,5 +1,8 @@
 # TasteCode: current state (2026-10-11)
 
+> History, do not act on this: a snapshot of its date. What is true today is in the documents
+> [AGENTS.md](../../../AGENTS.md) names, and in GitHub's issues and pull requests.
+
 Written at Leon's request so that any new Claude Code session, on any machine, can pick up
 the work without the claude.ai project it was done in. It updates the 2026-10-09 handoff,
 `docs/CLAUDE-HANDOFF.md`, which exists on `nightly` only (from `main`, read it with

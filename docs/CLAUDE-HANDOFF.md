@@ -1,5 +1,8 @@
 # TasteCode and Design reference library: Claude handoff
 
+> History, do not act on this: a snapshot of its date. What is true today is in the documents
+> [AGENTS.md](../AGENTS.md) names, and in GitHub's issues and pull requests.
+
 Prepared at Leon's explicit request on **2026-10-09 (Europe/Berlin)**. This is an intentional exception to the repository's usual prohibition on handoff snapshots. It records this long-running work and the independently checked current state so another agent can take over. It is not a new product specification or a claim that every open issue is solved. Recheck live GitHub state before acting.
 
 ## 1. Read this first

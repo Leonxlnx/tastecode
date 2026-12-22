@@ -17,7 +17,7 @@ desktop renderer · web     phone (Expo + UIKit)       thin clients
         │  req/res { id, method, params } · push { channel, sequence, data }
    core server (Node, local, long-lived)
         │  orchestration · adapters · SQLite event log · checkpoints · worktrees · PTY
-   codex app-server · ACP agents · CLI adapters · direct API
+   codex app-server · ACP agents · CLI adapters
 ```
 
 Why not just do it in Electron's main process:
@@ -238,12 +238,10 @@ on `archive/rust-rewrite-2026-08-15`; it is not part of `main`.
 
 ### Embedded browser previews
 
-_Status 2026-12-08 on `dev`:_ the designer's Browser tool is a `<webview>` in the desktop app
-(an iframe in a plain browser), and main hardens it with the same `configureEmbeddedBrowser`
-policy. The browser annotations, the agent-driven tab and the recently used pages described
-below were the classic client's renderer code and are not in his interface yet; the agent's
-browser returns as a draft package, and until it lands the engine does not announce browser
-tools to agents.
+The designer's Browser tool is a `<webview>` in the desktop app (an iframe in a plain browser),
+and main hardens it with the same `configureEmbeddedBrowser` policy. The rules below were written
+for the classic client; his interface keeps them for page notes (`features/browser`) and for the
+agent's tab (`engine/browser`).
 
 **Page previews use a renderer-owned Electron `<webview>` guest, never an iframe or an
 operating-system webview.** Before attachment, the main process strips preload access, assigns a
@@ -386,20 +384,20 @@ updates. Channels need a real stable line first, at v1 at the earliest.
 
 ## Stack
 
-|                    |                                                                      |                                                                                                                                  |
-| ------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Language / runtime | TypeScript 5.9.3, Node 24 LTS                                        | One language across the server, adapters, interface, and desktop shell                                                           |
-| Monorepo           | pnpm workspaces + Vite                                               | pnpm's store keeps worktree-heavy development cheap                                                                              |
-| Desktop            | Electron 43                                                          | One Chromium renderer across macOS and Windows                                                                                   |
-| UI                 | React 19 with the React Compiler, Vite 8 (`apps/ui`, the designer's) | Shared renderer behavior and app-owned controls                                                                                  |
-| Chat list          | The whole chat drawn; earlier turns asked for near the top           | No virtualization in the designer's interface yet (the classic client used TanStack Virtual, end-anchored)                       |
-| Markdown           | His own reader into React elements, never HTML                       | Streamed text, unclosed code blocks; no syntax highlighting yet (the classic client used Streamdown + Shiki's JavaScript engine) |
-| Code editor        | CodeMirror 6 (Files)                                                 | Edit, save, create and rename project files in the right panel                                                                   |
-| Styling            | CSS token layer (light only for now)                                 | Themes, geometry, density, and motion remain app-owned                                                                           |
-| State              | React external stores (`useSyncExternalStore`) fed by the engine     | The engine turns server events into his chat items                                                                               |
-| DB                 | Node SQLite, WAL, FTS5                                               | Append-only events and rebuildable read models remain unchanged                                                                  |
-| PTY                | `node-pty`                                                           | The shared process layer handles Unix PTYs and Windows ConPTY                                                                    |
-| Tests              | Vitest + live Electron checks                                        | Captured provider frames and platform runs remain the final contract                                                             |
+|                    |                                                                       |                                                                                    |
+| ------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Language / runtime | TypeScript 5.9.3, Node 24 LTS                                         | One language across the server, adapters, interface, and desktop shell             |
+| Monorepo           | pnpm workspaces + Vite                                                | pnpm's store keeps worktree-heavy development cheap                                |
+| Desktop            | Electron 43                                                           | One Chromium renderer across macOS and Windows                                     |
+| UI                 | React 19 with the React Compiler, Vite 8 (`apps/ui`, the designer's)  | Shared renderer behavior and app-owned controls                                    |
+| Chat list          | Only the turns near the view are drawn (`apps/ui/src/chat/window.ts`) | A long chat costs no more per frame than a short one                               |
+| Markdown           | His own reader into React elements, never HTML                        | Streamed text, unclosed code blocks; colours from the CodeMirror grammars, no WASM |
+| Code editor        | CodeMirror 6 (Files)                                                  | Edit, save, create and rename project files in the right panel                     |
+| Styling            | CSS token layer, light and dark                                       | Themes, geometry, density, and motion remain app-owned                             |
+| State              | React external stores (`useSyncExternalStore`) fed by the engine      | The engine turns server events into his chat items                                 |
+| DB                 | Node SQLite, WAL, FTS5                                                | Append-only events and rebuildable read models remain unchanged                    |
+| PTY                | `node-pty`                                                            | The shared process layer handles Unix PTYs and Windows ConPTY                      |
+| Tests              | Vitest against the sources + live Electron checks                     | Captured provider frames and platform runs remain the final contract               |
 
 **On Effect-TS:** T3 Code uses it throughout and it genuinely fits this problem. We don't
 adopt it for v1 — the learning curve colors every signature and with two developers the
@@ -496,23 +494,19 @@ minutes; opening the model picker always requests live discovery. Cached models 
 per-launch sign-in check.
 
 **Tier 3 will break** — it's coupled to someone else's output shape. Each Tier 3 adapter
-needs a declared version range, a CI contract test that runs the real binary, graceful
+needs a declared version range, tests against output captured from the real binary, graceful
 degradation to an `unknown` item (never a crash, never silent loss), and a visible
 "untested version" banner.
 
 Checkpoints, worktrees, cost accounting and search live **above** the adapters, implemented
 once. Git checkpoints work identically regardless of which engine made the change.
 
-**Branch scope (2026-10-03).** `main` ships only the Codex, Claude Code and Grok adapters.
-Every other adapter in this document, the ACP agent roster and the direct API runtime exist
-only on `nightly`; on `main`, `packages/adapter-acp` remains solely as the protocol client
-behind project-enabled Grok MCP sessions. The decisions below still bind both branches.
-
 **Each build offers the providers of its edition (2026-11-01).** Promotions `dev` → `nightly`
 → `main` merge whole branches, so the provider code on `dev` reaches `main` with a promotion;
 the build, not the branch, decides what a user is offered. A release build offers exactly Claude Code, Codex,
 Grok and Cursor (Antigravity left it on 2026-11-03: its consumer plans do not allow wrapping
-`agy` in another app); a dev build offers every provider. The edition is decided at
+`agy` in another app); a dev build offers the v1 roster (`DEV_V1_PROVIDERS`: those four plus
+OpenCode and Antigravity). The edition is decided at
 package time through electron-builder `extraMetadata`: `dist` and `dist:dir` write
 `tastecodeEdition=dev` into the packaged `package.json`, and `dist:release` writes nothing.
 Desktop main reads that field; a missing, unknown or unreadable value means release, so a
@@ -527,7 +521,7 @@ base-branch switch, and in the custom-harness listing. The renderer only follows
 `providers.list`; shared code never checks a provider by name. The release asset check refuses
 a package whose `tastecodeEdition` is anything other than `release`.
 
-**The product must work with only a direct API provider configured.** TasteCode owns the
+**The product works whichever provider the user has.** TasteCode owns the
 shared session model, persistence, orchestration, queueing, review, worktrees, terminal and
 UI. Provider integrations supply inference and declare optional capabilities; they do not
 own shared product behavior. New features are designed against the internal contracts
@@ -542,16 +536,12 @@ The side event channel and transcript are independent, the row stays out of proj
 and search, and closing the panel disposes and deletes it. A provider may expose native fork,
 but shared Side chat semantics cannot depend on that optional capability.
 
-**Direct model API connections were removed (2026-10-20).** TasteCode no longer stores API
-keys or runs chats on them itself. Its own small agent loop (four workspace tools, a 64 KiB
-request budget) made a key-backed chat a far weaker agent than any CLI, and the OpenCode-backed
-replacement tried the same day was dropped before it shipped. To use their own key, users sign
-in to OpenCode with it and chat through the OpenCode provider. The `api` provider id and the
-`connections.*` methods remain in `packages/contracts` until a contracts change removes them;
-the server answers those methods as unknown, and a saved API chat stays readable but cannot
-start again. The principle above, and the matching hard rule in `AGENTS.md`, named the direct
-API provider as the one every shared feature is checked against; which provider takes that
-place is Leon's decision.
+**Direct model API connections were removed (2026-10-20).** TasteCode stores no API keys and runs
+no chats on them itself: its own small agent loop made a key-backed chat a far weaker agent than
+any CLI. A user's own key runs through OpenCode's sign-in. The `api` provider id and the
+`connections.*` methods remain in `packages/contracts` until a contracts change removes them; the
+server answers those methods as unknown, and a saved API chat stays readable but cannot start
+again.
 
 _Rejected:_ ACP-only (gives up Codex's richest-in-class surface) · native-only (caps us at
 4 engines) · a TasteCode agent loop as the only integration path (throws away richer vendor
@@ -833,19 +823,14 @@ most disposable process) · whole-DB encryption (the DB holds no credentials by 
 
 ---
 
-### Direct API request retention
-
-Removed with API connections on 2026-10-20.
-
 ## Long threads must feel instant
 
 Threads exceed 200 messages of streamed markdown, code, diffs and tool output. This is the
 hardest problem in the client and it decides whether the app feels premium or cheap.
 
-_Status 2026-12-08 on `dev`:_ the rules below were implemented in the classic client, which is
-deleted. The designer's interface does not follow all of them yet: it draws an opened chat whole
-(no virtualization), asks for earlier turns near the top and for all of them when find opens, and
-has no syntax highlighting. The rules stay the target for it; its budgets are not measured yet.
+The rules were found in the classic client. The designer's interface keeps them in its own way:
+rule 1 in `apps/ui/src/chat/window.ts`, rule 3 in `highlight.ts` and `CodeBlock.tsx`; find in chat
+draws every turn, because it searches the page. The budgets are not measured there yet.
 
 Agent chat is harder than normal chat because **rows resize hundreds of times per turn while
 streaming** — naive virtualization re-measures on every delta and the viewport walks upward.
@@ -854,29 +839,18 @@ expensive, markdown arrives incomplete, and history is prepended.
 
 The rules that solve it:
 
-1. **End-anchored virtualization.** TanStack Virtual with `anchorTo: 'end'`, stable item
-   keys (never index), cached size estimates. Follow-on-append **switches off the moment the
+1. **End-anchored window.** Only the turns near the view are in the page, with stable keys (never
+   an index); a space as tall as they last were stands for the others. Follow-on-append **switches off the moment the
    user scrolls away**, with a "jump to latest" affordance.
 2. **A completed message is immutable and renders exactly once.** Streaming deltas append to
    a separate live-tail component — the only thing re-rendering during a turn. No context, no
    store subscription, no inline lambdas inside the message subtree.
-3. **Two-phase code blocks.** Cheap CSS treatment instantly, Shiki from a worker swapped in
-   after, identical layout box so nothing reflows. Only the languages we load; cache by
-   content hash. Grammar regexes scan one-byte copies of Latin-1 lines: a line cut from a
-   reply or patch with one em dash anywhere is stored two bytes wide, and V8 tokenized it
-   about half as fast in Electron 43. Copying whole blocks was rejected because one wide
-   character inside the block defeats it.
-   Completed fences above 32 KiB keep all source lines mounted while decorative token DOM
-   is applied in 12-line animation-frame batches. Repeated foreground colors inherit from
-   their line; tokens with attributes or other styles retain their elements. Simple complete
-   fences skip Markdown/HTML AST construction; complex fences retain Streamdown parsing.
-   Plain chunks reserve their full line height in one layout box, and adjacent inherited
-   text shares a text node to avoid unnecessary initial layout and removal work.
-   Large code containers override Streamdown's block-level content visibility so
-   offscreen token batches also lay out incrementally rather than all at first scroll.
-   Whole-block token commits exceeded the frame budget. CSS layout containment was rejected
-   because it increased theme compositing cost; clipping or dropping source was rejected
-   because selection, copy, horizontal scrolling and accessibility must remain intact.
+3. **Two-phase code blocks.** Cheap CSS treatment instantly, colours swapped in after, identical
+   layout box so nothing reflows. Grammars load when a block first needs them and painted blocks
+   are kept. A block still arriving is painted at most a few times a second, never per piece of
+   text. Painting is queued, one block per task: whole-block commits of a long fence exceeded the
+   frame budget. Clipping or dropping source was rejected because selection, copy, horizontal
+   scrolling and accessibility must remain intact.
 4. **Batch deltas on rAF** (~16ms). Imperceptible, an order of magnitude fewer renders.
    Structural events of a shown chat (rows starting and completing, plan, usage) are reduced
    on arrival and drawn by the same frame, 50 ms later where a hidden window draws none: a
@@ -938,13 +912,12 @@ The rules that solve it:
 Build a 1,000-message fixture thread early, keep it in the repo, run every UI PR against it.
 **A PR that regresses a budget doesn't merge.**
 
-The local Electron gate that measured these on the classic client was removed with it; the
-designer's interface has no automated budget gate yet, and its budgets are to be measured
-([performance checks](./PERFORMANCE-CHECKS.md)). Hosted CI stays manual.
+The designer's interface has no automated budget gate yet
+([performance checks](./PERFORMANCE-CHECKS.md)).
 
 ---
 
-## Dashboard design references (nightly)
+## Dashboard design references
 
 > Since 2026-11-22 the server's Design workflow is removed (owner decision), so nothing deals these
 > references to a run. This section and the next record how the workflow used them; the library
@@ -975,30 +948,12 @@ request becomes a normal website run. The 400 dashboard WebPs,
 their catalog and provenance left the packaged library (about 42 MB) and stay in git history. The
 history below describes the parked image path.
 
-Nightly dashboard support is integrated through
-[PR #1393](https://github.com/Leonxlnx/tastecode/pull/1393), following
-[PR #1392](https://github.com/Leonxlnx/tastecode/pull/1392) merged at `17aa22a3`.
-The integrated source includes main through `3e67df35`, retaining the complete nightly provider
-roster and usage history. Windows cleanup
-[PR #1394](https://github.com/Leonxlnx/tastecode/pull/1394), task authorization
-[PR #1403](https://github.com/Leonxlnx/tastecode/pull/1403), and checkpoint identity
-[PR #1404](https://github.com/Leonxlnx/tastecode/pull/1404) are merged on main; the API connection
-contract in [PR #1395](https://github.com/Leonxlnx/tastecode/pull/1395) is merged on nightly.
-This feature is not a public-beta release.
-The asset import is complete: a separate dashboard catalog and provenance record contain
-200 reviewed generated desktop/mobile pairs, stored as 400 WebPs. The existing 172 website
-references and 316 WebPs are unchanged. The combined bundle has 372 references and 716 WebPs:
-344 paired references and 28 desktop-only references.
+The parked catalog holds 200 desktop/mobile pairs (400 WebPs) beside the 172 website references.
 Sampling chooses a layout group uniformly, then one variant within that group, so retries do
 not give a composition extra votes. Since 2026-10-12 the dashboard draw is uniform only among the
 screens whose domain, tags, product name, cue or motifs best match the request's domain words,
 and over all screens when nothing matches. One complete app-shell reference preserves navigation,
-content density and responsive hierarchy. The compiled default-bundle checks passed for all
-200 selectable dashboard groups, saved-deck roundtrips and both image attachments. All 400
-dashboard WebPs have unique matching hashes and valid viewport metadata. The catalog differs
-from the private import only in formatting and is deeply JSON-equal; the other 401 imported
-files are byte-identical. Website selection still yields 14 website-only references, and
-marketing-page classification checks pass.
+content density and responsive hierarchy.
 
 Briefing distinguishes an operating interface from a marketing page about a dashboard product.
 The former plans `operate_monitor` views with functional filters, sorting, tabs, navigation,
@@ -1019,31 +974,12 @@ Reference-driven Design requires the session's declared image input capability. 
 sessions reject before inference or persisted Design state; ordinary coding remains available.
 The workflow never substitutes an unannounced text-only build for the requested image copying.
 
-Fresh [Windows verification](https://github.com/Leonxlnx/tastecode/actions/runs/37228489532)
-passed lint, typecheck, the full test command and build at exact feature source
-`edc92ea9c82c40b1c7e0b6f12aa329b2fa05f79e`: 4,445 passed, 18 existing skips, zero failures.
-Desktop tests ran: 368 passed and 10 existing skips, included in that total. No deadlines were
-overridden. Follow-up integration changes only documentation and recorded screenshots.
-Historical local verification at `0ccdb67d` passed all four gates with 4,432 passed and 18 skips.
-Thirty-six focused cases cover nine provider IDs: 18 synthetic-vision website/dashboard flows
-and 18 capability-rejection/ordinary-follow-up cases.
-
-The isolated browser smoke passed at `a02c6ab3490e55003aa2a95f977b8ccca690bea9`, exercising the
-former direct-API runtime (removed 2026-10-20) against a synthetic endpoint. Two unsupported Design attempts made no
-additional inference requests and persisted no Design runs. Ordinary follow-ups retained both
-API identities, models, messages and tool context across an owned server restart. Four completed
-synthetic turns used six fake API requests and 72 synthetic tokens. All 14 source/build
-fingerprints stayed stable during the run; the queue was empty, no browser exceptions occurred,
-and owned processes were stopped. This proves capability rejection and ordinary API recovery.
-Live image-capable dashboard generation, packaged Electron, macOS and real-keyring acceptance
-remain unverified. Synthetic flows and a separate external demo do not replace these checks.
-
 _Rejected:_ composing dashboards from marketing sections, treating generation retries as new
 layout votes, or requiring static screenshots in place of working native charts and controls.
 
 ---
 
-## One design language per generated page (nightly)
+## One design language per generated page
 
 Owner decision, 2026-10-12: a generated website must not switch design language between sections.
 Randomness stays, but one page keeps one type system (at most two families), one palette, one
@@ -1210,12 +1146,30 @@ apps/      desktop (Electron shell + the designer's host) · ui (the designer's 
            with TasteCode's engine in src/engine) · server (core) · mobile (phone app)
 packages/  contracts · host-contracts (the interface's messages) · adapter-* · proc ·
            design-agent · default-skills
-tools/     scripts (Node, never .sh)
+tools/     scripts (Node, never .sh) · vitest (what every package's tests share)
 ```
 
 `packages/contracts` is the most carefully reviewed package in the repo — a change there is
-a breaking change for three clients. Adding an engine is a new `adapters-*` package plus a
+a breaking change for the server, the interface and the phone app at once. Adding an engine is a new `adapter-*` package plus a
 registry entry, which is deliberately a good first outside contribution.
+
+### Tests and `pnpm dev` run the sources
+
+A workspace package exports two files: `dist`, which the packaged app uses, and its TypeScript
+source under the export condition `@harness/source`. Vitest, the server of `pnpm dev`, the child
+processes tests start and worker threads (`tools/scripts/worker-sources.js`) all ask for that
+condition. So nothing has to be built before a test, `vitest --changed` follows an import from one
+package into the next, and a build or a type check never restarts a running dev server.
+
+Every package's tests are one Vitest project of the root `vitest.config.js` and share their limits
+in `tools/vitest`: half the cores as workers, and 60 seconds a test, because a limit only bounds a
+hang. `tsc -b` checks each package and, through its `tsconfig.test.json`, its tests.
+`tools/scripts/check.js` runs the same parts as CI side by side, and each to its end.
+
+_Rejected:_ tests against `dist` (a stale build passes or fails for the wrong reason) · one
+`vitest run` per package (four packages at once, each with a worker per core, overloaded Windows
+until tests missed their limits) · project references alone for the tests' types (test files must
+stay out of the packages' builds).
 
 ---
 
@@ -1293,3 +1247,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-22 | Tests, their type check and `pnpm dev` read every package's sources instead of its last build; one Vitest run covers all packages.                                                                                                                                                                        |

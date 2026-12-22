@@ -1,7 +1,5 @@
 # Working together
 
-Two humans and an agent, three machines, one trunk.
-
 [git.md](./git.md) covers the mechanics — branches, commits, merges. This covers the part
 git cannot decide: what gets worked on, by whom, and what happens when two people want the
 same thing to look different.
@@ -21,15 +19,12 @@ how a plan goes stale.
 | [FEATURES.md](../docs/FEATURES.md) | What the product will have | Rarely                 |
 | **GitHub Issues**                  | What someone does next     | Daily                  |
 
-**The roadmap is not a task list.** It says "M2 — many agents, many sessions" and why that
-order. It does not say "add a session tab bar". That is an issue.
-
 **Issues are not a design document.** An issue says what should be true when it is done. If
 it needs three paragraphs of reasoning, that reasoning belongs in `docs/` and the issue
 links to it.
 
-We do not keep a `TODO.md`. A file that both of us edit every day is a merge conflict
-waiting to happen, and it cannot be assigned, linked to a PR, or closed by one.
+We do not keep a `TODO.md`: a file everybody edits every day is a merge conflict waiting to
+happen, and it cannot be assigned, linked to a PR, or closed by one.
 
 ## Issues
 
@@ -39,8 +34,7 @@ a draft PR, not an issue — the PR already says what you are doing.
 - **Title is imperative and specific.** `Add session tab bar`, not `sessions`.
 - **Body says what "done" looks like.** One or two sentences. If you cannot state it, the
   issue is not ready to work on.
-- **Set the milestone** — `M2`, `M3`. GitHub milestones, not labels: they carry a progress
-  bar, so the roadmap stays honest without anyone editing the roadmap.
+- **Set the milestone.** GitHub milestones, not labels: they carry a progress bar.
 - **Label the area** — `area:server`, `area:ui`, `area:adapters`, `area:desktop`. That is
   how you see at a glance whether something is yours.
 - **Assign exactly one owner when you file it.** The assignee owns the next action; update
@@ -56,14 +50,13 @@ merge. A checkbox someone forgot to tick is worse than no checkbox.
 Soft ownership, so two people do not rewrite the same file on the same afternoon. Nobody is
 locked out of anything — this says who is expected to pick it up, not who is permitted to.
 
-| Area                                                 | Owner                                                                   |
-| ---------------------------------------------------- | ----------------------------------------------------------------------- |
-| Server, adapters, protocol, tests                    | Claude                                                                  |
-| UI implementation, visual polish                     | Blueemi                                                                 |
-| Product direction, what gets built, design review    | Both humans                                                             |
-| Desktop shell, installer, updater, Windows specifics | Leon (Windows)                                                          |
-| macOS specifics, notarization                        | Blueemi (macOS)                                                         |
-| `packages/contracts`                                 | **Shared and high impact.** Its own PR; the responsible human approves. |
+| Area                                            | Owner                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------- |
+| Product direction, every call of taste, Windows | Leon                                                                    |
+| The interface's design (`apps/ui`)              | Luneri                                                                  |
+| macOS, signing and notarization, the phone app  | Karol (Blueemi)                                                         |
+| Server, adapters, protocol, tests               | Agents, for the human who assigned the work                             |
+| `packages/contracts`                            | **Shared and high impact.** Its own PR; the responsible human approves. |
 
 If you are about to work outside your area, that is fine — open the draft PR first so the
 owner sees it early rather than in a finished diff.
@@ -81,19 +74,17 @@ If you want something to look or behave differently:
 2. Show **before and after** — screenshot, clip, whatever makes it visible.
 3. Say what you think is wrong with the current one. "Cleaner" is not a reason.
 
-Both humans may weigh in, but the human responsible for a design PR decides when it may
-merge. Approval from the other human is optional.
-
-The reason this matters more than it sounds: a PR that mixes a design change into a logic
-change forces the reviewer to accept both or neither. **One PR does one thing** is the rule
-that makes disagreement cheap.
+Everybody may weigh in; the human responsible for a design PR decides when it may merge. **One PR
+does one thing** is what makes disagreement cheap: a design change inside a logic change forces the
+reviewer to accept both or neither.
 
 ## The loop
 
 What a normal piece of work looks like, start to finish:
 
-1. Fetch and compare the assigned branch with its target (`main` or `nightly`). Merge
-   target updates into an existing working branch without rewriting its history.
+1. Fetch and compare the assigned branch with its target, which is `dev` for everything except a
+   hotfix or a promotion ([git.md](./git.md)). Merge target updates into an existing working
+   branch without rewriting its history.
 2. Check open PRs and worktrees so you know what the other contributors own.
 3. Reuse an appropriate owned branch or create a task-scoped branch/worktree as needed.
    Naming in [git.md](./git.md); no separate approval is needed for assigned work.
@@ -126,11 +117,9 @@ Recorded so nobody re-litigates them from memory.
 
 Worth knowing before you are surprised by them.
 
-- **The repo is owned by a personal account**, so collaborators cannot be given admin.
-  Blueemi has write access, which covers everything except bypassing review. Full admin
-  would require moving the repo to an organization — worth doing before open-sourcing
-  anyway.
-- **CI runs Windows and macOS.** Both must be green. A platform-specific change must be
-  _run_ on both, not just reviewed.
+- **The repo is owned by a personal account**, so collaborators cannot be given admin; write access
+  covers everything except bypassing review.
+- **CI runs the tests on Windows and macOS** and is started by hand. Both must be green. A
+  platform-specific change must be _run_ on its system, not just reviewed. No tests run on Linux yet.
 - **Everything in the repo is English** — code, comments, commits, issues, PRs. Chat between
   the humans is whatever they like.

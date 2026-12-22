@@ -106,10 +106,9 @@ confirm**.
 
 1. Pin the commit. In a clean checkout of it, set `APPROVED_SHA` and `EVENT_SHA` to its full
    SHA and `EVENT_REF=refs/heads/main`, then `node tools/scripts/verify-release-input.js`.
-2. Gates: `pnpm install --frozen-lockfile`, then `pnpm licenses:verify`, `pnpm lint`,
-   `pnpm typecheck`, `pnpm test`, `pnpm build`.
+2. Gates: `pnpm install --frozen-lockfile`, then `pnpm licenses:verify` and `pnpm check`.
 3. **Windows (Leon)**: `pnpm --filter @harness/desktop dist:release --win --x64 --publish never`.
-   Plain `dist` and `dist:dir` build the dev edition, which offers every provider; only
+   Plain `dist` and `dist:dir` build the dev edition, which offers more providers; only
    `dist:release` gives the release edition (Claude Code, Codex, Grok, Cursor). The installer
    stays unsigned, as in 0.5.1 (**to confirm** that this is still Leon's choice; signing it now
    changes what Windows shows, not whether 0.5.1 accepts it, **to confirm** against
@@ -392,7 +391,7 @@ works without a GitHub login and can be used on the landing page.
 2. Pin the final clean `main` commit. Build Windows and macOS from that same commit and
    configuration. Set `APPROVED_SHA` and `EVENT_SHA` to its full SHA and `EVENT_REF` to
    `refs/heads/main`, then run `node tools/scripts/verify-release-input.js`.
-3. Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm licenses:verify`.
+3. Run `pnpm check` and `pnpm licenses:verify`.
    Package with `--publish never`. Always use the draft upload script below to select public
    assets; electron-builder's direct publication would upload the local proof files too.
    The existing manual **Release artifact proof** workflow
@@ -470,7 +469,7 @@ that fails here must stop the release, not be worked around.
 
    ```sh
    pnpm install --frozen-lockfile
-   pnpm licenses:verify && pnpm lint && pnpm typecheck && pnpm test
+   pnpm licenses:verify && pnpm check
    pnpm --filter @harness/default-skills sync && pnpm build
    pnpm --filter @harness/desktop exec node scripts/build-preload.js
    ```

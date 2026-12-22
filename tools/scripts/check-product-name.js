@@ -48,7 +48,6 @@ const SKIPPED = [
   'tools/scripts/product-name-allowlist.json',
   'pnpm-lock.yaml',
   'apps/mobile/package-lock.json',
-  'HANDOFF.md',
   'docs/HISTORY.md',
   'docs/AUDIT-FIXES.md',
   'docs/CLAUDE-HANDOFF.md',
