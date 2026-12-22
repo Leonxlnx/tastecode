@@ -361,10 +361,22 @@ const themeOf = (done: { theme?: Theme }) => {
   return done.theme
 }
 
+/** What was just written is the theme from now on; the server's own word of it comes a little later. */
+function adopt(theme: Theme): Theme {
+  if (!state.known) return theme
+  const list = state.list.some((one) => one.id === theme.id)
+    ? state.list.map((one) => (one.id === theme.id ? theme : one))
+    : [...state.list, theme]
+  state = { ...state, list }
+  if (LOOKS.some((look) => chosenTheme(look) === theme.id)) apply()
+  else tell()
+  return theme
+}
+
 export const saveTheme = async (draft: ThemeDraft): Promise<Theme> =>
-  themeOf(await ask((id) => ({ type: 'themes.save', id, draft })))
+  adopt(themeOf(await ask((id) => ({ type: 'themes.save', id, draft }))))
 export const duplicateTheme = async (theme: string, name: string): Promise<Theme> =>
-  themeOf(await ask((id) => ({ type: 'themes.duplicate', id, theme, name })))
+  adopt(themeOf(await ask((id) => ({ type: 'themes.duplicate', id, theme, name }))))
 /** Deletes the files. A look that used it goes back to the app's own. */
 export async function deleteTheme(theme: string): Promise<void> {
   await ask((id) => ({ type: 'themes.delete', id, theme }))
