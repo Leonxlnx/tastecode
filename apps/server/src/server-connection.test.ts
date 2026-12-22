@@ -218,6 +218,12 @@ vi.mock('./store.js', () => ({
       state.deletesFinished.push([...state.handled])
       if (state.finishDeletesError) throw state.finishDeletesError
     }
+    async removeReplacedImports() {
+      return 0
+    }
+    reclaimUnusedSpace() {
+      return false
+    }
     close() {
       this.#runFlags.clear()
     }
