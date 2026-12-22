@@ -38,6 +38,7 @@ import {
 } from './math'
 import { loadMath, MathFormula } from './MathFormula'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
+import { steadyEnd } from './steady'
 import { Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -425,10 +426,13 @@ export function Markdown({ text, chat, live }: { text: string; chat?: string; li
   useSettledReply(!!live, folder)
   const parts = chunks(text)
   // While the reply arrives, a formula that has opened but not closed stays out of sight (math.ts).
-  const held = live && parts.length ? holdOpenFormula(parts[parts.length - 1]!) : null
-  if (held) {
-    if (held.shown.trim()) parts[parts.length - 1] = held.shown
-    else parts.pop()
+  const last = live ? parts.pop() : undefined
+  const held = last === undefined ? null : holdOpenFormula(last)
+  if (last !== undefined) {
+    const arrived = held ? held.shown : last
+    // What its last line has begun and not closed is shown as it will read (steady.ts).
+    const shown = held?.placeholder ? arrived : steadyEnd(arrived)
+    if (shown.trim()) parts.push(shown)
   }
   return (
     <PictureChat value={chat}>
