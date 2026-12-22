@@ -677,6 +677,122 @@ describe('native Codex history', () => {
     expect(events.at(-1)).toMatchObject({ turnId: 'second-turn', status: 'interrupted' })
   })
 
+  describe('a rollout that goes on from another one', () => {
+    const [PARENT, CHILD, EDITED] = [
+      '01a1a489-6770-7312-b2bc-dd7f815b0180',
+      '01a1a48a-599f-7510-a828-7657da72f6a9',
+      '01a1a48b-10de-77a0-a232-646b9eae9da4',
+    ]
+    const turnOf = (id: string, prompt: string) => [
+      event({ type: 'task_started', turn_id: id }),
+      event({ type: 'user_message', message: prompt }),
+      event({ type: 'agent_message', message: `${prompt}: done` }),
+      event({ type: 'task_complete', turn_id: id }),
+    ]
+    /** Writes one rollout under its own id; the thread it belongs to can be another. */
+    async function save(
+      root: string,
+      day: string,
+      rolloutId: string,
+      meta: Record<string, unknown>,
+      records: unknown[],
+    ) {
+      const directory = path.join(root, 'sessions', '2026', '11', day)
+      await mkdir(directory, { recursive: true })
+      const file = path.join(directory, `rollout-2026-11-${day}T10-00-00-${rolloutId}.jsonl`)
+      const lines = [
+        record('session_meta', { id: rolloutId, cwd: '/project', timestamp: at, ...meta }),
+        ...records,
+      ].map((line, ordinal) => JSON.stringify({ ordinal, ...(line as object) }))
+      await writeFile(file, lines.join('\n') + '\n')
+      /** Where the file ends after so many records, its header included. */
+      const end = (count: number) => ({
+        end_ordinal_exclusive: count,
+        end_byte_offset: Buffer.byteLength(lines.slice(0, count).join('\n') + '\n'),
+      })
+      return { file, end }
+    }
+    const home = async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'codex-history-'))
+      roots.push(root)
+      return root
+    }
+    const prompts = async (root: string, id: string) => {
+      const source = createCodexHistorySource({ codexHome: root })
+      const session = (await source.list()).find((one) => one.id === id)!
+      return items(await source.read(session)).flatMap((item) =>
+        item.role === 'user' ? [item.text] : [],
+      )
+    }
+
+    it('shows a fork with the conversation before it, up to where it left', async () => {
+      const root = await home()
+      const parent = await save(root, '01', PARENT, {}, [
+        ...turnOf('a', 'One'),
+        ...turnOf('b', 'Two'),
+        ...turnOf('c', 'Only in the first chat'),
+      ])
+      await save(
+        root,
+        '02',
+        CHILD,
+        { forked_from_id: PARENT, history_base: { thread_id: PARENT, ...parent.end(9) } },
+        turnOf('d', 'After the fork'),
+      )
+      expect(await prompts(root, CHILD)).toEqual(['One', 'Two', 'After the fork'])
+      expect(await prompts(root, PARENT)).toEqual(['One', 'Two', 'Only in the first chat'])
+    })
+
+    it('shows an edited chat without the turns after the edited prompt', async () => {
+      const root = await home()
+      const first = await save(root, '01', PARENT, {}, [
+        ...turnOf('a', 'One'),
+        ...turnOf('b', 'Edited away'),
+      ])
+      // The new rollout has an id of its own and stays in the thread.
+      await save(
+        root,
+        '02',
+        EDITED,
+        { id: PARENT, history_base: { thread_id: PARENT, ...first.end(5) } },
+        turnOf('c', 'Edited'),
+      )
+      expect(await prompts(root, PARENT)).toEqual(['One', 'Edited'])
+    })
+
+    it('shows what is there when the rollout it goes on from is gone', async () => {
+      const root = await home()
+      await save(
+        root,
+        '02',
+        CHILD,
+        { history_base: { thread_id: PARENT, end_ordinal_exclusive: 9, end_byte_offset: 900 } },
+        turnOf('d', 'After the fork'),
+      )
+      expect(await prompts(root, CHILD)).toEqual(['After the fork'])
+    })
+
+    it('ends at rollouts that name each other', async () => {
+      const root = await home()
+      const end = { end_ordinal_exclusive: 100 }
+      await save(
+        root,
+        '01',
+        PARENT,
+        { history_base: { thread_id: CHILD, ...end } },
+        turnOf('a', 'One'),
+      )
+      await save(
+        root,
+        '02',
+        CHILD,
+        { history_base: { thread_id: PARENT, ...end } },
+        turnOf('b', 'Two'),
+      )
+      expect(await prompts(root, CHILD)).toEqual(['One', 'Two'])
+    })
+  })
+
   it('opens sessions listed from a linked sessions folder', async () => {
     const { root, source } = await store([event({ type: 'user_message', message: 'Linked chat' })])
     const elsewhere = await mkdtemp(path.join(os.tmpdir(), 'codex-history-linked-'))

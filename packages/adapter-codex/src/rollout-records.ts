@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { innerRoot } from './history-transcript.js'
 import { object } from './history-values.js'
+import type { RolloutEnd } from './rollout-files.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -34,16 +35,26 @@ const TURN_ENDS = new Set(['task_complete', 'turn_aborted', 'task_failed'])
  * megabytes of compaction snapshots and tool images, and each open or send
  * after a turn parsed all of it again. Records the parser ignores, and
  * response items of turns already in the local log, are skipped by their
- * prefix without being decoded.
+ * prefix without being decoded. Nothing from `end` on is read.
  */
 export async function transcriptRecords(
   file: string,
   localTurnIds?: ReadonlySet<string>,
+  end?: RolloutEnd,
 ): Promise<Array<{ index: number; record: JsonObject }>> {
   const records: Array<{ index: number; record: JsonObject }> = []
+  if (end?.bytes === 0) return records
   try {
-    await scanTranscriptRecords(file, localTurnIds, 0, (index, record) =>
-      records.push({ index, record }),
+    await scanTranscriptRecords(
+      file,
+      localTurnIds,
+      0,
+      (index, record) => {
+        const { ordinal } = record
+        if (end?.ordinal === undefined || typeof ordinal !== 'number' || ordinal < end.ordinal)
+          records.push({ index, record })
+      },
+      end?.bytes === undefined ? undefined : { start: 0, end: end.bytes - 1 },
     )
   } catch {
     /* Missing and concurrently removed history files are normal. */
@@ -51,7 +62,7 @@ export async function transcriptRecords(
   return records
 }
 
-type ScanRange = { start: number; end: number; observe: (chunk: Buffer) => void }
+type ScanRange = { start: number; end: number; observe?: (chunk: Buffer) => void }
 
 /** Read a snapshot ending at an inclusive byte offset, starting at a complete record boundary. */
 export async function scanTranscriptRecords(
@@ -151,7 +162,7 @@ async function* rolloutLines(
   try {
     for await (const chunk of input) {
       if (!Buffer.isBuffer(chunk)) continue
-      range?.observe(chunk)
+      range?.observe?.(chunk)
       let start = 0
       while (start < chunk.length) {
         const newline = chunk.indexOf(LINE_FEED, start)
