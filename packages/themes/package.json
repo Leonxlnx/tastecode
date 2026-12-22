@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./glsl": {
+      "types": "./dist/glsl.d.ts",
+      "default": "./dist/glsl.js"
+    },
     "./guide": {
       "types": "./dist/guide.d.ts",
       "default": "./dist/guide.js"

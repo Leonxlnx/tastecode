@@ -111,6 +111,8 @@ const ROOT = {
 
   // What the stylesheets write as a fixed pair of colours and give a theme by name:
   // `var(--th-line, light-dark(...))`. Nothing else sets these.
+  '--th-prompt-edge': 'prompt-edge',
+  '--th-prompt-tray': 'tray',
   '--th-code': 'code',
   '--th-well': 'well',
   '--th-hover': 'hover',
@@ -198,12 +200,8 @@ const MENU = {
 const MENUS =
   ':is(.nd-tip, .yl-dd, .yl-mpi, .yl-slash__side, .yl-chats__ghost, .yl-mp__ghost, .yl-browser__agent, .yl-goto, .yl-thread__jump, .yl-vis__readout)'
 
-/** The prompt bar keeps its design; a theme gives it colours only. */
-const PROMPT = {
-  '--yl-paper': 'prompt',
-  '--yl-chat-edge': 'prompt-edge',
-  '--yl-chat-tray-bg': 'tray',
-} satisfies TokenTable
+/** The prompt bar keeps its design; a theme gives it colours only (its edge and tray by name above). */
+const PROMPT = { '--yl-paper': 'prompt' } satisfies TokenTable
 
 /** The app's own radii, without and with the browser's squircles (desktop.css). */
 const RADII = { plain: [8, 18], squircle: [12, 26] } as const

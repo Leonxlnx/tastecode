@@ -163,7 +163,7 @@ describe('its wallpaper', () => {
   })
 
   it('is a picture beside the file, and nothing else', () => {
-    const own = { name: 'city.webp', mimeType: 'image/webp', bytes: 12 } as const
+    const own = { name: 'city.webp', mimeType: 'image/webp', bytes: 12, version: 'p1' } as const
     const theme = read({ ...TOKYO, wallpaper: { picture: 'city.webp' } }, { pictures: [own] })
     expect(theme.sides.dark?.wallpaper).toEqual({
       kind: 'picture',
