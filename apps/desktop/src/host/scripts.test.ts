@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -162,8 +162,7 @@ describe('a terminal that runs a script', () => {
 
   it.runIf(process.platform === 'win32')('ends with the script’s own exit code', () => {
     const [file, args] = terminalCommand('node -e process.exit(3)', '')
-    expect(() =>
-      execFileSync(file, [args as string], { windowsVerbatimArguments: true, stdio: 'ignore' }),
-    ).toThrow(expect.objectContaining({ status: 3 }))
+    const ended = spawnSync(file, [args as string], { windowsVerbatimArguments: true })
+    expect(ended.status).toBe(3)
   })
 })
