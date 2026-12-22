@@ -232,3 +232,107 @@ describe('a command picked from the menu', () => {
     expect(said()).toEqual(['/review'])
   })
 })
+
+describe('a command with words after it', () => {
+  const plans = () =>
+    sent.flatMap((one) =>
+      one.type === 'chat.setup' && one.setup.plan !== undefined ? [one.setup.plan] : [],
+    )
+
+  it('/plan turns plan mode on and sends the words in it', async () => {
+    await draw()
+    await type('/plan rework the sign-in page')
+    await press('Enter')
+    expect(plans()).toEqual([true])
+    expect(said()).toEqual(['rework the sign-in page'])
+    expect(messages()[0]?.setup.plan).toBe(true)
+  })
+
+  it('/plan never turns plan mode off for a prompt', async () => {
+    await draw({}, { info: { ...info, setup: { ...info.setup, plan: true } } })
+    await type('/plan rework the sign-in page')
+    await press('Enter')
+    expect(plans()).toEqual([])
+    expect(messages()[0]?.setup.plan).toBe(true)
+  })
+
+  it('/plan takes a file set in after it along', async () => {
+    await draw()
+    await type('/plan rework @app')
+    await press('Enter')
+    await press('Enter')
+    expect(said()).toEqual(['rework @src/app.ts '])
+    expect(messages()[0]?.setup.plan).toBe(true)
+  })
+
+  it('/plan on and /plan off only switch', async () => {
+    await draw()
+    await type('/plan on')
+    await press('Enter')
+    await type('/plan off')
+    await press('Enter')
+    expect(plans()).toEqual([true, false])
+    expect(said()).toEqual([])
+    expect(field.textContent).toBe('')
+  })
+
+  it('/new and /clear take the words to New chat’s box, after what waits there', async () => {
+    localStorage.setItem('yolren.drafts', JSON.stringify({ '': { text: 'half a thought', at: 1 } }))
+    await draw({}, { onCommand: () => null })
+    await type('/new fix the login bug')
+    await press('Enter')
+    expect(field.textContent).toBe('')
+    // The tab turns to New chat, whose box is another one.
+    await act(async () => root.render(null))
+    await draw(null)
+    expect(field.textContent).toBe('half a thought\n\nfix the login bug')
+    expect(said()).toEqual([])
+  })
+
+  it('/clear leaves them in the box where the chat is new already', async () => {
+    await draw(null)
+    await type('/clear fix the login bug')
+    await press('Enter')
+    expect(field.textContent).toBe('fix the login bug')
+  })
+
+  it('/fork takes them to the fork’s box', async () => {
+    await draw({}, { onCommand: () => 'chat-fork' })
+    await type('/fork try it with a worker')
+    await press('Enter')
+    expect(field.textContent).toBe('')
+    expect(takeBack('chat-fork')?.parts).toEqual([{ text: 'try it with a worker' }])
+  })
+
+  it('/fork keeps everything in the box, and says so, where the chat can’t be forked', async () => {
+    await draw({}, { onCommand: () => undefined })
+    await type('/fork try it with a worker')
+    await press('Enter')
+    expect(field.textContent).toBe('/fork try it with a worker')
+    expect(note()).toBe('This chat can’t be forked yet.')
+    await type('try it with a worker')
+    expect(note()).toBe('')
+  })
+
+  it('/status leaves them in the box', async () => {
+    await draw()
+    await type('/status why is it slow')
+    await press('Enter')
+    expect(field.textContent).toBe('why is it slow')
+    expect(shell.querySelector('form')?.hasAttribute('data-status')).toBe(true)
+    expect(said()).toEqual([])
+  })
+
+  it('/parallel gives its prompt back when the runs can’t start', async () => {
+    runs.on = true
+    runs.starts = false
+    await draw()
+    await type('/parallel 2 fix the header')
+    await press('Enter')
+    expect(field.textContent).toBe('/parallel 2 fix the header')
+    expect(note()).toBe('Those runs could not start.')
+    runs.starts = true
+    await press('Enter')
+    expect(field.textContent).toBe('')
+  })
+})

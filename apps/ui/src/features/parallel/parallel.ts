@@ -78,6 +78,11 @@ export function groupLines(group: ParallelGroup): string {
   ].join('\n')
 }
 
+/** Whether a `/parallel` command names runs to start, rather than looking at or removing some:
+    what was typed is a prompt then. */
+export const startsRuns = (rest: string) =>
+  rest.trim() !== '' && !/^remove\s+\d+(\s+force)?$/i.test(rest.trim())
+
 /** Runs one `/parallel` command; what it says back. */
 export async function runParallel(
   rest: string,
@@ -89,6 +94,8 @@ export async function runParallel(
     source?: string
     /** The chat box agent's models, for runs named by model. */
     models?: readonly ModelName[]
+    /** The runs were started: the prompt isn't needed in the chat box any more. */
+    onStarted?: () => void
   },
 ): Promise<string> {
   const words = rest.trim()
@@ -150,6 +157,7 @@ export async function runParallel(
     'parallel.started',
   )
   if (!started.group) return started.error ?? ''
+  here.onStarted?.()
   putGroup(started.group)
   // Followed, compared and kept in the panel's Runs; the note stays short.
   const shown = askPanel({ tool: 'runs' })

@@ -82,10 +82,11 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { askLost, CANT_FORK, composerNote, goneFolderNote } from './chat/composerNote'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
+import { handToBox } from './features/answers/drafts'
 import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { joinPath } from './paths'
@@ -159,7 +160,12 @@ import {
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
-import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
+import {
+  NEEDS_FOLDER,
+  runParallel,
+  startsRuns,
+  useParallelEnabled,
+} from './features/parallel/parallel'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -196,7 +202,8 @@ export function Composer({
   /** Whether its page is the one that's up (a visited tab's stays mounted behind it). */
   visible?: boolean
   onSent?: (id: string) => void
-  onCommand?: (name: 'clear' | 'fork') => void
+  /** Runs /clear or /fork; the chat whose box opened for it (null: New chat's), if one did. */
+  onCommand?: (name: 'clear' | 'fork') => string | null | void
 }) {
   const chat = chatIn ?? null
   const info = infoIn ?? null
@@ -206,6 +213,8 @@ export function Composer({
   // Several runs of one prompt: /parallel, only while the server has them on.
   const parallel = useParallelEnabled()
   const [parallelNote, setParallelNote] = useState<string | null>(null)
+  // Why what was just sent is still in the box; it goes with the next change to it.
+  const [stayed, setStayed] = useState<string | null>(null)
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -592,6 +601,7 @@ export function Composer({
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
+    setStayed(null)
     const named = root ? mentionTyped(lineBefore(box) ?? '') : null
     if (named !== null && !extras.serving()) {
       if (!mention) readFiles(root)
@@ -631,25 +641,39 @@ export function Composer({
     if (go) form.current?.requestSubmit()
   }
 
-  const runOwn = (text: string) => {
+  /** Runs one of Yolren's own commands. `kept`: it stays in the box, and a note says why;
+      null: the text is none of them. */
+  const runOwn = (text: string): 'done' | 'kept' | null => {
     const own = ownCommand(text, !!chat, context)
-    if (!own) return false
+    if (!own) return null
     const { name, rest } = own
-    if (name === 'clear' || name === 'fork') onCommand?.(name)
-    else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    if (name === 'clear') onCommand?.(name)
+    else if (name === 'fork') {
+      if (onCommand?.(name) === undefined) {
+        setStayed(CANT_FORK)
+        return 'kept'
+      }
+    } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'status') setStatusOpen(true)
     else if (name === 'plan') {
-      setPlanning(!plan)
+      const on = rest ? rest.toLowerCase() === 'on' : !plan
+      setPlanning(on)
       setPermissionMoved(true)
-      choose({ plan: !plan })
+      choose({ plan: on })
     } else if (name === 'parallel') {
       const cwd = chat ? chat.cwd : folder
       if (!agent || !cwd) {
         setParallelNote(NEEDS_FOLDER)
-        return true
+        // Its prompt stays in the box, to be sent once there is a folder.
+        return startsRuns(rest) ? 'kept' : 'done'
       }
       setParallelNote('…')
+      let started = false
+      // No runs came of it: what was typed goes back in the box.
+      const back = () => {
+        if (!started && startsRuns(rest)) handToBox(chat?.id ?? null, [{ text }])
+      }
       void runParallel(rest, {
         cwd,
         setup: {
@@ -663,9 +687,16 @@ export function Composer({
         ...(!chat && (startsFrom ?? repo?.branch) ? { where: { base: onBranch } } : {}),
         ...(chat ? { source: chat.id } : {}),
         ...(runner?.models ? { models: runner.models } : {}),
+        onStarted: () => (started = true),
       }).then(
-        (said) => setParallelNote(said || null),
-        (error: unknown) => setParallelNote(error instanceof Error ? error.message : String(error)),
+        (said) => {
+          setParallelNote(said || null)
+          back()
+        },
+        (error: unknown) => {
+          setParallelNote(error instanceof Error ? error.message : String(error))
+          back()
+        },
       )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
@@ -688,7 +719,33 @@ export function Composer({
         choose({ effort: named })
       }
     }
-    return true
+    return 'done'
+  }
+
+  /** Empties the box; the files its chips stood for, for what still needs them. */
+  const clearBox = () => {
+    const files = new Map(attachments.current)
+    attachments.current.clear()
+    shown.current.clear()
+    field.current?.replaceChildren()
+    caret.current = null
+    setParts([])
+    setMention(null)
+    return files
+  }
+
+  /** Takes a command's name off the front of the box: what came `after` it stays, chips and all. */
+  const takeName = (after: string) => {
+    const box = field.current
+    if (!box) return
+    const chip = box.querySelector('.yl-inline')
+    const rest = document.createRange()
+    rest.selectNodeContents(box)
+    if (chip) rest.setStartBefore(chip)
+    else rest.collapse(false)
+    box.replaceChildren(after, rest.extractContents())
+    caretAt(endOf(box))
+    sync()
   }
 
   const placeFor = (at?: Range | null) => {
@@ -800,9 +857,33 @@ export function Composer({
     const words = now.every((part) => !('attachment' in part))
       ? now.map((part) => ('text' in part ? part.text : '')).join('')
       : ''
+    // Words after one that takes none are still yours: sent, or left in the box they're for.
+    const lead = now[0] && 'text' in now[0] ? now[0].text : ''
+    const own = lead.startsWith('/') ? ownCommand(lead, !!chat, context)?.name : undefined
+    const after = lead.replace(/^\/[\w-]+\s*/, '')
+    const rest: Part[] = [...(after ? [{ text: after }] : []), ...now.slice(1)]
+    const follows =
+      saysSomething(rest) && !(own === 'plan' && /^\/plan\s+(on|off)\s*$/i.test(words))
+    if (follows && own === 'status') {
+      setStatusOpen(true)
+      return takeName(after)
+    }
+    if (follows && (own === 'clear' || own === 'fork')) {
+      const opened = onCommand?.(own)
+      if (opened !== undefined) {
+        void outgoing(rest, clearBox()).then((parts) => handToBox(opened, parts))
+        return
+      }
+      if (own === 'fork') return setStayed(CANT_FORK)
+      // New chat's own box: the chat is new already.
+      return takeName(after)
+    }
+    const planned = follows && own === 'plan'
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
-    if (!goalText && words.startsWith('/') && runOwn(words)) {
+    const ran = !goalText && !planned && words.startsWith('/') ? runOwn(words) : null
+    if (ran === 'kept') return
+    if (ran) {
       box.replaceChildren()
       setParts([])
       setSlash(null)
@@ -813,6 +894,11 @@ export function Composer({
       return
     }
     setStatusOpen(false)
+    if (planned && !plan) {
+      setPlanning(true)
+      setPermissionMoved(true)
+      choose({ plan: true })
+    }
     // The box clears at once; the message goes when its attachments have been read.
     const sending: Part[] = goalText
       ? [
@@ -820,17 +906,13 @@ export function Composer({
             text: `My goal for this chat: ${sentence(goalText)} Work toward it, and tell me when it's reached.`,
           },
         ]
-      : now
-    const files = new Map(attachments.current)
+      : planned
+        ? rest
+        : now
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
     const from = form.current?.getBoundingClientRect()
-    attachments.current.clear()
-    shown.current.clear()
-    box.replaceChildren()
-    caret.current = null
-    setParts([])
-    setMention(null)
+    const files = clearBox()
     box.focus()
     void outgoing(sending, files).then((message) => {
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
@@ -841,7 +923,7 @@ export function Composer({
           ...agent,
           effort: level,
           mode: mode.id,
-          ...(plan ? { plan: true } : {}),
+          ...(plan || planned ? { plan: true } : {}),
           ...(questions ? {} : { questions: false }),
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
@@ -1030,6 +1112,10 @@ export function Composer({
       {unsent ? (
         <p className="yl-chat__note" role="alert">
           This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
+        </p>
+      ) : stayed ? (
+        <p className="yl-chat__note" role="status">
+          {stayed}
         </p>
       ) : note === 'folder-gone' ? (
         <p className="yl-chat__note" role="alert">
