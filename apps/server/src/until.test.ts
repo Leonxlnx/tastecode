@@ -16,7 +16,10 @@ const FAILED: UntilCheck = { kind: 'failed', code: 1, output: '1 test failed' }
 
 /** `answers`: how each run of the command goes, in order; one held back is a promise. */
 function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
-  const state = { idle: true, refuse: undefined as Error | undefined }
+  const state = {
+    stands: 'rests' as 'rests' | 'busy' | 'held',
+    refuse: undefined as Error | undefined,
+  }
   const ran: string[] = []
   const signals: AbortSignal[] = []
   const prompts: string[] = []
@@ -24,7 +27,7 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
   const kept: unknown[] = []
   const views: Array<ThreadUntil | null> = []
   const runs = new UntilRuns({
-    idle: async () => state.idle,
+    stands: async () => state.stands,
     run: async (threadId, command, signal) => {
       ran.push(`${threadId}: ${command}`)
       signals.push(signal)
@@ -84,12 +87,12 @@ describe('working until a command passes', () => {
 
   it('waits for the agent and for the user’s own messages before it runs', async () => {
     const f = fixture({ kind: 'passed' })
-    f.state.idle = false
+    f.state.stands = 'busy'
     f.runs.set('chat', 'pnpm test')
     await settle()
     await f.turn()
     expect(f.ran).toEqual([])
-    f.state.idle = true
+    f.state.stands = 'rests'
     await f.turn()
     expect(f.ran).toEqual(['chat: pnpm test'])
     expect(f.said).toEqual(['“pnpm test” passes.'])
@@ -101,11 +104,23 @@ describe('working until a command passes', () => {
     f.runs.set('chat', 'pnpm test')
     await settle()
     expect(f.runs.view('chat')?.phase).toBe('checking')
-    f.state.idle = false
+    f.state.stands = 'busy'
     answer(FAILED)
     await settle()
     expect(f.prompts).toEqual([])
     expect(f.runs.view('chat')).toMatchObject({ phase: 'working', round: 0 })
+  })
+
+  it('says that it waits for the user while their messages are held', async () => {
+    const f = fixture({ kind: 'passed' })
+    f.state.stands = 'held'
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    expect(f.ran).toEqual([])
+    expect(f.runs.view('chat')?.phase).toBe('paused')
+    f.state.stands = 'rests'
+    await f.turn()
+    expect(f.said).toEqual(['“pnpm test” passes.'])
   })
 
   it('ends a check under way when a turn starts, and takes nothing from it', async () => {

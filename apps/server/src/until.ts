@@ -34,8 +34,12 @@ export type UntilCheck =
   | { kind: 'missing'; output: string }
 
 export interface UntilHost {
-  /** Whether the chat's agent has finished and nothing of the user's waits to go to it. */
-  idle(threadId: string): Promise<boolean>
+  /**
+   * How the chat stands, once what is under way beside a turn has ended. `rests`: its agent
+   * has finished and nothing waits to go to it. `busy`: a turn runs, whose end asks again.
+   * `held`: messages wait there that go only once the user sends again.
+   */
+  stands(threadId: string): Promise<'rests' | 'busy' | 'held'>
   /** Runs the command in the chat's folder; ends it when `signal` says so. */
   run(threadId: string, command: string, signal: AbortSignal): Promise<UntilCheck>
   /** Sends the chat's agent a prompt, as the user would. */
@@ -134,9 +138,12 @@ export class UntilRuns {
     run.check?.abort()
     run.check = check
     const over = () => check.signal.aborted || this.#runs.get(threadId) !== run
-    if (!(await this.#host.idle(threadId)) || over()) {
-      // The turn that runs or waits ends later, and asks again then.
-      if (run.check === check) run.check = undefined
+    const stands = await this.#host.stands(threadId)
+    if (over()) return
+    if (stands !== 'rests') {
+      run.check = undefined
+      // The turn that runs asks again as it ends. Nothing does while the queue is held.
+      if (stands === 'held') this.#phase(threadId, run, 'paused')
       return
     }
     this.#phase(threadId, run, 'checking')
@@ -155,11 +162,11 @@ export class UntilRuns {
       return this.#end(threadId, `“${run.command}” could not run. ${firstLine(result.output)}`)
     if (run.round >= run.rounds) return this.#end(threadId, spentText(run))
     // A message of the user's that came meanwhile goes first; its turn's end asks again.
-    const idle = await this.#host.idle(threadId)
+    const now = await this.#host.stands(threadId)
     if (over()) return
     run.check = undefined
-    this.#phase(threadId, run, 'working', idle ? run.round + 1 : run.round)
-    if (!idle) return
+    if (now !== 'rests') return this.#phase(threadId, run, now === 'held' ? 'paused' : 'working')
+    this.#phase(threadId, run, 'working', run.round + 1)
     try {
       await this.#host.prompt(threadId, untilPrompt(run, result))
     } catch (error) {

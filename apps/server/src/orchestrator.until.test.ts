@@ -22,6 +22,10 @@ const CAPABILITIES: Capabilities = {
 class FakeSession implements AgentSession {
   readonly capabilities = CAPABILITIES
   readonly sent: Array<{ text: string; options: TurnOptions | undefined; turnId: string }> = []
+  /** Its turns end before it says that they started. */
+  early = false
+  /** It takes a Stop without ending the turn yet. */
+  slowToStop = false
   #listeners: Array<(event: DomainEvent) => void> = []
   #emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
@@ -38,6 +42,7 @@ class FakeSession implements AgentSession {
       type: 'turn.started',
       turn: { id: turnId, threadId, status: 'running', createdAt: Date.now() },
     })
+    if (this.early) this.end()
     return turnId
   }
   /** Ends the turn that runs. */
@@ -46,7 +51,7 @@ class FakeSession implements AgentSession {
   }
   async steer(): Promise<void> {}
   async interrupt(): Promise<void> {
-    this.end('interrupted')
+    if (!this.slowToStop) this.end('interrupted')
   }
   respondToApproval(): void {}
   dispose(): void {}
@@ -160,6 +165,62 @@ describe('a chat that works until a command passes', () => {
     await soon(() => expect(next.session.sent).toHaveLength(1))
     expect(next.resumed).toMatchObject([picked])
     expect(next.session.sent[0]!.options).toEqual(picked)
+  })
+
+  it('goes on after a turn that ended before its start had returned', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    h.session.early = true
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.runs).toHaveLength(1))
+    h.runs[0]!.answer(FAILS)
+    await soon(() => expect(h.runs).toHaveLength(2))
+    expect(h.session.sent).toHaveLength(1)
+  })
+
+  it('goes on after a queued message whose turn ended while it was handed over', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(id, 'Fix the tests', [], {})
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await h.orchestrator.submitTurn(id, 'Rename it too', [], {})
+    h.session.early = true
+    h.session.end()
+    await soon(() => expect(h.runs).toHaveLength(1))
+    expect(h.session.sent).toHaveLength(2)
+  })
+
+  it('waits for the agent that still ends a stopped turn', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(id, 'Fix the tests', [], {})
+    h.session.slowToStop = true
+    await h.orchestrator.interrupt(id)
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.runs).toEqual([])
+    h.session.end('interrupted')
+    await soon(() => expect(h.runs).toHaveLength(1))
+  })
+
+  it('waits for the user while a Stop holds their messages', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(id, 'Fix the tests', [], {})
+    await h.orchestrator.submitTurn(id, 'Rename it too', [], {})
+    await h.orchestrator.interrupt(id)
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.orchestrator.until(id)?.phase).toBe('paused'))
+    expect(h.runs).toEqual([])
+    expect(h.orchestrator.queue(id)).toMatchObject({ held: true, items: [{}] })
+
+    // Sending again lets both go, one after the other, and then the command runs.
+    await h.orchestrator.submitTurn(id, 'Go on', [], {})
+    for (const count of [2, 3]) {
+      await soon(() => expect(h.session.sent).toHaveLength(count))
+      h.session.end()
+    }
+    await soon(() => expect(h.runs).toHaveLength(1))
   })
 
   it('lets the user’s own message go first', async () => {

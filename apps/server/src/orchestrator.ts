@@ -327,7 +327,14 @@ type PendingTurnStart = {
   /** How many Stops the chat had been asked for when this turn's prompt was sent. */
   stopsBefore: number
 }
-type QueueDrain = { queueId: string; completedTurnId?: string }
+type QueueDrain = { queueId: string; completedTurnId?: string; ended: Ended }
+/** Something under way that others wait for: it ends once, however it goes. */
+type Ended = { done: Promise<void>; end: () => void }
+function untilEnded(): Ended {
+  let end!: () => void
+  const done = new Promise<void>((resolve) => (end = resolve))
+  return { done, end }
+}
 /** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
 const TASK_DESCRIPTION_MAX = 2000
 /** A background task's description within that bound: cut on a character boundary, with an ellipsis. */
@@ -350,6 +357,7 @@ type SettlingStop = {
   turnId: string
   entry: AttachedThreadRuntime
   timer: ReturnType<typeof setTimeout>
+  ended: Ended
   /** The agent accepted the Stop request. */
   confirmed?: boolean
   /** The agent started new work after that, and was asked to stop once more. */
@@ -1086,7 +1094,7 @@ export class Orchestrator {
     this.#onQueue = handlers.onQueue ?? (() => {})
     const runCheck = handlers.runUntilCheck ?? runUntilCheck
     this.#until = new UntilRuns({
-      idle: (threadId) => this.#restsNow(threadId),
+      stands: (threadId) => this.#standsAt(threadId),
       run: async (threadId, command, signal) => {
         const folder = this.#repoPath(threadId)
         this.#assertFolderExists(folder)
@@ -3600,17 +3608,29 @@ export class Orchestrator {
     this.#until.stop(threadId)
   }
 
-  /** Whether the chat's agent has finished, and no prompt waits or is on its way to it. */
-  async #restsNow(threadId: string): Promise<boolean> {
-    // A turn can end before its start has returned.
-    await this.#turnStartBarriers.get(threadId)?.done
+  /**
+   * Whether the chat's agent has finished and nothing waits to go to it (see UntilHost). A turn
+   * can end before its start has returned, or while a queued prompt is still being handed over:
+   * no later turn's end tells that those are done, so they are waited for here.
+   */
+  async #standsAt(threadId: string): Promise<'rests' | 'busy' | 'held'> {
+    // What a turn's end sets off (the queue going on) has begun after this.
+    await Promise.resolve()
+    for (let busy = this.#underWay(threadId); busy; busy = this.#underWay(threadId)) await busy
+    if (this.isTurnRunning(threadId)) return 'busy'
+    // Nothing sends what still waits now: a Stop or a restart held it, or it could not start.
+    return this.#hasQueuedTurns(threadId) ? 'held' : 'rests'
+  }
+
+  /** What is under way in a chat beside its turn, if anything. */
+  #underWay(threadId: string): Promise<unknown> | undefined {
+    const incoming = this.#incomingSubmissions.get(threadId)
     return (
-      !this.isTurnRunning(threadId) &&
-      !this.#incomingSubmissions.has(threadId) &&
-      !this.#drainingQueues.has(threadId) &&
-      !this.#settlingStops.has(threadId) &&
-      !this.#restoringThreads.has(threadId) &&
-      !this.#hasQueuedTurns(threadId)
+      this.#turnStartBarriers.get(threadId)?.done ??
+      this.#drainingQueues.get(threadId)?.ended.done ??
+      this.#settlingStops.get(threadId)?.ended.done ??
+      this.#restoringThreads.get(threadId) ??
+      (incoming && Promise.allSettled(incoming))
     )
   }
 
@@ -4757,7 +4777,7 @@ export class Orchestrator {
     )
     if (ownedTurnKey && recordsSteer) this.#serverOwnedUserTurns.add(ownedTurnKey)
     const generation = this.#panicGeneration
-    const draining: QueueDrain = { queueId: item.id }
+    const draining: QueueDrain = { queueId: item.id, ended: untilEnded() }
     this.#drainingQueues.set(threadId, draining)
     const current = () =>
       generation === this.#panicGeneration && this.#threads.get(threadId)?.session === session
@@ -4807,6 +4827,7 @@ export class Orchestrator {
         this.#drainingQueues.delete(threadId)
         void this.#drainQueue(threadId)
       }
+      draining.ended.end()
     }
   }
 
@@ -5938,7 +5959,7 @@ export class Orchestrator {
     queue.splice(index, 1)
     this.#retainQueueEntries(threadId, queue)
 
-    const draining: QueueDrain = { queueId: next.id }
+    const draining: QueueDrain = { queueId: next.id, ended: untilEnded() }
     this.#drainingQueues.set(threadId, draining)
     this.#notifyQueue(threadId)
     const generation = this.#panicGeneration
@@ -6009,6 +6030,7 @@ export class Orchestrator {
         this.#pruneIdleThreadRuntimes()
         if (drainNext) void this.#drainQueue(threadId)
       }
+      draining.ended.end()
     }
   }
 
@@ -6752,6 +6774,7 @@ export class Orchestrator {
           ),
         this.#stopSettleMs,
       ),
+      ended: untilEnded(),
     }
     stop.timer.unref?.()
     this.#settlingStops.set(threadId, stop)
@@ -6825,6 +6848,7 @@ export class Orchestrator {
     if (this.#settlingStops.get(threadId) !== stop) return
     clearTimeout(stop.timer)
     this.#settlingStops.delete(threadId)
+    stop.ended.end()
     this.#releaseCheckoutIfIdle(threadId)
     // Prompts sent after the Stop waited for the agent to finish it. Prompts queued before
     // it stay held until the user sends again.
@@ -7202,6 +7226,7 @@ export class Orchestrator {
     const settlingStop = this.#settlingStops.get(threadId)
     if (settlingStop) clearTimeout(settlingStop.timer)
     this.#settlingStops.delete(threadId)
+    settlingStop?.ended.end()
     const providerStopped = this.#stopThreadProvider(threadId, entry?.session)
     // A session gone before its handover turn ended may never have read it.
     const handover = this.#handoverTurns.get(threadId)
