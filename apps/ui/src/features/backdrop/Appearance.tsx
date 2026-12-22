@@ -483,7 +483,7 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
         <Backdrop surface="preview" config={cfg} />
       </Suspense>
       <div className="yl-bg__mini" aria-hidden>
-        <i className="yl-bg__mini-title" />
+        <i className="yl-bg__mini-list" />
         <i className="yl-bg__mini-box" />
       </div>
       {showFocus && (
@@ -650,7 +650,7 @@ function LivePreview({ cfg }: { cfg: BackdropConfig }) {
         fit={gradient ? 'stretch' : 'cover'}
       />
       <div className="yl-bg__mini">
-        <i className="yl-bg__mini-title" />
+        <i className="yl-bg__mini-list" />
         <i className="yl-bg__mini-box" />
       </div>
     </div>
