@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** What you have looked at in Changes: the lists New, This turn and All, and a file that changed
     again. The server's side is a small stand-in: a file is what `disk` says it holds. */
-import type { ChatItem, ClientMessage, SeenFile } from '@yolren/contracts'
+import type { ChatItem, ClientMessage, ReviewFile, SeenFile } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +23,8 @@ const server = vi.hoisted(() => ({
   /** What is new since then is asked, and nothing answers. */
   lost: false,
   items: [] as ChatItem[],
+  /** The hunks Keep and Undo stand for. */
+  hunks: [] as ReviewFile[],
   since: '',
   whole: '',
 }))
@@ -75,6 +77,7 @@ vi.mock('../host', () => ({
       if (server.held) await new Promise<void>((go) => server.held!.push(go))
       return { type: reply, id: 'q', files, ...(before ? {} : { undo }) }
     }
+    if (reply === 'chat.review') return { type: reply, id: 'q', files: server.hunks }
     if (message.type === 'chat.since' && server.lost) return new Promise(() => {})
     if (message.type === 'chat.since') return { type: reply, id: 'q', patch: server.since }
     return { type: reply, id: 'q', files: [] }
@@ -155,6 +158,7 @@ beforeEach(async () => {
   server.held = null
   server.lost = false
   server.items = []
+  server.hunks = []
   server.since = '@@ -1,1 +1,1 @@\n-seen\n+since\n'
   server.whole = '@@ -1,2 +1,2 @@\n one\n-old\n+whole\n'
   chat.current = 'c1'
@@ -312,6 +316,33 @@ describe('New', () => {
     await act(async () => held.forEach((go) => go()))
     await settle()
     expect(listed()).toHaveLength(3)
+  })
+
+  it('offers to undo a file only over all of its changes', async () => {
+    server.seen = { 'a.ts': 'a0' }
+    server.hunks = [
+      {
+        path: 'a.ts',
+        status: 'modified',
+        binary: false,
+        hunks: [{ id: 'h1', header: '@@ -1,2 +1,2 @@' }],
+      },
+    ]
+    const offered = () =>
+      $$('.f-hunk-file button, .f-hunk-acts button').map((one) => one.textContent)
+    await draw()
+    await row('a.ts')
+    expect(lines()).toEqual(['Line 1', 'seen', 'since'])
+    expect(offered()).toEqual(['Mark seen', 'Show all'])
+    await press('Show all')
+    expect(offered()).toEqual([
+      'Mark seen',
+      'Keep file',
+      'Undo file',
+      'Only what’s new',
+      'Keep',
+      'Undo',
+    ])
   })
 })
 

@@ -624,7 +624,11 @@ function Diff({
   // Kept hunks the user opened again; every other kept one is folded to its header.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const review = useLineComments(file)
-  const actions = (hunks || seen) && <FileActions review={hunks} seen={seen} />
+  // What's new is cut from what you saw, not from the last commit: the hunks that Keep and Undo
+  // stand for aren't in it, and the file's own two would take more with them than is shown.
+  const cut = typeof since === 'string' && !whole
+  const shown = cut ? undefined : hunks
+  const actions = (shown || seen) && <FileActions review={shown} seen={seen} />
   if (!patch || patch.patch === '' || since === undefined) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
@@ -657,11 +661,9 @@ function Diff({
       )}
       <DiffLines
         file={file}
-        patch={since !== null && !whole ? since : patch.patch}
-        truncated={patch.truncated === true && (since === null || whole)}
-        // What's new is cut from what you saw, not from the last commit: the hunks the
-        // actions stand for aren't in it.
-        hunks={since !== null && !whole ? undefined : hunks}
+        patch={cut ? since : patch.patch}
+        truncated={patch.truncated === true && !cut}
+        hunks={shown}
         review={review}
         all={all}
         onAll={() => setAll(true)}
