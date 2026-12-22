@@ -66,7 +66,10 @@ export async function repositoryOverrides(options: {
         cwd,
         git,
         typeof scan === 'string'
-          ? await submodulesIn(cwd, git, options.gitDir ?? options.indexFile)
+          ? await submodulesIn(cwd, git, {
+              gitDir: options.gitDir,
+              kept: options.gitDir === undefined && options.indexFile === undefined,
+            })
           : scan,
         scan === 'all',
       )),
@@ -179,6 +182,13 @@ const CACHE_MS = 30_000
 const CACHE_LIMIT = 64
 const cache = new Map<string, { at: number; entries: ConfigEntry[] }>()
 
+/** Bytes that are no UTF-8 were lost in reading, so a setting put back would miss its target. */
+const UNREADABLE = /\uFFFD/
+
+/** The option that names the repository, for a command that must not look for it itself. */
+const inFolder = (gitDir: string | undefined) =>
+  gitDir === undefined ? [] : [`--git-dir=${gitDir}`]
+
 /** What git reads for the repository at `cwd`; empty when its files name no program. */
 async function configEntries(
   cwd: string,
@@ -193,7 +203,7 @@ async function configEntries(
   const known = included ? undefined : cache.get(key)
   if (known && Date.now() - known.at < CACHE_MS) return [...known.entries]
   const listed = await git(
-    ['config', '--includes', '--show-scope', '-z', '--get-regexp', PATTERN],
+    [...inFolder(gitDir), 'config', '--includes', '--show-scope', '-z', '--get-regexp', PATTERN],
     cwd,
   ).then(
     ({ stdout }) => stdout.toString('utf8'),
@@ -206,6 +216,8 @@ async function configEntries(
     },
   )
   const entries = parseScopedConfig(listed)
+  if (entries.some((entry) => !entry.trusted && UNREADABLE.test(entry.key)))
+    throw new Error('A setting of this repository has a name that is not UTF-8 text.')
   cache.delete(key)
   cache.set(key, { at: Date.now(), entries })
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!)
@@ -307,7 +319,9 @@ async function readText(file: string, limit = 4 * 1024 * 1024): Promise<string |
 
 /**
  * What the submodules' own configs set. `git status` runs once more inside a submodule and
- * obeys that config, while the settings given here reach it too.
+ * obeys that config, while the settings given here reach it too. That git is told where the
+ * repository is, and so is the one asked here: left to look for it, git refuses one that
+ * belongs to another user and answers that it sets nothing.
  */
 async function submoduleEntries(
   cwd: string,
@@ -316,13 +330,23 @@ async function submoduleEntries(
   all: boolean,
 ): Promise<ConfigEntry[]> {
   const found = await Promise.all(
-    folders.map(async (relative) => {
-      const folder = path.join(cwd, relative)
+    folders.map(async (name) => {
+      if (UNREADABLE.test(name))
+        throw new Error('A submodule of this repository has a name that is not UTF-8 text.')
+      const folder = path.resolve(cwd, name)
       if ((await repositoryFolder(folder)) === undefined) return []
-      const entries = await configEntries(folder, git, undefined)
+      const gitDir = '.git'
+      const entries = await configEntries(folder, git, gitDir)
       // Without a .gitmodules of its own, a nested submodule is skipped like a clean one.
       if (all || (await readText(path.join(folder, '.gitmodules'), 1)) !== undefined)
-        entries.push(...(await submoduleEntries(folder, git, await submodulesIn(folder, git), all)))
+        entries.push(
+          ...(await submoduleEntries(
+            folder,
+            git,
+            await submodulesIn(folder, git, { gitDir, kept: true }),
+            all,
+          )),
+        )
       return entries
     }),
   )
@@ -332,22 +356,34 @@ async function submoduleEntries(
 const submoduleCache = new Map<string, string[]>()
 
 /**
- * Submodule folders in the index, relative to `cwd`. A panel asks for the status every few
- * seconds, and listing a large index each time would cost more than the status itself, so
- * the answer is kept until the index file changes. Never for a command with an index of its
- * own (`elsewhere`), which says nothing about that file.
+ * Submodule folders in the index. They are below the top folder of the working tree, which
+ * `core.worktree` can put anywhere. A panel asks for the status every few seconds, and listing
+ * a large index each time would cost more than the status itself, so the answer is `kept`
+ * until the index file or the config changes. Never for a command with an index of its own,
+ * which says nothing about that file.
  */
-async function submodulesIn(cwd: string, git: RunGit, elsewhere?: string): Promise<string[]> {
-  const index = elsewhere ? undefined : await indexState(cwd)
-  const key = index && [cwd, index].join('\0')
+async function submodulesIn(
+  cwd: string,
+  git: RunGit,
+  options: { gitDir: string | undefined; kept: boolean },
+): Promise<string[]> {
+  const index = options.kept ? await indexState(cwd) : undefined
+  const key = index && [cwd, index, ...(await configTexts(cwd, options.gitDir))].join('\0')
   const known = key ? submoduleCache.get(key) : undefined
   if (known) return known
-  const { stdout } = await git(['ls-files', '--stage', '-z', '--', ':/'], cwd)
-  const folders = stdout
+  const at = inFolder(options.gitDir)
+  const { stdout } = await git([...at, 'ls-files', '--full-name', '--stage', '-z', '--', ':/'], cwd)
+  const names = stdout
     .toString('utf8')
     .split('\0')
     .filter((entry) => entry.startsWith('160000 '))
     .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  let folders: string[] = []
+  if (names.length > 0) {
+    const top = await git([...at, 'rev-parse', '--show-toplevel'], cwd)
+    const folder = top.stdout.toString('utf8').replace(/\n$/, '')
+    folders = names.map((name) => path.resolve(folder, name))
+  }
   if (key) {
     submoduleCache.set(key, folders)
     if (submoduleCache.size > CACHE_LIMIT)

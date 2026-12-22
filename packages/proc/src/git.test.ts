@@ -369,6 +369,60 @@ describe('an opened repository that names programs', () => {
     expect(marks()).toEqual(['ran-clean'])
   }, 120_000)
 
+  it('finds a submodule where the repository puts it, whoever owns it', async () => {
+    const filter = (name: string) => `[filter "x"]\n\tclean = ${value(`${mark(name)}; cat`)}`
+    const withLibrary = (folder: string) => {
+      const library = committed(path.join(committed(folder), 'lib'))
+      writeFileSync(path.join(library, '.gitattributes'), '*.txt filter=x\n')
+      plain(folder, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},lib`)
+      return library
+    }
+    const args = ['status', '--porcelain', '--ignore-submodules=none']
+
+    // The working tree is another folder than the one that holds `.git`.
+    const inner = path.join(repo, 'inner')
+    config(withLibrary(inner), filter('moved'))
+    renameSync(path.join(inner, '.git'), path.join(repo, '.git'))
+    plain(repo, 'config', 'core.worktree', '../inner')
+    edit(path.join(inner, 'lib'))
+    await runGit(args, { cwd: repo })
+    expect(marks()).toEqual([])
+    plain(repo, ...args)
+    expect(marks()).toEqual(['ran-moved'])
+    forget()
+
+    // Git looks into a submodule of another user, but does not open one it finds by itself.
+    const shared = path.join(root, 'shared')
+    const library = withLibrary(shared)
+    config(library, filter('owned'))
+    plain(root, 'config', '--global', 'safe.directory', shared.replaceAll('\\', '/'))
+    process.env['GIT_TEST_ASSUME_DIFFERENT_OWNER'] = '1'
+    edit(library)
+    await runGit(args, { cwd: shared })
+    expect(marks()).toEqual([])
+    plain(shared, ...args)
+    expect(marks()).toEqual(['ran-owned'])
+  }, 120_000)
+
+  it('refuses a filter whose name it cannot hand back to git', async () => {
+    committed(repo)
+    const bytes = (text: string) => Buffer.from(text, 'latin1')
+    writeFileSync(path.join(repo, '.gitattributes'), bytes('*.txt filter=x\xff\n'))
+    writeFileSync(
+      path.join(repo, '.git', 'config'),
+      Buffer.concat([
+        readFileSync(path.join(repo, '.git', 'config')),
+        bytes('[filter "x\xff"]\n\tclean = '),
+        Buffer.from(`${value(`${mark('clean')}; cat`)}\n`),
+      ]),
+    )
+    edit(repo)
+    await expect(runGit(['status', '--porcelain'], { cwd: repo })).rejects.toThrow('not UTF-8')
+    expect(marks()).toEqual([])
+    plain(repo, 'status', '--porcelain')
+    expect(marks()).toEqual(['ran-clean'])
+  }, 60_000)
+
   it('fails instead of running unguarded when the settings cannot all be listed', async () => {
     committed(repo)
     writeFileSync(path.join(repo, '.gitattributes'), '*.txt filter=x\n')
