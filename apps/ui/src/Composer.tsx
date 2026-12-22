@@ -94,6 +94,7 @@ import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { handToBox } from './features/answers/drafts'
+import { pathOf } from './features/answers/paths'
 import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { joinPath } from './paths'
@@ -180,6 +181,9 @@ type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
 const QUESTIONS = 'questions'
 
 const carriesFiles = (types: readonly string[]) => types.includes('Files')
+
+/** A picture with no file on disk: a bitmap a program put on the clipboard. */
+const drawnOnly = (file: File) => file.type.startsWith('image/') && !pathOf(file)
 
 /** Whether there's anything to send: words or an attachment. */
 const saysSomething = (parts: readonly Part[]) =>
@@ -1340,9 +1344,14 @@ export function Composer({
               }
             }}
             onPaste={(e) => {
-              if (e.clipboardData.files.length === 0) return
+              const { files } = e.clipboardData
+              if (files.length === 0) return
+              // Excel and the like put a picture of the cells beside their words: the words
+              // are what was copied, and the browser puts them in.
+              if (e.clipboardData.getData('text/plain').trim() && [...files].every(drawnOnly))
+                return
               e.preventDefault()
-              attach(e.clipboardData.files, selectionIn(e.currentTarget))
+              attach(files, selectionIn(e.currentTarget))
             }}
             onClick={(e) => {
               const cross = (e.target as Element).closest('.yl-inline__remove')

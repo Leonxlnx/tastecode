@@ -438,3 +438,26 @@ describe('the menus and the caret', () => {
     expect(slashMenu()).toBeTruthy()
   })
 })
+
+describe('a paste', () => {
+  it('of words that come with a picture of themselves is the words', async () => {
+    await draw()
+    const event = await paste([png()], 'Name\tTotal')
+    // Left to the browser, which puts the words in.
+    expect(event.defaultPrevented).toBe(false)
+    expect(chips()).toHaveLength(0)
+  })
+
+  it('of a picture alone attaches it', async () => {
+    await draw()
+    const event = await paste([png()])
+    expect(event.defaultPrevented).toBe(true)
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('of a file attaches it, though its name comes with it as words', async () => {
+    await draw()
+    await paste([new File(['x'], 'notes.txt', { type: 'text/plain' })], 'notes.txt')
+    expect(chips()).toHaveLength(1)
+  })
+})
