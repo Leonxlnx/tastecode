@@ -92,7 +92,7 @@ class FakeAgyAcpChild extends ChildProcess {
     })
   }
 
-  send(payload: unknown): void {
+  reply(payload: unknown): void {
     this.stdout.write(`${JSON.stringify(payload)}\n`)
   }
 
@@ -100,31 +100,31 @@ class FakeAgyAcpChild extends ChildProcess {
     if (frame.id === undefined) return
     switch (frame.method) {
       case 'initialize':
-        this.send({ jsonrpc: '2.0', id: frame.id, result: AGY_INIT_RESULT })
+        this.reply({ jsonrpc: '2.0', id: frame.id, result: AGY_INIT_RESULT })
         return
       case 'session/new':
-        this.send({
+        this.reply({
           jsonrpc: '2.0',
           id: frame.id,
           result: { sessionId: 'agy-sess-1', configOptions: AGY_CONFIG_OPTIONS },
         })
         return
       case 'session/load':
-        this.send({
+        this.reply({
           jsonrpc: '2.0',
           id: frame.id,
           result: { configOptions: AGY_CONFIG_OPTIONS },
         })
         return
       case 'session/set_config_option':
-        this.send({ jsonrpc: '2.0', id: frame.id, result: { configOptions: AGY_CONFIG_OPTIONS } })
+        this.reply({ jsonrpc: '2.0', id: frame.id, result: { configOptions: AGY_CONFIG_OPTIONS } })
         return
       case 'session/prompt':
         if (this.onPrompt) {
           this.onPrompt(this, frame)
           return
         }
-        this.send({
+        this.reply({
           jsonrpc: '2.0',
           method: 'session/update',
           params: {
@@ -135,7 +135,7 @@ class FakeAgyAcpChild extends ChildProcess {
             },
           },
         })
-        this.send({
+        this.reply({
           jsonrpc: '2.0',
           method: 'session/update',
           params: {
@@ -146,7 +146,7 @@ class FakeAgyAcpChild extends ChildProcess {
             },
           },
         })
-        this.send({
+        this.reply({
           jsonrpc: '2.0',
           id: frame.id,
           result: {
@@ -156,7 +156,7 @@ class FakeAgyAcpChild extends ChildProcess {
         })
         return
       default:
-        this.send({ jsonrpc: '2.0', id: frame.id, result: {} })
+        this.reply({ jsonrpc: '2.0', id: frame.id, result: {} })
     }
   }
 

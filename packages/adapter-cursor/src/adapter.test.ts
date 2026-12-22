@@ -54,7 +54,7 @@ class FakeChild extends ChildProcess {
   ]
   override killed = false
 
-  kill(): boolean {
+  override kill(): boolean {
     this.killed = true
     setImmediate(() => this.emit('exit', null))
     return true

@@ -481,7 +481,7 @@ describe('asset manifest', () => {
     const page = {
       version: 1 as const,
       sections: [{ id: 'hero', assetNeeds: ['hero-photo'], componentNeeds: [] }],
-    } as Parameters<typeof validateAssetManifestForPage>[1]
+    } as unknown as Parameters<typeof validateAssetManifestForPage>[1]
     try {
       writeFileSync(path.join(workspace, 'hero.webp'), '<svg viewBox="0 0 10 10"></svg>')
       const disguised = parseAssetManifest({
@@ -540,7 +540,7 @@ describe('asset manifest', () => {
     const page = {
       version: 1 as const,
       sections: [{ id: 'hero', assetNeeds: ['hero-photo'], componentNeeds: [] }],
-    } as Parameters<typeof validateAssetManifestForPage>[1]
+    } as unknown as Parameters<typeof validateAssetManifestForPage>[1]
     const asset = {
       id: 'hero-photo',
       kind: 'image' as const,
@@ -591,7 +591,7 @@ describe('asset manifest', () => {
     const page = {
       version: 1 as const,
       sections: [{ id: 'hero', assetNeeds: ['hero-photo'], componentNeeds: [] }],
-    } as Parameters<typeof validateAssetManifestForPage>[1]
+    } as unknown as Parameters<typeof validateAssetManifestForPage>[1]
     const referencePath = path.join(outside, 'reference.png')
     const baseAsset = {
       id: 'hero-photo',

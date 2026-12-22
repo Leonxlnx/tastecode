@@ -27,7 +27,7 @@ class FakeChild extends ChildProcess {
     null,
   ]
 
-  kill(): boolean {
+  override kill(): boolean {
     queueMicrotask(() => this.emit('exit', null))
     return true
   }
@@ -119,13 +119,13 @@ describe('Pi adapter', () => {
   it('launches a custom executable in RPC mode and maps streamed events', async () => {
     const child = new FakeChild()
     attachRpc(child)
-    let launch: { command: string; args: string[]; cwd?: string } | undefined
+    let launch: { command: string; args: string[]; cwd: string | URL | undefined } | undefined
     const adapter = new PiAdapter({
       command: 'deepseek-pi',
       args: ['--profile', 'work tree'],
       displayName: 'DeepSeek Pi',
       spawn: (command, args, options) => {
-        launch = { command, args, cwd: options.cwd }
+        launch = { command, args, cwd: options?.cwd }
         return child
       },
     })
@@ -182,7 +182,7 @@ describe('Pi adapter', () => {
       killed++
       return true
     }
-    const adapter = new PiAdapter({ spawn: () => child })
+    const adapter = new PiAdapter({ command: 'pi', spawn: () => child })
     const events: DomainEvent[] = []
     const logs: string[] = []
     let thrown = false
@@ -246,7 +246,7 @@ describe('Pi adapter', () => {
   it('reads the context window Pi lists for the model a turn runs', async () => {
     const child = new FakeChild()
     const commands = attachRpc(child)
-    const adapter = new PiAdapter({ spawn: () => child })
+    const adapter = new PiAdapter({ command: 'pi', spawn: () => child })
     await expect(adapter.modelContextWindow()).resolves.toBeUndefined()
     await adapter.startThread('/repo')
 

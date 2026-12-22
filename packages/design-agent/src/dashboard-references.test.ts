@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { APP_SCREENS_ENABLED } from './app-screen-mode.js'
 import { selectAppDirection } from './app-screens.js'
+import { parseBrandSystem } from './brand.js'
 import { isDashboardBrief, isDashboardPageMode, type DesignBrief } from './brief.js'
 import { DASHBOARD_REFERENCES_ENABLED } from './dashboard-references.js'
 import { designMotionGuidance } from './motion-guidance.js'
@@ -71,6 +72,18 @@ function libraryWithDashboards(): string {
   return root
 }
 
+/** As an earlier version saved it: the parser fills in the foundation. */
+const brand = parseBrandSystem({
+  version: 1,
+  creativeDirection: { summary: 'Calm.', keywords: [], avoid: [] },
+  colorPalette: [{ name: 'Ink', value: '#171512', usage: 'Text' }],
+  typefaces: [{ family: 'Geist', source: 'Project', roles: ['UI'], weights: [500] }],
+  interfaceDirection: 'Precise.',
+  imageDirection: { summary: 'Product.', subjects: [], treatment: 'Clean.', avoid: [] },
+  motionDirection: { summary: 'Quiet.', principles: [], avoid: [] },
+  voice: { summary: 'Direct.', avoid: [] },
+})
+
 describe('dashboards as tasteskill app screens, dashboard images parked', () => {
   it('ships the image catalog off and app screens on', () => {
     expect(DASHBOARD_REFERENCES_ENABLED).toBe(false)
@@ -99,16 +112,6 @@ describe('dashboards as tasteskill app screens, dashboard images parked', () => 
       pageType: 'status page',
     }
     expect(isDashboardBrief(status)).toBe(false)
-    const brand = {
-      version: 1 as const,
-      creativeDirection: { summary: 'Calm.', keywords: [], avoid: [] },
-      colorPalette: [{ name: 'Ink', value: '#171512', usage: 'Text' }],
-      typefaces: [{ family: 'Geist', source: 'Project', roles: ['UI'], weights: [500] }],
-      interfaceDirection: 'Precise.',
-      imageDirection: { summary: 'Product.', subjects: [], treatment: 'Clean.', avoid: [] },
-      motionDirection: { summary: 'Quiet.', principles: [], avoid: [] },
-      voice: { summary: 'Direct.', avoid: [] },
-    }
     const deck = [
       { id: 'studio-hero', family: 'hero' as const, imagePath: '/h.webp', cue: 'Hero.' },
     ]
@@ -137,16 +140,6 @@ describe('dashboards as tasteskill app screens, dashboard images parked', () => 
     expect(briefing).toContain('Set pageType to "dashboard"')
     expect(briefing).toContain('Dashboards instead include')
 
-    const brand = {
-      version: 1 as const,
-      creativeDirection: { summary: 'Calm.', keywords: [], avoid: [] },
-      colorPalette: [{ name: 'Ink', value: '#171512', usage: 'Text' }],
-      typefaces: [{ family: 'Geist', source: 'Project', roles: ['UI'], weights: [500] }],
-      interfaceDirection: 'Precise.',
-      imageDirection: { summary: 'Product.', subjects: [], treatment: 'Clean.', avoid: [] },
-      motionDirection: { summary: 'Quiet.', principles: [], avoid: [] },
-      voice: { summary: 'Direct.', avoid: [] },
-    }
     const deck = [
       { id: 'studio-hero', family: 'hero' as const, imagePath: '/h.webp', cue: 'Hero.' },
     ]

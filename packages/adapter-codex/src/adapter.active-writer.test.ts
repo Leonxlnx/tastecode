@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { CODEX_ACTIVE_WRITER_MESSAGE, CodexAdapter, mapCodexError } from './adapter.js'
+import { ErrorNotificationSchema } from './schemas.js'
 
 // #2374 #2375 #2395 #2667: Codex lets one process write a thread at a time. Codex 0.163 refused
 // another with "thread-store conflict: thread … already has an active writer"; 0.172 reports
@@ -81,24 +82,28 @@ describe('Codex chat held open by another writer', () => {
 
   it('maps a turn error notification about another writer and keeps the rest', () => {
     expect(
-      mapCodexError({
-        threadId: 't1',
-        turnId: 'turn-1',
-        willRetry: false,
-        error: {
-          message: 'thread-store conflict: thread t1 already has an active writer',
-          codexErrorInfo: null,
-          additionalDetails: null,
-        },
-      }),
+      mapCodexError(
+        ErrorNotificationSchema.parse({
+          threadId: 't1',
+          turnId: 'turn-1',
+          willRetry: false,
+          error: {
+            message: 'thread-store conflict: thread t1 already has an active writer',
+            codexErrorInfo: null,
+            additionalDetails: null,
+          },
+        }),
+      ),
     ).toEqual({ type: 'thread.error', threadId: 't1', message: CODEX_ACTIVE_WRITER_MESSAGE })
     expect(
-      mapCodexError({
-        threadId: 't1',
-        turnId: 'turn-1',
-        willRetry: false,
-        error: { message: 'stream disconnected', codexErrorInfo: null, additionalDetails: null },
-      }),
+      mapCodexError(
+        ErrorNotificationSchema.parse({
+          threadId: 't1',
+          turnId: 'turn-1',
+          willRetry: false,
+          error: { message: 'stream disconnected', codexErrorInfo: null, additionalDetails: null },
+        }),
+      ),
     ).toEqual({ type: 'thread.error', threadId: 't1', message: 'stream disconnected' })
   })
 })

@@ -32,7 +32,7 @@ const CAPTURED = JSON.parse(
 // Captured from opencode 1.18.13's inventory routes; the mock serves its `/command` answer.
 const OPENCODE_INVENTORY = JSON.parse(
   readFileSync(new URL('./fixtures/inventory-opencode-1.18.13.json', import.meta.url), 'utf8'),
-) as { command: unknown[] }
+) as { command: JsonRpcValue[] }
 
 // SAFETY: Frames captured from opencode 1.18.31's v1 /event stream against a
 // scripted model (session id normalised to the mock's): a plain answer, a bash
@@ -836,10 +836,13 @@ describe('OpenCode adapter', () => {
         const frames = CAPTURED_1_18_31.text
         const step = frames.findIndex(
           (event) =>
-            event.type === 'message.part.updated' && event.properties.part.type === 'step-finish',
+            'properties' in event &&
+            event.type === 'message.part.updated' &&
+            event.properties.part.type === 'step-finish',
         )
         const finished = frames.findLastIndex(
           (event) =>
+            'properties' in event &&
             event.type === 'message.updated' &&
             event.properties.info.role === 'assistant' &&
             event.properties.info.time.completed !== undefined,
@@ -1589,7 +1592,7 @@ function serverPort(server: Server): number {
 
 async function serveOpenCode(
   beforeSessionResponse?: () => Promise<void>,
-  messages: unknown[] = [],
+  messages: JsonRpcValue[] = [],
   beforeStatusResponse?: (request: IncomingMessage) => Promise<void>,
 ): Promise<{
   baseUrl: string

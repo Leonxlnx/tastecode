@@ -33,7 +33,6 @@ import {
   UsageHistoryProviderSchema,
   UsageHistoryResultSchema,
   type ProviderLimit,
-  type ProviderLimitSource,
 } from './protocol.js'
 
 describe('agent browser tools', () => {
@@ -191,6 +190,7 @@ describe('domain events', () => {
     const resolved = DomainEventSchema.options.find(
       (option) => option.shape.type.value === 'approval.resolved',
     )!
+    if (!('mode' in resolved.shape)) throw new Error('approval.resolved names no mode')
     expect(resolved.shape.mode.unwrap().options).toEqual(ApprovalModeSchema.options)
     // Older servers and every other ending send no `by`.
     expect(DomainEventSchema.parse({ type: 'approval.resolved', id: 'a1' })).toEqual({
@@ -320,11 +320,11 @@ describe('domain events', () => {
       }),
     ]
 
-    expect(events.map((event) => ('item' in event ? event.item.id : event.itemId))).toEqual([
-      item.id,
-      item.id,
-      item.id,
-    ])
+    expect(
+      events.map((event) =>
+        'item' in event ? event.item.id : 'itemId' in event ? event.itemId : undefined,
+      ),
+    ).toEqual([item.id, item.id, item.id])
   })
 
   it('accepts automatic approval review progress and results', () => {
@@ -995,7 +995,8 @@ describe('protocol envelopes', () => {
       reasoningTokens: 0,
       totalTokens: 0,
     }
-    const parse = (limits: ProviderLimit[], limitSource?: ProviderLimitSource) =>
+    // The source is taken as sent, so the rejected shapes below can be passed too.
+    const parse = (limits: ProviderLimit[], limitSource?: unknown) =>
       methods['usage.summary'].result.parse({
         session: usage,
         today: usage,

@@ -100,7 +100,7 @@ describe('Codex MCP changes', () => {
     try {
       await adapter.start()
       await loadedInventory(adapter)
-      expect((await adapter.listMcpServers('t1'))[0]?.auth.status).toBe('sign_in_required')
+      expect((await adapter.listMcpServers('t1'))[0]?.auth?.status).toBe('sign_in_required')
       await adapter.startMcpOAuth('docs', 't1')
 
       state.signedIn = true

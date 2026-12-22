@@ -11,6 +11,7 @@ import {
   parseReviewPhaseOutput,
   readVisualReview,
   writeVisualReview,
+  type VisualReview,
 } from './review-phase.js'
 
 // Dashboards are parked behind DASHBOARD_REFERENCES_ENABLED; these tests keep that path working.
@@ -260,7 +261,12 @@ describe('review and repair phases', () => {
   })
 
   it('does not treat zero headings from a partial DOM walk as evidence', () => {
-    const pass = { version: 1, verdict: 'pass', summary: 'Looks ready.', findings: [] } as const
+    const pass: VisualReview = {
+      version: 1,
+      verdict: 'pass',
+      summary: 'Looks ready.',
+      findings: [],
+    }
     const audit = (h1Count: number, coverage: 'complete' | 'partial') => [
       { path: 'desktop.png', width: 1440, height: 1000 },
       {

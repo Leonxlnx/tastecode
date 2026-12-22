@@ -1,21 +1,9 @@
-import { EventEmitter } from 'node:events'
-import { PassThrough, Writable } from 'node:stream'
+import { Writable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fakeChild as child } from './fake-child.test-support.js'
 import { StdioJsonRpc, type ServerRequestHandler, type StdioJsonRpcProcess } from './jsonrpc.js'
 
 const transports: StdioJsonRpc[] = []
-
-function child(stdin: Writable = new PassThrough()) {
-  return Object.assign(new EventEmitter(), {
-    stdin,
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
-    pid: undefined,
-    kill: vi.fn(() => true),
-  }) satisfies StdioJsonRpcProcess
-}
 
 function transport(
   process: StdioJsonRpcProcess,

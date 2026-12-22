@@ -27,7 +27,7 @@ class FakeChild extends ChildProcess {
     null,
   ]
 
-  kill(): boolean {
+  override kill(): boolean {
     return true
   }
 }

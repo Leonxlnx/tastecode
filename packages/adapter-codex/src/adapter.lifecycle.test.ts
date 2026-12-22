@@ -47,6 +47,7 @@ function peer(options: { omitStarted?: boolean; completeBeforeReply?: boolean } 
     stdin,
     stdout,
     stderr,
+    exitCode: null as number | null,
     stdio: [stdin, stdout, stderr, undefined, undefined] as [
       PassThrough,
       PassThrough,

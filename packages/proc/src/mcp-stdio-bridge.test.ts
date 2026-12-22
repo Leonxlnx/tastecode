@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
-import { createServer, type Server } from 'node:http'
+import { createServer, type RequestListener, type Server } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createHttpMcpBridgeLaunch } from './mcp-stdio-bridge.js'
 
@@ -19,9 +19,7 @@ afterEach(async () => {
   )
 })
 
-async function listen(
-  handler: Parameters<typeof createServer>[0],
-): Promise<{ url: string; server: Server }> {
+async function listen(handler: RequestListener): Promise<{ url: string; server: Server }> {
   const server = createServer(handler)
   servers.push(server)
   await new Promise<void>((resolve, reject) => {
@@ -36,7 +34,7 @@ async function listen(
 describe('createHttpMcpBridgeLaunch', () => {
   it('bridges stdio JSON-RPC to HTTP with headers only in env, never on disk or argv', async () => {
     const secret = 'Bearer bridge-test-secret-token'
-    const seen: Array<{ method?: string; auth?: string }> = []
+    const seen: Array<{ method: string | undefined; auth: string | undefined }> = []
     const { url } = await listen((req, res) => {
       let body = ''
       req.on('data', (chunk) => {

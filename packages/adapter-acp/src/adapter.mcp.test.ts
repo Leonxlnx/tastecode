@@ -1,4 +1,8 @@
-import type { JsonRpcValue } from '@harness/proc'
+import type {
+  JsonRpcRequestOptions,
+  JsonRpcValue,
+  ParsedJsonRpcRequestOptions,
+} from '@harness/proc'
 import { describe, expect, it, vi } from 'vitest'
 import { AcpAdapter, type AcpLaunchOptions, type AcpRpc } from './adapter.js'
 import type { AcpMcpServer } from './mcp.js'
@@ -19,18 +23,28 @@ class FakeAcpRpc implements Partial<AcpRpc> {
   requests: Array<{ method: string; params: unknown }> = []
   constructor(
     readonly agentCapabilities: JsonRpcValue,
-    readonly configOptions?: unknown[],
+    readonly configOptions?: JsonRpcValue[],
   ) {}
   onStderr(): void {}
   onNotification(): void {}
   onServerRequest(): void {}
   request(
     method: string,
+    params?: unknown,
+    options?: JsonRpcRequestOptions,
+  ): Promise<JsonRpcValue | undefined>
+  request<Result>(
+    method: string,
+    params: unknown,
+    options: ParsedJsonRpcRequestOptions<Result>,
+  ): Promise<Result>
+  request<Result>(
+    method: string,
     params: unknown = {},
-    options: { result?: { parse: (value: unknown) => unknown } } = {},
-  ): Promise<unknown> {
+    options: JsonRpcRequestOptions | ParsedJsonRpcRequestOptions<Result> = {},
+  ): Promise<JsonRpcValue | undefined | Result> {
     this.requests.push({ method, params })
-    const value =
+    const value: JsonRpcValue =
       method === 'initialize'
         ? { protocolVersion: 1, agentCapabilities: this.agentCapabilities }
         : method === 'session/new'
@@ -39,7 +53,7 @@ class FakeAcpRpc implements Partial<AcpRpc> {
               ...(this.configOptions ? { configOptions: this.configOptions } : {}),
             }
           : {}
-    return Promise.resolve(options.result ? options.result.parse(value) : value)
+    return Promise.resolve('result' in options ? options.result.parse(value) : value)
   }
   notify(): void {}
   dispose(): void {}

@@ -156,13 +156,13 @@ describe('Codex assistant messages', () => {
   it.each(['commentary', 'final_answer'] as const)('preserves the %s phase', (phase) => {
     expect(
       mapThreadItem(
-        {
+        CodexThreadItemSchema.parse({
           type: 'agentMessage',
           id: `message-${phase}`,
           text: 'Provider-authored text',
           phase,
           memoryCitation: null,
-        },
+        }),
         context,
       ),
     ).toMatchObject({ type: 'message', role: 'assistant', phase })

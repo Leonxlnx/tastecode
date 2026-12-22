@@ -5,7 +5,7 @@ import { designBrandPrompt, parseBrandPhaseOutput } from './brand-phase.js'
 import type { DesignBrief } from './brief.js'
 import { designBuildPrompt } from './build-phase.js'
 import { designConsistencyFindings, type DesignConsistencyAudit } from './design-consistency.js'
-import type { PageBlueprint } from './page.js'
+import { parsePageBlueprint } from './page.js'
 import { designPagePrompt, parsePagePhaseOutput } from './page-phase.js'
 import { designRepairPrompt, designReviewPrompt } from './review-phase.js'
 import { selectTypographyCandidates, validateTypographySelection } from './typography.js'
@@ -101,6 +101,7 @@ const page = {
   interactions: [],
   acceptanceCriteria: [],
 }
+const blueprint = parsePageBlueprint(page)
 
 describe('app-screen phases', () => {
   it('deals a devtools sheet for this brief', () => {
@@ -180,7 +181,7 @@ describe('app-screen phases', () => {
 
   it('builds from the kit with the audit constraints spelled out', () => {
     const assets: AssetManifest = { version: 1, assets: [] }
-    const prompt = designBuildPrompt(brief, brand, page as PageBlueprint, assets, [], direction)
+    const prompt = designBuildPrompt(brief, brand, blueprint, assets, [], direction)
     expect(prompt).toContain(`Build phase of ${PRODUCT_NAME} Design Mode for an app screen`)
     expect(prompt).toContain(`${PRODUCT_NAME} placed tasteskill's kit in .taste/app-kit/`)
     expect(prompt).toContain('exactly one h1')
@@ -200,7 +201,7 @@ describe('app-screen phases', () => {
     const review = designReviewPrompt(
       brief,
       brand,
-      page as PageBlueprint,
+      blueprint,
       screenshots,
       [],
       [],
@@ -233,7 +234,7 @@ describe('app-screen phases', () => {
       2,
       brief,
       brand,
-      page as PageBlueprint,
+      blueprint,
       { version: 1, assets: [] },
       [],
       screenshots,

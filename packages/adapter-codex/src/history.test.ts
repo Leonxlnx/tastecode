@@ -822,7 +822,7 @@ describe('native Codex history', () => {
     ])
     const read = items(await source.read((await source.list())[0]!))
 
-    expect(read.map((entry) => [entry.type, entry.text.split('\n')[0]])).toEqual([
+    expect(read.map((entry) => [entry.type, entry.text?.split('\n')[0]])).toEqual([
       ['tool_call', 'Web search'],
       ['tool_call', 'Sleep'],
       ['unknown', expect.stringContaining('{')],

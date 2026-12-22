@@ -38,10 +38,8 @@ describe('design source scan size limits', () => {
       'unmanifested inline SVG',
     )
     // An app screen dealt from the tasteskill library has no reference images to bind to.
-    const appScreen = {
-      ...dashboard!,
-      sections: [{ ...dashboard!.sections[0]!, referenceDirectionId: undefined }],
-    }
+    const { referenceDirectionId: _none, ...section } = dashboard!.sections[0]!
+    const appScreen = { ...dashboard!, sections: [section] }
     expect(() =>
       validateDesignSourceQuality(root, ['Chart.tsx'], [], undefined, appScreen),
     ).not.toThrow()
@@ -179,7 +177,7 @@ describe('design source scan size limits', () => {
     })
     const page = {
       sections: [{ id: 'hero', assetNeeds: ['logo'], componentNeeds: [] }],
-    } as Parameters<typeof validateAssetManifestForPage>[1]
+    } as unknown as Parameters<typeof validateAssetManifestForPage>[1]
     const accepted = validateAssetManifestForPage(manifest, page, root, [upload])
     expect(() => validateDesignSourceQuality(root, ['logo.svg'], [], accepted)).not.toThrow()
   })

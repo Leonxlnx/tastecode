@@ -1,25 +1,7 @@
-import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  LineBuffer,
-  readNdjson,
-  readSseData,
-  StdioJsonRpc,
-  type StdioJsonRpcProcess,
-} from './index.js'
-
-function rpcChild(): StdioJsonRpcProcess {
-  return Object.assign(new EventEmitter(), {
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    exitCode: null,
-    signalCode: null,
-    pid: undefined,
-    kill: vi.fn(() => true),
-  })
-}
+import { fakeChild } from './fake-child.test-support.js'
+import { LineBuffer, readNdjson, readSseData, StdioJsonRpc } from './index.js'
 
 describe('bounded protocol frames', () => {
   it('accepts normal large payloads and limits each frame rather than the chunk', () => {
@@ -44,7 +26,7 @@ describe('bounded protocol frames', () => {
   })
 
   it('rejects pending JSON-RPC requests and stops the peer on an oversized frame', async () => {
-    const child = rpcChild()
+    const child = fakeChild()
     const rpc = new StdioJsonRpc(child, 'test', { maxFrameBytes: 32 })
     const pending = rpc.request('waiting')
     const rejected = expect(pending).rejects.toThrow('frame exceeds')

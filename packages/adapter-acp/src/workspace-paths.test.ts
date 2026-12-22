@@ -32,7 +32,9 @@ describe('pathsOfToolCall', () => {
   })
 
   it('names nothing for a call without files', () => {
-    expect(pathsOfToolCall({ title: 'Edit', rawInput: ['a.txt'], locations: null })).toEqual([])
+    // As it comes off the wire: some agents send null where the protocol wants a list.
+    const call = JSON.parse('{"title":"Edit","rawInput":["a.txt"],"locations":null}')
+    expect(pathsOfToolCall(call)).toEqual([])
   })
 })
 

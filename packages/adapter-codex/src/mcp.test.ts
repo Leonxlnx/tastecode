@@ -73,6 +73,8 @@ const response: ListMcpServerStatusResponse = {
   ],
   nextCursor: null,
 }
+/** The same answer as the adapter reads it. */
+const servers = ListMcpServerStatusResponseSchema.parse(response).data
 
 const startupFrames: McpServerStatusUpdatedNotification[] = [
   {
@@ -98,7 +100,7 @@ describe('Codex MCP inventory', () => {
     )
     const result = {
       capabilities: CODEX_MCP_CAPABILITIES,
-      servers: response.data.map((server) => mapMcpServerStatus(server, startup.get(server.name))),
+      servers: servers.map((server) => mapMcpServerStatus(server, startup.get(server.name))),
     }
 
     expect(methods['mcp.list'].result.parse(result)).toEqual(result)
@@ -185,7 +187,7 @@ describe('Codex MCP inventory', () => {
     ['bearerToken', { status: 'authenticated', method: 'bearer' }],
     ['oAuth', { status: 'authenticated', method: 'oauth' }],
   ] as const)('maps Codex auth status %s', (authStatus, expected) => {
-    expect(mapMcpServerStatus({ ...response.data[0]!, authStatus }).auth).toEqual(expected)
+    expect(mapMcpServerStatus({ ...servers[0]!, authStatus }).auth).toEqual(expected)
   })
 
   it('keeps the inventory when Codex reports an unknown or unfamiliar auth status', () => {

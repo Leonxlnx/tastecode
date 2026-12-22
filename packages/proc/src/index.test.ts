@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { captureCli } from './cli.js'
+import { fakeChild } from './fake-child.test-support.js'
 import { setTaskkillLauncherForTests } from './kill.js'
-import { EventEmitter } from 'node:events'
 import {
   chmodSync,
   existsSync,
@@ -22,7 +22,6 @@ import {
   runCli,
   spawnCli,
   StdioJsonRpc,
-  type StdioJsonRpcProcess,
 } from './index.js'
 
 describe('command discovery', () => {
@@ -84,14 +83,7 @@ describe('StdioJsonRpc', () => {
   it('forgets a timed-out request and still accepts the next reply', async () => {
     vi.useFakeTimers()
     try {
-      const child = Object.assign(new EventEmitter(), {
-        stdin: new PassThrough(),
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-        exitCode: null,
-        signalCode: null,
-        kill: vi.fn(() => true),
-      }) satisfies StdioJsonRpcProcess
+      const child = fakeChild()
       const rpc = new StdioJsonRpc(child, 'test agent')
 
       const timedOut = rpc.request('slow', {}, { timeoutMs: 10 })

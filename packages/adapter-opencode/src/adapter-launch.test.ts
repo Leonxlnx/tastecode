@@ -80,7 +80,7 @@ describe('OpenCode server launch', () => {
     // Without this OpenCode lets edits and commands run unasked, so "Ask first"
     // and the auto level (which still asks for commands) have nothing to act on.
     expect(config['permission']).toEqual({ edit: { '*': 'ask' }, bash: { '*': 'ask' } })
-    if (options.mcpServers) expect(config['mcp']).toHaveProperty('docs')
+    if ('mcpServers' in options) expect(config['mcp']).toHaveProperty('docs')
     await adapter.dispose()
     await expect(starting).rejects.toThrow('stopped while it was starting')
   })
