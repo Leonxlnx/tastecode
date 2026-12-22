@@ -669,8 +669,8 @@ export class Orchestrator {
   #subagents: SubagentBroker
   /** The chats that work until a command passes. */
   #until: UntilRuns
-  /** What each chat's newest prompt was sent with, for one the app sends itself. */
-  #lastTurnOptions = new Map<string, TurnOptions>()
+  /** The chats whose newest prompt asked for a plan only. */
+  #planAsked = new Set<string>()
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
   #agentTools: AgentToolsEndpoint | undefined
   /** Optional local iOS/Android simulator MCP bridge. */
@@ -3614,9 +3614,9 @@ export class Orchestrator {
     )
   }
 
-  /** The app's own prompt towards a command that passes, with what the last one ran on. */
+  /** The app's own prompt towards a command that passes, on the setup the chat shows. */
   async #promptUntil(threadId: string, text: string): Promise<void> {
-    const { plan: _plan, ...options } = this.#lastTurnOptions.get(threadId) ?? {}
+    const { approval: _approval, ...options } = this.#store.threadSettings(threadId)
     await this.trackSubmission(threadId, () =>
       this.submitTurn(threadId, text, [], options, `${UNTIL_PROMPT_PREFIX}${crypto.randomUUID()}`),
     )
@@ -4110,7 +4110,8 @@ export class Orchestrator {
     // The words the user sent; whatever the prompt carries in front of them is not theirs,
     // nor is what a command printed that the app sends on (it can name any provider).
     if (!submission?.id.startsWith(UNTIL_PROMPT_PREFIX)) this.#latestUserPrompts.set(threadId, text)
-    this.#lastTurnOptions.set(threadId, options)
+    if (options.plan) this.#planAsked.add(threadId)
+    else this.#planAsked.delete(threadId)
     // Creatify's marker is no file. It asks for the creative skills note behind
     // the words; without a skill installed the prompt goes as written. The old
     // Design marker of an earlier client or queue starts nothing; it goes too.
@@ -5017,10 +5018,11 @@ export class Orchestrator {
       // What its turn started carries on in the background.
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
         // A plan waits for the user's word before anything is done towards the command.
-        const planned = this.#lastTurnOptions.get(threadId)?.plan === true
         this.#until.turnEnded(
           threadId,
-          event.type === 'turn.completed' && event.status === 'completed' && !planned,
+          event.type === 'turn.completed' &&
+            event.status === 'completed' &&
+            !this.#planAsked.has(threadId),
         )
         this.#subagents.parentTurnEnded(threadId)
         this.#computerUse.turnEnded(threadId)
@@ -5454,7 +5456,7 @@ export class Orchestrator {
     this.#reviewUndos.delete(threadId)
     this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
-    this.#lastTurnOptions.delete(threadId)
+    this.#planAsked.delete(threadId)
     this.#until.stop(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)

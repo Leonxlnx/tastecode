@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Capabilities, DomainEvent, ProviderId, ThreadUntil } from '@harness/contracts'
-import type { AgentSession, ProviderRuntime, TurnOptions } from './adapters.js'
+import type { AgentSession, ProviderRuntime, StartOptions, TurnOptions } from './adapters.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
@@ -65,6 +65,8 @@ async function harness(store = new Store(':memory:')) {
   const session = new FakeSession()
   const said: string[] = []
   const heard: Array<ThreadUntil | null> = []
+  /** What the chat's session was opened again with. */
+  const resumed: StartOptions[] = []
   /** The command's runs, each held open until the test answers it. */
   const runs: Array<{ command: string; folder: string; answer: (check: UntilCheck) => void }> = []
   const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
@@ -73,6 +75,10 @@ async function harness(store = new Store(':memory:')) {
         thread: { id: 'thread-1', provider, workspacePath, createdAt: Date.now() },
         session,
       }
+    },
+    async resume(threadId, workspacePath, options) {
+      resumed.push(options)
+      return { thread: { id: threadId, provider, workspacePath, createdAt: Date.now() }, session }
     },
     async listModels() {
       return []
@@ -96,7 +102,7 @@ async function harness(store = new Store(':memory:')) {
     () => rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
     () => orchestrator.disposeAll(),
   )
-  return { store, orchestrator, session, directory, said, heard, runs }
+  return { store, orchestrator, session, directory, said, heard, runs, resumed }
 }
 
 /** A turn starts once git has kept where its files stood. */
@@ -105,9 +111,10 @@ const soon = (check: () => void) => vi.waitFor(check, { timeout: 30_000, interva
 const FAILS: UntilCheck = { kind: 'failed', code: 1, output: '1 test failed' }
 
 describe('a chat that works until a command passes', () => {
-  it('sends the agent on with what failed, on the setup of its last turn, until it passes', async () => {
+  it('sends the agent on with what failed, on the setup of the chat, until it passes', async () => {
     const h = await harness()
     const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    h.store.setThreadSettings(id, { effort: 'high' })
     await h.orchestrator.submitTurn(id, 'Fix the tests', [], { effort: 'high' })
     h.orchestrator.setUntil(id, 'pnpm test')
     expect(h.orchestrator.until(id)).toMatchObject({ phase: 'working', round: 0, rounds: 5 })
@@ -130,6 +137,29 @@ describe('a chat that works until a command passes', () => {
     expect(h.orchestrator.until(id)).toBeNull()
     expect(h.heard.at(-1)).toBeNull()
     expect(h.session.sent).toHaveLength(2)
+  })
+
+  it('runs on the model the chat shows, picked since its last turn or before a restart', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(id, 'Fix the tests', [], { model: 'small', effort: 'low' })
+    h.session.end()
+    const picked = { model: 'large', effort: 'high' }
+    h.store.setThreadSettings(id, picked)
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.runs).toHaveLength(1))
+    h.runs[0]!.answer(FAILS)
+    await soon(() => expect(h.session.sent).toHaveLength(2))
+    expect(h.session.sent[1]!.options).toEqual(picked)
+    await h.orchestrator.disposeAll()
+
+    const next = await harness(h.store)
+    next.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(next.runs).toHaveLength(1))
+    next.runs[0]!.answer(FAILS)
+    await soon(() => expect(next.session.sent).toHaveLength(1))
+    expect(next.resumed).toMatchObject([picked])
+    expect(next.session.sent[0]!.options).toEqual(picked)
   })
 
   it('lets the user’s own message go first', async () => {
