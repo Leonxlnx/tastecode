@@ -41,6 +41,7 @@ import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
 import { FindBar } from './FindBar'
+import { GoesOn } from './GoesOn'
 import { followEnd, type Follower } from './follow'
 import {
   Folds,
@@ -1122,6 +1123,7 @@ export function ChatView({
                   {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
                   {drawnTurns}
                   {nowAfter === undefined && nowLine}
+                  <GoesOn chat={summary} items={data.items} onSay={say} />
                   <Restored chat={id} working={working} lastUser={lastUser} />
                 </>
               )}
