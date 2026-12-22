@@ -1002,6 +1002,92 @@ describe('OpenCode adapter', () => {
       }
     })
 
+    describe('a request the provider refuses as too long', () => {
+      // opencode 1.18.31 reports it, shortens the chat and asks again without going idle in
+      // between; with its automatic compaction off it reports the same and goes idle.
+      const refused = {
+        type: 'session.error',
+        properties: {
+          sessionID: 'session-1',
+          error: { name: 'ContextOverflowError', data: { message: 'prompt is too long' } },
+        },
+      } as OpenCodeWireEvent
+      const idle = {
+        type: 'session.idle',
+        properties: { sessionID: 'session-1' },
+      } as OpenCodeWireEvent
+      const reply = (id: string) =>
+        ({
+          type: 'message.updated',
+          properties: {
+            sessionID: 'session-1',
+            info: { id, role: 'assistant', sessionID: 'session-1', time: { created: 1 } },
+          },
+        }) as OpenCodeWireEvent
+
+      it('goes on with the reply that follows', async () => {
+        const { mock, adapter, events, thread, completed } = await capturedTurn()
+        try {
+          await adapter.sendTurn(thread.id, 'Fix it')
+          await mock.waitFor('/session/session-1/prompt_async')
+          for (const event of [
+            reply('msg-refused'),
+            refused,
+            // Closing the refused reply is no new one.
+            reply('msg-refused'),
+            reply('msg-next'),
+            {
+              type: 'message.part.updated',
+              properties: {
+                part: {
+                  id: 'part-next',
+                  messageID: 'msg-next',
+                  sessionID: 'session-1',
+                  type: 'text',
+                  text: 'I fixed it.',
+                  time: { start: 1, end: 2 },
+                },
+              },
+            } as OpenCodeWireEvent,
+            idle,
+          ])
+            mock.broadcast(event)
+
+          expect(await completed).toMatchObject({ status: 'completed' })
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'item.completed',
+              item: expect.objectContaining({ type: 'message', text: 'I fixed it.' }),
+            }),
+          )
+          expect(events.some((event) => event.type === 'thread.error')).toBe(false)
+          expect(events.filter((event) => event.type === 'turn.completed')).toHaveLength(1)
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('fails with the reason when no reply follows', async () => {
+        const { mock, adapter, events, thread, completed } = await capturedTurn()
+        try {
+          await adapter.sendTurn(thread.id, 'Fix it')
+          await mock.waitFor('/session/session-1/prompt_async')
+          for (const event of [reply('msg-refused'), refused, reply('msg-refused'), idle])
+            mock.broadcast(event)
+
+          expect(await completed).toMatchObject({ status: 'failed' })
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'thread.error',
+              message: 'The OpenCode request failed: prompt is too long',
+            }),
+          )
+        } finally {
+          await adapter.dispose()
+        }
+      })
+    })
+
     it('ends a turn stopped from another OpenCode client as interrupted', async () => {
       const { mock, adapter, events, thread, completed } = await capturedTurn()
       try {

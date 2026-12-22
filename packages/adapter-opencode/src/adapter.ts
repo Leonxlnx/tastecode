@@ -410,6 +410,13 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #turnId: string | undefined
   /** Whether the server showed any session activity since the turn started. */
   #turnSawActivity = false
+  /** The assistant message the session wrote last. */
+  #lastReply: string | undefined
+  /**
+   * Why the provider refused the turn's last request as too long, while OpenCode shortens
+   * the chat and asks again. It ends the turn only when no further reply follows.
+   */
+  #overflow: { reply: string | undefined; reason: string | undefined } | undefined
   #mapper: OpenCodeEventMapper | undefined
   #eventController: AbortController | undefined
   #streamFailure: Error | undefined
@@ -630,6 +637,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     const turnId = `${threadId}-turn-${randomUUID()}`
     this.#turnId = turnId
     this.#turnSawActivity = false
+    this.#overflow = undefined
     this.#mapper = new OpenCodeEventMapper(turnId, this.#model)
     this.emit('event', {
       type: 'turn.started',
@@ -1434,7 +1442,10 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const error = failure.success ? failure.data.error : undefined
       // Stopping a turn from another OpenCode client aborts it; it did not fail.
       if (error?.name === 'MessageAbortedError') this.#finishTurn('interrupted')
-      else this.#failTurn(undefined, error?.data?.message)
+      else if (error?.name === 'ContextOverflowError') {
+        this.#turnSawActivity = true
+        this.#overflow = { reply: this.#lastReply, reason: error.data?.message }
+      } else this.#failTurn(undefined, error?.data?.message)
       return
     }
     if (
@@ -1448,10 +1459,16 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       // it here would report an empty successful turn and stall the caller.
       // Only an idle for a turn with observed session activity may finish it.
       if (!this.#turnSawActivity) return
-      this.#finishTurn('completed')
+      if (this.#overflow) this.#failTurn(undefined, this.#overflow.reason)
+      else this.#finishTurn('completed')
       return
     }
     if (sessionId(event) === this.#sessionId) this.#turnSawActivity = true
+    if (event.type === 'message.updated' && event.properties.info.role === 'assistant') {
+      this.#lastReply = event.properties.info.id
+      // The refused reply is written once more as it is closed; only a new one goes on.
+      if (this.#overflow && this.#overflow.reply !== this.#lastReply) this.#overflow = undefined
+    }
     if (!this.#mapper) return
     for (const domainEvent of this.#mapper.translate(event)) this.emit('event', domainEvent)
   }
