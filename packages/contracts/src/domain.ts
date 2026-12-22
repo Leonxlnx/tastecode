@@ -185,6 +185,8 @@ export const ItemSchema = z.object({
   exitCode: z.number().optional(),
   /** How long a command ran. Shown because a slow step is worth noticing. */
   durationMs: z.number().optional(),
+  /** The time a command gets before its agent gives up on it, where the agent sets one. */
+  timeoutMs: z.number().positive().optional(),
   /** Present on `file_change`. */
   path: z.string().optional(),
   linesAdded: z.number().optional(),

@@ -116,6 +116,44 @@ describe('the line over the chat box while a step runs', () => {
     expect(rows([started, step(wait), failed])).toEqual([])
   })
 
+  it('knows since when all that runs is past its own time limit', () => {
+    const overdueAfter = (events: DomainEvent[]) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+      for (const [index, event] of events.entries()) chat.apply(event, index + 1)
+      return chat.history().info.overdue ?? 0
+    }
+    const run = { id: 'r', type: 'command' as const, command: 'npm test', timeoutMs: 120_000 }
+    // Its limit, and half a minute for its agent to stop it.
+    expect(overdueAfter([started, step(run)])).toBe(151_000)
+    // An agent that names no limit: ten minutes.
+    const free = { ...run, id: 'f', timeoutMs: undefined }
+    expect(overdueAfter([started, step(run), step(free)])).toBe(631_000)
+    // Beside something without a limit nobody knows what the agent waits for.
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    expect(overdueAfter([started, step(run), step(read)])).toBe(0)
+    expect(overdueAfter([started, step(run), step(read), step(read, false)])).toBe(151_000)
+    expect(overdueAfter([started, step(run), step(run, false)])).toBe(0)
+    // The agent went on without it.
+    expect(overdueAfter([started, step(run), step({ id: 'k', type: 'reasoning' })])).toBe(0)
+    const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
+    expect(overdueAfter([started, step(run), end])).toBe(0)
+  })
+
+  it('counts a command you allowed from your answer on, and names it at once', () => {
+    let now = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    const ask: DomainEvent = {
+      type: 'approval.requested',
+      request: { id: 'q', kind: 'command', command: 'npm test', createdAt: 5000 },
+    }
+    for (const event of [started, ask]) chat.apply(event)
+    now = 90_000
+    chat.apply({ type: 'approval.resolved', id: 'q' })
+    const { info, items } = chat.history()
+    expect(info).toMatchObject({ doing: 'Running npm test', overdue: 90_000 + 630_000 })
+    expect(items).toMatchObject([{ state: 'running', at: 90_000 }])
+  })
+
   it('starts each turn with nothing left of the last', () => {
     const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
     const next: DomainEvent = {

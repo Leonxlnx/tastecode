@@ -537,6 +537,18 @@ describe('tool results meant only for the model', () => {
   })
 })
 
+describe('the time a command gets', () => {
+  it('is the one its call names, else what Claude Code gives it', () => {
+    const command = 'pnpm test'
+    expect(toolUseItemFields('Bash', { command, timeout: 600_000 })).toMatchObject({
+      timeoutMs: 600_000,
+    })
+    expect(toolUseItemFields('Bash', { command })).toMatchObject({ timeoutMs: 120_000 })
+    const behind = { command, run_in_background: true }
+    expect(toolUseItemFields('Bash', behind)).not.toHaveProperty('timeoutMs')
+  })
+})
+
 describe('a command that failed', () => {
   const result = (content: string, is_error: boolean) => {
     const tools = new Map<string, Item>()
@@ -570,6 +582,7 @@ describe('a shell call that has not brought its command yet', () => {
     expect(toolUseItemFields('PowerShell', { command: 'Get-ChildItem' })).toEqual({
       type: 'command',
       command: 'Get-ChildItem',
+      timeoutMs: 120_000,
     })
   })
 })

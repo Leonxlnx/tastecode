@@ -673,6 +673,8 @@ export type ChatInfo = {
   session?: string
   model?: string
   doing?: string
+  /** When what runs now is past its own time limit (0: nothing runs, or something without one). */
+  overdue?: number
   since?: number
   tasks: ChatTask[]
   files: ChatFile[]

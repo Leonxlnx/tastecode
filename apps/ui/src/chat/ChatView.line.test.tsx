@@ -156,4 +156,32 @@ describe('where the working line stands', () => {
     await event({ item: step('t3', { parent: 't2' }) })
     expect(steps()).toBe('· 2 steps')
   })
+
+  it('calls out a command past its time limit once it prints nothing either', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const stuck = () => page.querySelector('.yl-now__stuck')?.textContent
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      const run = (output: string) => ({
+        item: step('t1', { tool: 'run', state: 'running', at: 1_000_000, output }),
+      })
+      await history([asked('u1', 'Check it'), run('one').item], {
+        doing: 'Running npm test',
+        overdue: 1_090_000,
+      })
+      await draw()
+      await wait(80_000)
+      // Quiet for longer than a minute, but it still has time.
+      expect(stuck()).toBeUndefined()
+      await event(run('one two'))
+      await wait(50_000)
+      expect(stuck()).toBeUndefined()
+      await wait(11_000)
+      expect(stuck()).toBe('Not answering')
+      await event(run('one two three'))
+      expect(stuck()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

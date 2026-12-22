@@ -247,7 +247,19 @@ const sizeOf = (item: ChatItem | undefined) => {
   }
 }
 
-function Stuck({ since }: { since: number }) {
+/** How much the steps now running have printed: they may run side by side. */
+const printing = (row: ChatRowOf | undefined) =>
+  row?.kind === 'steps'
+    ? row.items.reduce(
+        (sum, step) =>
+          step.kind === 'tool' && step.state === 'running' ? sum + (step.output?.length ?? 0) : sum,
+        0,
+      )
+    : 0
+
+/** How long nothing has come from the agent, once that is long. `overdue`: what runs is past its
+    own time limit since then. */
+function Stuck({ since, overdue = false }: { since: number; overdue?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   const late = now - since >= STUCK_MS
   useEffect(() => {
@@ -266,10 +278,14 @@ function Stuck({ since }: { since: number }) {
   return (
     <span
       className="yl-now__stuck"
-      title="Nothing has come from the agent for a while. It may be stuck."
+      title={
+        overdue
+          ? 'This command is past its time limit and prints nothing. It may be stuck.'
+          : 'Nothing has come from the agent for a while. It may be stuck.'
+      }
     >
       <WarningIcon size={14} />
-      Quiet for {took(quiet)}
+      {overdue ? 'Not answering' : `Quiet for ${took(quiet)}`}
     </span>
   )
 }
@@ -523,7 +539,7 @@ export function ChatView({
   const look = runningLook(id)
   const last = data.items[data.items.length - 1]
   const busy = atWork(data.items, info?.doing)
-  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
+  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${printing(rows.at(-1))}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
   const [quietSince, setQuietSince] = useState(() => Date.now())
   // The row the working line stood under last (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
@@ -542,6 +558,8 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [working, lineFor])
   useEffect(() => setQuietSince(Date.now()), [pulse])
+  // What runs is called out only once it has printed nothing for as long as well.
+  const overdue = info?.overdue ? Math.max(quietSince, info.overdue - STUCK_MS) : 0
   const goal = useGoal(id)
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
@@ -955,6 +973,7 @@ export function ChatView({
         {info?.since ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
         {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
+        {!waiting && busy && overdue > 0 && <Stuck key={overdue} since={overdue} overdue />}
         <span className="yl-thread__gap" />
         <StopTurn chat={id} />
       </div>

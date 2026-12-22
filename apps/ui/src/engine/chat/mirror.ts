@@ -38,7 +38,7 @@ import type {
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, mergeFiles } from './diff'
-import { Doing } from './doing'
+import { Doing, overdueFrom } from './doing'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
@@ -367,9 +367,8 @@ export class ChatMirror {
         }
         this.lastTurnPlan = plan !== undefined
         if (!this.quiet) this.planChosen = false
-        this.doing.clear()
         // A new turn starts with no plan: the last one's described work that's done.
-        this.tell({ since: startedAt, doing: '', tasks: [] })
+        this.tell({ since: startedAt, ...this.atRest(), tasks: [] })
         break
       }
       case 'turn.completed':
@@ -603,15 +602,22 @@ export class ChatMirror {
     }
     const shown = this.asking(toolRow(row, kept, this.cwd))
     this.put(shown)
-    this.doingNow(row, shown)
+    this.doingNow(shown, kept.timeoutMs)
   }
 
   /** What the line of the turn under way names (doing.ts). Told only when a step starts or
       ends or the agent begins to write or think, never per streamed piece. */
   private readonly doing = new Doing()
-  private doingNow(row: string, shown: ToolRow): void {
-    if (shown.state === 'running') this.doing.runs(row, doingOf(shown), shown.helper !== undefined)
-    else this.doing.ended(row)
+  private doingNow(shown: ToolRow, limit?: number): void {
+    if (shown.state === 'running')
+      this.doing.runs(shown.id, {
+        words: doingOf(shown),
+        helper: shown.helper !== undefined,
+        ...(shown.tool === 'run' && shown.at !== undefined
+          ? { overdue: overdueFrom(shown.at, limit) }
+          : {}),
+      })
+    else this.doing.ended(shown.id)
     this.tellDoing()
   }
 
@@ -621,8 +627,16 @@ export class ChatMirror {
   }
 
   private tellDoing(): void {
-    const doing = this.doing.words
-    if ((this.info.doing ?? '') !== doing) this.tell({ doing })
+    const { words: doing, overdue } = this.doing
+    const late = (this.info.overdue ?? 0) !== overdue
+    if (late || (this.info.doing ?? '') !== doing)
+      this.tell({ doing, ...(late ? { overdue } : {}) })
+  }
+
+  /** Nothing runs: a turn starts, or ended. */
+  private atRest(): Pick<ChatInfo, 'doing' | 'overdue'> {
+    this.doing.clear()
+    return { doing: '', ...(this.info.overdue ? { overdue: 0 } : {}) }
   }
 
   /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
@@ -732,9 +746,8 @@ export class ChatMirror {
       ...(state === 'failed' && why ? { error: why } : {}),
     })
     this.turn = undefined
-    this.doing.clear()
     this.tell({
-      doing: '',
+      ...this.atRest(),
       since: 0,
       turns: this.info.turns + 1,
       worked: this.info.worked + ms,
@@ -1007,13 +1020,19 @@ export class ChatMirror {
     const item = ask.row ? this.rowAt(ask.row) : undefined
     if (item?.kind !== 'tool') return
     const { always: _always, ...rest } = item
-    if (!allow) return this.put({ ...rest, state: 'denied' })
+    if (!allow) {
+      this.doing.ended(item.id)
+      this.tellDoing()
+      return this.put({ ...rest, state: 'denied' })
+    }
     const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
     // It runs from now on: the time it waited for the answer is none of its own.
     if (step) step.item.createdAt = this.now()
-    this.put(
-      step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running', at: this.now() },
-    )
+    const running: ToolRow = step
+      ? toolRow(item.id, step.item, this.cwd)
+      : { ...rest, state: 'running', at: this.now() }
+    this.put(running)
+    this.doingNow(running, step?.item.timeoutMs)
   }
 
   /** `by`: the mode that allowed it (`null`: one the server didn't name), not the person. */
