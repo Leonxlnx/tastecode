@@ -9944,7 +9944,7 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     expect(existsSync(path.join(worktree, 'held.log'))).toBe(true)
 
     // The user has said that this folder may go, and git no longer knows it.
-    expect(store.worktreeRemoval(thread.id)).toBe(realpathSync(worktree))
+    expect(realpathSync(store.worktreeRemoval(thread.id)!)).toBe(realpathSync(worktree))
     expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(false)
     await orchestrator.discardWorktree(thread.id)
     expect(existsSync(worktree)).toBe(false)
