@@ -119,7 +119,7 @@ import { openProjectFile } from './open-project-file.js'
 import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
-import { configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecycle.js'
+import { askToReload, configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecycle.js'
 import {
   COMPUTER_USE_STOP_MESSAGE,
   ServerSupervisor,
@@ -1063,20 +1063,25 @@ function createWindow(): void {
     onRepeatedCrash: () => {
       if (recoveryPromptOpen) return
       recoveryPromptOpen = true
-      void dialog
-        .showMessageBox(window, {
-          type: 'error',
-          title: nativeAppName,
-          message: 'The window stopped unexpectedly.',
-          detail: 'Your core server is still running. Reload the window to reconnect.',
-          buttons: ['Reload', 'Open log', 'Not now'],
-          defaultId: 0,
-          cancelId: 2,
-        })
-        .then(({ response }) => {
-          if (response === 0 && !appIsQuitting && !window.isDestroyed()) window.webContents.reload()
-          if (response === 1) return openCrashLog()
-        })
+      void askToReload({
+        ask: async () => {
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'error',
+            title: nativeAppName,
+            message: 'The window stopped unexpectedly.',
+            detail: 'Your core server is still running. Reload the window to reconnect.',
+            buttons: ['Reload', 'Open log', 'Not now'],
+            defaultId: 0,
+            cancelId: 2,
+          })
+          return response === 0 ? 'reload' : response === 1 ? 'log' : 'later'
+        },
+        reload: () => {
+          if (!appIsQuitting && !window.isDestroyed()) window.webContents.reload()
+        },
+        openLog: openCrashLog,
+        isBlank: () => !appIsQuitting && !window.isDestroyed() && window.webContents.isCrashed(),
+      })
         .catch(() => {})
         .finally(() => {
           recoveryPromptOpen = false
