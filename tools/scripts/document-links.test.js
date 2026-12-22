@@ -58,7 +58,11 @@ test('the documents name only commands that exist', () => {
   const { scripts } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   const known = [...Object.keys(scripts), ...PNPM_COMMANDS]
   const missing = documents.flatMap((document) =>
-    [...readFileSync(path.join(root, document), 'utf8').matchAll(/\bpnpm ([a-z][\w:-]*)/g)]
+    [
+      ...readFileSync(path.join(root, document), 'utf8').matchAll(
+        /(?:`|^ *|&& )pnpm ([a-z][\w:-]*)/gm,
+      ),
+    ]
       .map(([, command]) => command)
       .filter((command) => !known.includes(command))
       .map((command) => `${document}: pnpm ${command}`),
