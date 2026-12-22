@@ -2172,7 +2172,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       case 'item/completed': {
         const p = ItemCompletedNotificationSchema.parse(params)
         if (this.#reviewerMessage(p.item, p.turnId)) return
-        if (p.item.id !== undefined) this.#openItems.get(p.turnId)?.delete(p.item.id)
+        const open = this.#openItems.get(p.turnId)
+        const began = p.item.id === undefined ? undefined : open?.get(p.item.id)?.createdAt
+        if (p.item.id !== undefined) open?.delete(p.item.id)
         const item = this.#subagents.onItem(
           p.item,
           mapThreadItem(p.item, {
@@ -2181,7 +2183,13 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
             createdAt: p.completedAtMs,
           }),
         )
-        if (item) emit({ type: 'item.completed', item })
+        if (!item) return
+        // Codex says how long a command ran, but not how long it thought.
+        const thought =
+          item.type === 'reasoning' && began !== undefined && p.completedAtMs >= began
+            ? { durationMs: p.completedAtMs - began }
+            : {}
+        emit({ type: 'item.completed', item: { ...item, ...thought } })
         return
       }
 
