@@ -75,13 +75,14 @@ export type ServerRequestHandler = (
 ) => void
 
 export class JsonRpcError extends Error {
-  constructor(
-    readonly code: number,
-    message: string,
-    readonly data?: JsonRpcValue,
-  ) {
+  readonly code: number
+  readonly data?: JsonRpcValue | undefined
+
+  constructor(code: number, message: string, data?: JsonRpcValue) {
     super(message)
     this.name = 'JsonRpcError'
+    this.code = code
+    this.data = data
   }
 }
 

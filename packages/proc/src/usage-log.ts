@@ -212,10 +212,12 @@ async function readLineAt(handle: FileHandle, start: number, end: number): Promi
 /** A spanning row retains at most one marker's worth of previous bytes. */
 class MarkerScan {
   readonly #found = new Set<number>()
+  readonly #markers: readonly LineMarker[]
   readonly #overlap: number
   #tail = Buffer.alloc(0)
 
-  constructor(private readonly markers: readonly LineMarker[]) {
+  constructor(markers: readonly LineMarker[]) {
+    this.#markers = markers
     this.#overlap = Math.max(0, ...markers.map(({ bytes }) => bytes.length - 1))
   }
 
@@ -223,7 +225,7 @@ class MarkerScan {
     const seam = this.#tail.length
       ? Buffer.concat([this.#tail, bytes.subarray(0, this.#overlap)])
       : undefined
-    this.markers.forEach(({ bytes: token }, index) => {
+    this.#markers.forEach(({ bytes: token }, index) => {
       if (!this.#found.has(index) && (bytes.includes(token) || seam?.includes(token)))
         this.#found.add(index)
     })
@@ -232,7 +234,7 @@ class MarkerScan {
   }
 
   accepts(length: number): boolean {
-    return this.markers.some(
+    return this.#markers.some(
       ({ maxBytes }, index) =>
         this.#found.has(index) && (maxBytes === undefined || length <= maxBytes),
     )

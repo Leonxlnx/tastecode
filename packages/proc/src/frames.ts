@@ -12,8 +12,11 @@ export class ProtocolFrameError extends Error {
 export class LineBuffer {
   #tail = ''
   #bytes = 0
+  readonly maxBytes: number
 
-  constructor(readonly maxBytes = MAX_PROTOCOL_FRAME_BYTES) {}
+  constructor(maxBytes = MAX_PROTOCOL_FRAME_BYTES) {
+    this.maxBytes = maxBytes
+  }
 
   get bufferedBytes(): number {
     return this.#bytes
