@@ -177,6 +177,8 @@ const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>(
 
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
+/** On the branch chip while a tag or a commit is checked out. */
+const NO_BRANCH = 'No branch'
 
 export function Composer({
   chat: chatIn,
@@ -286,7 +288,7 @@ export function Composer({
       ? switching.branch
       : null
   // The branch a chat sent now would work on: git's answer, not the one saved last time.
-  const onBranch = startsFrom ?? goingTo ?? repo?.branch ?? branch
+  const onBranch = startsFrom ?? goingTo ?? repo?.branch ?? (repo?.repo ? NO_BRANCH : branch)
   const changed = repo ? changedNote(repo.changed) : undefined
   // What the agent may do without asking: as you last left it (Ask first to begin with).
   const [permission, setPermission] = useState<PermissionId>(() => loadChoices().mode)

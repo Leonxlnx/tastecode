@@ -45,7 +45,10 @@ export async function discardCheckout(chat: string): Promise<{ ok: boolean; erro
   return error ? { ok, error } : { ok }
 }
 
-/** A folder as git has it now: a repository or not, the branch it's on, what's uncommitted. */
+/**
+ * A folder as git has it now: a repository or not, the branch it's on (none where a tag or a
+ * commit is checked out), what's uncommitted.
+ */
 export type Repo = {
   path: string
   repo: boolean
@@ -69,7 +72,7 @@ export function useRepo(path: string | null, fresh: number): Repo | null {
       setRead({
         path,
         repo: changes.repo || git.branch !== null || git.branches.length > 0,
-        branch: git.branch,
+        branch: git.branch ?? changes.branch,
         changed: {
           files: changes.files.length,
           added: changes.files.reduce((sum, file) => sum + file.added, 0),

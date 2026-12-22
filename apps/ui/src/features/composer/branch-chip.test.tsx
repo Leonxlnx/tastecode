@@ -192,6 +192,7 @@ describe('a folder on no branch (a tag or a commit checked out)', () => {
   it('starts a private checkout at that commit, unless a branch was picked', async () => {
     world.branch = null
     await draw()
+    expect(branch()).toBe('No branch')
     await pick('Runs', /worktree/i)
     const plain = await send('look at this version')
     expect(plain).toBeDefined()
