@@ -44,6 +44,11 @@ afterEach(() => {
 
 const draw = (items: (Tool | Thought)[], live = false) =>
   act(() => root.render(<Steps chat="c" items={items} live={live} />))
+/** A row by its title: the line the steps fold behind is drawn before them all, shut. */
+const rowOf = (title: string) =>
+  [...host.querySelectorAll<HTMLElement>('.yl-tl__row')].find(
+    (one) => one.querySelector('.yl-tl__title')?.textContent === title,
+  )!
 const rows = () => [...host.querySelectorAll('.yl-tl__title')].map((one) => one.textContent)
 
 describe('a thought', () => {
@@ -55,7 +60,7 @@ describe('a thought', () => {
     ])
     expect(rows()).toEqual(['Read', 'Thought for 12s', 'Read'])
     expect(host.textContent).not.toContain('Two stores')
-    const row = [...host.querySelectorAll<HTMLElement>('.yl-tl__row')][1]!
+    const row = rowOf('Thought for 12s')
     act(() => row.click())
     expect(row.getAttribute('aria-expanded')).toBe('true')
     const said = host.querySelector('.yl-tl__thought')!
@@ -66,7 +71,7 @@ describe('a thought', () => {
   it('can be read while it still thinks, and stays open when it ends', () => {
     draw([thought('t2', { live: true, text: 'First' })], true)
     expect(rows()).toEqual(['Thinking'])
-    act(() => host.querySelector<HTMLElement>('.yl-tl__row')!.click())
+    act(() => rowOf('Thinking').click())
     draw([thought('t2', { live: true, text: 'First the store' })], true)
     expect(host.querySelector('.yl-tl__thought')!.textContent).toBe('First the store')
     draw([thought('t2', { ms: 3000, text: 'First the store.', cut: true })], false)
