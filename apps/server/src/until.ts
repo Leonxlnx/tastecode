@@ -7,6 +7,8 @@
  * The user comes first: their messages go before a check, and a turn that starts ends a check
  * under way. It lives as long as the app: after a restart the chat says that it ended.
  */
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { locateCommandSync } from '@harness/proc'
 import { killTree, spawnOwned } from '@harness/proc/kill'
 import type { ThreadUntil } from '@harness/contracts'
@@ -159,7 +161,7 @@ export class UntilRuns {
     if (over()) return
     if (result.kind === 'passed') return this.#end(threadId, passedText(run))
     if (result.kind === 'missing')
-      return this.#end(threadId, `“${run.command}” could not run. ${firstLine(result.output)}`)
+      return this.#end(threadId, `“${run.command}” could not run. ${oneLine(result.output)}`)
     if (run.round >= run.rounds) return this.#end(threadId, spentText(run))
     // A message of the user's that came meanwhile goes first; its turn's end asks again.
     const now = await this.#host.stands(threadId)
@@ -268,27 +270,39 @@ export function outputTail(raw: string): string {
   return picked.join('\n')
 }
 
+/** The program a command line starts, as its shell reads it: past the variables a POSIX shell
+    sets for it (`CI=1 vitest`); cmd ends the name at a slash and at an equals sign. */
+const programOf = (command: string, windows: boolean) =>
+  windows
+    ? /^[^\s,;=&|<>()'"^/]+/.exec(command.trim())?.[0]
+    : /^(?:\w+=\S*\s+)*([^\s;&|<>()'"]+)/.exec(command.trim())?.[1]
+
 /**
- * Whether the shell found no such command. A POSIX shell and a batch file say so with an exit
- * code of their own; `cmd /c` answers 1 like any failing command, so there the program has to
- * be missing as well.
+ * Whether the shell found no such command. A shell says so with an exit code (`cmd /c` answers
+ * 1, as any failing command does), but a script that calls a missing program hands the same code
+ * on, and that is for the agent to put right. So the program itself has to be missing, and what
+ * was printed be no more than the shell's word about it: in the language of the computer, with
+ * the name in it (cmd puts it in quotes).
  */
 export function commandMissing(
   command: string,
   code: number | null,
   output: string,
   {
+    cwd = process.cwd(),
     platform = process.platform,
-    found = (name: string) => locateCommandSync(name) !== undefined,
-  }: { platform?: NodeJS.Platform; found?: (name: string) => boolean } = {},
+    found = (name: string) =>
+      /[\\/]/.test(name)
+        ? existsSync(path.resolve(cwd, name))
+        : locateCommandSync(name, terminalEnvironment()) !== undefined,
+  }: { cwd?: string; platform?: NodeJS.Platform; found?: (name: string) => boolean } = {},
 ): boolean {
-  if (platform !== 'win32') return code === 127
-  if (code === 9009) return true
-  if (code !== 1) return false
-  const name = /^[\w.-]+/.exec(command.trim())?.[0]
-  // Its words are in the language of the computer, with the name in quotes.
-  const says = !!name && [`'${name}'`, `"${name}"`].some((quoted) => output.includes(quoted))
-  return says && output.trim().split('\n').length <= 3 && !found(name)
+  const windows = platform === 'win32'
+  if (windows ? code !== 1 && code !== 9009 : code !== 127) return false
+  const name = programOf(command, windows)
+  if (!name || output.trim().split('\n').length > 3) return false
+  const named = windows ? [`'${name}'`, `"${name}"`] : [name]
+  return named.some((word) => output.includes(word)) && !found(name)
 }
 
 /** Runs a command to its end in a shell, as the in-app terminal would. */
@@ -342,7 +356,8 @@ export function runUntilCheck(
       settle(() => {
         if (late) resolve({ kind: 'failed', output })
         else if (code === 0) resolve({ kind: 'passed' })
-        else if (commandMissing(command, code, output)) resolve({ kind: 'missing', output })
+        else if (commandMissing(command, code, output, { cwd }))
+          resolve({ kind: 'missing', output })
         else resolve({ kind: 'failed', code: code ?? 1, output })
       })
     child.once('error', (error) => settle(() => reject(error)))
@@ -352,9 +367,6 @@ export function runUntilCheck(
   })
 }
 
-const firstLine = (text: string) =>
-  outputTail(text)
-    .split('\n')
-    .find((line) => line.trim()) ?? ''
+const oneLine = (output: string) => outputTail(output).replace(/\s*\n\s*/g, ' ')
 
 const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error))

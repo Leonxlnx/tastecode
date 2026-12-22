@@ -1,4 +1,5 @@
 import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ThreadUntil } from '@harness/contracts'
 import {
@@ -157,11 +158,11 @@ describe('working until a command passes', () => {
   })
 
   it('ends when there is no such command', async () => {
-    const f = fixture({ kind: 'missing', output: 'nope: command not found\n' })
+    const f = fixture({ kind: 'missing', output: '"nope" is no\r\nknown command.\r\n' })
     f.runs.set('chat', 'nope')
     await settle()
     expect(f.prompts).toEqual([])
-    expect(f.said).toEqual(['“nope” could not run. nope: command not found'])
+    expect(f.said).toEqual(['“nope” could not run. "nope" is no known command.'])
     expect(f.runs.view('chat')).toBeNull()
   })
 
@@ -234,16 +235,43 @@ describe('what the agent is sent', () => {
 })
 
 describe('running the command', () => {
-  it('tells a missing command from one that fails', () => {
-    const none = { found: () => false }
-    const german =
-      'Der Befehl "nope" ist entweder falsch geschrieben oder\r\nkonnte nicht gefunden werden.\r\n'
-    expect(commandMissing('nope -x', 127, '', { platform: 'linux' })).toBe(true)
-    expect(commandMissing('nope -x', 1, '', { platform: 'linux' })).toBe(false)
-    expect(commandMissing('nope -x', 1, german, { platform: 'win32', ...none })).toBe(true)
-    expect(commandMissing('nope -x', 9009, '', { platform: 'win32', ...none })).toBe(true)
-    expect(commandMissing('nope', 1, german, { platform: 'win32', found: () => true })).toBe(false)
-    expect(commandMissing('node', 1, '1 test failed', { platform: 'win32', ...none })).toBe(false)
+  const only = (...names: string[]) => ({ found: (name: string) => names.includes(name) })
+
+  it('tells a missing command from one that fails in a POSIX shell', () => {
+    const missing = (command: string, code: number, output: string, ...found: string[]) =>
+      commandMissing(command, code, output, { platform: 'linux', ...only(...found) })
+    expect(missing('nope -x', 127, 'sh: 1: nope: not found\n')).toBe(true)
+    expect(missing('CI=1 nope -x', 127, 'zsh:1: command not found: nope\n')).toBe(true)
+    expect(missing('./check', 127, 'sh: 1: ./check: not found\n')).toBe(true)
+    expect(missing('nope -x', 1, 'sh: 1: nope: not found\n')).toBe(false)
+    // The script runs, and what it calls is not installed: the agent can put that right.
+    const inner = 'sh: 1: vitest: not found\n'
+    expect(missing('npm test', 127, `\n> app@1.0.0 test\n> vitest\n\n${inner}`, 'npm')).toBe(false)
+    expect(missing('npm test --silent', 127, inner, 'npm')).toBe(false)
+    expect(missing('set -e; vitest', 127, inner)).toBe(false)
+  })
+
+  it('tells a missing command from one that fails in cmd', () => {
+    const missing = (command: string, code: number, output: string, ...found: string[]) =>
+      commandMissing(command, code, output, { platform: 'win32', ...only(...found) })
+    const says = (name: string) =>
+      `Der Befehl "${name}" ist entweder falsch geschrieben oder\r\nkonnte nicht gefunden werden.\r\n`
+    expect(missing('nope -x', 1, says('nope'))).toBe(true)
+    expect(missing('nope -x', 9009, says('nope'))).toBe(true)
+    // Written for another shell: cmd takes the variable, or the dot, for the program.
+    expect(missing('CI=1 npm test', 1, says('CI'), 'npm')).toBe(true)
+    expect(missing('./check', 1, says('.'))).toBe(true)
+    expect(missing('nope', 1, says('nope'), 'nope')).toBe(false)
+    expect(missing('node a.js', 1, '1 test failed')).toBe(false)
+    expect(missing('check.cmd', 9009, says('vitest'), 'check.cmd')).toBe(false)
+  })
+
+  it('looks for a program named by its path from the folder', () => {
+    const cwd = path.dirname(process.execPath)
+    const missing = (name: string) =>
+      commandMissing(name, 127, `sh: 1: ${name}: not found`, { cwd, platform: 'linux' })
+    expect(missing('./no-such-program')).toBe(true)
+    expect(missing(`./${path.basename(process.execPath)}`)).toBe(false)
   })
 
   // Real shells: a loaded computer takes long to start one.
@@ -257,6 +285,16 @@ describe('running the command', () => {
       await expect(
         run('console.log(process.env.CI, process.cwd()); process.exit(3)'),
       ).resolves.toMatchObject({ kind: 'failed', code: 3, output: expect.stringMatching(/^1 ./) })
+      // The code a shell has for a missing program, from one that ran.
+      await expect(
+        run(`process.exit(${process.platform === 'win32' ? 9009 : 127})`),
+      ).resolves.toMatchObject({ kind: 'failed' })
+      await expect(
+        runUntilCheck('no-such-program-here -x', os.tmpdir(), new AbortController().signal),
+      ).resolves.toMatchObject({
+        kind: 'missing',
+        output: expect.stringContaining('no-such-program-here'),
+      })
       const late = await run('setInterval(() => {}, 1000)', 1_500)
       expect(late).toEqual({ kind: 'failed', output: '' })
       const stop = new AbortController()
