@@ -411,6 +411,48 @@ describe('agents service', () => {
     })
   })
 
+  it('forgets a failed sign-in once the account reads signed in', async () => {
+    const { service, transport, agent, state } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    transport.emit('auth.event', {
+      provider: 'claude-code',
+      loginId: 'login-1',
+      success: false,
+      error: 'Provider sign-in timed out.',
+    })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]?.problem).toBe('Provider sign-in timed out.')
+    // Signed in with the agent's own CLI meanwhile.
+    state.signedIn.add('claude-code@default')
+    service.check('claude-code', undefined)
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
+    expect(agent('claude-code')?.accounts[0]?.problem).toBeUndefined()
+  })
+
+  it('keeps what another action said until the rows are read by hand', async () => {
+    const busy = 'A chat on this account is still working.'
+    const { service, agent } = start(undefined, {
+      around: (method, answer) => {
+        if (method === 'accounts.remove') throw new Error(busy)
+        return answer()
+      },
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.remove', agent: 'codex', account: 'acc-2' })
+    await settle()
+    const problem = () => agent('codex')?.accounts.find((one) => one.id === 'acc-2')?.problem
+    // A read right after it does not take it away.
+    service.check('codex', 'acc-2')
+    await settle()
+    expect(problem()).toBe(busy)
+    service.handle({ type: 'agents.refresh', now: true })
+    await settle()
+    expect(problem()).toBeUndefined()
+  })
+
   // A CLI that signs in in its own terminal (Grok's device code, OpenCode's menu, Pi's and
   // agy's screens) sat at "Starting" with nothing shown: its terminal reached nobody.
   it('shows what a CLI sign-in prints, with its code and page, and takes keys for it', async () => {

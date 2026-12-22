@@ -33,6 +33,10 @@ export type SigningIn = {
   ended?: string[]
 }
 
+/** Why an action on an account did not work, and when it was said. `signIn`: a sign-in did
+    not, which a sign-in that holds settles. */
+export type Problem = { text: string; at: number; signIn?: boolean }
+
 export type AgentsInput = {
   sources: readonly Source[]
   detail: (id: string) => SourceDetail | undefined
@@ -47,8 +51,8 @@ export type AgentsInput = {
   resetting?: ReadonlySet<string>
   /** What each account's open limit-reset dialog shows, by `accountKey`. Absent: none. */
   resetTerminals?: ReadonlyMap<string, SignInTerminal>
-  /** A sign-in or sign-out that failed, by `accountKey`. */
-  problems: ReadonlyMap<string, string>
+  /** What went wrong with an account's sign-in or another action on it, by `accountKey`. */
+  problems: ReadonlyMap<string, Problem>
   /** By `limitKey(provider, account)`, with when they were read. */
   limits: ReadonlyMap<string, { source: LimitSource; readAt: number }>
   now: number
@@ -99,7 +103,8 @@ function accountOf(
   const read = input.auth.get(key)
   const signing = input.signing.get(key)
   const terminal = input.terminals?.get(key)
-  const problem = input.problems.get(key) ?? (read && 'problem' in read ? read.problem : undefined)
+  const problem =
+    input.problems.get(key)?.text ?? (read && 'problem' in read ? read.problem : undefined)
   const metered = detail.kind === 'connection'
   // Until its own check answers, the default account goes by what the provider list said.
   const signedIn =

@@ -32,7 +32,14 @@ import { parseSourceId, sourceId } from '../core/sources'
 import { rosterComplete } from './complete'
 import { resetsOf, rowsOf, windowFull, type LimitSource } from './limits'
 import { freeAccountLabel } from './words'
-import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
+import {
+  accountKey,
+  agentsOf,
+  limitKey,
+  type AuthRead,
+  type Problem,
+  type SigningIn,
+} from './state'
 import { signInFailureLine } from './sign-in-line'
 
 /** Focus fires often: a refresh without `now` skips what was read this recently. */
@@ -93,7 +100,7 @@ export function createAgentsService(deps: {
   const extra = extrasOf(roster)
   const auth = new Map<string, AuthRead>()
   const signing = new Map<string, SigningIn>()
-  const problems = new Map<string, string>()
+  const problems = new Map<string, Problem>()
   const limits = new Map<string, { source: LimitSource; readAt: number }>()
   /** The accounts spending a limit reset now, by `accountKey`: one at a time each. */
   const resetting = new Set<string>()
@@ -195,16 +202,33 @@ export function createAgentsService(deps: {
   const checkable = (source: Source) =>
     source.installed === true && extra.detail(source.id)?.kind !== 'connection'
 
+  const fail = (key: string, text: string, signIn = false) =>
+    problems.set(key, { text, at: Date.now(), ...(signIn ? { signIn } : {}) })
+
+  /**
+   * An account that reads signed in has no failed sign-in to tell of any more, and nothing else
+   * that went wrong a while ago hides its plan and limits for good. What was just said stays:
+   * most actions are followed by a read.
+   */
+  function settleProblem(key: string, readAt: number) {
+    const held = problems.get(key)
+    if (held && (held.signIn || readAt - held.at >= QUIET_MS)) problems.delete(key)
+  }
+
   async function readAuth(
     source: Source,
     account: string,
     intent: 'background' | 'refresh' = 'background',
   ) {
     const key = accountKey(source.id, account)
-    asked.set(key, Date.now())
+    const readAt = Date.now()
+    asked.set(key, readAt)
     try {
       const result = await connection.request('auth.status', target(source, account))
-      if (result.signedIn) followSignIn(source, account, auth.get(key), result)
+      if (result.signedIn) {
+        settleProblem(key, readAt)
+        followSignIn(source, account, auth.get(key), result)
+      }
       auth.set(key, {
         signedIn: result.signedIn,
         ...(result.email ? { email: result.email } : {}),
@@ -317,7 +341,7 @@ export function createAgentsService(deps: {
         // Of no interest once given up; the row may be another attempt's by now.
         if (attempt.cancelled) return
         signing.delete(key)
-        problems.set(key, message(error))
+        fail(key, message(error))
       }
       say()
       return
@@ -329,7 +353,7 @@ export function createAgentsService(deps: {
       await beginLogin(connection.transport, target(source, account), openUrl)
     } catch (error) {
       signing.delete(key)
-      problems.set(key, message(error))
+      fail(key, message(error))
     }
     watchCli()
     say()
@@ -412,7 +436,7 @@ export function createAgentsService(deps: {
       signing.delete(key)
       // Never a tool's raw JSON on the row: that one reads as signed out (sign-in-line.ts).
       const said = run.phase === 'failed' ? signInFailureLine(run.lastLine) : undefined
-      if (said) problems.set(key, said)
+      if (said) fail(key, said, true)
       clearInstall(login)
       void readAuth(source, account)
     }
@@ -489,7 +513,7 @@ export function createAgentsService(deps: {
     try {
       await run()
     } catch (error) {
-      problems.set(key, message(error))
+      fail(key, message(error))
     }
     await after().catch(() => undefined)
     say()
@@ -522,7 +546,7 @@ export function createAgentsService(deps: {
     }
     resetting.delete(key)
     await readLimits(source, account, 'refresh')
-    if (said) problems.set(key, said)
+    if (said) fail(key, said)
     say()
   }
 
@@ -556,7 +580,7 @@ export function createAgentsService(deps: {
     } catch (error) {
       resetOpen.delete(key)
       clearInstall(resetKeyOf(source, account))
-      problems.set(key, message(error))
+      fail(key, message(error))
     }
     watchCli()
     say()
@@ -583,8 +607,11 @@ export function createAgentsService(deps: {
         say()
         return
       case 'agents.refresh':
-        if (incoming.now) void extra.refresh().then(() => readAll(true, 'refresh'))
-        else readAll(false, 'background')
+        if (incoming.now) {
+          // Asked for by hand: what an earlier action said is read, so the rows start afresh.
+          for (const [key, problem] of problems) if (!problem.signIn) problems.delete(key)
+          void extra.refresh().then(() => readAll(true, 'refresh'))
+        } else readAll(false, 'background')
         return
       case 'agents.add': {
         const found = find(incoming.agent)
@@ -604,7 +631,7 @@ export function createAgentsService(deps: {
             await signIn(found.source, account.id)
           })
           .catch((error: unknown) => {
-            problems.set(found.key, message(error))
+            fail(found.key, message(error))
             say()
           })
         return
@@ -722,7 +749,7 @@ export function createAgentsService(deps: {
       else if (state.loginId === undefined) (state.ended ??= []).push(event.loginId)
     }
     if (!event.success && event.error && (!state?.loginId || !signing.has(key)))
-      problems.set(key, event.error)
+      fail(key, event.error, true)
     void readAuth(source, account)
     void readLimits(source, account, 'refresh')
   })
