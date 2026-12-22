@@ -434,7 +434,8 @@ export function startServer(
               : [{ provider, accountId: id, home }],
           )
         },
-        harnessUsage: () => store.usageEvents(),
+        harnessUsage: (archived) => store.usageEvents(archived),
+        harnessUsageRevision: () => store.usageRevision(),
       })
       if (usageHistoryClosing) service.dispose()
       else void service.startBackgroundRefresh()

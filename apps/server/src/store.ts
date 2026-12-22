@@ -56,7 +56,12 @@ import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
 import type { HistoryCarry } from './history-page.js'
-import { profileStats, type ProfileThread } from './profile-stats.js'
+import {
+  profileStats,
+  threadTokens,
+  type ProfileThread,
+  type ThreadTokens,
+} from './profile-stats.js'
 import type { WriteEvent } from './restore-scope.js'
 import {
   historyIndexKeys,
@@ -1139,6 +1144,8 @@ export class Store {
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
   #superseded: SupersededEvents
+  /** Each chat's tokens as last added up, with the usage rows it had then. */
+  #threadTokens = new Map<string, { revision: string; tokens: ThreadTokens }>()
   #dropPassedRestoreUndo: StatementSync
   #closed = false
   /**
@@ -5246,8 +5253,14 @@ export class Store {
     }
   }
 
-  /** Read indexed usage rows rather than scanning every streamed event. */
-  usageEvents(): StoredUsageEvent[] {
+  /**
+   * Read indexed usage rows rather than scanning every streamed event. `without` leaves out
+   * accounts whose usage is counted elsewhere: a long history has 100,000 rows and more.
+   */
+  usageEvents(without?: ReadonlyMap<ProviderId, ReadonlySet<AccountId>>): StoredUsageEvent[] {
+    const left = [...(without ?? [])].flatMap(([provider, accounts]) =>
+      [...accounts].map((account) => `${provider}/${account}`),
+    )
     const rows = sqliteRows<{
       thread_id: string
       at: SqliteInteger
@@ -5260,24 +5273,77 @@ export class Store {
                 COALESCE(u.provider, t.provider) AS provider,
                 CASE WHEN u.provider IS NULL THEN t.account_id ELSE u.account_id END AS account_id
          FROM usage_events u JOIN threads t ON t.id = u.thread_id
+         WHERE COALESCE(u.provider, t.provider) || '/' ||
+               COALESCE(CASE WHEN u.provider IS NULL THEN t.account_id ELSE u.account_id END, ?)
+               NOT IN (SELECT value FROM json_each(?))
          ORDER BY u.thread_id, u.event_seq`,
       ),
+      DEFAULT_ACCOUNT_ID,
+      JSON.stringify(left),
     )
     const events: StoredUsageEvent[] = []
     for (const row of rows) {
       const provider = toProviderId(row.provider)
       if (!provider) continue
-      const event = parseDomainEvent(row.payload, `usage history for thread ${row.thread_id}`)
-      if (event?.type !== 'usage.updated') continue
+      const usage = storedUsage(row.payload, `usage history for thread ${row.thread_id}`)
+      if (!usage) continue
       events.push({
         threadId: row.thread_id,
         provider,
         ...(row.account_id === null ? {} : { accountId: row.account_id }),
         at: Number(row.at),
-        usage: event.usage,
+        usage,
       })
     }
     return events
+  }
+
+  /** Changes whenever `usageEvents` may, without reading its rows. */
+  usageRevision(): string {
+    const row = requiredSqliteRow<Record<'rows' | 'last' | 'threads', SqliteInteger | null>>(
+      this.#db.prepare(
+        `SELECT (SELECT COUNT(*) FROM usage_events) AS rows,
+                (SELECT MAX(event_seq) FROM usage_events) AS last,
+                (SELECT COUNT(*) FROM threads) AS threads`,
+      ),
+    )
+    return [row.rows, row.last, row.threads].join('/')
+  }
+
+  /**
+   * What each chat's usage reports add up to. A chat's rows are read again only once it has
+   * more or other ones: the profile page asks after every turn, over the whole history.
+   */
+  #tokensByThread(): Map<string, ThreadTokens> {
+    const known = this.#threadTokens
+    const current: typeof known = new Map()
+    const read = this.#db.prepare(
+      `SELECT thread_id, payload FROM usage_events WHERE thread_id = ? ORDER BY event_seq`,
+    )
+    for (const row of sqliteRows<{
+      thread_id: string
+      rows: SqliteInteger
+      last: SqliteInteger
+    }>(
+      this.#db.prepare(
+        `SELECT thread_id, COUNT(*) AS rows, MAX(event_seq) AS last
+         FROM usage_events GROUP BY thread_id ORDER BY thread_id`,
+      ),
+    )) {
+      const threadId = row.thread_id
+      const revision = `${row.rows}/${row.last}`
+      const before = known.get(threadId)
+      if (before?.revision === revision) {
+        current.set(threadId, before)
+        continue
+      }
+      const reports = sqliteRows<ThreadPayloadRow>(read, threadId).flatMap(
+        ({ payload }) => storedUsage(payload, `profile of thread ${threadId}`) ?? [],
+      )
+      current.set(threadId, { revision, tokens: threadTokens(reports) })
+    }
+    this.#threadTokens = current
+    return new Map([...current].map(([threadId, { tokens }]) => [threadId, tokens]))
   }
 
   /**
@@ -5328,11 +5394,8 @@ export class Store {
       ),
     ))
       messages.set(row.thread_id, Number(row.sent))
-    const usage = this.usageEvents().map((event) => ({
-      threadId: event.threadId,
-      usage: event.usage,
-    }))
-    return profileStats({ threads, turns, messages, usage, now, timeZone })
+    const tokens = this.#tokensByThread()
+    return profileStats({ threads, turns, messages, tokens, now, timeZone })
   }
 
   /**
@@ -5356,10 +5419,8 @@ export class Store {
     // needs this thread's rows, and "today" only needs rows since midnight —
     // across every provider, because the user's day is not provider-scoped.
     const parseUsage = (payload: string, owner: string): UsageSample | undefined => {
-      const event = parseDomainEvent(payload, `usage summary for thread ${owner}`)
-      return event?.type === 'usage.updated'
-        ? { total: withoutContext(event.usage), cumulative: event.usage.cumulative === true }
-        : undefined
+      const usage = storedUsage(payload, `usage summary for thread ${owner}`)
+      return usage && { total: withoutContext(usage), cumulative: usage.cumulative === true }
     }
 
     let session = emptyUsage()
@@ -6545,6 +6606,45 @@ function parseDomainEvent(serialized: string, context: string): DomainEvent | un
       (typeof type === 'string' ? ` (type '${type}')` : ''),
   )
   return undefined
+}
+
+const USAGE_COUNTERS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'outputTokens',
+  'reasoningTokens',
+  'totalTokens',
+] as const
+const USAGE_DETAILS = {
+  model: 'string',
+  cumulative: 'boolean',
+  inputIncludesCached: 'boolean',
+  costUsd: 'number',
+  contextWindow: 'number',
+} as const
+
+/**
+ * The usage of a stored `usage.updated` row. The rows were checked when they were written and
+ * are read by the ten thousand, so only their shape is looked at again; one that is off goes
+ * through the whole schema, which says so in the log.
+ */
+function storedUsage(payload: string, context: string): Usage | undefined {
+  try {
+    const event = JSON.parse(payload) as { type?: unknown; usage?: Record<string, unknown> } | null
+    const usage = event?.type === 'usage.updated' ? event.usage : undefined
+    if (
+      usage &&
+      USAGE_COUNTERS.every((key) => typeof usage[key] === 'number') &&
+      Object.entries(USAGE_DETAILS).every(
+        ([key, type]) => usage[key] === undefined || typeof usage[key] === type,
+      )
+    )
+      return usage as Usage
+  } catch {
+    // Reported below.
+  }
+  const event = parseDomainEvent(payload, context)
+  return event?.type === 'usage.updated' ? event.usage : undefined
 }
 
 /**

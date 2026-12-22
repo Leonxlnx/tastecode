@@ -1202,6 +1202,82 @@ describe('local usage history', () => {
     expect(reloaded.totals).toEqual(first.totals)
   })
 
+  it('asks only for the events no archive counts, and again only once they changed', async () => {
+    const root = temporaryDirectory()
+    const codexRoot = path.join(root, 'codex')
+    mkdirSync(codexRoot, { recursive: true })
+    writeJsonLines(path.join(codexRoot, 'session.jsonl'), [
+      { timestamp: '2026-08-08T09:00:00.000Z', type: 'session_meta', payload: { id: 'session' } },
+      codexTokenRecord('2026-08-08T09:01:00.000Z', { input_tokens: 1_000, output_tokens: 100 }),
+    ])
+    const asked: string[][] = []
+    let revision = 'one'
+    let now = new Date('2026-08-08T12:00:00.000Z').getTime()
+    const service = usageService({
+      cacheFile: path.join(root, 'cache', 'usage.json'),
+      sourceRoots: { codex: codexRoot, 'claude-code': path.join(root, 'missing-claude') },
+      harnessUsage: (archived) => {
+        asked.push(
+          [...archived].flatMap(([provider, ids]) => [...ids].map((id) => `${provider}/${id}`)),
+        )
+        return []
+      },
+      harnessUsageRevision: () => revision,
+      now: () => new Date(now),
+    })
+
+    const first = await settledHistory(service, '30d')
+    // Before the first scan nothing is known to have an archive.
+    expect(asked).toEqual([[]])
+
+    now += 5_000
+    expect((await service.history('30d')).totals).toBe(first.totals)
+    expect(asked).toHaveLength(1)
+
+    now += 5_000
+    revision = 'two'
+    await service.history('30d')
+    expect(asked.slice(1)).toEqual([['codex/default']])
+
+    // Without its archive the account's own events count again.
+    rmSync(codexRoot, { recursive: true, force: true })
+    await service.resetAndRefresh()
+    await settledHistory(service, '30d')
+    expect(asked.at(-1)).toEqual([])
+  })
+
+  it('reads the events once while a scan runs, and anew once it is through', async () => {
+    const root = temporaryDirectory()
+    let scanned = () => {}
+    let reads = 0
+    let now = new Date('2026-08-08T12:00:00.000Z').getTime()
+    const service = new UsageHistoryService({
+      cacheFile: path.join(root, 'usage.json'),
+      sourceRoots: { codex: root, 'claude-code': root, grok: root, opencode: root },
+      now: () => new Date(now),
+      scanRunner: async () => {
+        await new Promise<void>((resolve) => (scanned = resolve))
+        return { files: [], paths: [], sources: [], warnings: [] }
+      },
+      harnessUsage: () => {
+        reads += 1
+        return []
+      },
+      // A chat is active meanwhile.
+      harnessUsageRevision: () => String(now),
+    })
+    for (let polls = 0; polls < 5; polls += 1) {
+      expect((await service.history('30d')).scan.status).toBe('scanning')
+      now += 6_000
+    }
+    expect(reads).toBe(1)
+    scanned()
+    await service.waitForRefresh()
+    await service.history('30d')
+    expect(reads).toBe(2)
+    service.dispose()
+  })
+
   it('counts every archived session in sources, not only the selected range', async () => {
     const root = temporaryDirectory()
     const cacheFile = path.join(root, 'usage.json')
