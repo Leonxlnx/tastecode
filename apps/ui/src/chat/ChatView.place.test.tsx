@@ -148,6 +148,98 @@ const draw = () =>
     ),
   )
 
+describe('Find in chat', () => {
+  it('finds what a finished turn folded away, and opens it', async () => {
+    await history([
+      asked('u1', 'Go'),
+      said('m1', 'First I look at the zebra.'),
+      ran('r1', 'pnpm build …', 'pnpm build\nrm -rf okapi'),
+      said('m2', 'Done.'),
+      ended(1),
+    ])
+    await draw()
+    expect(page.textContent).not.toContain('zebra')
+    await find('zebra')
+    expect(count()).toBe('1/1')
+    expect(isOpen('work:turn:t1')).toBe(true)
+    // The words of a command past its first line are in its own fold.
+    await find('okapi')
+    expect(count()).toBe('1/1')
+    expect(isOpen('r1')).toBe(true)
+    expect(current()?.toString()).toBe('okapi')
+  })
+
+  it('opens a fold only when it stands on a match in it', async () => {
+    await history([
+      asked('u1', 'Look for the zebra'),
+      said('m1', 'A zebra on the way.'),
+      ran('r1', 'ls'),
+      said('m2', 'Done.'),
+      ended(1),
+    ])
+    await draw()
+    await find('zebra')
+    expect(count()).toBe('1/2')
+    expect(isOpen('work:turn:t1')).toBe(false)
+    await next()
+    expect(count()).toBe('2/2')
+    expect(isOpen('work:turn:t1')).toBe(true)
+  })
+
+  it('keeps its mark when the text it stands on is drawn anew', async () => {
+    await history([asked('u1', 'Go'), said('m1', 'one zebra, two zebra'), ended(1)])
+    await draw()
+    await find('zebra')
+    await next()
+    expect(count()).toBe('2/2')
+    // As a code block's rows change when they get their colours.
+    const text = [...page.querySelectorAll('.yl-say p')].at(-1)!.firstChild!
+    const colours = document.createElement('span')
+    colours.textContent = text.nodeValue
+    await act(async () => text.parentNode!.replaceChild(colours, text))
+    await wait(0)
+    expect(count()).toBe('2/2')
+    expect(current()?.collapsed).toBe(false)
+    expect(current()?.toString()).toBe('zebra')
+    expect(colours.contains(current()!.startContainer)).toBe(true)
+  })
+
+  it('stays on its match when earlier turns come in above it', async () => {
+    const late = [asked('u2', 'Go on'), said('m2', 'a zebra here'), ended(2)]
+    await history(late, { older: true })
+    await draw()
+    await find('zebra')
+    const at = current()?.startContainer
+    expect(at?.nodeValue).toBe('a zebra here')
+    await history([asked('u1', 'zebra?'), said('m1', 'zebra.'), ended(1), ...late])
+    await wait(0)
+    expect(count()).toBe('3/3')
+    expect(current()?.startContainer).toBe(at)
+  })
+})
+
+describe('Find while an answer streams', () => {
+  it('reads only the turn it streams into again', async () => {
+    const turns = [1, 2, 3, 4, 5].flatMap((n) => [
+      asked(`u${n}`, 'zebra?'),
+      said(`m${n}`, 'zebra.'),
+      ended(n),
+    ])
+    await history([...turns, asked('u9', 'And now?'), said('m9', 'No zebra')])
+    await draw()
+    await find('zebra')
+    expect(count()).toBe('1/11')
+    const walks = vi.spyOn(document, 'createTreeWalker')
+    await tell({ type: 'chat.events', chat: 'c1', events: [{ add: 'm9', text: ', one zebra' }] })
+    await wait(0)
+    expect(count()).toBe('1/12')
+    const read = walks.mock.calls.map(([box]) => (box as Element).textContent)
+    expect(read.length).toBeGreaterThan(0)
+    expect(read.every((text) => text?.includes('And now?'))).toBe(true)
+    walks.mockRestore()
+  })
+})
+
 describe('a waiting message that is taken out', () => {
   const setup = {} as ChatSetup
   const rows = [

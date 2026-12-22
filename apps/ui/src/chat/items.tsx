@@ -148,13 +148,34 @@ function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
 export const Folds = createContext<{
   opened: ReadonlySet<string>
   set: (id: string, open: boolean) => void
+  /** Find in chat has words to look for: what a closed fold says is drawn too (FindBar.tsx
+      reads the page, and opens the folds around a match it stands on by their `data-fold`). */
+  searching?: boolean
 } | null>(null)
+
+/** Whether the fold around has been opened once: until then only what Find reads is in it. */
+const FoldSeen = createContext(true)
+
+/** The long part of a fold that Find doesn't look through (a step's output, a file's changes). */
+function OnceOpened({ children }: { children: ReactNode }) {
+  return useContext(FoldSeen) ? children : null
+}
 
 function useOpen(id: string): [boolean, (open: boolean) => void] {
   const shared = useContext(Folds)
   const [own, setOwn] = useState(false)
   return shared ? [shared.opened.has(id), (open) => shared.set(id, open)] : [own, setOwn]
 }
+
+/** The fold of a long message of yours (Show more): not one that Collapse all counts. */
+const promptFold = (item: string) => `prompt:${item}`
+export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
+/** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
+    long message's, a changed file's. */
+export const isFoldOf = (fold: string, item: string) =>
+  fold === item ||
+  ['steps', 'work', 'prompt'].some((kind) => fold === `${kind}:${item}`) ||
+  fold.startsWith(`file:${item}:`)
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
@@ -163,8 +184,10 @@ function Fold({ id, open, children }: { id: string; open: boolean; children: Rea
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
   return (
-    <div className="yl-acc" data-open={open || undefined} inert={!open}>
-      <div className="yl-acc__inner">{seen && children}</div>
+    <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
+      <div className="yl-acc__inner">
+        <FoldSeen value={seen}>{(seen || searching) && children}</FoldSeen>
+      </div>
     </div>
   )
 }
@@ -363,7 +386,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
         {menu}
-        <Fold open={Boolean(open)}>
+        <Fold id={item.id} open={Boolean(open)}>
           {cut && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
               {whole}
@@ -374,20 +397,22 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
               {more}
             </p>
           )}
-          {asking && item.hunks && item.hunks.length > 0 && (
-            <p className="yl-tl__will">Will be written once you allow it</p>
-          )}
-          {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
-          {lines ? (
-            <ReadOut lines={lines} cut={Boolean(item.cut)} />
-          ) : (
-            item.output && (
-              <pre className="yl-tl__out">
-                {item.output}
-                {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
-              </pre>
-            )
-          )}
+          <OnceOpened>
+            {asking && item.hunks && item.hunks.length > 0 && (
+              <p className="yl-tl__will">Will be written once you allow it</p>
+            )}
+            {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
+            {lines ? (
+              <ReadOut lines={lines} cut={Boolean(item.cut)} />
+            ) : (
+              item.output && (
+                <pre className="yl-tl__out">
+                  {item.output}
+                  {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
+                </pre>
+              )
+            )}
+          </OnceOpened>
           {kids.length > 0 && (
             <div className="yl-tl__kids">
               {kids.map((kid) => (
@@ -464,7 +489,8 @@ export function Steps({
       is the summary already). */
   flat?: boolean
 }) {
-  const [opened, setOpened] = useOpen(`steps:${items[0]?.id ?? ''}`)
+  const fold = `steps:${items[0]?.id ?? ''}`
+  const [opened, setOpened] = useOpen(fold)
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
   const ids = new Set(tools.map((tool) => tool.id))
   const tops = tools.filter((tool) => !tool.parent || !ids.has(tool.parent))
@@ -499,7 +525,7 @@ export function Steps({
         </button>
       </StepFold>
       {tops.map((tool, i) => (
-        <StepFold key={tool.id} open={!folds || opened || i >= count}>
+        <StepFold key={tool.id} id={fold} open={!folds || opened || i >= count}>
           <ToolRow chat={chat} item={tool} kids={kidsOf(tool.id)} />
         </StepFold>
       ))}
@@ -507,9 +533,9 @@ export function Steps({
   )
 }
 
-function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
+function StepFold({ id, open, children }: { id?: string; open: boolean; children: ReactNode }) {
   return (
-    <div className="yl-acc" data-open={open || undefined} inert={!open}>
+    <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
     </div>
   )
@@ -587,7 +613,7 @@ export function Work({
         <span className="yl-tl__detail">{workedFor(end)}</span>
       </button>
       {has && (
-        <Fold open={open}>
+        <Fold id={id} open={open}>
           <div className="yl-work__body">{children}</div>
         </Fold>
       )}
@@ -941,7 +967,7 @@ export function UserMessage({
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
   const bullets = useBullets()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useOpen(promptFold(item.id))
   const long = isLongPrompt(wordsOf(item))
   if (shown)
     return (
@@ -1007,6 +1033,7 @@ export function UserMessage({
           className="yl-msg__bubble"
           ref={bubble}
           data-long={long || undefined}
+          data-fold={long ? promptFold(item.id) : undefined}
           data-open={(long && open) || undefined}
         >
           <PromptFold long={long}>
@@ -1263,8 +1290,10 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
         {has && <ChevronIcon className="yl-tl__chev" size={14} />}
       </button>
       {menu}
-      <Fold open={open}>
-        <Patch hunks={hunks} />
+      <Fold id={id} open={open}>
+        <OnceOpened>
+          <Patch hunks={hunks} />
+        </OnceOpened>
       </Fold>
     </>
   )
