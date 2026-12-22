@@ -91,15 +91,19 @@ it('does its work around a ref whose commit the disk lost, and drops that ref', 
   const [old, unprotected] = [loose('old', OLD), loose('unprotected')]
   git(['update-ref', saved(lostCheckpoint), lostCheckpoint])
   for (const commit of [lostSnapshot, old]) git(['update-ref', snapshot(commit), commit])
+  // The right name, and the lost commit behind it.
+  const stale = loose('stale')
+  git(['update-ref', saved(stale), lostCheckpoint])
   // Another data folder's refs are its own to look after.
   const other = `refs/harness/checkpoints/other/${lostCheckpoint}`
   git(['update-ref', other, lostCheckpoint])
   for (const commit of [lostCheckpoint, lostSnapshot])
     rmSync(path.join(repo, '.git', 'objects', commit.slice(0, 2), commit.slice(2)), { force: true })
 
-  const commits = new Set([lostCheckpoint, unprotected])
+  const commits = new Set([lostCheckpoint, unprotected, stale])
   expect(await retainCheckpoints(repo, 'data', commits)).toBe(1)
-  expect(refs().sort()).toEqual([other, saved(unprotected)].sort())
+  expect(refs().sort()).toEqual([other, saved(unprotected), saved(stale)].sort())
+  expect(git(['rev-parse', saved(stale)])).toBe(stale)
 }, 60_000)
 
 it('protects the others when the file of one ref is empty, which git cannot repair', async () => {

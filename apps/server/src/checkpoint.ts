@@ -818,20 +818,21 @@ export async function retainCheckpoints(
     repoPath,
     new Set([...refs.map(({ commit }) => commit), ...commits]),
   )
-  const written = new Set(refs.map(({ ref }) => ref))
+  const right = new Set(refs.flatMap(({ ref, commit }) => (ref === prefix + commit ? [ref] : [])))
+  const missing = [...commits]
+    .filter((commit) => existing.has(commit) && !right.has(prefix + commit))
+    // A ref file the disk lost the content of: git names it in a warning and refuses to write it.
+    .filter((commit) => !listed.stderr.includes(prefix + commit))
   await updateRefs(
     repoPath,
-    [...commits]
-      .filter((commit) => existing.has(commit) && !written.has(prefix + commit))
-      // A ref file the disk lost the content of: git names it in a warning and refuses to write it.
-      .filter((commit) => !listed.stderr.includes(prefix + commit))
-      .map((commit) => `update ${prefix}${commit} ${commit}`),
+    missing.map((commit) => `update ${prefix}${commit} ${commit}`),
     signal,
   )
 
   // After the new refs: a checkpoint of an older version may have only its snapshot ref.
   const ours = new Set(Array.from(protectedSnapshots.values(), (snapshot) => snapshot.commit))
-  const gone = refs.filter(({ commit }) => !existing.has(commit))
+  const rewritten = new Set(missing.map((commit) => prefix + commit))
+  const gone = refs.filter(({ ref, commit }) => !existing.has(commit) && !rewritten.has(ref))
   const snapshots = refs.filter(
     ({ ref, commit }) =>
       ref.startsWith(SNAPSHOT_PREFIX) && existing.has(commit) && !ours.has(commit),
