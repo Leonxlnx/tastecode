@@ -1617,6 +1617,77 @@ describe('a chat being started', () => {
     ).toBe(false)
   })
 
+  it('deletes a chat that is still being started, and sends it nothing', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const { service, of, asked } = engine({
+      'projects.createChatFolder': folder,
+      'thread.start': () => new Promise((resolve) => (answer = resolve)),
+      'thread.unsavedWork': () => ({ isolated: true, uncommitted: false }),
+      'thread.discardWorktree': () => ({}),
+      'thread.delete': () => ({}),
+      'thread.sendTurn': () => ({ queued: false }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const send = (words: string) =>
+      service.handle({
+        type: 'chat.send',
+        chat: 'ui-1',
+        parts: [{ text: words }],
+        setup,
+        cwd: '',
+      })
+    send('go')
+    send('and then this')
+    await wait(FLUSH_MS)
+    expect(asked('thread.start')).toHaveLength(1)
+    service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    await wait()
+    answer({ threadId: 'th-new' })
+    await wait(FLUSH_MS)
+    // Its checkout goes first, then the chat; the messages never reach the agent.
+    expect(asked('thread.discardWorktree')).toEqual([{ threadId: 'th-new' }])
+    expect(asked('thread.delete')).toEqual([{ threadId: 'th-new' }])
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(asked('thread.start')).toHaveLength(1)
+    expect(of('chat.draft')).toEqual([])
+    const ids = of('chat.list')
+      .at(-1)
+      ?.chats.map((chat) => chat.id)
+    expect(ids).not.toContain('ui-1')
+    expect(ids).not.toContain('th-new')
+  })
+
+  it('does not bring back a chat deleted before its start failed', async () => {
+    let refuse: (error: Error) => void = () => {}
+    const { service, of, asked } = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => new Promise((_, reject) => (refuse = reject)),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    refuse(new Error('Codex is not installed.'))
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toEqual([])
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1'),
+    ).toBe(false)
+    // The empty folder made for it goes as after any refused start.
+    expect(asked('projects.remove')).toHaveLength(1)
+  })
+
   it('keeps two failed starts apart, each message in its own chat', async () => {
     let starts = 0
     let listed = PROJECTS
