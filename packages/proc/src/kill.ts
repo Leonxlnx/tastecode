@@ -24,6 +24,11 @@ export type OwnedSpawnOptions = SpawnOptions & {
    * every turn while a server it started is meant to stay up.
    */
   keepGroupAfterExit?: boolean
+  /**
+   * This process's exit leaves the program to finish by itself instead of stopping it. For
+   * one that writes the user's files, where half the work is worse than none or all of it.
+   */
+  runsPastExit?: boolean
 }
 
 /**
@@ -45,15 +50,15 @@ export function spawnOwned(
   args: readonly string[],
   options: OwnedSpawnOptions = {},
 ): ChildProcess {
-  const { keepGroupAfterExit, ...spawnOptions } = options
+  const { keepGroupAfterExit, runsPastExit, ...spawnOptions } = options
   const cwd = typeof spawnOptions.cwd === 'string' ? spawnOptions.cwd : undefined
   const program = programFile(command, spawnOptions.env, cwd)
   const child = spawn(program, args, { ...spawnOptions, detached: process.platform !== 'win32' })
-  if (child.pid) ownUntilExit(child)
+  if (child.pid && !runsPastExit) ownUntilExit(child)
   if (process.platform !== 'win32' && child.pid) {
     const group = child.pid
     groups.set(child, group)
-    openGroups.add(group)
+    if (!runsPastExit) openGroups.add(group)
     // The leader can exit before a background command. Keep its descendants
     // inside the same owned lifetime, and retire the group before pid reuse.
     if (keepGroupAfterExit) child.once('exit', () => retireWhenEmpty(child, group))
