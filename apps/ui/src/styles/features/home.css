@@ -510,6 +510,21 @@
   mask-image: linear-gradient(to right, #000 calc(100% - 2em), transparent calc(100% - 1em));
 }
 
+/* What a chat asks for is read before anything is allowed, so it is the last to be cut: a folder and
+   an age that find no room beside it go to a second line, which is out of sight. */
+[data-reason='waiting'] :is(.f-home__facts, .f-home__meta):has(> .f-home__line) {
+  overflow: clip;
+  overflow-clip-margin: 3px;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 12px;
+}
+
+[data-reason='waiting'] :is(.f-home__facts, .f-home__meta) > .f-home__line {
+  flex-shrink: 1;
+  max-width: calc(100% - 6.5em);
+}
+
 .f-home__line code {
   padding: 0.1em 0.4em 0.14em;
   border-radius: 5px;
@@ -777,6 +792,11 @@
 .f-home__row[data-first] .f-home__facts {
   max-width: none;
   height: 22px;
+}
+
+.f-home__row[data-first][data-reason='waiting'] .f-home__facts {
+  box-sizing: border-box;
+  padding-top: 1px;
 }
 
 .f-home__facts > * {
