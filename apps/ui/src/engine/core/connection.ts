@@ -3,7 +3,8 @@
  * asked while the socket is down, and dials again by itself), with the one thing its users
  * have to know about a reconnect. The server sends every push to every client and replays
  * none, so after a lost connection, or a gap in the pushes' numbering, whatever is kept from
- * pushes is stale: `onResync` says when to read it again.
+ * pushes is stale: `onResync` says when to read it again. So it does after a request that was
+ * given up: what it changed on the server may have been missed here.
  */
 import type { ConnectionState, Transport } from './dev'
 import type { Connection } from './types'
@@ -46,6 +47,7 @@ export function createConnection(transport: Transport): Connection {
     if (transport.state === 'open') resync()
     else lost = opened
   })
+  transport.onLostAnswer?.(resync)
 
   return {
     transport,

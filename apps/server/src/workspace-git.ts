@@ -3,9 +3,10 @@ import { ownershipRefusal } from './git-ownership.js'
 
 const HEADS = 'refs/heads/'
 const READ_TIMEOUT_MS = 10_000
-// Commit hooks (formatters, lint-staged) and a credential helper's first
-// sign-in can take far longer than a read.
-const WRITE_TIMEOUT_MS = 120_000
+// Hooks (formatters, tests before a commit or a push), a large first push and a
+// credential helper's first sign-in can take minutes. One limit for the whole
+// request; the window waits a little longer (SLOW_REQUEST_MS in its transport.ts).
+export const WRITE_TIMEOUT_MS = 10 * 60_000
 const OUTPUT_LIMIT = 4 * 1024 * 1024
 const ERROR_LINES = 4
 const ERROR_LENGTH = 600
@@ -75,6 +76,7 @@ export async function commitCheckout(
   if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
   if (unmerged.stdout.trim()) throw new Error('Resolve the merge conflicts before committing.')
 
+  const until = Date.now() + WRITE_TIMEOUT_MS
   const staged = await git(
     cwd,
     ['add', request.includeUntracked ? '--all' : '--update', ...scope],
@@ -84,7 +86,7 @@ export async function commitCheckout(
 
   const committed = await git(cwd, ['commit', '--quiet', '--file=-', ...scope], {
     stdin: request.message,
-    timeoutMs: WRITE_TIMEOUT_MS,
+    timeoutMs: Math.max(1_000, until - Date.now()),
     userAction: true,
   })
   if (committed.code !== 0) {

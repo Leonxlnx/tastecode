@@ -4,7 +4,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DubiousOwnership } from './git-ownership.js'
-import { commitCheckout, createCheckoutBranch, gitError, pushCheckout } from './workspace-git.js'
+import {
+  commitCheckout,
+  createCheckoutBranch,
+  gitError,
+  pushCheckout,
+  WRITE_TIMEOUT_MS,
+  type GitCommand,
+} from './workspace-git.js'
 
 const temporary: string[] = []
 
@@ -300,6 +307,26 @@ describe('starting a branch', () => {
       expect(git(work, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
     },
   )
+
+  it('gives slow hooks minutes, and staging and the commit one limit together', async () => {
+    vi.useFakeTimers()
+    try {
+      const limits: Array<number | undefined> = []
+      const slow: GitCommand = async (_cwd, args, options) => {
+        if (args[0] === 'add' || args[0] === 'commit') limits.push(options?.timeoutMs)
+        // Staging many large files.
+        if (args[0] === 'add') vi.setSystemTime(Date.now() + 4 * 60_000)
+        return { code: 0, stdout: '', stderr: '' }
+      }
+      await commitCheckout('/repo', { message: 'Go', includeUntracked: true }, slow).catch(
+        () => undefined,
+      )
+      expect(limits).toEqual([WRITE_TIMEOUT_MS, WRITE_TIMEOUT_MS - 4 * 60_000])
+      expect(WRITE_TIMEOUT_MS).toBeGreaterThan(5 * 60_000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('refuses a folder that is not a checkout', async () => {
     const root = await folder()
