@@ -54,7 +54,7 @@ locked out of anything — this says who is expected to pick it up, not who is p
 | ----------------------------------------------- | ----------------------------------------------------------------------- |
 | Product direction, every call of taste, Windows | Leon                                                                    |
 | The interface's design (`apps/ui`)              | Luneri                                                                  |
-| macOS, signing and notarization, the phone app  | Karol (Blueemi)                                                         |
+| macOS, signing and notarization, the phone app  | Blueemi                                                                 |
 | Server, adapters, protocol, tests               | Agents, for the human who assigned the work                             |
 | `packages/contracts`                            | **Shared and high impact.** Its own PR; the responsible human approves. |
 

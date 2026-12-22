@@ -16,7 +16,7 @@ Order matters; dates do not. What is open today is in GitHub's issues and pull r
 | M4 Design agent               | Changed: Creatify in the prompt bar; the server's workflow is gone                              |
 | M5 Visual pass                | On `dev`: the designer's interface, light and dark                                              |
 | M6 Ship                       | Public beta out; Windows is not signed yet                                                      |
-| M7 Open source                | Public under Apache-2.0; the launch itself is Leon's call                                       |
+| M7 Open source                | Public under Apache-2.0; the launch itself is the owner's call                                  |
 | M8 Phone                      | iPhone app on `dev`; off unless the server runs with `HARNESS_PHONE_ACCESS=1`, as in `pnpm dev` |
 
 M0 to M3 were built in the classic client (`apps/web`). On `dev` the interface is the designer's
