@@ -25,12 +25,16 @@ export function markdownImagePaths(text: string): string[] {
  */
 const OTHER_COMPUTER = /^(?:[\\/]{2}|[\\/]net[\\/])/i
 
+/** Also where the system ends up on the way there: `/usr/../net/host` is `/net/host`. */
+const onOtherComputer = (file: string) =>
+  OTHER_COMPUTER.test(file) || OTHER_COMPUTER.test(path.posix.normalize(file.replaceAll('\\', '/')))
+
 /** An image source as an absolute path on this computer; nothing for a web or network address. */
 export function localImagePath(source: string): string | undefined {
   if (/^file:/i.test(source)) {
     try {
       const file = fileURLToPath(source)
-      return OTHER_COMPUTER.test(file) ? undefined : file
+      return onOtherComputer(file) ? undefined : file
     } catch {
       return undefined
     }
@@ -41,7 +45,7 @@ export function localImagePath(source: string): string | undefined {
   } catch {
     // A stray % in a real file name: the source is the path as written.
   }
-  if (OTHER_COMPUTER.test(decoded)) return undefined
+  if (onOtherComputer(decoded)) return undefined
   return path.isAbsolute(decoded) ? decoded : undefined
 }
 

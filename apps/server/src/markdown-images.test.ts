@@ -53,6 +53,10 @@ const OTHER_COMPUTERS = [
   'file:////host.example/share/a.png',
   'file:///%5Chost.example/share/a.png',
   '/net/host.example/share/a.png',
+  '/usr/../net/host.example/a.png',
+  '/./net/host.example/a.png',
+  '/usr/share/..%2F../net//host.example/a.png',
+  'file:///usr/%2E%2E/net/host.example/a.png',
 ]
 
 describe('a picture on another computer', () => {

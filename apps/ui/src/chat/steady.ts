@@ -11,9 +11,12 @@
  * when the line ends.
  *
  * Only the last line is looked at closely, so the work per arriving piece doesn't grow with the
- * reply; formulas are held by math.ts.
+ * reply; formulas are held by math.ts until they are whole, and stepped over here like code.
  */
 import { closesFence, fenceAt } from './fence'
+import { INLINE_MATH } from './math'
+
+const FORMULA = new RegExp(INLINE_MATH, 'y')
 
 /** Marks alone on a line, which the next characters give a meaning: a bullet, a number, a
     quote, a heading, a rule, the box of a task, a picture. */
@@ -97,7 +100,9 @@ function steadyWords(line: string): string | null {
   }
   for (let at = 0; at < line.length;) {
     const char = line[at]!
-    if (char === '\\') {
+    const formula = char === '$' || char === '\\' ? formulaEnd(line, at) : -1
+    if (formula >= 0) at = formula
+    else if (char === '\\') {
       if (at + 1 === line.length) return end(at)
       at += 2
     } else if (char === '`') {
@@ -115,10 +120,12 @@ function steadyWords(line: string): string | null {
       const close = line.indexOf(']', at)
       const picture = line[at - 1] === '!'
       const start = picture ? at - 1 : at
-      if (close < 0 ? line.length - at <= LABEL_MAX : close === line.length - 1) return end(start)
       const target = close < 0 ? '' : line.slice(close + 1)
       const link = LINK.exec(target)
       if (link) at = close + 1 + link[0].length
+      else if (!mayName(line.slice(at + 1, close < 0 ? at + 1 + LABEL_MAX : close))) at++
+      else if (close < 0 ? line.length - at <= LABEL_MAX : close === line.length - 1)
+        return end(start)
       else if (LINK_BEGUN.test(target) && target.length <= ADDRESS_MAX)
         return picture ? end(start) : end(at, line.slice(at + 1, close))
       else at++
@@ -154,6 +161,23 @@ function opens(line: string, at: number, mark: string): boolean {
     (at === 0 || /[\s("'“‘[*~—–-]/.test(line[at - 1]!)) &&
     (line.includes(mark, from) || line.length - from <= (mark === '**' ? BOLD_MAX : EM_MAX))
   )
+}
+
+/** Whether what stands after a `[` can be a link's words: not once it closes a parenthesis it
+    didn't open, as an interval does (`[0, 10)`). */
+function mayName(words: string): boolean {
+  let open = 0
+  for (const char of words.replace(/`[^`]*(?:`|$)/g, '')) {
+    if (char === '(') open++
+    else if (char === ')' && --open < 0) return false
+  }
+  return true
+}
+
+/** Where the formula that starts here ends, or -1 when none does. */
+function formulaEnd(line: string, at: number): number {
+  FORMULA.lastIndex = at
+  return FORMULA.test(line) ? FORMULA.lastIndex : -1
 }
 
 /** Where the code that `count` ticks opened ends (after its ticks), or -1. */

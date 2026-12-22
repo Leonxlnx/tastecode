@@ -149,6 +149,10 @@ export const risk = (level: string) => `Risk: ${level}`
     (ui/Approval.tsx: "Grant extra access?"), as a row's name. */
 export const EXTRA_ACCESS = 'Grant extra access'
 
+/** Under a tool's input that did not come whole, on an ask: "… and more" (a step's cut output,
+    items.tsx) alone would read as shown elsewhere. New. */
+export const INPUT_CUT = "… and more that isn't shown"
+
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
 /** The yes on a card about a step of the app's Browser whose yes the server extends to the

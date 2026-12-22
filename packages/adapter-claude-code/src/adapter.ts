@@ -2977,9 +2977,10 @@ function approvalRequest(
       : ('permissions' as const)
   const pathValue = options.blockedPath ?? input['file_path'] ?? input['path']
   const explanation = options.title ?? options.description ?? options.decisionReason
+  // The input whole, as a command is: what is cut here is allowed without having been seen.
   const reason =
     kind === 'permissions'
-      ? [toolName, explanation, JSON.stringify(input)].filter(Boolean).join('\n').slice(0, 2_000)
+      ? [toolName, explanation, JSON.stringify(input)].filter(Boolean).join('\n')
       : explanation
   return {
     id,

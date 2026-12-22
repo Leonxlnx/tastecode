@@ -109,4 +109,30 @@ describe('chats out of sight', () => {
     tab.unmount()
     beside.unmount()
   })
+
+  it("keep their places whatever helpers' conversations were looked at", async () => {
+    const store = await import('./store')
+    act(() => list(ids.map((id) => ({ id }))))
+    // As the Helpers tool reads them: sent by the engine under ids no list has.
+    const talks = Array.from({ length: 12 }, (_, n) => `helper:c0:h${n}`)
+    for (const id of talks) {
+      const pane = renderHook(() => store.useChat(id))
+      act(() => history(id, [answer('m')]))
+      pane.unmount()
+      await act(async () => {})
+    }
+    const tab = renderHook(({ id }) => store.useChat(id), { initialProps: { id: 'c0' } })
+    for (const id of ['c0', 'c1', 'c2', 'c0']) {
+      act(() => store.openChat(id))
+      act(() => history(id, [answer('m')]))
+      tab.rerender({ id })
+      await act(async () => {})
+    }
+    expect(sent.filter((message) => message.type !== 'chat.watch')).toEqual(
+      ['c0', 'c1', 'c2'].map((chat) => ({ type: 'chat.open', chat })),
+    )
+    // Of the helpers' own, the newest ten are held.
+    expect(talks.filter((id) => !store.chatNow(id).data)).toEqual(talks.slice(0, 2))
+    tab.unmount()
+  })
 })

@@ -13,6 +13,7 @@ import type {
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { isTalk } from '../features/subagents/talk'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { armedNow, disarmResume } from './resume'
@@ -367,7 +368,9 @@ export const useFindAsk = (chat: string) =>
  * An open chat is held twice (its rows here, its whole log in the engine) and read again after
  * every reconnect. So only the chats some view reads are kept for as long as they are, and the
  * last OUT_OF_SIGHT others, which come back at once; an older one is let go when nothing is
- * under way in it, and is read again when it is opened.
+ * under way in it, and is read again when it is opened. Helpers' conversations are held here the
+ * same way, but no list has them and the engine sends them only while they are looked at: they
+ * have a count of their own, so they take no chat's place.
  */
 const OUT_OF_SIGHT = 10
 /** How many views read a chat. */
@@ -397,17 +400,22 @@ function settled(id: string): boolean {
 function letGo() {
   for (const id of outOfSight) if (!state.open[id]) outOfSight.delete(id)
   if (!host.engine || outOfSight.size <= OUT_OF_SIGHT) return
+  const listed = new Set(state.chats.map((chat) => chat.id))
+  const chats = [...outOfSight].filter((id) => listed.has(id))
   const gone: string[] = []
-  for (const id of outOfSight) {
-    if (outOfSight.size - gone.length <= OUT_OF_SIGHT) break
+  for (const id of chats) {
+    if (chats.length - gone.length <= OUT_OF_SIGHT) break
     if (settled(id)) gone.push(id)
   }
-  if (gone.length === 0) return
+  const talks = [...outOfSight].filter(isTalk).slice(0, -OUT_OF_SIGHT)
+  if (gone.length === 0 && talks.length === 0) return
   const open = { ...state.open }
-  for (const id of gone) {
+  for (const id of [...gone, ...talks]) {
     outOfSight.delete(id)
-    closed.add(id)
     delete open[id]
+  }
+  for (const id of gone) {
+    closed.add(id)
     send({ type: 'chat.close', chat: id })
   }
   set({ open })
