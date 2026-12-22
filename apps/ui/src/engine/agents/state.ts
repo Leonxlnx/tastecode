@@ -23,7 +23,15 @@ import { givenLabel, PROVIDER_DEFAULT } from './words'
 export type AuthRead = { signedIn: boolean; email?: string; plan?: string } | { problem: string }
 
 /** A sign-in under way for one account. */
-export type SigningIn = { phase: 'starting' | 'browser'; loginId?: string; cli?: boolean }
+export type SigningIn = {
+  phase: 'starting' | 'browser'
+  loginId?: string
+  cli?: boolean
+  /** Given up by the person before its page was known. */
+  cancelled?: boolean
+  /** The sign-ins that ended while this one's id was not known yet. */
+  ended?: string[]
+}
 
 export type AgentsInput = {
   sources: readonly Source[]

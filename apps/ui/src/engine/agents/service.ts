@@ -293,16 +293,29 @@ export function createAgentsService(deps: {
     if (!setup || signing.has(key)) return
     problems.delete(key)
     if (setup.login === 'app') {
-      signing.set(key, { phase: 'starting' })
+      const attempt: SigningIn = { phase: 'starting' }
+      signing.set(key, attempt)
       say()
       try {
         const { loginId, authUrl } = await connection.request(
           'auth.startLogin',
           target(source, account),
         )
-        signing.set(key, { phase: authUrl ? 'browser' : 'starting', loginId })
-        if (authUrl) openUrl(authUrl)
+        if (attempt.cancelled) {
+          // Cancelled while the server waited for the page: the login it made is ended there.
+          await connection
+            .request('auth.cancelLogin', { ...target(source, account), loginId })
+            .catch(() => undefined)
+          return
+        }
+        if (attempt.ended?.includes(loginId)) signing.delete(key)
+        else {
+          signing.set(key, { phase: authUrl ? 'browser' : 'starting', loginId })
+          if (authUrl) openUrl(authUrl)
+        }
       } catch (error) {
+        // Of no interest once given up; the row may be another attempt's by now.
+        if (attempt.cancelled) return
         signing.delete(key)
         problems.set(key, message(error))
       }
@@ -455,6 +468,7 @@ export function createAgentsService(deps: {
       say()
       return
     }
+    state.cancelled = true
     signing.delete(key)
     say()
     try {
@@ -700,8 +714,15 @@ export function createAgentsService(deps: {
     if (!source) return
     const account = event.accountId ?? DEFAULT_ACCOUNT
     const key = accountKey(source.id, account)
-    signing.delete(key)
-    if (!event.success && event.error) problems.set(key, event.error)
+    // Only its own end takes a sign-in off the row: an event without an id is a change noticed
+    // elsewhere, and one with another id is of an attempt already given up.
+    const state = signing.get(key)
+    if (state && event.loginId !== null) {
+      if (state.loginId === event.loginId) signing.delete(key)
+      else if (state.loginId === undefined) (state.ended ??= []).push(event.loginId)
+    }
+    if (!event.success && event.error && (!state?.loginId || !signing.has(key)))
+      problems.set(key, event.error)
     void readAuth(source, account)
     void readLimits(source, account, 'refresh')
   })

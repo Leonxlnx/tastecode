@@ -1,5 +1,5 @@
 import type { Agent, HostMessage } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createConnection } from '../core/connection'
 import { resetInstalls } from '../core/dev-agentset'
 import { createRosterStore } from '../core/roster'
@@ -316,6 +316,99 @@ describe('agents service', () => {
     })
     await settle()
     expect(agent('claude-code')?.accounts[0]?.problem).toBe('The browser window was closed')
+  })
+
+  describe('a sign-in cancelled before its page is known', () => {
+    const slowStart = () => {
+      const starts: Array<{ resolve: () => void; reject: (error: Error) => void }> = []
+      const made = start(undefined, {
+        around: (method, answer) =>
+          method === 'auth.startLogin'
+            ? new Promise((resolve, reject) => {
+                const id = `login-${starts.length + 1}`
+                starts.push({
+                  resolve: () => resolve({ ...(answer() as object), loginId: id }),
+                  reject,
+                })
+              })
+            : answer(),
+      })
+      const opened: string[] = []
+      vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
+      return { ...made, starts, opened }
+    }
+    afterEach(() => vi.unstubAllGlobals())
+    const row = { agent: 'claude-code', account: 'default' }
+
+    it('stays cancelled: no page opens and the login on the server is ended', async () => {
+      const { service, transport, agent, starts, opened } = slowStart()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBe('starting')
+      service.handle({ type: 'agents.cancelSignIn', ...row })
+      await settle()
+      starts[0]!.resolve()
+      await settle()
+      expect(opened).toEqual([])
+      expect(asked(transport, 'auth.cancelLogin')).toEqual([
+        { provider: 'claude-code', loginId: 'login-1' },
+      ])
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+    })
+
+    it('leaves the next attempt alone when the first one fails late', async () => {
+      const { service, transport, agent, starts, opened } = slowStart()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      service.handle({ type: 'agents.cancelSignIn', ...row })
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      starts[0]!.reject(new Error('Provider sign-in was canceled'))
+      await settle()
+      expect(agent('claude-code')?.accounts[0]).toMatchObject({ signingIn: 'starting' })
+      expect(agent('claude-code')?.accounts[0]?.problem).toBeUndefined()
+      starts[1]!.resolve()
+      await settle()
+      expect(opened).toHaveLength(1)
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBe('browser')
+
+      // A change noticed elsewhere and the end of another attempt are not this one's end.
+      for (const loginId of [null, 'login-1'])
+        transport.emit('auth.event', {
+          provider: 'claude-code',
+          loginId,
+          success: false,
+          error: loginId && 'Provider sign-in was canceled',
+        })
+      await settle()
+      expect(agent('claude-code')?.accounts[0]).toMatchObject({ signingIn: 'browser' })
+      expect(agent('claude-code')?.accounts[0]?.problem).toBeUndefined()
+    })
+
+    it('does not wait for a sign-in that ended before its page was known', async () => {
+      const { service, transport, agent, starts, opened } = slowStart()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      transport.emit('auth.event', {
+        provider: 'claude-code',
+        loginId: 'login-1',
+        success: false,
+        error: 'The sign-in could not start',
+      })
+      starts[0]!.resolve()
+      await settle()
+      expect(opened).toEqual([])
+      expect(agent('claude-code')?.accounts[0]).toMatchObject({
+        problem: 'The sign-in could not start',
+      })
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+    })
   })
 
   // A CLI that signs in in its own terminal (Grok's device code, OpenCode's menu, Pi's and
