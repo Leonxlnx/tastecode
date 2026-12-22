@@ -423,8 +423,28 @@ export class ThreadSession {
   async takeQueued(queuedTurnId: string): Promise<{ text: string; attachments: string[] }> {
     const entry = this.state.get().queue.find((item) => item.id === queuedTurnId)
     if (!entry) throw new Error('That prompt is no longer queued.')
-    await this.deleteQueued(queuedTurnId)
+    try {
+      await this.deleteQueued(queuedTurnId)
+    } catch (error) {
+      if (!(error instanceof IndeterminateError)) throw error
+      await this.#expectTaken(queuedTurnId, error)
+    }
     return { text: entry.text, attachments: [...entry.attachments] }
+  }
+
+  /**
+   * After the answer to taking a prompt was lost: fails when it is still
+   * queued or runs already, so its text comes back exactly when it is gone.
+   */
+  async #expectTaken(queuedTurnId: string, error: IndeterminateError): Promise<void> {
+    const { items } = await this.connection
+      .request('thread.queue', { threadId: this.threadId })
+      .catch(() => ({ items: [] }))
+    if (items.some((item) => item.id === queuedTurnId)) throw error
+    await this.resync()
+    if (this.#model.view().items.some((item) => item.id === queuedTurnId)) {
+      throw new Error('That prompt had already started.')
+    }
   }
 
   /** Removes at once; a refusal brings the computer's list back. */

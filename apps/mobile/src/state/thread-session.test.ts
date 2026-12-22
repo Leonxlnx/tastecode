@@ -493,4 +493,31 @@ describe('thread session', () => {
     await sending
     session.dispose()
   })
+
+  it('gives a queued prompt back when only the answer to taking it was lost', async () => {
+    let queue = [
+      { id: 'local:a', text: 'first', attachments: ['/tmp/a.png'], createdAt: 1 },
+      { id: 'local:b', text: 'second', attachments: [], createdAt: 2 },
+    ]
+    let started: unknown[] = []
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.queue') return { items: queue, canSteer: false }
+      if (method === 'thread.deleteQueuedTurn') {
+        queue = queue.filter((entry) => entry.id !== params['queuedTurnId'])
+        throw new IndeterminateError('dropped')
+      }
+      return { events: params['afterSeq'] === undefined ? [] : started, running: false }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    await settle()
+    await expect(session.takeQueued('local:a')).resolves.toEqual({
+      text: 'first',
+      attachments: ['/tmp/a.png'],
+    })
+    // Gone from the queue because its turn began: taking it back would send it twice.
+    started = [{ seq: 1, event: reply('local:b', 'second') }]
+    await expect(session.takeQueued('local:b')).rejects.toThrow('already started')
+    session.dispose()
+  })
 })
