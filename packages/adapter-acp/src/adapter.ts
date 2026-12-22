@@ -280,6 +280,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
+  /** Goes up with every dispose, so a launch that was still waiting sees that it was given up. */
+  #generation = 0
   /** Called for everything the agent sends while a start waits for its answer (`#answered`). */
   #heard: (() => void) | undefined
   #preparing: AbortController | undefined
@@ -697,6 +699,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   dispose(): Promise<void> {
+    this.#generation += 1
     this.#preparing?.abort()
     this.#preparing = undefined
     this.#clearTurn()
@@ -746,13 +749,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     const sessionId = this.#sessionId!
     const previous = this.#rpc
+    const generation = this.#generation
     this.#relaunching = true
     this.#rpc = undefined
     this.#sessionId = undefined
     try {
       await previous?.dispose()
       this.#settings = next
-      const rpc = await this.#connect(this.#workspacePath, next.model)
+      const rpc = await this.#connect(this.#workspacePath, next.model, generation)
       if (!this.#loadSession)
         throw new Error(`${this.#spec.name} no longer supports session resume`)
       await this.#answered(
@@ -775,7 +779,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
   }
 
-  async #connect(workspacePath: string, model: string | undefined): Promise<AcpRpc> {
+  async #connect(
+    workspacePath: string,
+    model: string | undefined,
+    generation = this.#generation,
+  ): Promise<AcpRpc> {
     this.#workspacePath = workspacePath
     const args = this.#argsFor
       ? this.#argsFor(this.#settings)
@@ -785,6 +793,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // A second connect (retry after a failed resume, say) must not orphan the
     // agent process the first one spawned.
     await this.#rpc?.dispose()
+    // Ending the process before can take seconds. After a dispose nothing would end this one.
+    if (generation !== this.#generation) {
+      throw new Error(`${this.#spec.name} stopped while it was starting.`)
+    }
     const rpc = new StdioJsonRpc(
       this.#spawn(this.#spec.command, args, {
         cwd: workspacePath,

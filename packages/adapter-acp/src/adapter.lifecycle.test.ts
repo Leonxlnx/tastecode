@@ -835,6 +835,25 @@ describe('ACP launch-only settings', () => {
     expect(spawnCli).toHaveBeenCalledOnce()
   })
 
+  it('does not relaunch a session that was closed while its old process ended', async () => {
+    const current = launch(true)
+    await current.startThread('C:\\repo', {})
+    let ended = () => {}
+    const ending = vi
+      .spyOn(rpc!, 'dispose')
+      .mockReturnValue(new Promise<void>((resolve) => (ended = resolve)))
+    vi.mocked(spawnCli).mockClear()
+
+    const sending = expect(
+      current.sendTurn('acp-grok-sess-1', 'go', [], { model: 'b' }),
+    ).rejects.toThrow('stopped while it was starting')
+    await vi.waitFor(() => expect(ending).toHaveBeenCalled())
+    void current.dispose()
+    ended()
+    await sending
+    expect(spawnCli).not.toHaveBeenCalled()
+  })
+
   it('refuses a change it cannot apply instead of ignoring it', async () => {
     const current = launch(false)
     await current.startThread('C:\\repo', {})
