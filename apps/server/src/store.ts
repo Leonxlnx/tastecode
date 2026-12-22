@@ -67,6 +67,7 @@ import type { HistoryCarry } from './history-page.js'
 import { profileStats, type ProfileThread } from './profile-stats.js'
 import type { WriteEvent } from './restore-scope.js'
 import { historyIndexKeys, HISTORY_STATE_EVENT_TYPES, type HistoryRows } from './history-tail.js'
+import { BackgroundCheckpoints, type Written } from './background-checkpoints.js'
 import { orderedTurnId } from './provider-history-order.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
@@ -1163,6 +1164,7 @@ export class Store {
    */
   #historyDeltaRuns = new Map<string, Set<string>>()
   #historyOrder: HistoryOrder
+  #checkpoints: BackgroundCheckpoints
   /** Counts, per chat, the times rows went, so a read spread over time notices. */
   #historyEpochs = new Map<string, number>()
   #historyIndexing = new Map<string, { done: Promise<void>; pauseMs: number }>()
@@ -1191,6 +1193,7 @@ export class Store {
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec(SCHEMA)
     this.#historyOrder = new HistoryOrder(this.#db)
+    this.#checkpoints = new BackgroundCheckpoints(this.#db, location, () => this.#closed)
     this.#readSidebarSettings = this.#db.prepare(
       `SELECT mode, auto_settle_days FROM sidebar_settings WHERE id = 1`,
     )
@@ -2578,18 +2581,21 @@ export class Store {
   ): Promise<{ changed: boolean; finished: boolean }> {
     const merge = { changed: false, openTurn: options.openTurn, reopened: options.reopened }
     const steps = this.#mergeSteps(threadId, revision, entries, merge)
-    for (;;) {
-      const until = performance.now() + SLICE_MS
-      const finished = this.#transaction(() => {
-        for (;;) {
-          if (steps.next().done) return true
-          if (performance.now() >= until) return false
-        }
-      })
-      if (finished) return { changed: merge.changed, finished }
-      await nextTurn()
-      if (!options.proceed()) return { changed: merge.changed, finished }
-    }
+    return this.#checkpoints.during(async (written) => {
+      for (;;) {
+        const until = performance.now() + SLICE_MS
+        const finished = this.#transaction(() => {
+          for (;;) {
+            if (steps.next().done) return true
+            if (performance.now() >= until) return false
+          }
+        })
+        if (finished) return { changed: merge.changed, finished }
+        await written()
+        await nextTurn()
+        if (!options.proceed()) return { changed: merge.changed, finished }
+      }
+    })
   }
 
   /**
@@ -2788,7 +2794,13 @@ export class Store {
    * with a pause after each, so a streaming answer is not held up; a start resumes what
    * a quit left. Returns how many went.
    */
-  async removeReplacedImports(batch = 100, pauseMs = 10): Promise<number> {
+  removeReplacedImports(batch = 100, pauseMs = 10): Promise<number> {
+    return this.#checkpoints.during((written) =>
+      this.#removeReplacedImports(batch, pauseMs, written),
+    )
+  }
+
+  async #removeReplacedImports(batch: number, pauseMs: number, written: Written): Promise<number> {
     let removed = 0
     while (!this.#closed) {
       const rows = sqliteRows<{ thread_id: string; event_seq: SqliteInteger }>(
@@ -2806,6 +2818,7 @@ export class Store {
           )
       })
       removed += rows.length
+      await written()
       await new Promise<void>((resolve) => setTimeout(resolve, pauseMs))
     }
     return removed
@@ -4941,12 +4954,15 @@ export class Store {
               this.#insertHistoryStateEvent.run(threadId, type, seq),
         ),
       ]
-      for (let index = 0; index < writes.length && same(); await pause()) {
-        const until = performance.now() + 8
-        this.#transaction(() => {
-          while (index < writes.length && performance.now() < until) writes[index++]!()
-        })
-      }
+      await this.#checkpoints.during(async (written) => {
+        for (let index = 0; index < writes.length && same(); await pause()) {
+          const until = performance.now() + 8
+          this.#transaction(() => {
+            while (index < writes.length && performance.now() < until) writes[index++]!()
+          })
+          await written()
+        }
+      })
       if (!same()) continue
       this.#transaction(() => {
         // Rows written meanwhile noted their own keys, but not whose turn they are in.
