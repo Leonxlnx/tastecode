@@ -9952,6 +9952,36 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     expect(store.worktreeRemoval(thread.id)).toBeUndefined()
   })
 
+  it('lets git drop the saved states that only a deleted chat had', async () => {
+    const { store, orchestrator } = harness(trees)
+    const kept = await orchestrator.startThread('codex', repo)
+    const deleted = await orchestrator.startThread('codex', repo)
+    const retainIn = store.checkpointNamespace
+    const shared = await checkpoint.takeSnapshot(repo, { retainIn })
+    writeFileSync(path.join(repo, 'private.txt'), 'never committed\n')
+    const own = await checkpoint.takeSnapshot(repo, { retainIn })
+    const save = (threadId: string, commit: string) =>
+      store.addCheckpoint({ threadId, seq: 0, commit, label: 'a prompt' })
+    save(kept.id, shared.commit)
+    save(deleted.id, shared.commit)
+    save(deleted.id, own.commit)
+
+    const release = orchestrator.checkpointRelease(deleted.id)
+    store.beginThreadDelete(deleted.id)
+    await release()
+
+    const refs = execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+      cwd: repo,
+      windowsHide: true,
+      encoding: 'utf8',
+    })
+    expect(refs).not.toContain(own.commit)
+    expect(refs.trim().split('\n').sort()).toEqual([
+      `refs/harness/checkpoints/${retainIn}/${shared.commit}`,
+      `refs/harness/snapshots/${shared.commit}`,
+    ])
+  })
+
   it('does not count a removal git refused as begun', async () => {
     const { store, orchestrator } = harness(trees)
     const thread = await orchestrator.startThread('codex', repo, { isolate: true })

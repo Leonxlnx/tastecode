@@ -254,6 +254,9 @@ vi.mock('./orchestrator.js', () => ({
       return { available: true, enabled: false, controlling: [] }
     }
     async protectStoredCheckpoints() {}
+    checkpointRelease() {
+      return async () => {}
+    }
     refreshLifecycle() {}
     async recoverWorktrees() {
       state.recovered += 1

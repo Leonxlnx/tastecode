@@ -29,8 +29,9 @@ import {
   patchSince,
   restoreSnapshot,
   takeSnapshot,
-  retainCheckpoint,
+  releaseCheckpoints,
   retainCheckpoints,
+  NotARepositoryForCheckpoint,
   checkpointRepository,
   RestoreSnapshotError,
 } from './checkpoint.js'
@@ -464,6 +465,13 @@ export function goneFolderMessage(folder: string): string {
 function checkoutPathKey(folder: string, file: string): string {
   const resolved = path.resolve(folder, file)
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** A folder of the repository that holds a chat's checkpoints. */
+function checkpointFolder(entry: { projectPath: string; worktreePath?: string }): string {
+  return entry.worktreePath && existsSync(entry.worktreePath)
+    ? entry.worktreePath
+    : resolveWorkspacePath(entry.projectPath)
 }
 
 /**
@@ -5952,10 +5960,12 @@ export class Orchestrator {
         label: checkpointLabel(label),
       })
       this.#turnStartSnapshots.set(threadId, { repoPath, commit: snapshot.commit })
-    } catch {
+    } catch (error) {
       this.#turnStartSnapshots.delete(threadId)
       // A folder that is not a repository is a normal case. Failing the turn
       // over a backup the user never asked for would be the wrong trade.
+      if (!(error instanceof NotARepositoryForCheckpoint))
+        this.#onLog(`No restore point for this turn in ${repoPath}: ${errorMessage(error)}`)
     }
   }
 
@@ -6319,19 +6329,20 @@ export class Orchestrator {
     return own === undefined ? changed : ownOnly(changed, own)
   }
 
-  /** Upgrade saved checkpoints from versions that did not create Git refs. */
-  async protectStoredCheckpoints(): Promise<void> {
+  /**
+   * Upgrade saved checkpoints from versions that did not create Git refs. It runs at every
+   * start; `signal` stops it between two Git commands, and the next start goes on.
+   */
+  async protectStoredCheckpoints(signal?: AbortSignal): Promise<void> {
     const repositories = new Map<string, Set<string>>()
     const roots = new Map<string, string>()
     for (const entry of this.#store.checkpointReferences()) {
-      const directory =
-        entry.worktreePath && existsSync(entry.worktreePath)
-          ? entry.worktreePath
-          : resolveWorkspacePath(entry.projectPath)
+      const directory = checkpointFolder(entry)
       try {
         let root = roots.get(directory)
         if (!root) {
           root = await checkpointRepository(directory)
+          if (signal?.aborted) return
           roots.set(directory, root)
         }
         const commits = repositories.get(root) ?? new Set<string>()
@@ -6339,23 +6350,50 @@ export class Orchestrator {
         repositories.set(root, commits)
         this.#store.recordCheckpointRepository(root)
       } catch (error) {
+        if (signal?.aborted) return
         this.#onLog(`Could not locate saved checkpoints in ${directory}: ${errorMessage(error)}`)
       }
     }
+    const namespace = this.#store.checkpointNamespace
     for (const [repoPath, commits] of repositories) {
+      if (signal?.aborted) return
       try {
-        await retainCheckpoints(repoPath, this.#store.checkpointNamespace, commits)
-      } catch {
-        // One already-missing legacy object must not leave every other saved
-        // checkpoint unprotected. This slower path runs only on migration failure.
-        for (const commit of commits) {
-          try {
-            await retainCheckpoint(repoPath, this.#store.checkpointNamespace, commit)
-          } catch (error) {
-            this.#onLog(
-              `Could not protect a saved checkpoint in ${repoPath}: ${errorMessage(error)}`,
-            )
-          }
+        const missing = await retainCheckpoints(repoPath, namespace, commits, signal)
+        if (missing > 0)
+          this.#onLog(`${missing} saved checkpoints are no longer in the repository ${repoPath}`)
+      } catch (error) {
+        this.#onLog(`Could not protect saved checkpoints in ${repoPath}: ${errorMessage(error)}`)
+      }
+    }
+  }
+
+  /**
+   * Call before a chat is deleted, and the answer after: Git then drops the saved states
+   * only that chat and its sub-agents had. Each can hold a copy of every changed and
+   * untracked file, and nothing else in the app knows of them once the chat is gone.
+   */
+  checkpointRelease(threadId: string): () => Promise<void> {
+    const ids = [threadId, ...this.#store.ownedThreadIds(threadId)]
+    const namespace = this.#store.checkpointNamespace
+    const gone = this.#store.checkpointReferences().filter((entry) => ids.includes(entry.threadId))
+    return async () => {
+      // Another chat can have the same one, in this repository or a second clone of it.
+      const kept = new Set(
+        this.#store.checkpointReferences().flatMap((entry) => [...entry.commits]),
+      )
+      const byFolder = new Map<string, Set<string>>()
+      for (const entry of gone) {
+        const folder = checkpointFolder(entry)
+        const commits = byFolder.get(folder) ?? new Set<string>()
+        for (const commit of entry.commits) if (!kept.has(commit)) commits.add(commit)
+        byFolder.set(folder, commits)
+      }
+      for (const [folder, commits] of byFolder) {
+        if (!existsSync(folder)) continue
+        try {
+          await releaseCheckpoints(folder, namespace, commits)
+        } catch (error) {
+          this.#onLog(`Could not remove old checkpoints in ${folder}: ${errorMessage(error)}`)
         }
       }
     }
@@ -6955,10 +6993,14 @@ export class Orchestrator {
         this.#sideThreads.delete(stored.parentThreadId)
       }
       this.#sideParents.delete(threadId)
+      const release = this.checkpointRelease(threadId)
       // This is a borrowed checkout, never owned by the temporary chat.
       this.#store.forgetWorktree(threadId)
       this.#store.deleteThread(threadId)
       this.forgetDeletedThread(threadId)
+      void release().catch((error: unknown) =>
+        this.#onLog(`Could not remove old checkpoints: ${errorMessage(error)}`),
+      )
       await runtimeDisposed
     } finally {
       if (writes.length) void Promise.allSettled(writes).then(retire)

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { isIPv4 } from 'node:net'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
 import {
   DEFAULT_ACCOUNT_ID,
@@ -596,7 +597,8 @@ export function startServer(
       return status ? providerVersionLabel(status.displayName, status.version) : undefined
     },
   })
-  const checkpointProtection = orchestrator.protectStoredCheckpoints()
+  const checkpointsClosing = new AbortController()
+  const checkpointProtection = orchestrator.protectStoredCheckpoints(checkpointsClosing.signal)
   const runGroups = new RunGroups(
     store.runGroups,
     {
@@ -2103,6 +2105,7 @@ export function startServer(
         // Closing ends a running turn, so nothing the provider still writes can
         // land in the chat; its saved session is kept out of history imports.
         await orchestrator.close(p.threadId)
+        const releaseCheckpoints = orchestrator.checkpointRelease(p.threadId)
         store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
@@ -2113,6 +2116,10 @@ export function startServer(
         announceListChange()
         await store.finishThreadDeletes().catch((error: unknown) => {
           console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
+        })
+        // Not waited for: the chat is gone, and git can take seconds in a large repository.
+        void releaseCheckpoints().catch((error: unknown) => {
+          console.error(`[server] removing old checkpoints failed: ${messageOf(error)}`)
         })
         return {}
       }
@@ -2797,6 +2804,7 @@ export function startServer(
     close: async () => {
       // First: no scheduled run may start or prompt an agent while the app quits.
       schedulesClosed = true
+      checkpointsClosing.abort()
       schedules.dispose()
       historyClosing = true
       clearTimeout(backgroundTimer)
@@ -2822,7 +2830,9 @@ export function startServer(
         orchestratorClosed,
         simulator.dispose(),
         stopModelListings(),
-        checkpointProtection,
+        // At most a moment: the desktop ends a server that needs longer than three seconds,
+        // before its database is closed, and the next start does the rest of this anyway.
+        Promise.race([checkpointProtection, sleep(1_000, undefined, { ref: false })]),
         new Promise<void>((resolve) => wss.close(() => resolve())),
         new Promise<void>((resolve) => {
           httpServer.closeAllConnections()

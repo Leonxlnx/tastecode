@@ -150,11 +150,22 @@ export async function takeSnapshot(
     // Through stdin: one pathspec per nested repository could outgrow the
     // Windows command line.
     const add = (flag: string, specs: readonly string[]) =>
-      runGit(['add', flag, '--pathspec-from-file=-', '--pathspec-file-nul'], {
-        ...temporary,
-        input: specs.join('\0') + '\0',
-        ...(seeded ? { submodules: seeded } : {}),
-      })
+      runGit(
+        [
+          // Otherwise git warns about the line endings of every new file, on Windows by default.
+          '-c',
+          'core.safecrlf=false',
+          'add',
+          flag,
+          '--pathspec-from-file=-',
+          '--pathspec-file-nul',
+        ],
+        {
+          ...temporary,
+          input: specs.join('\0') + '\0',
+          ...(seeded ? { submodules: seeded } : {}),
+        },
+      )
     await add('-A', pathspecs)
     if (ignoredFiles.length > 0)
       await add(
@@ -774,37 +785,95 @@ export async function checkpointRepository(repoPath: string): Promise<string> {
   return realpathSync.native(path.resolve(repoPath, common))
 }
 
-/** Startup migration writes only missing refs, in bounded Git transactions. */
+const SNAPSHOT_PREFIX = 'refs/harness/snapshots/'
+/** Older ones cannot belong to a change another running copy of the app shows. */
+const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+/**
+ * At start: writes the refs that are missing, in bounded Git transactions, and drops the
+ * diff-only snapshots of earlier runs, which nothing else would. Returns how many of the
+ * commits the repository no longer has, as after a new clone in the same place; asking git
+ * for them first is what keeps one of those from failing a whole transaction.
+ */
 export async function retainCheckpoints(
+  repoPath: string,
+  namespace: string,
+  commits: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
+  for (const commit of commits) assertCommit(commit)
+  const prefix = `refs/harness/checkpoints/${namespace}/`
+  const { stdout } = await runGit(
+    [
+      'for-each-ref',
+      '--format=%(refname) %(objectname) %(committerdate:unix)',
+      prefix,
+      SNAPSHOT_PREFIX,
+    ],
+    { cwd: repoPath },
+  )
+  const protectedCommits = new Set<string>()
+  const expired: string[] = []
+  const ours = new Set(Array.from(protectedSnapshots.values(), (snapshot) => snapshot.commit))
+  for (const line of stdout.split('\n')) {
+    const [ref = '', commit = '', date = ''] = line.trim().split(' ')
+    if (ref === `${prefix}${commit}`) protectedCommits.add(commit)
+    else if (
+      ref.startsWith(SNAPSHOT_PREFIX) &&
+      Number(date) * 1000 < Date.now() - SNAPSHOT_MAX_AGE_MS &&
+      !ours.has(commit)
+    )
+      expired.push(`delete ${ref} ${commit}`)
+  }
+
+  const wanted = [...commits].filter((commit) => !protectedCommits.has(commit))
+  const present = wanted.length === 0 ? [] : await existingCommits(repoPath, wanted)
+  // New refs first: a checkpoint of an older version may have only its snapshot ref.
+  const commands = [...present.map((commit) => `update ${prefix}${commit} ${commit}`), ...expired]
+  for (let at = 0; at < commands.length && !signal?.aborted; at += 256)
+    await runGit(['update-ref', '--stdin'], {
+      cwd: repoPath,
+      input: commands.slice(at, at + 256).join('\n') + '\n',
+    })
+  return wanted.length - present.length
+}
+
+async function existingCommits(repoPath: string, commits: readonly string[]): Promise<string[]> {
+  const { stdout } = await runGit(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+    cwd: repoPath,
+    // A partial clone would ask its server for each one that is missing.
+    env: { GIT_NO_LAZY_FETCH: '1' },
+    input: commits.join('\n') + '\n',
+  })
+  const found = new Set(
+    stdout.split('\n').flatMap((line) => {
+      const [commit, type] = line.trim().split(' ')
+      return commit && type === 'commit' ? [commit] : []
+    }),
+  )
+  return commits.filter((commit) => found.has(commit))
+}
+
+/** Lets git drop saved states that no chat has any more, whichever ref kept them. */
+export async function releaseCheckpoints(
   repoPath: string,
   namespace: string,
   commits: ReadonlySet<string>,
 ): Promise<void> {
   if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
-  for (const commit of commits) assertCommit(commit)
-  const prefix = `refs/harness/checkpoints/${namespace}/`
-  const { stdout } = await runGit(['for-each-ref', '--format=%(refname) %(objectname)', prefix], {
+  if (commits.size === 0) return
+  const prefixes = [`refs/harness/checkpoints/${namespace}/`, SNAPSHOT_PREFIX]
+  const { stdout } = await runGit(['for-each-ref', '--format=%(refname)', ...prefixes], {
     cwd: repoPath,
   })
-  const protectedCommits = new Set(
-    stdout.split('\n').flatMap((line) => {
-      const [ref, commit] = line.split(' ')
-      return commit && ref === `${prefix}${commit}` ? [commit] : []
-    }),
-  )
-  let commands: string[] = []
-  const flush = async () => {
-    if (!commands.length) return
-    const input = commands.join('\n') + '\n'
-    commands = []
-    await runGit(['update-ref', '--stdin'], { cwd: repoPath, input })
-  }
-  for (const commit of commits) {
-    if (protectedCommits.has(commit)) continue
-    commands.push(`update ${prefix}${commit} ${commit}`)
-    if (commands.length >= 256) await flush()
-  }
-  await flush()
+  const commands = stdout
+    .split('\n')
+    .map((ref) => ref.trim())
+    .filter((ref) => commits.has(ref.slice(ref.lastIndexOf('/') + 1)))
+    .map((ref) => `delete ${ref}\n`)
+  if (commands.length > 0)
+    await runGit(['update-ref', '--stdin'], { cwd: repoPath, input: commands.join('') })
 }
 
 /** Explicit offline maintenance can discard diff caches after durable refs are protected. */
