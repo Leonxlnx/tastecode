@@ -511,6 +511,20 @@ describe('Update in the main process', () => {
     // Kept, so the app says at its next start that the update did not install.
     expect(context.installAttempt.clear).not.toHaveBeenCalled()
   })
+
+  it('finishes the quit when macOS turns the update down after the quit was left to it', () => {
+    const { context, report } = updating('darwin')
+    // The app was opened again while it was quitting, so the quit ended in an install (endApp).
+    Object.assign(context, { appIsQuitting: true, installingUpdate: true })
+    context.relaunch.mockImplementation(() => {
+      // A relaunch only starts the app once this one has exited.
+      expect(context.app.quit).not.toHaveBeenCalled()
+    })
+    report({ status: 'error', error: 'read-only volume' })
+    expect(context.relaunch).toHaveBeenCalledOnce()
+    expect(context.app.quit).toHaveBeenCalledOnce()
+    expect(context.showMainWindow).not.toHaveBeenCalled()
+  })
 })
 
 describe('an update that installs as the app exits', () => {

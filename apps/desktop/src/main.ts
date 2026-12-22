@@ -2192,8 +2192,10 @@ if (ownsSingleInstance) {
         installingUpdate = false
         hideUpdateWindow()
         if (appIsQuitting) {
-          // Too late to show it here: the app comes back and says that it did not install.
+          // Too late to show it here: the app comes back and says that it did not install. The
+          // quit was left to the installer, and on macOS nothing else would finish it.
           relaunch()
+          app.quit()
           return
         }
         installAttempt?.clear()
