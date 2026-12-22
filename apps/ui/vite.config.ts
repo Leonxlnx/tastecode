@@ -1,7 +1,7 @@
 /// <reference types="vitest/config" />
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { defaultClientConditions, defineConfig, type Plugin } from 'vite'
 // From the source: the config loads before anything is built.
 import { PRODUCT_NAME } from '../../packages/contracts/src/product'
 
@@ -28,9 +28,21 @@ const productName: Plugin = {
   transformIndexHtml: (html) => html.replaceAll('__PRODUCT_NAME__', PRODUCT_NAME),
 }
 
+/**
+ * The dev server reads the sources of `@harness/contracts`, like the server of `pnpm dev`: if
+ * one of them read the last build, a changed message would fit only the other's schema. Builds
+ * read `dist`, and the tests bring their own conditions (tools/vitest/package-tests.js).
+ */
+const contractSources: Plugin = {
+  name: 'harness-contract-sources',
+  apply: (_config, { command }) => command === 'serve' && !process.env['VITEST'],
+  config: () => ({ resolve: { conditions: ['@harness/source', ...defaultClientConditions] } }),
+}
+
 export default defineConfig({
   base: './',
   plugins: [
+    contractSources,
     contentSecurityPolicy,
     productName,
     react(),

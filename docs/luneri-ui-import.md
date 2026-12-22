@@ -120,7 +120,8 @@ Each entry names the step of the base work that made the edit:
 ### Workspace and config (6)
 
 - `apps/ui/package.json` (scaffold, engine, clean): name `@harness/ui` (was `@yolren/web`),
-  version `0.0.0`, `test` script `vitest run --passWithNoTests`, dev dependency `vitest`
+  version `0.0.0`, `test` script `vitest run`, `tsc -b` in `build` and `typecheck` (its types
+  build on `@harness/contracts`), dev dependency `vitest`
   (scaffold: workspace naming and the repo's test runner); dependency `@harness/contracts`, dev
   dependency `happy-dom` (engine: the engine speaks the server's protocol; one test needs a
   `window`); dependency `zod` `4.4.3` and dev dependency `@testing-library/react` (clean: the
@@ -136,11 +137,13 @@ Each entry names the step of the base work that made the edit:
   product's name (panels).
 - `apps/ui/vite.config.ts` (desktop, panels, clean): plugin `contentSecurityPolicy` fills the
   server origins from `VITE_HARNESS_SERVER_URL` (default `ws://127.0.0.1:4311`); plugin
-  `productName` fills `__PRODUCT_NAME__` from `src/product.ts` (panels); dev server on
-  `127.0.0.1:5184` with `strictPort`; fonts are never inlined (`assetsInlineLimit`). Why: the
-  CSP; `localhost` resolves to IPv6 first on Windows and the window opens blank; a port that is
-  not the classic client's old 5183; the CSP allows no `data:` fonts. Clean only reworded two
-  comments.
+  `productName` fills `__PRODUCT_NAME__` from the contracts' `product.ts` (panels); plugin
+  `contractSources` lets the dev server read the sources of `@harness/contracts`; dev server on
+  `127.0.0.1:5184` (or `HARNESS_UI_PORT`) with `strictPort`; fonts are never inlined
+  (`assetsInlineLimit`). Why: the CSP; the server of `pnpm dev` reads the same sources, so a
+  changed message fits both; `localhost` resolves to IPv6 first on Windows and the window opens
+  blank; a port that is not the classic client's old 5183; the CSP allows no `data:` fonts. Clean
+  only reworded two comments.
 - `apps/ui/DESIGN.md` (desktop): the "Parked" paragraph about `packages/mac-glass` now says the
   addon is not in this repository and that this interface ships no native materials. Why:
   mac-glass was dropped (see "Not imported"). It is the only line that differs from his

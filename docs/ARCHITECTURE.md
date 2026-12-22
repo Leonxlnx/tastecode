@@ -1158,10 +1158,12 @@ registry entry, which is deliberately a good first outside contribution.
 ### Tests and `pnpm dev` run the sources
 
 A workspace package exports two files: `dist`, which the packaged app uses, and its TypeScript
-source under the export condition `@harness/source`. Vitest, the server of `pnpm dev`, the child
-processes tests start and worker threads (`tools/scripts/worker-sources.js`) all ask for that
-condition. So nothing has to be built before a test, `vitest --changed` follows an import from one
-package into the next, and a build or a type check never restarts a running dev server.
+source under the export condition `@harness/source`. Vitest, the server and the interface of
+`pnpm dev`, the child processes tests start and worker threads (`tools/scripts/worker-sources.js`)
+all ask for that condition. So nothing has to be built before a test, `vitest --changed` follows an
+import from one package into the next, and a build or a type check never restarts a running dev
+server. A worker thread only has the types removed, which is all Node 26 still offers: a file that
+one loads has no enum, namespace or parameter property.
 
 Every package's tests are one Vitest project of the root `vitest.config.js` and share their limits
 in `tools/vitest`: half the cores as workers, and 60 seconds a test, because a limit only bounds a
