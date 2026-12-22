@@ -58,7 +58,7 @@ jobs:
           - name: interface
             args: --project @harness/ui
           - name: desktop and packages
-            args: --project '!@harness/server' --project '!@harness/ui'
+            args: --project @harness/desktop --project '@harness/adapter-*' --project @harness/contracts --project @harness/design-agent --project @harness/proc
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
