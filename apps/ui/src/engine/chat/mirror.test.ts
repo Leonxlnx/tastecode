@@ -186,6 +186,21 @@ describe('streamed text', () => {
       },
     ])
   })
+
+  it('tells the page a command serves, also after more output than is kept', () => {
+    const chat = run([started(), begin({ id: 'c1', type: 'command', command: 'pnpm dev' })])
+    chat.delta('c1', 't1', 'building a module\n'.repeat(1_000), 9)
+    chat.drain()
+    // More of what isn't kept is no news, an address in it is, once.
+    chat.delta('c1', 't1', 'see https://vite.dev\n', 10)
+    expect(chat.drain().events).toEqual([])
+    chat.delta('c1', 't1', 'Local: http://localhost:5173/\n', 11)
+    expect(chat.drain().events).toMatchObject([
+      { item: { id: 'c1', page: 'http://localhost:5173/' } },
+    ])
+    chat.delta('c1', 't1', 'open http://localhost:5173/help\n', 12)
+    expect(chat.drain().events).toEqual([])
+  })
 })
 
 describe('events seen twice', () => {

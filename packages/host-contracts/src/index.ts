@@ -648,6 +648,8 @@ export type ChatItem =
       /** `output`, `hunks` and a command's `full` are only the first and last part of it:
           `chat.whole` asks for the rest once it's looked at. */
       more?: boolean
+      /** The address of a page the command serves on this computer (a dev server's). */
+      page?: string
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string

@@ -39,6 +39,7 @@ import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
+import { ServedPage } from './ServedPage'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
@@ -393,6 +394,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
+        {item.page && !asking && <ServedPage url={item.page} />}
         {menu}
         <Fold id={item.id} open={Boolean(open)}>
           {cut && (

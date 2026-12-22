@@ -347,7 +347,8 @@ export class ChatMirror {
       else this.out.push({ add: row.id, text })
     } else if (row?.kind === 'tool') {
       dev.item.text = (dev.item.text ?? '') + text
-      if (!dev.full) this.dirty.add(itemId)
+      // Past what's kept, only the address of a server it starts is news (rebuildDirty).
+      if (!dev.full || (dev.item.type === 'command' && text.includes('://'))) this.dirty.add(itemId)
     }
     // Thinking has no text here.
   }
@@ -674,6 +675,8 @@ export class ChatMirror {
       const dev = this.devs.get(id)
       if (!dev) continue
       const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
+      const was = dev.full ? this.items[this.at.get(dev.row) ?? -1] : undefined
+      if (was?.kind === 'tool' && was.page === row.page) continue
       if (row.cut) dev.full = true
       this.put(row)
     }

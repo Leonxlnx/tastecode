@@ -14,6 +14,7 @@ import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
+import { servedPage } from './served'
 import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -440,6 +441,7 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
 function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
+    const page = failed || !item.text ? undefined : servedPage(item.command, item.text)
     return {
       id,
       kind: 'tool',
@@ -449,6 +451,7 @@ function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
       ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
       ...clip(item.text),
+      ...(page ? { page } : {}),
     }
   }
   if (item.type === 'file_change') {

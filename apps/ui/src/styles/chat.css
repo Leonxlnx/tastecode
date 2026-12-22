@@ -1185,6 +1185,35 @@ html[data-render='soft'] .yl-thread__scroll {
   font-size: 12px;
 }
 
+/* The page a command serves: a button of its own beside the row, which it can't stand inside. */
+.yl-tl__paper:has(> .yl-tl__page) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.yl-tl__paper:has(> .yl-tl__page) > .yl-acc {
+  grid-column: 1 / -1;
+}
+
+.yl-tl__page {
+  height: 28px;
+  max-width: 200px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 400 12px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-tl__page:is(:hover, :focus-visible) {
+  color: var(--nd-text);
+}
+
 .yl-tl[data-state='denied'] .yl-tl__title,
 .yl-tl[data-state='failed'] .yl-tl__title {
   color: var(--nd-text-2);
