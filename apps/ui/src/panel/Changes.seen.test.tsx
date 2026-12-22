@@ -11,18 +11,27 @@ const ROOT = 'E:/work/site'
 const server = vi.hoisted(() => ({
   /** What each changed file holds, by path. */
   disk: {} as Record<string, string>,
-  /** What was looked at. */
+  /** What was looked at in chat c1. */
   seen: {} as Record<string, string>,
+  /** What was looked at in the other chats. */
+  others: {} as Record<string, Record<string, string>>,
+  /** What each mark replaced, by what takes it back. */
+  undos: {} as Record<string, Record<string, string>>,
   mute: false,
+  /** Holds the answers to marks until they are let go. */
+  held: null as null | (() => void)[],
   /** What is new since then is asked, and nothing answers. */
   lost: false,
   items: [] as ChatItem[],
   since: '',
   whole: '',
 }))
-const told = (path: string): SeenFile => {
+/** The chat on the card, and those who follow it (the store's subscription). */
+const chat = vi.hoisted(() => ({ current: 'c1', followers: new Set<() => void>() }))
+const seenIn = (id: string) => (id === 'c1' ? server.seen : (server.others[id] ??= {}))
+const told = (path: string, seen = server.seen): SeenFile => {
   const id = server.disk[path]!
-  const was = server.seen[path]
+  const was = seen[path]
   return was === undefined
     ? { path, id, state: 'new' }
     : was === id
@@ -47,28 +56,45 @@ vi.mock('../host', () => ({
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make('q')
     if (server.mute && reply === 'chat.seenFiles') return { type: reply, id: 'q' }
-    if (message.type === 'chat.seen')
-      return { type: reply, id: 'q', files: message.paths.map(told) }
+    if (message.type === 'chat.seen') {
+      const seen = seenIn(message.chat)
+      return { type: reply, id: 'q', files: message.paths.map((path) => told(path, seen)) }
+    }
     if (message.type === 'chat.markSeen') {
-      for (const one of message.seen)
-        if (server.disk[one.path] === one.id) server.seen[one.path] = one.id
-      for (const path of message.unseen) delete server.seen[path]
+      const seen = seenIn(message.chat)
+      const undo = `u${Object.keys(server.undos).length}`
+      const before = message.undo === undefined ? undefined : server.undos[message.undo]
+      if (!before) server.undos[undo] = { ...seen }
+      for (const one of message.seen) if (server.disk[one.path] === one.id) seen[one.path] = one.id
+      for (const path of message.unseen) {
+        delete seen[path]
+        if (before?.[path] !== undefined) seen[path] = before[path]
+      }
       const named = [...message.seen.map((one) => one.path), ...message.unseen]
-      return { type: reply, id: 'q', files: named.map(told) }
+      const files = named.map((path) => told(path, seen))
+      if (server.held) await new Promise<void>((go) => server.held!.push(go))
+      return { type: reply, id: 'q', files, ...(before ? {} : { undo }) }
     }
     if (message.type === 'chat.since' && server.lost) return new Promise(() => {})
     if (message.type === 'chat.since') return { type: reply, id: 'q', patch: server.since }
     return { type: reply, id: 'q', files: [] }
   },
 }))
-vi.mock('../chat/store', () => ({
-  useCurrentChat: () => 'c1',
-  useSummary: (id: string | null) =>
-    id ? { id, cwd: ROOT, title: 'A chat', state: 'idle' } : null,
-  useChatInfo: () => null,
-  chatNow: () => ({ data: { items: server.items } }),
-  sendMessage: () => 'c1',
-}))
+vi.mock('../chat/store', async () => {
+  const { useSyncExternalStore } = await import('react')
+  const follow = (follower: () => void) => {
+    chat.followers.add(follower)
+    return () => chat.followers.delete(follower)
+  }
+  return {
+    useCurrentChat: () => useSyncExternalStore(follow, () => chat.current),
+    useSummary: (id: string | null) =>
+      id ? { id, cwd: ROOT, title: 'A chat', state: 'idle' } : null,
+    useChatInfo: () => null,
+    chatNow: () => ({ data: { items: server.items } }),
+    sendMessage: () => 'c1',
+  }
+})
 vi.mock('../workspace', () => ({
   useWorkspace: () => ({}),
   projectOf: () => ({ id: '', name: '', path: '', opened: false }),
@@ -123,11 +149,15 @@ beforeEach(async () => {
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   server.disk = { 'a.ts': 'a1', 'b.ts': 'b1', 'lib/c.ts': 'c1' }
   server.seen = {}
+  server.others = {}
+  server.undos = {}
   server.mute = false
+  server.held = null
   server.lost = false
   server.items = []
   server.since = '@@ -1,1 +1,1 @@\n-seen\n+since\n'
   server.whole = '@@ -1,2 +1,2 @@\n one\n-old\n+whole\n'
+  chat.current = 'c1'
   localStorage.clear()
   place = document.createElement('div')
   document.body.append(place)
@@ -142,6 +172,22 @@ const draw = async () => {
   await act(async () => root.render(<ChangesPane active close={() => {}} open={() => {}} />))
   await settle()
   await settle()
+}
+const turnTo = async (id: string) => {
+  chat.current = id
+  await act(async () => chat.followers.forEach((follower) => follower()))
+  await settle()
+}
+/** Holds what waits for a closed diff to fold until it is let go, however slow the computer is. */
+const holdFolds = () => {
+  const start = window.setTimeout
+  const waiting: (() => void)[] = []
+  vi.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+    ms === 240 ? waiting.push(run) : start(run, ms)) as typeof window.setTimeout)
+  return async () => {
+    await act(async () => waiting.splice(0).forEach((run) => run()))
+    await settle()
+  }
 }
 
 describe('New', () => {
@@ -198,6 +244,73 @@ describe('New', () => {
     expect(Object.keys(server.seen)).toHaveLength(3)
     await press('Take back')
     expect(server.seen).toEqual({})
+    expect(listed()).toHaveLength(3)
+  })
+
+  it('taken back, still knows what is new in a file that had changed again', async () => {
+    server.seen = { 'a.ts': 'a0' }
+    await draw()
+    await press('Mark all seen')
+    expect(server.seen).toMatchObject({ 'a.ts': 'a1', 'b.ts': 'b1' })
+    await press('Take back')
+    expect(server.seen).toEqual({ 'a.ts': 'a0' })
+    await row('a.ts')
+    expect(lines()).toEqual(['Line 1', 'seen', 'since'])
+  })
+
+  it('takes a mark back also while the server is still noting it', async () => {
+    server.seen = { 'a.ts': 'a0' }
+    await draw()
+    server.held = []
+    await press('Mark all seen')
+    await press('Take back')
+    expect(listed()).toHaveLength(3)
+    const held = server.held
+    server.held = null
+    await act(async () => held.forEach((go) => go()))
+    await settle()
+    expect(server.seen).toEqual({ 'a.ts': 'a0' })
+    expect(listed()).toHaveLength(3)
+  })
+
+  it('keeps a file that was written again while its diff was folding', async () => {
+    await draw()
+    const folded = holdFolds()
+    await row('a.ts')
+    await row('a.ts', 2500)
+    // The agent writes it, and the folder is looked at again, before the row has left.
+    server.disk = { ...server.disk, 'a.ts': 'a2', 'd.ts': 'd1' }
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await settle()
+    await settle()
+    expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts', 'd.ts'])
+    await folded()
+    expect(server.seen).toEqual({})
+    expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts', 'd.ts'])
+  })
+
+  it('marks a closed diff in the chat it was read in, not in the one shown by then', async () => {
+    await draw()
+    const folded = holdFolds()
+    await row('a.ts')
+    await row('a.ts', 2500)
+    await turnTo('c2')
+    await folded()
+    expect(server.seen).toEqual({ 'a.ts': 'a1' })
+    expect(server.others['c2'] ?? {}).toEqual({})
+    expect(listed()).toEqual(['a.ts', 'b.ts', 'c.ts'])
+  })
+
+  it('leaves another chat’s list alone when the answer to a mark comes late', async () => {
+    await draw()
+    server.held = []
+    await press('Mark all seen')
+    await turnTo('c2')
+    expect(listed()).toHaveLength(3)
+    const held = server.held
+    server.held = null
+    await act(async () => held.forEach((go) => go()))
+    await settle()
     expect(listed()).toHaveLength(3)
   })
 })

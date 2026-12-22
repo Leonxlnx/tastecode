@@ -20,6 +20,17 @@ const MOST = 5000
 
 type Files = ReadonlyMap<string, SeenFile>
 
+/** What a mark did, for taking it back. */
+export type Marked = {
+  /** The files as they were told before it. */
+  was: readonly SeenFile[]
+  /** Whether the list shown now says so. */
+  shown: boolean
+  /** What takes it back at the server; none when the server couldn't note it. */
+  undo: Promise<string | undefined>
+  taken?: true
+}
+
 const sameFile = (a: SeenFile | undefined, b: SeenFile) =>
   a?.id === b.id && a.state === b.state && a.since === b.since
 
@@ -29,8 +40,14 @@ export function useSeen(chat: string | null, changes: Changes | null, round: num
   const [files, setFiles] = useState<Files | null>(null)
   const [off, setOff] = useState(false)
   const latest = useRef(0)
+  /** How often something was marked, and how often an answer older than a mark was asked again. */
+  const marks = useRef(0)
+  const [again, setAgain] = useState(0)
   const now = useRef(files)
   now.current = files
+  /** The chat whose list is shown: what was marked in another one says nothing about it. */
+  const shownChat = useRef(chat)
+  shownChat.current = chat
 
   useEffect(() => {
     latest.current++
@@ -39,8 +56,9 @@ export function useSeen(chat: string | null, changes: Changes | null, round: num
   }, [chat])
 
   /** Takes an answer: the whole list, or (`some`) only the files a mark named. */
-  const take = useCallback((told: SeenFile[], some: boolean) => {
+  const take = useCallback((told: readonly SeenFile[], some: boolean) => {
     setFiles((was) => {
+      if (some && !was) return was
       if (was && told.every((one) => sameFile(was.get(one.path), one)))
         if (some || told.length === was.size) return was
       return new Map([
@@ -53,6 +71,7 @@ export function useSeen(chat: string | null, changes: Changes | null, round: num
   useEffect(() => {
     if (!on || chat === null || !changes) return
     const asked = ++latest.current
+    const marked = marks.current
     const paths = changes.files.slice(0, MOST).map((one) => one.file)
     const late = window.setTimeout(() => {
       if (now.current === null) setOff(true)
@@ -61,41 +80,83 @@ export function useSeen(chat: string | null, changes: Changes | null, round: num
       ({ files: told }) => {
         clearTimeout(late)
         if (asked !== latest.current) return
+        // It may not know of what was marked meanwhile, and what else changed is owed.
+        if (marked !== marks.current) return setAgain((n) => n + 1)
         setOff(!told)
         if (told) take(told, false)
       },
     )
     return () => clearTimeout(late)
-  }, [on, chat, changes, round, take])
+  }, [on, chat, changes, round, again, take])
 
-  /** You looked at `seen` as they were last told, or want `unseen` as new again. */
-  const mark = useCallback(
-    (seen: readonly string[], unseen: readonly string[] = []) => {
-      const shown = now.current
-      if (chat === null || !shown) return
-      const looked = seen.flatMap((path) => shown.get(path) ?? [])
-      const again = unseen.flatMap((path) => shown.get(path) ?? [])
-      if (looked.length + again.length === 0) return
-      latest.current++
-      take(
-        [
-          ...looked.map(({ path, id }): SeenFile => ({ path, id, state: 'seen' })),
-          ...again.map(({ path, id }): SeenFile => ({ path, id, state: 'new' })),
-        ],
-        true,
-      )
-      void request(
+  /** Tells the server; its answer goes into the list only while that is still this chat's. */
+  const tell = useCallback(
+    async (
+      seen: readonly SeenFile[],
+      unseen: readonly SeenFile[],
+      undo?: string,
+      meant: () => boolean = () => true,
+    ) => {
+      if (chat === null) return undefined
+      marks.current++
+      const answer = await request(
         (id) => ({
           type: 'chat.markSeen',
           id,
           chat,
-          seen: looked.map(({ path, id }) => ({ path, id })),
-          unseen: again.map((one) => one.path),
+          seen: seen.map(({ path, id }) => ({ path, id })),
+          unseen: unseen.map((one) => one.path),
+          ...(undo === undefined ? {} : { undo }),
         }),
         'chat.seenFiles',
-      ).then(({ files: told }) => take(told ?? [...looked, ...again], true))
+      )
+      if (shownChat.current === chat && meant()) take(answer.files ?? [...seen, ...unseen], true)
+      return answer.undo
     },
     [chat, take],
+  )
+
+  /** You looked at these, each as it was told when you did: one that says something else by now
+      stays as it is told now. */
+  const mark = useCallback(
+    (looked: readonly SeenFile[]): Marked => {
+      const here = shownChat.current === chat ? now.current : null
+      const same = looked.filter(({ path, id }) => here?.get(path)?.id === id)
+      const marked: Marked = {
+        was: looked,
+        shown: same.length > 0,
+        undo: tell(looked, [], undefined, () => !marked.taken),
+      }
+      take(
+        same.map(({ path, id }): SeenFile => ({ path, id, state: 'seen' })),
+        true,
+      )
+      return marked
+    },
+    [chat, take, tell],
+  )
+
+  /** The files of a mark stand as they did before it, with what was known of them. */
+  const takeBack = useCallback(
+    (marked: Marked) => {
+      marked.taken = true
+      marks.current++
+      take(marked.was, true)
+      // The mark first: a server still noting it has nothing to take back yet.
+      void marked.undo.then((undo) => tell([], marked.was, undo))
+    },
+    [take, tell],
+  )
+
+  /** You want this file as new again. */
+  const unmark = useCallback(
+    (path: string) => {
+      const file = now.current?.get(path)
+      if (!file) return
+      take([{ path, id: file.id, state: 'new' }], true)
+      void tell([], [file])
+    },
+    [take, tell],
   )
 
   return {
@@ -104,6 +165,8 @@ export function useSeen(chat: string | null, changes: Changes | null, round: num
     /** By path; null while it's still asked. */
     files,
     mark,
+    takeBack,
+    unmark,
   }
 }
 

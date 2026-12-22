@@ -1,7 +1,6 @@
 import type { Change, SeenFile } from '@yolren/contracts'
 import {
   Fragment,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -25,7 +24,7 @@ import {
   type FileReview,
   type FileSeen,
 } from '../features/review/hunks'
-import { among, READ_MS, turnFiles, useSeen, useSince } from '../features/review/seen'
+import { among, READ_MS, turnFiles, useSeen, useSince, type Marked } from '../features/review/seen'
 import { DiffLine, useDiffInk } from '../chat/DiffLine'
 import { chatNow, useCurrentChat, useSummary } from '../chat/store'
 import { Segments } from '../Segments'
@@ -118,8 +117,8 @@ export function ChangesPane({ active }: PaneProps) {
   const [turned, setTurned] = useState(NONE)
   /** When each open diff was opened. */
   const openedAt = useRef(new Map<string, number>())
-  /** The files "Mark all seen" took out of New, while it can be taken back. */
-  const [cleared, setCleared] = useState<string[]>([])
+  /** What "Mark all seen" took out of New, while it can be taken back. */
+  const [cleared, setCleared] = useState<Marked | null>(null)
 
   useEffect(() => {
     setData(null)
@@ -206,10 +205,10 @@ export function ChangesPane({ active }: PaneProps) {
     )
   }, [scopes, chat, data, round, running, folder.path])
 
-  useEffect(() => setCleared([]), [chat])
+  useEffect(() => setCleared(null), [chat])
   useEffect(() => {
-    if (cleared.length === 0) return
-    const timer = window.setTimeout(() => setCleared([]), TAKE_BACK_MS)
+    if (!cleared) return
+    const timer = window.setTimeout(() => setCleared(null), TAKE_BACK_MS)
     return () => clearTimeout(timer)
   }, [cleared])
 
@@ -217,19 +216,17 @@ export function ChangesPane({ active }: PaneProps) {
   const keepPlaces = () => {
     if (list.current) flipFrom.current = snapshot(list.current)
   }
-  const mark = seen.mark
-  /** Looked at: the diff folds, and then the row leaves New. */
-  const look = useCallback(
-    (file: string) => {
-      openedAt.current.delete(file)
-      setOpenFiles((all) => all.filter((one) => one !== file))
-      window.setTimeout(() => {
-        if (list.current) flipFrom.current = snapshot(list.current)
-        mark([file])
-      }, FOLD_MS)
-    },
-    [mark],
-  )
+  /** Looked at, as it is told now: the diff folds, and then the row leaves New. */
+  const look = (file: string) => {
+    const looked = seen.files?.get(file)
+    openedAt.current.delete(file)
+    setOpenFiles((all) => all.filter((one) => one !== file))
+    if (!looked) return
+    window.setTimeout(() => {
+      if (!seen.mark([looked]).shown) return
+      keepPlaces()
+    }, FOLD_MS)
+  }
 
   // An action's answer carries the lines of the file it changed, read from disk after the
   // write: they show at once, until this panel's own read of that file arrives.
@@ -275,11 +272,11 @@ export function ChangesPane({ active }: PaneProps) {
           <Tool
             label="Mark all seen"
             onClick={() => {
-              const all = unseen.map((one) => one.file)
+              const all = unseen.flatMap((one) => seen.files?.get(one.file) ?? [])
+              if (all.length === 0) return
               keepPlaces()
               setOpenFiles([])
-              setCleared(all)
-              mark(all)
+              setCleared(seen.mark(all))
             }}
           >
             <CheckIcon size={14} />
@@ -321,19 +318,19 @@ export function ChangesPane({ active }: PaneProps) {
           onPutBack={hunks.putBack}
           onDismiss={hunks.dismiss}
         />
-        {cleared.length > 0 && (
+        {cleared && (
           <div className="f-hunk-notes" role="status">
             <div className="f-hunk-note">
               <span className="f-hunk-note__text">
-                Marked {cleared.length} {cleared.length === 1 ? 'file' : 'files'} as seen
+                Marked {cleared.was.length} {cleared.was.length === 1 ? 'file' : 'files'} as seen
               </span>
               <button
                 type="button"
                 className="yl-set__btn"
                 onClick={() => {
                   keepPlaces()
-                  mark([], cleared)
-                  setCleared([])
+                  seen.takeBack(cleared)
+                  setCleared(null)
                 }}
               >
                 Take back
@@ -413,7 +410,7 @@ export function ChangesPane({ active }: PaneProps) {
                 chat={chat}
                 seen={scoped ? seen.files?.get(change.file) : undefined}
                 onSeen={() => look(change.file)}
-                onUnseen={() => mark([], [change.file])}
+                onUnseen={() => seen.unmark(change.file)}
                 named={
                   change.status === 'deleted' || !data.root
                     ? null
