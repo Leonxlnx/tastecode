@@ -1,4 +1,4 @@
-import type { DomainEvent, Item } from '@harness/contracts'
+import type { DomainEvent, Item, Usage } from '@harness/contracts'
 import { projectHistoryItems } from './side-chat.js'
 import { orderProviderHistory } from './provider-history-order.js'
 
@@ -101,6 +101,20 @@ export function countsTokens(event: DomainEvent): boolean {
     outputTokens !== 0 ||
     reasoningTokens !== 0 ||
     (costUsd ?? 0) !== 0
+  )
+}
+
+/**
+ * A usage report that says only what is in context now: its total is not tokens used. Codex and
+ * Claude Code send one beside each count, ACP agents one that is marked cumulative as well.
+ */
+export function readsContextOnly(usage: Usage): boolean {
+  return Boolean(
+    usage.contextWindow &&
+    usage.inputTokens === 0 &&
+    usage.cachedInputTokens === 0 &&
+    usage.outputTokens === 0 &&
+    usage.reasoningTokens === 0,
   )
 }
 

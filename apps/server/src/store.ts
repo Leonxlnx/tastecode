@@ -1,5 +1,5 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
-import { carriesContextWindow } from './history-replay.js'
+import { carriesContextWindow, readsContextOnly } from './history-replay.js'
 import {
   closeSync,
   existsSync,
@@ -6388,13 +6388,7 @@ function withoutContext(usage: Usage): UsageTotal {
   // ACP can report context occupancy and cumulative cost without end-turn
   // token accounting. Keep the cost, but don't turn "tokens currently in
   // context" into tokens processed by the session summary.
-  return usage.contextWindow &&
-    total.inputTokens === 0 &&
-    total.cachedInputTokens === 0 &&
-    total.outputTokens === 0 &&
-    total.reasoningTokens === 0
-    ? { ...total, totalTokens: 0 }
-    : total
+  return readsContextOnly(usage) ? { ...total, totalTokens: 0 } : total
 }
 
 function addUsage(left: UsageTotal, right: UsageTotal): UsageTotal {

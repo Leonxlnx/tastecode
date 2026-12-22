@@ -21,6 +21,7 @@ import {
 } from './agent-tools-mcp.js'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { inEveryProductName, startingText } from './earlier-product-names.js'
+import { readsContextOnly } from './history-replay.js'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
@@ -558,6 +559,7 @@ export class SubagentBroker implements AgentToolsBroker {
         }
         return
       case 'usage.updated':
+        if (readsContextOnly(event.usage)) return
         live.tokens = event.usage.cumulative
           ? event.usage.totalTokens
           : live.tokens + event.usage.totalTokens
