@@ -79,6 +79,7 @@ import { ComputerRow } from '../features/computer/ComputerRow'
 import { chatRowsOf, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
+import { stopUntil, UntilCard } from './Until'
 import {
   doneJump,
   keysWelcome,
@@ -1118,6 +1119,15 @@ export function ChatView({
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
             {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
+          </div>
+        </div>
+        <div
+          className="yl-acc yl-thread__goal"
+          data-open={info?.until ? '' : undefined}
+          inert={!info?.until}
+        >
+          <div className="yl-acc__inner">
+            {info?.until && <UntilCard until={info.until} onStop={() => stopUntil(id)} />}
           </div>
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>

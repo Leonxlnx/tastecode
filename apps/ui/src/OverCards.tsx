@@ -40,7 +40,7 @@ export function keepGoal(chat: string, text: string | null) {
   for (const listener of listeners) listener()
 }
 
-function Close({ onClose, label }: { onClose: () => void; label: string }) {
+export function Close({ onClose, label }: { onClose: () => void; label: string }) {
   return (
     <button type="button" className="yl-over__close yl-hov" aria-label={label} onClick={onClose}>
       <CloseIcon size={12} />

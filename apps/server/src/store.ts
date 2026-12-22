@@ -86,6 +86,7 @@ const ACCOUNT_RUNTIME_SETTING = 'provider-account-runtime'
 const FEEDBACK_LEDGER_SETTING = 'feedback-ledger'
 const MODEL_LISTS_SETTING = 'model-lists'
 const PHONE_ACCESS_SETTING = 'phone-access'
+const UNTIL_RUNS_SETTING = 'until-runs'
 const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 /** The model picker's hidden choice keys, as the desktop resolves them. */
 const HIDDEN_MODELS_SETTING = 'hidden-models'
@@ -3000,6 +3001,23 @@ export class Store {
 
   setPhoneAccessState(value: string): void {
     this.#writeAppSetting.run(PHONE_ACCESS_SETTING, value)
+  }
+
+  /** The chats that work until a command passes, for the next start to say that they ended. */
+  untilRuns(): Array<{ threadId: string; command: string }> {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, UNTIL_RUNS_SETTING)?.value
+    if (!value) return []
+    try {
+      return z
+        .array(z.object({ threadId: z.string(), command: z.string() }))
+        .parse(JSON.parse(value))
+    } catch {
+      return []
+    }
+  }
+
+  setUntilRuns(runs: ReadonlyArray<{ threadId: string; command: string }>): void {
+    this.#writeAppSetting.run(UNTIL_RUNS_SETTING, JSON.stringify(runs))
   }
 
   /** Persisted simulator hub and agent control toggles. */

@@ -1243,6 +1243,13 @@ place is ours (`settings/place.ts`).
 - `agents.ts`: `useAgentsSay`, a yes or no about the agents, for rows that draw only when it
   changes.
 
+### `apps/ui/src`: working until a command passes (2026-12-22, w27)
+
+- `chat/Until.tsx` with `styles/features/until.css` (ours): `/until` and its card over the box,
+  drawn as his goal card. `OverCards.tsx`: `Close` is exported. `chat/ChatView.tsx`: the card
+  under the goal's. `chat/commands.ts`: `/until` in `OWN`. `Composer.tsx`: one branch in
+  `runOwn`.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

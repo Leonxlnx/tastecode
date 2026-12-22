@@ -1186,6 +1186,28 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  * single source of truth that the server routes against and the client calls.
  */
 /** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
+/** How often a chat's agent is sent back to work, when the user does not say. */
+export const UNTIL_ROUNDS = 5
+/** The most the user can ask for. */
+export const UNTIL_MAX_ROUNDS = 20
+
+/** A chat that works until a command passes (`thread.setUntil`), as it stands. */
+export const ThreadUntilSchema = z.object({
+  command: z.string().min(1).max(2_000),
+  /** How often the agent is sent back to work at most, and how often it was. */
+  rounds: z.number().int().min(1).max(UNTIL_MAX_ROUNDS),
+  round: z.number().int().nonnegative(),
+  /**
+   * `working`: the command runs once the agent has finished and nothing waits. `checking`: it
+   * runs now. `paused`: a turn was stopped, failed or only planned; it goes on after the next
+   * one that ends well.
+   */
+  phase: z.enum(['working', 'checking', 'paused']),
+  /** Since when it stands so. */
+  since: z.number(),
+})
+export type ThreadUntil = z.infer<typeof ThreadUntilSchema>
+
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */
   itemId: z.string().min(1),
@@ -2429,6 +2451,30 @@ export const methods = {
       omitted: z.number().int().positive().optional(),
     }),
   },
+  /** What a chat works towards, or null when it is on its own. */
+  'thread.until': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({ until: ThreadUntilSchema.nullable() }),
+  },
+  /**
+   * Works until a command passes: whenever the chat's agent has finished and nothing waits,
+   * the command runs in the chat's folder, and while it fails its output goes to the agent as
+   * the next prompt, `rounds` times at most. Takes the place of the one the chat had. It
+   * uses the user's plan with nobody there, so only the app's own window may ask for it.
+   */
+  'thread.setUntil': {
+    params: z.object({
+      threadId: z.string().min(1),
+      command: z.string().trim().min(1).max(2_000),
+      rounds: z.number().int().min(1).max(UNTIL_MAX_ROUNDS).optional(),
+    }),
+    result: z.object({ until: ThreadUntilSchema }),
+  },
+  /** Ends it, and the command with it; the agent's turn goes on. */
+  'thread.stopUntil': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({}),
+  },
   /**
    * Has another agent look over what one finished turn changed: a sub-agent that may read but
    * not write, with the turn's request, answer and changes as its task. Its row carries
@@ -3286,6 +3332,11 @@ export const channels = {
      * them). False while they go one per turn. Absent: an older server that does not say.
      */
     held: z.boolean().optional(),
+  }),
+  /** What a chat works towards changed (`thread.setUntil`); null once it has ended. */
+  'thread.untilChanged': z.object({
+    threadId: z.string(),
+    until: ThreadUntilSchema.nullable(),
   }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),

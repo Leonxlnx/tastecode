@@ -17,6 +17,7 @@ import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
 import type { ChatCheck, TurnCheckClientMessage, TurnCheckHostMessage } from './turn-check-extra'
+import type { ChatUntil, UntilClientMessage } from './until-extra'
 import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
@@ -59,6 +60,7 @@ export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
 export * from './turn-check-extra'
+export * from './until-extra'
 export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
@@ -217,6 +219,7 @@ export type ClientMessage =
   | QueueClientMessage
   | RestoreClientMessage
   | TurnCheckClientMessage
+  | UntilClientMessage
   | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
@@ -661,6 +664,8 @@ export type ChatInfo = {
   /** The chat has earlier turns that aren't here yet (a long chat comes newest turns
       first): `chat.older` asks for more of them. */
   older?: boolean
+  /** The command it works towards (`/until`); null or missing: none. */
+  until?: ChatUntil | null
 }
 
 export type ChatEvent =

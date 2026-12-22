@@ -131,6 +131,7 @@ import type {
   ThreadInboxStatus,
   ThreadLifecycle,
   ThreadSubagent,
+  ThreadUntil,
   UsageReadIntent,
 } from '@harness/contracts'
 import {
@@ -180,6 +181,7 @@ import {
   type SubagentPlacementRequest,
 } from './subagent-broker.js'
 import { readsOnlyBy, turnCheckTask } from './turn-check.js'
+import { endedByRestart, runUntilCheck, UntilRuns } from './until.js'
 import {
   accountRoom,
   agentAccountRoom,
@@ -238,6 +240,8 @@ type SubagentEventHandler = (
 
 /** The header value's credential reference in the reserved `tastecode` server. */
 const AGENT_TOOLS_CREDENTIAL = 'tastecode-agent-tools'
+/** The ids of prompts the app sends by itself while a chat works until a command passes. */
+const UNTIL_PROMPT_PREFIX = 'until-'
 
 export type SimulatorAgentBridge = {
   readonly serverId: string
@@ -663,6 +667,10 @@ export class Orchestrator {
   #latestUserPrompts = new Map<string, string>()
   #onSubagentEvent: SubagentEventHandler
   #subagents: SubagentBroker
+  /** The chats that work until a command passes. */
+  #until: UntilRuns
+  /** What each chat's newest prompt was sent with, for one the app sends itself. */
+  #lastTurnOptions = new Map<string, TurnOptions>()
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
   #agentTools: AgentToolsEndpoint | undefined
   /** Optional local iOS/Android simulator MCP bridge. */
@@ -890,6 +898,10 @@ export class Orchestrator {
       /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
       onComputerUseChanged?: (status: ComputerUseStatus) => void
       onQueue?: (threadId: string, state: QueueState) => void
+      /** What a chat works towards changed (`setUntil`); null once it ended. */
+      onUntil?: (threadId: string, until: ThreadUntil | null) => void
+      /** How the command a chat works towards runs; tests give their own. */
+      runUntilCheck?: typeof runUntilCheck
       /** A chat's background work that still runs changed: every chat's, oldest first. */
       onBackgroundTasks?: (tasks: BackgroundTask[]) => void
       onLog: (line: string) => void
@@ -1072,6 +1084,20 @@ export class Orchestrator {
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
+    const runCheck = handlers.runUntilCheck ?? runUntilCheck
+    this.#until = new UntilRuns({
+      idle: (threadId) => this.#restsNow(threadId),
+      run: async (threadId, command, signal) => {
+        const folder = this.#repoPath(threadId)
+        this.#assertFolderExists(folder)
+        return runCheck(command, folder, signal)
+      },
+      prompt: (threadId, text) => this.#promptUntil(threadId, text),
+      say: (threadId, text) => this.#sayInChat(threadId, text),
+      changed: handlers.onUntil ?? (() => {}),
+      keep: (runs) => this.#store.setUntilRuns(runs),
+      now: () => Date.now(),
+    })
     this.#onBackgroundTasks = handlers.onBackgroundTasks ?? (() => {})
     this.#onLog = handlers.onLog
     this.#onLogin = handlers.onLogin
@@ -1167,6 +1193,10 @@ export class Orchestrator {
       modelLists: this.#modelLists,
       modelListAccounts: this.#modelListAccounts,
     }
+    // What chats worked towards ended with the app's last run; each says so itself.
+    const worked = store.untilRuns()
+    if (worked.length > 0) store.setUntilRuns([])
+    for (const { threadId, command } of worked) this.#sayInChat(threadId, endedByRestart(command))
   }
 
   /**
@@ -3551,6 +3581,63 @@ export class Orchestrator {
     return this.#subagents.list(threadId)
   }
 
+  /** What the chat works towards, if anything. */
+  until(threadId: string): ThreadUntil | null {
+    return this.#until.view(threadId)
+  }
+
+  /** Works towards a command that passes: see until.ts. */
+  setUntil(threadId: string, command: string, rounds?: number): ThreadUntil {
+    if (this.#panicStopping) throw new Error('Everything is being stopped. Try again.')
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.ephemeral || stored.closedAt !== undefined)
+      throw new Error('This chat is closed.')
+    this.#assertFolderExists(this.#repoPath(threadId))
+    return this.#until.set(threadId, command, rounds)
+  }
+
+  stopUntil(threadId: string): void {
+    this.#until.stop(threadId)
+  }
+
+  /** Whether the chat's agent has finished, and no prompt waits or is on its way to it. */
+  async #restsNow(threadId: string): Promise<boolean> {
+    // A turn can end before its start has returned.
+    await this.#turnStartBarriers.get(threadId)?.done
+    return (
+      !this.isTurnRunning(threadId) &&
+      !this.#incomingSubmissions.has(threadId) &&
+      !this.#drainingQueues.has(threadId) &&
+      !this.#settlingStops.has(threadId) &&
+      !this.#restoringThreads.has(threadId) &&
+      !this.#hasQueuedTurns(threadId)
+    )
+  }
+
+  /** The app's own prompt towards a command that passes, with what the last one ran on. */
+  async #promptUntil(threadId: string, text: string): Promise<void> {
+    const { plan: _plan, ...options } = this.#lastTurnOptions.get(threadId) ?? {}
+    await this.trackSubmission(threadId, () =>
+      this.submitTurn(threadId, text, [], options, `${UNTIL_PROMPT_PREFIX}${crypto.randomUUID()}`),
+    )
+  }
+
+  /** A line of the app's own between turns. */
+  #sayInChat(threadId: string, text: string): void {
+    if (!this.#store.thread(threadId)) return
+    this.#record(threadId, {
+      type: 'item.completed',
+      item: {
+        id: `notice-${crypto.randomUUID()}`,
+        turnId: '',
+        type: 'notice',
+        status: 'completed',
+        text,
+        createdAt: Date.now(),
+      },
+    })
+  }
+
   /**
    * Has another agent look over what a finished turn changed, for the user. Returns the row
    * that shows it; what goes wrong before it starts is thrown.
@@ -4020,8 +4107,10 @@ export class Orchestrator {
     options: TurnOptions = {},
     submission?: UserSubmission,
   ): Promise<string> {
-    // The words the user sent; whatever the prompt carries in front of them is not theirs.
-    this.#latestUserPrompts.set(threadId, text)
+    // The words the user sent; whatever the prompt carries in front of them is not theirs,
+    // nor is what a command printed that the app sends on (it can name any provider).
+    if (!submission?.id.startsWith(UNTIL_PROMPT_PREFIX)) this.#latestUserPrompts.set(threadId, text)
+    this.#lastTurnOptions.set(threadId, options)
     // Creatify's marker is no file. It asks for the creative skills note behind
     // the words; without a skill installed the prompt goes as written. The old
     // Design marker of an earlier client or queue starts nothing; it goes too.
@@ -4924,8 +5013,15 @@ export class Orchestrator {
       this.#subagents.childEvent(threadId, event)
     } else {
       this.#onEvent(threadId, event, seq, serializedEvent)
+      if (event.type === 'turn.started') this.#until.turnStarted(threadId)
       // What its turn started carries on in the background.
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
+        // A plan waits for the user's word before anything is done towards the command.
+        const planned = this.#lastTurnOptions.get(threadId)?.plan === true
+        this.#until.turnEnded(
+          threadId,
+          event.type === 'turn.completed' && event.status === 'completed' && !planned,
+        )
         this.#subagents.parentTurnEnded(threadId)
         this.#computerUse.turnEnded(threadId)
       }
@@ -5358,6 +5454,8 @@ export class Orchestrator {
     this.#reviewUndos.delete(threadId)
     this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
+    this.#lastTurnOptions.delete(threadId)
+    this.#until.stop(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
     this.#stopCounts.delete(threadId)
@@ -6127,6 +6225,7 @@ export class Orchestrator {
     return this.#withRestoreLock(threadId, async () => {
       // The turns they look over may go, and the files under them change.
       await this.#subagents.stopChecks(threadId)
+      this.#until.stop(threadId)
       const stored = this.#store.thread(threadId)
       const checkpoint = this.#store.checkpoint(checkpointId)
       if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
@@ -6545,6 +6644,7 @@ export class Orchestrator {
     // A chat's sub-agents stop with it, a background one included. A chat
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)
+    this.#until.pause(threadId)
     try {
       this.#resumeStops.advance(threadId)
       // Only prompts already on their way when Stop came can start the turn it stops.
@@ -6784,6 +6884,7 @@ export class Orchestrator {
     this.#cancelResumingPrompts('turn cancelled by panic stop')
     // Every sub-agent ends as stopped; the busy chats below include theirs.
     this.#subagents.release()
+    this.#until.stopAll()
     // No chat keeps the computer; the busy chats below stop.
     this.#computerUse.release()
     try {
@@ -6901,6 +7002,7 @@ export class Orchestrator {
     // Recorded before waiting for the Side chat to stop, so a replacement Side
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
+    this.#until.stop(threadId)
     this.#reviewUndos.delete(threadId)
     this.#revokeAgentTools(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
@@ -6941,6 +7043,7 @@ export class Orchestrator {
     if (draining) this.#store.restoreQueuedTurn(threadId, draining.queueId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId, 'close')
+    this.#until.stop(threadId)
     this.#recordedDeltas.flush(threadId)
     await Promise.all([
       sideThreadId ? this.closeSideThread(sideThreadId) : undefined,
@@ -7232,6 +7335,7 @@ export class Orchestrator {
     // Their git runs work in the checkouts.
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
+    this.#until.dispose()
     this.#computerUse.dispose()
     const agentToolsClosed = this.#agentTools?.close()
     this.#agentToolGrants.clear()

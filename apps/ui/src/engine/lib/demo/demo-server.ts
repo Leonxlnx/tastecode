@@ -19,6 +19,7 @@ import {
   type SubagentSettings,
   type ThreadLifecycle,
   type ThreadSettings,
+  type ThreadUntil,
   type UsageHistoryRange,
   type UsageHistoryResult,
   type UsageHistoryTotals,
@@ -141,6 +142,8 @@ export class DemoServer {
   #projects: DemoProjectState[] = []
   #threads = new Map<string, DemoThread>()
   #runs = new Map<string, Run>()
+  /** What chats work towards (`thread.setUntil`). */
+  #until = new Map<string, ThreadUntil>()
   /** The checks under way, each with what ends it. */
   #checks = new Map<string, (state: Subagent['state'], summary?: string) => void>()
   #timers = new Set<ReturnType<typeof setTimeout>>()
@@ -345,6 +348,13 @@ export class DemoServer {
     }, delay)
     this.#timers.add(timer)
     return timer
+  }
+
+  /** The command never runs in the sandbox: what it works towards only shows. */
+  #setUntil(threadId: string, until: ThreadUntil | null): void {
+    if (until) this.#until.set(threadId, until)
+    else if (!this.#until.delete(threadId)) return
+    this.#push('thread.untilChanged', { threadId, until })
   }
 
   /** Another agent's check of a turn: it works for a moment and finds one thing. */
@@ -1226,6 +1236,23 @@ export class DemoServer {
       'thread.unsnooze': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
       'thread.setKeepActive': ({ threadId, keepActive }) =>
         this.#setLifecycle(threadId, { state: 'active', keepActive }),
+      'thread.until': ({ threadId }) => ({ until: this.#until.get(threadId) ?? null }),
+      'thread.setUntil': ({ threadId, command, rounds }) => {
+        const running = this.#runs.has(threadId)
+        const until: ThreadUntil = {
+          command,
+          rounds: rounds ?? 5,
+          round: 0,
+          phase: running ? 'working' : 'checking',
+          since: now(),
+        }
+        this.#setUntil(threadId, until)
+        return { until }
+      },
+      'thread.stopUntil': ({ threadId }) => {
+        this.#setUntil(threadId, null)
+        return {}
+      },
       'thread.checkTurn': ({ threadId, turnId, provider, agent, model }) =>
         this.#checkTurn(this.#thread(threadId), turnId, {
           provider,

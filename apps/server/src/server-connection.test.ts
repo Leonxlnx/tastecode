@@ -14,6 +14,7 @@ import {
   LIMIT_RESET_WINDOW_ONLY,
   startServer,
   TURN_CHECK_WINDOW_ONLY,
+  UNTIL_WINDOW_ONLY,
 } from './server.js'
 import type { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
@@ -1243,6 +1244,21 @@ describe('provider accounts', () => {
         const refused = (await ask(method, params)) as { error?: { message?: string } }
         expect(refused.error?.message).toBe(TURN_CHECK_WINDOW_ONLY)
       }
+    } finally {
+      client.terminate()
+    }
+  })
+
+  it('sets no chat to work until a command passes for a caller that is not the app window', async () => {
+    const { port } = await listen()
+    const { client, ask } = await connect(port)
+    try {
+      const params = { threadId: 'own-chat', command: 'pnpm test' }
+      const refused = (await ask('thread.setUntil', params)) as { error?: { message?: string } }
+      expect(refused.error?.message).toBe(UNTIL_WINDOW_ONLY)
+      // Ending it only stops something, so anyone may.
+      const ended = (await ask('thread.stopUntil', { threadId: 'own-chat' })) as { error?: object }
+      expect(ended.error).toBeUndefined()
     } finally {
       client.terminate()
     }

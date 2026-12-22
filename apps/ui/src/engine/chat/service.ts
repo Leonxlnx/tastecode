@@ -48,6 +48,7 @@ import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import { createChecks } from './checks'
+import { createUntil } from './until'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
 import { createLocal } from './local'
@@ -574,6 +575,16 @@ export function createChatService(deps: {
     why,
   })
   const checks = createChecks({ request, emit, threadOf, why })
+  const until = createUntil({
+    request,
+    on: connection.on,
+    threadOf,
+    chatOf,
+    byThread: (thread) => threads.get(thread),
+    tell: schedule,
+    note,
+    why,
+  })
   const review = createReview({ request, emit, threadOf, why })
 
   /* ---------- Events ---------- */
@@ -750,6 +761,7 @@ export function createChatService(deps: {
     else info.account = 'default'
     if (under && !chat.mirror.info.since) info.since = Date.now()
     chat.mirror.patchInfo(info)
+    void until.read(chat)
   }
 
   /**
@@ -1822,6 +1834,9 @@ export function createChatService(deps: {
       case 'chat.check':
       case 'chat.stopCheck':
         return checks.handle(message)
+      case 'chat.setUntil':
+      case 'chat.stopUntil':
+        return until.handle(message)
       case 'chat.diff':
       case 'chat.reviewHunk':
       case 'chat.reviewFile':
