@@ -40,9 +40,11 @@ export function orderProviderHistory(entries: Entry[]): Entry[] {
       (event.type === 'item.completed' || event.type === 'item.started')
     )
       group.at = event.item.createdAt
-    // A turn that was read again can have its start or end written on the wrong side of it.
-    if (event.type === 'turn.started') group.start.push(entry)
-    else if (event.type === 'turn.completed') group.end.push(entry)
+    // An imported turn that was read again can have its start or end written on the wrong side
+    // of it. One run here stays as it was written: its prompt can come before its start.
+    const imported = current.startsWith('import:')
+    if (imported && event.type === 'turn.started') group.start.push(entry)
+    else if (imported && event.type === 'turn.completed') group.end.push(entry)
     else group.entries.push(entry)
   }
   const result = [
