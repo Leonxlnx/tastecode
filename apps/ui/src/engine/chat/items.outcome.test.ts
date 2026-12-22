@@ -56,6 +56,68 @@ describe('how a step went, on its row', () => {
     expect(silent.why).toBeUndefined()
   })
 
+  it.each([
+    [
+      'tests that passed',
+      'PASS a\n✓ handles error responses\n✓ throws on failure\nFAIL b.test.ts\nexpected 1 to be 2',
+      'FAIL b.test.ts',
+    ],
+    [
+      'the name of a file',
+      'src/error-boundary.tsx ok\nCompiled error-handler.ts\nTS2322: type mismatch in x.ts\nDone',
+      'TS2322: type mismatch in x.ts',
+    ],
+    [
+      'the title over some tests',
+      'PASS a\n  error handling\n    √ says no\nb\n  × adds up\n    Error: 3 is not 4',
+      '× adds up',
+    ],
+    [
+      'a test by its name in code',
+      '=== RUN   TestError\n--- PASS: TestError (0.00s)\n=== RUN   TestAdd\n--- FAIL: TestAdd (0.00s)',
+      '--- FAIL: TestAdd (0.00s)',
+    ],
+    [
+      'a passed test of a verbose run',
+      'tests/test_error.py::test_fails PASSED [ 50%]\ntests/test_a.py::test_add FAILED [100%]\nE   assert 1 == 2',
+      'tests/test_a.py::test_add FAILED [100%]',
+    ],
+    [
+      'a count of none',
+      'ℹ fail 0\nFailed: 0, Passed: 5\n2 warnings, 0 errors\nsrc/a.ts(3,5): error TS2322: No.',
+      'src/a.ts(3,5): error TS2322: No.',
+    ],
+    [
+      'a program that passes on the exit of another',
+      'sh: vite: command not found\nerror: script "dev" exited with code 127',
+      'sh: vite: command not found',
+    ],
+    ['an option', 'eslint --fail-on-error src\nsrc is empty', 'src is empty'],
+  ])('does not take %s for the reason', (_, text, why) => {
+    expect(row({ type: 'command', exitCode: 1, text }).why).toBe(why)
+  })
+
+  it('keeps the reasons programs give in other ways', () => {
+    for (const why of [
+      'error[E0425]: cannot find value `x` in this scope',
+      'fatal: not a git repository (or any of the parent directories): .git',
+      'npm error Missing script: "tset"',
+      'java.lang.IllegalStateException: Could not start',
+      'Tests: 1 failed, 3 passed, 4 total',
+      'error: 0 files matched',
+      "'tset' is not recognized as an internal or external command,",
+      'node:fs: EACCES, permission denied',
+      'not ok 2 - adds up',
+      'Lint failed: a.ts is not ok',
+      'ERROR: build failed',
+    ])
+      expect(row({ type: 'command', exitCode: 1, text: `Working\n${why}\nBye` }).why).toBe(why)
+    // Everything it says went well: the exit code stands alone.
+    expect(row({ type: 'command', exitCode: 1, text: '✓ handles errors\nPASS a' }).why).toBe(
+      undefined,
+    )
+  })
+
   it('says why a call or an edit failed', () => {
     const fetched = row({
       type: 'tool_call',
