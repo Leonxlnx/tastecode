@@ -168,6 +168,10 @@ const QUESTIONS = 'questions'
 
 const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
+/** Whether there's anything to send: words or an attachment. */
+const saysSomething = (parts: readonly Part[]) =>
+  parts.some((part) => 'attachment' in part || part.text.trim() !== '')
+
 /** Ends a goal with one full stop, unless the person already ended it themselves. */
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
@@ -451,7 +455,7 @@ export function Composer({
   const caret = useRef<Range | null>(null)
   const shown = useRef(new Set<number>())
   const empty = parts.length === 0
-  const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
+  const written = saysSomething(parts)
   const ready = written && agent !== null && folder !== null
   // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
   // chat, once the chat (its own model) is read (features/composer/held.ts).
@@ -785,22 +789,27 @@ export function Composer({
 
   const send = (e: FormEvent) => {
     e.preventDefault()
+    const box = field.current
+    if (!box) return
     const steer = steering.current && working
     steering.current = false
+    // Read from the box itself: what a menu just put in there isn't drawn yet.
+    const now = partsOf(box)
+    const something = saysSomething(now)
     // One of Yolren's own commands: done here, and the box cleared.
-    const words = parts.every((part) => !('attachment' in part))
-      ? parts.map((part) => ('text' in part ? part.text : '')).join('')
+    const words = now.every((part) => !('attachment' in part))
+      ? now.map((part) => ('text' in part ? part.text : '')).join('')
       : ''
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
     if (!goalText && words.startsWith('/') && runOwn(words)) {
-      field.current?.replaceChildren()
+      box.replaceChildren()
       setParts([])
       setSlash(null)
       return
     }
-    if (!ready || !agent || folder === null) {
-      if (written) hold()
+    if (!something || !agent || folder === null) {
+      if (something) hold(now)
       return
     }
     setStatusOpen(false)
@@ -811,18 +820,18 @@ export function Composer({
             text: `My goal for this chat: ${sentence(goalText)} Work toward it, and tell me when it's reached.`,
           },
         ]
-      : parts
+      : now
     const files = new Map(attachments.current)
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
     const from = form.current?.getBoundingClientRect()
     attachments.current.clear()
     shown.current.clear()
-    field.current?.replaceChildren()
+    box.replaceChildren()
     caret.current = null
     setParts([])
     setMention(null)
-    field.current?.focus()
+    box.focus()
     void outgoing(sending, files).then((message) => {
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
       const id = sendMessage(

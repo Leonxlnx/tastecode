@@ -178,7 +178,7 @@ function Box({
       data-unsent={unsent || undefined}
       onSubmit={(e) => {
         e.preventDefault()
-        if (!ready) return hold()
+        if (!ready) return hold(parts)
         onSend()
       }}
     >
