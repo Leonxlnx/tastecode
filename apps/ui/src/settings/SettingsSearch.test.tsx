@@ -146,20 +146,30 @@ describe('Settings search field', () => {
     expect(document.activeElement).not.toBe(field())
   })
 
-  it('brings the setting up with the found ring', async () => {
+  /** What wears the found ring a moment after Enter on what the words find. */
+  const broughtUp = async (words: string) => {
     vi.useFakeTimers()
     try {
-      type('dither')
+      type(words)
       press('Enter')
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(900)
+        await vi.advanceTimersByTimeAsync(1200)
       })
-      const marked = page.querySelector<HTMLElement>('[data-found]')
-      expect(marked).not.toBeNull()
-      expect(marked?.classList.contains('yl-set')).toBe(false)
-      expect(marked?.textContent).toContain('Effect')
+      return page.querySelector<HTMLElement>('[data-found]')
     } finally {
       vi.useRealTimers()
     }
+  }
+
+  it('brings the setting up with the found ring', async () => {
+    const marked = await broughtUp('behind chats')
+    expect(marked?.classList.contains('yl-set')).toBe(false)
+    expect(marked?.closest('.yl-set__card')?.textContent).toContain('Behind chats')
+  })
+
+  it('brings up what hides a setting while that is not on its page', async () => {
+    const marked = await broughtUp('dither')
+    expect(marked?.classList.contains('yl-set')).toBe(false)
+    expect(marked?.textContent).toBe('New chat page')
   })
 })
