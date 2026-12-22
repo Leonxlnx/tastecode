@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // React's act() outside a test renderer.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {}, finish: () => {} })
+
 const APP = 'E:/work/app'
 
 /** The folder as git has it, and what the window asked of the host and the server. */
@@ -119,6 +123,8 @@ beforeEach(() => {
   world.branch = 'main'
   world.sent.length = 0
   host = document.createElement('div')
+  // The menus open inside the page's own frame.
+  host.className = 'nd'
   document.body.append(host)
   root = createRoot(host)
 })

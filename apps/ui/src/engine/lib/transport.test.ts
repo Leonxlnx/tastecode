@@ -233,6 +233,9 @@ describe('Transport', () => {
     transport.connect()
     const socket = FakeSocket.instances.at(-1)!
     socket.open()
+    // The server is there and answers everything else: only the checkout takes its time.
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
     const givenUp = vi.fn()
     const start = { provider: 'codex', workspacePath: '/repo' } as const
     for (const request of [
