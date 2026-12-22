@@ -336,6 +336,8 @@ type AskedPermission = {
   /** The files it names outright. A pattern counts from the repository's root, which can lie
       above the chat's folder, so a pattern alone does not say which file it is. */
   files?: string[]
+  /** The session that asks: the chat's own, or that of a sub-agent it started. */
+  sessionId: string
   createdAt: number
 }
 /** 1.18.31 names the request and its reply; the SDK's older shape names the permission. */
@@ -368,6 +370,10 @@ const SessionErrorSchema = z.object({
     .optional(),
 })
 const SessionDataSchema = z.object({ sessionID: z.string().optional() })
+/** What a session's own events say of it: a sub-agent's names the session that started it. */
+const SessionInfoSchema = z.object({
+  info: z.object({ id: z.string(), parentID: z.string().optional() }),
+})
 const LegacySessionPropertiesSchema = z.object({
   sessionID: z.string().optional(),
   part: z.object({ sessionID: z.string().optional() }).optional(),
@@ -409,7 +415,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #streamFailure: Error | undefined
   #disconnected = false
   #approval: ApprovalMode = 'ask'
-  #pendingApprovals = new Map<string, { request: ApprovalRequest; surfaced: boolean }>()
+  #pendingApprovals = new Map<
+    string,
+    { request: ApprovalRequest; surfaced: boolean; sessionId: string }
+  >()
+  /** The sessions of the sub-agents this chat's session started, and of theirs. */
+  #childSessions = new Set<string>()
   #replyingApprovals = new Map<string, Promise<void>>()
   /** Questions the turn waits on, with how many each asks. */
   #pendingQuestions = new Map<string, number>()
@@ -716,11 +727,11 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     const reply = (
       this.#protocol === 'v2'
         ? this.#v2Request(
-            `/api/session/${encodeURIComponent(this.#sessionId)}/permission/${encodeURIComponent(approvalId)}/reply`,
+            `/api/session/${encodeURIComponent(pending.sessionId)}/permission/${encodeURIComponent(approvalId)}/reply`,
             { method: 'POST', body: JSON.stringify({ reply: response }) },
           )
         : this.#client!.postSessionIdPermissionsPermissionId({
-            path: { id: this.#sessionId, permissionID: approvalId },
+            path: { id: pending.sessionId, permissionID: approvalId },
             body: { response },
             throwOnError: true,
           })
@@ -885,6 +896,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#pendingApprovals.clear()
     this.#replyingApprovals.clear()
     this.#pendingQuestions.clear()
+    this.#childSessions.clear()
     // A new server has its own catalog; a cached read would outlive it.
     this.#v2CatalogReads.clear()
     this.#processStop = stopped
@@ -1267,6 +1279,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         id: permission.data.id,
         permission: permission.data.action ?? '',
         covers: permission.data.resources ?? [],
+        sessionId: sessionId(event) ?? this.#sessionId!,
         createdAt: event.created ?? Date.now(),
       })
       return
@@ -1295,7 +1308,11 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     const request = permissionRequest(asked)
     const allowed =
       this.#approval === 'full' || (this.#approval === 'auto' && this.#staysInProject(asked))
-    this.#pendingApprovals.set(asked.id, { request, surfaced: !allowed })
+    this.#pendingApprovals.set(asked.id, {
+      request,
+      surfaced: !allowed,
+      sessionId: asked.sessionId,
+    })
     // A persistent engine grant would bypass a later switch back to Ask.
     if (allowed) this.respondToApproval(asked.id, 'approve')
     else this.emit('event', { type: 'approval.requested', request })
@@ -1313,16 +1330,33 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     return named.length > 0 && named.every((file) => insideWorkspace(file, this.#workspacePath))
   }
 
+  /** Notes the session of a sub-agent when OpenCode says that one of this chat started it. */
+  #noteChildSession(event: OpenCodeWireEvent): void {
+    if (event.type !== 'session.created' && event.type !== 'session.updated') return
+    const parsed = SessionInfoSchema.safeParse('data' in event ? event.data : event.properties)
+    const { id, parentID } = parsed.success ? parsed.data.info : {}
+    if (!id || !parentID) return
+    if (parentID === this.#sessionId || this.#childSessions.has(parentID))
+      this.#childSessions.add(id)
+  }
+
   #onEvent(event: OpenCodeWireEvent): void {
-    if (sessionId(event) !== undefined && sessionId(event) !== this.#sessionId) return
+    this.#noteChildSession(event)
+    const from = sessionId(event)
+    // A sub-agent works in a session of its own. What it does stays out of this chat, but what
+    // it asks waits for an answer without a limit, and the chat's turn waits for it.
+    const asks = event.type.startsWith('permission.') || event.type.startsWith('question.')
+    if (from !== undefined && from !== this.#sessionId && !(asks && this.#childSessions.has(from)))
+      return
     if ('data' in event) {
       this.#onV2Event(event)
       return
     }
     if (event.type === 'permission.updated') {
-      const { id, type, pattern, title, metadata, time } = event.properties
+      const { id, type, pattern, title, metadata, time, sessionID } = event.properties
       this.#onPermission({
         id,
+        sessionId: sessionID,
         permission: type,
         covers: pattern === undefined ? [] : [pattern].flat(),
         shown: title,
@@ -1340,6 +1374,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const shown = typeof command === 'string' ? command : files[0]
       this.#onPermission({
         id,
+        sessionId: from ?? this.#sessionId!,
         permission,
         covers: patterns,
         ...(shown ? { shown } : {}),

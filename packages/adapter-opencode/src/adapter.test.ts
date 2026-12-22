@@ -1135,6 +1135,135 @@ describe('OpenCode adapter', () => {
     },
   )
 
+  // OpenCode's `task` tool runs a sub-agent in a session of its own, and what that one asks
+  // waits without a limit: unanswered, the chat's turn never ended.
+  describe('a sub-agent of the chat', () => {
+    const session = (id: string, parentID?: string) => ({
+      type: 'session.created' as const,
+      properties: {
+        sessionID: id,
+        info: {
+          id,
+          ...(parentID ? { parentID } : {}),
+          projectID: 'project-1',
+          directory: 'C:\\repo',
+          title: 'Child',
+          version: '1.18.31',
+          time: { created: 200, updated: 200 },
+        },
+      },
+    })
+    const asks = (id: string, sessionID: string) => ({
+      type: 'permission.asked' as const,
+      properties: {
+        id,
+        sessionID,
+        permission: 'bash',
+        patterns: ['pnpm test'],
+        metadata: { command: 'pnpm test' },
+      },
+    })
+    const started = async (approval: 'ask' | 'full') => {
+      const mock = await serveOpenCode()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('C:\\repo', { approval })
+      await adapter.sendTurn(thread.id, 'Use a sub-agent')
+      await mock.waitFor('/session/session-1/prompt_async')
+      return { mock, adapter, events, thread }
+    }
+    const requested = (events: DomainEvent[]) =>
+      events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+
+    it('is answered under Full access, also one started by a sub-agent', async () => {
+      const { mock, adapter, events } = await started('full')
+      try {
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(session('grandchild', 'child'))
+        mock.broadcast(asks('permission-child', 'child'))
+        mock.broadcast(asks('permission-grandchild', 'grandchild'))
+        for (const id of ['child', 'grandchild']) {
+          const reply = await mock.waitFor(`/session/${id}/permissions/permission-${id}`)
+          expect(reply.body).toEqual({ response: 'once' })
+        }
+        expect(requested(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks the user under Ask first, answers its session and is settled by a Stop', async () => {
+      const { mock, adapter, events, thread } = await started('ask')
+      try {
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(asks('permission-1', 'child'))
+        await expect
+          .poll(() => requested(events))
+          .toEqual([expect.objectContaining({ id: 'permission-1', command: 'pnpm test' })])
+        adapter.respondToApproval('permission-1', 'approve')
+        const reply = await mock.waitFor('/session/child/permissions/permission-1')
+        expect(reply.body).toEqual({ response: 'once' })
+
+        mock.broadcast(asks('permission-2', 'child'))
+        await expect.poll(() => requested(events)).toHaveLength(2)
+        await adapter.interrupt(thread.id)
+        expect(events).toContainEqual({ type: 'approval.resolved', id: 'permission-2' })
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks its question in the chat, and only for sub-agents of this chat', async () => {
+      const { mock, adapter, events } = await started('ask')
+      const question = (id: string, sessionID: string) => ({
+        type: 'question.asked' as const,
+        properties: {
+          id,
+          sessionID,
+          questions: [{ question: 'Which one?', options: [{ label: 'This one' }] }],
+        },
+      })
+      try {
+        mock.broadcast(session('other-child', 'other-session'))
+        mock.broadcast(asks('permission-other', 'other-child'))
+        mock.broadcast(question('question-other', 'other-child'))
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(question('question-1', 'child'))
+        await expect
+          .poll(() =>
+            events.flatMap((event) =>
+              event.type === 'user_input.requested' ? [event.request.id] : [],
+            ),
+          )
+          .toEqual(['question-1'])
+        expect(requested(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('is answered on a v2 server in its own session', async () => {
+      const mock = await serveOpenCodeV2()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      try {
+        await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval: 'full' })
+        mock.broadcast({
+          type: 'session.created',
+          data: { sessionID: 'child', info: { id: 'child', parentID: 'session-v2' } },
+        })
+        mock.broadcast({
+          type: 'permission.asked',
+          data: { id: 'permission-1', sessionID: 'child', action: 'bash', resources: ['ls'] },
+        })
+        const reply = await mock.waitFor('/api/session/child/permission/permission-1/reply')
+        expect(reply.body).toEqual({ reply: 'once' })
+      } finally {
+        await adapter.dispose()
+      }
+    })
+  })
+
   it('keeps a permission retryable when the reply request fails', async () => {
     const mock = await serveOpenCodeV2(1)
     const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
