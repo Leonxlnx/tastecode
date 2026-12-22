@@ -16,7 +16,7 @@ import type {
 import { isTalk } from '../features/subagents/talk'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
-import { finishedWords } from './background-words'
+import { finishedWords, lostWords } from './background-words'
 import { armedNow, disarmResume } from './resume'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -203,7 +203,9 @@ function tellOf(chat: ChatSummary) {
       ? 'Needs you'
       : chat.state === 'failed'
         ? 'Stopped on an error'
-        : finishedWords(chat.background)
+        : chat.lost
+          ? lostWords(chat.lost.count)
+          : finishedWords(chat.background)
   showNotification(chat.title || 'New chat', body, chat.id)
 }
 

@@ -142,6 +142,15 @@ describe('the notification of a finished chat', () => {
     expect(said).toEqual(['Finished, 1 background task still running'])
   })
 
+  it('says that the helpers stopped when they were lost before they finished', async () => {
+    const { said, settle } = await away()
+    list(chat('a', running))
+    list(chat('a', helpers))
+    list(chat('a', { lost: { count: 2, names: ['Read the parser', 'Review the tests'] } }))
+    settle()
+    expect(said).toEqual(['2 background tasks stopped before they finished'])
+  })
+
   it('says that a helper needs you after the turn', async () => {
     const { said, settle } = await away()
     list(chat('a', running))
