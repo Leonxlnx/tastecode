@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  imageFileName,
   materializeAttachment,
   MAX_ATTACHMENT_BYTES,
   readAttachmentImage,
@@ -96,6 +97,19 @@ async function temporaryDirectory(): Promise<string> {
   directories.push(directory)
   return directory
 }
+
+describe('the name of a saved picture', () => {
+  // An agent reads the kind from the extension: SVG text called image.png can't be opened.
+  it('has the extension of its kind, and png only for a PNG or a kind nobody knows', () => {
+    expect(
+      ['image/png', 'image/jpeg', 'image/svg+xml', 'image/avif', 'image/tiff'].map(imageFileName),
+    ).toEqual(['image.png', 'image.jpg', 'image.svg', 'image.avif', 'image.tiff'])
+    expect(imageFileName('image/x-icon')).toBe('image.ico')
+    expect(imageFileName('image/vnd.microsoft.icon')).toBe('image.ico')
+    expect(imageFileName('image/svg+xml; charset=utf-8')).toBe('image.svg')
+    expect(imageFileName('')).toBe('image.png')
+  })
+})
 
 describe('reading an attached image', () => {
   it('returns an image with its type and refuses anything else', async () => {

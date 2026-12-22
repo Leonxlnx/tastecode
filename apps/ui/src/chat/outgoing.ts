@@ -7,6 +7,9 @@ import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from 
 const THUMB = 560
 /** The most of a pathless file that's sent as text. */
 const TEXT_MAX = 200_000
+/** The pictures every agent can look at. Any other kind (SVG, AVIF, HEIC) they can only open as
+    the file it is. */
+const SEEN = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 function base64(bytes: Uint8Array) {
   let binary = ''
@@ -82,12 +85,14 @@ export async function outgoing(
 
 /** A file or picture as it goes: read here, unless its path says it all. */
 async function sentAs({ kind, name, file }: Exclude<Attachment, { kind: 'mention' }>) {
-  if (kind === 'image') {
+  const path = pathOf(file)
+  const words = file.type === 'image/svg+xml' && file.size <= TEXT_MAX
+  const asFile = !SEEN.has(file.type) && (path !== undefined || words)
+  if (kind === 'image' && !asFile) {
     const data = base64(new Uint8Array(await file.arrayBuffer()))
     const thumb = await thumbOf(file)
     return { image: { name, mime: file.type, data, ...(thumb ? { thumb } : {}) } }
   }
-  const path = pathOf(file)
   if (path) return { file: { name, path } }
   if (file.size <= TEXT_MAX) return { file: { name, text: await file.text() } }
   return { file: { name } }
