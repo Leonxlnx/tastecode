@@ -155,6 +155,9 @@ import {
 import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
 import {
   luneriBackground,
+  parseLuneriGrounds,
+  setLuneriGrounds,
+  type LuneriGrounds,
   LUNERI_MIN_SIZE,
   luneriInitialState,
   luneriTitleBarOptions,
@@ -218,6 +221,8 @@ browserProfile.services.popups = browserPopups
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
 /** The interface's last light or dark choice, so a window opens in its colour, not light first. */
 const luneriThemePath = path.join(productDataPath, 'interface-theme.json')
+/** The grounds the person's own themes give the windows (apps/ui features/themes). */
+const luneriGroundsPath = path.join(productDataPath, 'interface-ground.json')
 let luneriTheme: LuneriTheme | undefined
 
 /**
@@ -235,6 +240,13 @@ function applyLuneriTheme(theme: LuneriTheme | undefined): boolean {
     }
     luneriTheme = saved ?? 'system'
     nativeTheme.themeSource = luneriTheme
+    try {
+      setLuneriGrounds(
+        parseLuneriGrounds(JSON.parse(readFileSync(luneriGroundsPath, 'utf8'))) ?? {},
+      )
+    } catch {
+      // No theme of the person's own: the app's grounds.
+    }
   }
   if (theme && theme !== luneriTheme) {
     luneriTheme = theme
@@ -244,6 +256,19 @@ function applyLuneriTheme(theme: LuneriTheme | undefined): boolean {
     )
   }
   return nativeTheme.shouldUseDarkColors
+}
+/** Takes the grounds a page reports, repaints its windows with them and keeps them. */
+function applyLuneriGrounds(grounds: LuneriGrounds): void {
+  if (!setLuneriGrounds(grounds)) return
+  paintLuneriGrounds()
+  writeFile(luneriGroundsPath, JSON.stringify(grounds), { mode: 0o600 }).catch((error: unknown) =>
+    console.warn('[desktop] failed to save the interface ground', error),
+  )
+}
+function paintLuneriGrounds(): void {
+  const ground = luneriBackground(nativeTheme.shouldUseDarkColors)
+  for (const window of [mainWindow, sideChatWindow])
+    if (window && !window.isDestroyed()) window.setBackgroundColor(ground)
 }
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
@@ -1299,15 +1324,12 @@ registerLuneriIpc({
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,
+  setGrounds: applyLuneriGrounds,
 })
 
 // A theme change (the interface's choice, or the system's while it follows it) repaints the
 // colour the interface's windows show before and around the page.
-nativeTheme.on('updated', () => {
-  const ground = luneriBackground(nativeTheme.shouldUseDarkColors)
-  for (const window of [mainWindow, sideChatWindow])
-    if (window && !window.isDestroyed()) window.setBackgroundColor(ground)
-})
+nativeTheme.on('updated', paintLuneriGrounds)
 
 function appWindows(): BrowserWindow[] {
   const updaterWin = updateProgressWindow?.window()
