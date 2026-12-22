@@ -791,9 +791,10 @@ const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 /**
  * At start: writes the refs that are missing, in bounded Git transactions, and drops the
- * diff-only snapshots of earlier runs, which nothing else would. Returns how many of the
- * commits the repository no longer has, as after a new clone in the same place; asking git
- * for them first is what keeps one of those from failing a whole transaction.
+ * diff-only snapshots of earlier runs, which nothing else would, and refs that point at
+ * nothing. Returns how many of the commits the repository no longer has, as after a new clone
+ * in the same place or a disk error. One of those must not cost the others anything, so git
+ * is asked which are there before any command that fails over the first one that is not.
  */
 export async function retainCheckpoints(
   repoPath: string,
@@ -804,55 +805,97 @@ export async function retainCheckpoints(
   if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
   for (const commit of commits) assertCommit(commit)
   const prefix = `refs/harness/checkpoints/${namespace}/`
-  const { stdout } = await runGit(
-    [
-      'for-each-ref',
-      '--format=%(refname) %(objectname) %(committerdate:unix)',
-      prefix,
-      SNAPSHOT_PREFIX,
-    ],
+  // Only what the refs themselves say: for a date git would have to open every commit.
+  const listed = await runGit(
+    ['for-each-ref', '--format=%(refname) %(objectname)', prefix, SNAPSHOT_PREFIX],
     { cwd: repoPath },
   )
-  const protectedCommits = new Set<string>()
-  const expired: string[] = []
-  const ours = new Set(Array.from(protectedSnapshots.values(), (snapshot) => snapshot.commit))
-  for (const line of stdout.split('\n')) {
-    const [ref = '', commit = '', date = ''] = line.trim().split(' ')
-    if (ref === `${prefix}${commit}`) protectedCommits.add(commit)
-    else if (
-      ref.startsWith(SNAPSHOT_PREFIX) &&
-      Number(date) * 1000 < Date.now() - SNAPSHOT_MAX_AGE_MS &&
-      !ours.has(commit)
-    )
-      expired.push(`delete ${ref} ${commit}`)
-  }
+  const refs = listed.stdout.split('\n').flatMap((line) => {
+    const [ref, commit] = line.trim().split(' ')
+    return ref && commit ? [{ ref, commit }] : []
+  })
+  const existing = await existingCommits(
+    repoPath,
+    new Set([...refs.map(({ commit }) => commit), ...commits]),
+  )
+  const written = new Set(refs.map(({ ref }) => ref))
+  await updateRefs(
+    repoPath,
+    [...commits]
+      .filter((commit) => existing.has(commit) && !written.has(prefix + commit))
+      // A ref file the disk lost the content of: git names it in a warning and refuses to write it.
+      .filter((commit) => !listed.stderr.includes(prefix + commit))
+      .map((commit) => `update ${prefix}${commit} ${commit}`),
+    signal,
+  )
 
-  const wanted = [...commits].filter((commit) => !protectedCommits.has(commit))
-  const present = wanted.length === 0 ? [] : await existingCommits(repoPath, wanted)
-  // New refs first: a checkpoint of an older version may have only its snapshot ref.
-  const commands = [...present.map((commit) => `update ${prefix}${commit} ${commit}`), ...expired]
+  // After the new refs: a checkpoint of an older version may have only its snapshot ref.
+  const ours = new Set(Array.from(protectedSnapshots.values(), (snapshot) => snapshot.commit))
+  const gone = refs.filter(({ commit }) => !existing.has(commit))
+  const snapshots = refs.filter(
+    ({ ref, commit }) =>
+      ref.startsWith(SNAPSHOT_PREFIX) && existing.has(commit) && !ours.has(commit),
+  )
+  const expired = signal?.aborted ? [] : await olderThanADay(repoPath, snapshots)
+  await updateRefs(
+    repoPath,
+    [...gone, ...expired].map(({ ref, commit }) => `delete ${ref} ${commit}`),
+    signal,
+  )
+  return [...commits].filter((commit) => !existing.has(commit)).length
+}
+
+async function updateRefs(
+  repoPath: string,
+  commands: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<void> {
   for (let at = 0; at < commands.length && !signal?.aborted; at += 256)
     await runGit(['update-ref', '--stdin'], {
       cwd: repoPath,
       input: commands.slice(at, at + 256).join('\n') + '\n',
     })
-  return wanted.length - present.length
 }
 
-async function existingCommits(repoPath: string, commits: readonly string[]): Promise<string[]> {
+async function existingCommits(
+  repoPath: string,
+  commits: ReadonlySet<string>,
+): Promise<ReadonlySet<string>> {
+  if (commits.size === 0) return commits
   const { stdout } = await runGit(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
     cwd: repoPath,
     // A partial clone would ask its server for each one that is missing.
     env: { GIT_NO_LAZY_FETCH: '1' },
-    input: commits.join('\n') + '\n',
+    input: [...commits].join('\n') + '\n',
   })
-  const found = new Set(
+  return new Set(
     stdout.split('\n').flatMap((line) => {
       const [commit, type] = line.trim().split(' ')
       return commit && type === 'commit' ? [commit] : []
     }),
   )
-  return commits.filter((commit) => found.has(commit))
+}
+
+type SnapshotRef = { ref: string; commit: string }
+
+/** Those of `refs`, whose commits exist, that are too old for a change still shown somewhere. */
+async function olderThanADay(
+  repoPath: string,
+  refs: readonly SnapshotRef[],
+): Promise<SnapshotRef[]> {
+  if (refs.length === 0) return []
+  const { stdout } = await runGit(['rev-list', '--no-walk=unsorted', '--stdin', '--format=%ct'], {
+    cwd: repoPath,
+    input: refs.map(({ commit }) => commit).join('\n') + '\n',
+  })
+  const dates = new Map(
+    Array.from(stdout.matchAll(/^commit (\w+)\r?\n(\d+)$/gm), (match) => [
+      match[1]!,
+      Number(match[2]) * 1000,
+    ]),
+  )
+  const limit = Date.now() - SNAPSHOT_MAX_AGE_MS
+  return refs.filter(({ commit }) => (dates.get(commit) ?? limit) < limit)
 }
 
 /** Lets git drop saved states that no chat has any more, whichever ref kept them. */
