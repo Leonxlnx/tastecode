@@ -673,13 +673,27 @@ size or modification time changes.
 tools users already trust, identical across every engine. Non-git directories fall back to a
 content-addressed snapshot of touched files only.
 
-Every git command the server starts carries `safe.bareRepository=explicit` (`gitEnvironment`,
-through `GIT_CONFIG_COUNT`). An agent that writes files without asking could otherwise turn a
-project folder that is not a repository into an implicit bare repository (`HEAD`, `objects/`,
-`refs/`, a `config` naming `core.fsmonitor`), and the checkpoint at the next turn start would
-run that command. With `explicit`, git refuses such a folder; checkouts, linked worktrees and
-submodules are found through `.git` and are unaffected. It is not set process-wide, so agents
-and terminals keep their own git behaviour.
+**Git is started in one place** (`packages/proc/src/git.ts`), by the server and the desktop
+shell alike. A folder the user merely opened may bring its own `.git/config`, hooks and
+attributes, or programs named `git`, so a command the app runs for itself trusts none of them:
+
+- git and every other program are looked up on PATH as a full path, without PATH entries that
+  are relative or inside the opened folder (`locate.ts`).
+- Settings of the repository that name a program (`core.fsmonitor`, hooks, `diff.external`,
+  text converters, clean and smudge filters, `core.sshCommand`, credential helpers and the like)
+  go back to the user's own value or to a neutral one; submodules count as repositories of
+  their own. Filters of Git LFS and git-crypt stay when they are the tools on PATH.
+- `safe.bareRepository=explicit`, because an agent that writes files without asking could turn
+  a plain folder into an implicit bare repository whose config names commands.
+- Reads take no optional locks, so they never fail an agent's own `git add` or commit.
+- A timeout ends git's whole process tree before the caller hears of it.
+
+Commit, push and switching a branch are the user's own actions (`userAction`): there the
+repository's hooks, filters and settings apply as in a terminal. Agents and terminals keep their
+own git behaviour. `git-callers.test.ts` fails when a new direct start of git appears.
+_Rejected:_ guard arguments at each call (callers forgot them) · setting them process-wide
+(agents and terminals would inherit them) · ignoring the repository's config file as a whole
+(remotes, line endings and sparse checkouts are read from it).
 
 A snapshot stages the working tree into a temporary index seeded from a copy of the
 checkout's own index, reset to HEAD with `read-tree --reset -i`, so `add -A` re-reads only
@@ -1293,3 +1307,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
