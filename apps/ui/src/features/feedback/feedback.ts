@@ -13,9 +13,11 @@ import type {
   FeedbackDraft,
   FeedbackFrom,
   FeedbackHostMessage,
+  FeedbackKind,
   FeedbackStatus,
 } from '@yolren/contracts'
 import { host } from '../../host'
+import { showNotice } from '../sidebar/store'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -29,7 +31,16 @@ export type FeedbackRequest = {
   error?: FeedbackDraft['error']
 }
 
-type Sent = Extract<FeedbackHostMessage, { type: 'feedback.sent' }>
+/** A message written and not sent: the sheet opens with it again. `submission`: the id of a
+    send whose answer isn't known; sent again under it, the server takes it once. */
+export type KeptFeedback = {
+  kind: FeedbackKind
+  message: string
+  email: string
+  submission?: string
+}
+
+export type Sent = Extract<FeedbackHostMessage, { type: 'feedback.sent' }>
 type Previewed = Extract<FeedbackHostMessage, { type: 'feedback.previewed' }>
 
 let status: FeedbackStatus = { known: !host.engine, enabled: false }
@@ -40,6 +51,11 @@ const listeners = new Set<() => void>()
 const previews = new Map<string, (answer: Previewed) => void>()
 const sends = new Map<string, (answer: Sent) => void>()
 let nextPreview = 0
+let kept: KeptFeedback | undefined
+/** The send under way, and the opening of the sheet that says how it ends. */
+let sending: { answer: Promise<Sent>; shownBy: number | undefined } | undefined
+
+export const NOT_SENT = 'Your feedback wasn’t sent. Your text is still in Send feedback.'
 
 const changed = () => {
   snapshot = { status, request }
@@ -96,6 +112,18 @@ export function closeFeedback() {
   changed()
 }
 
+export const keptFeedback = () => kept
+/** Keeps what the sheet closed with; nothing written, or sent, keeps nothing. */
+export function keepFeedback(draft: KeptFeedback | undefined) {
+  kept = draft?.message.trim() ? draft : undefined
+}
+
+/** The send still under way when the sheet opens again: this opening says how it ends. */
+export function resumeSend(opening: number): Promise<Sent> | undefined {
+  if (sending) sending.shownBy = opening
+  return sending?.answer
+}
+
 /** The exact text a draft would send, paths and secrets taken out, or why there's none. */
 export function previewFeedback(draft: FeedbackDraft): Promise<Previewed> {
   const id = `preview-${++nextPreview}`
@@ -105,10 +133,24 @@ export function previewFeedback(draft: FeedbackDraft): Promise<Previewed> {
   })
 }
 
-/** Sends a draft under its id (a new UUID per draft; the same one again after a lost answer). */
+/** Sends a draft under its id (a new UUID per draft; the same one again after a lost answer).
+    Closed before the answer, the sheet can't say it: a text that arrived isn't kept, and one
+    that didn't is said in the sidebar's foot. */
 export function sendFeedback(id: string, draft: FeedbackDraft): Promise<Sent> {
-  return new Promise((resolve) => {
+  const answer = new Promise<Sent>((resolve) => {
     sends.set(id, resolve)
     host.send({ type: 'feedback.send', id, draft })
+  })
+  const mine = { answer, shownBy: request?.id }
+  sending = mine
+  return answer.then((said) => {
+    if (sending === mine) sending = undefined
+    const shown = request !== undefined && request.id === mine.shownBy
+    if (!shown && kept?.submission === id) {
+      if (said.ok) kept = undefined
+      else if (!said.lost) kept = { kind: kept.kind, message: kept.message, email: kept.email }
+    }
+    if (!shown && !said.ok) showNotice(NOT_SENT)
+    return said
   })
 }

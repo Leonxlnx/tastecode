@@ -10,7 +10,8 @@
  * Nothing leaves the computer until Send (the classic client's FeedbackDialog.tsx, same
  * rules): a new draft is a new send, a lost answer sends the same one again, a wait the
  * server names is counted down on the button. Escape (a menu first), Cancel or a press
- * outside closes it, and focus goes back where it was. State: features/feedback/feedback.ts.
+ * outside closes it, and focus goes back where it was; a text not sent is there again when it
+ * opens. State: features/feedback/feedback.ts.
  * Styles: styles/features/feedback.css.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -19,10 +20,14 @@ import type { FeedbackDraft, FeedbackKind } from '@yolren/contracts'
 import { ChoiceMenu } from './ChoiceMenu'
 import {
   closeFeedback,
+  keepFeedback,
+  keptFeedback,
   previewFeedback,
+  resumeSend,
   sendFeedback,
   useFeedback,
   type FeedbackRequest,
+  type Sent,
 } from './features/feedback/feedback'
 import { ChatIcon, RunningIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
@@ -61,9 +66,11 @@ export function FeedbackSheet() {
 function Feedback({ request }: { request: FeedbackRequest }) {
   const { status } = useFeedback()
   const error = request.error
-  const [kind, setKind] = useState<FeedbackKind>(error ? 'bug' : 'other')
-  const [message, setMessage] = useState(request.message ?? '')
-  const [email, setEmail] = useState('')
+  // What was written and not sent, unless this opening brings its own words or error.
+  const [held] = useState(() => (error || request.message ? undefined : keptFeedback()))
+  const [kind, setKind] = useState<FeedbackKind>(error ? 'bug' : (held?.kind ?? 'other'))
+  const [message, setMessage] = useState(request.message || held?.message || '')
+  const [email, setEmail] = useState(held?.email ?? '')
   const [includeError, setIncludeError] = useState(error !== undefined)
   const [includeDiagnostics, setIncludeDiagnostics] = useState(true)
   const [showing, setShowing] = useState(false)
@@ -85,7 +92,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
   /** Where focus was: it goes back there. */
   const before = useRef<Element | null>(null)
   /** This draft's id: kept for a send whose answer was lost, new for a changed draft. */
-  const submission = useRef<string | undefined>(undefined)
+  const submission = useRef<string | undefined>(held?.submission)
 
   const trimmed = email.trim()
   const draft: FeedbackDraft = {
@@ -100,10 +107,30 @@ function Feedback({ request }: { request: FeedbackRequest }) {
   }
   const key = JSON.stringify(draft)
 
-  // A new draft is a new send.
+  // A new draft is a new send; the one it opened with is the one kept.
+  const drafted = useRef(key)
   useEffect(() => {
+    if (drafted.current === key) return
+    drafted.current = key
     submission.current = undefined
   }, [key])
+
+  // Closed without being sent, however it closed: what was written is kept.
+  const unsent = useRef({ kind, message, email, sent })
+  useEffect(() => {
+    unsent.current = { kind, message, email, sent }
+  })
+  useEffect(
+    () => () => {
+      const { sent, ...draft } = unsent.current
+      const id = submission.current
+      if (sent) {
+        if (held) keepFeedback(undefined)
+      } else if (draft.message.trim() || held)
+        keepFeedback({ ...draft, ...(id ? { submission: id } : {}) })
+    },
+    [held],
+  )
 
   useEffect(() => {
     before.current = document.activeElement
@@ -169,7 +196,10 @@ function Feedback({ request }: { request: FeedbackRequest }) {
     const id = submission.current
     setSending(true)
     setFailure('')
-    const answer = await sendFeedback(id, draft)
+    answered(await sendFeedback(id, draft))
+  }
+
+  const answered = (answer: Sent) => {
     setSending(false)
     // Answered (either way): the next send of this draft is a new one. Lost: the same.
     if (!answer.lost) submission.current = undefined
@@ -184,6 +214,21 @@ function Feedback({ request }: { request: FeedbackRequest }) {
       setWaitUntil(answer.waitUntil)
     }
   }
+
+  // Closed and opened again while it was being sent: it still is.
+  useEffect(() => {
+    if (!held?.submission) return
+    const under = resumeSend(request.id)
+    if (!under) return
+    setSending(true)
+    let live = true
+    void under.then((answer) => {
+      if (live) answered(answer)
+    })
+    return () => {
+      live = false
+    }
+  }, [held, request.id])
 
   const the = KINDS.find((one) => one.id === kind)!
   const problem = paused

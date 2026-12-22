@@ -277,6 +277,11 @@ export function setArchiveAfter(days: number | null) {
   host.send({ type: 'places.archiveAfter', days })
 }
 
+/** Something of the window's own that didn't happen, said where the server's refusals are. */
+export function showNotice(text: string) {
+  set({ notice: { text, n: ++notices } })
+}
+
 /** The notice has been shown: it goes. */
 export function doneNotice(n: number) {
   if (state.notice?.n === n) set({ notice: null })
