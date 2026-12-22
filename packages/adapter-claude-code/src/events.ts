@@ -245,6 +245,12 @@ export function shownResult(call: Item | undefined, output: string, failed?: boo
   return output
 }
 
+/** A failed command's result starts with its exit code ("Exit code 1", then what it printed). */
+export function exitCodeIn(output: string): number | undefined {
+  const code = /^Exit code (\d+)(?:\r?\n|$)/.exec(output)?.[1]
+  return code ? Number(code) : undefined
+}
+
 /** A tool call whose result arrived: same item, finished, output attached. */
 function completedCall(call: Item, rawOutput: string, failed: boolean | undefined): Item {
   const output = shownResult(call, rawOutput, failed)
@@ -252,7 +258,15 @@ function completedCall(call: Item, rawOutput: string, failed: boolean | undefine
   // plan turn refuses on purpose so the user decides: the plan stays as it was handed over.
   if (call.type === 'plan') return { ...call, status: 'completed' }
   const status = failed ? 'failed' : 'completed'
-  if (call.type === 'command') return { ...call, status, ...(output ? { text: output } : {}) }
+  if (call.type === 'command') {
+    const exitCode = failed ? exitCodeIn(output) : undefined
+    return {
+      ...call,
+      status,
+      ...(output ? { text: output } : {}),
+      ...(exitCode === undefined ? {} : { exitCode }),
+    }
+  }
   if (call.type === 'file_change') {
     // The edit itself is the diff already on the item; a success message adds
     // nothing, but an error explains why the file did not change.

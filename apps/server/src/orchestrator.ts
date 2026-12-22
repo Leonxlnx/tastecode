@@ -208,6 +208,7 @@ import {
   type ItemDeltaEvent,
   type RecordedDelta,
 } from './recorded-delta-buffer.js'
+import { StepTimes } from './step-times.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -778,6 +779,7 @@ export class Orchestrator {
   #recordedDeltas: RecordedDeltaBuffer
   /** The latest patch recorded for each running turn. */
   #recordedTurnDiffs = new Map<string, { turnId: string; diff: string }>()
+  readonly #stepTimes = new StepTimes()
   #worktreeRoot: string
   /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
   #limitResetRoot: string | undefined
@@ -4761,6 +4763,7 @@ export class Orchestrator {
     ) {
       event = { ...event, item: { ...event.item, status: 'started' } }
     }
+    event = this.#stepTimes.timed(threadId, event)
     let matchedStart: PendingTurnStart | undefined
     if (event.type === 'turn.started') {
       const acceptedStarts = this.#acceptedTurnStarts.get(threadId)

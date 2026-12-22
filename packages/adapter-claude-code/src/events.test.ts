@@ -1,3 +1,4 @@
+import type { Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import {
   ClaudeEventSchema,
@@ -533,6 +534,32 @@ describe('tool results meant only for the model', () => {
     expect(textOf(toDomainEvents(result('Launching skill: kept'), 't1', tools))).toContain(
       'Launching skill: kept',
     )
+  })
+})
+
+describe('a command that failed', () => {
+  const result = (content: string, is_error: boolean) => {
+    const tools = new Map<string, Item>()
+    const input = { command: 'pnpm test' }
+    const call = { type: 'tool_use', id: 'c1', name: 'Bash', input }
+    toDomainEvents({ type: 'assistant', message: { id: 'm1', content: [call] } }, 't1', tools)
+    const block = { type: 'tool_result', tool_use_id: 'c1', content, is_error }
+    const [done] = toDomainEvents({ type: 'user', message: { content: [block] } }, 't1', tools)
+    return done?.type === 'item.completed' ? done.item : undefined
+  }
+
+  it('says the exit code its result starts with', () => {
+    expect(result('Exit code 127\nnope: command not found', true)).toMatchObject({
+      status: 'failed',
+      exitCode: 127,
+      text: 'Exit code 127\nnope: command not found',
+    })
+    expect(result('Exit code 1', true)).toMatchObject({ exitCode: 1 })
+  })
+
+  it('says none where the result names none, or only prints one', () => {
+    expect(result('The user stopped it', true)).not.toHaveProperty('exitCode')
+    expect(result('Exit code 1\nis what the script printed', false)).not.toHaveProperty('exitCode')
   })
 })
 
