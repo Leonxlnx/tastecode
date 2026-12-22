@@ -777,6 +777,17 @@ export class ProviderControls {
     if (PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart) this.#replaceShared()
   }
 
+  /**
+   * The provider's CLI signed in, was updated or was installed outside these controls: the
+   * held sign-in is read afresh, also by a read still under way, and not from a control
+   * process that started before the change.
+   */
+  cliChanged(provider: ProviderId): void {
+    if (this.#closed) return
+    this.#forgetAccounts(provider)
+    if (PROVIDER_CAPABILITIES[provider].signInReadAtStart) this.#replaceShared()
+  }
+
   /** Retires the shared control process: the next read starts a fresh one. */
   #replaceShared(): void {
     const shared = this.#shared

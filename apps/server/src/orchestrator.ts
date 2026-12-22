@@ -1241,12 +1241,12 @@ export class Orchestrator {
     return accountId === DEFAULT_ACCOUNT_ID ? undefined : accountId
   }
 
-  /** The default account's controls for a provider, then those of its accounts in use. */
-  #everyScope(provider: ProviderId): ProviderControls[] {
-    const controls = [this.#controls]
+  /** The default account's scope for a provider, then those of its accounts in use. */
+  #everyScope(provider: ProviderId): AccountScope[] {
+    const scopes = [this.#defaultScope]
     for (const [key, scope] of this.#accountScopes)
-      if (key.startsWith(accountScopeKey(provider, ''))) controls.push(scope.controls)
-    return controls
+      if (key.startsWith(accountScopeKey(provider, ''))) scopes.push(scope)
+    return scopes
   }
 
   #voiceRequests = new Map<string, AbortController>()
@@ -2043,8 +2043,8 @@ export class Orchestrator {
 
   /** TasteCode's project servers reach every account's chats, so every account's list is stale. */
   #projectMcpConfigChanged(provider: ProviderId, projectPath: string): void {
-    for (const controls of this.#everyScope(provider))
-      controls.projectMcpConfigChanged(provider, projectPath)
+    for (const scope of this.#everyScope(provider))
+      scope.controls.projectMcpConfigChanged(provider, projectPath)
   }
 
   async reloadMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
@@ -5519,7 +5519,7 @@ export class Orchestrator {
     return this.#trackProviderTerminal(
       target,
       this.#terminals.run(key, command, os.homedir(), columns, rows, environment),
-      account?.id,
+      account?.id ?? DEFAULT_ACCOUNT_ID,
     )
   }
 
@@ -5567,12 +5567,14 @@ export class Orchestrator {
   /**
    * Installs, updates and sign-ins run as `provider`, `provider:agent` or
    * `update:provider` terminals. Whatever they changed, the source may list
-   * other models once they exit.
+   * other models once they exit, and may be signed in as someone else. A sign-in
+   * is one account's; an install or update is every account's, which all run the
+   * same CLI.
    */
-  #trackProviderTerminal(target: string, terminalId: string, accountId?: AccountId): string {
+  #trackProviderTerminal(target: string, terminalId: string, signIn?: AccountId): string {
     const source = providerTerminalSource(target)
     if (source)
-      this.#providerTerminals.set(terminalId, accountId ? { ...source, accountId } : source)
+      this.#providerTerminals.set(terminalId, signIn ? { ...source, accountId: signIn } : source)
     return terminalId
   }
 
@@ -5580,10 +5582,12 @@ export class Orchestrator {
     const source = this.#providerTerminals.get(terminalId)
     if (!source) return
     this.#providerTerminals.delete(terminalId)
-    const modelLists = source.accountId
-      ? this.#accountScopes.get(accountScopeKey(source.provider, source.accountId))?.modelLists
-      : this.#modelLists
-    modelLists?.invalidate(source.provider, source.agent)
+    for (const scope of this.#everyScope(source.provider)) {
+      if (source.accountId && (scope.accountId ?? DEFAULT_ACCOUNT_ID) !== source.accountId) continue
+      scope.modelLists.invalidate(source.provider, source.agent)
+      scope.controls.cliChanged(source.provider)
+    }
+    this.#invalidateBackgroundSources()
   }
 
   /**

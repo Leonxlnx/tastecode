@@ -18,6 +18,11 @@ export type ProviderControlCapabilities = Readonly<{
    */
   mcpSettingsReadAtStart?: boolean
   /**
+   * The provider's control process loads the stored sign-in once, when it starts, so one
+   * finished in the provider's own CLI needs a fresh process (server-internal).
+   */
+  signInReadAtStart?: boolean
+  /**
    * A chat on this provider gets TasteCode's agent tools, served as the MCP
    * server `tastecode`, and can start sub-agents on other providers
    * (server-internal).
@@ -177,6 +182,7 @@ export const PROVIDER_CAPABILITIES = {
     mcpInventory: true,
     // The app server answers MCP status from what it loaded when it started.
     mcpSettingsReadAtStart: true,
+    signInReadAtStart: true,
     agentTools: true,
     nativeSkills: true,
     agentsSkillsDir: true,
