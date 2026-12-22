@@ -94,9 +94,9 @@ export class ThreadSession {
       connection.on('thread.event', ({ threadId, event, seq }) => {
         if (threadId !== this.threadId) return
         this.#receive(event, seq)
-        // The computer marks a chat unread when its turn ends; reading it says it was seen.
+        // The computer marks a chat unread when its turn ends, also one in front of the reader.
         if (this.watched && (event.type === 'turn.completed' || event.type === 'thread.error')) {
-          void this.resync()
+          this.#markRead()
         }
       }),
       connection.on('thread.queue', ({ threadId, items, canSteer }) => {
@@ -125,6 +125,13 @@ export class ThreadSession {
   #reload(): Promise<void> {
     this.#stale = true
     return this.resync()
+  }
+
+  /** Asks for nothing past the log's end, so live events need not wait for the answer. */
+  #markRead(): void {
+    this.connection
+      .request('thread.history', { threadId: this.threadId, afterSeq: Number.MAX_SAFE_INTEGER })
+      .catch(() => undefined)
   }
 
   /** Catches up after a reconnect or a missed push, without reloading what is shown. */

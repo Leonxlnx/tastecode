@@ -521,6 +521,19 @@ describe('thread session', () => {
     session.dispose()
   })
 
+  it('shows the next turn at once while it tells the computer that the last one was read', async () => {
+    const { session, live, tails, text } = await catchingUp()
+    live({
+      seq: 4,
+      event: { type: 'turn.completed', turnId: 'turn-0', status: 'completed' },
+    })
+    live(delta(5, 'two '))
+    // Nothing answers yet, as behind a picture on a slow link.
+    await vi.waitFor(() => expect(text()).toBe('one two '))
+    expect(tails()).toEqual([undefined, Number.MAX_SAFE_INTEGER])
+    session.dispose()
+  })
+
   it('says when an older page could not be read, so the list can ask again', async () => {
     let refuse = true
     const fake = fakeConnection(async (method, params) => {
