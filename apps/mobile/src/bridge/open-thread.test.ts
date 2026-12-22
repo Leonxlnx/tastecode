@@ -22,7 +22,7 @@ const screen = new Store<ThreadScreenState>({
   canSteer: false,
   elsewhere: false,
 })
-const session = { state: screen }
+const session = { state: screen, readWhole: vi.fn(async (_itemId: string) => undefined) }
 
 vi.mock('../state/app', async () => {
   const { Store: AppStore } = await import('../store')
@@ -98,6 +98,29 @@ describe('an open chat on the screens', () => {
       streaming: true,
     })
     expect(patches[0]).toMatchObject({ reset: true, order: [] })
+    thread.close()
+  })
+
+  it('asks for a long step whole when it is opened, and only then', async () => {
+    const patches: ThreadPatch[] = []
+    const thread = new OpenThread('t', (patch) => patches.push(patch))
+    apply({
+      type: 'item.completed',
+      item: item({
+        id: 'script',
+        turnId: 't2',
+        type: 'command',
+        status: 'completed',
+        command: 'cat',
+        shortened: { command: 9_000 },
+      }),
+    })
+    expect(patches.at(-1)?.rows.map((row) => row.key)).toEqual(['steps:script'])
+    await thread.openPart('steps:gone', 'step:script')
+    await thread.openPart('steps:script', 'step:other')
+    expect(session.readWhole).not.toHaveBeenCalled()
+    await thread.openPart('steps:script', 'step:script')
+    expect(session.readWhole.mock.calls).toEqual([['script']])
     thread.close()
   })
 

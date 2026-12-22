@@ -87,6 +87,9 @@ async function perform(action: Action): Promise<unknown> {
     case 'thread.loadOlder':
       await thread(action.threadId).session.loadOlder()
       return null
+    case 'thread.openPart':
+      await thread(action.threadId).openPart(action.row, action.part)
+      return null
     case 'thread.send':
       await thread(action.threadId).send(action.text, action.attachments)
       return null

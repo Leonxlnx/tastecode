@@ -20,6 +20,7 @@ export const THREAD_ROW_TABLES = [
   'recovery_errors',
   'queued_turns',
   'restore_undos',
+  'withdrawn_prompts',
   'design_runs',
 ] as const
 

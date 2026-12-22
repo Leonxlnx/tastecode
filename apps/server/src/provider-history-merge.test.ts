@@ -248,8 +248,9 @@ describe('reading a saved session again', () => {
     expect(window.shown?.ended).toHaveLength(1)
   })
 
-  it('answers other work while it merges a long session, and stops where it is told to', async () => {
-    const turns = Array.from({ length: 40 }, (_, index): Turn => {
+  /** Two thousand steps, which take many slices. */
+  const longSession = () =>
+    Array.from({ length: 40 }, (_, index): Turn => {
       const id = `turn-${index}`
       return {
         id,
@@ -263,7 +264,60 @@ describe('reading a saved session again', () => {
         ended: true,
       }
     })
-    const entries = entriesOf(turns)
+
+  it('brings no turn back that a restore dropped between two slices', async () => {
+    const turns = longSession()
+    const store = newStore()
+    for (const event of eventsOf([
+      { id: 'ours', at: 500, steps: [step('ours', 'ours', 'Hello', 'user')], ended: true },
+    ]))
+      store.append(THREAD, event)
+    const checkpoint = store.lastSeq(THREAD)
+    const items = async () =>
+      (await page(store)).events.flatMap(({ event }) =>
+        event.type === 'item.completed' ? [event.item.id] : [],
+      )
+    /** Merges the session and does `between` after the fifth slice. */
+    const merge = (between?: () => void) => {
+      let slices = 0
+      return store.mergeProviderHistoryInSlices(THREAD, 'one', entriesOf(turns), {
+        proceed: () => {
+          slices += 1
+          if (slices === 5) between?.()
+          return true
+        },
+      })
+    }
+
+    let undo = ''
+    const stopped = await merge(() => {
+      undo = store.saveRestoreUndo(THREAD, checkpoint, 'commit')
+    })
+    expect(stopped).toEqual({ changed: true, finished: false })
+    expect(await items()).toEqual(['ours'])
+    // Read again, the session holds nothing that is new since the restore.
+    expect(await merge()).toEqual({ changed: false, finished: true })
+    expect(await items()).toEqual(['ours'])
+
+    // Undone, the chat gets what the stopped read had left too.
+    store.applyRestoreUndo(THREAD, undo)
+    expect((await items()).length).toBeGreaterThan(1)
+    expect((await merge()).finished).toBe(true)
+    expect(await items()).toHaveLength(1 + 40 * 51)
+
+    store.saveRestoreUndo(THREAD, checkpoint, 'commit')
+    turns.push({
+      id: 'later',
+      at: Date.now() + 1000,
+      steps: [step('later', 'later', 'And this', 'user')],
+      ended: true,
+    })
+    await merge()
+    expect(await items()).toEqual(['ours', 'import:later'])
+  })
+
+  it('answers other work while it merges a long session, and stops where it is told to', async () => {
+    const entries = entriesOf(longSession())
     const store = newStore()
     let slices = 0
     let proceed = () => slices < 5
