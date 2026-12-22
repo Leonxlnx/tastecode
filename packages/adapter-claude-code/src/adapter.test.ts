@@ -524,6 +524,69 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it('names only the server that could not connect, and tries only that one again', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const reconnected: string[] = []
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const server = (id: string, displayName: string) => ({
+      id,
+      displayName,
+      enabled: true,
+      transport: { type: 'http' as const, url: `https://${id}.test/mcp` },
+    })
+    const down = new Set(['figma'])
+    vi.spyOn(FakeQuery.prototype, 'mcpServerStatus').mockImplementation(async function (
+      this: FakeQuery,
+    ) {
+      return Object.entries(this.mcpServers).map(([name, config]) => {
+        const handedOver = 'url' in config && !config.url.includes('bootstrap')
+        return handedOver && down.has(name)
+          ? { name, status: 'failed', error: 'HTTP 401', config }
+          : { name, status: 'connected', config, tools: [] }
+      })
+    })
+    try {
+      const thread = await adapter.startThread('/repo', {
+        mcpServers: [server('syntax', 'Syntax tools'), server('figma', 'Figma')],
+      })
+      const query = fake.queries[0]!
+      Object.assign(query, {
+        reconnectMcpServer: async (id: string) => {
+          reconnected.push(id)
+          throw new Error('HTTP 401')
+        },
+      })
+      expect(adapter.mcpStartIssue).toMatchObject({
+        servers: ['figma'],
+        why: 'MCP server "figma" could not start: HTTP 401',
+      })
+      await adapter.sendTurn(thread.id, 'Work')
+      const notices = events.flatMap((event) =>
+        event.type === 'item.completed' && event.item.type === 'notice' ? [event.item.text] : [],
+      )
+      expect(notices).toEqual([
+        'Started without Figma: it could not connect. It is tried again with your next message.',
+      ])
+      await tick()
+      // The connected server is left alone: nothing is handed over a second time.
+      expect(reconnected).toEqual(['figma'])
+      expect(query.mcpConfigurations).toHaveLength(1)
+
+      down.clear()
+      query.emitMessage(resultMessage(false))
+      await tick()
+      await adapter.sendTurn(thread.id, 'More')
+      await tick()
+      expect(adapter.mcpStartIssue).toBeUndefined()
+      expect(reconnected).toEqual(['figma'])
+    } finally {
+      vi.restoreAllMocks()
+      await adapter.dispose()
+    }
+  })
+
   it('names several missing servers in one line', () => {
     expect(startedWithoutText(['Syntax tools', 'Figma', 'Linear'])).toBe(
       'Started without Syntax tools, Figma and Linear: they did not answer in time. They are tried again with your next message.',

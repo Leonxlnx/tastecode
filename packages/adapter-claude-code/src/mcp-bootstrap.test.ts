@@ -1,6 +1,6 @@
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import { describe, expect, it, vi } from 'vitest'
-import { activateClaudeMcpServers } from './mcp-bootstrap.js'
+import { activateClaudeMcpServers, ClaudeMcpServersFailed } from './mcp-bootstrap.js'
 
 const bootstrap = { local: { type: 'http' as const, url: 'http://127.0.0.1:49152/bootstrap' } }
 const configured = { local: { type: 'stdio' as const, command: 'node', args: ['fixture.mjs'] } }
@@ -53,6 +53,36 @@ describe('Claude MCP bootstrap controls', () => {
       expect(query.setMcpServers).not.toHaveBeenCalled()
     },
   )
+
+  it('waits for the other servers when one fails, and reports only that one', async () => {
+    const both = {
+      bootstrap: { ...bootstrap, figma: bootstrap.local },
+      configured: {
+        ...configured,
+        figma: { type: 'http' as const, url: 'https://figma.test/mcp' },
+      },
+    }
+    const figma: McpServerStatus = {
+      name: 'figma',
+      status: 'failed',
+      error: 'HTTP 401',
+      config: both.configured.figma,
+    }
+    const query = controls([
+      [initial, { ...initial, name: 'figma' }],
+      [{ ...effective, status: 'pending' }, figma],
+      [effective, figma],
+    ])
+    const starting = activateClaudeMcpServers(
+      query,
+      both.bootstrap,
+      both.configured,
+      new AbortController().signal,
+    )
+    await expect(starting).rejects.toThrow(ClaudeMcpServersFailed)
+    await expect(starting).rejects.toThrow(/^MCP server "figma" could not start: HTTP 401$/)
+    expect(query.mcpServerStatus).toHaveBeenCalledTimes(3)
+  })
 
   it('rejects replacement errors before readiness', async () => {
     const query = controls([[initial]])

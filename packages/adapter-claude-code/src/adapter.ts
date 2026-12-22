@@ -36,7 +36,11 @@ import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
 import { ClaudeMcpRedactor, prepareClaudeMcpServers } from './mcp.js'
-import { activateClaudeMcpServers, createClaudeMcpBootstrap } from './mcp-bootstrap.js'
+import {
+  activateClaudeMcpServers,
+  ClaudeMcpServersFailed,
+  createClaudeMcpBootstrap,
+} from './mcp-bootstrap.js'
 import { startClaudeMcpSignIn, type ClaudeMcpOAuthResult } from './mcp-auth.js'
 import {
   ClaudeEventSchema,
@@ -606,6 +610,8 @@ const MCP_SETTLE_MS = 30_000
     without them; they keep connecting meanwhile. */
 export const MCP_ACTIVATE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
+/** How long a start that goes on without some servers may ask which ones. */
+const MCP_STATUS_MS = 2_000
 type McpSettling = { timer?: ReturnType<typeof setTimeout> | undefined }
 
 export type ClaudeStartOptions = {
@@ -812,7 +818,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #configDir: string
   readonly #startupTimeoutMs: number
   readonly #mcpActivateMs: number
-  #mcpStartIssue: { servers: string[]; why: string } | undefined
+  /** `refused`: Claude Code said that one of them cannot connect; otherwise they are slow. */
+  #mcpStartIssue: { servers: string[]; why: string; refused?: true } | undefined
   /** Whether the chat was told which servers it started without (once, at the next turn). */
   #mcpIssueTold = true
   /** The servers handed over again before each turn while some are missing. */
@@ -1143,34 +1150,53 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         turnId,
         type: 'notice',
         status: 'completed',
-        text: startedWithoutText(names),
+        text: startedWithoutText(names, issue.refused),
         createdAt: Date.now(),
       },
     })
   }
 
-  /** Before a turn: servers still missing are handed over again; connected ones are done. */
+  /** Before a turn: servers still missing are tried again; connected ones are done. */
   #retryMcp(): void {
     const retry = this.#mcpRetry
     if (!retry || retry.query !== this.#query || !this.#mcpStartIssue) return
-    const missing = this.#mcpStartIssue.servers
-    void retry.query
-      .mcpServerStatus()
-      .then((statuses) => {
-        if (retry.query !== this.#query) return
-        const up = missing.every((id) =>
-          statuses.some((status) => status.name === id && status.status === 'connected'),
-        )
-        if (up) {
-          this.#mcpStartIssue = undefined
-          this.#mcpRetry = undefined
-          return
-        }
-        return retry.query.setMcpServers(retry.servers).then(() => undefined)
-      })
-      .catch((error: unknown) => {
-        this.#log(`Claude MCP retry failed: ${this.#redactor.redact(String(error))}`)
-      })
+    void this.#retryMissingMcp(retry.query, retry.servers).catch((error: unknown) => {
+      this.#log(`Claude MCP retry failed: ${this.#redactor.redact(String(error))}`)
+    })
+  }
+
+  async #retryMissingMcp(
+    query: ClaudeQueryRuntime,
+    servers: Parameters<typeof activateClaudeMcpServers>[2],
+  ): Promise<void> {
+    const statuses = await query.mcpServerStatus()
+    const issue = this.#mcpStartIssue
+    if (query !== this.#query || !issue) return
+    const statusOf = (id: string) => statuses.find((status) => status.name === id)?.status
+    const missing = issue.servers.filter((id) => statusOf(id) !== 'connected')
+    if (missing.length === 0) {
+      this.#mcpStartIssue = undefined
+      this.#mcpRetry = undefined
+      return
+    }
+    this.#mcpStartIssue = { ...issue, servers: missing }
+    // One that failed connects again by itself. Handing servers over replaces the whole set,
+    // so it takes all of them, and only one Claude Code does not know yet needs it.
+    const failed = missing.filter((id) => ![undefined, 'pending'].includes(statusOf(id)))
+    if (failed.length < missing.length || !query.reconnectMcpServer) {
+      await query.setMcpServers(servers)
+      return
+    }
+    const errors: string[] = []
+    for (const id of failed) {
+      try {
+        await query.reconnectMcpServer(id)
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error))
+      }
+    }
+    if (query === this.#query) this.emit('mcpChanged')
+    if (errors.length > 0) throw new Error(errors.join('; '))
   }
 
   async steer(threadId: string, text: string, attachments: string[] = []): Promise<void> {
@@ -2018,8 +2044,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /**
    * Hands the session its MCP servers (the app's own tools, the person's) and waits for them, at
    * most MCP_ACTIVATE_MS. One that is slow or fails does not fail the start: the chat goes on
-   * without waiting, the servers are handed over anyway so they can still connect, and the log
-   * names them. Only a session that closed meanwhile, or a server id that something else took
+   * without it, the servers are handed over anyway so a slow one can still connect, and the log
+   * names those that are missing. Only a session that closed meanwhile, or a server id that something else took
    * (the reservation check), still ends the start.
    */
   async #activateMcp(
@@ -2044,21 +2070,56 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (signal.aborted) throw error
       const message = error instanceof Error ? error.message : String(error)
       if (MCP_RESERVATION_FAILURE.test(message)) throw error
+      const missing = await this.#missingMcp(query, bootstrap, Object.keys(servers))
+      signal.throwIfAborted()
+      if (missing.length === 0) return
       const why = late
         ? `not connected after ${describeDuration(this.#mcpActivateMs)}`
         : this.#redactor.redact(message)
-      this.#mcpStartIssue = { servers: Object.keys(servers), why }
+      this.#mcpStartIssue = { servers: missing, why, ...(late ? {} : { refused: true }) }
       this.#mcpIssueTold = false
       this.#mcpRetry = { query, servers }
-      this.#log(
-        `Claude MCP servers ${Object.keys(servers).join(', ')}: ${why}; the chat starts without waiting`,
-      )
+      this.#log(`Claude MCP servers ${missing.join(', ')}: ${why}; the chat starts without waiting`)
+      if (error instanceof ClaudeMcpServersFailed) return
       // Handed over anyway: a slow server still connects when it can.
       void query.setMcpServers(servers).catch((handover: unknown) => {
         this.#log(`Claude MCP handover failed: ${this.#redactor.redact(String(handover))}`)
       })
     } finally {
       waiting.abort()
+    }
+  }
+
+  /**
+   * Which of the servers are not connected, or all of them when Claude Code does not say. One
+   * that still points at the bootstrap was never handed over, whatever its status.
+   */
+  async #missingMcp(
+    query: ClaudeQueryRuntime,
+    bootstrap: Parameters<typeof activateClaudeMcpServers>[1],
+    ids: string[],
+  ): Promise<string[]> {
+    try {
+      const statuses = await withTimeout(
+        query.mcpServerStatus(),
+        Math.min(this.#mcpActivateMs, MCP_STATUS_MS),
+        'late',
+      )
+      return ids.filter((id) => {
+        const placeholder = bootstrap[id]
+        return !statuses.some(
+          ({ name, status, config }) =>
+            name === id &&
+            status === 'connected' &&
+            !(
+              config?.type === 'http' &&
+              placeholder?.type === 'http' &&
+              config.url === placeholder.url
+            ),
+        )
+      })
+    } catch {
+      return ids
     }
   }
 
@@ -3361,12 +3422,13 @@ function claudeStartError(
 }
 
 /** The line a chat shows when its session started without some of its MCP servers. */
-export function startedWithoutText(names: string[]): string {
+export function startedWithoutText(names: string[], refused = false): string {
   const list =
     names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`
+  const why = refused ? 'could not connect' : 'did not answer in time'
   return names.length === 1
-    ? `Started without ${list}: it did not answer in time. It is tried again with your next message.`
-    : `Started without ${list}: they did not answer in time. They are tried again with your next message.`
+    ? `Started without ${list}: it ${why}. It is tried again with your next message.`
+    : `Started without ${list}: they ${why}. They are tried again with your next message.`
 }
 
 function claudeStartupTimeoutMessage(timeoutMs: number): string {

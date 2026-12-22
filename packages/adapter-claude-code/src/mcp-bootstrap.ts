@@ -120,7 +120,13 @@ async function respond(request: IncomingMessage, response: ServerResponse, route
 
 type McpControls = Pick<ClaudeQueryRuntime, 'mcpServerStatus' | 'setMcpServers'>
 
-/** The caller supplies the startup deadline and does not accept a turn until this settles. */
+/** Servers Claude Code was handed and could not connect; every other one is connected. */
+export class ClaudeMcpServersFailed extends Error {}
+
+/**
+ * The caller supplies the startup deadline and does not accept a turn until this settles.
+ * Rejects with `ClaudeMcpServersFailed` once every server has an outcome and some failed.
+ */
 export async function activateClaudeMcpServers(
   query: McpControls,
   bootstrap: Record<string, McpServerConfig>,
@@ -129,8 +135,9 @@ export async function activateClaudeMcpServers(
 ): Promise<void> {
   const ids = Object.keys(servers)
   const initial = await waitForServers(query, ids, signal)
+  if (initial.failed.length > 0) throw new Error(initial.failed.join('; '))
   for (const id of ids) {
-    const server = initial.find((entry) => entry.name === id)!
+    const server = initial.servers.find((entry) => entry.name === id)!
     const placeholder = bootstrap[id]!
     if (
       server.tools?.length ||
@@ -143,9 +150,9 @@ export async function activateClaudeMcpServers(
   signal.throwIfAborted()
   const result = await query.setMcpServers(servers)
   signal.throwIfAborted()
-  const errors = Object.values(result.errors)
-  if (errors.length) throw new Error(`Claude project MCP setup failed: ${errors.join('; ')}`)
-  await waitForServers(query, ids, signal, (server) => {
+  const refused = Object.values(result.errors)
+  const known = ids.filter((id) => !(id in result.errors))
+  const { failed } = await waitForServers(query, known, signal, (server) => {
     const expected = servers[server.name]!
     const config = server.config
     return expected.type === 'http'
@@ -155,33 +162,32 @@ export async function activateClaudeMcpServers(
           config.command === expected.command &&
           JSON.stringify(config.args ?? []) === JSON.stringify(expected.args ?? [])
   })
+  if (refused.length + failed.length > 0)
+    throw new ClaudeMcpServersFailed([...refused, ...failed].join('; '))
 }
 
+/** Waits until every server is connected or has failed; one failure says nothing of the others. */
 async function waitForServers(
   query: McpControls,
   ids: string[],
   signal: AbortSignal,
   matchesConfig: (server: McpServerStatus) => boolean = () => true,
-): Promise<McpServerStatus[]> {
+): Promise<{ servers: McpServerStatus[]; failed: string[] }> {
   while (true) {
     signal.throwIfAborted()
     const servers = await query.mcpServerStatus()
     signal.throwIfAborted()
+    const failed: string[] = []
+    let waiting = false
     for (const id of ids) {
       const matches = servers.filter((server) => server.name === id)
       if (matches.length > 1) throw new Error(`Claude Code reported duplicate MCP server "${id}"`)
       const server = matches[0]
       if (server && server.status !== 'connected' && server.status !== 'pending')
-        throw new Error(`MCP server "${id}" could not start: ${server.error ?? server.status}`)
+        failed.push(`MCP server "${id}" could not start: ${server.error ?? server.status}`)
+      else if (server?.status !== 'connected' || !matchesConfig(server)) waiting = true
     }
-    if (
-      ids.every((id) =>
-        servers.some(
-          (server) => server.name === id && server.status === 'connected' && matchesConfig(server),
-        ),
-      )
-    )
-      return servers
+    if (!waiting) return { servers, failed }
     await delay(50, undefined, { signal })
   }
 }
