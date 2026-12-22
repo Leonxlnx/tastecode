@@ -25,12 +25,12 @@
 }
 
 [data-home='forest'] {
-  --home-1: #c4d63c;
-  --home-2: #62a860;
-  --home-3: #3f8f7c;
-  --home-4: #3f7a8c;
-  --home-5: #466c94;
-  --home-light: #fbffd8;
+  --home-1: #86d64a;
+  --home-2: #34b070;
+  --home-3: #2a9a8e;
+  --home-4: #38829e;
+  --home-5: #466c9c;
+  --home-light: #fbffd0;
 }
 
 [data-home='sunset'] {
@@ -43,12 +43,12 @@
 }
 
 [data-home='amber'] {
-  --home-1: #ecae3c;
-  --home-2: #e0863a;
-  --home-3: #c4643e;
-  --home-4: #98564e;
-  --home-5: #74545c;
-  --home-light: #fff8de;
+  --home-1: #f8a838;
+  --home-2: #e87c34;
+  --home-3: #cc5a40;
+  --home-4: #a04c56;
+  --home-5: #784e66;
+  --home-light: #fff8d6;
 }
 
 [data-home='rose'] {
@@ -92,12 +92,12 @@
 
 :root[data-theme='light'][data-home='forest'],
 :root[data-theme='light'] [data-home='forest'] {
-  --home-1: #8fa80a;
-  --home-2: #3c9448;
-  --home-3: #2c8276;
-  --home-4: #2f708e;
-  --home-5: #3f6298;
-  --home-light: #323c02;
+  --home-1: #55ab14;
+  --home-2: #169a5c;
+  --home-3: #128a82;
+  --home-4: #2a76a0;
+  --home-5: #4166ac;
+  --home-light: #103c02;
 }
 
 :root[data-theme='light'][data-home='sunset'],
@@ -112,12 +112,12 @@
 
 :root[data-theme='light'][data-home='amber'],
 :root[data-theme='light'] [data-home='amber'] {
-  --home-1: #d8930e;
-  --home-2: #d87222;
-  --home-3: #c2532e;
-  --home-4: #a04450;
-  --home-5: #7c4470;
-  --home-light: #4c2e02;
+  --home-1: #ee9410;
+  --home-2: #e26c1e;
+  --home-3: #cc4a34;
+  --home-4: #a83e58;
+  --home-5: #80407c;
+  --home-light: #5a2c02;
 }
 
 :root[data-theme='light'][data-home='rose'],
