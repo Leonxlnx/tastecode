@@ -19,13 +19,21 @@ import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { gitGuardEnvironment, guardedArgs, runGit, runGitBytes } from './git.js'
+import {
+  gitGuardEnvironment,
+  guardedArgs,
+  onlyReads,
+  outputOf,
+  runGit,
+  runGitBytes,
+} from './git.js'
 import {
   overridesFor,
   parseScopedConfig,
   repositoryOverrides,
   type ConfigEntry,
 } from './git-config.js'
+import { spawnOwned } from './kill.js'
 import { systemProgram } from './locate.js'
 
 // Each test starts git several times, which takes seconds on a busy computer.
@@ -165,6 +173,78 @@ describe('git started by the app', () => {
     const then = size()
     await new Promise((done) => setTimeout(done, 1_500))
     expect(size()).toBe(then)
+  })
+})
+
+describe('git that hangs at its start', () => {
+  const HANGS = 'setInterval(() => {}, 1000)'
+  /** Starts node in git's place: each start runs the next of these programs. */
+  function standIn(...programs: string[]) {
+    const started: ReturnType<typeof spawnOwned>[] = []
+    const start = () => {
+      const child = spawnOwned(process.execPath, ['-e', programs[started.length] ?? HANGS], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      })
+      started.push(child)
+      return child
+    }
+    return { start, started }
+  }
+
+  it('is started a second time for a read, with its input again', async () => {
+    const { start, started } = standIn(HANGS, 'process.stdin.pipe(process.stdout)')
+    const args = ['cat-file', '--batch-check']
+    const { stdout } = await outputOf(start, { cwd: root, input: 'HEAD\n' }, args, 200)
+    expect(stdout.toString()).toBe('HEAD\n')
+    expect(started).toHaveLength(2)
+    started[0]!.kill()
+  })
+
+  it('leaves a read alone that prints or fails, and never repeats a command that writes', async () => {
+    const slow = standIn(`console.log('one'); setTimeout(() => console.log('two'), 5000)`)
+    const { stdout } = await outputOf(slow.start, { cwd: root }, ['status'], 4_000)
+    expect(stdout.toString()).toBe('one\ntwo\n')
+    expect(slow.started).toHaveLength(1)
+    const failing = standIn('process.exit(1)')
+    await expect(
+      outputOf(failing.start, { cwd: root }, ['config', '--get', 'x'], 30_000),
+    ).rejects.toMatchObject({ code: 1 })
+    expect(failing.started).toHaveLength(1)
+    const writes = standIn(HANGS)
+    await expect(
+      outputOf(writes.start, { cwd: root, timeoutMs: 1_000 }, ['update-ref', 'a', 'b'], 100),
+    ).rejects.toMatchObject({ timedOut: true })
+    expect(writes.started).toHaveLength(1)
+  })
+
+  it('ends in time where the second one hangs too, and leaves neither behind', async () => {
+    const { start, started } = standIn(HANGS, HANGS)
+    await expect(
+      outputOf(start, { cwd: root, timeoutMs: 2_000 }, ['rev-parse', 'HEAD'], 200),
+    ).rejects.toMatchObject({ timedOut: true, code: null })
+    expect(started).toHaveLength(2)
+    for (const child of started) expect(child.exitCode ?? child.signalCode).not.toBeNull()
+  })
+
+  it('tells the commands that only read from the ones that write', () => {
+    for (const args of [
+      ['-c', 'a=b', 'status', '--porcelain'],
+      ['config', '--get', 'remote.origin.url'],
+      ['symbolic-ref', '-q', '--short', 'HEAD'],
+      ['remote', 'get-url', 'origin'],
+    ])
+      expect(onlyReads(args), args.join(' ')).toBe(true)
+    for (const args of [
+      ['config', 'user.name', 'x'],
+      ['symbolic-ref', 'HEAD', 'refs/heads/main'],
+      ['symbolic-ref', '-d', 'HEAD'],
+      ['remote', 'add', 'origin', 'x'],
+      ['commit', '-m', 'x'],
+      ['worktree', 'list'],
+      [],
+    ])
+      expect(onlyReads(args), args.join(' ')).toBe(false)
   })
 })
 

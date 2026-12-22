@@ -4,7 +4,7 @@ import path from 'node:path'
 import { locateCommand } from './cli.js'
 import { applyDesktopPath } from './desktop-path.js'
 import { repositoryOverrides, type SubmoduleScan } from './git-config.js'
-import { killTree, spawnOwned } from './kill.js'
+import { killTree, leaveRunning, spawnOwned } from './kill.js'
 import { nativeOnly, programFolders } from './locate.js'
 
 /**
@@ -53,6 +53,15 @@ export type GitOptions = {
 export type GitOutput<T = string> = { stdout: T; stderr: string }
 
 const TIMEOUT_MS = 20_000
+/**
+ * Now and then (one start in several thousand on Windows) git never gets to its first line: it
+ * uses no processor and ends only when it is stopped. A read that has printed nothing for this
+ * long is started a second time, and the first of the two to end is the answer. Neither is
+ * stopped for being slow: on a busy computer that would cost more starts than it saves.
+ */
+const AGAIN_MS = 5_000
+/** How long the read that wasn't needed may go on by itself before it is stopped. */
+const NOT_NEEDED_MS = 10_000
 const STDOUT_LIMIT = 64 * 1024 * 1024
 /** The end of stderr holds git's reason; the thousands of warnings before it are dropped. */
 const STDERR_KEPT = 1024 * 1024
@@ -184,11 +193,48 @@ function elsewhere(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !own.test(name)))
 }
 
+/** Commands that change nothing, whatever follows them. */
+const READS = new Set([
+  'cat-file',
+  'check-ref-format',
+  'diff',
+  'for-each-ref',
+  'log',
+  'ls-files',
+  'ls-tree',
+  'merge-base',
+  'rev-list',
+  'rev-parse',
+  'show',
+  'status',
+])
+
+/** Whether a command only reads, so that starting it twice does no harm. */
+export function onlyReads(args: readonly string[]): boolean {
+  const at = commandIndex(args)
+  const command = args[at] ?? ''
+  const rest = args.slice(at + 1)
+  const words = rest.filter((arg) => !arg.startsWith('-'))
+  if (command === 'config') return rest.some((arg) => /^(?:--get(?:-.+)?|--list|-l)$/.test(arg))
+  if (command === 'symbolic-ref')
+    return words.length < 2 && !rest.some((arg) => arg === '-d' || arg === '--delete')
+  if (command === 'remote') return words.length === 0 || words[0] === 'get-url'
+  return READS.has(command)
+}
+
 /** Start git for a caller that reads its output as it comes; everyone else uses `runGit`. */
 export async function startGit(
   args: readonly string[],
   options: GitOptions,
 ): Promise<ChildProcessWithoutNullStreams> {
+  return (await prepareGit(args, options))()
+}
+
+/** Everything a git command needs, found and guarded; each call starts it. */
+async function prepareGit(
+  args: readonly string[],
+  options: GitOptions,
+): Promise<() => ChildProcessWithoutNullStreams> {
   const git = await gitFile(options.cwd)
   if (!git) throw new GitError('git isn’t installed (not found on PATH)', 'ENOENT')
   const env = gitEnvironment(options.env)
@@ -202,7 +248,7 @@ export async function startGit(
     })
   if (options.userAction) {
     Object.assign(env, configVariables(env, ALWAYS))
-    return launch(['-c', 'core.fsmonitor=false', ...args], options.cwd)
+    return () => launch(['-c', 'core.fsmonitor=false', ...args], options.cwd)
   }
 
   // A git that only reads must not hold index.lock, which fails the agent's own git.
@@ -222,12 +268,13 @@ export async function startGit(
       submodules,
       checkout: options.checkout,
       git: (line, folder) =>
-        collect(
-          launch([...guardedArgs([]).args, ...line], folder, {
-            ...(folder === cwd ? env : elsewhere(env)),
-            // Elsewhere the pattern of settings matches none whose name is not UTF-8.
-            LC_ALL: 'C',
-          }),
+        outputOf(
+          () =>
+            launch([...guardedArgs([]).args, ...line], folder, {
+              ...(folder === cwd ? env : elsewhere(env)),
+              // Elsewhere the pattern of settings matches none whose name is not UTF-8.
+              LC_ALL: 'C',
+            }),
           { cwd: folder },
           line,
         ),
@@ -242,12 +289,13 @@ export async function startGit(
     return overridesOf(guarded.submodules)
   })
   Object.assign(env, configVariables(base, [...ALWAYS, NO_HOOKS, ...overrides]))
-  return launch(guarded.args, options.cwd)
+  return () => launch(guarded.args, options.cwd)
 }
 
 /**
  * Run git to its end. Rejects with a GitError when it fails, is not installed or takes too
- * long; a command that took too long has ended, with everything it started, by then.
+ * long; a command that took too long has ended, with everything it started, by then. A read
+ * that hangs at its start is started once more within that time.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -259,87 +307,116 @@ export async function runGitBytes(
   args: readonly string[],
   options: GitOptions,
 ): Promise<GitOutput<Buffer>> {
-  return collect(await startGit(args, options), options, args)
+  return outputOf(await prepareGit(args, options), options, args)
 }
 
-function collect(
-  child: ChildProcessWithoutNullStreams,
-  options: GitOptions,
+/** One start of a command, and what it has printed so far. */
+type Run = {
+  child: ChildProcessWithoutNullStreams
+  stdout: Buffer[]
+  stderr: Buffer[]
+  size: number
+  said: number
+}
+
+/** `runGit` for a command that `start` starts; exported for its tests. */
+export async function outputOf(
+  start: () => ChildProcessWithoutNullStreams,
+  options: Pick<GitOptions, 'cwd' | 'timeoutMs' | 'maxBuffer' | 'input' | 'userAction'>,
   args: readonly string[],
+  againMs = AGAIN_MS,
 ): Promise<GitOutput<Buffer>> {
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
   const maxBuffer = options.maxBuffer ?? STDOUT_LIMIT
   const name = `git ${args[commandIndex(args)] ?? ''}`.trim()
+  const words = (run: Run) => Buffer.concat(run.stderr).toString('utf8')
   return new Promise((resolve, reject) => {
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    let size = 0
-    let said = 0
+    const runs: Run[] = []
+    let limit: NodeJS.Timeout | undefined
+    let again: NodeJS.Timeout | undefined
     let settled = false
-    const words = () => Buffer.concat(stderr).toString('utf8')
-    const stop = (error: GitError) => {
-      if (settled) return
+    /** True once: for whatever decides the outcome. */
+    const settle = () => {
+      if (settled) return false
       settled = true
-      clearTimeout(timer)
-      void killTree(child).then(
-        () => reject(error),
-        () => reject(error),
-      )
+      clearTimeout(limit)
+      clearTimeout(again)
+      return true
     }
-    const timer = setTimeout(
-      () =>
-        stop(
+    const stop = (error: GitError) => {
+      if (!settle()) return
+      void Promise.allSettled(runs.map(({ child }) => killTree(child))).then(() => reject(error))
+    }
+    const launch = () => {
+      const run: Run = { child: start(), stdout: [], stderr: [], size: 0, said: 0 }
+      const { child, stdout, stderr } = run
+      runs.push(run)
+      const others = () => runs.filter((one) => one !== run)
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (settled) return
+        run.size += chunk.length
+        stdout.push(chunk)
+        if (run.size > maxBuffer)
+          stop(
+            new GitError(
+              `${name} printed more than ${maxBuffer} bytes`,
+              'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+              words(run),
+            ),
+          )
+      })
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (settled) return
+        run.said += chunk.length
+        stderr.push(chunk)
+        while (run.said - stderr[0]!.length >= STDERR_KEPT) run.said -= stderr.shift()!.length
+      })
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        // One that didn't start leaves the answer to the other, where there is one.
+        if (!settled && others().length > 0) return void runs.splice(runs.indexOf(run), 1)
+        if (settle()) reject(new GitError(error.message, error.code ?? null))
+      })
+      child.once('close', (code, signal) => {
+        if (!settle()) return
+        for (const other of others()) leaveRunning(other.child, NOT_NEEDED_MS)
+        if (code === 0) return resolve({ stdout: Buffer.concat(stdout), stderr: words(run) })
+        reject(
           new GitError(
-            `${name} did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
-            null,
-            words(),
+            `${name} failed (${signal ?? `exit code ${code}`})\n${words(run)}`.trim(),
+            code,
+            words(run),
             Buffer.concat(stdout),
-            true,
-          ),
-        ),
-      timeoutMs,
-    )
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (settled) return
-      size += chunk.length
-      stdout.push(chunk)
-      if (size > maxBuffer)
-        stop(
-          new GitError(
-            `${name} printed more than ${maxBuffer} bytes`,
-            'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
-            words(),
           ),
         )
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      if (settled) return
-      said += chunk.length
-      stderr.push(chunk)
-      while (said - stderr[0]!.length >= STDERR_KEPT) said -= stderr.shift()!.length
-    })
-    child.once('error', (error: NodeJS.ErrnoException) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(new GitError(error.message, error.code ?? null))
-    })
-    child.once('close', (code, signal) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (code === 0) return resolve({ stdout: Buffer.concat(stdout), stderr: words() })
-      reject(
+      })
+      // Git that ends before it read everything closes the pipe; its exit code says why.
+      child.stdin.on('error', () => undefined)
+      child.stdin.end(options.input)
+    }
+    launch()
+    limit = setTimeout(() => {
+      const [most] = [...runs].sort((a, b) => b.size - a.size)
+      stop(
         new GitError(
-          `${name} failed (${signal ?? `exit code ${code}`})\n${words()}`.trim(),
-          code,
-          words(),
-          Buffer.concat(stdout),
+          `${name} did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
+          null,
+          most && words(most),
+          most && Buffer.concat(most.stdout),
+          true,
         ),
       )
-    })
-    // Git that ends before it read everything closes the pipe; its exit code says why.
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(options.input)
+    }, timeoutMs)
+    if (options.userAction || !onlyReads(args)) return
+    again = setTimeout(
+      () => {
+        if (runs.some((run) => run.size + run.said > 0)) return
+        try {
+          launch()
+        } catch {
+          // The first one may still answer.
+        }
+      },
+      Math.min(againMs, timeoutMs / 2),
+    )
   })
 }
