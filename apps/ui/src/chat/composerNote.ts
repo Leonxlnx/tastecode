@@ -60,3 +60,7 @@ export function askLost(chosen: string, shown: string, plan: boolean): boolean {
     goneFolderMessage), said before the send. */
 export const goneFolderNote = (folder: string) =>
   `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
+
+/** Said after a send that didn't go because attached files can't be read (outgoing.ts). */
+export const unreadNote = (names: readonly string[]) =>
+  `This message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`

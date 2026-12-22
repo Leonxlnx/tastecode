@@ -47,7 +47,7 @@ import {
   type MouseEvent,
   type RefObject,
 } from 'react'
-import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
+import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useHeldSend } from './features/composer/held'
@@ -67,6 +67,7 @@ import {
   runnableMode,
   runs,
   saveChoices,
+  UnreadFiles,
 } from './chat/outgoing'
 import {
   askCommands,
@@ -82,7 +83,7 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { askLost, composerNote, goneFolderNote, unreadNote } from './chat/composerNote'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -417,6 +418,8 @@ export function Composer({
   // chat, once the chat (its own model) is read (features/composer/held.ts).
   const chatRead = !chat || info !== null
   const serverFailed = useServerStartFailure() !== null
+  // The attachments that kept the last message from going, by name, until the next send.
+  const [unread, setUnread] = useState<string[]>([])
   const { hold, unsent } = useHeldSend({
     parts,
     ready: ready && chatRead,
@@ -742,8 +745,50 @@ export function Composer({
     caretAt(placeFor())
   }
 
+  /** A message that couldn't go because files in it can't be read, back in the box as it was
+      written, after anything typed since; without those files, which would only stop it again. */
+  const takeBackUnread = (
+    written: Node[],
+    files: Map<number, Attachment>,
+    lost: readonly Attachment[],
+  ) => {
+    const back = document.createElement('div')
+    back.append(...written)
+    for (const { id, preview } of lost) {
+      back.querySelector(`.yl-inline[data-id="${id}"]`)?.remove()
+      if (preview) URL.revokeObjectURL(preview)
+      files.delete(id)
+    }
+    setUnread(lost.map((one) => one.name))
+    const box = field.current
+    if (!box) {
+      // The chat was left meanwhile: its box has the message when it's drawn again.
+      const key = chat?.id ?? ''
+      const was = kept.get(key)
+      kept.set(key, {
+        nodes: [
+          ...(was ? [...was.nodes, document.createTextNode('\n\n')] : []),
+          ...back.childNodes,
+        ],
+        files: new Map([...(was?.files ?? []), ...files]),
+      })
+      return
+    }
+    if (partsOf(box).length) box.append('\n\n')
+    for (const [id, item] of files) {
+      attachments.current.set(id, item)
+      shown.current.add(id)
+    }
+    box.append(...back.childNodes)
+    setParts(partsOf(box))
+    if (!box.checkVisibility({ visibilityProperty: true })) return
+    box.focus({ preventScroll: true })
+    caretAt(endOf(box))
+  }
+
   const send = (e: FormEvent) => {
     e.preventDefault()
+    setUnread([])
     const steer = steering.current && working
     steering.current = false
     // One of Yolren's own commands: done here, and the box cleared.
@@ -772,6 +817,7 @@ export function Composer({
         ]
       : parts
     const files = new Map(attachments.current)
+    const typed = [...(field.current?.childNodes ?? [])]
     const from = form.current?.getBoundingClientRect()
     attachments.current.clear()
     shown.current.clear()
@@ -780,7 +826,7 @@ export function Composer({
     setParts([])
     setMention(null)
     field.current?.focus()
-    void outgoing(sending, files).then((message) => {
+    const go = (message: ChatPart[]) => {
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
       const id = sendMessage(
         chat?.id ?? null,
@@ -808,7 +854,10 @@ export function Composer({
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
-    })
+    }
+    void outgoing(sending, files).then(go, (error: unknown) =>
+      takeBackUnread(typed, files, error instanceof UnreadFiles ? error.files : []),
+    )
   }
 
   /** A branch picked (TasteCode's, features/git): a chat in the folder itself works on the
@@ -974,6 +1023,10 @@ export function Composer({
       {unsent ? (
         <p className="yl-chat__note" role="alert">
           This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
+        </p>
+      ) : unread.length ? (
+        <p className="yl-chat__note" role="alert">
+          {unreadNote(unread)}
         </p>
       ) : note === 'folder-gone' ? (
         <p className="yl-chat__note" role="alert">
