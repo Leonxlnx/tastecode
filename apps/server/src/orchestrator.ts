@@ -5053,15 +5053,20 @@ export class Orchestrator {
     return readSeen(root, threadId, paths, began, this.#store.seenChanges)
   }
 
-  /** Notes what the user looked at (`seen`), or wants as new again (`unseen`). */
+  /** Notes what the user looked at (`seen`), or wants as new again (`unseen`); with a mark's
+      `undo` it is that mark that is taken back, while it is known. */
   async markChanges(
     threadId: string,
     seen: readonly { path: string; id: string }[],
     unseen: readonly string[],
-  ): Promise<SeenChange[]> {
+    undo?: string,
+  ): Promise<{ files: SeenChange[]; undo?: string }> {
     const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
-    await markSeen(root, threadId, seen, unseen, this.#store.seenChanges)
-    return this.seenChanges(threadId, [...seen.map((one) => one.path), ...unseen])
+    const table = this.#store.seenChanges
+    const back = undo !== undefined && table.undo(threadId, undo)
+    const done = back ? undefined : await markSeen(root, threadId, seen, unseen, table)
+    const files = await this.seenChanges(threadId, [...seen.map((one) => one.path), ...unseen])
+    return { files, ...(done ? { undo: done } : {}) }
   }
 
   /** What is new in one file since the user looked at it. */

@@ -2232,7 +2232,7 @@ export function startServer(
 
       case 'thread.markChanges': {
         const p = parseParams(method, params)
-        return { files: await orchestrator.markChanges(p.threadId, p.seen, p.unseen) }
+        return orchestrator.markChanges(p.threadId, p.seen, p.unseen, p.undo)
       }
 
       case 'thread.changesSince': {

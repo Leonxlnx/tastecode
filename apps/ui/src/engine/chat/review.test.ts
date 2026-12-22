@@ -44,7 +44,7 @@ describe('what you have looked at', () => {
     const files = [{ path: 'src/a.ts', id: 'x1', state: 'again' as const, since: true }]
     const { review, asked, told, settle } = setup({
       'thread.seenChanges': () => ({ files }),
-      'thread.markChanges': () => ({ files: [{ ...files[0], state: 'seen' }] }),
+      'thread.markChanges': () => ({ files: [{ ...files[0], state: 'seen' }], undo: 'u1' }),
       'thread.changesSince': () => ({ patch: '@@ -1 +1 @@\n-a\n+b\n' }),
     })
     review.handle({ type: 'chat.seen', id: 's1', chat: 'c1', paths: ['src/a.ts'] })
@@ -60,9 +60,13 @@ describe('what you have looked at', () => {
     expect(asked.map((one) => one.params['threadId'])).toEqual(['th-1', 'th-1', 'th-1'])
     expect(told).toMatchObject([
       { type: 'chat.seenFiles', id: 's1', files: [{ state: 'again', since: true }] },
-      { type: 'chat.seenFiles', id: 's2', files: [{ state: 'seen' }] },
+      { type: 'chat.seenFiles', id: 's2', files: [{ state: 'seen' }], undo: 'u1' },
       { type: 'chat.sincePatch', id: 's3', patch: '@@ -1 +1 @@\n-a\n+b\n' },
     ])
+    // Taking that mark back names it.
+    const back = { seen: [], unseen: ['src/a.ts'], undo: 'u1' }
+    review.handle({ type: 'chat.markSeen', id: 's4', chat: 'c1', ...back })
+    expect(asked.at(-1)?.params).toEqual({ threadId: 'th-1', ...back })
   })
 
   it('is answered without files when it cannot be told, so nothing waits for it', async () => {

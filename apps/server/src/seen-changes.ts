@@ -9,9 +9,10 @@
  *
  * Bounded: per chat the newest `MAX_FILES` files, and their text only when small (`TEXT_MAX`) and
  * for `TEXT_TOTAL` in all; a file without its text shows its whole diff again. The rows go with
- * their chat.
+ * their chat. What a mark replaced is held here for a while (`UNDOS`), so that taking it back
+ * loses nothing.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { open, lstat, readlink } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -27,6 +28,8 @@ const MAX_FILES = 5000
 const TEXT_MAX = 256 * 1024
 /** Seen text a chat keeps in all, compressed. */
 const TEXT_TOTAL = 1024 * 1024
+/** Marks that can still be taken back, over all chats. */
+const UNDOS = 8
 /** A larger file is named by its size and time instead of its bytes. */
 const NAMED_MAX = 8 * 1024 * 1024
 /** Files read at once. */
@@ -51,9 +54,14 @@ const deflated = promisify(deflateRaw)
 type Seen = { id: string; since: boolean }
 /** `text`: what it says, compressed, where that is kept. */
 type SeenNow = { path: string; id: string; text?: Uint8Array | undefined }
+type Row = { content_id: string; seen_at: number; text: Uint8Array | null }
+/** What stood where a mark wrote `id`. */
+type Replaced = { path: string; id: string; was: Row | undefined }
 
 export class SeenChangeTable {
   readonly #db: DatabaseSync
+  /** What the last marks replaced, oldest first. */
+  readonly #undos = new Map<string, { threadId: string; replaced: Replaced[] }>()
 
   constructor(db: DatabaseSync) {
     this.#db = db
@@ -77,16 +85,62 @@ export class SeenChangeTable {
     return row?.text ? inflateRawSync(row.text).toString('utf8') : undefined
   }
 
-  mark(threadId: string, seen: readonly SeenNow[], unseen: readonly string[], at: number): void {
+  /** Notes these files; answers what takes that back (`undo`). */
+  mark(threadId: string, seen: readonly SeenNow[], unseen: readonly string[], at: number): string {
+    const all: SeenNow[] = [...unseen.map((file) => ({ path: file, id: '' })), ...seen]
+    const replaced = this.#change(threadId, () => {
+      const read = this.#db.prepare(
+        `SELECT content_id, seen_at, text FROM seen_changes WHERE thread_id = ? AND path = ?`,
+      )
+      const put = this.#writer(threadId)
+      return all.map((one): Replaced => {
+        const was = read.get(threadId, one.path) as Row | undefined
+        put(one.path, { content_id: one.id, seen_at: at, text: one.text ?? null })
+        return { path: one.path, id: one.id, was }
+      })
+    })
+    const undo = randomUUID()
+    this.#undos.set(undo, { threadId, replaced })
+    if (this.#undos.size > UNDOS) this.#undos.delete(this.#undos.keys().next().value!)
+    return undo
+  }
+
+  /**
+   * Puts back what one mark replaced, once; a file marked with other content since stays as it
+   * is. False, with nothing changed, when that mark isn't known (any more).
+   */
+  undo(threadId: string, undo: string): boolean {
+    const known = this.#undos.get(undo)
+    if (known?.threadId !== threadId) return false
+    this.#undos.delete(undo)
+    const now = this.read(threadId)
+    this.#change(threadId, () => {
+      const drop = this.#db.prepare(`DELETE FROM seen_changes WHERE thread_id = ? AND path = ?`)
+      const put = this.#writer(threadId)
+      for (const { path: file, id, was } of known.replaced) {
+        if (now.get(file)?.id !== id) continue
+        if (was) put(file, was)
+        else drop.run(threadId, file)
+      }
+    })
+    return true
+  }
+
+  #writer(threadId: string) {
     const put = this.#db.prepare(
       `INSERT INTO seen_changes (thread_id, path, content_id, seen_at, text) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (thread_id, path) DO UPDATE SET
          content_id = excluded.content_id, seen_at = excluded.seen_at, text = excluded.text`,
     )
+    return (file: string, row: Row) =>
+      void put.run(threadId, file, row.content_id, row.seen_at, row.text)
+  }
+
+  /** Runs `work` on a chat's rows as one change, and holds them to what a chat keeps. */
+  #change<T>(threadId: string, work: () => T): T {
     this.#db.exec('BEGIN IMMEDIATE')
     try {
-      for (const file of unseen) put.run(threadId, file, '', at, null)
-      for (const one of seen) put.run(threadId, one.path, one.id, at, one.text ?? null)
+      const done = work()
       this.#db
         .prepare(
           `DELETE FROM seen_changes WHERE thread_id = ? AND rowid NOT IN (
@@ -104,6 +158,7 @@ export class SeenChangeTable {
         )
         .run(threadId)
       this.#db.exec('COMMIT')
+      return done
     } catch (error) {
       if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       throw error
@@ -235,21 +290,22 @@ async function textsOf(root: string, files: readonly (SeenNow & Now)[]) {
   return texts
 }
 
-/** Notes these files as seen, each only while it still holds what the user saw. */
+/** Notes these files as seen, each only while it still holds what the user saw; answers what
+    takes that back. */
 export async function markSeen(
   root: string,
   threadId: string,
   seen: readonly { path: string; id: string }[],
   unseen: readonly string[],
   table: SeenChangeTable,
-): Promise<void> {
+): Promise<string> {
   const now = await each(seen, async ({ path: file }) => ({
     path: file,
     ...(await nameOf(root, file)),
   }))
   const same = now.filter((one, at) => one.id === seen[at]!.id)
   const texts = await textsOf(root, same)
-  table.mark(
+  return table.mark(
     threadId,
     same.map(({ path: file, id }) => ({ path: file, id, text: texts.get(file) })),
     unseen,

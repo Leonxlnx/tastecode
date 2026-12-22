@@ -38,7 +38,7 @@ const states = async (paths: string[], began = 0, chat = 't1') =>
 /** Looks at these files as they are now. */
 const look = async (...paths: string[]) => {
   const seen = (await read(paths)).map(({ path: file, id }) => ({ path: file, id }))
-  await markSeen(root, 't1', seen, [], store.seenChanges)
+  return markSeen(root, 't1', seen, [], store.seenChanges)
 }
 
 describe('what the user has looked at', () => {
@@ -137,6 +137,31 @@ describe('what the user has looked at', () => {
     expect(told.length).toBeGreaterThan(3)
     expect(told).toEqual(large.slice(-told.length))
     expect(small.some((file) => kept.get(file)?.since)).toBe(false)
+  })
+
+  it('puts back what a mark replaced, with what is new since the look before it', async () => {
+    write('again.ts', 'one\n')
+    write('new.ts', 'new\n')
+    write('later.ts', 'one\n')
+    await look('again.ts')
+    write('again.ts', 'one\ntwo\n')
+    const before = await read(['again.ts', 'new.ts'])
+    expect(before).toMatchObject([{ state: 'again', since: true }, { state: 'new' }])
+    const undo = await look('again.ts', 'new.ts', 'later.ts')
+    expect(await states(['again.ts', 'new.ts', 'later.ts'])).toEqual(['seen', 'seen', 'seen'])
+    // Marked once more meanwhile: that stands.
+    write('later.ts', 'two\n')
+    await look('later.ts')
+
+    // Another chat's word for it does nothing.
+    expect(store.seenChanges.undo('t2', undo)).toBe(false)
+    expect(store.seenChanges.undo('t1', undo)).toBe(true)
+    expect(await read(['again.ts', 'new.ts'])).toEqual(before)
+    expect(await states(['later.ts'])).toEqual(['seen'])
+    expect(await seenPatch(root, 't1', 'again.ts', store.seenChanges)).toBe(
+      '@@ -1,1 +1,2 @@\n one\n+two\n',
+    )
+    expect(store.seenChanges.undo('t1', undo)).toBe(false)
   })
 
   it('is kept per chat, bounded, and goes with the chat', async () => {

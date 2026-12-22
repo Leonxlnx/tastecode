@@ -189,11 +189,16 @@ export function createReview(deps: {
   async function seen(
     id: string,
     chat: string,
-    ask: (threadId: string) => Promise<ResultOf<'thread.seenChanges'>>,
+    ask: (threadId: string) => Promise<ResultOf<'thread.markChanges'>>,
   ) {
     const threadId = threadOf(chat)
     const answer = threadId ? await ask(threadId).catch(() => undefined) : undefined
-    emit({ type: 'chat.seenFiles', id, ...(answer ? { files: answer.files } : {}) })
+    emit({
+      type: 'chat.seenFiles',
+      id,
+      ...(answer ? { files: answer.files } : {}),
+      ...(answer?.undo ? { undo: answer.undo } : {}),
+    })
   }
 
   async function since(id: string, chat: string, path: string) {
@@ -216,6 +221,7 @@ export function createReview(deps: {
             threadId,
             seen: message.seen,
             unseen: message.unseen,
+            ...(message.undo ? { undo: message.undo } : {}),
           }),
         )
       case 'chat.since':

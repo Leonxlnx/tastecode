@@ -2497,16 +2497,19 @@ export const methods = {
   },
   /**
    * Notes what the user looked at (`seen`: the content by the id it was shown with; one that
-   * changed since stays as it was), or that a file is new to them again (`unseen`).
+   * changed since stays as it was), or that a file is new to them again (`unseen`). With the
+   * `undo` a mark answered, what that mark replaced is put back instead; where it isn't kept any
+   * more (it is for a short time), `unseen` counts.
    */
   'thread.markChanges': {
     params: z.object({
       threadId: z.string(),
       seen: z.array(z.object({ path: z.string().min(1), id: z.string().min(1) })).max(5000),
       unseen: z.array(z.string().min(1)).max(5000),
+      undo: z.string().min(1).optional(),
     }),
-    /** The named files as they stand now. */
-    result: z.object({ files: z.array(SeenChangeSchema) }),
+    /** The named files as they stand now; `undo` takes the mark back. */
+    result: z.object({ files: z.array(SeenChangeSchema), undo: z.string().optional() }),
   },
   /** What is new in one file since it was looked at, as hunks; null when that can't be told. */
   'thread.changesSince': {
