@@ -431,7 +431,8 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
   // The log gave the first and last part of a long text. One that still runs changes anyway.
-  const part = item.shortened?.text !== undefined || item.shortened?.summary !== undefined
+  const { text, summary, command } = item.shortened ?? {}
+  const part = (text ?? summary ?? command) !== undefined
   const row = rowOfTool(id, item, cwd)
   return part && item.status !== 'started' ? { ...row, more: true } : row
 }

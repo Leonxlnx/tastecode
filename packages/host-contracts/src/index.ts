@@ -631,8 +631,8 @@ export type ChatItem =
       always?: string
       output?: string
       cut?: boolean
-      /** `output` and `hunks` are only the first and last part of it: `chat.whole` asks for
-          the rest once it's looked at. */
+      /** `output`, `hunks` and a command's `full` are only the first and last part of it:
+          `chat.whole` asks for the rest once it's looked at. */
       more?: boolean
       file?: ChatFile
       hunks?: ChatHunk[]

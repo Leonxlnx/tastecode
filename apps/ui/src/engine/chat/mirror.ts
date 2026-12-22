@@ -1326,10 +1326,11 @@ export class ChatMirror {
   whole(id: string, item: Item): void {
     const row = this.rowAt(id)
     if (row?.kind !== 'tool' || !row.more) return
-    const { more: _more, output: _output, cut: _cut, hunks: _hunks, ...rest } = row
-    const { output, cut, hunks } = toolRow(id, item, this.cwd)
+    const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = row
+    const { output, cut, hunks, full } = toolRow(id, item, this.cwd)
     this.put({
       ...rest,
+      ...(full === undefined ? {} : { full }),
       ...(output === undefined ? {} : { output }),
       ...(cut === undefined ? {} : { cut }),
       ...(hunks === undefined ? {} : { hunks }),
