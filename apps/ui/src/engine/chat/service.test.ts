@@ -682,6 +682,159 @@ describe('chat.open', () => {
     expect(whole?.items[2]).toBe(first?.items[0])
   })
 
+  it('reads a step whole when its row is opened, once', async () => {
+    const step = (words: string, shortened?: { text: number }) => ({
+      id: 'step',
+      turnId: 't1',
+      type: 'command' as const,
+      status: 'completed' as const,
+      command: 'pnpm test',
+      text: words,
+      createdAt: 1001,
+      ...(shortened ? { shortened } : {}),
+    })
+    const { service, of, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          {
+            seq: 2,
+            event: {
+              type: 'item.completed',
+              item: step('first\n… 9 more characters …\nlast', { text: 21 }),
+            },
+          },
+          { seq: 3, event: { type: 'turn.completed', turnId: 't1', status: 'completed' } },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 3 },
+      }),
+      'thread.item': () => ({ item: step('first\nthe middle\nlast') }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items[0]).toMatchObject({ id: 'step', more: true })
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    await wait()
+    expect(asked('thread.item')).toEqual([{ threadId: 'th-1', itemId: 'step' }])
+    const [event] = of('chat.events').at(-1)!.events
+    expect(event).toMatchObject({ item: { id: 'step', output: 'first\nthe middle\nlast' } })
+    expect(event).not.toHaveProperty('item.more')
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    await wait()
+    expect(asked('thread.item')).toHaveLength(1)
+  })
+
+  it('reads a chat that goes on in its own app only while something shows it', async () => {
+    const answer = (seq: number, text: string) => ({
+      seq,
+      event: {
+        type: 'item.completed',
+        item: {
+          id: `a${seq}`,
+          turnId: 't1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: 1000 + seq,
+        },
+      },
+    })
+    const log: unknown[] = [{ seq: 1, event: started() }, answer(2, 'One')]
+    const { service, transport, of, asked } = engine({
+      'thread.history': (params: { afterSeq?: number }) =>
+        params.afterSeq === undefined
+          ? {
+              events: [...log],
+              running: false,
+              runningElsewhere: true,
+              page: { olderCursor: null, snapshotSeq: log.length },
+            }
+          : { events: log.slice(params.afterSeq), running: false, runningElsewhere: true },
+    })
+    const grew = () => transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    log.push(answer(3, 'Two'))
+    grew()
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    for (let seq = 4; seq < 9; seq += 1) {
+      log.push(answer(seq, `Part ${seq}`))
+      grew()
+      await wait(3_000)
+    }
+    expect(asked('thread.history')).toHaveLength(2)
+
+    // Looked at again: what it missed, in one read.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(3)
+    expect(asked('thread.history').at(-1)).toEqual({ threadId: 'th-1', afterSeq: 3 })
+    const added = of('chat.events').at(-1)!.events
+    expect(added.filter((event) => 'item' in event && event.item.kind === 'text')).toHaveLength(5)
+    // Nothing new since: coming back to it reads nothing.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(3)
+  })
+
+  it('reads a chat whole when events came on top of what it missed unseen', async () => {
+    const { service, transport, asked } = engine({
+      'thread.history': (params: { afterSeq?: number }) => ({
+        events: params.afterSeq === undefined ? [{ seq: 1, event: started() }] : [],
+        running: false,
+        ...(params.afterSeq === undefined ? { page: { olderCursor: null, snapshotSeq: 1 } } : {}),
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 9,
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+    })
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    // Rows 2 to 8 are not here, and a read of what is after 9 would not bring them.
+    expect(asked('thread.history').at(-1)).toMatchObject({ page: {} })
+  })
+
+  it('reads a chat again that changed while it was being read', async () => {
+    let answer: (() => void) | undefined
+    const { service, transport, asked } = engine({
+      'thread.history': async (params: { afterSeq?: number }) => {
+        if (params.afterSeq !== undefined) return { events: [], running: false }
+        await new Promise<void>((resolve) => (answer = resolve))
+        return {
+          events: [{ seq: 1, event: started() }],
+          running: false,
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(1)
+    answer!()
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+    expect(asked('thread.history').at(-1)).toEqual({ threadId: 'th-1', afterSeq: 1 })
+  })
+
   it('says a chat the server does not have is missing', async () => {
     const { service, of } = engine()
     await wait()

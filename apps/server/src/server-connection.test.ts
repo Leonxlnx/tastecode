@@ -35,6 +35,9 @@ const state = vi.hoisted(() => ({
   failGrokHistory: false,
   failHistoryService: false,
   historyRewritten: false,
+  importedHistory: new Set<string>(),
+  /** What happened since; undefined for more than one answer holds. */
+  historyTail: [] as unknown[] | undefined,
   historyReads: [] as number[],
   historyRefresh: Promise.resolve() as Promise<void>,
   historyChanged: new Set<string>(),
@@ -187,8 +190,11 @@ vi.mock('./store.js', () => ({
         ),
       )
     }
-    providerHistoryChangedAfter() {
-      return false
+    hasImportedHistory(threadId: string) {
+      return state.importedHistory.has(threadId)
+    }
+    unindexedHistories() {
+      return []
     }
     historyRewrittenAfter() {
       return state.historyRewritten
@@ -282,11 +288,18 @@ vi.mock('./orchestrator.js', () => ({
     async history() {
       return state.historyEvents
     }
+    async historyHas(_threadId: string, test: (entry: unknown) => boolean) {
+      return state.historyEvents.some(test)
+    }
+    async historyAfter(_threadId: string, afterSeq: number) {
+      state.historyReads.push(afterSeq)
+      return state.historyTail
+    }
     queue() {
       return { items: state.queuedTurns, canSteer: false }
     }
-    async historyForResponse(_threadId: string, afterSeq: number) {
-      state.historyReads.push(afterSeq)
+    async historyForResponse() {
+      state.historyReads.push(0)
       return { events: [] }
     }
     async restoreCheckpoint() {
@@ -583,7 +596,9 @@ afterEach(async () => {
   state.invalidated.length = 0
   state.failGrokHistory = false
   state.failHistoryService = false
+  state.historyTail = []
   state.historyRewritten = false
+  state.importedHistory.clear()
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
@@ -1694,6 +1709,19 @@ describe('paged history requests', () => {
     expect(state.read).toEqual(['t'])
   })
 
+  it('leaves a chat unread that was only read ahead, by the page or whole', async () => {
+    state.historyPage.mockResolvedValue({
+      events: [turn],
+      page: { olderCursor: null, snapshotSeq: 7 },
+    })
+    const { port } = await listen()
+    await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } })
+    await history(port, { threadId: 't', peek: true })
+    expect(state.read).toEqual([])
+    await history(port, { threadId: 't' })
+    expect(state.read).toEqual(['t'])
+  })
+
   it('keeps a turn running outside TasteCode open, and refuses to send to it or stop it', async () => {
     const id = 'external:claude-code:native'
     state.turnRunning = false
@@ -2216,6 +2244,8 @@ describe('checkpoint restores across clients', () => {
 
   it('resets an incremental history read whose cursor saw removed events', async () => {
     state.historyRewritten = true
+    const page = { olderCursor: 'older', snapshotSeq: 100 }
+    state.historyPage.mockResolvedValue({ events: [], page })
     const { port } = await listen()
     const reader = await connect(port)
     try {
@@ -2227,8 +2257,8 @@ describe('checkpoint restores across clients', () => {
         }),
       )
       await vi.waitFor(() => expect(reader.messages).toHaveLength(2))
-      expect(reader.messages[1]).toMatchObject({ id: 'history', result: { reset: true } })
-      expect(state.historyReads).toEqual([0])
+      expect(reader.messages[1]).toMatchObject({ id: 'history', result: { reset: true, page } })
+      expect(state.historyReads).toEqual([])
     } finally {
       reader.client.terminate()
     }
