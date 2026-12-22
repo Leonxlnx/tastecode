@@ -62,6 +62,7 @@ import {
   ALWAYS,
   doingOf,
   EXTRA_ACCESS,
+  INPUT_CUT,
   risk,
   TOOL,
   turnScoped,
@@ -91,12 +92,14 @@ function turnWide(row: ToolRow, request: ApprovalRequest): ToolRow {
 }
 
 /** Whether a tool call is the one an ask names: the same tool, and the same input when both
-    carry it (a streamed call starts with none). */
+    carry it (a streamed call starts with none), or the start of it where the ask's was cut. */
 function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): boolean {
   if (item.type !== 'tool_call' || item.subagent) return false
   const own = parseToolCall(item.text)
   if (own.name !== call.name) return false
-  return !own.args || !call.args || JSON.stringify(own.args) === JSON.stringify(call.args)
+  if (!own.args) return true
+  const input = JSON.stringify(own.args)
+  return call.args ? input === JSON.stringify(call.args) : input.startsWith(call.cut ?? '')
 }
 
 /** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
@@ -598,13 +601,35 @@ export class ChatMirror {
     }
   }
 
-  /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
+  /** A row as it stands while an ask about it is open: asking, with all that it wants to be
+      allowed and "don't ask again". Every way a row is told again goes through here, so what
+      stands over Allow doesn't change with what the step says meanwhile. */
   private asking(row: ToolRow): ToolRow {
     const ask = this.asks.get(this.askRows.get(row.id) ?? '')
     if (!ask) return row
-    if (ask.state === 'open') return { ...row, state: 'asking', always: ALWAYS }
+    if (ask.state === 'open') {
+      const { request } = ask
+      const all = this.wants(request, row)
+      return turnWide({ ...row, ...all, state: 'asking', always: ALWAYS }, request)
+    }
     if (ask.state === 'denied') return { ...row, state: 'denied' }
     return row
+  }
+
+  /** What an ask about a tool call wants to be allowed, as far as its row doesn't say it: the
+      call's input, from the ask or, where that came without it or cut, from the call's own
+      step. With neither whole, the ask's text as it came, and that there is more. */
+  private wants(request: ApprovalRequest, row: ToolRow): { full?: string } {
+    const call = askedCall(request)
+    if (!call) return {}
+    const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
+    const own = step?.type === 'tool_call' ? parseToolCall(step.text).args : undefined
+    const args = call.args ?? (Array.isArray(own) ? undefined : own)
+    if (args) return askedWith(args, row.detail, this.cwd)
+    const full = [call.rest, call.cut ? INPUT_CUT : '', request.command?.trim() ?? '']
+      .filter(Boolean)
+      .join('\n')
+    return full ? { full } : {}
   }
 
   /** Tools whose output streamed since they were last told: told again, once each. */
@@ -879,13 +904,11 @@ export class ChatMirror {
     // An ask about one tool call reads as that call's row will: what it does, to what.
     const call = askedCall(request)
     if (call) {
-      const said = describe(call.name, call.args, this.cwd)
       return {
         id,
         kind: 'tool',
         name: call.name,
-        ...said,
-        ...askedWith(call.args, said.detail, this.cwd),
+        ...describe(call.name, call.args, this.cwd),
         state: 'asking',
         always: ALWAYS,
       }
@@ -952,11 +975,7 @@ export class ChatMirror {
     this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
     this.askRows.set(row, request.id)
     const item = step === undefined ? undefined : this.rowAt(step)
-    if (item?.kind === 'tool') {
-      const call = askedCall(request)
-      const all = call ? askedWith(call.args, item.detail, this.cwd) : {}
-      this.put(turnWide({ ...item, ...all, state: 'asking', always: ALWAYS }, request))
-    } else this.put(turnWide(this.ownRow(row, request), request))
+    this.put(this.asking(item?.kind === 'tool' ? item : this.ownRow(row, request)))
   }
 
   private showOpenAsks(): void {
@@ -1284,7 +1303,7 @@ export class ChatMirror {
     if (allow === null) {
       ask.state = 'open'
       const item = this.rowAt(row)
-      if (item?.kind === 'tool') this.put({ ...item, state: 'asking', always: ALWAYS })
+      if (item?.kind === 'tool') this.put(this.asking(item))
       return
     }
     ask.state = allow ? 'allowed' : 'denied'

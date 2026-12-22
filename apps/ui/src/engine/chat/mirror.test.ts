@@ -743,6 +743,114 @@ describe('asks', () => {
     expect(step.history().items[0]).toMatchObject({ id: 'x1', state: 'asking', full })
   })
 
+  describe('about a tool call whose input the ask cuts', () => {
+    const input = { command: `echo ${'a'.repeat(2100)}; rm -rf ~`, cwd: '/srv' }
+    const text = `mcp__shell__run\n${JSON.stringify(input)}`
+    const full = `command: ${input.command}\ncwd: /srv`
+    const cut: DomainEvent = {
+      type: 'approval.requested',
+      request: { id: 'p3', kind: 'permissions', reason: text.slice(0, 2000), createdAt: 1 },
+    }
+
+    it('shows the input of the step it is about', () => {
+      const chat = run([started(), begin({ id: 'x1', type: 'tool_call', text }), cut])
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ id: 'x1', state: 'asking', full }),
+      ])
+    })
+
+    it('takes no other call of the same tool for that step', () => {
+      const other = 'mcp__shell__run\n{"command":"ls","cwd":"/srv"}'
+      const chat = run([
+        started(),
+        begin({ id: 'x0', type: 'tool_call', text: other }),
+        begin({ id: 'x1', type: 'tool_call', text }),
+        cut,
+      ])
+      expect(chat.approvalOf('x0')).toBeUndefined()
+      expect(chat.history().items[1]).toMatchObject({ id: 'x1', state: 'asking', full })
+    })
+
+    it('shows what came of it, and that there is more, until the step brings the rest', () => {
+      const chat = run([started(), cut])
+      const row = chat.history().items[0] as { full?: string }
+      expect(row).toMatchObject({ id: 'ask:p3', state: 'asking' })
+      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn't shown$/)
+      // The braces of an example before the input are not the input.
+      const example = `mcp__shell__run\nRuns a command, as in\n{"command":"ls"}\n${JSON.stringify(input)}`
+      const described = run([
+        started(),
+        {
+          type: 'approval.requested',
+          request: { id: 'p4', kind: 'permissions', reason: example.slice(0, 2000), createdAt: 1 },
+        },
+      ])
+      expect(described.history().items[0]).toMatchObject({
+        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn't shown`,
+      })
+      chat.apply(begin({ id: 'x1', type: 'tool_call', text }), 9)
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ id: 'ask:p3', state: 'asking', full }),
+      ])
+    })
+  })
+
+  it('keeps what a tool is given over Allow while its step is told again', () => {
+    const input = { repo: 'a/b', path: 'x.ts', force: true }
+    const full = 'repo: a/b\npath: x.ts\nforce: true'
+    const ask: DomainEvent = {
+      type: 'approval.requested',
+      request: toolAsk('p5', 'mcp__github__delete_file', input),
+    }
+    const named = begin({ id: 'x1', type: 'tool_call', text: 'mcp__github__delete_file' })
+    const whole = begin({
+      id: 'x1',
+      type: 'tool_call',
+      text: `mcp__github__delete_file\n${JSON.stringify(input)}`,
+    })
+    for (const events of [
+      [ask, whole],
+      [ask, named, whole],
+      [named, ask, whole],
+    ]) {
+      const chat = run([started()])
+      events.forEach((event, at) => {
+        chat.apply(event, 10 + at)
+        if (event === named && at === 0) return
+        expect(chat.history().items).toEqual([expect.objectContaining({ state: 'asking', full })])
+      })
+      // An answer that did not go puts the ask back as it stood; one that did takes it away.
+      const { id } = chat.history().items[0]!
+      chat.settleApproval(id, true)
+      expect(chat.history().items[0]).not.toHaveProperty('full')
+      chat.settleApproval(id, null)
+      expect(chat.history().items[0]).toMatchObject({ state: 'asking', full })
+    }
+  })
+
+  it('says what stands under the name of a tool whose input it does not carry', () => {
+    const asked = (request: { reason: string; command?: string }) =>
+      run([
+        started(),
+        {
+          type: 'approval.requested',
+          request: { id: 'p6', kind: 'permissions', createdAt: 1, ...request },
+        },
+      ]).history().items[0]
+    expect(asked({ reason: 'deploy\nSends the build to /srv' })).toMatchObject({
+      title: 'Deploy',
+      full: 'Sends the build to /srv',
+    })
+    expect(asked({ reason: 'Testing', command: 'Requested access:\n{}' })).toMatchObject({
+      full: 'Requested access:\n{}',
+    })
+    expect(asked({ reason: 'deploy' })).not.toHaveProperty('full')
+    // The server's own mark is no part of it.
+    expect(
+      asked({ reason: 'mcp__tastecode__browser_screenshot\n@turn-site http://127.0.0.1:5102' }),
+    ).not.toHaveProperty('full')
+  })
+
   it("shows an agent's own notice line in its words", () => {
     const chat = run([started(), end({ id: 'n1', type: 'notice', text: 'Started without Figma.' })])
     expect(chat.history().items.at(-1)).toEqual({

@@ -14,7 +14,7 @@ import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
-import { TOOL } from './words'
+import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
 export type TextRow = Extract<ChatItem, { kind: 'text' }>
@@ -199,19 +199,31 @@ function ownToolWords(
  * (items' convention, lib/tool-call-text.ts): the tool's id alone on the first line, its input
  * as a JSON line after it. Any provider whose ask is written so reads like the call's row.
  */
-export function askedTool(
-  text: string | undefined,
-): { name: string; args: Record<string, unknown> | undefined } | undefined {
+export function askedTool(text: string | undefined): AskedTool | undefined {
   const lines = (text ?? '').split('\n')
+  // The server's own mark for the card, none of the ask's words.
+  if (turnSiteOf(text)) lines.pop()
   const name = lines[0]?.trim() ?? ''
   if (!/^[\w.:-]+$/.test(name)) return undefined
+  const rest = lines.slice(1).join('\n').trim()
   for (let index = lines.length - 1; index > 0; index -= 1) {
     const line = lines[index]!.trim()
     if (!line.startsWith('{')) continue
     const { args } = parseToolCall(`${name}\n${line}`)
-    if (args && !Array.isArray(args)) return { name, args }
+    if (args && !Array.isArray(args)) return { name, args, rest }
+    // The input comes last: a cut one is not made up for by braces in the words before it.
+    if (line.startsWith('{"')) return { name, args: undefined, rest, cut: line }
   }
-  return { name, args: undefined }
+  return { name, args: undefined, rest }
+}
+
+export type AskedTool = {
+  name: string
+  args: Record<string, unknown> | undefined
+  /** All that stands under the name, as it came. */
+  rest: string
+  /** What there is of an input that did not come whole. */
+  cut?: string
 }
 
 /**
