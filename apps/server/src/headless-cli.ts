@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { PRODUCT_NAME } from '@harness/contracts'
-import { DEFAULT_PORT } from './server-config.js'
+import { DEFAULT_PORT, takeAccessToken } from './server-config.js'
 
 type CliOptions = {
   command: 'serve' | 'help'
@@ -24,11 +24,14 @@ export async function runHeadlessCli(
 
   const { takeEdition } = await import('./provider-edition.js')
   takeEdition(process.env)
+  const accessToken = takeAccessToken(env)
+  // Agents inherit this process's environment, whichever one the caller passed.
+  takeAccessToken(process.env)
   const { startServer } = await import('./server.js')
   const server = startServer({
     port: options.port,
     host: '127.0.0.1',
-    accessToken: env['HARNESS_ACCESS_TOKEN'],
+    accessToken,
     // No renderer runs beside a headless server. Trusting the dev renderer's
     // port would admit whatever page happens to answer there.
     rendererOrigin: env['HARNESS_RENDERER_ORIGIN'] ?? 'file://',

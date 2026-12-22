@@ -1,11 +1,18 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ close: vi.fn(), nodeModeAtStart: undefined as unknown }))
+const mocks = vi.hoisted(() => ({
+  close: vi.fn(),
+  nodeModeAtStart: undefined as unknown,
+  token: undefined as unknown,
+  tokenAtStart: undefined as unknown,
+}))
 vi.mock('./server.js', () => ({
   DEFAULT_PORT: 4311,
-  startServer: () => {
+  startServer: (options: { accessToken?: string }) => {
     mocks.nodeModeAtStart = process.env['ELECTRON_RUN_AS_NODE']
+    mocks.token = options.accessToken
+    mocks.tokenAtStart = process.env['HARNESS_ACCESS_TOKEN']
     return { close: mocks.close }
   },
 }))
@@ -132,5 +139,13 @@ describe('server main startup', () => {
     await import('./main.js')
     expect(mocks.nodeModeAtStart).toBeUndefined()
     expect(process.env['ELECTRON_RUN_AS_NODE']).toBeUndefined()
+  })
+
+  it('keeps the access token out of what agents and terminals inherit', async () => {
+    vi.stubEnv('HARNESS_ACCESS_TOKEN', 'socket-token')
+    mocks.tokenAtStart = 'not started'
+    await import('./main.js')
+    expect(mocks.token).toBe('socket-token')
+    expect(mocks.tokenAtStart).toBeUndefined()
   })
 })

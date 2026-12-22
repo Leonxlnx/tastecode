@@ -2,14 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseCliOptions, runHeadlessCli } from './headless-cli.js'
 
 const mocks = vi.hoisted(() => ({
-  startServer: vi.fn((_options: { rendererOrigin?: string }) => ({
+  startServer: vi.fn((_options: { rendererOrigin?: string; accessToken?: string }) => ({
     close: async () => undefined,
+    tokenLeft: process.env['HARNESS_ACCESS_TOKEN'],
   })),
 }))
 vi.mock('./server.js', () => ({ startServer: mocks.startServer }))
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   mocks.startServer.mockClear()
 })
 
@@ -43,5 +45,18 @@ describe('headless CLI', () => {
       'file://',
       'http://127.0.0.1:6100',
     ])
+  })
+
+  it('keeps the access token out of what agents and terminals inherit', async () => {
+    vi.spyOn(process, 'once').mockReturnValue(process)
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    vi.stubEnv('HARNESS_ACCESS_TOKEN', 'socket-token')
+    const env = { ...process.env }
+
+    await runHeadlessCli(['serve'], env)
+
+    expect(mocks.startServer.mock.calls[0]![0].accessToken).toBe('socket-token')
+    expect(mocks.startServer.mock.results[0]!.value.tokenLeft).toBeUndefined()
+    expect(env).not.toHaveProperty('HARNESS_ACCESS_TOKEN')
   })
 })
