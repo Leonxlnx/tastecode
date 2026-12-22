@@ -97,6 +97,26 @@ describe('accountPool', () => {
     expect(pool.accounts[0]!.atLimit).toBe(false)
   })
 
+  it('takes a window whose reset has passed as started over', () => {
+    const pool = accountPool(
+      'codex',
+      [
+        // Read before its weekly window refilled an hour ago.
+        member('default', 'Plus', ready([session(80, NOW - HOUR), weekly(90, NOW - HOUR)])),
+        member('work', 'Plus', ready([session(50, NOW + HOUR), weekly(40, NOW + 2 * HOUR)])),
+      ],
+      NOW,
+    )
+    // The allowance about to refill goes first, not the one that just did.
+    expect(pool.recommended).toBe('work')
+    expect(pool.windows).toMatchObject([
+      { id: 'session', capacity: 2, remaining: 1.5, nextResetAt: NOW + HOUR },
+      { id: 'weekly', capacity: 2, remaining: 1.6, nextResetAt: NOW + 2 * HOUR },
+    ])
+    // The account's own reading stays as it was read.
+    expect(pool.accounts[0]!.windows).toMatchObject([{ usedPercent: 80 }, { usedPercent: 90 }])
+  })
+
   it('sums each kind of window over the accounts that know their weight for it', () => {
     const pool = accountPool(
       'codex',

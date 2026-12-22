@@ -117,8 +117,12 @@ function directory(
   }
 }
 
-/** The newest session's live usage and limit listeners. */
-type Live = { limits?: (limits: ProviderLimit[]) => void; usage?: () => void }
+/** The newest session's live usage, limit and model listeners. */
+type Live = {
+  limits?: (limits: ProviderLimit[]) => void
+  usage?: () => void
+  modelSwitched?: Parameters<NonNullable<AgentSession['onModelSwitched']>>[0]
+}
 
 type FakeSession = AgentSession & { disposed: boolean; sent: string[] }
 
@@ -149,6 +153,9 @@ function session(live: Live): FakeSession {
     },
     onUsageChanged: (listener) => {
       live.usage = listener
+    },
+    onModelSwitched: (listener) => {
+      live.modelSwitched = listener
     },
   }
   return created
@@ -277,6 +284,30 @@ describe('chats pinned to a provider account', () => {
     expect(() => orchestrator.updateAccountContextSettings({ ...own, accountId: 'gone' })).toThrow(
       AccountNotFoundError,
     )
+    await orchestrator.disposeAll()
+  })
+
+  it("follows an agent's model switch by the picker's list until its own account's is read", async () => {
+    const onModelSwitched = vi.fn()
+    const { orchestrator, live, listed } = setup(
+      directory({ 'claude-code:work': claudeHome }),
+      undefined,
+      undefined,
+      { onModelSwitched },
+    )
+    const thread = await orchestrator.startThread('claude-code', root, { accountId: 'work' })
+    // Clients read only the active account's list, here the default one's.
+    await orchestrator.listModels('claude-code')
+    live.modelSwitched?.({ id: 'default-model' })
+    expect(onModelSwitched).toHaveBeenCalledExactlyOnceWith(thread.id, 'default-model')
+
+    // Its own account's list, once read, says alone what the chat can be set to.
+    await orchestrator.listModels('claude-code', undefined, 'work')
+    live.modelSwitched?.({ id: 'default-model' })
+    expect(onModelSwitched).toHaveBeenCalledOnce()
+    live.modelSwitched?.({ id: 'work-model' })
+    expect(onModelSwitched).toHaveBeenLastCalledWith(thread.id, 'work-model')
+    expect(listed).toEqual([undefined, claudeHome])
     await orchestrator.disposeAll()
   })
 

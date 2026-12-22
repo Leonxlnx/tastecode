@@ -11,6 +11,8 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' __HARNESS_SERVER_ORIGIN__ __HARNESS_SERVER_HTTP_ORIGIN__; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: __HARNESS_SERVER_HTTP_ORIGIN__ tastecode-attachment: https://avatars.githubusercontent.com http://localhost:* http://127.0.0.1:*; media-src 'self' blob: tastecode-attachment:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
+    <!-- No name lookups for the links in a reply before one is pressed. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <title>__PRODUCT_NAME__</title>
     <!-- Before the first paint: the theme the user chose (theme.ts keeps it). A file of its own
          because the policy above allows no inline script. -->

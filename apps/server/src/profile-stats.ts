@@ -19,15 +19,16 @@ export type ProfileThread = {
 /** One turn: its chat and when it ended (or started, while it runs). */
 export type ProfileTurn = { threadId: string; at: number }
 
-/** One usage report, in the order the chat recorded it. */
-export type ProfileUsage = { threadId: string; usage: Usage }
+/** What a chat's usage reports add up to, in all and per model. */
+export type ThreadTokens = { input: number; output: number; models: ReadonlyMap<string, number> }
 
 export type ProfileInput = {
   threads: readonly ProfileThread[]
   turns: readonly ProfileTurn[]
   /** Messages the user sent, per chat. */
   messages: ReadonlyMap<string, number>
-  usage: readonly ProfileUsage[]
+  /** Tokens per chat that has reported any. */
+  tokens: ReadonlyMap<string, ThreadTokens>
   now: number
   timeZone?: string | undefined
 }
@@ -47,6 +48,27 @@ const increment = (now: Tokens, before: Tokens | undefined): Tokens => {
   if (!before) return now
   const delta = (a: number, b: number) => (a >= b ? a - b : a)
   return { input: delta(now.input, before.input), output: delta(now.output, before.output) }
+}
+
+/** Adds up one chat's usage reports, given in the order it recorded them. */
+export function threadTokens(reports: Iterable<Usage>): ThreadTokens {
+  const total: Tokens = { input: 0, output: 0 }
+  const models = new Map<string, number>()
+  let running: Tokens | undefined
+  for (const usage of reports) {
+    const reported = tokensOf(usage)
+    let added = reported
+    if (usage.cumulative) {
+      added = increment(reported, running)
+      running = reported
+    }
+    const used = added.input + added.output
+    if (used === 0) continue
+    total.input += added.input
+    total.output += added.output
+    if (usage.model) models.set(usage.model, (models.get(usage.model) ?? 0) + used)
+  }
+  return { ...total, models }
 }
 
 /** `YYYY-MM-DD` in the given time zone (the server's own when absent or unknown). */
@@ -131,35 +153,23 @@ export function profileStats(input: ProfileInput): ProfileStats {
   for (const [threadId, sent] of input.messages) if (threads.has(threadId)) messages += sent
 
   const tokens: Tokens = { input: 0, output: 0 }
-  const running = new Map<string, Tokens>()
-  type Model = ProfileStats['models'][number]
-  const models = new Map<string, { model: Model; threads: Set<string> }>()
-  for (const { threadId, usage } of input.usage) {
+  const models = new Map<string, ProfileStats['models'][number]>()
+  for (const [threadId, used] of input.tokens) {
     const thread = threads.get(threadId)
-    if (!thread) continue
-    const reported = tokensOf(usage)
-    let added = reported
-    if (usage.cumulative) {
-      added = increment(reported, running.get(threadId))
-      running.set(threadId, reported)
-    }
-    const used = added.input + added.output
-    if (used === 0) continue
-    tokens.input += added.input
-    tokens.output += added.output
-    sourceOf(thread).tokens += used
-    if (!usage.model) continue
-    const key = `${thread.provider}\u0000${usage.model}`
-    let entry = models.get(key)
-    if (!entry) {
-      entry = {
-        model: { provider: thread.provider, model: usage.model, chats: 0, tokens: 0 },
-        threads: new Set(),
+    if (!thread || used.input + used.output === 0) continue
+    tokens.input += used.input
+    tokens.output += used.output
+    sourceOf(thread).tokens += used.input + used.output
+    for (const [model, count] of used.models) {
+      const key = `${thread.provider}\u0000${model}`
+      let entry = models.get(key)
+      if (!entry) {
+        entry = { provider: thread.provider, model, chats: 0, tokens: 0 }
+        models.set(key, entry)
       }
-      models.set(key, entry)
+      entry.tokens += count
+      entry.chats += 1
     }
-    entry.model.tokens += used
-    entry.threads.add(threadId)
   }
 
   return {
@@ -174,8 +184,6 @@ export function profileStats(input: ProfileInput): ProfileStats {
     sources: [...sources.values()]
       .filter((source) => source.chats > 0 || source.turns > 0 || source.tokens > 0)
       .sort((a, b) => b.tokens - a.tokens || b.turns - a.turns),
-    models: [...models.values()]
-      .map(({ model, threads }) => ({ ...model, chats: threads.size }))
-      .sort((a, b) => b.tokens - a.tokens),
+    models: [...models.values()].sort((a, b) => b.tokens - a.tokens),
   }
 }
