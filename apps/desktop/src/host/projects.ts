@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { lstat, mkdir, rm, rmdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { runGit } from './git'
@@ -87,7 +87,38 @@ function nameOf(url: string) {
   )
 }
 
-/** Clones into a new folder. An aborted clone leaves nothing behind. */
+/** A folder made here, and which one it is. */
+type NewFolder = { path: string; id: string }
+type Refusal = { error: string }
+
+/** Tells a folder from a later one in the same place. The time is in it because Linux gives
+    a removed folder's number out again. */
+async function idOf(path: string) {
+  const { dev, ino, birthtimeNs } = await lstat(path, { bigint: true })
+  return `${dev}:${ino}:${birthtimeNs}`
+}
+
+async function makeFolder(parent: string, name: string): Promise<NewFolder | Refusal> {
+  const path = join(parent, name)
+  const taken = { error: `${name} is already there.` }
+  if (existsSync(path)) return taken
+  try {
+    await mkdir(path)
+    return { path, id: await idOf(path) }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return taken
+    return { error: 'The folder couldn’t be made there.' }
+  }
+}
+
+/** Whether the folder in that place is still the one made here: only that one is removed. */
+const isStill = async ({ path, id }: NewFolder) => (await idOf(path).catch(() => '')) === id
+
+/**
+ * Clones into a new folder. An aborted clone leaves nothing behind. The folder is made here
+ * and not by git, so it holds the place until git has ended (a second clone is refused it),
+ * and one that is called off knows its own folder from any other that has come there since.
+ */
 export async function cloneProject(
   parent: string,
   url: string,
@@ -101,8 +132,9 @@ export async function cloneProject(
   const why = badName(folder)
   if (why) return { error: why }
   if (!isAbsolute(parent) || !isFolder(parent)) return { error: 'That place isn’t a folder.' }
-  const path = join(parent, folder)
-  if (existsSync(path)) return { error: `${folder} is already there.` }
+  const made = await makeFolder(parent, folder)
+  if ('error' in made) return made
+  const { path } = made
   try {
     await runGit(['clone', '--', address, path], {
       cwd: parent,
@@ -111,10 +143,13 @@ export async function cloneProject(
       maxBuffer: 8 << 20,
       ...(signal ? { signal } : {}),
     })
-    if (signal?.aborted) return await undoClone(path)
+    if (signal?.aborted) return await undoClone(made)
     return { path }
   } catch (error) {
-    if (signal?.aborted) return await undoClone(path)
+    if (signal?.aborted) return await undoClone(made)
+    // git empties a folder it was given but leaves it there. One with something in it stays:
+    // git keeps a clone whose files it couldn't all write.
+    if (await isStill(made)) await rmdir(path).catch(() => {})
     const lines = String((error as { stderr?: string }).stderr ?? '')
       .split('\n')
       .map((line) => line.trim())
@@ -126,8 +161,11 @@ export async function cloneProject(
   }
 }
 
-/** A clone called off: git has ended, and the folder was made by it (it wasn't there before). */
-async function undoClone(path: string) {
-  await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+/** A clone called off: git has ended, and what it left goes. */
+async function undoClone(made: NewFolder) {
+  if (await isStill(made))
+    await rm(made.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+      () => {},
+    )
   return { error: 'The clone was cancelled.' }
 }

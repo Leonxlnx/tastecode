@@ -9,7 +9,7 @@
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { locateCommand } from '@harness/proc/cli'
-import { killTree } from '@harness/proc/kill'
+import { killTree, spawnOwned } from '@harness/proc/kill'
 
 const isWindows = process.platform === 'win32'
 const NULL_DEVICE = isWindows ? 'NUL' : '/dev/null'
@@ -111,6 +111,79 @@ function missing(): Error {
   })
 }
 
+/** Fails as execFile does, with what git printed on the error. */
+function failed(error: Error, stdout: string, stderr: string): Error {
+  // git went (uninstalled, moved): look for it again next time.
+  if ((error as NodeJS.ErrnoException).code === 'ENOENT') found = undefined
+  return Object.assign(error, { stdout, stderr })
+}
+
+/**
+ * Runs a git that can be called off. Under execFile only git itself can be ended on macOS and
+ * Linux: what it started (a clone's remote helper) goes on, keeps git's output open, and the
+ * call answers only once that gives up, minutes later. Here git leads a process group of its
+ * own, so killTree ends all of it; on Windows it goes by the process tree either way.
+ */
+function runOwned(
+  git: string,
+  args: readonly string[],
+  options: GitOptions,
+  signal: AbortSignal,
+): Promise<GitResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawnOwned(git, args, {
+      cwd: options.cwd,
+      ...(options.env ? { env: options.env } : {}),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      // git may leave something running on purpose (the daemon that remembers a sign-in).
+      keepGroupAfterExit: true,
+    })
+    let stdout = ''
+    let stderr = ''
+    let ended: Error | undefined
+    const end = (why: string) => {
+      ended ??= new Error(why)
+      void killTree(child)
+        .catch(() => {})
+        .then(() => {
+          // Whatever left the group and still holds the output doesn't keep the call waiting.
+          if (child.exitCode === null && child.signalCode === null) return
+          child.stdout.destroy()
+          child.stderr.destroy()
+        })
+    }
+    const callOff = () => end('git was called off')
+    const timer = setTimeout(() => end('git took too long'), options.timeout)
+    signal.addEventListener('abort', callOff, { once: true })
+    const over = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', callOff)
+    }
+    const most = options.maxBuffer ?? 1024 * 1024
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk
+      if (stdout.length > most) end('git printed too much')
+    })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk
+      if (stderr.length > most) end('git printed too much')
+    })
+    child.stdin.on('error', () => {})
+    child.stdin.end()
+    child.once('error', (error) => {
+      over()
+      reject(failed(error, stdout, stderr))
+    })
+    child.once('close', (code, by) => {
+      over()
+      if (code === 0 && !ended) return resolve({ stdout, stderr })
+      const error = ended ?? Object.assign(new Error(`git ended with ${code ?? by}`), { code })
+      reject(failed(error, stdout, stderr))
+    })
+  })
+}
+
 /**
  * Runs git by its full path in `cwd`, with the guards in (see `guardedArgs`), hidden (an app
  * without a console of its own gets one opened for each command on Windows). Resolves with
@@ -121,10 +194,9 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
   const git = await gitFile()
   if (!git) throw missing()
   options.signal?.throwIfAborted()
+  if (options.signal) return runOwned(git, guardedArgs(args), options, options.signal)
   return new Promise((resolve, reject) => {
-    const end = () => void killTree(child).catch(() => {})
-    options.signal?.addEventListener('abort', end, { once: true })
-    const child = execFile(
+    execFile(
       git,
       guardedArgs(args),
       {
@@ -136,11 +208,8 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
         windowsHide: true,
       },
       (error, stdout, stderr) => {
-        options.signal?.removeEventListener('abort', end)
         if (!error) return resolve({ stdout, stderr })
-        // git went (uninstalled, moved): look for it again next time.
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') found = undefined
-        reject(Object.assign(error, { stdout, stderr }))
+        reject(failed(error, stdout, stderr))
       },
     )
   })

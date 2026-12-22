@@ -1,16 +1,19 @@
+import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tool } from './tools'
 
 type Done = (error: Error | null, stdout: string, stderr: string) => void
 type Ran = { code: number | null; stdout: string; stderr: string }
 
-const { execFile, killTree, locateCommand, tools } = vi.hoisted(() => ({
+const { execFile, killTree, locateCommand, spawnOwned, tools } = vi.hoisted(() => ({
   execFile: vi.fn<(file: string, args: string[], options: object, done: Done) => unknown>(),
   killTree: vi.fn<(child: unknown) => Promise<void>>(async () => {}),
   locateCommand: vi.fn<(name: string, env?: NodeJS.ProcessEnv) => Promise<string | undefined>>(),
+  spawnOwned: vi.fn<(file: string, args: string[], options: object) => unknown>(),
   tools: {
     locate: vi.fn<(name: string) => Promise<Tool | null>>(),
     runTool: vi.fn<(tool: Tool, args: string[], options?: object) => Promise<Ran>>(),
@@ -21,7 +24,7 @@ const { execFile, killTree, locateCommand, tools } = vi.hoisted(() => ({
 
 vi.mock('node:child_process', () => ({ execFile }))
 vi.mock('@harness/proc/cli', () => ({ locateCommand }))
-vi.mock('@harness/proc/kill', () => ({ killTree }))
+vi.mock('@harness/proc/kill', () => ({ killTree, spawnOwned }))
 vi.mock('./tools', () => tools)
 
 const { forgetGitForTests, gitFile, gitGuardEnvironment, guardedArgs, runGit } =
@@ -32,6 +35,23 @@ const { checkoutPullRequest } = await import('./github')
 
 const answer = (_file: string, _args: string[], _options: object, done: Done) => {
   done(null, 'out\n', '')
+}
+
+/** A git that can be called off, as spawnOwned gives it. */
+function ownedGit() {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    exitCode: null as number | null,
+    signalCode: null as string | null,
+  })
+  const end = (code: number | null) => {
+    child.exitCode = code
+    child.signalCode = code === null ? 'SIGTERM' : null
+    child.emit('close', code, child.signalCode)
+  }
+  return { child, end }
 }
 
 const GIT = path.resolve('/tools/git/bin/git.exe')
@@ -96,32 +116,58 @@ describe('host git', () => {
   it('ends git with everything it started when it is called off, and only then', async () => {
     locateCommand.mockResolvedValue(GIT)
     killTree.mockClear()
-    const child = { pid: 1 }
-    let done: Done = () => {}
-    execFile.mockImplementation((_file, _args, _options, ended) => {
-      done = ended
-      return child
-    })
+    const first = ownedGit()
+    spawnOwned.mockReset().mockReturnValue(first.child)
     const stop = new AbortController()
-    const running = runGit(['clone'], { cwd: project, timeout: 1000, signal: stop.signal })
-    await vi.waitFor(() => expect(execFile).toHaveBeenCalledOnce())
+    const running = runGit(['clone'], { cwd: project, timeout: 60_000, signal: stop.signal })
+    await vi.waitFor(() => expect(spawnOwned).toHaveBeenCalledOnce())
+    expect(spawnOwned.mock.calls[0]!.slice(0, 2)).toEqual([GIT, guardedArgs(['clone'])])
+    expect(spawnOwned.mock.calls[0]![2]).toMatchObject({ cwd: project, windowsHide: true })
+    first.child.stderr.write('fatal: ')
     expect(killTree).not.toHaveBeenCalled()
     stop.abort()
-    expect(killTree).toHaveBeenCalledExactlyOnceWith(child)
-    done(new Error('ended'), '', '')
-    await expect(running).rejects.toThrow('ended')
+    expect(killTree).toHaveBeenCalledExactlyOnceWith(first.child)
+    first.end(null)
+    await expect(running).rejects.toMatchObject({
+      message: 'git was called off',
+      stderr: 'fatal: ',
+    })
 
     // One that is over is left alone, and one called off before it starts never starts.
-    execFile.mockClear()
-    execFile.mockImplementation(answer)
+    const second = ownedGit()
+    spawnOwned.mockReset().mockReturnValue(second.child)
     const later = new AbortController()
-    await runGit(['status'], { cwd: project, timeout: 1000, signal: later.signal })
+    const done = runGit(['status'], { cwd: project, timeout: 60_000, signal: later.signal })
+    await vi.waitFor(() => expect(spawnOwned).toHaveBeenCalledOnce())
+    second.child.stdout.write('out\n')
+    second.end(0)
+    await expect(done).resolves.toEqual({ stdout: 'out\n', stderr: '' })
     later.abort()
     expect(killTree).toHaveBeenCalledOnce()
     await expect(
-      runGit(['status'], { cwd: project, timeout: 1000, signal: later.signal }),
+      runGit(['status'], { cwd: project, timeout: 60_000, signal: later.signal }),
     ).rejects.toThrow()
-    expect(execFile).toHaveBeenCalledOnce()
+    expect(spawnOwned).toHaveBeenCalledOnce()
+  })
+
+  it('ends one that can be called off when it takes too long, and passes a failure on', async () => {
+    locateCommand.mockResolvedValue(GIT)
+    killTree.mockClear()
+    const { signal } = new AbortController()
+    const slow = ownedGit()
+    spawnOwned.mockReset().mockReturnValue(slow.child)
+    const running = runGit(['clone'], { cwd: project, timeout: 20, signal })
+    await vi.waitFor(() => expect(killTree).toHaveBeenCalledExactlyOnceWith(slow.child))
+    slow.end(null)
+    await expect(running).rejects.toThrow('git took too long')
+
+    const failing = ownedGit()
+    spawnOwned.mockReset().mockReturnValue(failing.child)
+    const refused = runGit(['clone'], { cwd: project, timeout: 60_000, signal })
+    await vi.waitFor(() => expect(spawnOwned).toHaveBeenCalledOnce())
+    failing.child.stderr.write('fatal: no such repository')
+    failing.end(128)
+    await expect(refused).rejects.toMatchObject({ code: 128, stderr: 'fatal: no such repository' })
   })
 
   it('looks again after git was not found', async () => {

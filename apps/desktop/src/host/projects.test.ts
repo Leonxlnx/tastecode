@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,7 +81,7 @@ describe('a clone that is called off', () => {
         }),
     )
     const cloning = cloneProject(parent, 'https://example.invalid/repo.git', undefined, stop.signal)
-    expect(existsSync(path)).toBe(true)
+    await vi.waitFor(() => expect(existsSync(join(path, '.git'))).toBe(true))
     stop.abort()
     await expect(cloning).resolves.toEqual({ error: 'The clone was cancelled.' })
     expect(existsSync(path)).toBe(false)
@@ -100,6 +100,38 @@ describe('a clone that is called off', () => {
       cloneProject(parent, 'https://example.invalid/repo.git', undefined, stop.signal),
     ).resolves.toEqual({ error: 'The clone was cancelled.' })
     expect(existsSync(path)).toBe(false)
+  })
+
+  // The first git's helper went on after the cancel; when it gave up, the folder of the
+  // second clone was removed with the work in it.
+  it('leaves a second clone made in the same place alone, however late the first one ends', async () => {
+    const url = 'https://example.invalid/repo.git'
+    const stop = new AbortController()
+    const path = join(parent, 'repo')
+    let giveUp = () => {}
+    runGit.mockImplementationOnce(
+      () => new Promise((_done, fail) => (giveUp = () => fail(new Error('ended')))),
+    )
+    const first = cloneProject(parent, url, undefined, stop.signal)
+    await vi.waitFor(() => expect(runGit).toHaveBeenCalledOnce())
+    stop.abort()
+
+    // Its folder holds the place while its git may still write there.
+    await expect(cloneProject(parent, url)).resolves.toEqual({ error: 'repo is already there.' })
+    expect(runGit).toHaveBeenCalledOnce()
+
+    // The folder went some other way, and the place was taken again.
+    rmSync(path, { recursive: true })
+    await new Promise((done) => setTimeout(done, 50))
+    runGit.mockImplementationOnce(async () => {
+      half(path)
+      return { stdout: '', stderr: '' }
+    })
+    await expect(cloneProject(parent, url)).resolves.toEqual({ path })
+    writeFileSync(join(path, 'my-work.txt'), 'work')
+    giveUp()
+    await expect(first).resolves.toEqual({ error: 'The clone was cancelled.' })
+    expect(readdirSync(path).sort()).toEqual(['.git', 'my-work.txt'])
   })
 
   it('never touches a folder that was there before', async () => {
@@ -138,6 +170,24 @@ describe('a clone that fails', () => {
     await expect(cloneProject(parent, 'https://example.invalid/repo.git')).resolves.toEqual({
       error: "'https://example.invalid/repo.git' does not appear to be a git repository",
     })
+  })
+
+  it('leaves no empty folder behind, so the same clone can be tried again', async () => {
+    runGit.mockRejectedValue(Object.assign(new Error('git failed'), { stderr: 'fatal: no\n' }))
+    const url = 'https://example.invalid/repo.git'
+    await expect(cloneProject(parent, url)).resolves.toEqual({ error: 'no' })
+    expect(readdirSync(parent)).toEqual([])
+  })
+
+  it('keeps what git kept of a clone it could not finish writing', async () => {
+    const path = join(parent, 'repo')
+    runGit.mockImplementation(async () => {
+      mkdirSync(join(path, '.git'))
+      throw Object.assign(new Error('git failed'), { stderr: 'fatal: unable to checkout\n' })
+    })
+    const url = 'https://example.invalid/repo.git'
+    await expect(cloneProject(parent, url)).resolves.toEqual({ error: 'unable to checkout' })
+    expect(readdirSync(path)).toEqual(['.git'])
   })
 
   it('falls back to the last line when git printed no fatal line', async () => {
