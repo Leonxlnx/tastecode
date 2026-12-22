@@ -1,10 +1,20 @@
 /** What New chat's two looks share of a chat: its mark, its name for a screen reader, its line. */
-import { logoFor } from '../../agents'
+import { logoFor, useAgents } from '../../agents'
 import { FailedIcon } from '../../icons'
 import { ProviderLogo } from '../../ProviderLogo'
 import type { HomeEntry } from './data'
 import type { Reason } from './order'
 import { REASON_WORDS } from './words'
+
+/** Which agent works on it: the sidebar's mark (WorkingMark.tsx), at rest. */
+function AgentMark({ id }: { id: string }) {
+  const { agents } = useAgents()
+  return (
+    <span className="f-home__agent" aria-hidden>
+      <ProviderLogo src={logoFor(agents.find((one) => one.id === id) ?? { id })} />
+    </span>
+  )
+}
 
 /** Its state: the sidebar's own dot and marks, with the word. Nothing here moves. */
 export function Mark({ reason, agent }: { reason: Reason; agent?: string }) {
@@ -13,11 +23,7 @@ export function Mark({ reason, agent }: { reason: Reason; agent?: string }) {
     <span className="f-home__mark" data-reason={reason}>
       {reason === 'news' && <span className="yl-dot" aria-hidden />}
       {reason === 'failed' && <FailedIcon size={13} />}
-      {reason === 'running' && agent && (
-        <span className="f-home__agent" aria-hidden>
-          <ProviderLogo src={logoFor({ id: agent })} />
-        </span>
-      )}
+      {reason === 'running' && agent && <AgentMark id={agent} />}
       {REASON_WORDS[reason]}
     </span>
   )

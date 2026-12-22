@@ -173,6 +173,9 @@ export function bandPath({ cx, cy }: HomeLayout, band: HomeBand, foot: number): 
   return `M0 ${cy - b}H${cx}A${b} ${b} 0 0 1 ${cx + b} ${cy}V${foot}H${cx + a}V${cy}A${a} ${a} 0 0 0 ${cx} ${cy - a}H0Z`
 }
 
+/** How much of its size the first title keeps at least, to stay the largest on one line. */
+const NEAR = 0.8
+
 export interface TitleFit {
   size: number
   lines: 1 | 2
@@ -180,8 +183,9 @@ export interface TitleFit {
 
 /**
  * How a title stands on its band: at the band's size on one line; else at the next of the page's
- * sizes that holds it, on one line or, where the band is high enough, on two. Never a size of its
- * own, so a page has three at most. `width` and `word`: the title's width and its longest word's at a size of 1.
+ * sizes that holds it, on one line or, where the band is high enough, on two. Only the first title,
+ * whose size no other has, takes one in between: a page still has three at most. `width` and
+ * `word`: the title's width and its longest word's at a size of 1.
  */
 export function fitTitle(
   layout: HomeLayout,
@@ -191,6 +195,8 @@ export function fitTitle(
 ): TitleFit {
   const { column } = layout
   if (width * band.title <= column) return { size: band.title, lines: 1 }
+  const near = Math.floor(column / width)
+  if (band.index === 0 && near >= band.title * NEAR) return { size: near, lines: 1 }
   const smaller = [...new Set(layout.bands.map((one) => one.title))].filter(
     (size) => size < band.title,
   )

@@ -141,6 +141,11 @@ describe('a title on its band', () => {
     expect(fit(first, 'Hero copy variations')).toEqual({ size: 72, lines: 1 })
   })
 
+  it('keeps the first one the largest when it nearly fits', () => {
+    expect(fit(first, 'Audit the sidebar spacing')).toEqual({ size: 59, lines: 1 })
+    expect(fit(third, 'x'.repeat(42))).toEqual({ size: 36, lines: 1 })
+  })
+
   it('takes the next size when that holds it, on one line or on two', () => {
     expect(fit(first, 'Soften the prompt bar focus')).toEqual({ size: 48, lines: 1 })
     expect(fit(first, 'Soften the prompt bar focus ring')).toEqual({ size: 48, lines: 2 })
@@ -155,9 +160,12 @@ describe('a title on its band', () => {
     expect(fit(third, 'x'.repeat(80))).toEqual({ size: 36, lines: 1 })
   })
 
-  it('only uses the three sizes', () => {
+  it('only uses the three sizes, the first near its own', () => {
     for (let length = 1; length < 120; length++)
-      for (const band of layout.bands)
-        expect([72, 48, 36]).toContain(fit(band, 'word '.repeat(length / 5 + 1).trim()).size)
+      for (const band of layout.bands) {
+        const { size } = fit(band, 'word '.repeat(length / 5 + 1).trim())
+        if (band === first && size > 48) expect(size).toBeGreaterThanOrEqual(72 * 0.8)
+        else expect([72, 48, 36]).toContain(size)
+      }
   })
 })

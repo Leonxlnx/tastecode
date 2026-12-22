@@ -377,7 +377,6 @@
   display: block;
   width: 1em;
   height: 1em;
-  background: currentColor;
 }
 
 /* What the agent said last: always on a chat that wants you, on the others when you come near. */
@@ -405,12 +404,15 @@
   border: 0;
   outline: none;
   background: none;
-  box-shadow: 0 2px 0 rgb(var(--f-ink) / 70%);
   color: rgb(var(--f-ink));
   font: inherit;
   font-weight: 500;
   letter-spacing: -0.032em;
   user-select: text;
+}
+
+.f-home__rename::selection {
+  background: rgb(var(--f-ink) / 24%);
 }
 
 /* A title's hint also comes with the keyboard. */
@@ -581,6 +583,10 @@
   flex: none;
   color: var(--nd-text-2);
   font-variant-numeric: tabular-nums;
+}
+
+.f-home__quiet .f-home__rename::selection {
+  background: rgb(var(--yl-fg) / 18%);
 }
 
 .f-home__quiet .f-home__rename {
