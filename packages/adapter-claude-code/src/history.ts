@@ -1403,11 +1403,7 @@ export function createClaudeHistorySource(
   const subagents: SubagentCache = { files: new Map(), reading: new Map(), agents: new Map() }
   const worker = options.readWorker ?? {
     fromBytes: WORKER_READ_BYTES,
-    // As the module itself: from the sources (`pnpm dev`) there is no built worker beside it.
-    url: new URL(
-      `./history-worker.${import.meta.url.endsWith('.ts') ? 'ts' : 'js'}`,
-      import.meta.url,
-    ),
+    url: new URL('./history-worker.js', import.meta.url),
   }
   const workers = new Set<Worker>()
   // Set by dispose: a read still validating its transcript then starts no worker.

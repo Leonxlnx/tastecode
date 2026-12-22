@@ -10,7 +10,7 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b tsconfig.test.json",
-    "dev": "tsx watch --conditions=@harness/source src/main.ts",
+    "dev": "tsx watch --conditions=@harness/source --import ../../tools/scripts/worker-sources.js src/main.ts",
     "start": "node dist/main.js",
     "test": "vitest run"
   },

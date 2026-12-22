@@ -1,7 +1,8 @@
 /**
- * Lets a worker thread that a test starts run this repository's TypeScript sources. Vitest
- * compiles what the test itself imports, but a `new Worker(...)` is plain Node: it knows
- * neither `./history.js` for history.ts nor TypeScript that has to be turned into code.
+ * Lets worker threads run this repository's TypeScript sources: preloaded with `--import` by
+ * the tests and by the dev server. Vitest and tsx compile what the main thread imports, but a
+ * `new Worker(...)` is plain Node: it knows neither `./history.js` for history.ts nor
+ * TypeScript that has to be turned into code.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'

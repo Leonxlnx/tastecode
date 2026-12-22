@@ -52,7 +52,7 @@ export function packageTests(configUrl) {
       expect: { poll: { timeout: TIMEOUT_MS / 2 } },
       provide: { packageRoot },
       setupFiles: [path.join(here, 'setup.js')],
-      execArgv: ['--import', pathToFileURL(path.join(here, 'worker-sources.js')).href],
+      execArgv: ['--import', pathToFileURL(path.join(here, '../scripts/worker-sources.js')).href],
     },
   }
 }
