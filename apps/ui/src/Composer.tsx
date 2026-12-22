@@ -435,19 +435,22 @@ export function Composer({
     place: () => placeFor(),
   })
 
+  // Opened from New chat, whose box stands elsewhere: this one is in its place at once and comes up
+  // there, with the last few pixels of the way. Nothing slides across the page.
   useLayoutEffect(() => {
     const from = boxCameFrom()
     const box = form.current
     if (!chat || !from || !box) return
     field.current?.focus({ preventScroll: true })
-    const to = box.getBoundingClientRect()
-    const dx = from.left - to.left
-    const dy = from.top - to.top
-    if (reducedMotion() || Math.hypot(dx, dy) < 1) return
-    box.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
-      duration: 460,
-      easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
-    })
+    if (reducedMotion()) return
+    const down = from.top < box.getBoundingClientRect().top ? -1 : 1
+    box.animate(
+      [
+        { opacity: 0, translate: `0 ${10 * down}px` },
+        { opacity: 1, translate: '0 0' },
+      ],
+      { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' },
+    )
   }, [])
 
   useLayoutEffect(() => {

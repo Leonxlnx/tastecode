@@ -57,12 +57,28 @@ describe('a title on its way to its chat', () => {
   it('goes to the title at the top of the chat, as a copy that is then gone', async () => {
     flyTitle(find('.f-home__title')!)
     expect(find('.nd > .f-home-flight')!.textContent).toBe('A chat')
-    find('.nd-body')!.innerHTML = '<div class="yl-thread__title">A chat</div>'
+    find('.nd-body')!.innerHTML =
+      '<header><div class="yl-thread__title">A chat</div><i>website</i></header>'
     await frame()
     await frame()
-    expect(ends).toHaveLength(3)
+    // One copy as the band has it, one as the chat has it: the second is there at the end.
+    expect(document.querySelectorAll('.f-home-flight')).toHaveLength(2)
     await settle()
     expect(find('.f-home-flight')).toBeNull()
+  })
+
+  it('leaves the band its title, also when the page stays where it is', async () => {
+    const title = find('.f-home__title')!
+    find('.nd')!.insertAdjacentHTML(
+      'beforeend',
+      '<div class="nd-body" data-on=""><h1 class="yl-thread__title">A chat</h1></div>',
+    )
+    flyTitle(title)
+    expect(title.style.opacity).toBe('0')
+    await frame()
+    await frame()
+    await settle()
+    expect(title.style.opacity).toBe('')
   })
 
   it('gives up on a chat that does not come, and shows the band’s title again', async () => {
