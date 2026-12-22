@@ -2,7 +2,8 @@
  * The groups of parallel runs the window shows (the right panel's Runs): read from the
  * server's `runGroups.list` for one folder, read again every two seconds while a run of
  * them still works and the pane is up, and replaced at once by what Start, Stop and Keep
- * answer. One copy per window, so the chat box and the pane see the same groups.
+ * answer. A Start, Stop or Keep that failed may have changed the group before it did, so the
+ * groups are read again then. One copy per window, so the chat box and the pane see the same.
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRunState } from '@yolren/contracts'
@@ -21,15 +22,24 @@ function set(next: State) {
   for (const listener of listeners) listener()
 }
 
+/** What the window knows now. */
+export const shownGroups = (): State => state
+
 const BUSY: ReadonlySet<ParallelRunState> = new Set(['starting', 'working', 'needs_you'])
 
 export const runBusy = (state: ParallelRunState) => BUSY.has(state)
 export const groupBusy = (group: ParallelGroup) => group.runs.some((run) => runBusy(run.state))
 
-/** Read the folder's groups now. */
+/** Read the folder's groups now. A read that failed leaves the groups it already knows. */
 export async function readGroups(cwd: string): Promise<void> {
   const answer = await request((id) => ({ type: 'parallel.list', id, cwd }), 'parallel.groups')
-  set({ cwd, groups: answer.groups, ...(answer.error ? { error: answer.error } : {}) })
+  if (answer.error) set({ cwd, groups: state.cwd === cwd ? state.groups : [], error: answer.error })
+  else set({ cwd, groups: answer.groups })
+}
+
+/** Read again after a request that failed, unless another folder is shown by now. */
+export function readAfterFailure(cwd: string | null = state.cwd): void {
+  if (cwd !== null && (state.cwd === null || state.cwd === cwd)) void readGroups(cwd)
 }
 
 /** Put one group the server just answered with in place (or first, when it is new). */
@@ -47,6 +57,7 @@ export function putGroup(group: ParallelGroup): void {
 export async function stopGroup(group: string): Promise<string | undefined> {
   const answer = await request((id) => ({ type: 'parallel.stop', id, group }), 'parallel.stopped')
   if (answer.group) putGroup(answer.group)
+  else readAfterFailure()
   return answer.error
 }
 
@@ -61,6 +72,7 @@ export async function keepRun(
     'parallel.kept',
   )
   if (answer.group) putGroup(answer.group)
+  else readAfterFailure()
   return answer.error
 }
 
@@ -73,7 +85,8 @@ export function useRunGroups(cwd: string | null, active: boolean): State {
     },
     () => state,
   )
-  const busy = shown.cwd === cwd && shown.groups.some(groupBusy)
+  // A read that failed is tried again too, or the pane would stay on what it last knew.
+  const busy = shown.cwd === cwd && (!!shown.error || shown.groups.some(groupBusy))
   useEffect(() => {
     if (!cwd || !active) return
     void readGroups(cwd)

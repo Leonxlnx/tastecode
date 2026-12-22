@@ -20,7 +20,7 @@ import type {
 } from '@yolren/contracts'
 import { host, request } from '../../host'
 import { askPanel } from '../links/open'
-import { putGroup } from './store'
+import { putGroup, readAfterFailure } from './store'
 
 /** What a run named by model is matched on. */
 type ModelName = Pick<AgentModel, 'id' | 'name'>
@@ -120,6 +120,8 @@ export async function runParallel(
       }),
       'parallel.removed',
     )
+    if (removed.group) putGroup(removed.group)
+    else readAfterFailure(here.cwd)
     return removed.group ? groupLines(removed.group) : (removed.error ?? '')
   }
   const starting = /^(\S+)\s+([\s\S]+)$/.exec(words)
@@ -149,7 +151,10 @@ export async function runParallel(
     }),
     'parallel.started',
   )
-  if (!started.group) return started.error ?? ''
+  if (!started.group) {
+    readAfterFailure(here.cwd)
+    return started.error ?? ''
+  }
   putGroup(started.group)
   // Followed, compared and kept in the panel's Runs; the note stays short.
   const shown = askPanel({ tool: 'runs' })
