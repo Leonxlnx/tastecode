@@ -558,6 +558,49 @@ describe('ACP approval lifecycle', () => {
   })
 })
 
+describe('what an ACP permission request asks', () => {
+  const asked = (events: DomainEvent[]) =>
+    events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+
+  // The card and the list of waiting asks read a command ask's words from `command` alone.
+  it.each(['fetch', 'other', 'switch_mode', 'read', 'search', 'think', 'execute'] as const)(
+    'puts the words of a %s ask where a command card reads them',
+    async (kind) => {
+      const { adapter, events } = await startedAdapter('ask')
+      void activeRpc().requestPermission(kind, { title: 'Fetch: https://example.com' })
+      expect(asked(events)).toEqual([
+        expect.objectContaining({ kind: 'command', command: 'Fetch: https://example.com' }),
+      ])
+      await adapter.dispose()
+    },
+  )
+
+  it.each(['edit', 'delete', 'move'] as const)('names the file of a %s ask', async (kind) => {
+    const { adapter, events } = await startedAdapter('ask')
+    void activeRpc().requestPermission(kind, { title: 'notes.txt' })
+    expect(asked(events)).toEqual([
+      expect.objectContaining({ kind: 'file_change', path: 'notes.txt' }),
+    ])
+    await adapter.dispose()
+  })
+
+  it('takes kind and title from the call when the request repeats neither', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    activeRpc().sessionUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-1',
+      title: 'npm publish',
+      kind: 'execute',
+      status: 'pending',
+    })
+    void activeRpc().requestPermission('execute', { title: null, kind: null })
+    expect(asked(events)).toEqual([
+      expect.objectContaining({ kind: 'command', command: 'npm publish' }),
+    ])
+    await adapter.dispose()
+  })
+})
+
 describe('ACP spec-valid null fields', () => {
   it('asks about a permission request whose optional tool fields are null', async () => {
     const { adapter, events } = await startedAdapter('ask')

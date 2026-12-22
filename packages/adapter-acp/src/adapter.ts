@@ -25,7 +25,7 @@ import {
 } from '@harness/proc'
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
-import { optionFor, type PermissionOption } from './approvals.js'
+import { askedFor, optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
 import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import { Streamer } from './events.js'
@@ -974,7 +974,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       respond({ outcome: { outcome: 'cancelled' } })
       return
     }
-    const call = request.toolCall ?? {}
+    let call = request.toolCall ?? {}
     // Never replace a pending responder: two requests sharing a tool call id,
     // or arriving without one in the same millisecond, left the first one
     // unanswered and the agent blocked on it.
@@ -989,11 +989,16 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // command shows up as an anonymous "tool". A proposed edit is kept too, and
     // reaches the turn diff only if the call completes.
     if (call.toolCallId) {
-      this.#streamer?.note(call.toolCallId, {
-        ...(call.kind ? { kind: call.kind } : {}),
-        ...(call.title ? { title: call.title } : {}),
-        ...(call.content ? { content: call.content } : {}),
-      })
+      // The request may name only what changed since the call started, so what an
+      // earlier frame said of the call says what is asked here too.
+      call = {
+        ...call,
+        ...this.#streamer.note(call.toolCallId, {
+          ...(call.kind ? { kind: call.kind } : {}),
+          ...(call.title ? { title: call.title } : {}),
+          ...(call.content ? { content: call.content } : {}),
+        }),
+      }
     }
 
     const auto = this.#autoDecision(call)
@@ -1011,21 +1016,17 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#optionsById.set(id, options)
     this.#callsById.set(id, call)
 
-    // Deletes and moves are file work, not commands — typing them as
-    // 'command' rendered an approval card with an empty command field.
-    const kind =
-      call.kind === 'execute'
-        ? ('command' as const)
-        : call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move'
-          ? ('file_change' as const)
-          : ('command' as const)
+    // Deletes and moves are file work, not commands. Everything else (a fetch, an MCP
+    // tool, a read) is asked as a command, and a card reads that kind's text from
+    // `command` alone: in `path` it stayed empty and nobody saw what they allowed.
+    const asked = askedFor(call)
     this.emit('event', {
       type: 'approval.requested',
       request: {
         id,
-        kind,
-        // The title is what the agent says it wants to do, shown verbatim.
-        ...(call.kind === 'execute' ? { command: call.title } : { path: call.title }),
+        ...(call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move'
+          ? { kind: 'file_change' as const, path: asked }
+          : { kind: 'command' as const, command: asked }),
         createdAt: Date.now(),
       },
     })

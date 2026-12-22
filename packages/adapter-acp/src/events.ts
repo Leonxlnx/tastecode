@@ -32,6 +32,9 @@ type ToolState = {
   search?: WebSearch
 }
 
+/** What a tool call does, as far as its frames have said. */
+type NamedCall = { kind?: ToolKind; title?: string }
+
 type WebSearch = { query?: string; sources?: string[] }
 
 export class Streamer {
@@ -81,21 +84,17 @@ export class Streamer {
    * A call that needs permission is described only in the permission request,
    * which is a JSON-RPC request rather than a session update. Its first and
    * only update is the completion, and that one carries no kind or title.
+   * Returns what is known of the call now, with what earlier frames said.
    */
-  note(
-    toolCallId: string,
-    fields: { kind?: ToolKind; title?: string; content?: ToolCallContent[] },
-  ): void {
+  note(toolCallId: string, fields: { content?: ToolCallContent[] } & NamedCall): NamedCall {
     const proposed = diffParts(fields.content)
     if (proposed.length > 0) this.#proposed.set(toolCallId, proposed)
     const known = this.#call(toolCallId, true)
     const kind = fields.kind ?? known.kind
     const title = fields.title ?? known.title
-    this.#tools.set(toolCallId, {
-      itemId: known.itemId,
-      ...(kind ? { kind } : {}),
-      ...(title ? { title } : {}),
-    })
+    const named = { ...(kind ? { kind } : {}), ...(title ? { title } : {}) }
+    this.#tools.set(toolCallId, { itemId: known.itemId, ...named })
+    return named
   }
 
   /** Called when a turn ends, so the next one does not append to a stale item. */
