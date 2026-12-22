@@ -215,7 +215,8 @@ import {
   isEmptyInboxProjection,
   type InboxProjection,
 } from './inbox-projection.js'
-import { storeLocation } from './data-location.js'
+import { dataFolder } from './data-location.js'
+import { limitTurnDiff, MAX_TURN_DIFF_CHARS } from './turn-diff-limit.js'
 
 type RecordedEventHandler = (
   threadId: string,
@@ -277,12 +278,6 @@ const MODEL_WINDOW_WAIT_MS = 2_000
  * longer lets the send through, as a failed read does.
  */
 const LAUNCH_SIGN_IN_WAIT_MS = 20_000
-/**
- * A turn diff built from a checkpoint is kept in the chat's log like an
- * agent's own. One that grew past this (generated files, a vendored folder)
- * is left out rather than stored with every replay of the chat.
- */
-const MAX_CHECKPOINT_TURN_DIFF_CHARS = 4 * 1024 * 1024
 /** Each file is one pathspec on the git command line, which Windows caps at 32k characters. */
 const MAX_CHECKPOINT_TURN_DIFF_FILES = 200
 
@@ -320,7 +315,14 @@ type PendingTurnStart = {
   /** How many Stops the chat had been asked for when this turn's prompt was sent. */
   stopsBefore: number
 }
-type QueueDrain = { queueId: string; completedTurnId?: string }
+type QueueDrain = {
+  queueId: string
+  completedTurnId?: string
+  /** A Stop came while the prompt was on its way: should it come back, it waits for the user. */
+  stoppedBy?: StopCause
+  /** The session its turn needed in place of the attached one, or why there is none. */
+  replaced?: { entry: AttachedThreadRuntime } | { failed: string }
+}
 /** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
 const TASK_DESCRIPTION_MAX = 2000
 /** A background task's description within that bound: cut on a character boundary, with an ellipsis. */
@@ -335,7 +337,21 @@ function fitTaskDescription(text: string): string {
 /** Who asked a Stop, for the queue's log lines: client is a client's thread.interrupt (the
     window's Stop, or any other client). */
 type StopCause = string
-type TurnStartBarrier = { done: Promise<void>; release: () => void; turnCompleted?: boolean }
+type TurnStartBarrier = {
+  done: Promise<void>
+  release: () => void
+  /** Set while the agent is asked: fails the start, as a Stop gives up on its answer. */
+  abandon?: (error: Error) => void
+  /** The turn that agent had begun without answering, when it had. */
+  abandonedTurnId?: string
+  turnCompleted?: boolean
+}
+/** A Stop's limit on how long it waits for the turn it is for to start. */
+type OverdueStart = {
+  /** Set once the limit has ended the agent: the end of its process. */
+  stopped?: Promise<void>
+  clear: () => void
+}
 /** How a prompt still on its way to its session hears a Stop; set once it starts listening. */
 type PromptStopListener = { cancel?: (error: Error) => void; cancelled?: Promise<never> }
 /** A turn Stop already ended for the user, while its agent has not reported its end yet. */
@@ -976,7 +992,7 @@ export class Orchestrator {
     )
     this.#worktreeRoot =
       handlers.worktreeRoot ??
-      (process.env['HARNESS_WORKTREE_DIR'] || path.join(path.dirname(storeLocation()), 'trees'))
+      (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
     this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
     this.#onEvent = handlers.onEvent
@@ -3989,9 +4005,19 @@ export class Orchestrator {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
     if (this.#failedCarries.has(threadId) && !this.isTurnRunning(threadId)) {
-      // Stopping it starts a fresh session, which the handover reaches.
-      await this.#disposeThreadRuntime(threadId, 'disconnect')
-      await this.#ensureThread(threadId, options)
+      // Stopping it starts a fresh session, which the handover reaches. A queued prompt this
+      // sends stays claimed by its drain meanwhile.
+      const draining = this.#drainingQueues.get(threadId)
+      const stopped = this.#disposeThreadRuntime(threadId, 'disconnect')
+      if (draining) this.#drainingQueues.set(threadId, draining)
+      try {
+        await stopped
+        await this.#ensureThread(threadId, options)
+      } catch (error) {
+        if (draining) draining.replaced = { failed: errorMessage(error) }
+        throw error
+      }
+      if (draining) draining.replaced = { entry: this.#get(threadId) }
     }
     const entry = this.#get(threadId)
     // A plan turn runs only where the engine declared how; an `instructed` one carries the
@@ -4036,6 +4062,19 @@ export class Orchestrator {
       }),
       release: () => releaseTurnStart(),
     }
+    /** The agent's answer, or the end of the wait for it when a Stop gives up on it. */
+    const answered = <T>(answer: Promise<T>) =>
+      new Promise<T>((resolve, reject) => {
+        const end = (settle: () => void) => {
+          delete turnStartBarrier.abandon
+          settle()
+        }
+        turnStartBarrier.abandon = reject
+        answer.then(
+          (value) => end(() => resolve(value)),
+          (error: unknown) => end(() => reject(error)),
+        )
+      })
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
     const disposeGeneration = this.#disposeGeneration
     let lostTasks: readonly string[] | undefined
@@ -4053,7 +4092,7 @@ export class Orchestrator {
       // Changing a turn setting can replace the process. Its lost work belongs on this prompt.
       const preparation = entry.session.prepareTurn?.(threadId, options)
       if (preparation) {
-        await preparation
+        await answered(preparation)
         if (this.#threads.get(threadId) !== entry || panicGeneration !== this.#panicGeneration) {
           throw new Error('turn cancelled during provider configuration')
         }
@@ -4102,7 +4141,7 @@ export class Orchestrator {
               continuation ? await this.#promptWithEarlierChat(threadId, prompt) : prompt,
             )
       this.#notePromptWrapping(threadId, sent !== text)
-      const turnId = await entry.session.sendTurn(threadId, sent, attachments, options)
+      const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
       lostTasks = undefined
       if (panicGeneration !== this.#panicGeneration) {
@@ -4130,6 +4169,8 @@ export class Orchestrator {
       }
       return turnId
     } catch (error) {
+      // The agent had begun the turn a Stop ended with it: the prompt was sent, and is recorded.
+      if (turnStartBarrier.abandonedTurnId !== undefined) return turnStartBarrier.abandonedTurnId
       if (
         lostTasks &&
         this.#disposeGeneration === disposeGeneration &&
@@ -4448,6 +4489,8 @@ export class Orchestrator {
 
   /** A Stop holds what waits in the chat's queue until the user sends again. */
   #holdQueue(threadId: string, by: StopCause): void {
+    const draining = this.#drainingQueues.get(threadId)
+    if (draining) draining.stoppedBy ??= by
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
     this.#heldQueues.add(threadId)
     const count = this.#queueEntries(threadId).length
@@ -4458,6 +4501,7 @@ export class Orchestrator {
 
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
+    delete this.#drainingQueues.get(threadId)?.stoppedBy
     if (!this.#heldQueues.has(threadId)) return
     this.#heldQueues.delete(threadId)
     this.#logQueue(
@@ -4465,6 +4509,19 @@ export class Orchestrator {
       `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,
     )
     // Always told: the window stops saying they wait for the user, whatever the agent can steer.
+    this.#pushQueue(threadId)
+  }
+
+  /**
+   * A prompt claimed for dispatch or steering has not been accepted yet, and its drain gives
+   * up once the runtime is gone. Return it to the queue before the runtime goes, or it stays
+   * hidden until a restart runs it.
+   */
+  #returnClaimedPrompt(threadId: string): void {
+    const draining = this.#drainingQueues.get(threadId)
+    if (!draining || !this.#store.restoreQueuedTurn(threadId, draining.queueId)) return
+    this.#reloadQueueEntries(threadId, this.#queuedTurns.get(threadId) ?? [])
+    if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
     this.#pushQueue(threadId)
   }
 
@@ -4622,6 +4679,7 @@ export class Orchestrator {
       // The empty array may have been evicted or replaced while steering.
       // Reload durable order so prompts added or moved meanwhile stay intact.
       this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), item])
+      if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
       this.#notifyQueue(threadId)
     }
     try {
@@ -4683,7 +4741,14 @@ export class Orchestrator {
       // Codex repeats the whole unchanged turn patch after most items. Each
       // copy would be another full patch in the log that replay then discards.
       const recorded = this.#recordedTurnDiffs.get(threadId)
-      if (recorded?.turnId === event.turnId && recorded.diff === event.diff) return
+      const diff = limitTurnDiff(event.diff)
+      if (recorded?.turnId === event.turnId && recorded.diff === diff) return
+      if (diff !== event.diff) {
+        this.#onLog(`Turn patch cut to its smaller files: ${event.diff.length} characters`)
+        // An empty patch would say that the turn's changes were undone.
+        if (!diff) return
+        event = { ...event, diff }
+      }
     }
     if ((event.type === 'item.started' || event.type === 'item.completed') && event.item.subagent)
       this.#noteEngineSubagent(threadId, event.item)
@@ -5540,7 +5605,7 @@ export class Orchestrator {
     return openInFreshFolder(
       this.#limitResets,
       key,
-      this.#limitResetRoot ?? path.dirname(storeLocation()),
+      this.#limitResetRoot ?? dataFolder(),
       (folder) => this.#terminals.run(`reset:${key}`, command, folder, columns, rows, environment),
       closed,
       { log: (line) => this.#onLog(line) },
@@ -5553,11 +5618,9 @@ export class Orchestrator {
    */
   sweepLimitResetFolders(): number {
     try {
-      return sweepResetFolders(
-        this.#limitResetRoot ?? path.dirname(storeLocation()),
-        this.#limitResets.folders,
-        { log: (line) => this.#onLog(line) },
-      )
+      return sweepResetFolders(this.#limitResetRoot ?? dataFolder(), this.#limitResets.folders, {
+        log: (line) => this.#onLog(line),
+      })
     } catch {
       // No data folder to read: nothing of ours to sweep.
       return 0
@@ -5788,6 +5851,13 @@ export class Orchestrator {
     this.#drainingQueues.set(threadId, draining)
     this.#notifyQueue(threadId)
     const generation = this.#panicGeneration
+    const disposeGeneration = this.#disposeGeneration
+    /** Whether the chat still has the session this prompt goes to. */
+    const attached = () => {
+      const current = this.#threads.get(threadId)
+      if (!draining.replaced) return current === entry
+      return 'entry' in draining.replaced && current === draining.replaced.entry
+    }
     let drainNext = false
     // A Creatify prompt is recorded by TasteCode in any case; its record then
     // also takes it off the queue, so a start that fails after the record
@@ -5814,11 +5884,11 @@ export class Orchestrator {
             }
           : undefined,
       )
-      if (this.#threads.get(threadId) !== entry) return
+      if (!attached()) return
       if (generation !== this.#panicGeneration) {
         // A panic landed while the adapter call was in flight: the user said
         // stop-everything, so this turn must neither run on nor re-queue.
-        await entry.session.interrupt(threadId)
+        await this.#threads.get(threadId)?.session.interrupt(threadId)
         return
       }
       if (!submissionId && !this.#store.completeQueuedTurn(threadId, next.id)) return
@@ -5831,7 +5901,9 @@ export class Orchestrator {
       // drain was blocked by this dispatch, so retry after releasing the latch.
       drainNext = draining.completedTurnId === turnId && !this.isTurnRunning(threadId)
     } catch {
-      if (this.#threads.get(threadId) !== entry) return
+      const failed =
+        draining.replaced && 'failed' in draining.replaced ? draining.replaced.failed : undefined
+      if (failed === undefined && !attached()) return
       // After a panic the queue was emptied on purpose; putting the grabbed
       // prompt back would resurrect it.
       let restored = false
@@ -5841,7 +5913,14 @@ export class Orchestrator {
           // An empty cached array can be evicted while the send is pending.
           // Restore from storage so newer queued prompts remain visible.
           this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), next])
-          this.#notifyQueue(threadId)
+          if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
+          if (failed === undefined) this.#notifyQueue(threadId)
+          else {
+            this.#pushQueue(threadId)
+            // A Stop that ended the start needs no word: its prompts wait for the user.
+            if (!draining.stoppedBy && disposeGeneration === this.#disposeGeneration)
+              this.#reportQueueNotResumed(threadId, failed)
+          }
         }
       }
       this.#onLog(
@@ -6024,7 +6103,7 @@ export class Orchestrator {
     try {
       const diff = await patchSince(start.repoPath, start.commit, files)
       if (!diff) return
-      if (diff.length > MAX_CHECKPOINT_TURN_DIFF_CHARS) {
+      if (diff.length > MAX_TURN_DIFF_CHARS) {
         this.#onLog(`Turn diff from checkpoint left out: ${diff.length} characters`)
         return
       }
@@ -6526,16 +6605,22 @@ export class Orchestrator {
       // start or queue first. The queue is held meanwhile: a turn that ends in
       // the wait must not start a queued prompt that the Stop then catches.
       this.#holdQueue(threadId, by)
-      await Promise.allSettled(incoming)
-      // Nothing goes out on its own after a Stop: what waits in the queue now
-      // waits for the user, not for the stopped turn to end.
-      this.#holdQueue(threadId, by)
-      // The checkpoint runs before the provider starts. An interrupt sent in
-      // that window used to hit an idle adapter and disappear, after which the
-      // turn started anyway. Wait until the adapter has accepted or rejected
-      // the start, then deliver the interrupt against its real active turn.
-      const barrier = this.#turnStartBarriers.get(threadId)?.done
-      await barrier
+      const overdue = this.#endStartOverdueAtStop(threadId)
+      try {
+        await Promise.allSettled(incoming)
+        // Nothing goes out on its own after a Stop: what waits in the queue now
+        // waits for the user, not for the stopped turn to end.
+        this.#holdQueue(threadId, by)
+        // The checkpoint runs before the provider starts. An interrupt sent in
+        // that window used to hit an idle adapter and disappear, after which the
+        // turn started anyway. Wait until the adapter has accepted or rejected
+        // the start, then deliver the interrupt against its real active turn.
+        const barrier = this.#turnStartBarriers.get(threadId)?.done
+        await barrier
+      } finally {
+        overdue.clear()
+      }
+      if (overdue.stopped) return await overdue.stopped
       const entry = this.#threads.get(threadId)
       if (!entry) return
       // While the Stop waited, the turn it was for may have ended and a prompt sent after the
@@ -6571,6 +6656,37 @@ export class Orchestrator {
     } finally {
       if (children) await children
     }
+  }
+
+  /**
+   * A Stop waits for the prompt before it to start, so that it reaches the turn. An agent that
+   * never answers that start would keep the Stop waiting for good: once the settle deadline has
+   * passed, its process ends as one that never ends a stopped turn does. An agent whose chat
+   * could not resume keeps running, and the Stop reaches its turn when it starts.
+   */
+  #endStartOverdueAtStop(threadId: string): OverdueStart {
+    const overdue: OverdueStart = { clear: () => clearInterval(timer) }
+    // Repeats: the snapshot of a large folder may still run at the first deadline, before the
+    // agent has been asked anything.
+    const timer = setInterval(() => {
+      const entry = this.#threads.get(threadId)
+      const barrier = this.#turnStartBarriers.get(threadId)
+      const abandon = barrier?.abandon
+      if (!entry?.resumable || !abandon) return
+      const why = `The agent did not answer a turn's start within ${Math.ceil(this.#stopSettleMs / 1000)} s of a Stop`
+      // Some agents report the turn they begin before they answer the request for it.
+      const begun = this.#settleStoppedTurn(threadId, entry)
+      if (begun) {
+        barrier.abandonedTurnId = begun.turnId
+        overdue.stopped = this.#endUnconfirmedStop(threadId, begun, why)
+      } else {
+        overdue.stopped = this.#endStoppedAgent(threadId, why)
+      }
+      // Ends the waits of the prompt, and with them those of the Stop.
+      abandon(new Error('it was stopped before the agent answered.'))
+    }, this.#stopSettleMs)
+    timer.unref?.()
+    return overdue
   }
 
   /**
@@ -6645,6 +6761,15 @@ export class Orchestrator {
       case 'approval.resolved':
       case 'user_input.resolved':
         return false
+      case 'item.completed': {
+        // A background sub-agent outlives the stopped turn, and its agent reports its end once.
+        const subagent = event.item.subagent
+        const reportsEnd =
+          subagent !== undefined &&
+          subagent.state !== 'running' &&
+          this.#engineSubagents.get(threadId)?.has(subagent.id) === true
+        return !reportsEnd
+      }
       default:
         // Every prompt waits while a Stop settles, so any turn the agent runs now is the
         // stopped one, or work of its own that nobody asked for.
@@ -6694,9 +6819,14 @@ export class Orchestrator {
       this.#finishSettlingStop(threadId, stop)
       return Promise.resolve()
     }
+    return this.#endStoppedAgent(threadId, why, stop.sendFirst)
+  }
+
+  #endStoppedAgent(threadId: string, why: string, sendFirst?: string): Promise<void> {
     this.#onLog(`${why}; ending its process`)
+    this.#returnClaimedPrompt(threadId)
     const stopped = this.#disposeThreadRuntime(threadId, 'disconnect')
-    void this.#resumeQueuedAfterDisconnect(threadId, stopped, stop.sendFirst)
+    void this.#resumeQueuedAfterDisconnect(threadId, stopped, sendFirst)
     return stopped.catch((error: unknown) =>
       this.#onLog(`Could not end the stopped agent: ${errorMessage(error)}`),
     )
@@ -6878,18 +7008,20 @@ export class Orchestrator {
       await this.closeSideThread(threadId)
       return
     }
-    // A prompt claimed for dispatch or steering has not been accepted yet, and
-    // its drain gives up once the runtime is gone. Return it to the queue, as
-    // a disconnect does, or it stays hidden until a restart runs it.
-    const draining = this.#drainingQueues.get(threadId)
-    if (draining) this.#store.restoreQueuedTurn(threadId, draining.queueId)
+    this.#returnClaimedPrompt(threadId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId, 'close')
     this.#recordedDeltas.flush(threadId)
+    const subagentsEnded = this.#endSubagents(threadId)
+    // The detached runtimes' own cleanup events are dropped, so settle their turns and
+    // requests here: a chat that comes back must not wait for an answer nobody can take. After
+    // the broker has settled TasteCode's own sub-agents, which no runtime owns.
+    for (const id of [threadId, ...this.#store.ownedThreadIds(threadId)])
+      this.#settleInterruptedLifecycles(id)
     await Promise.all([
       sideThreadId ? this.closeSideThread(sideThreadId) : undefined,
       runtimeDisposed,
-      ...this.#endSubagents(threadId),
+      ...subagentsEnded,
     ])
   }
 
@@ -8063,8 +8195,7 @@ export class Orchestrator {
       }
       // A terminal event can claim the next queued prompt before disconnect
       // arrives. Return that unaccepted prompt before removing its runtime.
-      const draining = this.#drainingQueues.get(thread.id)
-      if (draining) this.#store.restoreQueuedTurn(thread.id, draining.queueId)
+      this.#returnClaimedPrompt(thread.id)
       this.#recordedDeltas.flush(thread.id)
       const stopped = this.#disposeThreadRuntime(thread.id, 'disconnect')
       void this.#resumeQueuedAfterDisconnect(thread.id, stopped)
@@ -8131,14 +8262,18 @@ export class Orchestrator {
       // behind the prompt they sent since, which already released the hold.
       if (this.#heldQueues.has(threadId)) return
       if (stops?.cancelled) return
-      this.#onLog(`Could not resume queued prompts: ${errorMessage(error)}`)
-      if (this.#store.thread(threadId) && this.#hasQueuedTurns(threadId)) {
-        this.#record(threadId, {
-          type: 'thread.error',
-          threadId,
-          message: `Could not resume queued prompts: ${errorMessage(error)}. They remain queued; retry or remove them.`,
-        })
-      }
+      this.#reportQueueNotResumed(threadId, errorMessage(error))
+    }
+  }
+
+  #reportQueueNotResumed(threadId: string, why: string): void {
+    this.#onLog(`Could not resume queued prompts: ${why}`)
+    if (this.#store.thread(threadId) && this.#hasQueuedTurns(threadId)) {
+      this.#record(threadId, {
+        type: 'thread.error',
+        threadId,
+        message: `Could not resume queued prompts: ${why}. They remain queued; retry or remove them.`,
+      })
     }
   }
 }

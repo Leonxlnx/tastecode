@@ -186,7 +186,10 @@ type UsageHistoryOptions = {
    * scan, so an account added or removed meanwhile is read or left out then.
    */
   accountHomes?: () => readonly UsageAccountHome[]
-  harnessUsage?: () => StoredUsageEvent[]
+  /** TasteCode's own events, without those of accounts whose local archives are counted. */
+  harnessUsage?: (archived: ArchivedAccounts) => StoredUsageEvent[]
+  /** Changes whenever those events do; without it they are read again every few seconds. */
+  harnessUsageRevision?: () => string
   now?: () => Date
   scanRunner?: UsageScanRunner
   /** Reads a saved index too large to parse on the event loop; production uses the worker. */
@@ -202,6 +205,9 @@ type AttributedUsageRecord = LocalUsageRecord & {
    */
   costReportedElsewhere?: boolean
 }
+
+/** Provider accounts, by provider. */
+type ArchivedAccounts = ReadonlyMap<ProviderId, ReadonlySet<AccountId>>
 
 /** One provider account, whose usage a request can ask for alone. */
 export type UsageHistoryAccount = { provider: ProviderId; accountId: AccountId }
@@ -237,7 +243,8 @@ export class UsageHistoryService {
   readonly #cacheFile: string
   readonly #sourceRoots: UsageSourceRoot[]
   readonly #accountHomes: () => readonly UsageAccountHome[]
-  readonly #harnessUsage: () => StoredUsageEvent[]
+  readonly #harnessUsage: (archived: ArchivedAccounts) => StoredUsageEvent[]
+  readonly #harnessUsageRevision: (() => string) | undefined
   readonly #now: () => Date
   readonly #scanRunner: UsageScanRunner
   readonly #largeCacheLoader: UsageCacheLoader
@@ -256,6 +263,10 @@ export class UsageHistoryService {
   #lastRefreshStartedAt: number | undefined
   #harnessUsageLoadedAt = 0
   #harnessUsageCache: StoredUsageEvent[] | undefined
+  /** The accounts left out of that copy, and the revision it was read at. */
+  #harnessUsageWithout: ArchivedAccounts = new Map()
+  #harnessUsageRead: string | undefined
+  readonly #archivedAccounts = new WeakMap<UsageCache, ArchivedAccounts>()
   /** Pages poll usage.history every 500 ms while a scan runs; most polls change nothing. */
   readonly #aggregates = new Map<string, UsageHistoryFigures>()
   #aggregateDate: string | undefined
@@ -275,6 +286,7 @@ export class UsageHistoryService {
     }))
     this.#accountHomes = options.accountHomes ?? (() => [])
     this.#harnessUsage = options.harnessUsage ?? (() => [])
+    this.#harnessUsageRevision = options.harnessUsageRevision
     this.#now = options.now ?? (() => new Date())
     this.#scanRunner = options.scanRunner ?? runUsageScanWorker
     this.#largeCacheLoader = options.largeCacheLoader ?? loadUsageCacheInWorker
@@ -539,15 +551,7 @@ export class UsageHistoryService {
   ): UsageHistoryFigures {
     const files = (this.#cache?.files ?? []).filter((file) => providerOffered(file.provider))
     const harness = allHarness.filter((event) => providerOffered(event.provider))
-    // By provider, so no key string is built for each of thousands of files.
-    const richAccounts = new Map<ProviderId, Set<AccountId>>()
-    for (const file of files) {
-      if (file.entries.length === 0) continue
-      let accounts = richAccounts.get(file.provider)
-      if (!accounts) richAccounts.set(file.provider, (accounts = new Set()))
-      accounts.add(file.accountId ?? DEFAULT_ACCOUNT_ID)
-    }
-    const harnessEntries = harnessUsageRecords(harness, richAccounts)
+    const harnessEntries = harnessUsageRecords(harness, this.#archived())
     const wanted = account && accountKey(account.provider, account.accountId)
     const otherAccount = (accountId: AccountId | undefined) =>
       accountId !== undefined && accountId !== DEFAULT_ACCOUNT_ID
@@ -761,14 +765,43 @@ export class UsageHistoryService {
     }
   }
 
-  #cachedHarnessUsage(now: number): StoredUsageEvent[] {
-    if (!this.#harnessUsageCache || now - this.#harnessUsageLoadedAt >= HARNESS_USAGE_CACHE_MS) {
-      const events = this.#harnessUsage()
-      if (events !== this.#harnessUsageCache) this.#aggregates.clear()
-      this.#harnessUsageCache = events
-      this.#harnessUsageLoadedAt = now
+  /** The accounts whose own archives hold usage, which counts more than TasteCode's events. */
+  #archived(): ArchivedAccounts {
+    if (!this.#cache) return new Map()
+    const known = this.#archivedAccounts.get(this.#cache)
+    if (known) return known
+    // By provider, so no key string is built for each of thousands of files.
+    const archived = new Map<ProviderId, Set<AccountId>>()
+    for (const file of this.#cache.files) {
+      if (file.entries.length === 0 || !providerOffered(file.provider)) continue
+      let accounts = archived.get(file.provider)
+      if (!accounts) archived.set(file.provider, (accounts = new Set()))
+      accounts.add(file.accountId ?? DEFAULT_ACCOUNT_ID)
     }
-    return this.#harnessUsageCache
+    this.#archivedAccounts.set(this.#cache, archived)
+    return archived
+  }
+
+  #cachedHarnessUsage(now: number): StoredUsageEvent[] {
+    const archived = this.#archived()
+    // An account whose archive is gone needs the events that were left out for it.
+    const complete = [...this.#harnessUsageWithout].every(([provider, accounts]) =>
+      [...accounts].every((account) => archived.get(provider)?.has(account)),
+    )
+    const cached = complete ? this.#harnessUsageCache : undefined
+    // The page asks every few seconds while a scan runs, for figures that are not final yet.
+    const keepMs =
+      this.#scan.status === 'scanning' ? AUTO_REFRESH_INTERVAL_MS : HARNESS_USAGE_CACHE_MS
+    if (cached && now - this.#harnessUsageLoadedAt < keepMs) return cached
+    const revision = this.#harnessUsageRevision?.()
+    this.#harnessUsageLoadedAt = now
+    if (cached && revision !== undefined && revision === this.#harnessUsageRead) return cached
+    const events = this.#harnessUsage(archived)
+    if (events !== this.#harnessUsageCache) this.#aggregates.clear()
+    this.#harnessUsageCache = events
+    this.#harnessUsageWithout = archived
+    this.#harnessUsageRead = revision
+    return events
   }
 }
 
@@ -1284,7 +1317,7 @@ async function discoverSource(
  */
 function harnessUsageRecords(
   events: readonly StoredUsageEvent[],
-  richerLocalAccounts: ReadonlyMap<ProviderId, ReadonlySet<AccountId>>,
+  richerLocalAccounts: ArchivedAccounts,
 ): AttributedUsageRecord[] {
   const records: AttributedUsageRecord[] = []
   const previous = new Map<string, TokenCounts>()

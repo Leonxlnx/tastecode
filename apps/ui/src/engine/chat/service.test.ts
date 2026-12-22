@@ -2171,12 +2171,13 @@ describe('a message on its way before its turn starts', () => {
     expect(stateOf(of, 'th-1')).toBe('idle')
   })
 
-  it('keeps a Stop pressed meanwhile and sends it once the server has the message', async () => {
+  it('sends a Stop pressed meanwhile right behind the message, once', async () => {
     const { service, asked, take, of, transport } = await slow()
     service.handle({ type: 'chat.stop', chat: 'th-1' })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
-    // Sent now, it could reach the server before the message and find nothing to stop.
-    expect(asked('thread.interrupt')).toEqual([])
+    // The agent may never answer the message: the server ends it for the Stop.
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
     // At rest from the click, also once the turn it stops has started.
     expect(stateOf(of, 'th-1')).toBe('idle')
     transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
@@ -2185,6 +2186,34 @@ describe('a message on its way before its turn starts', () => {
     take()
     await wait()
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('keeps a Stop until the message has gone out, so it cannot overtake it', async () => {
+    let made: () => void = () => {}
+    const { service, asked, transport } = engine({
+      'thread.changeProvider': () => new Promise((resolve) => (made = () => resolve({}))),
+      'thread.sendTurn': () => new Promise(() => {}),
+      'thread.interrupt': () => ({}),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { agent: 'claude-code' } })
+    const moving = { ...setup, agent: 'claude-code' }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'go' }], setup: moving })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.changeProvider')).toHaveLength(1)
+    expect(asked('thread.interrupt')).toEqual([])
+
+    made()
+    await wait()
+    const order = transport.requests
+      .map((request) => request.method)
+      .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
+    expect(order).toEqual(['thread.sendTurn', 'thread.interrupt'])
   })
 
   it('shows the turn running again when the kept Stop is refused', async () => {
@@ -2235,6 +2264,7 @@ describe('a message on its way before its turn starts', () => {
     service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'y' }], setup })
     await wait()
     expect(asked('thread.sendTurn')).toHaveLength(2)
-    expect(asked('thread.interrupt')).toEqual([])
+    // It went with the first message; the second one runs.
+    expect(asked('thread.interrupt')).toHaveLength(1)
   })
 })
