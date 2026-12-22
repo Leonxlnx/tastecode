@@ -1334,6 +1334,8 @@ function* importSteps(
       )
     }
     for (const [id, startedAt] of localTurnStarts) if (echoed.has(id)) own.set(id, startedAt)
+    for (const id of withdrawnTurns(events, echoed))
+      if (!estimated.stored.has(`start:import:${id}`)) echoed.add(id)
   } else {
     const candidates = saved
       .flatMap((native) =>
@@ -1436,9 +1438,35 @@ function* importSteps(
 }
 
 /**
+ * The saved turns a restore took out of the chat, for a session that has no times to compare:
+ * those between the last prompt of ours before the restore and the one sent after it, which
+ * carries the note of it. A turn from elsewhere that the chat shows is among them when it was
+ * read before a restore that was undone, or since.
+ */
+function withdrawnTurns(events: readonly DomainEvent[], ours: ReadonlySet<string>): string[] {
+  const withdrawn: string[] = []
+  let since: string[] = []
+  for (const event of events) {
+    if (event.type !== 'item.completed' || event.item.role !== 'user') continue
+    if (!ours.has(event.item.turnId)) {
+      since.push(event.item.turnId)
+      continue
+    }
+    if (followsRestore(event.item)) withdrawn.push(...since)
+    since = []
+  }
+  return withdrawn
+}
+
+function followsRestore(prompt: Item): boolean {
+  return withoutRestoreNotice(prompt.text) !== prompt.text
+}
+
+/**
  * Pairs our own prompts with the saved ones for a session that has no times to compare: both
  * sides in their order, as many pairs as there can be. What is left of the saved ones was
- * written elsewhere.
+ * written elsewhere, or withdrawn by a restore: a withdrawn prompt that was sent again is
+ * saved twice, and the one with the note of the restore is ours.
  */
 function* samePromptsInOrder(
   local: readonly Item[],
@@ -1450,26 +1478,40 @@ function* samePromptsInOrder(
     sent[theirs]!.includes(words[mine]) &&
     sameNamedFiles(local[mine]!.attachments ?? [], saved[theirs]!.attachments ?? [])
   const pairs: Array<[Item, Item]> = []
+  const notes = saved.flatMap((item, index) => (followsRestore(item) ? [index] : []))
   // Mostly the chat ran here from its first prompt on, and nothing is left to compare.
   let first = 0
-  while (first < local.length && first < saved.length && same(first, first)) {
+  while (!notes.length && first < local.length && first < saved.length && same(first, first)) {
     pairs.push([local[first]!, saved[first]!])
     first += 1
   }
   const rows = local.length - first
   const columns = saved.length - first
   if (rows === 0 || columns === 0) return pairs
-  // The most pairs from each two prompts on.
-  const most = Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1))
+  // One pair more counts for more than any choice among the noted prompts. Of those the later
+  // one is ours; the last always is, as nothing was withdrawn since.
+  const pair = (notes.length * (notes.length + 1)) / 2 + 1
+  const worth = saved.map(() => pair)
+  notes.forEach((index, nth) => (worth[index] = pair + nth + 1))
+  if (notes.length) worth[notes.at(-1)!] = pair * (Math.min(rows, columns) + 1)
+  // The most the prompts from each two on are worth.
+  const most = Array.from({ length: rows + 1 }, () => new Float64Array(columns + 1))
   for (let row = rows - 1; row >= 0; row -= 1) {
     yield
     for (let column = columns - 1; column >= 0; column -= 1)
-      most[row]![column] = same(first + row, first + column)
-        ? most[row + 1]![column + 1]! + 1
-        : Math.max(most[row + 1]![column]!, most[row]![column + 1]!)
+      most[row]![column] = Math.max(
+        most[row + 1]![column]!,
+        most[row]![column + 1]!,
+        same(first + row, first + column)
+          ? most[row + 1]![column + 1]! + worth[first + column]!
+          : 0,
+      )
   }
   for (let row = 0, column = 0; row < rows && column < columns;) {
-    if (same(first + row, first + column)) {
+    if (
+      same(first + row, first + column) &&
+      most[row]![column] === most[row + 1]![column + 1]! + worth[first + column]!
+    ) {
       pairs.push([local[first + row]!, saved[first + column]!])
       row += 1
       column += 1
