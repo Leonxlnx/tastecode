@@ -108,6 +108,16 @@ export class SupersededEvents {
     this.#dropSnapshot.run(previous.seq, threadId, seq, event.item.id)
   }
 
+  /** The turn patches the next slices drop, so they can be read before: each may be megabytes. */
+  upcoming(): number[] {
+    const saved = (this.#readSetting.get(CLEANUP_SETTING) as { value: string } | undefined)?.value
+    if (saved === 'done') return []
+    const rows = this.#diffsAfter.all(Number(saved) || 0, SLICE_ROWS) as DiffRow[]
+    return rows.flatMap((row) =>
+      this.#nextDiff.get(row.thread_id, row.turn_id, row.event_seq) ? [Number(row.event_seq)] : [],
+    )
+  }
+
   /**
    * Removes a slice of what an earlier build kept, in one short transaction. Returns whether
    * there is more to do. The place it got to in the turn patches is saved with it.

@@ -68,6 +68,9 @@ import {
   HISTORY_STATE_EVENT_TYPES,
   type HistoryTailRows,
 } from './history-tail.js'
+import { BackgroundCheckpoints, type Written } from './background-checkpoints.js'
+import { oneTurn, Pace, STEP_MS, type Pause } from './clean-up-steps.js'
+import { READ_AHEAD_ROWS, ReadAhead } from './read-ahead.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
@@ -393,6 +396,12 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
   if (Array.isArray(rowIds)) return rowIds.slice(start, end)
   return Array.from(rowIds.subarray(start, end))
 }
+
+/** Turns a chat's delete takes before a thread reads its rows ahead: starting one takes longer. */
+const THREAD_DELETE_TURNS_ALONE = 10
+
+/** Every type `history_state_events` holds, for a statement that names them all. */
+const HISTORY_STATE_TYPES = JSON.stringify([...HISTORY_STATE_EVENT_TYPES])
 
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
@@ -1145,6 +1154,7 @@ export class Store {
   /** What deleted chats left behind, removed in bounded batches. */
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
+  #threadDeletePause: Pause = oneTurn
   #superseded: SupersededEvents
   /** Each chat's tokens as last added up, with the usage rows it had then. */
   #threadTokens = new Map<string, { revision: string; tokens: ThreadTokens }>()
@@ -1156,6 +1166,7 @@ export class Store {
    * written once per run, also while two items stream in turns.
    */
   #historyDeltaRuns = new Map<string, Set<string>>()
+  #checkpoints: BackgroundCheckpoints
 
   /** `:memory:` in tests; a file under the user's data directory in the app. */
   constructor(location: string) {
@@ -1180,6 +1191,7 @@ export class Store {
     this.#db.exec('PRAGMA synchronous = NORMAL')
     this.#db.exec('PRAGMA foreign_keys = ON')
     this.#db.exec(SCHEMA)
+    this.#checkpoints = new BackgroundCheckpoints(this.#db, location, () => this.#closed)
     this.#readSidebarSettings = this.#db.prepare(
       `SELECT mode, auto_settle_days FROM sidebar_settings WHERE id = 1`,
     )
@@ -2532,8 +2544,11 @@ export class Store {
     const list = JSON.stringify(seqs)
     for (const statement of [
       'DELETE FROM session_search WHERE rowid IN (SELECT value FROM json_each(?))',
-      `DELETE FROM history_state_events WHERE (thread_id, seq) IN
-         (SELECT thread_id, seq FROM events WHERE seq IN (SELECT value FROM json_each(?)))`,
+      // With the types the whole key is known. By chat and sequence alone, each removed row
+      // read every state row of its chat.
+      `DELETE FROM history_state_events WHERE (thread_id, type, seq) IN
+         (SELECT thread_id, type.value, seq FROM events, json_each('${HISTORY_STATE_TYPES}') type
+          WHERE seq IN (SELECT value FROM json_each(?)))`,
       'DELETE FROM events WHERE seq IN (SELECT value FROM json_each(?))',
     ])
       this.#db.prepare(statement).run(list)
@@ -2541,23 +2556,60 @@ export class Store {
 
   /**
    * Builds before 0.6.4 kept every replaced imported entry, marked inactive. One Codex
-   * chat that was read twenty times held 2.4 GB of them. Removes them in small batches
-   * with a pause after each, so a streaming answer is not held up; a start resumes what
-   * a quit left. Returns how many went.
+   * chat that was read twenty times held 2.4 GB of them. Removes them in steps of a few
+   * milliseconds with a `pause` after each, so an answer is not held up; a start resumes
+   * what a quit left. Returns how many went.
    */
-  async removeReplacedImports(batch = 100, pauseMs = 10): Promise<number> {
-    let removed = 0
-    while (!this.#closed) {
-      const seqs = sqliteRows<{ event_seq: SqliteInteger }>(
-        this.#db.prepare('SELECT event_seq FROM provider_history_events WHERE active = 0 LIMIT ?'),
-        batch,
-      ).map((row) => Number(row.event_seq))
-      if (seqs.length === 0) break
-      this.#transaction(() => this.#deleteImportedEvents(seqs))
-      removed += seqs.length
-      await new Promise<void>((resolve) => setTimeout(resolve, pauseMs))
+  removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
+    const replaced = this.#db.prepare(
+      `SELECT event_seq FROM provider_history_events
+       WHERE active = 0 AND event_seq > ? ORDER BY event_seq LIMIT ?`,
+    )
+    let through = 0
+    const next = (limit: number) =>
+      sqliteRows<{ event_seq: SqliteInteger }>(replaced, through, limit).map((row) =>
+        Number(row.event_seq),
+      )
+    const pace = new Pace(READ_AHEAD_ROWS)
+    return this.#cleanUp(async (written, ahead) => {
+      let removed = 0
+      while (!this.#closed) {
+        const read = await ahead.events(next(READ_AHEAD_ROWS))
+        if (read === 0 || this.#closed) break
+        removed += this.#transaction(() => {
+          const began = performance.now()
+          let gone = 0
+          for (let at = began; gone < read && at - began < STEP_MS;) {
+            const seqs = next(Math.min(pace.rows, read - gone))
+            if (seqs.length === 0) break
+            this.#deleteImportedEvents(seqs)
+            through = seqs.at(-1)!
+            gone += seqs.length
+            pace.took(performance.now() - at)
+            at = performance.now()
+          }
+          return gone
+        })
+        await written()
+        await pause()
+      }
+      return removed
+    })
+  }
+
+  /**
+   * Runs a clean-up that deletes for long. Threads read its rows first and copy the log behind
+   * it, so its own short steps wait for no disk.
+   */
+  async #cleanUp<Result>(
+    work: (written: Written, ahead: ReadAhead) => Promise<Result>,
+  ): Promise<Result> {
+    const ahead = new ReadAhead(this.location)
+    try {
+      return await this.#checkpoints.during((written) => work(written, ahead))
+    } finally {
+      await ahead.stop()
     }
-    return removed
   }
 
   /**
@@ -3558,9 +3610,11 @@ export class Store {
   /**
    * Removes what deleted chats left behind, one bounded transaction per
    * event-loop turn, so other requests are answered in between. Resolves once
-   * nothing is left, including chats deleted meanwhile.
+   * nothing is left, including chats deleted meanwhile. A start gives a longer
+   * `pause`, which a person who deletes a chat meanwhile does not wait for.
    */
-  async finishThreadDeletes(): Promise<void> {
+  async finishThreadDeletes(pause: Pause = oneTurn): Promise<void> {
+    if (pause === oneTurn || !this.#threadDeleteRun) this.#threadDeletePause = pause
     while (this.#threadDeletes.hasWork()) {
       this.#threadDeleteRun ??= this.#runThreadDeletes().finally(() => {
         this.#threadDeleteRun = undefined
@@ -3569,20 +3623,33 @@ export class Store {
     }
   }
 
-  async #runThreadDeletes(): Promise<void> {
-    for (;;) {
-      if (this.#closed) throw new Error('The store closed before deleted chats were removed.')
-      if (!this.#threadDeletes.runTurn()) return
-      await new Promise<void>((resolve) => setImmediate(resolve))
-    }
+  #runThreadDeletes(): Promise<void> {
+    return this.#cleanUp(async (written, ahead) => {
+      for (let turn = 0; ; turn += 1) {
+        // A short chat is gone before a thread has started.
+        if (turn >= THREAD_DELETE_TURNS_ALONE && !this.#closed)
+          await ahead.events(this.#threadDeletes.nextEvents(READ_AHEAD_ROWS))
+        if (this.#closed) throw new Error('The store closed before deleted chats were removed.')
+        if (!this.#threadDeletes.runTurn()) return
+        await written()
+        await this.#threadDeletePause()
+      }
+    })
   }
 
   /**
    * Removes the turn patches an earlier build kept beside the newest one, in short transactions
    * with a `pause` after each. A quit in between leaves the rest to the next start.
    */
-  async cleanUpSupersededEvents(pause: () => Promise<void>): Promise<void> {
-    while (!this.#closed && this.#superseded.cleanUpSlice()) await pause()
+  cleanUpSupersededEvents(pause: Pause): Promise<void> {
+    return this.#cleanUp(async (written, ahead) => {
+      while (!this.#closed) {
+        await ahead.events(this.#superseded.upcoming())
+        if (this.#closed || !this.#superseded.cleanUpSlice()) return
+        await written()
+        await pause()
+      }
+    })
   }
 
   /** Whether the chat was deleted and its rows are still being removed. */

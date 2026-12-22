@@ -1,3 +1,4 @@
+import { Pace, STEP_MS } from './clean-up-steps.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 
 /**
@@ -43,13 +44,14 @@ export const THREAD_DELETE_STEP_TABLES = [
 ] as const
 
 /**
- * What one transaction may remove, in cost units (each step's `cost` per
- * row). One turn of 1,000 events took 20-75 ms on a 500 MB library; deleting
- * a 100,000-event chat in one transaction held the event loop for 3-10 s.
+ * What one transaction may remove at most, in cost units (each step's `cost` per
+ * row). It ends earlier once it has worked for `STEP_MS`: a thousand events took
+ * 20 ms or many seconds, depending on their size.
  */
 export const THREAD_DELETE_TURN_BUDGET = 4_000
-/** Search rows one turn reads while looking for rows no event of the chat names. */
+/** Search rows one turn reads at most while looking for rows no event of the chat names. */
 const SEARCH_WINDOW = 20_000
+const SEARCH_WINDOW_LEAST = 500
 const SEARCH_WINDOW_COST = 400
 const SEARCH_ROW_COST = 3
 
@@ -61,6 +63,8 @@ type Job = {
   index: number
   /** The next step for that chat; -1 once the search pass is done too. */
   step: number
+  /** How many rows that step takes at once. */
+  pace: Pace
   /** The search pass over the whole set, once every chat's own rows are gone. */
   search?: { after: number; end: number }
 }
@@ -83,6 +87,7 @@ export class ThreadDeletes {
   #marked: StatementSync | undefined
   #searchEnd: StatementSync | undefined
   #searchLeftovers: StatementSync | undefined
+  #nextEvents: StatementSync
   #deleteSearchRows: StatementSync
   #deleteThreadSearchRows: StatementSync
 
@@ -135,6 +140,7 @@ export class ThreadDeletes {
       if (table === 'history_state_events') return byKey(table, 'type, seq')
       return byRowid(table, table === 'recovery_lifecycles' ? 2 : 1)
     })
+    this.#nextEvents = db.prepare(`SELECT seq FROM events WHERE thread_id = ? ORDER BY seq LIMIT ?`)
     // The search table is a full-text table: a scan of it reads every row's
     // text and cannot start at a rowid. Its content table holds the same rows
     // under the same ids, with the chat id first, and reads in ranges. Only
@@ -207,10 +213,22 @@ export class ThreadDeletes {
     this.#jobs.push(newJob(fresh))
   }
 
-  /** One transaction of at most `budget` cost units. Whether work is left. */
+  /** The events the next turns delete, so they can be read before. None while other rows go. */
+  nextEvents(limit: number): number[] {
+    const job = this.#jobs[0]
+    const threadId = job?.ids[job.index]
+    if (!job || threadId === undefined || THREAD_DELETE_STEP_TABLES[job.step] !== 'events')
+      return []
+    return this.#nextEvents
+      .all(threadId, limit)
+      .map((row) => Number((row as { seq: number | bigint }).seq))
+  }
+
+  /** One transaction of some `STEP_MS`, at most `budget` cost units. Whether work is left. */
   runTurn(budget = THREAD_DELETE_TURN_BUDGET): boolean {
     if (this.#jobs.length === 0) return false
     const finished: string[] = []
+    const until = performance.now() + STEP_MS
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       let left = budget
@@ -222,6 +240,7 @@ export class ThreadDeletes {
           finished.push(...job.ids)
           this.#jobs.shift()
         }
+        if (performance.now() >= until) break
       }
       this.#db.exec('COMMIT')
     } catch (error) {
@@ -263,9 +282,12 @@ export class ThreadDeletes {
   #advance(job: Job, budget: number): number {
     if (job.index < job.ids.length) {
       const step = this.#steps[job.step]!
-      const limit = Math.max(1, Math.floor(budget / step.cost))
+      const limit = Math.max(1, Math.min(job.pace.rows, Math.floor(budget / step.cost)))
+      const began = performance.now()
       const removed = step.run(job.ids[job.index]!, limit)
+      job.pace.took(performance.now() - began)
       if (removed < limit) {
+        job.pace = new Pace(THREAD_DELETE_TURN_BUDGET)
         job.step += 1
         if (job.step === this.#steps.length) {
           job.step = 0
@@ -286,16 +308,19 @@ export class ThreadDeletes {
     if (!job.search) {
       const end = (this.#searchEnd.get() as { id: number | bigint | null } | undefined)?.id
       job.search = { after: 0, end: end == null ? 0 : Number(end) }
+      job.pace = new Pace(SEARCH_WINDOW, SEARCH_WINDOW_LEAST)
     }
     const search = job.search
     const limit = Math.max(1, Math.floor((budget - SEARCH_WINDOW_COST) / SEARCH_ROW_COST))
-    const until = search.after + SEARCH_WINDOW
+    const until = search.after + job.pace.rows
+    const began = performance.now()
     const found = (
       this.#searchLeftovers.all(search.after, until, ids, limit) as Array<{
         id: number | bigint
       }>
     ).map((row) => Number(row.id))
     if (found.length > 0) this.#deleteSearchRows.run(JSON.stringify(found), ids)
+    job.pace.took(performance.now() - began)
     search.after = found.length === limit ? found.at(-1)! : until
     if (search.after >= search.end) {
       delete job.search
@@ -306,7 +331,7 @@ export class ThreadDeletes {
 }
 
 function newJob(ids: string[]): Job {
-  return { ids, index: 0, step: 0 }
+  return { ids, index: 0, step: 0, pace: new Pace(THREAD_DELETE_TURN_BUDGET) }
 }
 
 function tableExists(db: DatabaseSync, name: string): boolean {
