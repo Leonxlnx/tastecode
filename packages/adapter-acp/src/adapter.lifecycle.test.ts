@@ -675,14 +675,14 @@ describe('ACP spec-valid null fields', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'item.completed',
-        item: expect.objectContaining({ id: 'tc-2', type: 'file_change', status: 'completed' }),
-      }),
-    )
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'diff.updated',
-        turnId,
-        diff: expect.stringContaining('-old\n+new\n'),
+        item: expect.objectContaining({
+          id: 'tc-2',
+          turnId,
+          type: 'file_change',
+          status: 'completed',
+          path: 'notes.txt',
+          text: expect.stringContaining('-old\n+new'),
+        }),
       }),
     )
     await adapter.dispose()

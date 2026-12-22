@@ -494,7 +494,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // the persisted turns of the process it replaced — a bare counter reset
     // to zero on every construction and merged two different turns' items.
     const turnId = `${threadId}-turn-${++this.#turnCounter}-${crypto.randomUUID().slice(0, 8)}`
-    const streamer = new Streamer(turnId, this.#workspacePath)
+    const streamer = new Streamer(turnId)
     this.#streamer = streamer
     this.#activeTurn = { threadId, turnId }
 
@@ -986,19 +986,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
     // This is the only place a permissioned call is described. Its completion
     // update carries neither kind nor title, so record them now or the finished
-    // command shows up as an anonymous "tool". A proposed edit is kept too, and
-    // reaches the turn diff only if the call completes.
+    // command shows up as an anonymous "tool". A proposed edit is kept too: its
+    // completion often no longer says what it changed.
     if (call.toolCallId) {
       // The request may name only what changed since the call started, so what an
       // earlier frame said of the call says what is asked here too.
-      call = {
-        ...call,
-        ...this.#streamer.note(call.toolCallId, {
-          ...(call.kind ? { kind: call.kind } : {}),
-          ...(call.title ? { title: call.title } : {}),
-          ...(call.content ? { content: call.content } : {}),
-        }),
-      }
+      call = { ...call, ...this.#streamer.note(call.toolCallId, call) }
     }
 
     const auto = this.#autoDecision(call)
