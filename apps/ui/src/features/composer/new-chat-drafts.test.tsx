@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // React's act() outside a test renderer.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+// The chip grows in with the Web Animations API, which happy-dom lacks.
+Element.prototype.animate ??= function () {
+  return { finished: Promise.resolve(), cancel() {} } as unknown as Animation
+}
+
 vi.mock('../../host', async (original) => ({
   ...(await original<typeof import('../../host')>()),
   host: { available: true, engine: false, demo: false, send: () => {}, on: () => () => {} },

@@ -114,9 +114,9 @@ export function loadPages(): Pages {
       tabs.push(tab)
       if (at === saved?.on) on = tab.id
     })
-    let left = (Array.isArray(saved?.left) ? saved.left : [SHARED]).filter(
-      (key): key is string => typeof key === 'string' && !tabs.some((tab) => tab.draft === key),
-    )
+    let left = (Array.isArray(saved?.left) ? saved.left : [SHARED])
+      .filter((key) => typeof key === 'string')
+      .filter((key) => !tabs.some((tab) => tab.draft === key) && holdsDraft(key))
     for (const tab of tabs) {
       if (tab.page !== 'new-chat' || tab.draft !== undefined) continue
       const given = draftFrom(left)
@@ -135,7 +135,7 @@ export function savePages(pages: Pages) {
       JSON.stringify({
         tabs: pages.tabs.map(({ page, panel, state, draft }) => ({ page, panel, state, draft })),
         on: pages.tabs.findIndex((tab) => tab.id === pages.on),
-        left: pages.left ?? [],
+        left: pages.left?.length ? pages.left : undefined,
       }),
     )
   } catch {}

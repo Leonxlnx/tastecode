@@ -206,7 +206,6 @@ describe('the top tabs over a restart', () => {
     expect(saved()).toEqual({
       tabs: [{ page: 'new-chat', draft: expect.any(String) }, { page: 'settings' }],
       on: 1,
-      left: [],
     })
   })
 
