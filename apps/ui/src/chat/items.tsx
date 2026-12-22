@@ -231,13 +231,17 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
   ]
 }
 
-/** Undo under a setting the agent changed (`app_change`): puts the value before back, once. */
+/** Undo under a setting or theme the agent changed (`app_change`, `theme_use`): puts it back, once. */
 function UndoSetting({ undo }: { undo: { key: string; value: string | boolean } }) {
   const [done, setDone] = useState(false)
   return (
     <div className="yl-tl__ask">
       <span className="yl-tl__q">
-        {done ? 'Put back as it was' : 'The agent changed this setting'}
+        {done
+          ? 'Put back as it was'
+          : undo.key === 'themes'
+            ? 'The agent changed the theme'
+            : 'The agent changed this setting'}
       </span>
       <button
         className="yl-set__btn"

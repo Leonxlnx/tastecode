@@ -1,12 +1,24 @@
 /**
- * The page's side of the agent tools `app_read` and `app_change` (engine/lib/app-control.ts): it
- * reads four look and comfort settings and sets the two the contract allows (theme, bullet lists), nothing else. A change
- * says its value before, so its step in the chat can offer Undo (`undoAppSetting`).
+ * The page's side of the agent tools `app_read`, `app_change` and `theme_use`
+ * (engine/lib/app-control.ts): it reads four look and comfort settings, sets the two the contract
+ * allows (theme, bullet lists) and turns to a theme of the themes folder, nothing else. A change
+ * says what was before it, so its step in the chat can offer Undo (`undoAppSetting`).
  */
-import type { AppCommand, AppResult, AppSettingChange, AppSettingState } from '@harness/contracts'
+import {
+  THEME_LOOKS,
+  ThemeSelectionSchema,
+  type AppCommand,
+  type AppResult,
+  type AppSettingChange,
+  type AppSettingState,
+  type ThemeLook,
+  type ThemeSelection,
+} from '@harness/contracts'
 import { answerAppCommands } from '../../engine/lib/app-control'
 import { notifyLevel, setBullets, whileWorking } from '../../chat/store'
-import { setThemeChoice, themeChoice } from '../../theme'
+import { setThemeChoice, shownLook, themeChoice } from '../../theme'
+import { missingFonts } from '../themes/fonts'
+import { chooseTheme, restoreSelection, themeById, themesView } from '../themes/store'
 
 const FORMAT_KEY = 'yolren.chat.bullets'
 const bulletsOn = () => localStorage.getItem(FORMAT_KEY) !== 'off'
@@ -41,8 +53,41 @@ export function applyAppSetting(change: AppSettingChange): { before: string | bo
   }
 }
 
+/**
+ * Uses a theme, and says what only a window can find wrong with it: a font this computer does not
+ * have, a wallpaper program its graphics card does not build.
+ */
+async function useTheme(id: string, look: ThemeLook | undefined, show: boolean) {
+  const before = themesView().selection
+  const after = await chooseTheme(id, { look, show })
+  const theme = await themeById(id)
+  if (!theme) return { before, after }
+  const { tryWallpaper } = await import('../themes/wallpaper')
+  const looks = THEME_LOOKS.filter((one) => after[one] === id && theme.sides[one])
+  const problems = [...missingFonts(theme)]
+  // One after the other: a program is never tried beside another.
+  for (const one of looks)
+    for (const problem of await tryWallpaper(theme, one))
+      if (!problems.some((had) => JSON.stringify(had) === JSON.stringify(problem)))
+        problems.push(problem)
+  return { before, after, problems: problems.slice(0, 20) }
+}
+
+const selectionIn = (value: string | boolean): ThemeSelection | undefined => {
+  try {
+    return ThemeSelectionSchema.safeParse(JSON.parse(String(value))).data
+  } catch {
+    return undefined
+  }
+}
+
 /** Undo on a change's step: puts the value before back, through the same closed list. */
 export function undoAppSetting(key: string, value: string | boolean): boolean {
+  if (key === 'themes') {
+    const before = selectionIn(value)
+    if (before) void restoreSelection(before)
+    return before !== undefined
+  }
   // Checked as a change of its own: a step whose words were altered cannot set anything else.
   const change = { key, value } as AppSettingChange
   const setting = settings().find((one) => one.key === key && one.changeable)
@@ -59,12 +104,26 @@ function page(): string {
   return name === 'Settings' ? 'settings' : name === 'Waiting' ? 'waiting' : 'chat'
 }
 
-export function answer(command: AppCommand, context: { chatShown: boolean }): AppResult {
+export async function answer(
+  command: AppCommand,
+  context: { chatShown: boolean },
+): Promise<AppResult> {
   if (command.action === 'read')
     return {
       commandId: command.commandId,
       ok: true,
-      state: { settings: settings(), page: page(), chatShown: context.chatShown },
+      state: {
+        settings: settings(),
+        page: page(),
+        chatShown: context.chatShown,
+        themes: { ...themesView().selection, shown: shownLook() },
+      },
+    }
+  if (command.action === 'theme')
+    return {
+      commandId: command.commandId,
+      ok: true,
+      used: await useTheme(command.theme, command.look, command.show),
     }
   const { before } = applyAppSetting(command.change)
   return {
