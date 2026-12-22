@@ -90,11 +90,13 @@ export async function createWorktree(
 
   const newFolder = !existsSync(target)
   const newBranch = await isMissingRef(repoPath, `refs/heads/${branch}`)
-  const result = await gitOrThrow(
+  const until = Date.now() + timeoutMs
+  const added = await gitOrThrow(
     repoPath,
     [
       'worktree',
       'add',
+      '--no-checkout',
       '-b',
       branch,
       target,
@@ -102,6 +104,17 @@ export async function createWorktree(
     ],
     timeoutMs,
   )
+  // The files come from a git started in the new checkout. `worktree add` would start that one
+  // itself, and a config that includes other files there (`includeIf` with the branch or the
+  // checkout's git folder) could name programs the guard never saw in the project's folder.
+  const result =
+    added instanceof Error
+      ? added
+      : await gitOrThrow(
+          target,
+          ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
+          Math.max(1, until - Date.now()),
+        )
   if (result instanceof Error) {
     // Half a checkout and its branch would stay for ever, one more with each try. Only what
     // this call made goes: a folder or branch that was there before is someone's work.
@@ -198,9 +211,16 @@ export async function removeWorktree(
   const args = ['-c', 'core.longpaths=true', 'worktree', 'remove', worktree.path]
   // Git takes a checkout with submodules apart only when forced. The check above has just
   // looked into those too.
-  if (force || (await hasSubmodules(worktree.path))) args.push('--force')
+  const forced = force || (await hasSubmodules(worktree.path))
+  if (forced) args.push('--force')
   const known = await isRegistered(worktree)
-  const removed = await gitOrThrow(worktree.repoPath, args, CHECKOUT_TIMEOUT_MS)
+  // Unforced, git runs a status of its own in the checkout, under the settings that hold there.
+  const removed = await gitOrThrow(
+    worktree.repoPath,
+    args,
+    CHECKOUT_TIMEOUT_MS,
+    forced ? undefined : worktree.path,
+  )
 
   // The directory can already be gone — a manual delete, a cleaned temp dir.
   // git then refuses, but the outcome the caller wanted is already true.
@@ -354,9 +374,10 @@ async function gitOrThrow(
   cwd: string,
   args: string[],
   timeoutMs = 30_000,
+  checkout?: string,
 ): Promise<string | Error> {
   try {
-    const { stdout } = await runGit(args, { cwd, timeoutMs })
+    const { stdout } = await runGit(args, { cwd, timeoutMs, ...(checkout ? { checkout } : {}) })
     return stdout.trim()
   } catch (error) {
     return new Error(reasonOf(error))

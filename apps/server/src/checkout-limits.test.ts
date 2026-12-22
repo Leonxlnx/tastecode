@@ -14,7 +14,7 @@ vi.mock('@harness/proc/git', async (importActual) => {
   return {
     ...actual,
     runGit: (args: readonly string[], options: Git.GitOptions) => {
-      const command = /\b(?:worktree (?:add|remove)|switch)\b/.exec(args.join(' '))?.[0]
+      const command = /\b(?:worktree (?:add|remove)|reset|switch)\b/.exec(args.join(' '))?.[0]
       if (command) limits.set(command, options.timeoutMs)
       return actual.runGit(args, options)
     },
@@ -40,7 +40,12 @@ it('gives git minutes to write or delete a whole checkout', async () => {
     await switchWorkspaceBranch(repo, 'next')
     await removeWorktree(await createWorktree(repo, 'thread-limits000001', path.join(base, 'w')))
 
-    expect([...limits.keys()].sort()).toEqual(['switch', 'worktree add', 'worktree remove'])
+    expect([...limits.keys()].sort()).toEqual([
+      'reset',
+      'switch',
+      'worktree add',
+      'worktree remove',
+    ])
     for (const [command, limit] of limits) expect(limit, command).toBeGreaterThanOrEqual(5 * 60_000)
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
