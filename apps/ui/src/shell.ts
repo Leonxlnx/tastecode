@@ -29,7 +29,13 @@ export type UpdateState = {
 
 /** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */
 export type ReportedChatState = 'working' | 'approval' | 'input' | 'failed'
-export type ReportedChat = { id: string; title: string; state: ReportedChatState }
+export type ReportedChat = {
+  id: string
+  title: string
+  state: ReportedChatState
+  /** Muted: it counts on the badge, and the taskbar doesn't flash for it. */
+  muted?: true
+}
 /** Which chats the shell notifies about: none, those that need you, or also those that end;
     or none while it still badges the icon (the page shows its own notifications). */
 export type ChatNotificationMode = 'off' | 'needs-you' | 'needs-you-or-finished' | 'badge-only'

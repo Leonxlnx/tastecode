@@ -1,5 +1,8 @@
 import type { ChatActivity, ChatSummary } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const muted = vi.hoisted(() => new Set<string>())
+vi.mock('./features/sidebar/muted', () => ({ isMuted: (chat: string) => muted.has(chat) }))
 import {
   attentionReport,
   createChatSignals,
@@ -112,6 +115,14 @@ describe('which chats count', () => {
         { id: 'f', title: 'Chat f', state: 'failed' },
       ],
     })
+  })
+
+  it('marks a muted chat, so the shell counts it and does not flash for it', () => {
+    muted.add('a')
+    const [a, b] = attentionReport([chat('a', 'input'), chat('b', 'input')], 'badge-only').chats
+    muted.clear()
+    expect(a).toEqual({ id: 'a', title: 'Chat a', state: 'input', muted: true })
+    expect(b).toEqual({ id: 'b', title: 'Chat b', state: 'input' })
   })
 
   it('reads a chat the window made before the server listed it from its state', () => {

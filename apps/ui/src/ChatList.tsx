@@ -75,7 +75,8 @@ import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
 import { WorkingMark } from './WorkingMark'
-import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { ArchiveIcon, BellIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
@@ -483,6 +484,7 @@ export function ChatList({
   const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
   const menuReady = useChatReady(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  const menuMuted = useMuted(menuOf?.id ?? null)
   const { agents } = useAgents()
   const chatChoices: Choice[] = menuOf
     ? [
@@ -501,6 +503,15 @@ export function ChatList({
                 id: 'read',
                 label: menuOf.status === 'ready' ? 'Mark as read' : 'Mark as unread',
                 icon: <UnreadIcon />,
+              },
+            ]
+          : []),
+        ...(menuOf.real
+          ? [
+              {
+                id: 'mute',
+                label: menuMuted ? 'Unmute' : 'Mute',
+                icon: <BellIcon off={!menuMuted} />,
               },
             ]
           : []),
@@ -533,6 +544,8 @@ export function ChatList({
       moving()
       if (hold?.id === menuOf.id) setHold(null)
       setStatus(menuOf.id, menuOf.status === 'ready' ? 'idle' : 'ready')
+    } else if (choice === 'mute') {
+      setMuted(menuOf.id, !menuMuted)
     } else if (choice === 'archive') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)

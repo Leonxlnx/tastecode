@@ -18,6 +18,7 @@
  * Every agent and API connection counts the same: only the chat's activity is read.
  */
 import type { ChatActivity, ChatSummary } from '@yolren/contracts'
+import { isMuted } from './features/sidebar/muted'
 import type {
   ChatAttentionReport,
   ChatNotificationMode,
@@ -91,7 +92,12 @@ export function attentionReport(
     const state = reportedState(chat)
     if (!state) continue
     seen.add(chat.id)
-    reported.push({ id: chat.id, title: chat.title, state })
+    reported.push({
+      id: chat.id,
+      title: chat.title,
+      state,
+      ...(isMuted(chat.id) ? { muted: true } : {}),
+    })
   }
   return { mode, chats: reported }
 }

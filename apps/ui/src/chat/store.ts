@@ -13,6 +13,7 @@ import type {
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { isMuted, setMuted } from '../features/sidebar/muted'
 import { isTalk } from '../features/subagents/talk'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
@@ -203,6 +204,7 @@ function notify(was: ChatSummary[], now: ChatSummary[]) {
     const before = was.find((one) => one.id === chat.id)
     if (before?.state !== 'running' || chat.state === 'running') continue
     if (level === 'needs-you' && chat.state !== 'waiting') continue
+    if (isMuted(chat.id)) continue
     const body =
       chat.state === 'waiting'
         ? 'Needs you'
@@ -842,6 +844,7 @@ export function markChat(chat: string, unread: boolean) {
 }
 export function deleteChat(chat: string) {
   disarmResume(chat)
+  setMuted(chat, false)
   const { [chat]: _gone, ...open } = state.open
   set({ chats: state.chats.filter((one) => one.id !== chat), open })
   send({ type: 'chat.delete', chat })

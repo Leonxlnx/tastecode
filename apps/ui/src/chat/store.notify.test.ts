@@ -50,6 +50,23 @@ describe('a chat that ends while its window is away', () => {
     })
   })
 
+  it('says nothing while it is muted, and is unmuted once it is deleted', async () => {
+    const store = await import('./store')
+    const { isMuted, setMuted } = await import('../features/sidebar/muted')
+    list('idle')
+    setMuted('a', true)
+    list('running')
+    list('waiting')
+    expect(notify).not.toHaveBeenCalled()
+    setMuted('a', false)
+    list('running')
+    list('waiting')
+    expect(notify).toHaveBeenCalledTimes(1)
+    setMuted('a', true)
+    store.deleteChat('a')
+    expect(isMuted('a')).toBe(false)
+  })
+
   it('is not announced again by the popped-out side chat, which holds the same list', async () => {
     location.hash = '#side-chat'
     await import('./store')
