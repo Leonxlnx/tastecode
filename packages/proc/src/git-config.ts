@@ -54,11 +54,18 @@ export async function repositoryOverrides(options: {
   /** GIT_INDEX_FILE, when the command reads another index than the repository's. */
   indexFile?: string | undefined
   submodules: SubmoduleScan | readonly string[]
+  /** Another checkout of the repository git goes on in. */
+  checkout?: string | undefined
   /** Runs git with the fixed guards only. */
   git: RunGit
 }): Promise<Array<[string, string]>> {
   const { cwd, git } = options
   const entries = await configEntries(cwd, git, options.gitDir)
+  if (options.checkout !== undefined) {
+    const checkout = await realpath(options.checkout).catch(() => undefined)
+    // One that is gone holds nothing git could start in.
+    if (checkout !== undefined) entries.push(...(await configEntries(checkout, git, undefined)))
+  }
   const scan = options.submodules
   if (scan !== 'none')
     entries.push(

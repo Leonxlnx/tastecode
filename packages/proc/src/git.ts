@@ -39,6 +39,11 @@ export type GitOptions = {
   stopAtExit?: boolean
   /** Submodule paths the caller already read from the index `git add` works on. */
   submodules?: readonly string[]
+  /**
+   * Another checkout of the repository that the command starts git in. Its branch and git folder
+   * are its own, and a config can include other files for each (`includeIf`).
+   */
+  checkout?: string
 }
 
 export type GitOutput<T = string> = { stdout: T; stderr: string }
@@ -208,6 +213,7 @@ export async function startGit(
     gitDir: env['GIT_DIR'],
     indexFile: env['GIT_INDEX_FILE'],
     submodules: options.submodules ?? guarded.submodules,
+    checkout: options.checkout,
     git: (line, folder) =>
       collect(
         launch([...guardedArgs([]).args, ...line], folder, folder === cwd ? env : elsewhere(env)),
