@@ -1,4 +1,5 @@
 import type { DomainEvent, Item, PlanStep } from '@harness/contracts'
+import { changedRegions, type ChangedRegion } from './line-diff.js'
 import type { SessionUpdate, ToolCallContent, ToolCallFields, ToolKind } from './protocol.js'
 import { pathsOfToolCall } from './workspace-paths.js'
 
@@ -453,36 +454,46 @@ function editedFiles(edits: readonly DiffPart[]): EditedFile[] {
 
 type ChangedLines = { added: number; removed: number; lines: string[] }
 
-/** One edit as a hunk, or nothing when it changed no line. */
+/** One edit as hunks, one for each place it changed; changes close to each other share one. */
 function changedLines(edit: DiffPart): ChangedLines[] {
   const before = linesOf(edit.oldText)
   const after = linesOf(edit.newText)
-  const shorter = Math.min(before.length, after.length)
-  let start = 0
-  while (start < shorter && before[start] === after[start]) start++
-  let end = 0
-  while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++
-  const removed = before.slice(start, before.length - end)
-  const added = after.slice(start, after.length - end)
-  if (removed.length === 0 && added.length === 0) return []
-  const from = Math.max(0, start - CONTEXT_LINES)
-  const above = before.slice(from, start)
-  const below = after.slice(after.length - end, after.length - end + CONTEXT_LINES)
-  const kept = above.length + below.length
-  const side = (count: number) => `${count > 0 ? from + 1 : 0},${count}`
-  return [
-    {
-      added: added.length,
-      removed: removed.length,
-      lines: [
-        `@@ -${side(kept + removed.length)} +${side(kept + added.length)} @@`,
-        ...above.map((line) => ` ${line}`),
-        ...removed.map((line) => `-${line}`),
-        ...added.map((line) => `+${line}`),
-        ...below.map((line) => ` ${line}`),
-      ],
-    },
-  ]
+  const places: ChangedRegion[][] = []
+  for (const region of changedRegions(before, after)) {
+    const last = places.at(-1)?.at(-1)
+    if (last && region.from - last.from - last.removed <= 2 * CONTEXT_LINES)
+      places.at(-1)!.push(region)
+    else places.push([region])
+  }
+  return places.map((regions) => hunkOf(before, after, regions))
+}
+
+function hunkOf(before: string[], after: string[], regions: ChangedRegion[]): ChangedLines {
+  const { from, to } = regions[0]!
+  const above = before.slice(Math.max(0, from - CONTEXT_LINES), from)
+  const body = regions.flatMap((region, index) => {
+    const end = region.from + region.removed
+    const same = before.slice(end, regions[index + 1]?.from ?? end + CONTEXT_LINES)
+    return [
+      ...before.slice(region.from, end).map((line) => `-${line}`),
+      ...after.slice(region.to, region.to + region.added).map((line) => `+${line}`),
+      ...same.map((line) => ` ${line}`),
+    ]
+  })
+  const added = regions.reduce((sum, region) => sum + region.added, 0)
+  const removed = regions.reduce((sum, region) => sum + region.removed, 0)
+  const lines = above.length + body.length
+  const side = (start: number, count: number) =>
+    `${count > 0 ? start - above.length + 1 : 0},${count}`
+  return {
+    added,
+    removed,
+    lines: [
+      `@@ -${side(from, lines - added)} +${side(to, lines - removed)} @@`,
+      ...above.map((line) => ` ${line}`),
+      ...body,
+    ],
+  }
 }
 
 function linesOf(text: string | null | undefined): string[] {

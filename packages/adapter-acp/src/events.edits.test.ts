@@ -65,6 +65,69 @@ describe('what an ACP edit says it changed', () => {
     )
   })
 
+  it('leaves out the unchanged lines between two changes', () => {
+    // A write over an existing file names all of it, wherever its changes are.
+    const [item] = completed(
+      new Streamer('turn').translate(
+        edited([
+          {
+            path: '/repo/a.ts',
+            oldText: lines(1, 800),
+            newText: `line 1\nfirst\n${lines(3, 798)}last\nline 800\n`,
+          },
+        ]),
+      ),
+    )
+    expect(item).toMatchObject({ linesAdded: 2, linesRemoved: 2 })
+    expect(item?.text?.split('\n').slice(3)).toEqual([
+      '@@ -1,5 +1,5 @@',
+      ' line 1',
+      '-line 2',
+      '+first',
+      ' line 3',
+      ' line 4',
+      ' line 5',
+      '@@ -796,5 +796,5 @@',
+      ' line 796',
+      ' line 797',
+      ' line 798',
+      '-line 799',
+      '+last',
+      ' line 800',
+    ])
+  })
+
+  it('shows changes close to each other in one piece', () => {
+    const [item] = completed(
+      new Streamer('turn').translate(
+        edited([
+          {
+            path: '/repo/a.ts',
+            oldText: lines(1, 20),
+            newText: `${lines(1, 4)}new\n${lines(5, 9)}${lines(11, 20)}`,
+          },
+        ]),
+      ),
+    )
+    expect(item).toMatchObject({ linesAdded: 1, linesRemoved: 1 })
+    expect(item?.text?.split('\n').slice(3)).toEqual([
+      '@@ -2,12 +2,12 @@',
+      ' line 2',
+      ' line 3',
+      ' line 4',
+      '+new',
+      ' line 5',
+      ' line 6',
+      ' line 7',
+      ' line 8',
+      ' line 9',
+      '-line 10',
+      ' line 11',
+      ' line 12',
+      ' line 13',
+    ])
+  })
+
   it('leaves the diff of the whole turn to the server', () => {
     const streamer = new Streamer('turn')
     // Grok and Kimi name the replaced passage, not the file. Read as whole files these two
