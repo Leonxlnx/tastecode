@@ -18,6 +18,15 @@ vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useChats: () => listed,
 }))
+// The folder picker: whether a folder was chosen in it.
+const folder = vi.hoisted(() => ({ chosen: false, asked: 0 }))
+vi.mock('../workspace', async (original) => ({
+  ...(await original<typeof import('../workspace')>()),
+  openFolder: async () => {
+    folder.asked += 1
+    return folder.chosen
+  },
+}))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
@@ -286,6 +295,21 @@ describe('a page chosen while the chat is hidden behind the right panel', () => 
     await fromPalette('Fix the login loop')
     expect(onLabel()).toBe('Fix the login loop')
     expect(hidden()).toBe(false)
+  })
+})
+
+describe('Open folder in the palette', () => {
+  it('stays on the page when no folder is chosen, and goes to New chat when one is', async () => {
+    await start()
+    await fromPalette('Fix the login loop')
+    folder.asked = 0
+    folder.chosen = false
+    await fromPalette('Open folder…')
+    expect(folder.asked).toBe(1)
+    expect(onLabel()).toBe('Fix the login loop')
+    folder.chosen = true
+    await fromPalette('Open folder…')
+    expect(onLabel()).toBe('New chat')
   })
 })
 

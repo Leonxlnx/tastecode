@@ -10,6 +10,8 @@ const SITE = 'E:\\work\\site'
 const place = (path: string, name: string): Place => ({ path, name, pinned: false, created: 1 })
 
 let unmount = () => {}
+/** The folder the system's dialog answers with; null when it was closed. */
+let chosen: string | null = null
 
 // The store pulls in places.ts and the icons: compiled once here, so the first test does not
 // spend its 5 s on that (on a busy machine it did, and the rest of the file failed after it).
@@ -34,7 +36,7 @@ async function workspace(opened: string[] = [], { moved = true } = {}) {
   let tell: (places: Place[] | null) => void = () => {}
   vi.doMock('./host', () => ({
     host: { demo: false, engine: true, available: true },
-    pickFolder: () => Promise.resolve(null),
+    pickFolder: () => Promise.resolve(chosen),
     readGit: (path: string) =>
       Promise.resolve({
         path,
@@ -78,6 +80,16 @@ describe('the project menu', () => {
     localStorage.clear()
   })
   afterEach(() => unmount())
+
+  it('says whether a folder was chosen, and adds only one that was', async () => {
+    const { store, menu } = await workspace()
+    chosen = null
+    await act(async () => expect(await store.openFolder()).toBe(false))
+    expect(menu()).toEqual([])
+    chosen = SITE
+    await act(async () => expect(await store.openFolder()).toBe(true))
+    expect(menu().map((one) => one.id)).toEqual([SITE])
+  })
 
   it("lists the server's projects for an upgraded install that opened none here", async () => {
     const { menu, tell } = await workspace()

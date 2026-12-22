@@ -806,7 +806,7 @@ export function NewDesign() {
         id: 'open-folder',
         label: 'Open folder…',
         icon: <FolderOpenIcon />,
-        run: () => void openFolder().then(fresh),
+        run: () => void openFolder().then((opened) => opened && fresh()),
       },
       {
         id: 'settings',
@@ -1000,7 +1000,8 @@ export function NewDesign() {
         const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
         if (box !== undefined) setCreatify(box, !isCreatify(box))
       } else if (command === 'newProject')
-        void openFolder().then(() => {
+        void openFolder().then((opened) => {
+          if (!opened) return
           go('new-chat')
           focusBox()
         })

@@ -240,9 +240,12 @@ export async function addDroppedFolders(paths: readonly string[]): Promise<strin
   return id
 }
 
-export async function openFolder() {
+/** Asks for a folder and makes it a project. False when none was chosen. */
+export async function openFolder(): Promise<boolean> {
   const path = await pickFolder()
-  if (path) await addFolder(path)
+  if (!path) return false
+  await addFolder(path)
+  return true
 }
 
 /** A project's icon (one of `PROJECT_ICONS`' ids; `folder` or none is the folder) or its
