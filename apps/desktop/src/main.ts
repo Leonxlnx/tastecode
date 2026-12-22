@@ -34,7 +34,6 @@ import {
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import {
-  closeMainWindow,
   COMPUTER_USE_STOP_LABEL,
   ComputerUseOverlay,
   OVERLAY_BACKGROUND,
@@ -48,7 +47,7 @@ import {
   attachmentPreviewFromUrl,
   pickedAttachment,
 } from './attachment-preview.js'
-import { shouldHideWindowOnClose } from './background-lifecycle.js'
+import { configureWindowClose } from './background-lifecycle.js'
 import {
   createAppUpdateController,
   installsUpdateOnQuit,
@@ -915,20 +914,13 @@ function createWindow(): void {
   if (restoredWindowState.maximized && !restoredWindowState.fullScreen && !offscreen)
     window.maximize()
   configureLuneriWindow(window)
-  // Closing (or hiding) the main window takes the side chat with it.
-  const closeSideChat = () => {
-    const side = sideChatWindow
-    if (side && !side.isDestroyed()) side.close()
-  }
-  window.on('hide', closeSideChat)
-  window.on('closed', closeSideChat)
-
-  window.on('close', (event) => {
-    // Its tabs' pop-ups go with it, also when it only hides to the tray.
-    browserPopups.closeAll(window)
-    closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
-      serverSupervisor?.stopComputerUse(),
-    )
+  configureWindowClose(window, {
+    platform: process.platform,
+    isEnding: () => appIsQuitting || installingUpdate,
+    // Its tabs' pop-ups go with it, also when it only hides.
+    closePopups: () => browserPopups.closeAll(window),
+    closeSideChat,
+    stopComputerUse: () => void serverSupervisor?.stopComputerUse(),
   })
   window.on('closed', () => {
     if (mainWindow === window) {
@@ -1102,6 +1094,12 @@ function isHttpsUrl(value: string): boolean {
   } catch {
     return false
   }
+}
+
+/** Closes the popped-out side chat, when there is one. */
+function closeSideChat(): void {
+  const side = sideChatWindow
+  if (side && !side.isDestroyed()) side.close()
 }
 
 /** Opens the interface's side chat in a small window of its own, or brings it up. */
@@ -1945,6 +1943,7 @@ if (ownsSingleInstance) {
       // The stop above starts after this handler returns, and a failure here
       // must never keep the app from quitting.
       try {
+        closeSideChat()
         mainWindowStatePersistence?.saveAndStop()
         const window = mainWindow
         if (window && !window.isDestroyed()) {
