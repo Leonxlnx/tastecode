@@ -658,7 +658,8 @@ describe('resumable provider setup', () => {
           cancel: cancel.signal,
         }),
       ).rejects.toThrow('cancelled')
-      await vi.waitFor(() => expect(resume).toHaveBeenCalled())
+      // The adapter is loaded first, which takes seconds on a busy PC.
+      await vi.waitFor(() => expect(resume).toHaveBeenCalled(), 30_000)
       expect(turnAdapters.at(-1)!.disposed).toBe(false)
 
       cancel.abort()
