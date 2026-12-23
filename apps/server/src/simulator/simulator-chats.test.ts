@@ -59,7 +59,7 @@ async function setup(devices: SimulatorDevice[]) {
       entryPath: path.join(root, 'agent-device.mjs'),
     },
   })
-  vi.spyOn(host, 'listDevices').mockImplementation(async () => ({ devices: listed }))
+  const list = vi.spyOn(host, 'listDevices').mockImplementation(async () => ({ devices: listed }))
   vi.spyOn(host, 'attachDevice').mockResolvedValue(undefined)
   vi.spyOn(host, 'releaseAgentSession').mockResolvedValue(undefined)
   vi.spyOn(host, 'stop').mockResolvedValue(undefined)
@@ -86,7 +86,10 @@ async function setup(devices: SimulatorDevice[]) {
   )
   const opens = async (threadId: string, deviceId?: string) =>
     (await service.agentOpen({ threadId, deviceId })).device.id
-  return { service, boot, shutdown, opens }
+  const lists = (next: SimulatorDevice[]) => {
+    listed = next
+  }
+  return { service, boot, shutdown, opens, list, lists }
 }
 
 describe('devices of several chats', () => {
@@ -138,6 +141,53 @@ describe('devices of several chats', () => {
     up()
     await expect(Promise.all([first, again])).resolves.toHaveLength(2)
     expect(t.boot).toHaveBeenCalledTimes(1)
+  })
+
+  it('knows an emulator that starts by its name once it is listed by its serial', async () => {
+    const t = await setup([PIXEL])
+    let up = () => {}
+    const starting = new Promise<void>((resolve) => (up = resolve))
+    const serial = 'emulator-5554'
+    t.boot.mockImplementation(async () => {
+      await starting
+      return serial
+    })
+    const first = t.opens('a')
+    await vi.waitFor(() => expect(t.boot).toHaveBeenCalledTimes(1))
+    t.lists([{ ...PIXEL, id: serial, booted: true }, TABLET])
+    // Free is only the other one, which the agent of another chat is told and given.
+    await t.service.list()
+    expect(t.service.devicesInOtherChats('b')).toEqual([serial])
+    expect(t.service.devicesInOtherChats('a')).toEqual([])
+    t.boot.mockResolvedValue(TABLET.id)
+    expect(await t.opens('b')).toBe(TABLET.id)
+    await expect(t.opens('c')).rejects.toThrow(
+      `Pixel 8 (deviceId "${serial}") is in use by another chat`,
+    )
+    up()
+    expect(await first).toBe(serial)
+    expect(await t.opens('a')).toBe(serial)
+  })
+
+  it('keeps a started device for its chat while the list is read again', async () => {
+    const t = await setup([PIXEL])
+    let read = () => {}
+    const reading = new Promise<void>((resolve) => (read = resolve))
+    const running = [{ ...PIXEL, booted: true }]
+    t.boot.mockImplementation(async ({ id }) => {
+      t.lists(running)
+      t.list.mockImplementationOnce(async () => {
+        await reading
+        return { devices: running }
+      })
+      return id
+    })
+    const before = t.list.mock.calls.length
+    const first = t.opens('a')
+    await vi.waitFor(() => expect(t.list.mock.calls.length).toBe(before + 2))
+    await expect(t.opens('b')).rejects.toThrow('is in use by another chat')
+    read()
+    expect(await first).toBe(PIXEL.id)
   })
 
   it('leaves a device on that another chat has open, asked once or again', async () => {

@@ -97,7 +97,7 @@ export class SimulatorService {
   #devices: SimulatorDevice[] = []
   #incompletePlatforms: SimulatorPlatform[] | undefined
   #sessions: SimulatorSession[] = []
-  /** Devices that are starting (`platform:id`), with the threads that asked for one. */
+  /** Devices that are starting (by `deviceKey`), with the threads that asked for one. */
   #boots = new Map<string, { readonly done: Promise<string>; readonly threads: Set<string> }>()
   #agentLaunchers = new Map<string, string>()
   #tickets: ActiveTicket[] = []
@@ -243,7 +243,6 @@ export class SimulatorService {
     let effectiveId = device.id
     if (!device.booted) {
       effectiveId = await this.#boot(device, input.threadId)
-      await this.#refreshDeviceList()
       const booted = sameDevice(this.#devices, device, effectiveId)
       if (booted) {
         device = booted
@@ -283,15 +282,24 @@ export class SimulatorService {
     return { session, device }
   }
 
-  /** Starts a device once: who asks for it while it starts waits for the same start. */
+  /**
+   * Starts a device once and lists it: who asks for it while it starts waits for the same start.
+   * It counts as starting until it is listed, so no other chat's agent takes it for free before
+   * the chat that started it has it open.
+   */
   #boot(device: SimulatorDevice, threadId: string): Promise<string> {
-    const key = `${device.platform}:${device.id}`
+    const key = deviceKey(device)
     const starting = this.#boots.get(key)
     if (starting) {
       starting.threads.add(threadId)
       return starting.done
     }
-    const done = this.#host.bootDevice(device).finally(() => this.#boots.delete(key))
+    const start = async () => {
+      const id = await this.#host.bootDevice(device)
+      await this.#refreshDeviceList()
+      return id
+    }
+    const done = start().finally(() => this.#boots.delete(key))
     this.#boots.set(key, { done, threads: new Set([threadId]) })
     return done
   }
@@ -545,12 +553,16 @@ export class SimulatorService {
     return { device, png }
   }
 
-  /** The devices other chats have open, for an agent that looks for one. */
+  /** The devices other chats have open or are starting, for an agent that looks for one. */
   devicesInOtherChats(threadId: string): string[] {
-    const others = this.#sessions.filter(
-      (entry) => entry.threadId !== threadId && entry.threadId !== NO_CHAT_THREAD,
+    const other = (user: string) => user !== threadId && user !== NO_CHAT_THREAD
+    const open = this.#sessions.filter((entry) => other(entry.threadId))
+    const starting = this.#devices.filter((device) =>
+      [...(this.#boots.get(deviceKey(device))?.threads ?? [])].some(other),
     )
-    return [...new Set(others.map((entry) => entry.deviceId))]
+    return [
+      ...new Set([...open.map((entry) => entry.deviceId), ...starting.map((device) => device.id)]),
+    ]
   }
 
   sessionsForThread(threadId: string): SimulatorSession[] {
@@ -643,7 +655,7 @@ export class SimulatorService {
       ...this.#sessions
         .filter((session) => session.deviceId === device.id)
         .map((session) => session.threadId),
-      ...(this.#boots.get(`${device.platform}:${device.id}`)?.threads ?? []),
+      ...(this.#boots.get(deviceKey(device))?.threads ?? []),
     ]
     const own = candidates.findLast((device) => users(device).includes(threadId))
     if (own) return own
@@ -827,6 +839,15 @@ export class SimulatorService {
   get cachedState(): SimulatorState | undefined {
     return this.#cachedState
   }
+}
+
+/**
+ * What a device keeps while it starts: an Android emulator is listed by its AVD's name until it
+ * runs, then by its serial.
+ */
+function deviceKey(device: SimulatorDevice): string {
+  const emulator = device.platform === 'android' && !device.physical
+  return `${device.platform}:${emulator ? 'avd' : 'id'}:${emulator ? device.name : device.id}`
 }
 
 function sameDevice(
