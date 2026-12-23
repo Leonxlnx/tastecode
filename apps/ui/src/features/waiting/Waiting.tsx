@@ -76,8 +76,10 @@ function Card({
       if (!row || performance.now() - since.current < SEEN_MS) return false
       if (row.kind === 'question') {
         const card = question.current
-        if (!card || shift) return false
+        if (!card) return false
+        // Some keyboards (French) type the digits with Shift: what was typed counts.
         if (/^[1-9]$/.test(key)) card.pick(Number(key) - 1)
+        else if (shift) return false
         else if (key === 'a') card.send()
         else if (key === 's') card.skip()
         else return false

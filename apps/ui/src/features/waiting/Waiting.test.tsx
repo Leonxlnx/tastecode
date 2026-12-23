@@ -283,6 +283,19 @@ describe('answering from the keyboard', () => {
     expect(document.activeElement).toBe(other)
   })
 
+  it('takes a digit typed with Shift, as a French keyboard does', async () => {
+    hold({ id: 'q:q1', kind: 'question', questions: [], state: 'open' })
+    await draw()
+    await type('ArrowUp')
+    look()
+    await type('3', { shiftKey: true })
+    expect(store.question.pick).toHaveBeenCalledExactlyOnceWith(2)
+    await type('A', { shiftKey: true })
+    await type('S', { shiftKey: true })
+    expect(store.question.send).not.toHaveBeenCalled()
+    expect(store.question.skip).not.toHaveBeenCalled()
+  })
+
   it('picks, sends and skips a question, and leaves typing alone', async () => {
     hold({ id: 'q:q1', kind: 'question', questions: [], state: 'open' })
     await draw()
