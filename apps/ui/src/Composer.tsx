@@ -47,7 +47,7 @@ import {
   type MouseEvent,
   type RefObject,
 } from 'react'
-import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
+import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useHeldSend } from './features/composer/held'
@@ -68,6 +68,7 @@ import {
   runnableMode,
   runs,
   saveChoices,
+  UnreadFiles,
 } from './chat/outgoing'
 import {
   askCommands,
@@ -84,12 +85,20 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import {
+  askLost,
+  AGENTS_LOADING,
+  composerNote,
+  effortNote,
+  goneFolderNote,
+  modelNote,
+  unreadNote,
+} from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
-import { useKeptDraft } from './features/drafts/kept'
+import { boxes, useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { joinPath } from './paths'
 import {
@@ -129,8 +138,8 @@ import {
   canRun,
   carryEffort,
   effortName,
-  findModel,
   modelById,
+  modelsNamed,
   rememberModel,
   startModel,
   usable,
@@ -176,8 +185,6 @@ const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
-const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
-
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
 /** On the branch chip while a tag or a commit is checked out. */
@@ -188,6 +195,7 @@ export function Composer({
   info: infoIn,
   visible = true,
   canSteer = false,
+  draft: draftKey = '',
   onSent,
   onCommand,
 }: {
@@ -197,10 +205,14 @@ export function Composer({
   visible?: boolean
   /** Whether the chat's agent takes a message into its running turn (chat/Queued.tsx). */
   canSteer?: boolean
+  /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
+  draft?: string
   onSent?: (id: string) => void
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
   const chat = chatIn ?? null
+  // What this box's unsent words and files are kept under (features/drafts).
+  const boxKey = chat?.id ?? draftKey
   const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
   const bullets = useBullets()
@@ -404,8 +416,9 @@ export function Composer({
     runner: !!runner,
     example: folder === null,
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
-    // The agent can't ask first: say so rather than only showing another chip.
-    cantAsk: !!runner && askLost(permission, mode.id, plan),
+    // The agent can't ask: say so rather than only showing another chip, or a mode that
+    // promises to ask before commands.
+    cantAsk: !!runner && askLost(permission, mode.id, plan, runner.can?.ask !== false),
     noAgent,
     notInBuild: !runner && !!withheld,
     gone,
@@ -467,6 +480,10 @@ export function Composer({
   // chat, once the chat (its own model) is read (features/composer/held.ts).
   const chatRead = !chat || info !== null
   const serverFailed = useServerStartFailure() !== null
+  // The attachments that kept the last message from going, by name, until the next send.
+  const [unread, setUnread] = useState<string[]>([])
+  // Why a command did nothing, until the words change.
+  const [commandNote, setCommandNote] = useState<string | null>(null)
   const { hold, unsent } = useHeldSend({
     parts,
     ready: ready && chatRead,
@@ -507,17 +524,16 @@ export function Composer({
     if (!box) return
     const draft = chat ? takeDraft(chat.id) : undefined
     if (draft) {
-      kept.delete(chat!.id)
+      boxes.delete(chat!.id)
       box.textContent = draft
       setParts(partsOf(box))
       box.focus({ preventScroll: true })
       caretAt(endOf(box))
       return
     }
-    const key = chat?.id ?? ''
-    const was = kept.get(key)
+    const was = boxes.get(boxKey)
     if (!was) return
-    kept.delete(key)
+    boxes.delete(boxKey)
     box.replaceChildren(...was.nodes)
     for (const [id, item] of was.files) attachments.current.set(id, item)
     shown.current = new Set(
@@ -529,7 +545,7 @@ export function Composer({
   }, [])
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
-  useKeptDraft(field, chat?.id ?? null, parts, setParts)
+  useKeptDraft(field, boxKey, parts, setParts)
 
   // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
   // they would be on the box. (The window refuses a drop nowhere taken, so it never opens
@@ -577,13 +593,14 @@ export function Composer({
     return () => document.removeEventListener('selectionchange', track)
   }, [])
 
-  useEffect(() => {
+  // As the box goes, before another is drawn: the last tab closed puts a New chat box in its
+  // place at once, which takes up what this one held.
+  useLayoutEffect(() => {
     const all = attachments.current
     const box = field.current
-    const key = chat?.id ?? ''
     return () => {
       if (box && partsOf(box).length) {
-        kept.set(key, { nodes: [...box.childNodes], files: new Map(all) })
+        boxes.set(boxKey, { nodes: [...box.childNodes], files: new Map(all) })
         return
       }
       for (const item of all.values()) if (item.preview) URL.revokeObjectURL(item.preview)
@@ -593,6 +610,7 @@ export function Composer({
   const sync = () => {
     const box = field.current
     if (!box) return
+    setCommandNote(null)
     if (box.textContent === '' && !box.querySelector('.yl-inline')) box.replaceChildren()
     const chips = [...box.querySelectorAll<HTMLElement>('.yl-inline')]
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
@@ -642,7 +660,9 @@ export function Composer({
     if (go) form.current?.requestSubmit()
   }
 
-  const runOwn = (text: string) => {
+  /** Runs one of Yolren's own commands. False: it isn't one. 'kept': it named nothing there is,
+      so nothing was changed; a note says so and the words stay to be corrected. */
+  const runOwn = (text: string): false | 'done' | 'kept' => {
     const own = ownCommand(text, !!chat, context)
     if (!own) return false
     const { name, rest } = own
@@ -658,7 +678,7 @@ export function Composer({
       const cwd = chat ? chat.cwd : folder
       if (!agent || !cwd) {
         setParallelNote(NEEDS_FOLDER)
-        return true
+        return 'done'
       }
       setParallelNote('…')
       void runParallel(rest, {
@@ -683,23 +703,42 @@ export function Composer({
     } else if (name === 'model' && !rest.trim()) {
       // No model named: the picker, as the slash menu promises ("/model opens the model picker").
       setPicker({ fromKeys: true })
-    } else if (name === 'model') {
+    } else if (
+      (name === 'model' || name === 'effort') &&
+      (runner ? runner.modelsState === 'loading' && !runner.models?.length : !roster.complete)
+    ) {
+      // Which models and levels there are isn't known yet, so none is said to be missing.
+      setCommandNote(AGENTS_LOADING)
+      return 'kept'
+    } else if (name === 'model' && !runner?.models?.length) {
+      // No agent whose models it could mean, or one that lists none: the picker shows what
+      // there is.
+      setPicker({ fromKeys: true })
+    } else if (name === 'model' && runner) {
       // One of the agent in use's models, by its id, its name or a part of its name.
-      const named = runner ? findModel(runner, rest) : undefined
-      const id = runner && named ? pickerModel(runner.id, named.id) : null
-      if (id) {
-        setModel(id)
-        rememberModel(id)
-        choose({ model: id })
+      const named = modelsNamed(runner, rest)
+      const id = named.length === 1 ? pickerModel(runner.id, named[0]!.id) : null
+      if (!id) {
+        setCommandNote(modelNote(runner.name, rest.trim(), named.length > 1))
+        return 'kept'
       }
+      setModel(id)
+      rememberModel(id)
+      choose({ model: id })
     } else if (name === 'effort') {
-      const named = inUse.efforts.find((one) => one === rest.trim().toLowerCase())
-      if (named) {
-        setEffort(named)
-        choose({ effort: named })
+      // A level by its own word or by the name its picker shows.
+      const typed = rest.trim().toLowerCase()
+      const named = inUse.efforts.find(
+        (one) => one.toLowerCase() === typed || effortName(one).toLowerCase() === typed,
+      )
+      if (!named) {
+        setCommandNote(effortNote(inUse.name, rest.trim(), inUse.efforts.map(effortName)))
+        return 'kept'
       }
+      setEffort(named)
+      choose({ effort: named })
     }
-    return true
+    return 'done'
   }
 
   const placeFor = (at?: Range | null) => {
@@ -798,8 +837,50 @@ export function Composer({
     caretAt(placeFor())
   }
 
+  /** A message that couldn't go because files in it can't be read, back in the box as it was
+      written, after anything typed since; without those files, which would only stop it again. */
+  const takeBackUnread = (
+    written: Node[],
+    files: Map<number, Attachment>,
+    lost: readonly Attachment[],
+  ) => {
+    const back = document.createElement('div')
+    back.append(...written)
+    for (const { id, preview } of lost) {
+      back.querySelector(`.yl-inline[data-id="${id}"]`)?.remove()
+      if (preview) URL.revokeObjectURL(preview)
+      files.delete(id)
+    }
+    setUnread(lost.map((one) => one.name))
+    const box = field.current
+    if (!box) {
+      // The chat was left meanwhile: its box has the message when it's drawn again.
+      const was = boxes.get(boxKey)
+      boxes.set(boxKey, {
+        nodes: [
+          ...(was ? [...was.nodes, document.createTextNode('\n\n')] : []),
+          ...back.childNodes,
+        ],
+        files: new Map([...(was?.files ?? []), ...files]),
+      })
+      return
+    }
+    if (partsOf(box).length) box.append('\n\n')
+    for (const [id, item] of files) {
+      attachments.current.set(id, item)
+      shown.current.add(id)
+    }
+    box.append(...back.childNodes)
+    setParts(partsOf(box))
+    if (!box.checkVisibility({ visibilityProperty: true })) return
+    box.focus({ preventScroll: true })
+    caretAt(endOf(box))
+  }
+
   const send = (e: FormEvent) => {
     e.preventDefault()
+    setUnread([])
+    setCommandNote(null)
     const steer = steering.current && working
     steering.current = false
     // One of Yolren's own commands: done here, and the box cleared.
@@ -808,7 +889,9 @@ export function Composer({
       : ''
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
-    if (!goalText && words.startsWith('/') && runOwn(words)) {
+    const own = !goalText && words.startsWith('/') && runOwn(words)
+    if (own === 'kept') return
+    if (own) {
       field.current?.replaceChildren()
       setParts([])
       setSlash(null)
@@ -830,6 +913,7 @@ export function Composer({
     const files = new Map(attachments.current)
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
+    const typed = [...(field.current?.childNodes ?? [])]
     const from = form.current?.getBoundingClientRect()
     attachments.current.clear()
     shown.current.clear()
@@ -838,7 +922,7 @@ export function Composer({
     setParts([])
     setMention(null)
     field.current?.focus()
-    void outgoing(sending, files).then((message) => {
+    const go = (message: ChatPart[]) => {
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
       const id = sendMessage(
         chat?.id ?? null,
@@ -864,7 +948,10 @@ export function Composer({
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
-    })
+    }
+    void outgoing(sending, files).then(go, (error: unknown) =>
+      takeBackUnread(typed, files, error instanceof UnreadFiles ? error.files : []),
+    )
   }
 
   /** A branch picked (TasteCode's, features/git): a chat in the folder itself works on the
@@ -1037,6 +1124,14 @@ export function Composer({
         <p className="yl-chat__note" role="alert">
           This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
         </p>
+      ) : unread.length ? (
+        <p className="yl-chat__note" role="alert">
+          {unreadNote(unread)}
+        </p>
+      ) : commandNote ? (
+        <p className="yl-chat__note" role="status">
+          {commandNote}
+        </p>
       ) : note === 'folder-gone' ? (
         <p className="yl-chat__note" role="alert">
           {goneFolderNote(goneFolder)}
@@ -1188,9 +1283,13 @@ export function Composer({
                 const before = lineBefore(e.currentTarget) ?? ''
                 const inline = /(?:^|\s)(\/(model|effort|rename)\s+(\S[^/]*?))\s*$/.exec(before)
                 const whole = (e.currentTarget.textContent ?? '').trim()
-                if (inline && whole !== inline[1]!.trim() && runOwn(inline[1]!.trim())) {
-                  replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
-                  return
+                // Said once that it names nothing: Enter again sends the words as they are
+                // ("what does /effort do" is a message, not a command).
+                if (inline && whole !== inline[1]!.trim() && !commandNote) {
+                  const own = runOwn(inline[1]!.trim())
+                  if (own === 'done')
+                    replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
+                  if (own) return
                 }
                 e.currentTarget.closest('form')?.requestSubmit()
                 return

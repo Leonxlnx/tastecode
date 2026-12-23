@@ -1,6 +1,7 @@
 import type { DomainEvent, Item, PlanStep } from '@harness/contracts'
-import path from 'node:path'
-import type { SessionUpdate, ToolCallContent, ToolKind } from './protocol.js'
+import { changedRegions, type ChangedRegion } from './line-diff.js'
+import type { SessionUpdate, ToolCallContent, ToolCallFields, ToolKind } from './protocol.js'
+import { pathsOfToolCall } from './workspace-paths.js'
 
 type DiffPart = Extract<ToolCallContent, { type: 'diff' }>
 
@@ -26,17 +27,40 @@ type ToolState = {
   itemId: string
   kind?: ToolKind
   title?: string
+  /** What the tool has produced so far, as the last update that carried any had it. */
   output?: string
   finished?: boolean
+  /** The file the call names; its completion often names none. */
+  path?: string
+  /** The edits the call named last: a permissioned one says them only before it runs. */
+  edits?: DiffPart[]
   /** A web search: what was searched and the pages it found, as far as they have arrived. */
   search?: WebSearch
 }
 
+/** What a tool call does, as far as its frames have said. */
+type NamedCall = { kind?: ToolKind; title?: string }
+
 type WebSearch = { query?: string; sources?: string[] }
+
+/** A tool call still under way, and how much of its row has been sent. */
+type RunningTool = {
+  item: Item
+  /** What the row's text says before the tool's output: its name, or a search and its sources. */
+  head: string
+  sentText: string
+  sentAt: number
+}
+
+/**
+ * How often a running call's output is sent again in full when it no longer continues what was
+ * sent (an agent that keeps only the tail of a long output). Grok repeats up to its whole
+ * buffer ten times a second, and every one of them would be stored.
+ */
+const REWRITE_INTERVAL_MS = 5_000
 
 export class Streamer {
   #turnId: string
-  readonly #workspacePath: string | undefined
   /** The item currently accumulating text, per kind. */
   #open = new Map<'message' | 'reasoning', Item>()
   /**
@@ -48,31 +72,16 @@ export class Streamer {
    * actually run.
    */
   #tools = new Map<string, ToolState>()
-  /** Tool calls reported as started and not yet finished, as last emitted. */
-  #running = new Map<string, Item>()
+  /** Tool calls reported as started and not yet finished. */
+  #running = new Map<string, RunningTool>()
   /** How often each tool call id has been reused after its call finished. */
   #reuses = new Map<string, number>()
-  /**
-   * Edits a tool call proposed before it finished.
-   *
-   * A permissioned edit describes its diff in the request or in a pending
-   * frame; the completion may carry no content at all. Kept here so the edit
-   * still reaches the turn diff once it really happens, and dropped if not.
-   */
-  #proposed = new Map<string, DiffPart[]>()
-  /**
-   * Every file this turn changed: the contents before its first edit and after
-   * its latest. `diff.updated` is the whole turn's patch, so one edit's diff
-   * alone would hide every earlier file from the panel and from Undo.
-   */
-  #files = new Map<string, { oldText: string | null; newText: string; patch: string }>()
   #counter = 0
   /** Distinguishes successive id-less tool calls within one turn. */
   #anonymousSeq = 0
 
-  constructor(turnId: string, workspacePath?: string) {
+  constructor(turnId: string) {
     this.#turnId = turnId
-    this.#workspacePath = workspacePath
   }
 
   /**
@@ -81,21 +90,15 @@ export class Streamer {
    * A call that needs permission is described only in the permission request,
    * which is a JSON-RPC request rather than a session update. Its first and
    * only update is the completion, and that one carries no kind or title.
+   * Returns what is known of the call now, with what earlier frames said.
    */
-  note(
-    toolCallId: string,
-    fields: { kind?: ToolKind; title?: string; content?: ToolCallContent[] },
-  ): void {
-    const proposed = diffParts(fields.content)
-    if (proposed.length > 0) this.#proposed.set(toolCallId, proposed)
+  note(toolCallId: string, call: ToolCallFields): NamedCall {
     const known = this.#call(toolCallId, true)
-    const kind = fields.kind ?? known.kind
-    const title = fields.title ?? known.title
-    this.#tools.set(toolCallId, {
-      itemId: known.itemId,
-      ...(kind ? { kind } : {}),
-      ...(title ? { title } : {}),
-    })
+    const kind = call.kind ?? known.kind
+    const title = call.title ?? known.title
+    const named = { ...(kind ? { kind } : {}), ...(title ? { title } : {}) }
+    this.#tools.set(toolCallId, { ...known, ...named, ...changeOf(call, known) })
+    return named
   }
 
   /** Called when a turn ends, so the next one does not append to a stale item. */
@@ -103,8 +106,6 @@ export class Streamer {
     this.#open.clear()
     this.#tools.clear()
     this.#running.clear()
-    this.#proposed.clear()
-    this.#files.clear()
   }
 
   /**
@@ -116,7 +117,7 @@ export class Streamer {
     const events = [this.#complete('message'), this.#complete('reasoning')].filter(
       (event): event is DomainEvent => event !== undefined,
     )
-    for (const item of this.#running.values()) {
+    for (const { item } of this.#running.values()) {
       events.push({ type: 'item.completed', item: { ...item, status: toolStatus } })
     }
     this.#tools.clear()
@@ -200,15 +201,23 @@ export class Streamer {
     const id = update.toolCallId ?? `${this.#turnId}-tool-anonymous-${this.#anonymousSeq}`
 
     // An update carries only what changed. Fall back to what we recorded when
-    // this call started, so a completion does not erase its own identity —
-    // and accumulate output, because each frame carries only its own chunk.
+    // this call started, so a completion does not erase its own identity. The
+    // content it does carry replaces the last one, as ACP has it: Grok sends a
+    // command's output from the start again with every new piece.
     const known = this.#call(id, update.sessionUpdate === 'tool_call')
     const kind = update.kind ?? known.kind
     const title = update.title ?? known.title
-    const chunk = outputOf(update.content)
-    const output = chunk ? (known.output ? `${known.output}${chunk}` : chunk) : known.output
+    const output = outputOf(update.content) || known.output
     const finished = update.status === 'completed' || update.status === 'failed'
     const search = webSearchOf(update, title, known.search)
+    const change = changeOf(
+      {
+        ...(update.locations ? { locations: update.locations } : {}),
+        ...(Array.isArray(update.content) ? { content: update.content } : {}),
+        ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
+      },
+      known,
+    )
     this.#tools.set(id, {
       itemId: known.itemId,
       ...(kind ? { kind } : {}),
@@ -216,17 +225,10 @@ export class Streamer {
       ...(output ? { output } : {}),
       ...(finished ? { finished } : {}),
       ...(search ? { search } : {}),
+      ...change,
     })
 
     const type = (kind && KIND_TO_ITEM.get(kind)) ?? 'tool_call'
-
-    // A tool call interrupts the prose and thinking around it. Complete both
-    // before the tool so their text remains immutable and whatever follows the
-    // tool starts a fresh item below it.
-    const completedText = [this.#complete('reasoning'), this.#complete('message')].filter(
-      (event): event is DomainEvent => event !== undefined,
-    )
-
     const item: Item = {
       id: known.itemId,
       turnId: this.#turnId,
@@ -235,43 +237,82 @@ export class Streamer {
       createdAt: Date.now(),
     }
 
+    let head = ''
     if (search) {
       // Written the way a Claude Code web search reads (tool-call-text.ts): the tool, its
       // query as arguments, then what it found, so the row names the query and opens to it.
-      item.text = [
+      head = [
         'WebSearch',
         ...(search.query ? [JSON.stringify({ query: search.query })] : []),
         ...(search.sources ?? []),
-        ...(output ? [output] : []),
       ].join('\n')
     } else if (type === 'command') {
       // The title is the only place the command line appears; `rawInput` is
       // agent-specific and not reliably present.
       item.command = title ?? 'command'
     } else if (type === 'file_change') {
-      item.path = update.locations?.[0]?.path ?? pathFromContent(update.content) ?? title ?? ''
+      item.path = change.path ?? title ?? ''
     } else {
-      item.text = title ?? 'tool'
+      head = title ?? 'tool'
+    }
+    const text = [head, output].filter(Boolean).join('\n')
+    if (text) item.text = text
+
+    const running = this.#running.get(id)
+    if (!finished) {
+      if (running && sameCall(running, item, head)) return this.#outputOf(running, item)
+      this.#running.set(id, { item, head, sentText: text, sentAt: Date.now() })
+      return [...this.#closeText(), { type: 'item.started', item }]
     }
 
-    if (output && !search) item.text = item.text ? `${item.text}\n${output}` : output
-
-    if (finished) this.#running.delete(id)
-    else this.#running.set(id, item)
-    if (finished && !update.toolCallId) {
+    this.#running.delete(id)
+    if (!update.toolCallId) {
       this.#tools.delete(id)
       this.#anonymousSeq++
     }
-
-    const events: DomainEvent[] = [
-      ...completedText,
-      finished ? { type: 'item.completed', item } : { type: 'item.started', item },
+    // Only an edit that went through changed its files: a refused one did not. The turn's own
+    // diff is the server's to build from its checkpoint. An agent names the replaced passage
+    // here, not where in the file it stood, and no patch that Undo could reverse comes of that.
+    const files =
+      type === 'file_change' && item.status === 'completed' ? editedFiles(change.edits ?? []) : []
+    const items =
+      files.length === 0
+        ? [item]
+        : files.map((file, index) => ({
+            ...item,
+            ...file,
+            ...(index > 0 ? { id: `${item.id}:${index + 1}` } : {}),
+          }))
+    return [
+      ...this.#closeText(),
+      ...items.map((done) => ({ type: 'item.completed' as const, item: done })),
     ]
+  }
 
-    const diff = this.#turnDiff(id, update)
-    if (diff !== undefined) events.push({ type: 'diff.updated', turnId: this.#turnId, diff })
+  /**
+   * A tool call interrupts the prose and thinking around it. Complete both before the tool so
+   * their text remains immutable and whatever follows the tool starts a fresh item below it.
+   */
+  #closeText(): DomainEvent[] {
+    return [this.#complete('reasoning'), this.#complete('message')].filter(
+      (event): event is DomainEvent => event !== undefined,
+    )
+  }
 
-    return events
+  /** What an update of a running call adds to the output its row already has. */
+  #outputOf(running: RunningTool, item: Item): DomainEvent[] {
+    const text = item.text ?? ''
+    running.item = { ...item, createdAt: running.item.createdAt }
+    if (text === running.sentText) return []
+    if (text.startsWith(running.sentText)) {
+      const textDelta = text.slice(running.sentText.length)
+      running.sentText = text
+      return [{ type: 'item.delta', turnId: this.#turnId, itemId: item.id, textDelta }]
+    }
+    if (Date.now() - running.sentAt < REWRITE_INTERVAL_MS) return []
+    running.sentText = text
+    running.sentAt = Date.now()
+    return [{ type: 'item.started', item: running.item }]
   }
 
   /**
@@ -289,48 +330,6 @@ export class Streamer {
     const reuse = (this.#reuses.get(toolCallId) ?? 0) + 1
     this.#reuses.set(toolCallId, reuse)
     return { itemId: `${toolCallId}#${reuse}` }
-  }
-
-  /**
-   * The whole turn's patch after this update, or nothing when it is unchanged.
-   *
-   * Only a completed edit changes the turn. A pending or in-progress diff is a
-   * proposal the user may still deny, so it waits in `#proposed`.
-   */
-  #turnDiff(id: string, update: SessionUpdate): string | undefined {
-    const parts = diffParts(update.content)
-    if (update.status === 'failed') {
-      this.#proposed.delete(id)
-      return undefined
-    }
-    if (update.status !== 'completed') {
-      if (parts.length > 0) this.#proposed.set(id, parts)
-      return undefined
-    }
-
-    const applied = parts.length > 0 ? parts : (this.#proposed.get(id) ?? [])
-    this.#proposed.delete(id)
-    const updates = new Map<string, { oldText: string | null; newText: string }>()
-    for (const part of applied) {
-      if (!part.path || part.oldText === undefined || part.newText === undefined) continue
-      const filePath = relativePath(part.path, this.#workspacePath)
-      const known = updates.get(filePath) ?? this.#files.get(filePath)
-      // A second edit to the same file starts from the first one's result, so
-      // the turn's before-image stays the one from the first edit.
-      updates.set(filePath, {
-        oldText: known ? known.oldText : part.oldText,
-        newText: part.newText,
-      })
-    }
-    if (!updates.size) return undefined
-    for (const [filePath, file] of updates) {
-      if (this.#files.get(filePath)?.newText !== file.newText)
-        this.#files.set(filePath, {
-          ...file,
-          patch: fileDiff(filePath, file.oldText, file.newText),
-        })
-    }
-    return [...this.#files.values()].map((file) => file.patch).join('')
   }
 }
 
@@ -398,61 +397,107 @@ function outputOf(content: SessionUpdate['content']): string {
     .trim()
 }
 
-function pathFromContent(content: SessionUpdate['content']): string | undefined {
-  if (!Array.isArray(content)) return undefined
-  const diff = content.find((part) => part.type === 'diff')
-  return diff?.type === 'diff' ? diff.path : undefined
+/** The file and the edits a call names, as this frame has them, else as earlier ones did. */
+function changeOf(call: ToolCallFields, known: ToolState): Pick<ToolState, 'path' | 'edits'> {
+  const named = (call.content ?? []).filter((part): part is DiffPart => part.type === 'diff')
+  const edits = named.length > 0 ? named : known.edits
+  const path = pathsOfToolCall(call)[0] ?? known.path
+  return { ...(path ? { path } : {}), ...(edits ? { edits } : {}) }
 }
 
-function diffParts(content: SessionUpdate['content']): DiffPart[] {
-  if (!Array.isArray(content)) return []
-  return content.filter((part): part is DiffPart => part.type === 'diff')
-}
-
-function relativePath(filePath: string, workspacePath?: string): string {
+/** Whether a running call's row still says the same, apart from the tool's output. */
+function sameCall(running: RunningTool, item: Item, head: string): boolean {
   return (
-    workspacePath && path.isAbsolute(filePath) ? path.relative(workspacePath, filePath) : filePath
+    running.head === head &&
+    running.item.type === item.type &&
+    running.item.command === item.command &&
+    running.item.path === item.path
   )
-    .split(path.sep)
-    .join('/')
 }
 
-/** ACP's complete before/after files form a reversible whole-file hunk. */
-function fileDiff(filePath: string, oldText: string | null, newText: string): string {
-  const before = oldText ?? ''
-  const after = newText
-  if (before === after && oldText !== null) return ''
-  const oldCount = lineCount(before)
-  const newCount = lineCount(after)
-  const oldPath = JSON.stringify(`a/${filePath}`)
-  const newPath = JSON.stringify(`b/${filePath}`)
-  const headers = [
-    `diff --git ${oldPath} ${newPath}`,
-    ...(oldText === null ? ['new file mode 100644'] : []),
-    `--- ${oldText === null ? '/dev/null' : oldPath}`,
-    `+++ ${newPath}`,
-  ]
-  if (oldCount || newCount) {
-    headers.push(`@@ -${oldCount ? 1 : 0},${oldCount} +${newCount ? 1 : 0},${newCount} @@`)
+/** The lines kept around a change. */
+const CONTEXT_LINES = 3
+
+type EditedFile = Required<Pick<Item, 'path' | 'linesAdded' | 'linesRemoved'>> & { text?: string }
+
+/**
+ * The files a call's edits changed, each with its lines counted and the unified diff its row
+ * opens to. An agent names the whole file or only the replaced passage; the lines both texts
+ * share are not part of the change.
+ */
+function editedFiles(edits: readonly DiffPart[]): EditedFile[] {
+  const byPath = new Map<string, DiffPart[]>()
+  for (const edit of edits) {
+    if (edit.path) byPath.set(edit.path, [...(byPath.get(edit.path) ?? []), edit])
   }
-  return `${headers.join('\n')}\n${body(before, '-')}${body(after, '+')}`
+  return [...byPath].map(([path, parts]) => {
+    const hunks = parts.flatMap(changedLines)
+    // Grok sends an empty old text for a file it creates, others null.
+    const created = parts.every((part) => part.oldText === null || part.oldText === '')
+    return {
+      path,
+      linesAdded: hunks.reduce((sum, hunk) => sum + hunk.added, 0),
+      linesRemoved: hunks.reduce((sum, hunk) => sum + hunk.removed, 0),
+      ...(hunks.length > 0
+        ? {
+            text: [
+              `diff --git a/${path} b/${path}`,
+              created ? '--- /dev/null' : `--- a/${path}`,
+              `+++ b/${path}`,
+              ...hunks.flatMap((hunk) => hunk.lines),
+            ].join('\n'),
+          }
+        : {}),
+    }
+  })
 }
 
-function lineCount(text: string): number {
-  return text === '' ? 0 : text.replace(/\n$/, '').split('\n').length
+type ChangedLines = { added: number; removed: number; lines: string[] }
+
+/** One edit as hunks, one for each place it changed; changes close to each other share one. */
+function changedLines(edit: DiffPart): ChangedLines[] {
+  const before = linesOf(edit.oldText)
+  const after = linesOf(edit.newText)
+  const places: ChangedRegion[][] = []
+  for (const region of changedRegions(before, after)) {
+    const last = places.at(-1)?.at(-1)
+    if (last && region.from - last.from - last.removed <= 2 * CONTEXT_LINES)
+      places.at(-1)!.push(region)
+    else places.push([region])
+  }
+  return places.map((regions) => hunkOf(before, after, regions))
 }
 
-function body(text: string, sign: '+' | '-'): string {
-  if (text === '') return ''
-  return (
-    text
-      .replace(/\n$/, '')
-      .split('\n')
-      .map((line) => `${sign}${line}`)
-      .join('\n') +
-    '\n' +
-    (text.endsWith('\n') ? '' : '\\ No newline at end of file\n')
-  )
+function hunkOf(before: string[], after: string[], regions: ChangedRegion[]): ChangedLines {
+  const { from, to } = regions[0]!
+  const above = before.slice(Math.max(0, from - CONTEXT_LINES), from)
+  const body = regions.flatMap((region, index) => {
+    const end = region.from + region.removed
+    const same = before.slice(end, regions[index + 1]?.from ?? end + CONTEXT_LINES)
+    return [
+      ...before.slice(region.from, end).map((line) => `-${line}`),
+      ...after.slice(region.to, region.to + region.added).map((line) => `+${line}`),
+      ...same.map((line) => ` ${line}`),
+    ]
+  })
+  const added = regions.reduce((sum, region) => sum + region.added, 0)
+  const removed = regions.reduce((sum, region) => sum + region.removed, 0)
+  const lines = above.length + body.length
+  const side = (start: number, count: number) =>
+    `${count > 0 ? start - above.length + 1 : 0},${count}`
+  return {
+    added,
+    removed,
+    lines: [
+      `@@ -${side(from, lines - added)} +${side(to, lines - removed)} @@`,
+      ...above.map((line) => ` ${line}`),
+      ...body,
+    ],
+  }
+}
+
+function linesOf(text: string | null | undefined): string[] {
+  return text ? text.replace(/\n$/, '').split('\n') : []
 }
 
 function toPlanSteps(update: SessionUpdate): PlanStep[] {

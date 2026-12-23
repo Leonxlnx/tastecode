@@ -77,6 +77,7 @@ import {
   closeTab,
   moveTab,
   goTo,
+  inView,
   leftChatOut,
   loadPages,
   NEW_CHAT_KEYS,
@@ -90,6 +91,7 @@ import {
   withoutChats,
   withPanel,
   withState,
+  type Pages,
 } from '../PageTabs'
 import { moved } from '../tabs'
 import { browserStateOf, kindOf } from '../pageKinds'
@@ -468,13 +470,20 @@ export function NewDesign() {
     setSearch('open')
   }
 
+  // A page asked for by name (a chat chosen, a notification, the palette) comes into view: with
+  // the chat hidden the right panel lies over it, and it looked as if nothing had happened.
+  const show = (change: (was: Pages) => Pages) => {
+    if (panel.open && panel.wide && change(pages).on === pages.on) setWide(false)
+    setPages((was) => inView(change(was)))
+  }
+
   const go = (page: string) => {
     if (page === 'new-project') return openNewProject()
-    setPages((was) => goTo(was, page))
+    show((was) => goTo(was, page))
   }
 
   const inTab = (page: string, last = false) =>
-    setPages((was) =>
+    show((was) =>
       was.tabs.some((tab) => tab.page === page) ? goTo(was, page) : openTab(was, page, last),
     )
 
@@ -800,7 +809,7 @@ export function NewDesign() {
         id: 'open-folder',
         label: 'Open folder…',
         icon: <FolderOpenIcon />,
-        run: () => void openFolder().then(fresh),
+        run: () => void openFolder().then((opened) => opened && fresh()),
       },
       {
         id: 'settings',
@@ -994,7 +1003,8 @@ export function NewDesign() {
         const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
         if (box !== undefined) setCreatify(box, !isCreatify(box))
       } else if (command === 'newProject')
-        void openFolder().then(() => {
+        void openFolder().then((opened) => {
+          if (!opened) return
           go('new-chat')
           focusBox()
         })
@@ -1048,13 +1058,17 @@ export function NewDesign() {
     [],
   )
 
-  useEffect(() => onNotified((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
   // The app kept crashing with a chat up: it started without it, and says so.
   useEffect(() => {
     if (leftChatOut()) sayNotice(CHAT_LEFT_OUT)
   }, [])
+  const showChat = useRef<(id: string) => void>(() => {})
+  useEffect(() => {
+    showChat.current = (id) => go(`chat:${id}`)
+  })
+  useEffect(() => onNotified((id) => showChat.current(id)), [])
   // The desktop shell hears which chats work or need you; its notifications open them too.
-  useEffect(() => watchChats((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
+  useEffect(() => watchChats((id) => showChat.current(id)), [])
 
   return (
     <div
@@ -1181,7 +1195,7 @@ export function NewDesign() {
               {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && (
-                <Composer visible={on} onSent={(sent) => turn(`chat:${sent}`)} />
+                <Composer draft={tab.draft} visible={on} onSent={(sent) => turn(`chat:${sent}`)} />
               )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
                   off by default), mounted only when on: off, nothing of it runs. */}

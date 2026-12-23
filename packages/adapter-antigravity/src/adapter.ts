@@ -119,6 +119,8 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
   #commandChild: ChildProcessWithoutNullStreams | undefined
   #commandKillReasons = new WeakMap<ChildProcessWithoutNullStreams, 'interrupt' | 'silent'>()
   #commandCounter = 0
+  /** Goes up with every dispose, so a start that was still preparing sees that it was given up. */
+  #generation = 0
 
   constructor(options: AntigravityAdapterOptions = {}) {
     super()
@@ -142,8 +144,9 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     this.#workspacePath = workspacePath
     this.#model = options.model
     this.#effort = options.effort
+    const generation = this.#generation
     const resolved = await this.#resolveSelection(options.model, options.effort)
-    const acp = this.#createAcp(options)
+    const acp = this.#createAcp(options, generation)
     return acp.startThread(workspacePath, {
       instructions: options.instructions,
       approval: options.approval,
@@ -170,8 +173,9 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     this.#workspacePath = workspacePath
     this.#model = options.model
     this.#effort = options.effort
+    const generation = this.#generation
     const resolved = await this.#resolveSelection(options.model, options.effort)
-    const acp = this.#createAcp(options)
+    const acp = this.#createAcp(options, generation)
     return acp.resumeThread(threadId, workspacePath, {
       instructions: options.instructions,
       approval: options.approval,
@@ -246,6 +250,7 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
   }
 
   async dispose(): Promise<void> {
+    this.#generation += 1
     const commandStop = this.#commandChild
       ? this.#stopCommand(this.#commandChild, 'silent')
       : Promise.resolve()
@@ -255,7 +260,11 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     await Promise.all([commandStop, acp?.dispose()])
   }
 
-  #createAcp(options: AntigravityStartOptions): AcpAdapter {
+  #createAcp(options: AntigravityStartOptions, generation: number): AcpAdapter {
+    // Reading the model list can take seconds. After a dispose nothing would end this agent.
+    if (generation !== this.#generation) {
+      throw new Error('Antigravity stopped while it was starting.')
+    }
     const servers = options.mcpServers ?? this.#defaultMcpServers
     const credentials = options.mcpCredentials ?? this.#defaultMcpCredentials
     const acp = new AcpAdapter('antigravity', {

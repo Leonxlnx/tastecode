@@ -295,6 +295,91 @@ describe('thread session', () => {
     expect(session.state.get().view.items.map((item) => item.text)).toEqual(['one', 'two'])
     session.dispose()
   })
+  describe('a long step that history sends a part of', () => {
+    const script = (lines: number) => 'echo line\n'.repeat(lines)
+    const command = (text: string, cut?: number): DomainEvent => ({
+      type: 'item.completed',
+      item: {
+        id: 'script',
+        turnId: 'turn-1',
+        type: 'command',
+        status: 'completed',
+        command: text,
+        createdAt: 1,
+        ...(cut === undefined ? {} : { shortened: { command: cut } }),
+      },
+    })
+    const wholeItem = (text: string) => (command(text) as { item: Item }).item
+    const part = 'echo line\n… 4,000 more characters …\necho line'
+
+    function open(answer: () => Promise<unknown>) {
+      const chat = { whole: script(500), reset: false }
+      const fake = fakeConnection(async (method, params) => {
+        if (method === 'thread.item') return answer()
+        if (method !== 'thread.history') return { items: [], canSteer: false }
+        return params['afterSeq'] !== undefined && chat.reset
+          ? { events: [], running: false, reset: true }
+          : { events: [{ seq: 4, event: command(part, chat.whole.length) }], running: false }
+      })
+      const session = new ThreadSession('t', fake.connection)
+      return {
+        chat,
+        fake,
+        session,
+        shown: () => session.state.get().view.items.map((item) => item.command),
+        asked: () => fake.requests.filter(({ method }) => method === 'thread.item'),
+      }
+    }
+
+    it('is read whole when it is opened, once', async () => {
+      const { session, shown, asked } = open(async () => ({ item: wholeItem(script(500)) }))
+      await session.load()
+      expect(shown()).toEqual([part])
+      await Promise.all([session.readWhole('script'), session.readWhole('script')])
+      expect(shown()).toEqual([script(500)])
+      await session.readWhole('script')
+      await session.readWhole('gone')
+      expect(asked().map(({ params }) => params)).toEqual([{ threadId: 't', itemId: 'script' }])
+      session.dispose()
+    })
+
+    it('stays whole when the chat is read again, and is read again once it has more', async () => {
+      const answers = [script(500), script(700)]
+      const { chat, fake, session, shown, asked } = open(async () => ({
+        item: wholeItem(answers.shift()!),
+      }))
+      await session.load()
+      await session.readWhole('script')
+      chat.reset = true
+      const views: Array<string | undefined> = []
+      session.state.subscribe(() => views.push(...shown()))
+      fake.push('providerHistory.changed', { threadIds: ['t'] })
+      await settle()
+      expect(new Set(views)).toEqual(new Set([script(500)]))
+      expect(asked()).toHaveLength(1)
+
+      chat.whole = script(700)
+      fake.push('providerHistory.changed', { threadIds: ['t'] })
+      await settle()
+      expect(shown()).toEqual([script(700)])
+      expect(asked()).toHaveLength(2)
+      session.dispose()
+    })
+
+    it('keeps its part when the computer does not answer, and asks again', async () => {
+      const answers = [
+        () => Promise.reject(new Error('dropped')),
+        () => Promise.resolve({ item: wholeItem(script(500)) }),
+      ]
+      const { session, shown } = open(() => answers.shift()!())
+      await session.load()
+      await expect(session.readWhole('script')).rejects.toThrow('dropped')
+      expect(shown()).toEqual([part])
+      await session.readWhole('script')
+      expect(shown()).toEqual([script(500)])
+      session.dispose()
+    })
+  })
   it('reads a chat nobody looks at when it is opened again, not at every change', async () => {
     const fake = fakeConnection(async (method, params) => {
       if (method !== 'thread.history') return { items: [], canSteer: false }

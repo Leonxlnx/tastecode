@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Streamer } from './events.js'
 import type { SessionUpdate } from './protocol.js'
 
@@ -150,7 +150,7 @@ describe('Streamer', () => {
     expect(after[0]?.type).toBe('item.started')
   })
 
-  it('turns an edit into a file change and a diff', () => {
+  it('turns an edit into a file change with its diff', () => {
     const streamer = new Streamer('t1')
 
     const events = streamer.translate({
@@ -162,12 +162,11 @@ describe('Streamer', () => {
     })
 
     const item = events.find((e) => e.type === 'item.completed')
-    const diff = events.find((e) => e.type === 'diff.updated')
-    if (item?.type !== 'item.completed' || diff?.type !== 'diff.updated') throw new Error('shape')
+    if (item?.type !== 'item.completed') throw new Error('shape')
     expect(item.item.type).toBe('file_change')
     expect(item.item.path).toBe('/repo/a.ts')
-    expect(diff.diff).toContain('-old')
-    expect(diff.diff).toContain('+new')
+    expect(item.item.text).toContain('-old')
+    expect(item.item.text).toContain('+new')
   })
 
   it('treats a new file as an addition rather than emitting a bare marker', () => {
@@ -181,11 +180,11 @@ describe('Streamer', () => {
       content: [{ type: 'diff', path: '/repo/new.ts', oldText: null, newText: 'line' }],
     })
 
-    const diff = events.find((e) => e.type === 'diff.updated')
-    if (diff?.type !== 'diff.updated') throw new Error('shape')
-    expect(diff.diff).toContain('+line')
-    // Only the `--- a/…` header may start with a minus; there is nothing to remove.
-    const removals = diff.diff.split('\n').filter((line) => /^-[^-]/.test(line))
+    const item = events.find((e) => e.type === 'item.completed')
+    if (item?.type !== 'item.completed') throw new Error('shape')
+    expect(item.item.text).toContain('+line')
+    // Only the `--- /dev/null` header may start with a minus; there is nothing to remove.
+    const removals = (item.item.text ?? '').split('\n').filter((line) => /^-[^-]/.test(line))
     expect(removals).toEqual([])
   })
 
@@ -278,7 +277,14 @@ describe('Streamer', () => {
 })
 
 describe('streamed tool output', () => {
-  it('accumulates output across update frames instead of keeping only the last', () => {
+  const output = (text: string, status: 'in_progress' | 'completed' = 'in_progress') =>
+    ({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'cmd-1',
+      status,
+      content: [{ type: 'content', content: { type: 'text', text } }],
+    }) satisfies SessionUpdate
+  const running = () => {
     const streamer = new Streamer('t1')
     streamer.translate({
       sessionUpdate: 'tool_call',
@@ -286,27 +292,75 @@ describe('streamed tool output', () => {
       status: 'in_progress',
       title: 'build',
       kind: 'execute',
-      content: [{ type: 'content', content: { type: 'text', text: 'step one\n' } }],
-      locations: [],
     })
-    streamer.translate({
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'cmd-1',
-      status: 'in_progress',
-      content: [{ type: 'content', content: { type: 'text', text: 'step two\n' } }],
-    })
-    const events = streamer.translate({
+    return streamer
+  }
+
+  it('shows output that is repeated from the start with every update only once', () => {
+    const streamer = running()
+
+    // Grok sends everything the command has printed so far with each update. Only what is
+    // new goes on, else every update of a long build stores the whole output once more.
+    expect(streamer.translate(output('one\n'))).toEqual([
+      { type: 'item.delta', turnId: 't1', itemId: 'cmd-1', textDelta: 'one' },
+    ])
+    expect(streamer.translate(output('one\ntwo\n'))).toEqual([
+      { type: 'item.delta', turnId: 't1', itemId: 'cmd-1', textDelta: '\ntwo' },
+    ])
+    expect(streamer.translate(output('one\ntwo\n'))).toEqual([])
+
+    expect(streamer.translate(output('one\ntwo\nthree\n', 'completed'))).toEqual([
+      {
+        type: 'item.completed',
+        item: expect.objectContaining({
+          id: 'cmd-1',
+          command: 'build',
+          text: 'one\ntwo\nthree',
+        }),
+      },
+    ])
+  })
+
+  it('keeps the output when the completion carries none', () => {
+    const streamer = running()
+    streamer.translate(output('one\n'))
+    const done = streamer.translate({
       sessionUpdate: 'tool_call_update',
       toolCallId: 'cmd-1',
       status: 'completed',
-      content: [{ type: 'content', content: { type: 'text', text: 'done' } }],
     })
+    expect(done).toEqual([
+      { type: 'item.completed', item: expect.objectContaining({ command: 'build', text: 'one' }) },
+    ])
+  })
 
-    const event = events.find((entry) => entry.type === 'item.completed')
-    if (event?.type !== 'item.completed') throw new Error('shape')
-    expect(event.item.text).toContain('step one')
-    expect(event.item.text).toContain('step two')
-    expect(event.item.text).toContain('done')
+  it('does not send an output the agent keeps cutting at the start again each time', () => {
+    vi.useFakeTimers()
+    try {
+      const streamer = running()
+      streamer.translate(output('line 1\nline 2'))
+      const at = (line: number) => streamer.translate(output(`line ${line}\nline ${line + 1}`))
+
+      expect(Array.from({ length: 40 }, (_, step) => at(step + 2)).flat()).toEqual([])
+      vi.advanceTimersByTime(5_000)
+      expect(at(42)).toEqual([
+        {
+          type: 'item.started',
+          item: expect.objectContaining({ id: 'cmd-1', text: 'line 42\nline 43' }),
+        },
+      ])
+      expect(at(43)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not split the answer when a call running beside it prints something', () => {
+    const streamer = running()
+    streamer.translate(chunk('agent_message_chunk', 'While that '))
+    streamer.translate(output('one\n'))
+    const next = streamer.translate(chunk('agent_message_chunk', 'runs'))
+    expect(next).toEqual([expect.objectContaining({ type: 'item.delta', textDelta: 'runs' })])
   })
 
   it('folds id-less frames into one shared slot instead of one row per frame', () => {

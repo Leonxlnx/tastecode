@@ -3,17 +3,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   closeTab,
   goTo,
+  inView,
   leftChatOut,
   loadPages,
   moveTab,
   openTab,
   pageOn,
   savePages,
+  SHUT,
   turnTo,
   withoutChats,
   withPanel,
   type Pages,
 } from './PageTabs'
+import { keepDraft } from './features/drafts/kept'
 
 const KEY = 'yolren.tabs'
 
@@ -139,6 +142,76 @@ describe('the top tabs after repeated crashes', () => {
   })
 })
 
+describe('a page that is asked for', () => {
+  it('takes its place back from a right panel that covered it, and changes nothing else', () => {
+    const tabs = [
+      { id: 'a', page: 'new-chat', panel: { ...SHUT, open: true, wide: true } },
+      { id: 'b', page: 'chat:1', panel: { ...SHUT, open: true, wide: true } },
+    ]
+    const shown = inView({ tabs, on: 'b' })
+    expect(shown.tabs[1]!.panel).toEqual({ ...SHUT, open: true, wide: false })
+    expect(shown.tabs[0]).toBe(tabs[0])
+    expect(inView(shown)).toBe(shown)
+  })
+})
+
+// Every New chat box kept its words in one place: a new tab opened with a copy of them, and of
+// two tabs' words only the last typed were there after a restart.
+describe('what a New chat tab keeps its unsent words under', () => {
+  const drafts = (pages: Pages) => pages.tabs.map((tab) => tab.draft)
+
+  it('is its own, and the same after a restart', () => {
+    const pages = openTab(loadPages(), 'new-chat')
+    const [first, second] = drafts(pages)
+    keepDraft(first!, 'one')
+    keepDraft(second!, 'two')
+    expect(first).not.toBe(second)
+    const back = restart(pages)
+    expect(drafts(back)).toEqual([first, second])
+    const third = drafts(openTab(back, 'new-chat')).find((key) => key !== first && key !== second)
+    expect(third).toEqual(expect.any(String))
+  })
+
+  it('goes to the next New chat tab when it closes with something in it, once', () => {
+    let pages = openTab(loadPages(), 'new-chat')
+    const key = pages.tabs.at(-1)!.draft!
+    keepDraft(key, 'half a thought')
+    pages = restart(closeTab(pages, pages.on))
+    pages = openTab(pages, 'new-chat', true)
+    expect(pages.tabs.at(-1)!.draft).toBe(key)
+    pages = openTab(pages, 'new-chat', true)
+    expect(new Set(drafts(pages)).size).toBe(3)
+  })
+
+  it('stays with the last tab closed, whose place a New chat tab takes', () => {
+    const pages = loadPages()
+    expect(drafts(closeTab(pages, pages.on))).toEqual(drafts(pages))
+  })
+
+  it('is left behind when the tab turns to a chat, and none of two is lost', () => {
+    let pages = openTab(loadPages(), 'new-chat', true)
+    const [one, two] = pages.tabs.map((tab) => tab.id)
+    const [first, second] = drafts(pages)
+    keepDraft(first!, 'one')
+    keepDraft(second!, 'two')
+    pages = turnTo(turnTo(pages, one!, 'chat:a'), two!, 'chat:b')
+    expect(drafts(pages)).toEqual([undefined, undefined])
+    pages = turnTo(turnTo(pages, one!, 'new-chat'), two!, 'new-chat')
+    expect(drafts(pages)).toEqual([second, first])
+  })
+
+  it('is, for the first tab saved without one, what they all shared before', () => {
+    keepDraft('', 'typed before the update')
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ tabs: [{ page: 'new-chat' }, { page: 'new-chat' }], on: 0 }),
+    )
+    const [first, second] = drafts(loadPages())
+    expect(first).toBe('')
+    expect(second).toMatch(/^new:/)
+  })
+})
+
 describe('the top tabs over a restart', () => {
   it('come back in their order, with the one up and its panel', () => {
     let pages = openTab(loadPages(), 'chat:a', true)
@@ -160,10 +233,10 @@ describe('the top tabs over a restart', () => {
     })
   })
 
-  it('are saved as pages and panels only, never their ids', () => {
+  it('are saved as pages, panels and drafts only, never their ids', () => {
     savePages(openTab(loadPages(), 'settings'))
     expect(saved()).toEqual({
-      tabs: [{ page: 'new-chat' }, { page: 'settings' }],
+      tabs: [{ page: 'new-chat', draft: expect.any(String) }, { page: 'settings' }],
       on: 1,
     })
   })

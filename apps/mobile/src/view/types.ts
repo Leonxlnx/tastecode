@@ -247,6 +247,8 @@ export type Action =
   | { type: 'thread.open'; threadId: string }
   | { type: 'thread.close'; threadId: string }
   | { type: 'thread.loadOlder'; threadId: string }
+  /** A step or a run of steps in a row was opened (`step:<id>`, or the run's id). */
+  | { type: 'thread.openPart'; threadId: string; row: string; part: string }
   | { type: 'thread.send'; threadId: string; text: string; attachments: string[] }
   | { type: 'thread.stop'; threadId: string }
   | { type: 'thread.decide'; threadId: string; approvalId: string; decision: ApprovalDecision }

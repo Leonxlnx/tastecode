@@ -129,20 +129,19 @@ export function agentOf(id: AgentId): Agent | undefined {
   return agentsNow().agents.find((agent) => agent.id === id || sameSource(agent.id, id))
 }
 
-/** One of an agent's models by what you typed (`/model`): its id, its name, or a part of its
-    name or id that only it has. Case doesn't matter. */
-export function findModel(agent: Agent, typed: string) {
+/** An agent's models that what you typed (`/model`) could mean: the one with that id or name,
+    else every one with it in its name or id. Case doesn't matter. */
+export function modelsNamed(agent: Agent, typed: string) {
   const text = typed.trim().toLowerCase()
-  if (!text) return undefined
+  if (!text) return []
   const models = agent.models ?? []
   const exact = models.find(
     (model) => model.id.toLowerCase() === text || model.name.toLowerCase() === text,
   )
-  if (exact) return exact
-  const partly = models.filter(
+  if (exact) return [exact]
+  return models.filter(
     (model) => model.name.toLowerCase().includes(text) || model.id.toLowerCase().includes(text),
   )
-  return partly.length === 1 ? partly[0] : undefined
 }
 
 /** The model a new chat starts on: the first usable agent's own default. */

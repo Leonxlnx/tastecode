@@ -29,6 +29,8 @@ export type GitOptions = {
   env?: Readonly<Record<string, string | undefined>>
   /** The whole process tree is stopped at this limit. */
   timeoutMs?: number
+  /** Aborted, the whole process tree is stopped too (a clone's index-pack and remote helper). */
+  signal?: AbortSignal
   /** The most of stdout that is kept, in bytes; more than that fails the command. */
   maxBuffer?: number
   input?: string | Uint8Array
@@ -238,14 +240,18 @@ async function prepareGit(
   const git = await gitFile(options.cwd)
   if (!git) throw new GitError('git isn’t installed (not found on PATH)', 'ENOENT')
   const env = gitEnvironment(options.env)
-  const launch = (line: readonly string[], cwd: string, environment = env) =>
-    spawnOwned(git, line, {
+  const launch = (line: readonly string[], cwd: string, environment = env) => {
+    if (options.signal?.aborted) throw new GitError('git was called off', null)
+    return spawnOwned(git, line, {
       cwd,
       env: environment,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       ...(options.stopAtExit ? {} : { runsPastExit: true }),
+      // A clone may leave something running on purpose (the daemon that remembers a sign-in).
+      ...(options.signal ? { keepGroupAfterExit: true } : {}),
     })
+  }
   if (options.userAction) {
     Object.assign(env, configVariables(env, ALWAYS))
     return () => launch(['-c', 'core.fsmonitor=false', ...args], options.cwd)
@@ -293,9 +299,9 @@ async function prepareGit(
 }
 
 /**
- * Run git to its end. Rejects with a GitError when it fails, is not installed or takes too
- * long; a command that took too long has ended, with everything it started, by then. A read
- * that hangs at its start is started once more within that time.
+ * Run git to its end. Rejects with a GitError when it fails, is not installed, takes too long
+ * or is called off; one that was stopped has ended, with everything it started, by then. A
+ * read that hangs at its start is started once more within that time.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -322,7 +328,7 @@ type Run = {
 /** `runGit` for a command that `start` starts; exported for its tests. */
 export async function outputOf(
   start: () => ChildProcessWithoutNullStreams,
-  options: Pick<GitOptions, 'cwd' | 'timeoutMs' | 'maxBuffer' | 'input' | 'userAction'>,
+  options: Pick<GitOptions, 'cwd' | 'timeoutMs' | 'signal' | 'maxBuffer' | 'input' | 'userAction'>,
   args: readonly string[],
   againMs = AGAIN_MS,
 ): Promise<GitOutput<Buffer>> {
@@ -341,12 +347,27 @@ export async function outputOf(
       settled = true
       clearTimeout(limit)
       clearTimeout(again)
+      options.signal?.removeEventListener('abort', callOff)
       return true
     }
     const stop = (error: GitError) => {
       if (!settle()) return
       void Promise.allSettled(runs.map(({ child }) => killTree(child))).then(() => reject(error))
     }
+    /** Stopped before its end, with what the start that got furthest had printed. */
+    const cutShort = (message: string, timedOut: boolean) => {
+      const [most] = [...runs].sort((a, b) => b.size - a.size)
+      stop(
+        new GitError(
+          message,
+          null,
+          most && words(most),
+          most && Buffer.concat(most.stdout),
+          timedOut,
+        ),
+      )
+    }
+    const callOff = () => cutShort(`${name} was called off`, false)
     const launch = () => {
       const run: Run = { child: start(), stdout: [], stderr: [], size: 0, said: 0 }
       const { child, stdout, stderr } = run
@@ -394,18 +415,12 @@ export async function outputOf(
       child.stdin.end(options.input)
     }
     launch()
-    limit = setTimeout(() => {
-      const [most] = [...runs].sort((a, b) => b.size - a.size)
-      stop(
-        new GitError(
-          `${name} did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
-          null,
-          most && words(most),
-          most && Buffer.concat(most.stdout),
-          true,
-        ),
-      )
-    }, timeoutMs)
+    limit = setTimeout(
+      () => cutShort(`${name} did not finish within ${Math.round(timeoutMs / 1000)} seconds`, true),
+      timeoutMs,
+    )
+    options.signal?.addEventListener('abort', callOff, { once: true })
+    if (options.signal?.aborted) return callOff()
     if (options.userAction || !onlyReads(args)) return
     again = setTimeout(
       () => {
