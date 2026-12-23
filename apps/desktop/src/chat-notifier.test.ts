@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ChatNotifier, requestWindowAttention, type ChatNotifierHost } from './chat-notifier.js'
+import {
+  ChatNotifier,
+  flashUntilFocus,
+  requestWindowAttention,
+  type ChatNotifierHost,
+} from './chat-notifier.js'
 
 function setup(options: { away?: boolean; platform?: NodeJS.Platform } = {}) {
   let away = options.away ?? true
   const shown: Array<{ title: string; body: string; click: () => void; close: () => void }> = []
-  const window = { isDestroyed: () => false, isVisible: vi.fn(() => true), flashFrame: vi.fn() }
+  const window = {
+    isDestroyed: () => false,
+    isVisible: vi.fn(() => true),
+    isMinimized: vi.fn(() => false),
+    flashFrame: vi.fn(),
+  }
   const dock = { bounce: vi.fn(() => 1) }
   const host = {
     requestAttention: () => requestWindowAttention(options.platform ?? 'win32', window, dock),
@@ -60,6 +70,33 @@ describe('ChatNotifier', () => {
     const { host, window } = setup({ platform })
     window.isVisible.mockReturnValue(false)
     expect(host.requestAttention()).toBeUndefined()
+    expect(window.flashFrame).not.toHaveBeenCalled()
+  })
+
+  it('flashes a minimized window, which Windows does not call visible', () => {
+    const { host, window } = setup()
+    window.isVisible.mockReturnValue(false)
+    window.isMinimized.mockReturnValue(true)
+    host.requestAttention()?.()
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('waits for the focus once, however many notifications flash the window', () => {
+    const { window } = setup()
+    const focus: (() => void)[] = []
+    const asking = {
+      ...window,
+      once: (_event: 'focus', listener: () => void) => focus.push(listener),
+    }
+    for (let i = 0; i < 12; i += 1) flashUntilFocus(asking)
+    expect(focus).toHaveLength(1)
+    focus[0]!()
+    expect(window.flashFrame).toHaveBeenLastCalledWith(false)
+    flashUntilFocus(asking)
+    expect(focus).toHaveLength(2)
+    window.isVisible.mockReturnValue(false)
+    window.flashFrame.mockClear()
+    flashUntilFocus(asking)
     expect(window.flashFrame).not.toHaveBeenCalled()
   })
 
