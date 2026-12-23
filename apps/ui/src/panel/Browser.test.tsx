@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
 import { AGENT_BLANK, browserHolds, SESSION_PARTITION } from './AgentBrowser'
-import { addressParts, BrowserPane, loadFailure } from './Browser'
+import { addressParts, BrowserPane, loadFailure, toUrl } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -625,6 +625,28 @@ describe('the address field says whose session the page runs in', () => {
     )
     await agentOpens('https://shop.test/again')
     expect(said()).toEqual(AGENT)
+  })
+})
+
+describe('what is typed in the address field', () => {
+  it.each([
+    ['5173', 'http://localhost:5173'],
+    [':3000/a', 'http://localhost:3000/a'],
+    ['localhost:3000', 'http://localhost:3000'],
+    ['[::1]:3000', 'http://[::1]:3000'],
+    // Where a dev server says it listens, and names and addresses that are this computer too.
+    ['0.0.0.0:8000', 'http://127.0.0.1:8000'],
+    ['http://0.0.0.0:8000/a', 'http://127.0.0.1:8000/a'],
+    ['tenant.localhost:3000', 'http://tenant.localhost:3000'],
+    ['127.0.0.2:3000/x?y', 'http://127.0.0.2:3000/x?y'],
+    // Another computer's address is refused in words, never sent to a search engine.
+    ['192.168.1.20:3000', 'http://192.168.1.20:3000'],
+    ['docs.test/a', 'https://docs.test/a'],
+    ['localhostess.test', 'https://localhostess.test'],
+    ['what is 0.0.0.0', 'https://duckduckgo.com/?q=what%20is%200.0.0.0'],
+    ['1.2.3', 'https://duckduckgo.com/?q=1.2.3'],
+  ])('reads “%s” as %s', (typed, url) => {
+    expect(toUrl(typed)).toBe(url)
   })
 })
 

@@ -92,14 +92,19 @@ const TROUBLE: Record<Trouble, { title: string; detail: string }> = {
   },
 }
 
-function toUrl(text: string) {
-  const typed = text.trim()
+/** A server on this computer, or a bare IP address: http, never a search. */
+const LOCAL =
+  /^(?:(?:[\w-]+\.)*localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?::\d+)?(?:[/?#].*)?$/i
+
+export function toUrl(text: string) {
+  // 0.0.0.0 is where a dev server says it listens; it answers at 127.0.0.1.
+  const typed = text
+    .trim()
+    .replace(/^(?<scheme>http:\/\/|)0\.0\.0\.0(?=[:/?#]|$)/i, '$<scheme>127.0.0.1')
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(typed) || typed.startsWith('about:')) return typed
   if (/^\d{2,5}$/.test(typed)) return `http://localhost:${typed}`
   if (/^:\d{2,5}/.test(typed)) return `http://localhost${typed}`
-  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?([/?#].*)?$/i.test(typed)) {
-    return `http://${typed}`
-  }
+  if (LOCAL.test(typed)) return `http://${typed}`
   if (/^[^\s/]+\.[a-z]{2,}([/:?#]\S*)?$/i.test(typed)) return `https://${typed}`
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
