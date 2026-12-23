@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { GitHubStatus, HostMessage, PullRequest, PullRequestDetail } from '@yolren/contracts'
+import { answered, STATUS_WORDS } from './features/commit/status'
 import { host, request } from './host'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -228,11 +229,11 @@ export async function pullRequestDetail(
     keep(row, detail)
     return { detail, row }
   }
-  const { detail, row, error } = await request(
-    (id) => ({ type: 'prs.detail', id, repo: pr.repo, number: pr.number }),
-    'prs.detail',
+  const { detail, row, error } = await answered(
+    request((id) => ({ type: 'prs.detail', id, repo: pr.repo, number: pr.number }), 'prs.detail'),
+    { type: 'prs.detail' as const, id: '' },
   )
-  if (!detail) return { error: error ?? 'GitHub didn’t answer.' }
+  if (!detail) return { error: error ?? STATUS_WORDS.noAnswer }
   if (row) keep(row, detail)
   return { detail, ...(row ? { row } : {}) }
 }
@@ -256,7 +257,16 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
     type: _type,
     id: _id,
     ...answer
-  } = await request((id) => ({ type: 'prs.list', id, folders }), 'prs.list')
+  } = await answered(
+    request((id) => ({ type: 'prs.list', id, folders }), 'prs.list'),
+    {
+      type: 'prs.list' as const,
+      id: '',
+      state: 'failed' as const,
+      prs: [],
+      error: STATUS_WORDS.noAnswer,
+    },
+  )
   return answer
 }
 

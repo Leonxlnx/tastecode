@@ -379,6 +379,22 @@ describe('a page left open', () => {
     expect(words()).toContain('All checks passed')
   })
 
+  it('asks again when an answer never came', async () => {
+    const pr = fakePr({ number: 1, checks: build('pending') })
+    await draw()
+    await openRow(pr)
+    // The app's host went away with the question.
+    github.hold = 'prs.detail'
+    await settle(RUNNING_MS)
+    expect(github.held).toHaveLength(1)
+    github.hold = null
+    github.held = []
+    pr.checks = build('passing')
+    await settle(MINUTE)
+    await settle(RUNNING_MS)
+    expect(words()).toContain('All checks passed')
+  })
+
   it('never merges commits that came after its question', async () => {
     const pr = fakePr({ number: 1 })
     await draw()
