@@ -284,6 +284,43 @@ describe('closing the tab in front with its key', () => {
     )
   })
 })
+
+describe('the close key with the panel’s Browser up', () => {
+  const panelBrowser = () => host.querySelector('.yl-panel .stub-browser')
+  const open = async () => {
+    await start()
+    await press('t')
+    await press('b', { shiftKey: true })
+    await vi.waitFor(() => expect(panelBrowser()).toBeTruthy())
+  }
+
+  it('closes it, not the chat’s tab, when what had the focus in it is gone', async () => {
+    await open()
+    const field = panelBrowser()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      field.blur()
+    })
+    expect(document.activeElement).toBe(document.body)
+    await press('w')
+    expect(panelBrowser()).toBeNull()
+    expect(labels()).toEqual(['New chat', 'New chat'])
+  })
+
+  it('closes the chat’s tab once the user is back in the chat', async () => {
+    await open()
+    await act(async () => {
+      panelBrowser()!.querySelector('input')!.focus()
+      ;(document.activeElement as HTMLElement).blur()
+      host
+        .querySelector('.yl-page[data-on]')!
+        .dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    })
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+  })
+})
+
 describe('a Browser tab among the others', () => {
   it('takes its title from its page and saves its address', async () => {
     await start()

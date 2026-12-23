@@ -508,6 +508,14 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     } else if (frame.current) frame.current.src = target
   }
 
+  // The keys go on in the page after the address field or the find bar: it gets the focus back,
+  // or as soon as it is ready when it is a new one (`onReady`), unless the user went elsewhere.
+  const wantsFocus = useRef(false)
+  const focusPage = () => {
+    wantsFocus.current = !ready.current
+    if (ready.current) view.current?.focus()
+  }
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!address.trim()) {
@@ -523,6 +531,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     if (waiting && start && !typed.current) {
       field.current?.blur()
       go(start.url, start.session)
+      focusPage()
       return
     }
     const target = toUrl(address)
@@ -536,6 +545,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     field.current?.blur()
     if (again) go(url, session)
     else go(target)
+    focusPage()
   }
 
   /** What was asked for brought no document: the page on screen is the one from before. */
@@ -699,6 +709,13 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       setGuest(el.getWebContentsId())
       setZoom(el.getZoomFactor() / appZoom())
       sync()
+      const at = document.activeElement
+      if (
+        wantsFocus.current &&
+        (at === document.body || at?.closest('form') === field.current?.form)
+      )
+        el.focus()
+      wantsFocus.current = false
     }
     // The page is known by its webContents as soon as it is attached: a page that floods its
     // console from its first script may say so (useBrowserPageState) before its DOM is ready.
@@ -985,6 +1002,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
                 if (e.key === 'Escape') {
                   showAddress(url ? shownIn(url, session) : '')
                   e.currentTarget.blur()
+                  if (ready.current) view.current?.focus()
                 }
               }}
             />
@@ -1066,7 +1084,10 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
           view={view}
           open={find.open && !!first}
           ask={find.ask}
-          onClose={() => setFind((was) => ({ ...was, open: false }))}
+          onClose={() => {
+            setFind((was) => ({ ...was, open: false }))
+            view.current?.focus()
+          }}
         />
       )}
       <div className="yl-pane__body yl-browser">

@@ -628,6 +628,69 @@ describe('the address field says whose session the page runs in', () => {
   })
 })
 
+describe('the keyboard after the Browser’s own fields', () => {
+  /** The page takes the focus, as Electron's <webview> does. */
+  const focusable = (el: FakeView) => {
+    el.tabIndex = -1
+    return el
+  }
+  const typeAndPress = async (text: string) => {
+    await act(async () => field().focus())
+    await openAddress(text)
+  }
+
+  it('goes on in the page after Enter, once a new page is ready for it', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await typeAndPress('docs.test')
+    const page = focusable(view()!)
+    expect(document.activeElement).toBe(document.body)
+    await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    expect(document.activeElement).toBe(page)
+    // Its next document does not take the focus from where the user went.
+    const box = document.createElement('input')
+    document.body.append(box)
+    box.focus()
+    await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    expect(document.activeElement).toBe(box)
+
+    await typeAndPress('docs.test/next')
+    expect(document.activeElement).toBe(page)
+  })
+
+  it('does not take the focus from the message box while a page comes in', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await typeAndPress('docs.test')
+    const page = focusable(view()!)
+    const box = document.createElement('textarea')
+    document.body.append(box)
+    box.focus()
+    await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('goes on in the page after Escape, in the address field and in find', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = focusable(await openPage('https://docs.test/'))
+    const escape = (el: Element) =>
+      act(async () => {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+    await act(async () => field().focus())
+    await escape(field())
+    expect(document.activeElement).toBe(page)
+
+    await act(async () => field().focus())
+    await act(async () =>
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true })),
+    )
+    const find = host.querySelector<HTMLInputElement>('.yl-find__field')!
+    Object.assign(page, { findInPage: () => 1, stopFindInPage: () => undefined })
+    expect(document.activeElement).toBe(find)
+    await escape(find)
+    expect(document.activeElement).toBe(page)
+  })
+})
+
 describe('the page zoom', () => {
   it('shows in every Browser with a page of the site that is zoomed', async () => {
     await act(async () =>
