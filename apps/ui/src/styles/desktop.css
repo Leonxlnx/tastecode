@@ -6192,7 +6192,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: 0;
   margin-left: auto;
   padding: 0 8px;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 400 12.5px / 16px var(--font-ui);
   white-space: nowrap;
 }
