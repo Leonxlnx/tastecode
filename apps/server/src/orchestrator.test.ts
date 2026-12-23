@@ -9546,6 +9546,112 @@ describe('queued turns', () => {
       }
     })
 
+    // Changing the access mode attaches the agent and sends nothing of what waits.
+    it.each(['has attached', 'still attaches'] as const)(
+      'sends it before them too when a changed access mode %s the agent',
+      async (when) => {
+        const { orchestrator, sessions, thread, store, resumeBarriers, resumedIds, close } =
+          await restartedWithTwo()
+        let attach: () => void = () => {}
+        resumeBarriers.push(new Promise<void>((resolve) => (attach = resolve)))
+        try {
+          const changing = orchestrator.setThreadApproval(thread.id, 'full')
+          await vi.waitFor(() => expect(resumedIds).toHaveLength(1))
+          if (when === 'has attached') {
+            attach()
+            await changing
+          }
+          const sending = orchestrator.submitTurn(
+            thread.id,
+            'Continue where you left off.',
+            [],
+            {},
+            'submission-continue',
+            'desktop',
+            true,
+          )
+          attach()
+          await changing
+          await sending
+          await vi.waitFor(() =>
+            expect(sessions[0]?.sent).toEqual(['Continue where you left off.']),
+          )
+          await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toHaveLength(2))
+          expect(store.queuedTurns(thread.id).map(({ id }) => id)).toEqual([
+            'submission-first',
+            'submission-second',
+          ])
+          // The queue goes again: one more takes its turn behind it, as anywhere else.
+          await orchestrator.submitTurn(
+            thread.id,
+            'Again.',
+            [],
+            {},
+            'submission-again',
+            'desktop',
+            true,
+          )
+          expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+            'submission-first',
+            'submission-second',
+            'submission-again',
+          ])
+          sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+          await vi.waitFor(() =>
+            expect(sessions[0]?.sent).toEqual(['Continue where you left off.', 'First.']),
+          )
+        } finally {
+          attach()
+          await close()
+        }
+      },
+    )
+
+    it('still waits for the user once a changed access mode attached the agent', async () => {
+      const { orchestrator, sessions, thread, queueHelds, close } = await restartedWithTwo()
+      try {
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        await orchestrator.setThreadApproval(thread.id, 'full')
+        // What the window says of them: they wait until the user sends again.
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        expect(queueHelds.at(-1)).toEqual({ threadId: thread.id, held: true })
+        // Nor does the end of that agent send them.
+        sessions[0]!.emitDisconnected()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(sessions.flatMap((session) => session.sent)).toEqual([])
+        expect(orchestrator.queue(thread.id).items).toHaveLength(2)
+        await orchestrator.submitTurn(thread.id, 'Next.')
+        await vi.waitFor(() => expect(sessions.at(-1)?.sent).toEqual(['First.']))
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+      } finally {
+        await close()
+      }
+    })
+
+    it('goes out in order behind a prompt sent while the access mode changes', async () => {
+      const { orchestrator, sessions, thread, resumeBarriers, resumedIds, close } =
+        await restartedWithTwo()
+      let attach: () => void = () => {}
+      resumeBarriers.push(new Promise<void>((resolve) => (attach = resolve)))
+      try {
+        const changing = orchestrator.setThreadApproval(thread.id, 'full')
+        await vi.waitFor(() => expect(resumedIds).toHaveLength(1))
+        const sending = orchestrator.submitTurn(thread.id, 'Next.', [], {}, 'submission-next')
+        attach()
+        await changing
+        await sending
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['First.']))
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-second',
+          'submission-next',
+        ])
+      } finally {
+        attach()
+        await close()
+      }
+    })
+
     it('sends the first one with "Send next now", and the rest after it in order', async () => {
       const { orchestrator, sessions, thread, close } = await restartedWithTwo()
       try {

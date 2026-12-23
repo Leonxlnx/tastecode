@@ -946,6 +946,13 @@ export function ChatView({
     const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
     return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
   }
+  // Whether that message may still come: Find's rows are only just asked for, or those of its
+  // turn come in some with each frame (LongRows).
+  const comes = (hit: { item: string; turn?: string }) => {
+    const col = column.current
+    if (!col || (hit.item && itemEl(col, hit.item))) return false
+    return !searching || leaving || Boolean((boxOf(hit) ?? col).querySelector('[data-filling]'))
+  }
   // Puts one of your messages at the view's top, drawing its turn first if it isn't drawn.
   const land = (item: string, turn: number) => {
     const box = scroller.current
@@ -1310,6 +1317,7 @@ export function ChatView({
             whole={data.loaded && !more}
             live={working}
             boxOf={boxOf}
+            comes={comes}
             onSearch={(on) => {
               if (on) setSearching(true)
               setLeaving(!on)

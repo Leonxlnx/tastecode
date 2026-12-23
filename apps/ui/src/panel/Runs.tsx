@@ -137,7 +137,8 @@ export function RunsPane({ active }: PaneProps) {
 
 function GroupBlock({ group }: { group: ParallelGroup }) {
   const [open, setOpen] = useState<number[]>([])
-  const [problem, setProblem] = useState<string | null>(null)
+  // Why the last Stop or Keep failed, and the note the group had when it was asked for.
+  const [problem, setProblem] = useState<{ why: string; note: string | undefined } | null>(null)
   const [asking, setAsking] = useState<number | null>(null)
   const [pending, setPending] = useState<'stop' | 'keep' | null>(null)
   const busy = groupBusy(group)
@@ -145,12 +146,16 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
 
   // From the click on: the server says so only with its next answer.
   const keeping = !kept && (!!group.keeping || pending === 'keep')
+  // A Keep whose answer was lost with the connection went on, or was cut off, which a new note
+  // says: what came of it counts. The note of an earlier Keep says nothing of this one.
+  const answered = keeping || !!kept || (!!group.keepNote && group.keepNote !== problem?.note)
+  const failed = (why: string | undefined) => setProblem(why ? { why, note: group.keepNote } : null)
 
   const stop = () => {
     setPending('stop')
     void stopGroup(group.id).then((error) => {
       setPending(null)
-      setProblem(error ?? null)
+      failed(error)
     })
   }
   const keep = (run: ParallelRun) => {
@@ -161,7 +166,7 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
     // The folder and branch the question named: the server refuses if they changed since.
     void keepRun(group.id, run.chat!, group.target).then((error) => {
       setPending(null)
-      setProblem(error ?? null)
+      failed(error)
     })
   }
 
@@ -199,10 +204,9 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
           {group.keepNote}
         </p>
       )}
-      {/* A Keep whose answer was lost with the connection went on: what came of it counts. */}
-      {problem && !keeping && !kept && (
+      {problem && !answered && (
         <p className="yl-runs__said" role="alert" data-tone="bad">
-          {problem}
+          {problem.why}
         </p>
       )}
       <div className="yl-tasks">

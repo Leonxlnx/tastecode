@@ -49,6 +49,7 @@ import { FEW, LongRows } from './LongRows'
 import { Markdown } from './Markdown'
 import { useThoughtsShown } from './thoughts'
 import { refill } from './refill'
+import { isUntimed } from './rows'
 import { RunOut } from './RunOut'
 import { ServedPage } from './ServedPage'
 import { StepSays, StepTime } from './StepSays'
@@ -212,10 +213,10 @@ export function useOpen(id: string): [boolean, (open: boolean) => void] {
 const promptFold = (item: string) => `prompt:${item}`
 export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
 /** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
-    long message's, a changed file's. */
+    long message's, all the files a turn changed, one of them. */
 export const isFoldOf = (fold: string, item: string) =>
   fold === item ||
-  ['steps', 'work', 'prompt'].some((kind) => fold === `${kind}:${item}`) ||
+  ['steps', 'work', 'prompt', 'files'].some((kind) => fold === `${kind}:${item}`) ||
   fold.startsWith(`file:${item}:`)
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -703,7 +704,7 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>, steps = 0) =>
 /** What the line over a turn's answer says: how long it worked or when it stopped, and what
     it did where the app it ran in saved no times. */
 function headOf(end: Of<'turn'>, steps: number, tools: Tool[]) {
-  const timed = !end.elsewhere || end.ms > 0
+  const timed = !isUntimed(end)
   if (end.state === 'stopped') return timed ? `Stopped after ${took(end.ms)}` : 'Stopped'
   return timed ? workedFor(end, steps) : summary(tools)
 }
@@ -1629,9 +1630,22 @@ export function Turn({
   const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
   const git = repo?.repo === true
   // A turn that changed hundreds of files doesn't push its answer and your next message away.
-  const [allFiles, setAllFiles] = useOpen(`files:${item.id}`)
-  const files =
-    allFiles || item.files.length <= FIRST_FILES + 2 ? item.files : item.files.slice(0, FIRST_FILES)
+  const allId = `files:${item.id}`
+  const [allFiles, setAllFiles] = useOpen(allId)
+  const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
+  const fileRow = (at: number) => {
+    const file = item.files[at]!
+    return (
+      <FileRow
+        key={file.path}
+        id={`file:${item.id}:${file.path}`}
+        chat={chat}
+        turn={item.id}
+        file={file}
+        hunks={patches.get(file.path) ?? []}
+      />
+    )
+  }
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1644,22 +1658,13 @@ export function Turn({
               <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
               <Counts file={{ added, removed }} />
             </div>
-            <LongRows count={files.length}>
-              {(at) => {
-                const file = files[at]!
-                return (
-                  <FileRow
-                    key={file.path}
-                    id={`file:${item.id}:${file.path}`}
-                    chat={chat}
-                    turn={item.id}
-                    file={file}
-                    hunks={patches.get(file.path) ?? []}
-                  />
-                )
-              }}
-            </LongRows>
-            {files.length < item.files.length && (
+            <LongRows count={first}>{fileRow}</LongRows>
+            {first < item.files.length && (
+              <Fold id={allId} open={allFiles}>
+                <LongRows count={item.files.length - first}>{(at) => fileRow(first + at)}</LongRows>
+              </Fold>
+            )}
+            {first < item.files.length && !allFiles && (
               <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
                 Show all {item.files.length} files
               </button>

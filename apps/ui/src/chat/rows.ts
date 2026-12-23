@@ -103,6 +103,7 @@ const onlyThought = (row: Row) =>
 /** A run of nothing but thinking without words: Steps draws no row for it. */
 const drawsNothing = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking' && !step.text)
+const hasTool = (row: Row) => row.kind === 'steps' && row.items.some((step) => step.kind === 'tool')
 
 /** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
     said to a message of yours sent meanwhile. */
@@ -266,6 +267,9 @@ export function lineOver(rows: ChatRowOf[], start: number) {
   return undefined
 }
 
+/** Whether another app's saved chat had no times for the turn. */
+export const isUntimed = (end: TurnEnd) => end.elsewhere === true && end.ms <= 0
+
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
@@ -274,10 +278,11 @@ export function lineOver(rows: ChatRowOf[], start: number) {
  * over the answer. So are the agent's words to you: its reply to your message stays right
  * under it, over the line, and its reply to one sent meanwhile right under that one. A turn
  * whose last words had more steps after them (it was cut off, or it tidied up last) keeps those
- * words in sight the same way: they are all the answer there is. Only the turn's tail moves (its
- * answer), and a turn already folded is handed back as the same row when its rows are the same
- * objects (items are never changed in place): a settled turn costs a comparison per row while an
- * answer streams under it, no new arrays.
+ * words in sight the same way: they are all the answer there is. Where the line would have
+ * nothing to say (no times and no steps), all it wrote and thought stays in sight. Only the
+ * turn's tail moves (its answer), and a turn already folded is handed back as the same row when
+ * its rows are the same objects (items are never changed in place): a settled turn costs a
+ * comparison per row while an answer streams under it, no new arrays.
  */
 function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
   const from = afterMessage(rows, start)
@@ -300,9 +305,12 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const answered = (rows.slice(to) as Row[]).some(hasWords) || inner.some(isPlan)
   const words = answered ? undefined : rest.findLast(hasWords)
   const staying = stays(rest)
-  const kept = rest.filter((one) => one === words || staying.includes(one))
   // A turn that only thought, and didn't say what, has nothing to open.
-  const shown = rest.filter((one) => !kept.includes(one) && !drawsNothing(one))
+  const drawn = rest.filter((one) => !drawsNothing(one))
+  // Its line is then not drawn (headOf in items.tsx), so nothing folded could be opened.
+  const wordless = isUntimed(end) && end.state !== 'stopped' && !drawn.some(hasTool)
+  const kept = drawn.filter((one) => wordless || one === words || staying.includes(one))
+  const shown = drawn.filter((one) => !kept.includes(one))
   const row: WorkRow = {
     kind: 'work',
     id: `work:${end.id}`,
