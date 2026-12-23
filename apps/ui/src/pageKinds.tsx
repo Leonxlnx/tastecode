@@ -55,9 +55,17 @@ const NEW_CHAT: PageKind = {
   stays: true,
 }
 
+/** The longest chat id a saved tab is read back with. */
+const CHAT_ID_MAX = 512
+
 const CHAT: PageKind = {
   id: 'chat',
-  owns: (page) => /^chat:[\w-]{1,64}$/.test(page),
+  // A chat's id is whatever the server says: an imported chat's holds colons and the other
+  // agent's own id (`external:codex:...`), so only an empty or endless one is refused.
+  owns: (page) => {
+    const id = chatOf(page)
+    return id !== null && id.length > 0 && id.length <= CHAT_ID_MAX
+  },
   shown: (page, _state, chats) => {
     const id = chatOf(page)!
     const chat = chats.find((one) => one.id === id)
