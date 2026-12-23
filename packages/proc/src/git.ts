@@ -29,6 +29,10 @@ export type GitOptions = {
   env?: Readonly<Record<string, string | undefined>>
   /** The whole process tree is stopped at this limit. */
   timeoutMs?: number
+  /** It is also stopped once it has said nothing for this long: a push reports its progress. */
+  quietMs?: number
+  /** Stops it, with everything it started. */
+  signal?: AbortSignal
   /** The most of stdout that is kept, in bytes; more than that fails the command. */
   maxBuffer?: number
   input?: string | Uint8Array
@@ -251,30 +255,40 @@ function collect(
     let said = 0
     let settled = false
     const words = () => Buffer.concat(stderr).toString('utf8')
-    const stop = (error: GitError) => {
-      if (settled) return
+    const settle = () => {
       settled = true
       clearTimeout(timer)
+      clearTimeout(quiet)
+      options.signal?.removeEventListener('abort', stopped)
+    }
+    const stop = (error: GitError) => {
+      if (settled) return
+      settle()
       void killTree(child).then(
         () => reject(error),
         () => reject(error),
       )
     }
-    const timer = setTimeout(
-      () =>
-        stop(
-          new GitError(
-            `${name} did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
-            null,
-            words(),
-            Buffer.concat(stdout),
-            true,
-          ),
+    const late = (what: string, ms: number) => () =>
+      stop(
+        new GitError(
+          `${name} ${what} ${Math.round(ms / 1000)} seconds`,
+          null,
+          words(),
+          Buffer.concat(stdout),
+          true,
         ),
-      timeoutMs,
-    )
+      )
+    const timer = setTimeout(late('did not finish within', timeoutMs), timeoutMs)
+    const quietMs = options.quietMs
+    const quiet =
+      quietMs === undefined ? undefined : setTimeout(late('said nothing for', quietMs), quietMs)
+    const stopped = () => stop(new GitError(`${name} was stopped`, null, words()))
+    if (options.signal?.aborted) stopped()
+    else options.signal?.addEventListener('abort', stopped)
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
+      quiet?.refresh()
       size += chunk.length
       stdout.push(chunk)
       if (size > maxBuffer)
@@ -288,20 +302,19 @@ function collect(
     })
     child.stderr.on('data', (chunk: Buffer) => {
       if (settled) return
+      quiet?.refresh()
       said += chunk.length
       stderr.push(chunk)
       while (said - stderr[0]!.length >= STDERR_KEPT) said -= stderr.shift()!.length
     })
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (settled) return
-      settled = true
-      clearTimeout(timer)
+      settle()
       reject(new GitError(error.message, error.code ?? null))
     })
     child.once('close', (code, signal) => {
       if (settled) return
-      settled = true
-      clearTimeout(timer)
+      settle()
       if (code === 0) return resolve({ stdout: Buffer.concat(stdout), stderr: words() })
       reject(
         new GitError(

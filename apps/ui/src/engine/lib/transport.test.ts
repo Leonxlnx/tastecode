@@ -243,13 +243,32 @@ describe('Transport', () => {
       transport.request('thread.start', { ...start, baseRef: 'next' }),
       transport.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
       transport.request('thread.discardWorktree', { threadId: 'thread' }),
+      transport.request('workspace.commit', {
+        projectPath: '/repo',
+        message: 'x',
+        includeUntracked: true,
+      }),
     ])
       void request.catch(givenUp)
 
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(givenUp).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.checkoutTimeoutMs - 10 * 60_000)
-    expect(givenUp).toHaveBeenCalledTimes(4)
+    expect(givenUp).toHaveBeenCalledTimes(5)
+    transport.close()
+  })
+
+  it('waits longer for a push than the server lets one go on', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('workspace.push', { projectPath: '/repo' }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
     transport.close()
   })
 

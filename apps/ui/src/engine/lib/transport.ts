@@ -155,6 +155,8 @@ export const TRANSPORT_LIMITS = {
   requestTimeoutMs: 120_000,
   /** A little over the ten minutes the server gives git to write or delete a checkout. */
   checkoutTimeoutMs: 11 * 60_000,
+  /** A little over the hour it gives a push that goes on. */
+  pushTimeoutMs: 61 * 60_000,
 } as const
 
 /** Requests that wait for a whole checkout; a large repository takes minutes for that. */
@@ -164,6 +166,17 @@ function waitsForCheckout(method: MethodName, params: unknown): boolean {
     return isolate === true || baseRef !== undefined
   }
   return method === 'workspace.switchBranch' || method === 'thread.discardWorktree'
+}
+
+/** How long an answer is waited for: longer than the server gives git or gh for that work, so
+    its own words arrive. */
+function timeoutOf(method: MethodName, params: unknown): number {
+  if (method === 'workspace.push') return TRANSPORT_LIMITS.pushTimeoutMs
+  return method === 'workspace.commit' ||
+    method === 'pullRequests.create' ||
+    waitsForCheckout(method, params)
+    ? TRANSPORT_LIMITS.checkoutTimeoutMs
+    : TRANSPORT_LIMITS.requestTimeoutMs
 }
 
 /**
@@ -447,9 +460,7 @@ class WebSocketTransport implements Transport {
     }
     const sequence = String(this.#nextId++)
     const id = scope ? `${scope}/${sequence}` : sequence
-    const timeoutMs = waitsForCheckout(method, params)
-      ? TRANSPORT_LIMITS.checkoutTimeoutMs
-      : TRANSPORT_LIMITS.requestTimeoutMs
+    const timeoutMs = timeoutOf(method, params)
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return

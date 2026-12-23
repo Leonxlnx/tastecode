@@ -1,6 +1,6 @@
 import { methods } from '@harness/contracts'
 import type { HostMessage, RepoClientMessage } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer against the real protocol, so
 // what these tests feed the engine is what the server could send.
 import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
@@ -84,7 +84,7 @@ function engine(answers: Answers = {}, kept = memory()) {
   const calls = (method: MethodName) =>
     transport.requests.filter((one) => one.method === method).map((one) => one.params)
   /** Sends one message and waits for its answer. */
-  const ask = async (message: RepoClientMessage) => {
+  const ask = async (message: Extract<RepoClientMessage, { id: string }>) => {
     service.handle(message)
     for (let i = 0; i < 50; i++) {
       const answer = out.find((one) => 'id' in one && one.id === message.id)
@@ -93,7 +93,7 @@ function engine(answers: Answers = {}, kept = memory()) {
     }
     throw new Error(`No answer to ${message.type}`)
   }
-  return { ask, calls, out }
+  return { ask, calls, out, service }
 }
 
 describe('stateOf: what the branch can do next', () => {
@@ -220,6 +220,20 @@ describe('the repo.* messages against the server', () => {
     await ask({ type: 'repo.push', id: 'p1', path: 'E:/work/app', inChat: 'th-own' })
     expect(calls('workspace.commit')[0]).toMatchObject({ threadId: 'th-1' })
     expect(calls('workspace.push')).toEqual([{ projectPath: 'E:/work/app' }])
+  })
+
+  it('stops what runs in the folder, and says nothing of a server that can’t', async () => {
+    const { calls, out, service } = engine({ 'workspace.stopWrites': () => ({ stopped: true }) })
+    service.handle({ type: 'repo.stop', path: 'E:/work/app', inChat: 'th-1' })
+    await vi.waitFor(() =>
+      expect(calls('workspace.stopWrites')).toEqual([
+        { projectPath: 'E:/work/app', threadId: 'th-1' },
+      ]),
+    )
+    const old = engine()
+    old.service.handle({ type: 'repo.stop', path: 'E:/work/app' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect([...out, ...old.out].filter((one) => one.type.startsWith('repo.'))).toEqual([])
   })
 
   it('commits, branches and pushes a chat with its own checkout there, never in the project folder', async () => {

@@ -7,9 +7,13 @@ import { ownershipRefusal } from './git-ownership.js'
 
 const HEADS = 'refs/heads/'
 const READ_TIMEOUT_MS = 10_000
-// Commit hooks (formatters, lint-staged) and a credential helper's first
-// sign-in can take far longer than a read.
-const WRITE_TIMEOUT_MS = 120_000
+// Hooks run linters, tests and builds, and a first push can be gigabytes. The window waits a
+// little longer than each of these (timeoutOf in its transport.ts), so it hears the answer.
+/** A whole commit, staging included. */
+const COMMIT_TIMEOUT_MS = 10 * 60_000
+/** A push without a word: neither progress nor output of its hook. */
+const PUSH_QUIET_MS = 10 * 60_000
+const PUSH_TIMEOUT_MS = 60 * 60_000
 const OUTPUT_LIMIT = 4 * 1024 * 1024
 const ERROR_LINES = 20
 const ERROR_LENGTH = 2000
@@ -25,6 +29,9 @@ export type GitCommand = (
   options?: {
     stdin?: string
     timeoutMs?: number
+    /** Also ended after this long without output. */
+    quietMs?: number
+    signal?: AbortSignal | undefined
     env?: Record<string, string | undefined>
     /** The user asked for this command, so the repository's hooks and settings apply. */
     userAction?: boolean
@@ -32,12 +39,16 @@ export type GitCommand = (
 ) => Promise<GitCommandResult>
 
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
+  const { signal } = options
   try {
+    signal?.throwIfAborted()
     const { stdout, stderr } = await runGit(args, {
       cwd,
       timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
       maxBuffer: OUTPUT_LIMIT,
       stopAtExit: true,
+      ...(options.quietMs === undefined ? {} : { quietMs: options.quietMs }),
+      ...(signal ? { signal } : {}),
       ...(options.stdin === undefined ? {} : { input: options.stdin }),
       ...(options.env ? { env: options.env } : {}),
       ...(options.userAction ? { userAction: true } : {}),
@@ -49,12 +60,41 @@ export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
     return {
       code: -1,
       stdout: '',
-      stderr:
-        error instanceof GitError && error.code === 'ENOENT'
+      stderr: signal?.aborted
+        ? STOPPED
+        : error instanceof GitError && error.code === 'ENOENT'
           ? 'Git could not start. Check that it is installed.'
           : 'Git did not finish in time.',
     }
   }
+}
+
+const STOPPED = 'Stopped.'
+
+/** The commits and pushes that run now, by their checkout. */
+const running = new Map<string, Set<AbortController>>()
+
+/** A commit or a push the user can stop. */
+export async function stoppable<T>(
+  cwd: string,
+  write: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const control = new AbortController()
+  const here = running.get(cwd) ?? new Set()
+  running.set(cwd, here.add(control))
+  try {
+    return await write(control.signal)
+  } finally {
+    here.delete(control)
+    if (here.size === 0) running.delete(cwd)
+  }
+}
+
+/** Stops what `stoppable` runs in the checkout; false when nothing does. */
+export function stopWrites(cwd: string): boolean {
+  const here = running.get(cwd)
+  for (const control of here ?? []) control.abort()
+  return here !== undefined
 }
 
 /**
@@ -69,6 +109,7 @@ export async function commitCheckout(
   cwd: string,
   request: { message: string; includeUntracked: boolean },
   git: GitCommand = runGitCommand,
+  signal?: AbortSignal,
 ): Promise<{ commit: string; branch?: string }> {
   const prefix = await git(cwd, ['rev-parse', '--show-prefix'])
   if (prefix.code !== 0) throw notACheckout(cwd, prefix)
@@ -78,18 +119,21 @@ export async function commitCheckout(
 
   await refuseConflicts(cwd, git)
 
+  const until = Date.now() + COMMIT_TIMEOUT_MS
+  const write = () => ({ timeoutMs: Math.max(1, until - Date.now()), userAction: true, signal })
   const staged = await git(
     cwd,
     ['add', request.includeUntracked ? '--all' : '--update', ...scope],
-    { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
+    write(),
   )
+  if (staged.code === -1) throw await cutOff(cwd, staged, git)
   if (staged.code !== 0) throw gitError(staged, 'Git could not stage the changes.')
 
   const committed = await git(cwd, ['commit', '--quiet', '--file=-', ...scope], {
     stdin: request.message,
-    timeoutMs: WRITE_TIMEOUT_MS,
-    userAction: true,
+    ...write(),
   })
+  if (committed.code === -1) throw await cutOff(cwd, committed, git)
   if (committed.code !== 0) {
     if (/nothing (?:added )?to commit|no changes added to commit/i.test(output(committed))) {
       throw new Error('There is nothing to commit.')
@@ -193,6 +237,7 @@ const namesOf = (names: string[]) =>
 export async function pushCheckout(
   cwd: string,
   git: GitCommand = runGitCommand,
+  signal?: AbortSignal,
 ): Promise<{ branch: string; remote: string }> {
   const head = await git(cwd, ['symbolic-ref', '--quiet', 'HEAD'])
   if (head.code === 128 || head.code === -1) throw notACheckout(cwd, head)
@@ -232,8 +277,8 @@ export async function pushCheckout(
 
   const pushed = await git(
     cwd,
-    ['push', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
-    { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
+    ['push', '--progress', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
+    { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
   )
   if (pushed.code !== 0) {
     if (/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)) {

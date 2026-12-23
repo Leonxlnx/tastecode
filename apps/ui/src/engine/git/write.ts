@@ -1,7 +1,7 @@
 /**
  * The `repo.*` messages: commit, push and open a pull request from the right panel's
  * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.createBranch`,
- * `workspace.push`,
+ * `workspace.push`, `workspace.stopWrites`,
  * `backgroundModel.generateCommitMessage`, `pullRequests.forCheckout`,
  * `pullRequests.create`), which owns the git and gh command lines. The desktop host only
  * reads git; it writes nothing.
@@ -270,6 +270,13 @@ export function createRepoService(deps: {
     }
   }
 
+  async function stop(message: Extract<RepoClientMessage, { type: 'repo.stop' }>) {
+    // A server from before this, or no commit running any more: nothing to say.
+    await placeOf(message.path, message.inChat)
+      .then((place) => connection.request('workspace.stopWrites', place))
+      .catch(() => undefined)
+  }
+
   async function open(message: Extract<RepoClientMessage, { type: 'repo.pr' }>) {
     try {
       const place = await placeOf(message.path, message.inChat)
@@ -303,6 +310,8 @@ export function createRepoService(deps: {
           return void branch(message)
         case 'repo.push':
           return void push(message)
+        case 'repo.stop':
+          return void stop(message)
         case 'repo.pr':
           return void open(message)
       }

@@ -61,6 +61,9 @@ export type RepoClientMessage =
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
   | { type: 'repo.push'; id: string; path: string; inChat?: string }
+  /** Stops the commit or the push that runs in the folder. Not answered itself: what it
+      stops answers, with an error. */
+  | { type: 'repo.stop'; path: string; inChat?: string }
   /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
   | {
       type: 'repo.pr'

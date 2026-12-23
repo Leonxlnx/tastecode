@@ -1,10 +1,20 @@
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DubiousOwnership } from './git-ownership.js'
-import { commitCheckout, createCheckoutBranch, gitError, pushCheckout } from './workspace-git.js'
+import {
+  commitCheckout,
+  createCheckoutBranch,
+  gitError,
+  pushCheckout,
+  runGitCommand,
+  stoppable,
+  stopWrites,
+  type GitCommand,
+} from './workspace-git.js'
 
 const temporary: string[] = []
 
@@ -153,20 +163,95 @@ describe('committing a checkout', () => {
 
     await expect(
       commitCheckout(work, { message: 'merge', includeUntracked: true }),
-    ).rejects.toThrow('Resolve the merge conflicts before committing.')
-    expect(git(work, 'diff', '--name-only', '--diff-filter=U')).toBe('tracked.txt')
+    ).rejects.toThrow('Resolve the merge conflicts before committing: Grüße.txt.')
+    expect(git(work, 'diff', '--name-only', '--diff-filter=U').split('\n')).toHaveLength(2)
+  })
+
+  it('commits a merge whose conflicts were resolved in the files', async () => {
+    const { work } = await checkout()
+    await conflicted(work, { 'tracked.txt': ['one\n', 'main\n', 'other\n'] })
+    // A title underlined as git underlines its middle line is no conflict.
+    await writeFile(path.join(work, 'tracked.txt'), 'Both\n=======\n')
+
+    await commitCheckout(work, { message: 'merge', includeUntracked: true })
+
+    expect(git(work, 'show', 'HEAD:tracked.txt')).toBe('Both\n=======')
+    expect(git(work, 'rev-list', '--parents', '-1', 'HEAD').split(' ')).toHaveLength(3)
+    expect(git(work, 'status', '--porcelain')).toBe('')
+  })
+
+  it('never picks a version of a file git wrote no conflict marks into', async () => {
+    const { work } = await checkout()
+    await conflicted(work, {
+      '.gitattributes': ['*.lock -merge\n', '*.lock -merge\n', '*.lock -merge\n'],
+      'image.bin': [Buffer.from([0, 1]), Buffer.from([0, 2]), Buffer.from([0, 3])],
+      'gone.txt': ['one\n', null, 'other\n'],
+      'own.lock': ['one\n', 'main\n', 'other\n'],
+    })
+
+    const refused = await commitCheckout(work, { message: 'merge', includeUntracked: true }).catch(
+      (error: unknown) => (error as Error).message,
+    )
+    expect(refused).toBe(
+      'Git can’t tell which version to keep of gone.txt, image.bin, own.lock. Choose one in a terminal with git add or git rm, then commit again.',
+    )
+    expect(git(work, 'ls-files', '--unmerged')).not.toBe('')
+    // Chosen there, it goes on.
+    git(work, 'add', 'gone.txt', 'image.bin', 'own.lock')
+    await commitCheckout(work, { message: 'merge', includeUntracked: true })
+    expect(git(work, 'status', '--porcelain')).toBe('')
+  })
+
+  it('stops with the hook it waits for, and only while one runs', async () => {
+    const { root, work } = await checkout()
+    const begun = path.join(root, 'begun').replaceAll('\\', '/')
+    await hook(root, work, `echo x > '${begun}'\nsleep 100`)
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    const head = git(work, 'rev-parse', 'HEAD')
+
+    expect(stopWrites(work)).toBe(false)
+    const commit = stoppable(work, (signal) =>
+      commitCheckout(work, { message: 'x', includeUntracked: true }, runGitCommand, signal),
+    ).catch((error: unknown) => (error as Error).message)
+    await vi.waitFor(() => expect(existsSync(begun)).toBe(true), { timeout: 60_000 })
+    expect(stopWrites(work)).toBe(true)
+    expect(await commit).toMatch(/^Stopped\./)
+    expect(git(work, 'rev-parse', 'HEAD')).toBe(head)
+    expect(stopWrites(work)).toBe(false)
+  })
+
+  it('gives staging and hooks one limit together, and a push one for its silence', async () => {
+    const { work } = await checkout()
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    const given: { command: string; timeoutMs: number; quietMs?: number | undefined }[] = []
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const slow: GitCommand = async (cwd, args, options) => {
+      if (options?.userAction)
+        given.push({
+          command: args[0]!,
+          timeoutMs: options.timeoutMs!,
+          ...(options.quietMs === undefined ? {} : { quietMs: options.quietMs }),
+        })
+      if (args[0] === 'add') now += 4 * 60_000
+      return runGitCommand(cwd, args, options)
+    }
+    try {
+      await commitCheckout(work, { message: 'x', includeUntracked: true }, slow)
+      await pushCheckout(work, slow)
+    } finally {
+      clock.mockRestore()
+    }
+    expect(given).toEqual([
+      { command: 'add', timeoutMs: 10 * 60_000 },
+      { command: 'commit', timeoutMs: 6 * 60_000 },
+      { command: 'push', timeoutMs: 60 * 60_000, quietMs: 10 * 60_000 },
+    ])
   })
 
   it("reports a hook's refusal in its own words", async () => {
     const { root, work } = await checkout()
-    const hooks = path.join(root, 'hooks')
-    await mkdir(hooks)
-    await writeFile(
-      path.join(hooks, 'pre-commit'),
-      '#!/bin/sh\necho "hint: ignored" >&2\necho "lint failed: tracked.txt" >&2\nexit 1\n',
-      { mode: 0o755 },
-    )
-    git(work, 'config', 'core.hooksPath', hooks)
+    await hook(root, work, 'echo "hint: ignored" >&2\necho "lint failed: tracked.txt" >&2\nexit 1')
     await writeFile(path.join(work, 'tracked.txt'), 'two\n')
 
     await expect(

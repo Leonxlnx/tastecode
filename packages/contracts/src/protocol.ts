@@ -2007,6 +2007,17 @@ export const methods = {
       remote: z.string().min(1),
     }),
   },
+  /**
+   * Stop the commit or push that runs in the checkout, with every hook it
+   * started; that request then fails. `stopped` is false when none runs.
+   */
+  'workspace.stopWrites': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+    }),
+    result: z.object({ stopped: z.boolean() }),
+  },
   /** `accountId` asks as that account, whose plan may offer other models. Absent means default. */
   'models.list': {
     params: z.object({

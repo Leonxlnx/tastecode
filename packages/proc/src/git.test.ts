@@ -158,6 +158,35 @@ describe('git started by the app', () => {
     await new Promise((done) => setTimeout(done, 1_500))
     expect(size()).toBe(then)
   })
+
+  it('goes on past the quiet limit while git says something, and ends once it doesn’t', async () => {
+    committed(repo)
+    const talks = '!for i in 1 2 3 4 5 6; do echo $i >&2; sleep 2; done; echo done; sleep 100'
+    const began = Date.now()
+    await expect(
+      runGit(['-c', `alias.talks=${talks}`, 'talks'], {
+        cwd: repo,
+        timeoutMs: 100_000,
+        quietMs: 8_000,
+      }),
+    ).rejects.toMatchObject({ timedOut: true, code: null, stdout: 'done\n' })
+    expect(Date.now() - began).toBeGreaterThan(12_000)
+  }, 120_000)
+
+  it('stops when it is told to, before it began too', async () => {
+    committed(repo)
+    const control = new AbortController()
+    const slow = runGit(['-c', 'alias.slow=!sleep 100', 'slow'], {
+      cwd: repo,
+      timeoutMs: 100_000,
+      signal: control.signal,
+    })
+    setTimeout(() => control.abort(), 500)
+    await expect(slow).rejects.toMatchObject({ timedOut: false, code: null })
+    await expect(
+      runGit(['-c', 'alias.slow=!sleep 100', 'slow'], { cwd: repo, signal: control.signal }),
+    ).rejects.toMatchObject({ timedOut: false, code: null })
+  }, 120_000)
 })
 
 describe('an opened repository that names programs', () => {
