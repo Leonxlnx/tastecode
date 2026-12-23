@@ -276,6 +276,38 @@ describe('the devices half of the engine', () => {
     expect(t.last().devices[0]).not.toHaveProperty('doing')
   })
 
+  it('goes on saying an emulator starts once the server lists it by its serial', async () => {
+    let up = () => {}
+    const booting = new Promise<void>((resolve) => (up = resolve))
+    const running = { ...PIXEL, id: 'emulator-5554', booted: true }
+    let state = ON
+    const t = setup((method) => {
+      if (method !== 'simulator.open') return state
+      return booting.then(() => ({
+        session: {
+          threadId: 'thread-1',
+          deviceId: running.id,
+          platform: 'android',
+          openedAt: 1,
+          openedBy: 'user',
+        },
+        device: running,
+      }))
+    })
+    t.devices.handle({ type: 'devices.watch' })
+    await settle()
+    t.devices.handle({ type: 'devices.start', device: PIXEL.id })
+    state = { ...ON, devices: [running], revision: 3 }
+    t.transport.emit('simulator.changed', state)
+    await settle()
+    expect(t.last().devices).toEqual([
+      expect.objectContaining({ id: running.id, running: true, doing: 'start' }),
+    ])
+    up()
+    await settle()
+    expect(t.last().devices[0]).not.toHaveProperty('doing')
+  })
+
   it('follows the server’s pushes, and brings up a device the chat’s agent opened', async () => {
     const t = setup(() => ON)
     t.devices.handle({ type: 'devices.watch' })

@@ -23,6 +23,11 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** The server has no such method: a build without devices. */
 const unknownMethod = (error: unknown) => /unknown method|method not found/i.test(message(error))
 
+/** What a device keeps while it starts or shuts down: an Android emulator has its AVD's name
+    for an id until it runs, then a serial. */
+const keyOf = (device: SimulatorState['devices'][number]) =>
+  device.platform === 'android' && !device.physical ? `avd:${device.name}` : device.id
+
 export function createDevicesService(deps: {
   connection: Connection
   emit: Emit
@@ -36,6 +41,7 @@ export function createDevicesService(deps: {
   // Each request clears only its own: several run at once (a start takes minutes).
   const busy = new Set<DeviceAction>()
   const failed = new Map<DeviceAction, string>()
+  // Both by `keyOf`.
   const doing = new Map<string, NonNullable<Device['doing']>>()
   const notDone = new Map<string, string>()
   let watching = false
@@ -87,17 +93,21 @@ export function createDevicesService(deps: {
         available,
         ...(reason ? { reason } : {}),
       })),
-      devices: server.devices.map((device) => ({
-        id: device.id,
-        name: device.name,
-        platform: device.platform,
-        version: device.version,
-        running: device.booted,
-        physical: device.physical,
-        ...(byAgent.has(device.id) ? { agent: true } : {}),
-        ...(doing.has(device.id) ? { doing: doing.get(device.id)! } : {}),
-        ...(notDone.has(device.id) ? { failed: notDone.get(device.id)! } : {}),
-      })),
+      devices: server.devices.map((device) => {
+        const now = doing.get(keyOf(device))
+        const error = notDone.get(keyOf(device))
+        return {
+          id: device.id,
+          name: device.name,
+          platform: device.platform,
+          version: device.version,
+          running: device.booted,
+          physical: device.physical,
+          ...(byAgent.has(device.id) ? { agent: true } : {}),
+          ...(now ? { doing: now } : {}),
+          ...(error ? { failed: error } : {}),
+        }
+      }),
       ...extras,
     }
   }
@@ -131,21 +141,23 @@ export function createDevicesService(deps: {
 
   /** Starts a device or shuts it down; one that is at it already is not asked again. */
   const change = async (
-    device: string,
+    id: string,
     action: NonNullable<Device['doing']>,
     run: () => Promise<unknown>,
   ) => {
-    if (doing.has(device)) return
-    doing.set(device, action)
-    notDone.delete(device)
+    const device = server?.devices.find((one) => one.id === id)
+    const key = device ? keyOf(device) : id
+    if (doing.has(key)) return
+    doing.set(key, action)
+    notDone.delete(key)
     say()
     try {
       await run()
       server = await request('simulator.state', {})
     } catch (error) {
-      notDone.set(device, message(error))
+      notDone.set(key, message(error))
     } finally {
-      doing.delete(device)
+      doing.delete(key)
       say()
     }
   }
