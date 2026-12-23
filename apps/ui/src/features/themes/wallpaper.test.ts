@@ -179,5 +179,10 @@ describe('how much a program is drawn', () => {
     expect(pace(16 / points, page).scale).toBeLessThan(1)
     expect(pace(200 / points, page)).toEqual({ mode: 'still', scale: 0.5 })
     expect(pace(2_000 / points, page).mode).toBe('stop')
+    // Drawn by the processor it is one picture that stays: it may take longer, and never moves.
+    expect(pace(0, page, true).mode).toBe('still')
+    expect(pace(1_000 / points, page, true).mode).toBe('still')
+    expect(pace(1_000 / points, page).mode).toBe('stop')
+    expect(pace(2_000 / points, page, true).mode).toBe('stop')
   })
 })

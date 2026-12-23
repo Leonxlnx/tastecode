@@ -5,8 +5,8 @@
  * and only what these measured allows decides how large and how often it is drawn. One frame is
  * under way at a time and is waited for without blocking. A program that does not build, loses the
  * context or takes too long is stopped for good and says why; the page then shows the theme's
- * still colour. A card that is busy with something else is not the program's fault: when even a
- * few points take long, it waits and tries again.
+ * still colour. A computer that is busy with something else is not the program's fault: when even a
+ * few points take long, or the program seems too slow, it waits and tries again.
  */
 import type { ProgramFault } from '@harness/themes'
 
@@ -61,6 +61,8 @@ const GOOD_MS = 9
 const STILL_MS = 22
 /** Above this for a single frame it is stopped. */
 const STOP_MS = 120
+/** The same where the processor draws it: that is done once, and then it holds still. */
+const ONCE_MS = 400
 /** The longest a try may be expected to take, and to be waited for before it is given up. */
 const TRY_MS = 500
 const WAIT_MS = 6_000
@@ -70,6 +72,8 @@ const BUSY_MS = 60
 /** How long a program rests while the card is busy, and how often it does before it may start. */
 const REST_MS = 2_000
 const RESTS = 5
+/** How often a program that seems too slow is measured again, each time after a rest. */
+const AGAIN = 2
 const BUILD_MS = 10_000
 const LEAST_SCALE = 0.5
 
@@ -77,6 +81,7 @@ const LEAST_SCALE = 0.5
 export function pace(
   perPoint: number,
   { width, height, density }: Pick<WallpaperScene, 'width' | 'height' | 'density'>,
+  once = false,
 ): { scale: number; mode: 'move' | 'still' | 'stop' } {
   const points = Math.max(1, width * height)
   const most = Math.min(density, Math.sqrt(MOST_POINTS / points))
@@ -84,8 +89,8 @@ export function pace(
   const fits = Math.sqrt(GOOD_MS / Math.max(perPoint, 1e-9) / points)
   const scale = Math.min(most, Math.max(least, fits))
   const cost = perPoint * points * scale * scale
-  if (cost > STOP_MS) return { scale, mode: 'stop' }
-  if (cost > STILL_MS) return { scale, mode: 'still' }
+  if (cost > (once ? ONCE_MS : STOP_MS)) return { scale, mode: 'stop' }
+  if (once || cost > STILL_MS) return { scale, mode: 'still' }
   return { scale, mode: 'move' }
 }
 
@@ -111,6 +116,8 @@ export class WallpaperEngine {
   #run: boolean
   #ended = false
   #moves = true
+  /** How often it has rested for a card that is busy. */
+  #rests = 0
   #scale = 1
   #clock = 0
   /** Pictures of the motion: drawn at exactly this time instead of the clock's. */
@@ -161,11 +168,16 @@ export class WallpaperEngine {
     try {
       const gl = await this.#build()
       this.#picture(gl)
-      const perPoint = await this.#measure(gl)
-      const { scale, mode } = pace(perPoint, this.#scene)
-      if (mode === 'stop') throw new Stop('slow')
       // Drawn by the processor, every frame takes it from the app: one frame, and still.
-      this.#moves = mode === 'move' && !this.#software(gl)
+      const once = this.#software(gl)
+      let { scale, mode } = pace(await this.#measure(gl), this.#scene, once)
+      // What was stopped stays stopped until the app starts anew: one busy moment does not decide it.
+      for (let i = 0; mode === 'stop' && i < AGAIN && !this.#ended; i += 1) {
+        await sleep(REST_MS)
+        ;({ scale, mode } = pace(await this.#measure(gl), this.#scene, once))
+      }
+      if (mode === 'stop') throw new Stop('slow')
+      this.#moves = mode === 'move'
       this.#scale = scale
       if (this.start.trial) {
         this.say({ type: 'ready', still: !this.#moves })
@@ -339,7 +351,7 @@ export class WallpaperEngine {
   /** What a point costs, tried on few points before many: the first try is never a long one. */
   async #measure(gl: WebGL2RenderingContext): Promise<number> {
     let last = await this.#try(gl, FEW_POINTS)
-    for (let i = 0; last.ms > BUSY_MS && i < RESTS && !this.#ended; i += 1) {
+    for (; last.ms > BUSY_MS && this.#rests < RESTS && !this.#ended; this.#rests += 1) {
       await sleep(REST_MS)
       last = await this.#try(gl, FEW_POINTS)
     }

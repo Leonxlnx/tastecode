@@ -2,11 +2,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WallpaperEngine, type WallpaperReply, type WallpaperScene } from './wallpaper-engine'
 
 const drawArrays = vi.fn()
-/** A graphics card that builds everything and is done at once. */
+/** How long the card takes for what it was given last, in ms. */
+let takes = (_drawn: number) => 0
+let since = 0
+/** A graphics card that builds everything and is done as soon as that. */
 const card = new Proxy(
   {
     CONDITION_SATISFIED: 1,
-    clientWaitSync: () => 1,
+    fenceSync: () => ((since = performance.now()), {}),
+    clientWaitSync: () =>
+      performance.now() - since >= takes(drawArrays.mock.calls.length) ? 1 : 2,
     isContextLost: () => false,
     getExtension: () => null,
     getProgramParameter: () => 1,
@@ -31,7 +36,11 @@ const scene: WallpaperScene = {
   pointer: null,
 }
 
-beforeEach(() => void vi.useFakeTimers())
+beforeEach(() => {
+  vi.useFakeTimers()
+  drawArrays.mockClear()
+  takes = () => 0
+})
 afterEach(() => vi.useRealTimers())
 
 it('a pointer that moves wakes no wallpaper that holds still; a colour does', async () => {
@@ -54,5 +63,34 @@ it('a pointer that moves wakes no wallpaper that holds still; a colour does', as
   engine.set({ dark: false })
   await vi.advanceTimersByTimeAsync(40)
   expect(drawArrays).toHaveBeenCalledTimes(before + 1)
+  engine.end()
+})
+
+const start = () => {
+  const said: string[] = []
+  const canvas = { width: 1, height: 1, getContext: () => card, addEventListener: vi.fn() }
+  const engine = new WallpaperEngine(
+    { canvas: canvas as never, shader: '', scene, run: false } as never,
+    (reply) => void (reply.type === 'alive' || said.push(reply.type)),
+    () => [],
+  )
+  void engine.live()
+  return { engine, said }
+}
+
+it('one busy moment does not cost a theme its wallpaper', async () => {
+  // The first look at more points falls into it: two tries on few points, then this one.
+  takes = (drawn) => (drawn === 3 || drawn === 4 ? 700 : 0)
+  const { engine, said } = start()
+  await vi.advanceTimersByTimeAsync(8_000)
+  expect(said).toEqual(['ready'])
+  engine.end()
+})
+
+it('a program that is too slow every time is stopped', async () => {
+  takes = () => 700
+  const { engine, said } = start()
+  await vi.advanceTimersByTimeAsync(40_000)
+  expect(said).toEqual(['stopped'])
   engine.end()
 })
