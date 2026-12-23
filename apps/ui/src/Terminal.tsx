@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
-import { host } from './host'
+import { host, windowsPty } from './host'
 import { PRODUCT_NAME } from './product'
 import { onLook, shownLook, type Look } from './theme'
 
@@ -133,6 +133,7 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     scrollback: 5000,
     allowProposedApi: false,
     theme: THEMES[shownLook()],
+    windowsPty: windowsPty() ?? {},
   })
   // false: xterm skips the key and it goes on to the window's own shortcuts.
   term.attachCustomKeyEventHandler((e) => !leftToApp(e))
@@ -173,7 +174,8 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
 
   const id = crypto.randomUUID()
   const off = host.on((message) => {
-    if (message.type === 'pty.data' && message.id === id) term.write(message.data)
+    if (message.type === 'ready') term.options.windowsPty = windowsPty() ?? {}
+    else if (message.type === 'pty.data' && message.id === id) term.write(message.data)
     else if (message.type === 'pty.exit' && message.id === id) {
       term.write(`\r\n\x1b[90m[process exited with code ${message.code}]\x1b[0m\r\n`)
       onExit(message.code)

@@ -12,6 +12,7 @@ import '@xterm/xterm/css/xterm.css'
 import type { AgentId, SignInTerminal } from '@yolren/contracts'
 import { useEffect, useRef } from 'react'
 import { sizeSignIn, typeSignIn } from '../agents'
+import { windowsPty } from '../host'
 import { TERMINAL_FONT, THEMES } from '../Terminal'
 import { onLook, shownLook } from '../theme'
 import '../styles/features/agentset.css'
@@ -56,6 +57,7 @@ export default function SignInScreen({
       scrollback: 1000,
       allowProposedApi: false,
       theme: THEMES[shownLook()],
+      windowsPty: windowsPty() ?? {},
     })
     const fit = new FitAddon()
     made.loadAddon(fit)

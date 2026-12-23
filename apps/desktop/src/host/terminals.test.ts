@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { spawn, type IPty, type spawn as Spawn } from 'node-pty'
 import type { Processes } from '@harness/proc/terminal-processes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TerminalEnds, TerminalShells } from './terminals'
+import { TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 
 const term = {} as IPty
 const size = { cols: 80, rows: 24 }
@@ -52,6 +52,12 @@ describe('opening a terminal', () => {
     })
     expect(spawn).toHaveBeenCalledTimes(2)
   })
+})
+
+it('reads the build of Windows, and none elsewhere', () => {
+  expect(windowsBuild('win32', '10.0.26100')).toBe(26100)
+  expect(windowsBuild('win32', '10.0')).toBeUndefined()
+  expect(windowsBuild('darwin', '25.1.0')).toBeUndefined()
 })
 
 /** A shell (pid 500) with a program (group 501) in front, and what each signal ends. */

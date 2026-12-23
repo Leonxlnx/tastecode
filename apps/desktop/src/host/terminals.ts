@@ -1,6 +1,6 @@
 /** The Terminal panel's shells: which program they run, where they open and how they end. */
 import { lstatSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, release } from 'node:os'
 import { join } from 'node:path'
 import type { IPty, spawn as Spawn } from 'node-pty'
 import { PRODUCT_NAME } from '@harness/contracts/product'
@@ -33,6 +33,15 @@ export const isFolder = (path: string) => {
   } catch {
     return false
   }
+}
+
+/** The build of Windows (`10.0.26100` is 26100), which the interface's terminal needs. */
+export function windowsBuild(
+  platform: NodeJS.Platform = process.platform,
+  version = release(),
+): number | undefined {
+  const build = platform === 'win32' ? Number(version.split('.')[2]) : NaN
+  return Number.isInteger(build) && build > 0 ? build : undefined
 }
 
 /** Where a terminal opens, and its size. Without a folder it opens at home. */

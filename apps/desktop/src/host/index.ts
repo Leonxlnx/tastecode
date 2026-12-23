@@ -48,7 +48,7 @@ import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
 import { hostBackground } from './background'
 import { claudeSeat } from './seat'
-import { isFolder, TerminalEnds, TerminalShells } from './terminals'
+import { isFolder, TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 import { openInBrowser } from './tools'
 
 enableCompileCache()
@@ -98,7 +98,15 @@ function serve(port: MessagePortMain): void {
   let unwatchBackground: (() => void) | null = null
 
   const send = (message: HostMessage) => port.postMessage(message)
-  const ready = () => send({ type: 'ready', platform: process.platform, shell: shells.shell })
+  const ready = () => {
+    const build = windowsBuild()
+    send({
+      type: 'ready',
+      platform: process.platform,
+      shell: shells.shell,
+      ...(build ? { windowsBuild: build } : {}),
+    })
+  }
   const inputs = simulatorInputs((udid, ok, error) =>
     send({ type: 'sim.inputs', udid, ok, ...(error ? { error } : {}) }),
   )

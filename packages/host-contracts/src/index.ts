@@ -245,7 +245,8 @@ export type ClientMessage =
   | ParallelClientMessage
 
 export type HostMessage =
-  | { type: 'ready'; platform: string; shell: string }
+  /** `windowsBuild`: the build of Windows, which a terminal's screen has to know. */
+  | { type: 'ready'; platform: string; shell: string; windowsBuild?: number }
   | { type: 'pty.data'; id: string; data: string }
   | { type: 'pty.exit'; id: string; code: number }
   | {

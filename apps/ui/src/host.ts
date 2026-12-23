@@ -25,12 +25,21 @@ const listeners = new Set<Listener>()
 const queue: ClientMessage[] = []
 let port: MessagePort | null = null
 let shell = ''
+let windowsBuild: number | undefined
 
 export const shellName = () =>
   shell
     .split(/[\\/]/)
     .pop()
     ?.replace(/\.exe$/i, '') || 'shell'
+
+/**
+ * How xterm has to treat a terminal of this computer, once the host said that it runs Windows:
+ * there the system draws the screen again after every change of its size, and a screen that
+ * does not know moves lines out of its scrollback under that drawing, where they are lost.
+ */
+export const windowsPty = () =>
+  windowsBuild === undefined ? undefined : { backend: 'conpty' as const, buildNumber: windowsBuild }
 
 /**
  * The chats and the agents are TasteCode's server's, not the host's: the engine (engine/)
@@ -103,8 +112,10 @@ if (window.yolren) {
     port.onmessage = (message: MessageEvent<HostMessage>) => {
       // A host that still answers for the engine's families isn't the one to believe.
       if (engine && ours(message.data.type)) return
-      if (message.data.type === 'ready') shell = message.data.shell
-      else if (message.data.type === 'pty.exit') terminals.delete(message.data.id)
+      if (message.data.type === 'ready') {
+        shell = message.data.shell
+        windowsBuild = message.data.windowsBuild
+      } else if (message.data.type === 'pty.exit') terminals.delete(message.data.id)
       else if (reading.size) reading.delete(keyOf(message.data))
       tell(message.data)
     }
