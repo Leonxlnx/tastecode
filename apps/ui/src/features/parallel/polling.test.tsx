@@ -73,6 +73,16 @@ describe('waiting for parallel runs', () => {
     expect(asked).toHaveLength(3)
   })
 
+  it('reads on while a run is being kept, until that is over', async () => {
+    const keeping: ParallelGroup = { ...group('g', 'done'), keeping: true }
+    await asked[0]!.answer([keeping])
+    await wait(POLL_MS)
+    expect(asked[1]!.message.groups).toEqual(['g'])
+    await asked[1]!.answer([{ ...group('g', 'done'), kept: 'th-g' }])
+    await wait(60_000)
+    expect(asked).toHaveLength(2)
+  })
+
   it('tries again after a failed read, for all the groups', async () => {
     await asked[0]!.answer([], 'Not connected.')
     await wait(POLL_MS)

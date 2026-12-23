@@ -14,6 +14,9 @@ const listed = vi.hoisted(() => ({
   tabs: [] as string[],
   /** Chats the chat list does not have any more. */
   gone: [] as string[],
+  /** Ends the Keep that was asked for, with its error if it failed. */
+  keepEnds: undefined as ((error?: string) => void) | undefined,
+  slowKeep: false,
 }))
 
 vi.mock('../chat/store', async (original) => ({
@@ -36,7 +39,8 @@ vi.mock('../features/parallel/store', async (original) => ({
   },
   keepRun: async (group: string, chat: string, into?: unknown) => {
     listed.kept.push(into ? [group, chat, into] : [group, chat])
-    return undefined
+    if (!listed.slowKeep) return undefined
+    return new Promise<string | undefined>((resolve) => (listed.keepEnds = resolve))
   },
 }))
 vi.mock('../tabAsk', () => ({
@@ -79,6 +83,7 @@ beforeEach(() => {
   listed.kept = []
   listed.tabs = []
   listed.gone = []
+  listed.slowKeep = false
 })
 
 afterEach(async () => {
@@ -154,6 +159,25 @@ describe('the Runs pane', () => {
     expect(listed.kept).toEqual([])
     await act(async () => buttons('Keep this one?')[0]!.click())
     expect(listed.kept).toEqual([['g1', 'th-2']])
+  })
+
+  it('says it is keeping a run from the click on, and no old error beside the success', async () => {
+    listed.slowKeep = true
+    listed.groups = [group([run(1), run(2)])]
+    await act(async () => root.render(<RunsPane active />))
+    await act(async () => buttons('Keep')[0]!.click())
+    await act(async () => buttons('Keep this one?')[0]!.click())
+    const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
+    expect(said()).toEqual(['Keeping…'])
+    // The connection went while the server went on: the groups read since say it was kept.
+    await act(async () => listed.keepEnds!('Connection to the server was lost.'))
+    expect(said()).toEqual(['Connection to the server was lost.'])
+    listed.groups = [group([run(1), run(2)], { keeping: true })]
+    await act(async () => root.render(<RunsPane active />))
+    expect(said()).toEqual(['Keeping…'])
+    listed.groups = [group([run(1), run(2)], { kept: 'th-1' })]
+    await act(async () => root.render(<RunsPane active />))
+    expect(said()).toEqual(['Kept run 1.'])
   })
 
   it('says where the changes go and what happens to the others before keeping', async () => {
