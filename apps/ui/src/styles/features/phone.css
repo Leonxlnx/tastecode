@@ -6,8 +6,10 @@
    every class is f-phone-*, every value one of his (his tokens, his sizes, his curves). */
 
 /* Phone is in some builds only: its row in Settings' sections stays out until the server
-   says this one has it (the row's icon says so). */
-.yl-set__nav > :has(> .yl-set__icon > .f-phone-icon[data-hidden]) {
+   says this one has it (the row's icon says so). Named by its class: a bare :has() is asked of
+   every element of the window, and each node that came in anywhere then had the browser work
+   out the styles of the whole page again. */
+.yl-set__nav > .yl-set__navrow:has(> .yl-set__icon > .f-phone-icon[data-hidden]) {
   display: none;
 }
 
