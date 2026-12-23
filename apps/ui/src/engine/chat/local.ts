@@ -16,8 +16,10 @@ import type { Kept } from '../core/types'
 const ALIASES = 'tastecode.ui.chatAliases'
 const KINDS = 'tastecode.ui.chatKinds'
 const UNREAD = 'tastecode.ui.unread'
-/** The most kept of each: the newest stay. */
-const MOST = 500
+/** The most unread marks kept: the newest stay. Aliases and kinds have no limit, they go only
+    with their chat: without its alias an old chat's tab, draft and place in the list would
+    belong to no chat, and without its kind a side chat would show up in the list. */
+const MOST_UNREAD = 500
 
 function read<T>(kept: Kept, key: string, ok: (value: unknown) => value is T): T[] {
   try {
@@ -65,8 +67,8 @@ export function createLocal(kept: Kept): Local {
   }
   load()
 
-  const save = (key: string, list: unknown[]) =>
-    kept.setItem(key, JSON.stringify(list.slice(-MOST)))
+  const save = (key: string, list: unknown[]) => kept.setItem(key, JSON.stringify(list))
+  const saveUnread = () => save(UNREAD, [...unread].slice(-MOST_UNREAD))
 
   return {
     uiId: (threadId) => toUi.get(threadId) ?? threadId,
@@ -87,7 +89,7 @@ export function createLocal(kept: Kept): Local {
       if (unread.has(threadId) === on) return
       if (on) unread.add(threadId)
       else unread.delete(threadId)
-      save(UNREAD, [...unread])
+      saveUnread()
     },
     forget(threadId) {
       const ui = toUi.get(threadId)
@@ -97,7 +99,7 @@ export function createLocal(kept: Kept): Local {
         save(ALIASES, [...toThread])
       }
       if (kinds.delete(threadId)) save(KINDS, [...kinds])
-      if (unread.delete(threadId)) save(UNREAD, [...unread])
+      if (unread.delete(threadId)) saveUnread()
     },
     reload: load,
   }
