@@ -187,6 +187,9 @@ type Open = {
   /** The server has more of it than is here (`behind`): its new rows are to be read, or, once
       later events were put on top of what's here, the whole of it. */
   stale: false | 'tail' | 'whole'
+  /** The window left it because the server kept stopping with it in front: no reconnect reads it
+      again, only the window does. */
+  left?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
@@ -738,9 +741,11 @@ export function createChatService(deps: {
     const known = chats.get(ui)
     if (known) {
       known.wanted = true
+      const { left } = known
+      known.left = false
       // Being read, or being started: it's sent when there's something to send.
       if (!known.loading) {
-        if (known.unread) void load(known)
+        if (known.unread || (left && known.thread)) void load(known)
         else sendHistory(known)
       }
       looked(known, !ahead)
@@ -929,7 +934,7 @@ export function createChatService(deps: {
 
   async function recoverNow(chat: Open): Promise<void> {
     const threadId = chat.thread
-    if (!threadId || chat.loading) return
+    if (!threadId || chat.loading || chat.left) return
     const { cursor, lost } = chat.mirror
     if (cursor === undefined || lost || chat.unread || chat.stale === 'whole') return load(chat)
     chat.loading = true
@@ -1928,6 +1933,8 @@ export function createChatService(deps: {
       case 'chat.close': {
         const chat = chats.get(message.chat)
         if (chat && settled(chat)) forget(chat)
+        // Kept for what is only here, such as a message on its way.
+        else if (chat && message.crashed) chat.left = true
         return
       }
       case 'chat.whole': {

@@ -41,6 +41,7 @@ import {
 import { ToastHold } from './toast-hold.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
+import { surviveClosedOutput } from '@harness/proc/output'
 import {
   ATTACHMENT_PREVIEW_SCHEME,
   attachmentByteRange,
@@ -56,6 +57,7 @@ import {
   type AppUpdateController,
   type AppUpdateState,
 } from './app-updater.js'
+import { updateLogText } from './update-log.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
@@ -75,11 +77,12 @@ import {
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
+import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { endApp } from './app-end.js'
 import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
-import { CrashGuard, REPEATED_CRASH_MS } from './crash-guard.js'
+import { CrashGuard } from './crash-guard.js'
 import { InstallAttempt } from './install-attempt.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
@@ -117,7 +120,7 @@ import { openProjectFile } from './open-project-file.js'
 import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
-import { configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecycle.js'
+import { askToReload, configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecycle.js'
 import {
   COMPUTER_USE_STOP_MESSAGE,
   ServerSupervisor,
@@ -166,6 +169,17 @@ import {
   SIDE_CHAT_MIN_SIZE,
   sideChatBounds,
 } from './luneri-window.js'
+
+// Whatever started the app may be gone long before it.
+surviveClosedOutput()
+
+// Asked for the version or for help, the app only answers: no window, no data folder, no lock.
+// (A Windows console may show nothing, because the app is not a console program.)
+const answer = commandLineAnswer(process.argv.slice(1), app.getVersion())
+if (answer !== undefined) {
+  process.stdout.write(`${answer}\n`)
+  process.exit(0)
+}
 
 applyDesktopPath()
 
@@ -422,8 +436,6 @@ function showServerFailureNotice(): void {
 const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
 /** After repeated crashes the page starts without the chat it had open. */
 const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
-/** When the page last started over because of that. */
-let leftChatAt: number | undefined
 let serverMemory: ServerMemory | undefined
 /** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
 const SERVER_MEMORY_SAMPLE_MS = 30_000
@@ -452,15 +464,15 @@ function buildName(): string {
 }
 
 /**
- * The server went down twice while the page had a chat open: the page starts over without it,
- * so the server is not asked for that chat again the moment it is back.
+ * The server went down twice: the page is told, and leaves the chat it has in front, if any, so
+ * the server is not asked for that chat again the moment it is back. Nothing is loaded again:
+ * that would drop what the person typed or attached. A page that is not there to hear it asks as
+ * it loads (harness:crashedRepeatedly).
  */
 function leaveOpenChat(): void {
   const window = mainWindow
   if (!crashGuard.repeated() || appIsQuitting || !window || window.isDestroyed()) return
-  if (leftChatAt !== undefined && Date.now() - leftChatAt < REPEATED_CRASH_MS) return
-  leftChatAt = Date.now()
-  window.webContents.reload()
+  window.webContents.send('harness:serverCrashedAgain')
 }
 
 /** Shows the crash log in the app that opens text files, or else in its folder. */
@@ -1051,20 +1063,25 @@ function createWindow(): void {
     onRepeatedCrash: () => {
       if (recoveryPromptOpen) return
       recoveryPromptOpen = true
-      void dialog
-        .showMessageBox(window, {
-          type: 'error',
-          title: nativeAppName,
-          message: 'The window stopped unexpectedly.',
-          detail: 'Your core server is still running. Reload the window to reconnect.',
-          buttons: ['Reload', 'Open log', 'Not now'],
-          defaultId: 0,
-          cancelId: 2,
-        })
-        .then(({ response }) => {
-          if (response === 0 && !appIsQuitting && !window.isDestroyed()) window.webContents.reload()
-          if (response === 1) return openCrashLog()
-        })
+      void askToReload({
+        ask: async () => {
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'error',
+            title: nativeAppName,
+            message: 'The window stopped unexpectedly.',
+            detail: 'Your core server is still running. Reload the window to reconnect.',
+            buttons: ['Reload', 'Open log', 'Not now'],
+            defaultId: 0,
+            cancelId: 2,
+          })
+          return response === 0 ? 'reload' : response === 1 ? 'log' : 'later'
+        },
+        reload: () => {
+          if (!appIsQuitting && !window.isDestroyed()) window.webContents.reload()
+        },
+        openLog: openCrashLog,
+        isBlank: () => !appIsQuitting && !window.isDestroyed() && window.webContents.isCrashed(),
+      })
         .catch(() => {})
         .finally(() => {
           recoveryPromptOpen = false
@@ -1610,7 +1627,8 @@ ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
   if (event.sender === mainWindow?.webContents) crashGuard.crashed()
 })
 
-// Asked once by the main window's page as it loads: true makes it start without its last chat.
+// Asked by the main window's page as it loads, and once more when the server crashed again: true
+// makes it leave the chat that was in front.
 ipcMain.on('harness:crashedRepeatedly', (event) => {
   event.returnValue =
     isOwnRenderer(event.sender) && event.sender === mainWindow?.webContents && crashGuard.take()
@@ -2177,13 +2195,15 @@ if (ownsSingleInstance) {
             session.fromPartition('electron-updater', { cache: false }).fetch(url, init),
           // A developer build asks the team's private preview feed first.
           edition: packagedEdition,
+          log: (text) => void diagnostics?.record('updater', text),
         }),
       currentVersion: app.getVersion(),
       enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),
       installOnQuit: (info) => installsUpdateOnQuit(packagedEdition, info),
+      systemHoldsReadyUpdate: process.platform === 'darwin',
       failedInstall: installAttempt.failedVersion,
       onInstall: (version) => installAttempt?.started(version),
-      onError: (cause) => void diagnostics?.record('updater', cause),
+      onError: (cause) => void diagnostics?.record('updater', updateLogText(cause)),
     })
     appUpdater.subscribe((state) => {
       const window = mainWindow
@@ -2193,8 +2213,10 @@ if (ownsSingleInstance) {
         installingUpdate = false
         hideUpdateWindow()
         if (appIsQuitting) {
-          // Too late to show it here: the app comes back and says that it did not install.
+          // Too late to show it here: the app comes back and says that it did not install. The
+          // quit was left to the installer, and on macOS nothing else would finish it.
           relaunch()
+          app.quit()
           return
         }
         installAttempt?.clear()

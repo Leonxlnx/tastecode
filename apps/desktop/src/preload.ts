@@ -291,6 +291,14 @@ const api = {
     : {}),
   /** The app kept crashing: this page does not open its last chat by itself. */
   ...(crashedRepeatedly ? { crashedRepeatedly } : {}),
+  /** The server kept crashing with this page up: it leaves the chat it has in front. */
+  onCrashedRepeatedly: (listener: () => void): (() => void) => {
+    const handler = () => {
+      if (ipcRenderer.sendSync('harness:crashedRepeatedly') === true) listener()
+    }
+    ipcRenderer.on('harness:serverCrashedAgain', handler)
+    return () => ipcRenderer.removeListener('harness:serverCrashedAgain', handler)
+  },
   isDesktop: true,
 }
 

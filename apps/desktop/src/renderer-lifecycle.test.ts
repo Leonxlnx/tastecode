@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  askToReload,
   configureRendererLifecycle,
   HEALTHY_PAGE_MS,
   reviveCrashedPage,
@@ -88,5 +89,50 @@ describe('renderer lifecycle', () => {
     test.contents.emit('render-process-gone')
     expect(test.contents.reload).not.toHaveBeenCalled()
     expect(test.cancelCaptures).toHaveBeenCalledOnce()
+  })
+})
+
+describe('the dialog of a window whose page stopped again', () => {
+  function asking(...answers: Array<'reload' | 'log' | 'later'>) {
+    const said: string[] = []
+    return {
+      said,
+      ask: vi.fn(async () => {
+        const answer = answers.shift() ?? 'later'
+        said.push(answer)
+        return answer
+      }),
+      reload: vi.fn(),
+      openLog: vi.fn(async () => {}),
+      isBlank: vi.fn(() => true),
+    }
+  }
+
+  it('comes back after the log was opened, so that Reload is still offered', async () => {
+    const window = asking('log', 'log', 'reload')
+    await askToReload(window)
+    expect(window.said).toEqual(['log', 'log', 'reload'])
+    expect(window.openLog).toHaveBeenCalledTimes(2)
+    expect(window.reload).toHaveBeenCalledOnce()
+  })
+
+  it('also when the log could not be opened', async () => {
+    const window = asking('log', 'reload')
+    window.openLog.mockRejectedValue(new Error('EACCES'))
+    await askToReload(window)
+    expect(window.reload).toHaveBeenCalledOnce()
+  })
+
+  it('not when the page was loaded meanwhile, or the answer was Not now', async () => {
+    const window = asking('log', 'reload')
+    window.isBlank.mockReturnValue(false)
+    await askToReload(window)
+    expect(window.ask).toHaveBeenCalledOnce()
+    expect(window.reload).not.toHaveBeenCalled()
+
+    const later = asking('later', 'reload')
+    await askToReload(later)
+    expect(later.ask).toHaveBeenCalledOnce()
+    expect(later.reload).not.toHaveBeenCalled()
   })
 })

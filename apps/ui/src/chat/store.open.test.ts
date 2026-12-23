@@ -73,6 +73,33 @@ describe('wholeChat', () => {
   })
 })
 
+describe('a chat left because the server kept stopping', () => {
+  it('is let go of with a turn under way, and read again when it is opened', async () => {
+    const store = await import('./store')
+    act(() =>
+      hear({
+        type: 'chat.list',
+        chats: [{ id: 'a', title: 'a', state: 'running', unread: false }],
+      } as unknown as HostMessage),
+    )
+    act(() => store.setCurrentChat('a'))
+    act(() => history('a', [answer('m1')]))
+    const view = renderHook(() => store.useChat('a'))
+    view.unmount()
+    act(() => store.setCurrentChat(null))
+    sent.length = 0
+    act(() => store.leaveCrashedChat('a'))
+    expect(sent).toEqual([{ type: 'chat.close', chat: 'a', crashed: true }])
+    // What the engine still says about it is not for this window.
+    act(() => history('a', [answer('late')]))
+    expect(store.chatNow('a').data).toBeUndefined()
+    act(() => store.setCurrentChat('a'))
+    expect(sent.at(-1)).toEqual({ type: 'chat.open', chat: 'a' })
+    act(() => history('a', [answer('m2')]))
+    expect(store.chatNow('a').data?.items).toEqual([answer('m2')])
+  })
+})
+
 describe('chats out of sight', () => {
   type Row = { id: string; state?: string }
   const list = (chats: Row[]) =>

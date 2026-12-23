@@ -11,6 +11,26 @@ export function reviveCrashedPage(contents: Pick<WebContents, 'isCrashed' | 'rel
   if (contents.isCrashed()) contents.reload()
 }
 
+/**
+ * The dialog of a window whose page stopped again. Reading the log answers nothing: the window
+ * is still blank, without the buttons its page draws, so the question comes back.
+ */
+export async function askToReload(options: {
+  ask: () => Promise<'reload' | 'log' | 'later'>
+  reload: () => void
+  openLog: () => Promise<void>
+  /** Nothing has loaded the page again meanwhile. */
+  isBlank: () => boolean
+}): Promise<void> {
+  do {
+    const answer = await options.ask()
+    if (answer === 'reload') options.reload()
+    if (answer !== 'log') return
+    // A log that does not open must not take the way back with it.
+    await options.openLog().catch(() => {})
+  } while (options.isBlank())
+}
+
 export function configureRendererLifecycle(
   contents: Pick<WebContents, 'on' | 'reload' | 'isDestroyed'>,
   options: {

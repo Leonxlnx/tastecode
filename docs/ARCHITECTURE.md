@@ -409,7 +409,13 @@ diagnostics log stays opt-in.
 
 After two crashes within ten minutes (counted in `recent-crashes.json`, so also across starts)
 the window opens on New chat instead of the chat that was in front, because that chat may be
-the cause.
+the cause. A window that is up when the server goes down the second time leaves the chat in front
+the same way, without loading its page again: what was typed or attached stays, and any other
+page stays in front. The note about it waits until the server answers.
+
+A closed output is no crash: whatever started the app may be gone before it, so the app, its
+server and its host ignore a broken stdout or stderr (`packages/proc/src/output.ts`). What the
+updater says goes to the diagnostics log, with addresses cut after the host.
 
 ---
 
