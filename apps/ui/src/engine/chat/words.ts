@@ -200,6 +200,8 @@ export const tooBig = (name: string) => `the picture “${name}” is larger tha
 export const MAYBE_NOT_SENT =
   "That message may not have been sent: the connection was lost. Send it again if it isn't here."
 /** A chat whose messages couldn't be read from the server. New. */
+/** The row that says so. */
+export const NOT_READ = 'note:load'
 export const notRead = (why: string) => `This chat couldn't be read: ${why}`
 /** An answer to an ask or a question the server didn't take. New. */
 export const notAnswered = (why: string) => `That answer didn't go through: ${why}`

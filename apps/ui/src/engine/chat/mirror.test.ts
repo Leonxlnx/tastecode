@@ -541,7 +541,7 @@ describe('tools', () => {
     expect(chat.history().items[0]).toMatchObject({
       kind: 'tool',
       tool: 'other',
-      output: 'raw frame',
+      detail: 'raw frame',
     })
   })
 

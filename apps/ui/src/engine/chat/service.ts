@@ -81,6 +81,7 @@ import {
   NO_REASON,
   notAnswered,
   notChanged,
+  NOT_READ,
   notRead,
   notSent,
   notStopped,
@@ -99,6 +100,8 @@ export const NEWEST_TURNS = 30
 export const OLDER_TURNS = 30
 /** The most turns the server gives in one page. */
 const PAGE_MAX = 100
+/** How long a chat being opened is read back for something to read before it's shown. */
+const READ_BACK_MS = 6000
 const TITLE_MAX = 64
 /** What the server turned down about a chat, said in the sidebar's foot (`engine.notice`). */
 export const NOT_PINNED = 'Couldn’t pin that chat.'
@@ -192,9 +195,9 @@ type Open = {
   /** The server's newest list of its waiting messages heard while its log was read, and when
       (`heardQueue`): the read's own answer may be older. */
   queueWhileRead?: Heard
-  /** The last read of its log failed: what's here is only what came since. It is read again
-      when the window opens it, and after a reconnect. */
-  unread: boolean
+  /** The last read of its log failed, and why: what's here is what was read before and what
+      came since. It is read again when the window opens it, and after a reconnect. */
+  unread: string | undefined
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
   /** The window asked for it (`chat.open`). */
@@ -549,7 +552,7 @@ export function createChatService(deps: {
       folder,
       loading: false,
       buffer: [],
-      unread: false,
+      unread: undefined,
       sent: false,
       wanted: false,
       shown: true,
@@ -599,7 +602,7 @@ export function createChatService(deps: {
       type: 'chat.history',
       chat: chat.ui,
       ...chat.mirror.history(),
-      ...(chat.unread ? { failed: true } : {}),
+      ...(chat.unread === undefined ? {} : { failed: chat.unread }),
     })
   }
 
@@ -797,7 +800,7 @@ export function createChatService(deps: {
       known.left = false
       // Being read, or being started: it's sent when there's something to send.
       if (!known.loading) {
-        if (known.unread || (left && known.thread)) void load(known)
+        if (known.unread !== undefined || (left && known.thread)) void load(known)
         else sendHistory(known)
       }
       looked(known, true)
@@ -908,6 +911,7 @@ export function createChatService(deps: {
       if (chat.mirror.planWasChosen) mirror.keepPlanChoice()
       mirror.replay(history.events, history.page?.opening)
       if (history.page) mirror.cursor = Math.max(mirror.cursor ?? 0, history.page.snapshotSeq)
+      const olderCursor = await readBack(chat, mirror, history.page?.olderCursor ?? null)
       // What happened while the log was read: only what's after it counts.
       mirror.replay(chat.buffer)
       chat.buffer = []
@@ -916,9 +920,9 @@ export function createChatService(deps: {
       for (const said of chat.mirror.unsaid(!queue))
         if (!mirror.has(said.id)) mirror.addUser(said.id, said.parts, said.at, said.queued === true)
       chat.mirror = mirror
-      chat.unread = false
+      chat.unread = undefined
       chat.settings = settings
-      chat.older = history.page?.olderCursor ?? null
+      chat.older = olderCursor
       settle(chat, history)
       if (queue) chat.mirror.setQueue(queue.items)
       confirm(
@@ -949,10 +953,45 @@ export function createChatService(deps: {
           missing: true,
         })
       }
-      chat.unread = true
-      chat.mirror.note('note:load', notRead(why(error)))
+      // What was read before stays, with a line that the rest couldn't be. With nothing here
+      // that line is all there is, until something new comes in under it.
+      chat.unread = why(error)
+      chat.mirror.note(NOT_READ, notRead(chat.unread))
       sendHistory(chat)
     }
+  }
+
+  /**
+   * Older pages of a chat, until there is a message of yours and words of the agent in it: the
+   * newest page of a turn of thousands of steps can hold nothing but steps. Gives where what's
+   * older than that starts. A chat that takes too long is shown with what came; the window asks
+   * for more as usual.
+   */
+  async function readBack(chat: Open, mirror: ChatMirror, from: string | null) {
+    const until = Date.now() + READ_BACK_MS
+    let older = from
+    try {
+      while (older !== null && !mirror.readable && Date.now() < until) {
+        const page: ResultOf<'thread.history'> = await request('thread.history', {
+          threadId: chat.thread!,
+          page: { before: older, turnLimit: OLDER_TURNS },
+        })
+        // Changed meanwhile: what's here still reads right, and the next page asked for says so.
+        if (page.reset) break
+        older = join(chat, mirror, page)
+      }
+    } catch {
+      // The newest page is here, and is shown.
+    }
+    return older
+  }
+
+  /** Puts an older page before what a mirror has. Gives where the page before that starts. */
+  function join(chat: Open, mirror: ChatMirror, page: ResultOf<'thread.history'>): string | null {
+    const part = new ChatMirror({ cwd: chat.folder, setup: mirror.info.setup, noticeText })
+    part.replay(page.events, page.page?.opening)
+    mirror.join(part)
+    return page.page?.olderCursor ?? null
   }
 
   /**
@@ -983,7 +1022,8 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading || chat.left) return
     const { cursor, lost } = chat.mirror
-    if (cursor === undefined || lost || chat.unread || chat.stale === 'whole') return load(chat)
+    if (cursor === undefined || lost || chat.unread !== undefined || chat.stale === 'whole')
+      return load(chat)
     chat.loading = true
     chat.stale = false
     chat.queueWhileRead = undefined
@@ -1073,10 +1113,7 @@ export function createChatService(deps: {
         if (chat.mirror !== mirror) continue
         // The conversation changed under the paging: read it again from its end.
         if (page.reset) return void load(chat)
-        const part = new ChatMirror({ cwd: chat.folder, setup: chat.mirror.info.setup, noticeText })
-        part.replay(page.events, page.page?.opening)
-        chat.older = page.page?.olderCursor ?? null
-        chat.mirror.join(part)
+        chat.older = join(chat, chat.mirror, page)
         if (!chat.wantAll) break
       }
       if (chat.older === null) chat.wantAll = false

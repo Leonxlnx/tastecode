@@ -327,14 +327,15 @@ export type HostMessage =
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
   | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
-  /** `failed`: its log could not be read, `items` says why; `chat.open` reads it again. */
+  /** `failed`: its log couldn't be read, and why. `items` says so too, over what came in
+      since; `chat.open` reads it again. */
   | {
       type: 'chat.history'
       chat: string
       items: ChatItem[]
       info: ChatInfo
       missing?: boolean
-      failed?: boolean
+      failed?: string
     }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
@@ -707,6 +708,9 @@ export type ChatItem =
       /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
           it's back. */
       limit?: boolean
+      /** It ran in another app, whose saved chat this is read from: its steps are folded
+          however it ended, for nobody here saw them happen. */
+      elsewhere?: boolean
     }
 
 export type ChatInfo = {

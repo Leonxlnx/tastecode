@@ -23,8 +23,12 @@
   justify-content: center;
 }
 
-.yl-thread[data-empty] .yl-empty {
+:is(.yl-thread[data-empty], .yl-thread__col) .yl-empty {
   min-height: 0;
+}
+
+.yl-thread__col .yl-empty {
+  padding-block: 72px;
 }
 
 .yl-thread__head {
@@ -1159,6 +1163,20 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-bottom: 1px;
 }
 
+/* A long list (LongRows.tsx) in boxes of about 20 rows, laid out as the rows alone would be. */
+.yl-long {
+  display: contents;
+  gap: inherit;
+}
+
+.yl-long > div {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
+}
+
 .yl-tl__row {
   display: flex;
   align-items: center;
@@ -1881,8 +1899,9 @@ html[data-render='soft'] .yl-thread__scroll {
   line-height: 20px;
 }
 
-/* Already there when the work folds: no step comes in again. */
+/* Already there when the work folds, or back in a long list: no step comes in again. */
 .yl-work .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
+.yl-long .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
 .yl-work .yl-say {
   animation: none;
 }
@@ -1929,6 +1948,12 @@ html[data-render='soft'] .yl-thread__scroll {
   overflow-wrap: anywhere;
   text-align: center;
   text-wrap: pretty;
+}
+
+/* A chat with nothing to show yet (Nothing.tsx): said only once it takes a moment, so a chat
+   that opens at once shows no line first. */
+.yl-note--wait {
+  animation: yl-fade 200ms ease-out 400ms backwards;
 }
 
 .yl-note[data-tone='warn'] {
@@ -5376,8 +5401,10 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
-   its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
-.yl-work__head:has(.yl-tl__chev) {
+   its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
+   Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
+   out the styles of the whole page again. */
+.yl-work__head:not(:disabled) {
   margin-left: -22px;
 }
 
