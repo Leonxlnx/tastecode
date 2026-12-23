@@ -49,6 +49,8 @@ import { createPortal } from 'react-dom'
 import type { ChatItem, ChatSetup } from '@yolren/contracts'
 import { editSetup } from '../chat/editSetup'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
+import { onHandedBack, takeAll, whenTaken } from '../features/answers/drafts'
+import { keepDraft } from '../features/drafts/kept'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
 import { baseName, relativeTo } from '../paths'
@@ -1032,7 +1034,9 @@ type Ask = {
   error?: string
 }
 
-function AskBox({
+/** The card an ask to an agent is written in, over the lines it is about. (Exported for the
+    tests.) */
+export function AskBox({
   lines,
   path,
   agent,
@@ -1067,6 +1071,8 @@ function AskBox({
   const asked = useRef(0)
   const morphing = useRef<(() => void) | null>(null)
   const finished = useRef(0)
+  // The ask that went last, to put back should it not be sent.
+  const sent = useRef<Ask | null>(null)
   const one = lines.first === lines.last
   const where = one ? `line ${lines.first}` : `lines ${lines.first}–${lines.last}`
   const summary = useSummary(chat)
@@ -1084,6 +1090,33 @@ function AskBox({
 
   useEffect(() => {
     if (chat) openChat(chat)
+  }, [chat])
+
+  // An ask that wasn't sent never gets a turn, and would work on forever: it goes, its words
+  // are in the field again and why is said under the asks before it.
+  useEffect(() => {
+    if (!chat) return
+    const take = () => {
+      const back = [...takeAll(`inline:${chat}`), ...takeAll(chat)].at(-1)
+      const ask = sent.current
+      if (!back || !ask) return
+      sent.current = null
+      // Its prompt was kept as a draft of a box this chat hasn't got.
+      keepDraft(chat, '')
+      setAsks((all) => all.filter((one) => one !== ask))
+      setDraft((typed) => typed || ask.text)
+      setProblem(back.why)
+      if (back.item)
+        whenTaken(back.item, () => {
+          setAsks((all) => [...all, ask])
+          setDraft((typed) => (typed === ask.text ? '' : typed))
+          setProblem('')
+        })
+      // It was never started: the next ask starts another.
+      if (back.gone) setChat(null)
+    }
+    take()
+    return onHandedBack(take)
   }, [chat])
 
   useEffect(() => {
@@ -1184,9 +1217,11 @@ function AskBox({
       ? sendMessage(chat, [{ text: words }], setup.current)
       : sendMessage(null, [{ text: words }], setup.current, agent.root, undefined, 'inline')
     setChat(id)
+    const ask: Ask = { text: said, before, state: 'working' }
+    sent.current = ask
     setAsks((all) => [
-      ...all.map((ask) => (ask.state === 'done' ? { ...ask, state: 'kept' as const } : ask)),
-      { text: said, before, state: 'working' },
+      ...all.map((one) => (one.state === 'done' ? { ...one, state: 'kept' as const } : one)),
+      ask,
     ])
     setDraft('')
   }
