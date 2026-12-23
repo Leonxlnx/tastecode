@@ -48,7 +48,7 @@ import { SwapText } from '../pages/SwapText'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { Tip } from '../Tip'
 import { AgentChip } from '../AgentChip'
-import { useBand } from '../features/home/slot'
+import { useOwnBand } from '../features/home/slot'
 import { BesideRow } from './BesideRow'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
@@ -62,6 +62,7 @@ import {
   Notice,
   Question,
   Steps,
+  summary as didWhat,
   Turn,
   useOpen,
   UserMessage,
@@ -121,6 +122,7 @@ import {
   useJumpAsk,
   type Mark,
 } from './navigator'
+import { ChatName } from './ChatName'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
@@ -337,6 +339,8 @@ export const REST_MS = 1000
 const KEEPS_ROWS =
   'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
 const px = (value: string) => parseFloat(value) || 0
+/** This far from the end (in px) the way back to it shows. */
+const AWAY_PX = 120
 
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
@@ -426,11 +430,15 @@ function WorkView({
   const [whole] = useState(opened)
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
   const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  // What the line says it did; a helper's own steps are the helper's.
+  const tools = row.from.flatMap((one) =>
+    one.kind === 'steps' ? one.items.filter((step) => step.kind === 'tool' && !step.parent) : [],
+  )
   return (
     <Work
       id={row.id}
       end={row.end}
-      steps={row.steps}
+      did={didWhat(tools as Parameters<typeof didWhat>[0])}
       gather={gather}
       stood={whole ? undefined : rowViews(stood, chat, true)}
     >
@@ -639,7 +647,7 @@ export function ChatView({
   const known = useChatsKnown()
   const summary = useSummary(id)
   const data = useChat(id)
-  const band = useBand(id)
+  const band = useOwnBand(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
@@ -775,7 +783,7 @@ export function ChatView({
     const box = scroller.current
     const inner = column.current
     if (!box || !inner) return
-    const following = followEnd(box, inner, (far) => setAway(far > 280))
+    const following = followEnd(box, inner, (far) => setAway(far > AWAY_PX))
     follower.current = following
     return () => {
       following.stop()
@@ -1104,7 +1112,7 @@ export function ChatView({
       <div className="yl-now" role="status">
         <span className="yl-now__mark">{waiting ? <WaitingIcon /> : <RunningIcon />}</span>
         <span className="yl-now__doing">
-          {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
+          {waiting ? 'Needs you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
         {info?.since ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
@@ -1220,6 +1228,7 @@ export function ChatView({
     >
       <header className="yl-thread__head">
         <h1 className="yl-thread__title">{summary.title}</h1>
+        <span className="yl-thread__gap" />
         <div className="yl-thread__where">
           {!summary.cwd ? (
             <span className="yl-thread__chip">
@@ -1260,13 +1269,11 @@ export function ChatView({
             items={data.items}
             onChanges={onChanges}
           />
-          {/* Whose chat it is, and that it is at work: last, so nothing moves as that comes and
-              goes (AgentChip.tsx). */}
+          {/* Whose chat it is (AgentChip.tsx). */}
           {summary.agent && (
             <AgentChip agent={summary.agent} working={summary.state === 'running'} />
           )}
         </div>
-        <span className="yl-thread__gap" />
         <ToolFold shown={[...opened].filter((key) => !isPromptFold(key)).length > 1}>
           <HeadTool
             label="Collapse all"
@@ -1308,7 +1315,7 @@ export function ChatView({
       </header>
       <span className="yl-strip" aria-hidden />
 
-      <KeepPlace chat={id} first={first} ended={lastTurn} box={scroller} />
+      <KeepPlace chat={id} first={first} whole={!more} ended={lastTurn} box={scroller} />
       <div className="yl-thread__scroll" ref={scroller}>
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
@@ -1318,6 +1325,9 @@ export function ChatView({
                 <div aria-hidden data-space="rest" style={{ height: rest }} />
               ) : (
                 <>
+                  {data.loaded && !more && data.items.length > 0 && (
+                    <ChatName title={summary.title} scroller={scroller} />
+                  )}
                   {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
                   {drawnTurns}
                   {nowAfter === undefined && nowLine}
@@ -1346,8 +1356,8 @@ export function ChatView({
           inert={!away}
           onClick={toLatest}
         >
-          <ChevronIcon size={14} />
-          Latest
+          {waiting ? <WaitingIcon /> : <ChevronIcon size={14} />}
+          {waiting ? 'Needs you' : working ? 'Running' : 'Latest'}
         </button>
         <ComputerRow chat={id} />
         <BesideRow chat={summary} onOpen={onFork} />
