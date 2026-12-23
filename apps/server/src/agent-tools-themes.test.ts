@@ -184,6 +184,31 @@ describe('theme tools', () => {
     expect(window.heard.at(-1)).toMatchObject({ action: 'theme', theme: 'tokyo-rain', show: true })
   })
 
+  it('write one program of two and leave the other as it is', async () => {
+    openWindow()
+    const program = (body: string) => `vec3 paint(vec2 uv, vec2 px, float t) { ${body} }`
+    const side = { base: '#101418', text: '#dfe6ee', accent: '#79b8ff' }
+    const theme = {
+      name: 'Two skies',
+      look: 'both',
+      dark: { ...side, wallpaper: { program: 'night.glsl' } },
+      light: { ...side, base: '#fafafa', text: '#202020', wallpaper: { program: 'day.glsl' } },
+    }
+    const write = (more: object) => call('theme_write', { theme, ...more })
+    await write({ program: program('return base;'), program_file: 'night.glsl' })
+    const id = 'two-skies'
+    await write({
+      id,
+      replace: true,
+      program: program('return accent;'),
+      program_file: 'day.glsl',
+    })
+    const read = JSON.parse((await call('theme_read', { id })).text)
+    expect(read.programs['night.glsl']).toContain('return base')
+    expect(read.programs['day.glsl']).toContain('return accent')
+    expect(read.problems.filter((one: { kind: string }) => one.kind === 'error')).toEqual([])
+  })
+
   it('use a theme only in the window that shows the chat, and only looks it has', async () => {
     await call('theme_write', { theme: TOKYO })
     const nowhere = await call('theme_use', { id: 'tokyo-rain' })
