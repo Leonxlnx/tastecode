@@ -1,0 +1,463 @@
+/**
+ * The theme being edited: its file as a line of steps, each shown in the app at once (store.ts's
+ * `previewTheme`) and kept nowhere until it is saved. Outside React; ThemeEditor.tsx is what the person
+ * sees of it.
+ */
+import type { Theme, ThemePicture, ThemeSelection } from '@harness/contracts'
+import { isBuiltInTheme, namedFiles, readTheme } from '@harness/themes'
+import { useSyncExternalStore } from 'react'
+import { holdLook, shownLook, type Look } from '../../theme'
+import { fileOf, wallpaperIn, withBothLooks, withWallpaper, type ThemeFile } from './file'
+import {
+  chooseTheme,
+  deleteTheme,
+  duplicateTheme,
+  forgetSliders,
+  onThemes,
+  previewTheme,
+  restoreSelection,
+  saveTheme,
+  themesView,
+} from './store'
+
+/** What stands beside the editor: the New chat page, or a chat and code made up to look at. */
+export type Scene = 'start' | 'chat' | 'code'
+
+/** One state of the theme. A step is never changed, only followed by another. */
+export type Step = {
+  file: ThemeFile
+  programs: Readonly<Record<string, string>>
+  pictures: readonly ThemePicture[]
+  /** Pictures no file holds yet, by name. */
+  blobs: ReadonlyMap<string, Blob>
+  /** The look on the page when it was made: Undo turns back to where it shows. */
+  look: Look
+}
+
+export type EditorView = {
+  id: string
+  /** The theme as it stands, read as its file would be. */
+  theme: Theme
+  /** The same, changed only once a drag has come to rest: for what is slow to draw. */
+  rested: Theme
+  /** As it was when it was opened: its own wallpaper stays within reach. */
+  first: Theme
+  file: ThemeFile
+  scene: Scene
+  /** Made just now and not saved yet: closed without saving, nothing of it stays. */
+  fresh: boolean
+  dirty: boolean
+  canUndo: boolean
+  canRedo: boolean
+  busy: boolean
+  /** Why it could not be saved. */
+  failed: string | undefined
+  /** Its file was changed elsewhere while changes made here wait. */
+  outside: boolean
+}
+
+/** Changes of one kind this close together are one step to undo. */
+const TOGETHER_MS = 900
+/** A drag that holds still this long has come to rest. */
+const REST_MS = 220
+
+type Open = {
+  id: string
+  steps: Step[]
+  at: number
+  saved: Step
+  /** The file as the server last told it, to know a change from elsewhere. */
+  known: string
+  group: string | undefined
+  groupAt: number
+  version: number
+  rest: ReturnType<typeof setTimeout> | undefined
+  rested: Theme
+  first: Theme
+  scene: Scene
+  /** The person turned to a scene, so changes no longer do. */
+  sceneChosen: boolean
+  /** For a new theme, what was chosen before it was made. */
+  fresh: ThemeSelection | undefined
+  busy: boolean
+  failed: string | undefined
+  outside: boolean
+  off: () => void
+}
+
+let open: Open | undefined
+let view: EditorView | undefined
+const listeners = new Set<() => void>()
+
+function read(at: Open, step = at.steps[at.at]!): Theme {
+  return readTheme(
+    {
+      id: at.id,
+      file: 'theme.json',
+      source: JSON.stringify(step.file),
+      programs: step.programs,
+      pictures: step.pictures,
+    },
+    `edit-${at.version}`,
+  )
+}
+
+/** Puts the step that is up on the page and tells the panel. */
+function show(dragged = false) {
+  if (!open) return
+  const step = open.steps[open.at]!
+  const theme = read(open, step)
+  if (dragged) follow(theme, step.blobs)
+  else preview(theme, step.blobs)
+  clearTimeout(open.rest)
+  open.rest = setTimeout(rest, REST_MS)
+  tell(theme)
+}
+/** The drag is over: whatever is drawn once and kept is drawn again, under a new version. */
+function rest() {
+  if (!open) return
+  open.version += 1
+  open.rested = read(open)
+  preview(open.rested, open.steps[open.at]!.blobs)
+  tell(open.rested)
+}
+
+/** The page is still being drawn after the last change of a drag, and what came meanwhile. */
+let drawing = false
+let waiting: Parameters<typeof previewTheme> | undefined
+
+function preview(...what: Parameters<typeof previewTheme>) {
+  waiting = undefined
+  previewTheme(...what)
+}
+/**
+ * A drag colours the whole window anew with every move, which takes a slow computer longer than the
+ * pointer takes to move on. So the window follows with the latest change once it has drawn the one
+ * before and has been free for as long again; the panel itself always keeps up with the pointer.
+ */
+function follow(...what: Parameters<typeof previewTheme>) {
+  if (drawing) {
+    waiting = what
+    return
+  }
+  drawing = true
+  const from = performance.now()
+  preview(...what)
+  // A frame and what is behind it: by then the change is on the screen.
+  requestAnimationFrame(() =>
+    setTimeout(() => {
+      setTimeout(
+        () => {
+          drawing = false
+          if (waiting && open) follow(...waiting)
+        },
+        Math.min(performance.now() - from, REST_MS),
+      )
+    }),
+  )
+}
+
+function tell(theme = view?.theme) {
+  view =
+    open && theme
+      ? {
+          id: open.id,
+          theme,
+          rested: open.rested,
+          first: open.first,
+          file: open.steps[open.at]!.file,
+          scene: open.scene,
+          fresh: open.fresh !== undefined,
+          dirty: open.fresh !== undefined || open.steps[open.at] !== open.saved,
+          canUndo: open.at > 0,
+          canRedo: open.at < open.steps.length - 1,
+          busy: open.busy,
+          failed: open.failed,
+          outside: open.outside,
+        }
+      : undefined
+  for (const listener of listeners) listener()
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+export const editorView = () => view
+export const useEditor = (): EditorView | undefined => useSyncExternalStore(subscribe, editorView)
+/** The theme that is being edited, for the shell: it makes room beside the page. */
+export const useEditing = (): string | undefined => useSyncExternalStore(subscribe, () => view?.id)
+
+const filesOf = (theme: Theme) => JSON.stringify([theme.source, theme.programs, theme.pictures])
+const stepOf = (theme: Theme, file: ThemeFile, look: Look): Step => ({
+  file,
+  programs: theme.programs,
+  pictures: theme.pictures,
+  blobs: new Map(),
+  look,
+})
+
+/** Its file, when a theme is one that can be edited here: the person's own, and readable. */
+export const editable = (theme: Theme): ThemeFile | undefined =>
+  isBuiltInTheme(theme.id) || Object.keys(theme.sides).length === 0
+    ? undefined
+    : fileOf(theme.source)
+
+/** Puts a theme on and opens it beside the app. */
+export async function editTheme(theme: Theme): Promise<void> {
+  const file = editable(theme)
+  if (!file) throw new Error('This theme’s file cannot be read.')
+  await chooseTheme(theme.id, { show: true, smooth: true })
+  end()
+  const saved = stepOf(theme, file, shownLook())
+  open = {
+    id: theme.id,
+    steps: [saved],
+    at: 0,
+    saved,
+    known: filesOf(theme),
+    group: undefined,
+    groupAt: 0,
+    version: 0,
+    rest: undefined,
+    rested: theme,
+    first: theme,
+    scene: 'start',
+    sceneChosen: false,
+    fresh: undefined,
+    busy: false,
+    failed: undefined,
+    outside: false,
+    off: onThemes(heard),
+  }
+  show()
+}
+
+/** A name nobody has yet: "My Pines", then "My Pines 2". */
+export function freeName(from: string, names: readonly string[]): string {
+  const bare = (from.startsWith('My ') ? from : `My ${from}`).slice(0, 56)
+  const taken = new Set(names.map((name) => name.toLowerCase()))
+  for (let count = 1; ; count += 1) {
+    const name = count === 1 ? bare : `${bare} ${count}`
+    if (!taken.has(name.toLowerCase())) return name
+  }
+}
+
+/** A copy of a theme, put on and opened beside the app; it stays only once it is saved. */
+export async function makeOwnTheme(from: Theme): Promise<void> {
+  const { state, selection } = themesView()
+  const names = state.list.map((theme) => theme.name)
+  await editTheme(await duplicateTheme(from.id, freeName(from.name, names)))
+  if (!open) return
+  open.fresh = selection
+  tell()
+}
+
+/** The wallpaper one of the app's themes has, under every look of another theme. */
+function wallpaperOf(from: Theme, step: Step, theme: Theme): Partial<Step> {
+  const source = fileOf(from.source)
+  const program = Object.values(from.programs)[0]
+  if (!source || program === undefined) return {}
+  const name = `${from.id}.glsl`
+  return {
+    file: withWallpaper(
+      step.file,
+      (['dark', 'light'] as const).filter((look) => theme.sides[look]),
+      (look) => {
+        // Its still colour was made for its own page; without one it is this page's. Whoever takes a
+        // wallpaper wants to see it: it leads on New chat, also where its own theme lets the bands.
+        const { still: _still, leads: _leads, ...rest } = wallpaperIn(source, look) ?? {}
+        return { ...rest, program: name }
+      },
+    ),
+    programs: { ...step.programs, [name]: program },
+  }
+}
+export const takeWallpaper = (from: Theme) =>
+  change((step, theme) => wallpaperOf(from, step, theme))
+
+/** Turns to a scene; `forChange`: because something was changed that shows there. */
+export function turnToScene(scene: Scene, forChange = false) {
+  if (!open || open.scene === scene || (forChange && open.sceneChosen)) return
+  open.scene = scene
+  open.sceneChosen ||= !forChange
+  tell()
+}
+
+/** Shows a change that is only pointed at, or with nothing the theme as it stands. */
+export function tryOn(make?: (step: Step) => Partial<Step>) {
+  if (!open) return
+  const step = { ...open.steps[open.at]!, ...make?.(open.steps[open.at]!) }
+  preview(read(open, step), step.blobs)
+}
+
+/** The themes the server knows moved: the one that is open may have been edited elsewhere. */
+function heard() {
+  if (!open || open.busy) return
+  const { state } = themesView()
+  if (!state.known) return
+  const now = state.list.find((theme) => theme.id === open!.id)
+  if (!now) return closeEditor()
+  if (filesOf(now) === open.known) return
+  const file = editable(now)
+  // Caught in the middle of a line: the next save of that editor brings the whole of it.
+  if (!file) return
+  if (open.steps[open.at] !== open.saved) {
+    if (!open.outside) {
+      open.outside = true
+      tell()
+    }
+    return
+  }
+  takeOver(now, file)
+}
+
+/** What the file holds now is the next step, and the one that is saved. */
+function takeOver(theme: Theme, file: ThemeFile) {
+  if (!open) return
+  const step = stepOf(theme, file, shownLook())
+  open.steps = [...open.steps.slice(0, open.at + 1), step]
+  open.at += 1
+  open.saved = step
+  open.known = filesOf(theme)
+  open.group = undefined
+  open.outside = false
+  open.failed = undefined
+  show()
+}
+/** Takes the file as somebody else left it; what was made here is one Undo away. */
+export function takeOutside() {
+  const now = themesView().state.list.find((theme) => theme.id === open?.id)
+  const file = now && editable(now)
+  if (file) takeOver(now, file)
+}
+
+/**
+ * Changes the theme. Changes of one `group` that follow each other closely are one step, so a drag
+ * is undone whole; `endGroup` parts two drags of the same thing.
+ */
+export function change(make: (step: Step, theme: Theme) => Partial<Step>, group?: string): void {
+  if (!open || !view) return
+  const step = open.steps[open.at]!
+  const next = { ...step, look: shownLook(), ...make(step, view.theme) }
+  if (JSON.stringify(next.file) === JSON.stringify(step.file) && next.programs === step.programs)
+    return
+  const now = performance.now()
+  const goesOn =
+    group !== undefined &&
+    group === open.group &&
+    now - open.groupAt < TOGETHER_MS &&
+    step !== open.saved
+  open.steps = [...open.steps.slice(0, goesOn ? open.at : open.at + 1), next]
+  open.at = open.steps.length - 1
+  open.group = group
+  open.groupAt = now
+  open.failed = undefined
+  show(group !== undefined)
+}
+export function endGroup() {
+  if (open) open.group = undefined
+}
+
+function go(by: 1 | -1) {
+  if (!open) return
+  const to = open.at + by
+  if (!open.steps[to]) return
+  // Back is seen where the change was made that is taken back.
+  const look = open.steps[by < 0 ? open.at : to]!.look
+  open.at = to
+  open.group = undefined
+  open.failed = undefined
+  if (look !== shownLook() && open.rested.sides[look]) holdLook(look)
+  show()
+}
+export const undo = () => go(-1)
+export const redo = () => go(1)
+
+/** Turns to a look of the theme; one it does not have yet is made from the other. */
+export function turnTo(look: Look) {
+  if (!open || !view) return
+  const { theme } = view
+  if (!theme.sides[look]) {
+    const have = look === 'dark' ? 'light' : 'dark'
+    const side = theme.sides[have]
+    if (!side) return
+    change(({ file }) => ({ file: withBothLooks(file, have, side), look: have }))
+  }
+  holdLook(look)
+}
+
+const base64Of = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,/, ''))
+    reader.onerror = () => reject(new Error('The picture could not be read.'))
+    reader.readAsDataURL(blob)
+  })
+
+export async function saveEditor(): Promise<boolean> {
+  if (!open || open.busy) return false
+  const at = open
+  const step = at.steps[at.at]!
+  at.busy = true
+  at.failed = undefined
+  tell()
+  try {
+    const named = namedFiles(JSON.stringify(step.file))
+    const programs = named.programs.flatMap((name) => {
+      const text = step.programs[name]
+      return text === undefined || text === at.saved.programs[name] ? [] : [[name, text] as const]
+    })
+    const pictures = await Promise.all(
+      named.pictures.flatMap((name) => {
+        const blob = step.blobs.get(name)
+        return blob ? [base64Of(blob).then((data) => ({ name, data }))] : []
+      }),
+    )
+    const theme = await saveTheme({
+      id: at.id,
+      replace: true,
+      theme: { ...step.file },
+      ...(programs.length > 0 ? { programs: Object.fromEntries(programs) } : {}),
+      ...(pictures.length > 0 ? { pictures } : {}),
+    })
+    forgetSliders(at.id)
+    at.saved = step
+    at.fresh = undefined
+    at.known = filesOf(theme)
+    at.outside = false
+    return true
+  } catch (error) {
+    at.failed = error instanceof Error ? error.message : 'The theme could not be saved.'
+    return false
+  } finally {
+    at.busy = false
+    if (open === at) {
+      tell()
+      heard()
+    }
+  }
+}
+
+function end() {
+  if (!open) return
+  clearTimeout(open.rest)
+  open.off()
+  open = undefined
+}
+/** Closes it and keeps nothing that was not saved, a new theme not at all. */
+export async function discardEditor(): Promise<void> {
+  const made = open?.fresh && { id: open.id, before: open.fresh }
+  closeEditor()
+  if (!made) return
+  await restoreSelection(made.before)
+  await deleteTheme(made.id)
+}
+/** Closes it. What was not saved is gone: the page asks before (ThemeEditor.tsx). */
+export function closeEditor() {
+  if (!open) return
+  end()
+  preview(undefined)
+  holdLook(undefined)
+  tell()
+}

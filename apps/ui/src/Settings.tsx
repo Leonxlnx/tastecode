@@ -70,7 +70,6 @@ import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
-import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
@@ -81,6 +80,7 @@ import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { Gallery } from './features/themes/Gallery'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
@@ -493,68 +493,6 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
   )
 }
 
-const LOOKS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: 'System' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
-]
-
-const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
-
-function LookPreview({ look }: { look: 'light' | 'dark' }) {
-  return (
-    <span className="yl-look__shot" data-look={look} aria-hidden>
-      <span className="yl-look__rail">
-        <i data-on />
-        <i />
-        <i />
-      </span>
-      <span className="yl-look__page">
-        <i />
-        <i />
-        <span className="yl-look__box" />
-      </span>
-    </span>
-  )
-}
-
-function Appearance() {
-  const choice = useThemeChoice()
-  return (
-    <>
-      <Heading title="Appearance" />
-      <p className="yl-set__hint">System follows {SYSTEM_NAME}, light or dark, as it changes.</p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Appearance">
-          {LOOKS.map((one) => (
-            <button
-              key={one.id}
-              className="yl-look"
-              role="radio"
-              aria-checked={choice === one.id}
-              onClick={() => setThemeChoice(one.id)}
-            >
-              <span className="yl-look__frame">
-                {one.id === 'system' ? (
-                  <>
-                    <LookPreview look="light" />
-                    <span className="yl-look__half">
-                      <LookPreview look="dark" />
-                    </span>
-                  </>
-                ) : (
-                  <LookPreview look={one.id} />
-                )}
-              </span>
-              <span className="yl-look__label">{one.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </>
-  )
-}
-
 const NOTIFY: { id: NotifyLevel; label: string; detail: string }[] = [
   { id: 'all', label: 'Every chat', detail: 'When one finishes, needs you or stops on an error' },
   {
@@ -582,8 +520,6 @@ function General() {
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
-      <Appearance />
-
       <Heading title="Notifications" />
       <p className="yl-set__hint">
         When a chat stops working while you’re in another app, a notification says so. Pressing it
@@ -1175,7 +1111,12 @@ export function Settings({
         </nav>
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
-          {section === 'appearance' && <Backdrop />}
+          {section === 'appearance' && (
+            <>
+              <Gallery />
+              <Backdrop />
+            </>
+          )}
           {section === 'agents' && <Agents />}
           {section === 'import' && <ImportChats />}
           {section === 'models' && <Models />}

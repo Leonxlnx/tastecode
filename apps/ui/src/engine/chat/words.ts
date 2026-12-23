@@ -46,6 +46,10 @@ export const TOOL = {
   /** The app's own tools app_read and app_change (features/appctl). */
   appRead: 'Read the app',
   appChange: 'Changed a setting',
+  /** The app's own tools theme_list, theme_read, theme_write and theme_use. New. */
+  themeRead: 'Read the themes',
+  themeWrite: 'Wrote a theme',
+  themeUse: 'Changed the theme',
   plan: 'Plan',
   /** An automatic reviewer deciding on a risky step. Classic client: "Auto-review" (ui/approval-modes.ts). */
   review: 'Auto-review',

@@ -1,3 +1,5 @@
+import { parseColour } from '@harness/themes'
+import { themeColours, useCurrentTheme, useShownLook } from '../themes'
 import { backdropCell, DIRECTIONAL, useBackdrop, type BackdropConfig } from './config'
 import { DitherField } from './DitherField'
 
@@ -29,8 +31,20 @@ export function strength(a: number) {
   }
 }
 
+/** The hue and strength of a colour, as the field's own custom palette takes them. */
+function hueOf(colour: string) {
+  const { r, g, b } = parseColour(colour) ?? { r: 0, g: 0, b: 0 }
+  const [most, least] = [Math.max(r, g, b), Math.min(r, g, b)]
+  const d = most - least
+  const light = (most + least) / 2
+  if (d < 0.02) return { hue: 0, sat: 0 }
+  const turn = most === r ? ((g - b) / d + 6) % 6 : most === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return { hue: turn * 60, sat: Math.min(0.85, d / (1 - Math.abs(2 * light - 1))) }
+}
+
 interface Props {
-  surface: 'home' | 'preview' | 'swatch'
+  /** `chat`: still, behind the messages (home.tsx's ChatBackdrop). */
+  surface: 'home' | 'chat' | 'preview' | 'swatch'
   /** Preview and swatch: draw this instead of the stored config. */
   config?: BackdropConfig
 }
@@ -38,10 +52,16 @@ interface Props {
 export function Backdrop({ surface, config }: Props) {
   const stored = useBackdrop()
   const cfg = config ?? stored
+  const look = useShownLook()
+  // Another theme, or an edit of this one, has another accent.
+  useCurrentTheme()
   const swatch = surface === 'swatch'
   // A swatch is tiny: it shows its preset a little louder so a spot or a low amount still reads.
   const amount = swatch ? Math.min(100, Math.max(cfg.amount * 1.5, cfg.amount + 12)) : cfg.amount
   if (cfg.source !== 'pattern' || amount <= 0) return null
+  // The app's own look has none, and keeps the colour its patterns always had: the logo's.
+  const themes = cfg.colour === 'theme' ? themeColours(look)?.accent : undefined
+  const accent = themes === undefined ? undefined : hueOf(themes)
   const custom = cfg.colour === 'custom'
   // The swatch is a miniature: cells shrink with it so it reads as the whole page.
   const cell = swatch
@@ -52,12 +72,12 @@ export function Backdrop({ surface, config }: Props) {
     <DitherField
       texture={cfg.style}
       cell={cell}
-      still={swatch || cfg.speed === 0}
-      pointer={cfg.react && !swatch}
-      hue={custom ? cfg.hue : undefined}
-      sat={custom ? cfg.saturation / 100 : undefined}
+      still={swatch || surface === 'chat' || cfg.still || cfg.speed === 0}
+      pointer={cfg.react && !cfg.still && !swatch && surface !== 'chat'}
+      hue={accent?.hue ?? (custom ? cfg.hue : undefined)}
+      sat={accent?.sat ?? (custom ? cfg.saturation / 100 : undefined)}
       variant={cfg.pattern}
-      palette={cfg.colour}
+      palette={accent ? 'custom' : cfg.colour === 'theme' ? 'ember' : cfg.colour}
       full
       gain={gain}
       opacity={opacity}

@@ -40,6 +40,7 @@ import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
 import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 import type { TasksClientMessage, TasksHostMessage } from './tasks-extra'
+import type { ThemesClientMessage, ThemesHostMessage } from './themes-extra'
 import type { ParallelClientMessage, ParallelHostMessage } from './parallel-extra'
 
 export * from './agents-extra'
@@ -74,6 +75,7 @@ export * from './composer-extra'
 export * from './prompts-extra'
 export * from './schedules-extra'
 export * from './tasks-extra'
+export * from './themes-extra'
 export * from './profile-extra'
 export * from './parallel-extra'
 
@@ -190,11 +192,14 @@ export type ClientMessage =
   | { type: 'chat.queued'; chat: string; item: string }
   /** Your answer to what the agent asked (`item`: the tool call's or the question's id):
       may it use the tool (`always`: and not ask again for this kind of thing in this
-      chat), or the options you picked, by question. */
+      chat), or the options you picked, by question. `ask`: a request's own id
+      (`ChatWaiting.id`), for an answer given where the chat itself is not open; `item` is not
+      read then. */
   | {
       type: 'chat.answer'
       chat: string
       item: string
+      ask?: string
       allow: boolean
       always?: boolean
       answers?: Record<string, string>
@@ -267,6 +272,7 @@ export type ClientMessage =
   | ComputerClientMessage
   | PromptsClientMessage
   | SchedulesClientMessage
+  | ThemesClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
   | ImportsClientMessage
@@ -417,6 +423,7 @@ export type HostMessage =
   | ComputerHostMessage
   | PromptsHostMessage
   | SchedulesHostMessage
+  | ThemesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
   | BackgroundHostMessage
@@ -567,6 +574,9 @@ export type ChatSummary = {
   /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]
+  /** What the agent said last, on one short line of plain text. Absent when it has said nothing
+      yet, and from a host that doesn't say. */
+  said?: string
 } & ChatSummaryPlaces
 
 /**
@@ -592,6 +602,9 @@ export type ChatWaiting = {
   kind: 'approval' | 'question' | 'plan'
   /** What is asked, on one line: the command, the file, the question; the plan's first line. */
   text: string
+  /** `text` is all there is to an ask: a command of one short line, run in the chat's own folder.
+      Only such an ask may be answered where nothing else of it is shown. */
+  whole?: true
   /** When it began to wait. */
   since: number
 }
@@ -896,6 +909,9 @@ export type DesktopBridge = {
   /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
   terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
+  /** The ground each look's theme gives the window, kept for the next start; a look that is not
+      named has the app's own. Missing in a desktop app from before themes. */
+  grounds?(colours: { dark?: string; light?: string }): void
   frame: {
     minimize(): void
     toggleMaximize(): void

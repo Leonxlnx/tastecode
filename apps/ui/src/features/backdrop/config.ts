@@ -11,16 +11,16 @@ import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
 /**
- * The gradient in the logo's colours (GradientBackdrop), the animation, the user's picture
- * (picture.ts), or nothing.
+ * The New chat page's own drawing in the theme's colours (features/home), the gradient in the logo's
+ * colours (GradientBackdrop), the animation, the user's picture (picture.ts), or nothing.
  */
-export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
+export type BackdropSource = 'bands' | 'gradient' | 'pattern' | 'picture' | 'off'
 /** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
 export type GradientLook = 'logo' | 'right' | 'horizon'
 export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'right', 'horizon']
 /** The framings offered in Settings, first the default. */
 export const GRADIENT_CHOICES: readonly { id: GradientLook; label: string }[] = [
-  { id: 'logo', label: 'Logo' },
+  { id: 'logo', label: 'Left' },
   { id: 'right', label: 'Right' },
   { id: 'horizon', label: 'Horizon' },
 ]
@@ -29,10 +29,10 @@ export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
 export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']
 export type BackdropPattern = 'streaks' | 'tubes' | 'tiles' | 'aurora'
 export type BackdropStyle = 'dither' | 'ascii' | 'halftone' | 'soft'
-export type BackdropColour = Extract<
-  DitherPalette,
-  'ember' | 'iris' | 'mint' | 'forest' | 'spectrum' | 'mono' | 'custom'
->
+/** `theme`: in the accent of the theme on the page (Backdrop.tsx). */
+export type BackdropColour =
+  | 'theme'
+  | Extract<DitherPalette, 'ember' | 'iris' | 'mint' | 'forest' | 'spectrum' | 'mono' | 'custom'>
 
 export interface BackdropConfig {
   source: BackdropSource
@@ -41,9 +41,9 @@ export interface BackdropConfig {
   /** The layer over the gradient or the picture, and its strength 0-100. */
   effect: BackdropEffect
   effectAmount: number
-  /** The gradient holds still instead of living (it is still anyway with reduced motion). */
+  /** Whatever is the background holds still (it does anyway with reduced motion). */
   still: boolean
-  /** A quiet, still copy of the gradient behind every chat (ChatBackdrop). */
+  /** A quiet, still copy of the background behind every chat (ChatBackdrop). */
   behindChats: boolean
   pattern: BackdropPattern
   style: BackdropStyle
@@ -89,10 +89,11 @@ const BASE: BackdropConfig = {
   react: true,
 }
 
-const SOURCES: readonly BackdropSource[] = ['gradient', 'pattern', 'picture', 'off']
+const SOURCES: readonly BackdropSource[] = ['bands', 'gradient', 'pattern', 'picture', 'off']
 export const BACKDROP_PATTERNS: readonly BackdropPattern[] = ['streaks', 'tubes', 'tiles', 'aurora']
 export const BACKDROP_STYLES: readonly BackdropStyle[] = ['dither', 'ascii', 'halftone', 'soft']
 export const BACKDROP_COLOURS: readonly BackdropColour[] = [
+  'theme',
   'ember',
   'iris',
   'mint',
@@ -120,19 +121,28 @@ const preset = (id: string, name: string, patch: Partial<BackdropConfig>): Backd
 /** The whole page evenly (the default keeps its light low on the page instead). */
 const FULL = { reach: 100, focus: { x: 0.72, y: 0.78 } } as const
 
-/** Sable's presets, as they are there. */
+/** Sable's presets, in the theme's own colour; Quiet a little louder than there, to be seen at all. */
 export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
-  preset('quiet', 'Quiet', { amount: 4, reach: 60, speed: 20 }),
+  preset('quiet', 'Quiet', { colour: 'theme', amount: 9, reach: 66, speed: 20 }),
   preset('streaks', 'Streaks', { ...FULL, amount: 22, detail: 86, speed: 40 }),
   preset('corner', 'Corner', {
+    colour: 'theme',
     pattern: 'aurora',
     amount: 50,
     reach: 46,
     focus: { x: 1, y: 1 },
     speed: 30,
   }),
-  preset('ascii', 'ASCII', { ...FULL, style: 'ascii', pattern: 'streaks', amount: 36, detail: 76 }),
+  preset('ascii', 'Letters', {
+    ...FULL,
+    colour: 'theme',
+    style: 'ascii',
+    pattern: 'streaks',
+    amount: 36,
+    detail: 76,
+  }),
   preset('halftone', 'Halftone', {
+    colour: 'theme',
     style: 'halftone',
     pattern: 'aurora',
     amount: 44,
@@ -151,16 +161,28 @@ export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
   preset('vivid', 'Vivid', { ...FULL, amount: 60, detail: 82, speed: 50 }),
 ]
 
+/** The ones Settings offers: no two alike. The others are only known by their name. */
+export const PRESET_CHOICES = ['quiet', 'corner', 'ascii', 'halftone'].flatMap(
+  (id) => BACKDROP_PRESETS.find((one) => one.id === id) ?? [],
+)
+
 /**
- * The gradient wallpaper until someone changes it: what was kept wins, so a background switched
- * off, the animation or a picture stays as it was set. The animation's parts are Quiet's, so
- * turning the animation on starts from Quiet.
+ * The page's own arcs until someone changes it: what was kept wins, so the gradient, a background
+ * switched off, the animation or a picture stays as it was set. The animation's parts are Quiet's,
+ * so turning the animation on starts from Quiet.
  */
 export const DEFAULT_BACKDROP: BackdropConfig = {
   ...BACKDROP_PRESETS[0]!.config,
   focus: { ...BACKDROP_PRESETS[0]!.config.focus },
-  source: 'gradient',
+  source: 'bands',
 }
+
+/** Whether the gradient is what stands behind a page that has no arcs: a chat, the first run. */
+export const onGradient = (source: BackdropSource) => source === 'gradient' || source === 'bands'
+
+/** What really stands behind a page: a pattern of no strength is nothing. */
+export const shownSource = ({ source, amount }: BackdropConfig): BackdropSource =>
+  source === 'pattern' && amount <= 0 ? 'off' : source
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN

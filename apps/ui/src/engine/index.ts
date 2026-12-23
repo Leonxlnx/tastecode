@@ -71,6 +71,7 @@ import type {
   RosterStore,
 } from './core/types'
 import { createHelpersService } from './helpers/service'
+import { createThemesService, type ThemesClientMessage } from './themes/service'
 import { createImportsService, type ImportsClientMessage } from './imports/service'
 import { createParallelService, type ParallelClientMessage } from './parallel/service'
 
@@ -78,8 +79,8 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.`, `computer.`, `imports.`, `tasks.`, `prompts.` or
-      `schedules.`, or it is `profile.stats`. */
+      `engine.`, `browser.`, `devices.`, `computer.`, `imports.`, `tasks.`, `prompts.`, `themes.`
+      or `schedules.`, or it is `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -145,6 +146,8 @@ const isPrompts = (message: ClientMessage): message is PromptsClientMessage =>
   message.type.startsWith('prompts.')
 const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
   message.type.startsWith('schedules.')
+const isThemes = (message: ClientMessage): message is ThemesClientMessage =>
+  message.type.startsWith('themes.')
 const isImports = (message: ClientMessage): message is ImportsClientMessage =>
   message.type.startsWith('imports.')
 const isTasks = (message: ClientMessage): message is TasksClientMessage =>
@@ -298,6 +301,7 @@ export function startEngine(
   })
   const prompts = createPromptsService({ connection, emit })
   const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
+  const themes = createThemesService({ connection, emit })
   const imports = createImportsService({ connection, emit })
   const tasks = createTasksService({ connection, projects, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
@@ -343,6 +347,7 @@ export function startEngine(
       isComputer(message) ||
       isPrompts(message) ||
       isSchedules(message) ||
+      isThemes(message) ||
       isImports(message) ||
       isTasks(message) ||
       isParallel(message),
@@ -375,6 +380,7 @@ export function startEngine(
       else if (isComputer(message)) computer.handle(message)
       else if (isPrompts(message)) prompts.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
+      else if (isThemes(message)) themes.handle(message)
       else if (isImports(message)) imports.handle(message)
       else if (isTasks(message)) tasks.handle(message)
       else if (isParallel(message)) parallel.handle(message)

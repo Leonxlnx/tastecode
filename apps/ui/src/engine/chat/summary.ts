@@ -110,6 +110,14 @@ export function track(
   }
 }
 
+/** The last ask of a chat nothing is noted for is answered: it was there before this window, so
+    only the server's list says the chat waits, and no new list comes for an answer. Its turn goes
+    on. */
+export function answered(lives: Map<string, Live>, threadId: string): { ended: boolean } {
+  lives.set(threadId, { ...blank(), running: true })
+  return { ended: false }
+}
+
 /** Whether what's noted for a chat says nothing the server's own list doesn't. */
 export const atRest = (live: Live) =>
   !live.running &&
@@ -219,5 +227,6 @@ export function summaryOf(
     pinned: session.pinned === true,
     archived: more.archived,
     ...(more.waiting ? { waiting: more.waiting } : {}),
+    ...(session.lastSaid ? { said: session.lastSaid } : {}),
   }
 }

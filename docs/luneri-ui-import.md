@@ -579,22 +579,32 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
-### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+### `apps/ui/src`: the New chat page (2026-12-22)
 
-The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+The page is ours (`features/home/`, `styles/features/home.css`): the chat box low on the left and
+the chats that matter now on bands around it, or Quiet's list. It replaced the line above the chat
+box of 2026-12-14. Why: the user rejected the centred box with a sentence over it.
 
-- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
-  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
-  the page's grid three rows only while the line is there and the first-run sheet is not; the
-  chat box keeps its exact place and his rules are not changed.
+- `pages/NewDesign.tsx`: `<Home />` after `<Composer />` in the New chat page's body, instead of
+  `<HomeBackdrop />` (now drawn by `Home`, for Quiet with a wallpaper) and `<HomeLine />`. The box
+  has the focus when the page comes up and the focus is nowhere.
+- `Composer.tsx`: Arrow Up in the empty box of New chat goes to the chats; the box of a chat that
+  opens glides from where New chat's was (`features/home/bar.ts`). Its place and width on New chat
+  are set by `home.css`; how it looks is unchanged.
+- `ChoiceMenu.tsx`, `menuPlace.ts`: a menu can stand over a whole box (`over`, `placeOver`), and a
+  folder's path stays on one line (`path`). Why: the folder menu covered what was typed.
+- `ChatList.tsx`: a chat's menu can be asked for from elsewhere (`features/sidebar/menuAsk.ts`).
+- `chat/store.ts`: `answerWaiting` answers an ask without opening its chat.
+- `settings/SettingsSearch.tsx`: a setting can name the one that hides it (`behind`).
+- `styles/desktop.css`: three labels of the chat box no longer lose the feet of their letters.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
 
 Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
 
 - `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
-  It renders nothing while the background is off (the default). Why: the field sits behind the
-  page's content.
+  It renders nothing while the background is off. Why: the field sits behind the page's content.
+  (Since 2026-12-22 `features/home/Home.tsx` draws it, see above.)
 - `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
   entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
   background's settings.
@@ -1280,6 +1290,25 @@ place is ours (`settings/place.ts`).
   takes `ref` and `menu`. `icons.tsx`: `PlayIcon`.
 - `Palette.tsx`: `quiet` items come only once you type. `pages/NewDesign.tsx`: "Run <script>"
   among its actions.
+
+### `apps/ui/src`: themes people write themselves (2026-12-22, themes)
+
+A theme's sheet (`@harness/themes`, ours; `features/themes`, ours) sets the `--yl-*` and `--nd-*`
+tokens. A colour a rule wrote out is now `var(--th-<name>, <his value>)`; without a theme nothing
+sets a `--th-*` name, so every value is still his (`features/themes/syntax-look.test.ts`). A new
+fixed colour of his gets the same treatment.
+
+- `styles/desktop.css`, `chat.css`, `panel.css`, `effort.css`: fills, lines, hovers, knobs, picture
+  grounds, the main surface's 24px corner and the prompt bar's edge and tray. Solid buttons and
+  switches that stood on `--nd-text` and `--yl-on-ink` ask for `--th-action`, `--th-on-action` and
+  `--th-action-hover` first; the send button does not.
+- `Terminal.tsx`: `terminalLook` gives the engine a theme's colours and code font, `followLook` keeps
+  an open terminal in them. `settings/SignInScreen.tsx` uses both.
+- `chat/Mermaid.tsx`, `chat/mermaid-engine.ts`: a drawing is kept by look and theme.
+- `panel/CodeEditor.tsx`: the highlight colours ask for `--th-code-*` first.
+- `theme.ts`: `onLookChoice` and `repaintLook`, for whoever draws by hand. `main.tsx`:
+  `startThemes()` after `startTheme()`. `public/theme-start.js` puts the kept sheet on the page.
+- `chat/items.tsx`: the Undo row names a theme when that is what an agent changed.
 
 ### `apps/ui/src`: small comforts (2026-12-22)
 

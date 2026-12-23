@@ -69,6 +69,7 @@ import {
   SimulatorSessionSchema,
   SimulatorStateSchema,
 } from './simulator.js'
+import { themeChannels, themeMethods } from './themes.js'
 
 /**
  * The wire protocol between the desktop renderer, web client, and local core
@@ -1368,6 +1369,12 @@ export const ProjectSessionSchema = z.object({
    * recency. Absent from servers that predate it.
    */
   lastActiveAt: z.number().optional(),
+  /**
+   * What the chat's agent said last, as one short line of plain text, so a
+   * list can say it without reading the chat. Absent until the agent has
+   * finished a message, and from servers that predate it.
+   */
+  lastSaid: z.string().max(200).optional(),
 })
 export type ProjectSession = z.infer<typeof ProjectSessionSchema>
 
@@ -3367,6 +3374,7 @@ export const methods = {
     params: z.object({ id: z.string().min(1).max(64) }),
     result: z.object({ threadId: z.string().min(1) }),
   },
+  ...themeMethods,
 } as const
 
 export type MethodName = keyof typeof methods
@@ -3575,6 +3583,7 @@ export const channels = {
   'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
+  ...themeChannels,
 } as const
 
 export type ChannelName = keyof typeof channels

@@ -129,6 +129,7 @@ describe('registerLuneriIpc', () => {
       notify: vi.fn(),
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
+      setGrounds: vi.fn(),
     }
     registerLuneriIpc(deps)
     const sender = { id: 1 }
@@ -193,5 +194,19 @@ describe('registerLuneriIpc', () => {
     const refused = setup(false)
     expect(await refused.call(LUNERI_CHANNELS.theme, 'dark')).toBe(false)
     expect(refused.deps.setTheme).not.toHaveBeenCalled()
+  })
+
+  it('takes a theme’s grounds only from an allowed sender, and only as plain colours', () => {
+    const allowed = setup(true)
+    allowed.call(LUNERI_CHANNELS.grounds, { dark: '#0E0F17', light: 'url(x)', more: '#ffffff' })
+    expect(allowed.deps.setGrounds).toHaveBeenLastCalledWith({ dark: '#0e0f17' })
+    allowed.call(LUNERI_CHANNELS.grounds, {})
+    expect(allowed.deps.setGrounds).toHaveBeenLastCalledWith({})
+    allowed.call(LUNERI_CHANNELS.grounds, 'red')
+    expect(allowed.deps.setGrounds).toHaveBeenCalledTimes(2)
+
+    const refused = setup(false)
+    refused.call(LUNERI_CHANNELS.grounds, { dark: '#0e0f17' })
+    expect(refused.deps.setGrounds).not.toHaveBeenCalled()
   })
 })

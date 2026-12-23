@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -138,9 +139,13 @@ import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
-import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
+import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
-import { HomeLine } from '../features/home/HomeLine'
+import { homeLeaves } from '../features/home/flight'
+import { Home } from '../features/home/Home'
+import { useEditing } from '../features/themes/editor'
+import { LeavingTheme } from '../features/themes/LeavingTheme'
+import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
@@ -181,6 +186,8 @@ const railFade = (open: number) => {
 }
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
+const ThemeEditor = lazy(() => import('../features/themes/ThemeEditor'))
+const ThemeSample = lazy(() => import('../features/themes/ThemeSample'))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
 const Waiting = lazy(() =>
   import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
@@ -278,7 +285,7 @@ export function NewDesign() {
     panelSliding.current?.()
     root.style.removeProperty('--yl-panel-now')
     const inset = cssPx('--nd-card-inset', 8)
-    const room = window.innerWidth - railBox.width
+    const room = window.innerWidth - railBox.width - cssPx('--yl-side', 0)
     const from = column.getBoundingClientRect().left - railBox.right
     const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
     const to = wide ? (railOpen ? 0 : inset) : room - fit - inset
@@ -535,19 +542,31 @@ export function NewDesign() {
   // person already typed elsewhere.
   const focusShown = (
     find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    may = () => mayMoveFocus(document, document.querySelector('.yl-pal')),
     frames = 12,
   ): void => {
     requestAnimationFrame(() => {
       const field = find(shell.current)
       if (!field) {
-        if (frames > 0) focusShown(find, frames - 1)
+        if (frames > 0) focusShown(find, may, frames - 1)
         return
       }
-      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
-        field.focus({ preventScroll: true })
+      if (may()) field.focus({ preventScroll: true })
     })
   }
   const focusAddress = () => focusShown(shownAddress)
+  // New chat is a page to write on: when it comes up and the focus is nowhere (a start, a tab that
+  // closed), its box is ready to type in. A focus that is somewhere by then, on a tab for one, stays.
+  const shownPage = pages.tabs.find((tab) => tab.id === pages.on)?.page
+  const readyToType = useEffectEvent(() =>
+    focusShown(shownChatBox, () => {
+      const { activeElement: active, body } = document
+      return !active || active === body || active.closest('[inert]') !== null
+    }),
+  )
+  useEffect(() => {
+    if (shownPage === 'new-chat') readyToType()
+  }, [shownPage, pages.on])
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -613,6 +632,23 @@ export function NewDesign() {
     onboardSeen.current = onboardAsked
     go('new-chat')
   })
+  // A theme that is edited (features/themes/ThemeEditor.tsx) stands beside the page it is seen on: New
+  // chat, which has its wallpaper. From there the person goes wherever they want to look.
+  const editing = useEditing()
+  const wasEditing = useRef(editing)
+  useEffect(() => {
+    if (editing === wasEditing.current) return
+    wasEditing.current = editing
+    if (editing) go('new-chat')
+  })
+  const askAgent = (words: string, frames = 12): void => {
+    go('new-chat')
+    requestAnimationFrame(() => {
+      const box = shownChatBox(shell.current)
+      if (box) addWords(box, words)
+      else if (frames > 0) askAgent(words, frames - 1)
+    })
+  }
   const openProfile = () => {
     if (active === 'profile') return
     if (kept.open && kept.wide) setWide(false)
@@ -745,7 +781,11 @@ export function NewDesign() {
     const inset = cssPx('--nd-card-inset', 8)
     const startX = e.clientX
     const startW = slide.getBoundingClientRect().width - inset
-    const room = window.innerWidth - (rail.current?.getBoundingClientRect().width ?? 0) - 460
+    const room =
+      window.innerWidth -
+      (rail.current?.getBoundingClientRect().width ?? 0) -
+      cssPx('--yl-side', 0) -
+      460
     const most = Math.max(PANEL_WIDTH.min, Math.min(PANEL_WIDTH.max, room))
     let width = startW
     root.dataset['resizing'] = ''
@@ -1182,6 +1222,7 @@ export function NewDesign() {
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
+      data-editing={editing ? '' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >
       <aside
@@ -1300,10 +1341,32 @@ export function NewDesign() {
               data-panel-open={(tab.panel?.open && !tab.panel.wide && !cramped) || undefined}
               inert={!on}
             >
-              {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <HomeLine />}
+              {tab.page === 'new-chat' && editing && (
+                <Suspense fallback={null}>
+                  <ThemeSample />
+                </Suspense>
+              )}
               {tab.page === 'new-chat' && (
-                <Composer draft={tab.draft} visible={on} onSent={(sent) => turn(`chat:${sent}`)} />
+                <Composer
+                  draft={tab.draft}
+                  visible={on}
+                  onSent={(sent) => {
+                    homeLeaves()
+                    turn(`chat:${sent}`)
+                  }}
+                />
+              )}
+              {/* The chats around the box, or Quiet's list and wallpaper (features/home). */}
+              {tab.page === 'new-chat' && (
+                <Home
+                  on={on}
+                  hasTab={(id) => pages.tabs.some((one) => one.page === `chat:${id}`)}
+                  onOpen={(id, another) => {
+                    if (another) inTab(`chat:${id}`)
+                    else go(`chat:${id}`)
+                    focusShown(shownChatBox)
+                  }}
+                />
               )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
                   off by default), mounted only when on: off, nothing of it runs. */}
@@ -1480,6 +1543,11 @@ export function NewDesign() {
         <RightPanelIcon />
         <Tip label={panel.open ? 'Close panel' : 'Open panel'} keys={RIGHT_PANEL_KEYS} end />
       </button>
+      {editing && (
+        <Suspense fallback={null}>
+          <ThemeEditor onAsk={askAgent} />
+        </Suspense>
+      )}
       <WindowControls />
       {peek && (
         <span className="nd-top__icon nd-toggle-ghost" aria-hidden>
@@ -1530,12 +1598,12 @@ export function NewDesign() {
       )}
       <MessageIndexHost />
       <FeedbackSheet />
+      <LeavingTheme />
     </div>
   )
 }
 
 /** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
 function BehindChat() {
-  const backdrop = useBackdrop()
-  return backdrop.source === 'gradient' && backdrop.behindChats ? <ChatBackdrop /> : null
+  return useBackdrop().behindChats ? <ChatBackdrop /> : null
 }

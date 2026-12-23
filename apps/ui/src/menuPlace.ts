@@ -41,6 +41,25 @@ export function placeSheet(
   return { left, top: Math.round(top), side: 'below' }
 }
 
+/** Over a box as a whole and in line with its left edge, so what is written in it stays in sight; its
+    list is capped where the window ends. None when there is no room for that: then it opens at its
+    own button (`placeSheet`). */
+export function placeOver(
+  box: { top: number; left: number },
+  height: number,
+  frame: number,
+  viewHeight: number,
+): Place | null {
+  const room = box.top - GAP - EDGE
+  const place: Place = {
+    left: Math.round(Math.max(EDGE, box.left)),
+    bottom: Math.round(viewHeight - box.top + GAP),
+    side: 'above',
+  }
+  if (height <= room) return place
+  return room - frame >= LIST_MIN ? { ...place, cap: Math.floor(room - frame) } : null
+}
+
 /** The opening place, moved just enough that a sheet now `height` tall stays inside the window
     (EDGE from each side). A sheet that still fits keeps its place exactly. */
 export function keepInside(place: Place, height: number, viewHeight: number): Place {
