@@ -994,6 +994,8 @@ export function Composer({
         handToBox(chat?.id ?? null, message)
         return stay(notReadable(unread))
       }
+      // Send now: before the message, so the Stop is only for what was sent before it.
+      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       const id = sendMessage(
         chat?.id ?? null,
         extras.outgoing(message),
@@ -1013,7 +1015,6 @@ export function Composer({
         steer,
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
-      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       if (chat) return
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }

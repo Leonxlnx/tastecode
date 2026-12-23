@@ -549,3 +549,15 @@ describe('a file that can’t be read any more', () => {
     expect(note()).toBe('That message wasn’t sent: “shot.png” can’t be read any more.')
   })
 })
+
+describe('Send now, while the agent works', () => {
+  it('stops what was sent before, never the message itself', async () => {
+    localStorage.setItem('yolren.chat.whileWorking', 'now')
+    await draw({ state: 'running' })
+    await type('use the other file')
+    await press('Enter')
+    expect(
+      sent.map((one) => one.type).filter((one) => one === 'chat.send' || one === 'chat.stop'),
+    ).toEqual(['chat.stop', 'chat.send'])
+  })
+})
