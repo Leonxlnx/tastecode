@@ -1,4 +1,12 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { Folds } from './folds'
 
 /** About as many rows as are made, and taken away, together. */
@@ -88,7 +96,8 @@ function Chunks({
   /** For Find, which reads the page: the chunks before this one are there wherever you are. */
   const [filled, setFilled] = useState(0)
   // The last chunk always is: a run that still grows shows its newest rows at once.
-  const isMade = (chunk: number) => chunk === count - 1 || near.made.has(chunk) || chunk < filled
+  const isShown = (chunk: number) => chunk === count - 1 || near.made.has(chunk)
+  const isMade = (chunk: number) => isShown(chunk) || chunk < filled
   const spaceOf = (chunk: number) => near.heights.get(chunk) ?? weights[chunk]! * ROW_PX
 
   useLayoutEffect(() => {
@@ -123,25 +132,15 @@ function Chunks({
   // Some with each frame: thousands of rows at once would hold up the letters being typed.
   useEffect(() => {
     if (!searching) return
-    const el = root.current
     let made = 0
     let frame = requestAnimationFrame(function fill() {
       made += FILL
-      const whole = made >= (el?.children.length ?? 0)
+      const whole = made >= (root.current?.children.length ?? 0)
       setFilled(whole ? Infinity : made)
       if (!whole) frame = requestAnimationFrame(fill)
     })
     return () => {
       cancelAnimationFrame(frame)
-      // They go again, and what you see stays where it is: each box keeps its height.
-      const tall = [...(el?.children ?? [])].map((box) => box.getBoundingClientRect().height)
-      setNear((was) => ({
-        made: was.made,
-        heights: new Map([
-          ...was.heights,
-          ...tall.flatMap((height, chunk) => (height > 0 ? [[chunk, height] as const] : [])),
-        ]),
-      }))
       setFilled(0)
     }
   }, [searching])
@@ -149,23 +148,21 @@ function Chunks({
   // Rows that come in above what you see can be taller than the space that stood for them (a
   // text of many lines, a row that was opened): what you see stays where it is. Those that come
   // in under the ones that stay move nothing, so scrolling down reads no layout here.
-  const drawn = useRef({ near, filled })
+  const drawn = useRef(near)
   useLayoutEffect(() => {
     const before = drawn.current
-    drawn.current = { near, filled }
+    drawn.current = near
     const el = root.current
     const box = scroller.current
-    if (!el || !box || (before.near === near && before.filled === filled)) return
-    const chunks = weights.map((_, chunk) => chunk)
-    const was = new Set(chunks.filter((at) => before.near.made.has(at) || at < before.filled))
-    const now = chunks.filter((at) => near.made.has(at) || at < filled)
-    const until = now.findLast((chunk) => was.has(chunk)) ?? count - 1
-    const came = now.filter((chunk) => chunk < until && !was.has(chunk))
-    if (came.length === 0) return
+    if (!el || !box || before === near) return
+    const stay = [...near.made].filter((chunk) => before.made.has(chunk))
+    const until = stay.length ? Math.max(...stay) : count - 1
+    if (![...near.made].some((chunk) => chunk < until && !before.made.has(chunk))) return
     const top = box.getBoundingClientRect().top
     let grew = 0
     let above = 0
-    for (const chunk of came) {
+    for (let chunk = 0; chunk < until; chunk++) {
+      if (!near.made.has(chunk) || before.made.has(chunk)) continue
       const { height, bottom } = el.children[chunk]!.getBoundingClientRect()
       grew += height - spaceOf(chunk)
       if (bottom - grew <= top) above = grew
@@ -173,15 +170,19 @@ function Chunks({
     if (Math.abs(above) >= 1) box.scrollTop += above
   })
 
+  // One that is there for Find alone is as tall as its space, and the browser leaves it undrawn.
+  const styleOf = (chunk: number): CSSProperties | undefined => {
+    if (isShown(chunk)) return undefined
+    const height = spaceOf(chunk)
+    return isMade(chunk)
+      ? { contentVisibility: 'auto', containIntrinsicHeight: `${height}px` }
+      : { height }
+  }
+
   return (
     <div ref={root} className="yl-long">
       {weights.map((_, chunk) => (
-        <div
-          key={chunk}
-          className={within}
-          data-chunk={chunk}
-          style={isMade(chunk) ? undefined : { height: spaceOf(chunk) }}
-        >
+        <div key={chunk} className={within} data-chunk={chunk} style={styleOf(chunk)}>
           {isMade(chunk) && children(chunk)}
         </div>
       ))}

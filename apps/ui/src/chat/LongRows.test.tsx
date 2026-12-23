@@ -167,7 +167,12 @@ describe('the rows of a long list', () => {
       expect(rows()).toBeLessThan(10 * CHUNK)
       act(() => vi.advanceTimersByTime(3000))
       expect(rows()).toBe(3000)
-      chunk(7).getBoundingClientRect = () => ({ height: 700 }) as DOMRect
+      // Out of sight they are as tall as their space, and not drawn.
+      expect(chunk(7).style.contentVisibility).toBe('auto')
+      near(7, true)
+      expect(chunk(7).style.contentVisibility).toBe('')
+      near(7, false, 700)
+      expect(chunk(7).style.containIntrinsicHeight).toBe('700px')
       show(false)
       expect(rows()).toBe(2 * CHUNK)
       expect(chunk(7).style.height).toBe('700px')
@@ -215,6 +220,8 @@ describe('a turn with thousands of steps', () => {
       .filter((file) => file.endsWith('.css'))
       .map((file) => readFileSync(path.join(dir, file), 'utf8').replace(/\/\*[^]*?\*\//g, ''))
       .join('\n')
+    // One with no name before it is asked of every element there is.
+    expect(css.match(/[^\n]*(?:^|[\s>+~,])(?<!:is\([^()\n]*):has\([^\n]*/gm) ?? []).toEqual([])
     const looked = new Set(
       [...css.matchAll(/:has\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g)].flatMap(
         ([, inside]) => inside!.match(/(?<=\.)[\w-]+/g) ?? [],
