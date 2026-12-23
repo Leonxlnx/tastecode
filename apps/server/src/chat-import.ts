@@ -12,7 +12,6 @@ import type {
   ProviderHistorySession,
   ProviderId,
 } from '@harness/contracts'
-import { createOpenCodeHistorySource } from '@harness/adapter-opencode/history'
 import { withKeptPictures } from './imported-pictures.js'
 import {
   importedEvents,
@@ -369,24 +368,6 @@ export class ChatImportService {
     )
     this.deps.changed([threadId])
     return threadId
-  }
-}
-
-/** OpenCode keeps its session, so an imported chat resumes it rather than carrying a copy. */
-export function openCodeChatReader(options: { root?: string } = {}): ChatImportReader {
-  const source = createOpenCodeHistorySource(options)
-  return {
-    id: 'opencode',
-    name: 'OpenCode',
-    provider: 'opencode',
-    present: () => source.present(),
-    list: async () =>
-      (await source.list()).map((session) => ({
-        ...session,
-        provider: 'opencode',
-        resumes: true,
-      })),
-    read: (chat) => source.read(chat),
   }
 }
 
