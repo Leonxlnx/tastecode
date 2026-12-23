@@ -1,4 +1,4 @@
-import { captureCli, spawnCli } from '@harness/proc/cli'
+import { GitError, runGit } from '@harness/proc/git'
 import { ownershipRefusal } from './git-ownership.js'
 
 const HEADS = 'refs/heads/'
@@ -16,26 +16,35 @@ export type GitCommandResult = { code: number; stdout: string; stderr: string }
 export type GitCommand = (
   cwd: string,
   args: string[],
-  options?: { stdin?: string; timeoutMs?: number },
+  options?: {
+    stdin?: string
+    timeoutMs?: number
+    /** The user asked for this command, so the repository's hooks and settings apply. */
+    userAction?: boolean
+  },
 ) => Promise<GitCommandResult>
 
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
   try {
-    // A credential prompt has no terminal to answer it; fail instead of waiting.
-    const child = spawnCli('git', args, { cwd, env: { GIT_TERMINAL_PROMPT: '0' } })
-    const captured = captureCli(child, options.timeoutMs ?? READ_TIMEOUT_MS, OUTPUT_LIMIT)
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(options.stdin)
-    const { code, stdout, stderr } = await captured
-    return { code: code ?? -1, stdout, stderr }
+    const { stdout, stderr } = await runGit(args, {
+      cwd,
+      timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
+      maxBuffer: OUTPUT_LIMIT,
+      stopAtExit: true,
+      ...(options.stdin === undefined ? {} : { input: options.stdin }),
+      ...(options.userAction ? { userAction: true } : {}),
+    })
+    return { code: 0, stdout, stderr }
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
+    if (error instanceof GitError && typeof error.code === 'number')
+      return { code: error.code, stdout: error.stdout, stderr: error.stderr }
     return {
       code: -1,
       stdout: '',
-      stderr: /could not start/i.test(message)
-        ? 'Git could not start. Check that it is installed.'
-        : 'Git did not finish in time.',
+      stderr:
+        error instanceof GitError && error.code === 'ENOENT'
+          ? 'Git could not start. Check that it is installed.'
+          : 'Git did not finish in time.',
     }
   }
 }
@@ -67,15 +76,14 @@ export async function commitCheckout(
   const staged = await git(
     cwd,
     ['add', request.includeUntracked ? '--all' : '--update', ...scope],
-    {
-      timeoutMs: WRITE_TIMEOUT_MS,
-    },
+    { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
   )
   if (staged.code !== 0) throw gitError(staged, 'Git could not stage the changes.')
 
   const committed = await git(cwd, ['commit', '--quiet', '--file=-', ...scope], {
     stdin: request.message,
     timeoutMs: WRITE_TIMEOUT_MS,
+    userAction: true,
   })
   if (committed.code !== 0) {
     if (/nothing (?:added )?to commit|no changes added to commit/i.test(output(committed))) {
@@ -147,7 +155,7 @@ export async function pushCheckout(
   const pushed = await git(
     cwd,
     ['push', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
-    { timeoutMs: WRITE_TIMEOUT_MS },
+    { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
   )
   if (pushed.code !== 0) {
     if (/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)) {

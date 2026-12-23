@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { z } from 'zod'
+import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { takeSnapshot } from './checkpoint.js'
 import { ownershipRefusal } from './git-ownership.js'
 import { listWorkspaceBranches } from './workspace.js'
-
-const run = promisify(execFile)
 
 /** Larger uncommitted changes stay where they are; the new chat is told where. */
 const MAX_CARRIED_PATCH_BYTES = 64 * 1024 * 1024
@@ -90,15 +87,30 @@ export async function createWorktree(
   // worktrees whose directory is already gone.
   await git(repoPath, ['worktree', 'prune'])
 
-  const result = await gitOrThrow(repoPath, [
+  const added = await gitOrThrow(repoPath, [
     'worktree',
     'add',
+    '--no-checkout',
     '-b',
     branch,
     target,
     baseRef === undefined ? 'HEAD' : `refs/heads/${baseRef}`,
   ])
-  if (result instanceof Error) throw result
+  if (added instanceof Error) throw added
+  // The files come from a git started in the new checkout, under the settings that hold
+  // there. `worktree add` would start that one itself, from the project's folder.
+  const filled = await gitOrThrow(target, ['reset', '--hard', '--quiet', '--no-recurse-submodules'])
+  if (filled instanceof Error) {
+    // Git takes half a checkout back when `worktree add` fails; here that is ours to do.
+    // All of it is this call's: git adds a worktree only where nothing is or the folder is
+    // empty, and only with a branch that did not exist.
+    await rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(
+      () => undefined,
+    )
+    await git(repoPath, ['worktree', 'remove', '--force', '--force', target])
+    await git(repoPath, ['branch', '-D', branch])
+    throw filled
+  }
 
   // A project opened at a repository subfolder keeps that scope in its
   // checkout. A folder the commit does not contain falls back to the root.
@@ -131,8 +143,8 @@ export async function carryUncommittedChanges(
     // working tree with its untracked files, as a commit whose parent is HEAD.
     const snapshot = await takeSnapshot(from)
     if (snapshot.clean) return undefined
-    const { stdout: patch } = await run(
-      'git',
+    // Bytes, not text: a file in another encoding must arrive unchanged.
+    const { stdout: patch } = await runGitBytes(
       [
         'diff',
         '--binary',
@@ -145,26 +157,14 @@ export async function carryUncommittedChanges(
         `${snapshot.commit}^`,
         snapshot.commit,
       ],
-      // Bytes, not text: a file in another encoding must arrive unchanged.
-      {
-        cwd: from,
-        windowsHide: true,
-        timeout: 60_000,
-        maxBuffer: maxPatchBytes,
-        encoding: 'buffer',
-      },
+      { cwd: from, timeoutMs: 60_000, maxBuffer: maxPatchBytes },
     )
     if (patch.length === 0) return undefined
-    await new Promise<void>((resolve, reject) => {
-      // Plain apply: the working tree only, so nothing is staged in the new checkout.
-      const child = execFile(
-        'git',
-        ['apply', '--binary', '--whitespace=nowarn', '-'],
-        { cwd: to.path, windowsHide: true, timeout: 60_000 },
-        (error) => (error ? reject(error) : resolve()),
-      )
-      child.stdin?.on('error', reject)
-      child.stdin?.end(patch)
+    // Plain apply: the working tree only, so nothing is staged in the new checkout.
+    await runGit(['apply', '--binary', '--whitespace=nowarn', '-'], {
+      cwd: to.path,
+      timeoutMs: 60_000,
+      input: patch,
     })
     return { carried: true }
   } catch (error) {
@@ -185,7 +185,8 @@ export async function removeWorktree(worktree: Worktree, force = false): Promise
 
   const args = ['worktree', 'remove', worktree.path]
   if (force) args.push('--force')
-  const removed = await gitOrThrow(worktree.repoPath, args)
+  // Unforced, git runs a status of its own in the checkout, under the settings that hold there.
+  const removed = await gitOrThrow(worktree.repoPath, args, force ? undefined : worktree.path)
 
   // The directory can already be gone — a manual delete, a cleaned temp dir.
   // git then refuses, but the outcome the caller wanted is already true.
@@ -210,7 +211,8 @@ export async function hasUncommittedChanges(worktreePath: string): Promise<boole
   // missing cwd fails, and without this the user would be warned about losing
   // work in a directory that no longer exists.
   if (!existsSync(worktreePath)) return false
-  const status = await git(worktreePath, ['status', '--porcelain'])
+  // Work inside a submodule counts too.
+  const status = await git(worktreePath, ['status', '--porcelain', '--ignore-submodules=none'])
   // `git` swallows every other failure into undefined — a timeout, a missing
   // git, a corrupt index. Reading that as "clean" would green-light a
   // destructive removal on no evidence, so unknown counts as dirty.
@@ -239,7 +241,7 @@ function short(threadId: string): string {
 
 async function git(cwd: string, args: string[]): Promise<string | undefined> {
   try {
-    const { stdout } = await run('git', args, { cwd, windowsHide: true, timeout: 15000 })
+    const { stdout } = await runGit(args, { cwd, timeoutMs: 15_000 })
     return stdout.trim()
   } catch {
     return undefined
@@ -247,27 +249,30 @@ async function git(cwd: string, args: string[]): Promise<string | undefined> {
 }
 
 /** Like `git`, but returns the failure so a caller can report what went wrong. */
-async function gitOrThrow(cwd: string, args: string[]): Promise<string | Error> {
+async function gitOrThrow(cwd: string, args: string[], checkout?: string): Promise<string | Error> {
   try {
-    const { stdout } = await run('git', args, { cwd, windowsHide: true, timeout: 30000 })
+    const { stdout } = await runGit(args, {
+      cwd,
+      timeoutMs: 30_000,
+      ...(checkout ? { checkout } : {}),
+    })
     return stdout.trim()
   } catch (error) {
-    const parsed = z.object({ stderr: z.string().optional() }).safeParse(error)
-    const stderr = parsed.success ? parsed.data.stderr : undefined
-    return new Error(stderr?.trim() || (error instanceof Error ? error.message : String(error)))
+    return new Error(reasonOf(error))
   }
 }
 
-/** Why changes could not be carried, for the log: git's own words where it gave any. */
+/** Git's own words where it gave any. */
+function reasonOf(error: unknown): string {
+  const said = error instanceof GitError ? error.stderr.trim() : ''
+  return said || (error instanceof Error ? error.message : String(error))
+}
+
+/** Why changes could not be carried, for the log. */
 function carryFailure(error: unknown, maxPatchBytes: number): string {
-  const parsed = z
-    .object({ code: z.unknown().optional(), stderr: z.unknown().optional() })
-    .safeParse(error)
-  if (parsed.success && parsed.data.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+  if (error instanceof GitError && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
     const megabytes = maxPatchBytes / 1024 / 1024
     return `the changes are larger than ${megabytes >= 1 ? `${Math.round(megabytes)} MB` : `${maxPatchBytes} bytes`}`
   }
-  const stderr = parsed.success ? parsed.data.stderr : undefined
-  const said = typeof stderr === 'string' || Buffer.isBuffer(stderr) ? String(stderr).trim() : ''
-  return said || (error instanceof Error ? error.message : String(error))
+  return reasonOf(error)
 }

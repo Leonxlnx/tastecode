@@ -1,17 +1,12 @@
 import type { DiffDecision, DiffFile, DiffHunk, DiffLine, SessionDiff } from '@harness/contracts'
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { captureCli, spawnCli } from '@harness/proc/cli'
+import { GitError, runGit } from '@harness/proc/git'
 import { realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
-import { z } from 'zod'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import type { Store } from './store.js'
-
-const run = promisify(execFile)
 
 type ParsedHunk = { value: DiffHunk; patch: string }
 type ParsedFile = { value: DiffFile; patch: string; targetId: string; hunks: ParsedHunk[] }
@@ -335,21 +330,20 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
     })
     .join('\n')
 
-  const child = spawnCli(
-    'git',
-    ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', '-'],
-    { cwd: repoPath },
-  )
-  const captured = captureCli(child, 30_000)
-  child.stdin.on('error', () => undefined)
-  child.stdin.end(relative)
-  const result = await captured
-  if (result.code !== 0)
+  try {
+    await runGit(['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', '-'], {
+      cwd: repoPath,
+      timeoutMs: 30_000,
+      input: relative,
+    })
+  } catch (error) {
+    if (!(error instanceof GitError) || typeof error.code !== 'number') throw error
     // Git's own reason stays out of the message the user sees, but goes along as the
     // cause, so a log or a failed test says which file and line did not apply.
     throw new Error('Could not apply diff decision. Check the working tree and retry.', {
-      cause: new Error(result.stderr.trim() || `git apply exited with ${result.code}`),
+      cause: new Error(error.stderr.trim() || `git apply exited with ${error.code}`),
     })
+  }
 }
 
 function gitPath(value: string): string {
@@ -404,19 +398,10 @@ function quoteGitPathContent(value: string, quoteUnicode = true): string {
 
 async function git(cwd: string, args: string[]): Promise<string> {
   try {
-    // Sessions that touch a lot of code produce diffs well past Node's 1 MiB
-    // default, and ENOBUFS would break review for exactly those sessions.
-    const { stdout } = await run('git', args, {
-      cwd,
-      windowsHide: true,
-      timeout: 20_000,
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    return stdout
+    return (await runGit(args, { cwd })).stdout
   } catch (error) {
-    const parsed = z.object({ stderr: z.string().optional() }).safeParse(error)
-    const stderr = parsed.success ? parsed.data.stderr : undefined
-    throw new Error(stderr?.trim() || (error instanceof Error ? error.message : String(error)))
+    const said = error instanceof GitError ? error.stderr.trim() : ''
+    throw new Error(said || (error instanceof Error ? error.message : String(error)))
   }
 }
 

@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runGit } from '@harness/proc/git'
 import type { ResultOf } from '@harness/contracts'
 import { z } from 'zod'
 
@@ -25,6 +25,11 @@ const GitHubCommitSchema = z.object({
     .optional(),
 })
 
+// Git runs in the app's own checkout, not in the server's working folder: the probe must
+// describe that checkout, and `origin` must not come from whatever repository the server
+// happened to start in.
+const OWN_CHECKOUT = { cwd: dirname(fileURLToPath(import.meta.url)), timeoutMs: 10_000 }
+
 type Probe = {
   head(): Promise<string | undefined>
   fetchLatest(): Promise<{ sha: string; message: string; date: string } | { error: string }>
@@ -32,18 +37,10 @@ type Probe = {
 
 const REAL_PROBE: Probe = {
   head: () =>
-    new Promise((resolve) => {
-      // Anchored to this module, not the server's cwd — the probe must
-      // describe the app checkout, not whatever directory the server was
-      // started from. The timeout keeps the RPC from pending forever on a
-      // stalled filesystem.
-      execFile(
-        'git',
-        ['rev-parse', 'HEAD'],
-        { windowsHide: true, timeout: 10_000, cwd: dirname(fileURLToPath(import.meta.url)) },
-        (error, stdout) => resolve(error ? undefined : stdout.trim() || undefined),
-      )
-    }),
+    runGit(['rev-parse', 'HEAD'], OWN_CHECKOUT).then(
+      ({ stdout }) => stdout.trim() || undefined,
+      () => undefined,
+    ),
   fetchLatest: async () => {
     const response = await fetch(`https://api.github.com/repos/${REPO}/commits/main`, {
       headers: { accept: 'application/vnd.github+json' },
@@ -68,25 +65,14 @@ const REAL_PROBE: Probe = {
   },
 }
 
-function lsRemoteHead(): Promise<
+async function lsRemoteHead(): Promise<
   { sha: string; message: string; date: string } | { error: string }
 > {
-  return new Promise((resolve) => {
-    execFile(
-      'git',
-      // Anchored like head(): without a cwd this resolves `origin` from
-      // whatever repository the server happened to start in, and a git remote
-      // is a code-execution primitive (ext::, core.gitProxy, insteadOf).
-      // protocol.ext.allow=never refuses the worst of those outright.
-      ['-c', 'protocol.ext.allow=never', 'ls-remote', 'origin', 'refs/heads/main'],
-      { windowsHide: true, timeout: 10_000, cwd: dirname(fileURLToPath(import.meta.url)) },
-      (error, stdout) => {
-        const sha = stdout?.split(/\s/)[0]
-        if (error || !sha) resolve({ error: 'Could not reach GitHub.' })
-        else resolve({ sha, message: '', date: '' })
-      },
-    )
-  })
+  const sha = await runGit(['ls-remote', 'origin', 'refs/heads/main'], OWN_CHECKOUT).then(
+    ({ stdout }) => stdout.split(/\s/)[0],
+    () => undefined,
+  )
+  return sha ? { sha, message: '', date: '' } : { error: 'Could not reach GitHub.' }
 }
 
 export async function checkForUpdates(

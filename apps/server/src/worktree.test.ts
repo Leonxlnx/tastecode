@@ -66,6 +66,39 @@ describe('createWorktree', () => {
     expect(git(worktree.path, 'show', 'HEAD:file.txt')).toBe('original\n')
   })
 
+  it('leaves nothing behind when the files of the checkout cannot be written', async () => {
+    // The user's own settings, which the app keeps: a filter that always fails.
+    const settings = path.join(path.dirname(repo), 'user.gitconfig')
+    writeFileSync(
+      settings,
+      '[filter "broken"]\n\tsmudge = false\n\tclean = cat\n\trequired = true\n',
+    )
+    writeFileSync(path.join(repo, '.gitattributes'), 'file.txt filter=broken\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'filtered')
+    const before = git(repo, 'for-each-ref')
+    vi.stubEnv('GIT_CONFIG_GLOBAL', settings)
+    try {
+      await expect(createWorktree(repo, 'thread-b11111111111', root)).rejects.toThrow(/filter/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect(existsSync(path.join(root, 'b11111111111'))).toBe(false)
+    expect(git(repo, 'for-each-ref')).toBe(before)
+    expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1)
+    // The same chat id works at the next try.
+    expect((await createWorktree(repo, 'thread-b11111111111', root)).branch).toBe(
+      'harness/b11111111111',
+    )
+  })
+
+  it('keeps a branch that was there before a failed creation', async () => {
+    git(repo, 'branch', 'harness/c11111111111')
+    await expect(createWorktree(repo, 'thread-c11111111111', root)).rejects.toThrow(/exists/)
+    expect(git(repo, 'branch', '--list', 'harness/c11111111111')).toContain('c11111111111')
+  })
+
   it('gives the session a checkout of its own on its own branch', async () => {
     const worktree = await createWorktree(repo, 'codex-aaaa-bbbb-cccc', root)
 
@@ -211,6 +244,25 @@ describe('hasUncommittedChanges', () => {
     writeFileSync(path.join(worktree.path, 'new.txt'), 'hello\n')
     expect(await hasUncommittedChanges(worktree.path)).toBe(true)
   })
+
+  it('counts work inside a submodule', async () => {
+    const library = path.join(path.dirname(repo), 'library')
+    mkdirSync(library)
+    git(library, 'init', '-q')
+    git(library, 'config', 'user.email', 'test@example.com')
+    git(library, 'config', 'user.name', 'Test')
+    writeFileSync(path.join(library, 'part.txt'), 'one\n')
+    git(library, 'add', '.')
+    git(library, 'commit', '-q', '-m', 'library')
+    const local = ['-c', 'protocol.file.allow=always']
+    git(repo, ...local, 'submodule', 'add', '-q', library, 'lib')
+    git(repo, 'commit', '-q', '-m', 'add lib')
+    const worktree = await createWorktree(repo, 'thread-777777777777', root)
+    git(worktree.path, ...local, 'submodule', 'update', '-q', '--init')
+    expect(await hasUncommittedChanges(worktree.path)).toBe(false)
+    writeFileSync(path.join(worktree.path, 'lib', 'part.txt'), 'changed by the agent\n')
+    expect(await hasUncommittedChanges(worktree.path)).toBe(true)
+  }, 120_000)
 
   it('reports nothing to lose for a checkout that is not there', async () => {
     // Not "unknown, so assume dirty": a directory that does not exist holds

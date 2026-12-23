@@ -1,8 +1,4 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { z } from 'zod'
-
-const run = promisify(execFile)
+import { GitError, runGit, type GitOptions } from '@harness/proc/git'
 
 export type WorkspaceInfo = {
   branch?: string
@@ -11,6 +7,7 @@ export type WorkspaceInfo = {
   dirtyFiles: number
 }
 
+const READ_TIMEOUT_MS = 8_000
 const EMPTY: WorkspaceInfo = { added: 0, removed: 0, dirtyFiles: 0 }
 
 /**
@@ -26,7 +23,7 @@ export async function readWorkspace(path: string): Promise<WorkspaceInfo> {
   const branch = await currentBranch(path)
   if (branch === undefined) return EMPTY
 
-  const stat = await git(path, ['diff', '--numstat', 'HEAD'])
+  const stat = await git(path, ['diff', '--numstat', 'HEAD'], { submodules: 'configured' })
   if (stat === undefined) return { branch, ...EMPTY }
 
   let added = 0
@@ -72,14 +69,14 @@ export async function switchWorkspaceBranch(path: string, branch: string): Promi
   if (!branches.includes(branch)) throw new Error(`unknown local branch: ${branch}`)
 
   try {
-    await run('git', ['switch', '--quiet', '--end-of-options', branch], {
+    // Chosen in the branch menu, so the repository's post-checkout hook and filters run.
+    await runGit(['switch', '--quiet', '--end-of-options', branch], {
       cwd: path,
-      windowsHide: true,
-      timeout: 10_000,
+      userAction: true,
+      timeoutMs: 10_000,
     })
   } catch (error) {
-    const parsed = z.object({ stderr: z.string() }).safeParse(error)
-    const stderr = parsed.success ? parsed.data.stderr.trim() : ''
+    const stderr = error instanceof GitError ? error.stderr.trim() : ''
     throw new Error(stderr || `could not switch to ${branch}`)
   }
 
@@ -116,21 +113,11 @@ export async function workspaceChanges(
 ): Promise<WorkspaceChanges | undefined> {
   let status: string
   try {
-    // One process reports the branch and the changes. Without optional locks
-    // a status never holds index.lock, which would fail a commit that another
-    // chat in the same checkout makes at that moment.
+    // One process reports the branch and the changes.
     // Not trimmed: the first entry's status can begin with a space.
-    ;({ stdout: status } = await run(
-      'git',
-      [
-        '--no-optional-locks',
-        'status',
-        '--porcelain=v1',
-        '--branch',
-        '-z',
-        '--untracked-files=normal',
-      ],
-      { cwd: path, windowsHide: true, timeout: 8000, maxBuffer: 16 * 1024 * 1024 },
+    ;({ stdout: status } = await runGit(
+      ['status', '--porcelain=v1', '--branch', '-z', '--untracked-files=normal'],
+      { cwd: path, timeoutMs: READ_TIMEOUT_MS, submodules: 'configured' },
     ))
   } catch {
     return undefined
@@ -171,16 +158,13 @@ function statusBranch(line: string): string | undefined {
   return name.split('...')[0]!.split(' ')[0] || undefined
 }
 
-async function git(cwd: string, args: string[]): Promise<string | undefined> {
+async function git(
+  cwd: string,
+  args: string[],
+  options: Pick<GitOptions, 'submodules'> = {},
+): Promise<string | undefined> {
   try {
-    const { stdout } = await run('git', args, {
-      cwd,
-      windowsHide: true,
-      timeout: 8000,
-      // A large repo's numstat overflowing Node's 1 MiB default silently
-      // reported the tree as clean right before dispatching an agent.
-      maxBuffer: 64 * 1024 * 1024,
-    })
+    const { stdout } = await runGit(args, { cwd, timeoutMs: READ_TIMEOUT_MS, ...options })
     return stdout.trim()
   } catch {
     return undefined

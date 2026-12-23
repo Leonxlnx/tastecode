@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process'
 import {
   CheckoutPullRequestSchema,
   type CheckoutPullRequest,
@@ -9,6 +8,7 @@ import {
   type PullRequestCreate,
   type PullRequestCreateResult,
 } from '@harness/contracts'
+import { GitError, runGit as startGit } from '@harness/proc/git'
 import { z } from 'zod'
 import {
   checkState,
@@ -394,17 +394,13 @@ export function foldChecks(
 }
 
 export const runGit: GitRunner = (cwd, args) =>
-  new Promise((resolve) => {
-    execFile(
-      'git',
-      args,
-      { cwd, windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-      (error, stdout) => {
-        if (!error) resolve({ code: 0, stdout })
-        else resolve({ code: typeof error.code === 'number' ? error.code : -1, stdout: '' })
-      },
-    )
-  })
+  startGit(args, { cwd, timeoutMs: GIT_TIMEOUT_MS }).then(
+    ({ stdout }) => ({ code: 0, stdout }),
+    (error: unknown) => ({
+      code: error instanceof GitError && typeof error.code === 'number' ? error.code : -1,
+      stdout: '',
+    }),
+  )
 
 /** Why a checkout cannot open a pull request, as the user should read it. */
 const CREATE_REFUSALS = {
