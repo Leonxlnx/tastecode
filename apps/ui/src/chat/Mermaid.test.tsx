@@ -10,6 +10,7 @@ import { loadMath } from './MathFormula'
 import {
   clean,
   configFor,
+  drawDiagram,
   lightness,
   loadsSomething,
   protectLabels,
@@ -164,19 +165,19 @@ describe('a diagram that asks for something to be loaded', () => {
   })
 })
 
-describe('configFor', () => {
-  const inks: Inks = {
-    text: 'rgb(1, 1, 1)',
-    text2: 'rgb(2, 2, 2)',
-    text3: 'rgb(3, 3, 3)',
-    line: 'rgb(4, 4, 4)',
-    paper: 'rgb(5, 5, 5)',
-    ground: 'rgb(6, 6, 6)',
-    warn: 'rgb(7, 7, 7)',
-    font: 'Inter',
-    shades: ['rgb(8, 8, 8)'],
-  }
+const inks: Inks = {
+  text: 'rgb(1, 1, 1)',
+  text2: 'rgb(2, 2, 2)',
+  text3: 'rgb(3, 3, 3)',
+  line: 'rgb(4, 4, 4)',
+  paper: 'rgb(5, 5, 5)',
+  ground: 'rgb(6, 6, 6)',
+  warn: 'rgb(7, 7, 7)',
+  font: 'Inter',
+  shades: ['rgb(8, 8, 8)'],
+}
 
+describe('configFor', () => {
   it('is strict, draws labels as SVG text, and a diagram cannot change that or the look', () => {
     const config = configFor('dark', inks, 600)
     expect(config.securityLevel).toBe('strict')
@@ -331,6 +332,21 @@ describe('a mermaid block in a reply', () => {
     expect(document.querySelector('.f-mermaid-desk')).toBeNull()
   })
 
+  it('is drawn again in the other look for the width it was first drawn for', async () => {
+    const source = 'gantt\n  section Build\n  Themes : a1, 2026-12-01, 5d'
+    const width = () =>
+      (drawn.config.at(-1) as { gantt: { useWidth: number } } | undefined)?.gantt.useWidth
+    await drawDiagram('light', source, inks, 686)
+    expect(width()).toBe(686)
+    // The window is narrower now.
+    await drawDiagram('dark', source, inks, 374)
+    expect(drawn.renders).toBe(2)
+    expect(width()).toBe(686)
+    // Another diagram takes the width there is.
+    await drawDiagram('dark', `${source}\n  Test : after a1, 1d`, inks, 374)
+    expect(width()).toBe(374)
+  })
+
   it('is drawn only once the letters it uses are loaded: its labels are measured in the app font', async () => {
     let loaded = () => {}
     const load = vi.fn(() => new Promise<void>((done) => (loaded = done)))
@@ -343,8 +359,7 @@ describe('a mermaid block in a reply', () => {
       )
       expect(drawn.renders).toBe(0)
       loaded()
-      for (let i = 0; i < 5; i++)
-        await act(async () => new Promise((done) => setTimeout(done, 0)))
+      for (let i = 0; i < 5; i++) await act(async () => new Promise((done) => setTimeout(done, 0)))
       expect(drawn.renders).toBe(1)
       expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
     } finally {

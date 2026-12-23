@@ -92,11 +92,20 @@ export function keptDiagram(look: Look, source: string): SVGSVGElement | 'failed
     : (found.cloneNode(true) as SVGSVGElement)
 }
 
-function keep(key: string, value: SVGSVGElement | 'failed') {
-  kept.delete(key)
-  kept.set(key, value)
-  while (kept.size > KEPT) kept.delete(kept.keys().next().value!)
+function put<T>(into: Map<string, T>, key: string, value: T) {
+  into.delete(key)
+  into.set(key, value)
+  while (into.size > KEPT) into.delete(into.keys().next().value!)
 }
+
+const keep = (key: string, value: SVGSVGElement | 'failed') => put(kept, key, value)
+
+/**
+ * The width a source was first drawn for. Drawn again in the other look it is drawn for the same
+ * one, whatever the column has become: a gantt chart fills its width, came out another height in
+ * a window made narrower since, and moved the text under it.
+ */
+const widths = new Map<string, number>()
 
 /** Keys a diagram's own `%%{init}%%` or front matter may not set: how safe it is and how it looks. */
 const SECURE = [
@@ -523,7 +532,9 @@ export function drawDiagram(
     try {
       const mermaid = await load()
       await lettersLoaded(inks.font, source)
-      mermaid.initialize(configFor(look, inks, width))
+      const across = widths.get(source) ?? width
+      put(widths, source, across)
+      mermaid.initialize(configFor(look, inks, across))
       const handed = protectLabels(source)
       if (!(await mermaid.parse(handed, { suppressErrors: true }))) {
         keep(key, 'failed')
