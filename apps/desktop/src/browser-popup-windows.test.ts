@@ -198,6 +198,20 @@ describe('pop-up windows', () => {
     }
   })
 
+  it('shows a pop-up opened empty at once, also when its opener leaves the document open', () => {
+    const window = popupWindow()
+    createBrowserPopupWindows().created(window as never, tab('https://a.example/x') as never)
+    Object.assign(window.webContents, { mainFrame: { origin: 'https://a.example' } })
+    expect(window.show).not.toHaveBeenCalled()
+    window.webContents.emit('did-navigate', {}, 'about:blank')
+    expect(window.show).toHaveBeenCalledOnce()
+    // The page that follows shows (and focuses) nothing a second time.
+    window.webContents.emit('did-navigate', {}, 'https://id.example.com/signin')
+    window.emit('ready-to-show')
+    expect(window.show).toHaveBeenCalledOnce()
+    window.emit('closed')
+  })
+
   it('refuses the page’s window.moveTo and resizeTo', () => {
     const popups = createBrowserPopupWindows()
     const window = popupWindow()

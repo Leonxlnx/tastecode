@@ -140,6 +140,14 @@ export function createBrowserPopupWindows(
       keepTitle()
       window.on('page-title-updated', (event) => event.preventDefault())
       window.on('resize', keepTitle)
+      let shownOnce = false
+      const show = () => {
+        if (shownOnce || window.isDestroyed()) return
+        shownOnce = true
+        if (options.inactive) window.showInactive()
+        else window.show()
+      }
+      window.once('ready-to-show', show)
       // Opened empty and still so after a while: no address came and nothing was written into it.
       let waiting: NodeJS.Timeout | undefined
       const closeEmpty = async () => {
@@ -153,7 +161,10 @@ export function createBrowserPopupWindows(
         shown = siteOf(window.webContents, url)
         keepTitle()
         clearTimeout(waiting)
-        if (isBlank(url)) waiting = setTimeout(() => void closeEmpty(), POPUP_EMPTY_MS)
+        if (!isBlank(url)) return
+        // Never ready to show while its opener writes into it and leaves the document open.
+        show()
+        waiting = setTimeout(() => void closeEmpty(), POPUP_EMPTY_MS)
       })
       window.once('closed', () => clearTimeout(waiting))
       window.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
@@ -171,11 +182,6 @@ export function createBrowserPopupWindows(
       handlePopupShortcuts(window.webContents, window, close, options.platform)
       opener.once('destroyed', close)
       window.once('closed', () => opener.removeListener('destroyed', close))
-      window.once('ready-to-show', () => {
-        if (window.isDestroyed()) return
-        if (options.inactive) window.showInactive()
-        else window.show()
-      })
     },
     embedder(contents) {
       const own = BrowserWindow.fromWebContents(contents)
