@@ -42,6 +42,7 @@ beforeEach(async () => {
         whole
         live={false}
         boxOf={() => null}
+        comes={() => false}
         onSearch={() => {}}
         onReveal={() => {}}
         onClose={() => {}}
