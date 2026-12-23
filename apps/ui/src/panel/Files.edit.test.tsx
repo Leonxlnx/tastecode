@@ -235,10 +235,13 @@ it.each([
   await press(button('New file'))
   const field = place.querySelector<HTMLInputElement>('.yl-tree input')!
   await act(async () => {
-    field.value = name
+    // React overlooks a value set through the field it watches.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, name)
     field.dispatchEvent(new Event('input', { bubbles: true }))
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   })
+  await act(async () =>
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  )
   await settle()
   expect(place.textContent).toContain(reason)
 })
