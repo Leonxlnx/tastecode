@@ -1,5 +1,5 @@
 /**
- * The agent tools `app_read` and `app_change` on this window's side: each `app.command` the server
+ * The agent tools `app_read`, `app_change` and `theme_use` on this window's side: each `app.command` the server
  * sends goes to what the page registered (lib/app-control.ts) and its answer back as `app.result`.
  * When a page starts or stops answering, the window tells the server again what it can do.
  */
@@ -14,9 +14,11 @@ export function createAppService(deps: {
   sendCapabilities: (capabilities: ReturnType<typeof clientCapabilities>) => Promise<unknown>
 }): void {
   const { connection } = deps
-  connection.on('app.command', (command) => {
-    const result = runAppCommand(command, { chatShown: deps.shownThread() === command.threadId })
-    if (result) void connection.request('app.result', result).catch(() => undefined)
+  connection.on('app.command', async (command) => {
+    const result = await runAppCommand(command, {
+      chatShown: deps.shownThread() === command.threadId,
+    })
+    if (result) await connection.request('app.result', result).catch(() => undefined)
   })
   onAppAnswerer(() => void deps.sendCapabilities(clientCapabilities()).catch(() => undefined))
 }

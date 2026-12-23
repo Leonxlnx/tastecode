@@ -1,12 +1,20 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { z } from 'zod'
-import { AppSettingChangeSchema, PRODUCT_NAME, type AppSettingChange } from '@harness/contracts'
+import {
+  AppSettingChangeSchema,
+  PRODUCT_NAME,
+  ThemeIdSchema,
+  ThemeLookSchema,
+  type AppSettingChange,
+} from '@harness/contracts'
 import { AppCommandError, type AppAnswer } from './app-commands.js'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
 import type { ComputerAnswer, ComputerRequest } from './computer-use/broker.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
+import type { ThemeTools } from './theme-tools.js'
+import { ThemeRefusedError } from './themes.js'
 
 /**
  * TasteCode's own agent tools, served to the agents it runs as a small MCP
@@ -90,6 +98,8 @@ export interface AppToolsBroker {
   ): Promise<AppAnswer>
   /** Whether the caller's turn only plans: then app_change refuses. */
   planning?(caller: AgentToolsCaller): boolean
+  /** The person's own themes; without them the theme tools are not offered. */
+  themes?: ThemeTools | undefined
 }
 
 const REPORT_IS_DATA =
@@ -392,6 +402,71 @@ const APP_TOOLS = [
 
 type AppToolName = (typeof APP_TOOLS)[number]['name']
 
+/** Short on purpose: every chat carries them. theme_list hands over the whole guide. */
+const THEME_TOOLS = [
+  {
+    name: 'theme_list',
+    description: `List ${PRODUCT_NAME}'s themes, which one is in use, and the guide to writing one (every value, the wallpaper program, a complete example). Read it before you write a theme.`,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'theme_read',
+    description: "One theme's file, its wallpaper program and what is wrong with it.",
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'theme_write',
+    description:
+      'Write a theme when the person asks for one, by the guide of theme_list. It is checked: the answer names every problem and what was corrected. An existing one is written over only with replace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Absent: made from its name.' },
+        theme: { type: 'object', description: 'What theme.json holds.' },
+        program: { type: 'string', description: 'The GLSL wallpaper program, if it has one.' },
+        program_file: { type: 'string', description: 'Which one, when the theme names two.' },
+        replace: { type: 'boolean' },
+      },
+      required: ['theme'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'theme_use',
+    description:
+      'Use a theme (syntax is the app’s own look) for the looks it has, or one of them. Its step in the chat has Undo.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, look: { type: 'string', enum: ['dark', 'light'] } },
+      required: ['id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+] as const
+
+type ThemeToolName = (typeof THEME_TOOLS)[number]['name']
+const THEME_ARGS = {
+  theme_list: z.strictObject({}),
+  theme_read: z.strictObject({ id: ThemeIdSchema }),
+  theme_write: z.strictObject({
+    id: ThemeIdSchema.optional(),
+    theme: z.record(z.string(), z.unknown()),
+    program: z.string().optional(),
+    program_file: z.string().optional(),
+    replace: z.boolean().optional(),
+  }),
+  theme_use: z.strictObject({ id: ThemeIdSchema, look: ThemeLookSchema.optional() }),
+} satisfies Record<ThemeToolName, z.ZodType>
+
 /** Each tool's arguments; the command contract checks them again with the page rules. */
 const BROWSER_ARGS = {
   browser_open: z.strictObject({ url: z.string() }),
@@ -645,6 +720,7 @@ export class AgentToolsEndpoint {
             ...(this.#browser ? BROWSER_TOOLS : []),
             ...(this.#computer?.offered() ? COMPUTER_TOOLS : []),
             ...(this.#app ? APP_TOOLS : []),
+            ...(this.#app?.themes ? THEME_TOOLS : []),
           ],
         })
       case 'tools/call':
@@ -675,6 +751,11 @@ export class AgentToolsEndpoint {
     if (appTool && this.#app) {
       if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
       return this.#useApp(this.#app, appTool.name, caller, input, signal)
+    }
+    const themeTool = this.#app?.themes && THEME_TOOLS.find((entry) => entry.name === name)
+    if (themeTool && this.#app?.themes) {
+      if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
+      return this.#theme(this.#app.themes, themeTool.name, caller, input, signal)
     }
     const tool = TOOLS.find((entry) => entry.name === name)
     if (!tool) return toolError(`Unknown tool: ${String(name)}`)
@@ -777,6 +858,45 @@ export class AgentToolsEndpoint {
       }
       if (error instanceof AppCommandError) return toolError(error.message)
       return toolError('The app tool failed. Try again, or tell the person where the setting is.')
+    }
+  }
+
+  async #theme(
+    themes: ThemeTools,
+    name: ThemeToolName,
+    caller: AgentToolsCaller,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
+    try {
+      // A turn that only plans writes and changes nothing.
+      if ((name === 'theme_write' || name === 'theme_use') && this.#app?.planning?.(caller))
+        return toolError(
+          `This turn only plans, so ${PRODUCT_NAME} writes and uses no theme now. Ask again once the person builds.`,
+        )
+      const run = () => {
+        switch (name) {
+          case 'theme_list':
+            THEME_ARGS.theme_list.parse(input)
+            return themes.list(caller, signal)
+          case 'theme_read':
+            return themes.read(THEME_ARGS.theme_read.parse(input).id)
+          case 'theme_write':
+            return themes.write(THEME_ARGS.theme_write.parse(input))
+          case 'theme_use':
+            return themes.use(caller, THEME_ARGS.theme_use.parse(input), signal)
+        }
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(await run()) }] }
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return toolError(
+          `Invalid arguments: ${error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`,
+        )
+      }
+      if (error instanceof ThemeRefusedError || error instanceof AppCommandError)
+        return toolError(error.message)
+      return toolError('The theme tool failed. Try again.')
     }
   }
 

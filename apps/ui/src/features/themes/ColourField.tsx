@@ -1,0 +1,162 @@
+/**
+ * One colour of a theme: its name, a swatch and its value, which can be typed. Opened, a plane for
+ * how light and how strong it is and a strip for the hue. Whatever moves is in the app at once.
+ */
+import { hex, parseColour } from '@harness/themes'
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+
+/** Hue 0-360, the rest 0-1. The hue is kept beside the colour: a grey has none of its own. */
+type Hsv = { h: number; s: number; v: number }
+
+function toHsv(colour: string, before?: Hsv): Hsv {
+  const { r, g, b } = parseColour(colour) ?? { r: 0, g: 0, b: 0 }
+  const v = Math.max(r, g, b)
+  const d = v - Math.min(r, g, b)
+  const s = v === 0 ? 0 : d / v
+  if (d < 0.002) return { h: before?.h ?? 0, s: v === 0 ? (before?.s ?? 0) : s, v }
+  const h = v === r ? (g - b) / d + (g < b ? 6 : 0) : v === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return { h: h * 60, s, v }
+}
+function toHex({ h, s, v }: Hsv): string {
+  const part = (n: number) => {
+    const k = (n + h / 60) % 6
+    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1))
+  }
+  return hex({ r: part(5), g: part(3), b: part(1), a: 1 })
+}
+const unit = (value: number) => Math.min(1, Math.max(0, value))
+
+export function ColourField({
+  label,
+  value,
+  note,
+  open,
+  onOpen,
+  onChange,
+}: {
+  label: string
+  value: string
+  note?: string | undefined
+  open: boolean
+  onOpen: (open: boolean) => void
+  onChange: (colour: string) => void
+}) {
+  const [typed, setTyped] = useState<string>()
+  return (
+    <div className="yl-col" data-open={open || undefined}>
+      <div className="yl-col__row">
+        <button
+          type="button"
+          className="yl-col__head"
+          aria-expanded={open}
+          onClick={() => onOpen(!open)}
+        >
+          <i className="yl-col__swatch" style={{ background: value }} aria-hidden />
+          <span>{label}</span>
+        </button>
+        <input
+          className="yl-col__value"
+          aria-label={`${label} colour`}
+          value={typed ?? value}
+          spellCheck={false}
+          autoComplete="off"
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => {
+            const text = e.currentTarget.value
+            setTyped(text)
+            const parsed = parseColour(/^[0-9a-f]{6}$/i.test(text) ? `#${text}` : text)
+            // Three letters may be the start of six: only a whole colour is taken while typing.
+            if (parsed && !/^#[0-9a-f]{3,5}$/i.test(text)) onChange(hex({ ...parsed, a: 1 }))
+          }}
+          onBlur={(e) => {
+            const parsed = parseColour(e.currentTarget.value)
+            if (typed !== undefined && parsed) onChange(hex({ ...parsed, a: 1 }))
+            setTyped(undefined)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+        />
+      </div>
+      {open && <Picker label={label} value={value} onChange={onChange} />}
+      {note && <p className="yl-col__note">{note}</p>}
+    </div>
+  )
+}
+
+function Picker({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (colour: string) => void
+}) {
+  const [kept, setKept] = useState(() => toHsv(value))
+  // Undo, a typed value or another look changed it from outside: the plane follows.
+  const at = toHex(kept) === value ? kept : toHsv(value, kept)
+  const plane = useRef<HTMLDivElement>(null)
+  const set = (next: Hsv) => {
+    setKept(next)
+    onChange(toHex(next))
+  }
+  const point = (e: PointerEvent<HTMLDivElement>) => {
+    const box = plane.current!.getBoundingClientRect()
+    set({
+      h: at.h,
+      s: unit((e.clientX - box.left) / box.width),
+      v: 1 - unit((e.clientY - box.top) / box.height),
+    })
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const by = e.shiftKey ? 0.1 : 0.01
+    const move = {
+      ArrowLeft: [-by, 0],
+      ArrowRight: [by, 0],
+      ArrowUp: [0, by],
+      ArrowDown: [0, -by],
+    }[e.key]
+    if (!move) return
+    e.preventDefault()
+    set({ h: at.h, s: unit(at.s + move[0]!), v: unit(at.v + move[1]!) })
+  }
+  return (
+    <div className="yl-col__picker">
+      <div
+        ref={plane}
+        className="yl-col__plane"
+        style={{ '--col-hue': toHex({ h: at.h, s: 1, v: 1 }) } as CSSProperties}
+        role="slider"
+        tabIndex={0}
+        aria-label={`${label}, how light and how strong`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(at.v * 100)}
+        aria-valuetext={value}
+        onKeyDown={onKeyDown}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.focus({ preventScroll: true })
+          e.currentTarget.setPointerCapture(e.pointerId)
+          point(e)
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) point(e)
+        }}
+      >
+        <i style={{ left: `${at.s * 100}%`, top: `${(1 - at.v) * 100}%`, background: value }} />
+      </div>
+      <input
+        className="yl-col__hue"
+        type="range"
+        min={0}
+        max={359}
+        value={Math.round(at.h)}
+        aria-label={`${label}, hue`}
+        onChange={(e) => set({ ...at, h: Number(e.currentTarget.value) })}
+      />
+    </div>
+  )
+}

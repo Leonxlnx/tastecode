@@ -1177,6 +1177,7 @@ export class Orchestrator {
             read: handlers.appTools.read,
             change: handlers.appTools.change,
             planning: (caller) => this.isPlanning(caller.threadId),
+            themes: handlers.appTools.themes,
           },
         )
       : undefined

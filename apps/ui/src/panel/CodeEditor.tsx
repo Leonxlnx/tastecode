@@ -508,42 +508,65 @@ const look = EditorView.theme({
 const colours = HighlightStyle.define([
   {
     tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword],
-    color: 'light-dark(#7a3eb1, #c49af0)',
+    color: 'var(--th-code-keyword, light-dark(#7a3eb1, #c49af0))',
   },
-  { tag: [t.definitionKeyword, t.modifier, t.self], color: 'light-dark(#7a3eb1, #c49af0)' },
-  { tag: [t.string, t.special(t.string), t.character], color: 'light-dark(#2c7a4b, #7fcf98)' },
-  { tag: [t.regexp, t.escape], color: 'light-dark(#a1356b, #ec8fbf)' },
-  { tag: [t.number, t.bool, t.null, t.atom, t.unit], color: 'light-dark(#2257b8, #82aef5)' },
+  {
+    tag: [t.definitionKeyword, t.modifier, t.self],
+    color: 'var(--th-code-keyword, light-dark(#7a3eb1, #c49af0))',
+  },
+  {
+    tag: [t.string, t.special(t.string), t.character],
+    color: 'var(--th-code-string, light-dark(#2c7a4b, #7fcf98))',
+  },
+  { tag: [t.regexp, t.escape], color: 'var(--th-code-escape, light-dark(#a1356b, #ec8fbf))' },
+  {
+    tag: [t.number, t.bool, t.null, t.atom, t.unit],
+    color: 'var(--th-code-number, light-dark(#2257b8, #82aef5))',
+  },
   {
     tag: [t.comment, t.lineComment, t.blockComment, t.docComment],
-    color: 'light-dark(#9a9ca3, #6c6e76)',
+    color: 'var(--th-code-comment, light-dark(#9a9ca3, #6c6e76))',
   },
-  { tag: [t.typeName, t.className, t.namespace], color: 'light-dark(#0e6f7d, #6bc6d2)' },
-  { tag: [t.tagName, t.angleBracket], color: 'light-dark(#0e6f7d, #6bc6d2)' },
-  { tag: [t.attributeName], color: 'light-dark(#6347b5, #ad9bf2)' },
-  { tag: [t.propertyName], color: 'light-dark(#33415c, #b5c0d6)' },
+  {
+    tag: [t.typeName, t.className, t.namespace],
+    color: 'var(--th-code-type, light-dark(#0e6f7d, #6bc6d2))',
+  },
+  { tag: [t.tagName, t.angleBracket], color: 'var(--th-code-type, light-dark(#0e6f7d, #6bc6d2))' },
+  { tag: [t.attributeName], color: 'var(--th-code-attribute, light-dark(#6347b5, #ad9bf2))' },
+  { tag: [t.propertyName], color: 'var(--th-code-property, light-dark(#33415c, #b5c0d6))' },
   {
     tag: [t.function(t.variableName), t.function(t.propertyName)],
-    color: 'light-dark(#1d1d1f, #ececee)',
+    color: 'var(--th-code-function, light-dark(#1d1d1f, #ececee))',
   },
   {
     tag: [t.definition(t.variableName), t.definition(t.function(t.variableName))],
-    color: 'light-dark(#1d1d1f, #ececee)',
+    color: 'var(--th-code-function, light-dark(#1d1d1f, #ececee))',
   },
   {
     tag: [t.operator, t.punctuation, t.separator, t.bracket],
-    color: 'light-dark(#6b6e76, #9a9ca4)',
+    color: 'var(--th-code-punctuation, light-dark(#6b6e76, #9a9ca4))',
   },
-  { tag: [t.meta, t.documentMeta, t.annotation], color: 'light-dark(#6b6e76, #9a9ca4)' },
-  { tag: t.heading, fontWeight: '600', color: 'light-dark(#1d1d1f, #ececee)' },
+  {
+    tag: [t.meta, t.documentMeta, t.annotation],
+    color: 'var(--th-code-punctuation, light-dark(#6b6e76, #9a9ca4))',
+  },
+  {
+    tag: t.heading,
+    fontWeight: '600',
+    color: 'var(--th-code-function, light-dark(#1d1d1f, #ececee))',
+  },
   { tag: t.strong, fontWeight: '600' },
   { tag: t.emphasis, fontStyle: 'italic' },
-  { tag: t.link, color: 'light-dark(#2257b8, #82aef5)', textDecoration: 'underline' },
-  { tag: t.url, color: 'light-dark(#2257b8, #82aef5)' },
+  {
+    tag: t.link,
+    color: 'var(--th-code-number, light-dark(#2257b8, #82aef5))',
+    textDecoration: 'underline',
+  },
+  { tag: t.url, color: 'var(--th-code-number, light-dark(#2257b8, #82aef5))' },
   { tag: t.strikethrough, textDecoration: 'line-through' },
-  { tag: t.invalid, color: 'light-dark(#c42b1c, #f0776c)' },
-  { tag: [t.inserted], color: 'light-dark(#2c7a4b, #7fcf98)' },
-  { tag: [t.deleted], color: 'light-dark(#c42b1c, #f0776c)' },
+  { tag: t.invalid, color: 'var(--th-error, light-dark(#c42b1c, #f0776c))' },
+  { tag: [t.inserted], color: 'var(--th-added, light-dark(#2c7a4b, #7fcf98))' },
+  { tag: [t.deleted], color: 'var(--th-removed, light-dark(#c42b1c, #f0776c))' },
 ])
 
 export default function CodeEditor({

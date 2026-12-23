@@ -1,6 +1,7 @@
 import {
   BackgroundTaskSchema,
   PreviewCaptureRequestSchema,
+  ThemeSchema,
   channels,
   methods,
   type BackgroundTask,
@@ -39,6 +40,8 @@ export function parseChannelData<C extends ChannelName>(channel: C, value: unkno
     const list = parseBackgroundTasks(value)
     if (list) return list as DataOf<C>
   }
+  if (channel === 'themes.changed' && isRecord(value))
+    value = { ...value, changed: withoutRefusedThemes(value['changed']) }
   // SAFETY: The schema indexed by this same channel validates the value before it is returned.
   return channels[channel].parse(value) as DataOf<C>
 }
@@ -59,6 +62,13 @@ function parseBackgroundTasks(value: unknown): { tasks: BackgroundTask[] } | und
     }),
   }
 }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+/** One theme the contract refuses is left out alone: without its list the app would have none. */
+const withoutRefusedThemes = (themes: unknown) =>
+  Array.isArray(themes) ? themes.filter((theme) => ThemeSchema.safeParse(theme).success) : themes
 
 function parseTerminalOutputData(value: unknown): DataOf<'terminal.output'> | undefined {
   if (typeof value !== 'object' || value === null) return undefined
@@ -155,6 +165,8 @@ export function parseMethodResult<M extends MethodName>(method: M, value: unknow
     const list = parseBackgroundTasks(value)
     if (list) return list as ResultOf<M>
   }
+  if (method === 'themes.list' && isRecord(value))
+    value = { ...value, themes: withoutRefusedThemes(value['themes']) }
   // SAFETY: The result schema indexed by this same method validates the value before it is returned.
   return methods[method].result.parse(value) as ResultOf<M>
 }

@@ -568,8 +568,9 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-msg__bubble {
   min-width: 0;
   padding: 9px 16px;
-  border-radius: 18px;
-  background: var(--yl-soft);
+  border-radius: calc(18px * var(--th-round, 1));
+  background: var(--th-bubble, var(--yl-soft));
+  box-shadow: inset 0 0 0 1px var(--th-frame, transparent);
   color: var(--nd-text);
   font: 400 14px / 22px var(--font-ui);
   white-space: pre-wrap;
@@ -651,7 +652,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 @supports (corner-shape: squircle) {
   .yl-msg__bubble {
-    border-radius: 22px;
+    border-radius: calc(22px * var(--th-round, 1));
     corner-shape: squircle;
   }
 }
@@ -673,7 +674,7 @@ html[data-render='soft'] .yl-thread__scroll {
   height: 22px;
   margin: 0 1px;
   padding: 0 7px 0 4px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
   font: 500 12.5px / 1 var(--font-ui);
@@ -984,7 +985,7 @@ html[data-render='soft'] .yl-thread__scroll {
   width: 12px;
   height: 12px;
   border-radius: 4px;
-  box-shadow: inset 0 0 0 1.5px light-dark(#b9bac0, #4f4f51);
+  box-shadow: inset 0 0 0 1.5px var(--th-outline, light-dark(#b9bac0, #4f4f51));
 }
 
 .yl-md li[data-task='done'] > .yl-md__box {
@@ -996,7 +997,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-md :not(pre) > code {
   padding: 2px 5px;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 6.5%);
   color: var(--nd-text);
   font: 380 12.25px / 1 var(--font-mono);
@@ -1011,10 +1012,10 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__code {
   position: relative;
   margin: 4px 0 16px;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--th-round, 1));
   corner-shape: squircle;
   /* TasteCode's: one step lighter than the page, so the block reads as a surface. */
-  background: light-dark(#f6f6f7, #1c1c1e);
+  background: var(--th-code, light-dark(#f6f6f7, #1c1c1e));
   border: 1px solid var(--yl-menu-line);
 }
 
@@ -1032,7 +1033,7 @@ html[data-render='soft'] .yl-thread__scroll {
   right: 5px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: calc(7px * var(--th-round, 1));
   background: var(--yl-paper);
   color: var(--nd-text-2);
   font: 500 11.5px / 1 var(--font-ui);
@@ -1187,7 +1188,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-md__link {
   color: var(--nd-text);
   text-decoration: underline;
-  text-decoration-color: rgb(var(--yl-fg) / 32%);
+  text-decoration-color: var(--th-link, rgb(var(--yl-fg) / 32%));
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   transition: text-decoration-color var(--dur-hover) ease;
@@ -1387,7 +1388,7 @@ html[data-render='soft'] .yl-thread__scroll {
   padding: 7px 11px;
   overflow: auto;
   border: 1px solid var(--yl-menu-line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--th-round, 1));
   corner-shape: squircle;
   background: var(--yl-code-bg);
   color: var(--nd-text);
@@ -1837,7 +1838,7 @@ html[data-render='soft'] .yl-thread__scroll {
   flex: none;
   height: 16px;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 500 11px / 16px var(--font-ui);
@@ -1897,7 +1898,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-top: 2px;
   padding: 7px 8px 7px 12px;
   border: 1px solid var(--yl-menu-line);
-  border-radius: 12px;
+  border-radius: calc(12px * var(--th-round, 1));
   corner-shape: squircle;
   background: rgb(var(--yl-fg) / 2.5%);
   font-size: 13px;
@@ -2359,7 +2360,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-over__chip {
   flex: none;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--th-round, 1));
   background: var(--yl-soft);
   color: var(--nd-text-2);
   font: 500 11.5px / 20px var(--font-ui);
@@ -2958,9 +2959,9 @@ html[data-render='soft'] .yl-thread__scroll {
   border-radius: 5px;
   background: linear-gradient(
       90deg,
-      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 25%,
-      light-dark(#e7e8eb, rgb(255 255 255 / 9%)) 50%,
-      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 75%
+      var(--th-hover, light-dark(#f1f2f4, rgb(255 255 255 / 4%))) 25%,
+      var(--th-fill, light-dark(#e7e8eb, rgb(255 255 255 / 9%))) 50%,
+      var(--th-hover, light-dark(#f1f2f4, rgb(255 255 255 / 4%))) 75%
     )
     0 0 / 200% 100%;
   animation: yl-sheen 1.6s linear infinite;
@@ -3866,7 +3867,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-left: 12px;
   padding: 7px 10px 8px;
   border: 0.5px solid var(--yl-menu-edge);
-  border-radius: 10px;
+  border-radius: calc(10px * var(--th-round, 1));
   corner-shape: squircle;
   background: var(--yl-paper);
   background-clip: padding-box;
@@ -4058,7 +4059,7 @@ html[data-render='soft'] .yl-thread__scroll {
   justify-self: center;
   height: 28px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--th-round, 1));
   corner-shape: squircle;
   background: rgb(23 23 26 / max(var(--yl-vis-shade), 0.14));
   box-sizing: border-box;
@@ -4154,7 +4155,7 @@ html[data-render='soft'] .yl-thread__scroll {
   padding: 0 4px 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: light-dark(#f6f7f8, #161617);
+  background: var(--th-well, light-dark(#f6f7f8, #161617));
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -4261,11 +4262,11 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__dl[data-op='add'] {
-  background: rgb(var(--yl-add-rgb) / 8%);
+  background: var(--th-added-fill, rgb(var(--yl-add-rgb) / 8%));
 }
 
 .yl-vis__dl[data-op='del'] {
-  background: rgb(var(--yl-del-rgb) / 7%);
+  background: var(--th-removed-fill, rgb(var(--yl-del-rgb) / 7%));
 }
 
 .yl-vis__dn {
@@ -4343,7 +4344,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__tag[data-weight='2'] {
-  background: light-dark(#e7e8eb, rgb(255 255 255 / 11%));
+  background: var(--th-fill, light-dark(#e7e8eb, rgb(255 255 255 / 11%)));
   color: var(--nd-text);
 }
 
@@ -4532,7 +4533,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 4px 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: light-dark(#f6f7f8, rgb(255 255 255 / 4%));
+  background: var(--th-well, light-dark(#f6f7f8, rgb(255 255 255 / 4%)));
 }
 
 .yl-vis__qline {
@@ -4617,7 +4618,7 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-vis__card-item {
   padding: 7px 9px;
   border-bottom: 0.5px solid var(--yl-seam);
-  border-radius: 9px;
+  border-radius: calc(9px * var(--th-round, 1));
   corner-shape: squircle;
   background: var(--yl-paper);
   background-clip: padding-box;
@@ -4708,7 +4709,7 @@ html[data-render='soft'] .yl-thread__scroll {
   position: absolute;
   top: 0;
   height: 100%;
-  background: light-dark(#fff, #28282a);
+  background: var(--th-raised, light-dark(#fff, #28282a));
   transition:
     translate 340ms var(--nd-glide),
     scale 340ms var(--nd-glide);
@@ -5059,7 +5060,7 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 1px solid rgb(var(--yl-fg) / 10%);
   border-radius: 9px;
   corner-shape: squircle;
-  background: light-dark(#e7e8eb, #262628);
+  background: var(--th-fill, light-dark(#e7e8eb, #262628));
   background-clip: border-box;
   box-sizing: border-box;
 }
@@ -5311,7 +5312,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-navrail__mark[data-on] {
   width: 11px;
-  background: var(--nd-text);
+  background: var(--th-mark, var(--nd-text));
   opacity: 0.6;
 }
 
@@ -5386,9 +5387,9 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__opt[aria-checked='true'] {
-  background: var(--nd-text);
+  background: var(--th-action, var(--nd-text));
   box-shadow: none;
-  color: var(--yl-on-ink);
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .yl-vis__opt:disabled:not([aria-checked='true']) {
@@ -5409,8 +5410,8 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
   font: 550 12.5px / 1 var(--font-ui);
   cursor: pointer;
   transition: opacity 140ms ease;
@@ -5423,7 +5424,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
 .yl-thread__col ::selection {
-  background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
+  background: var(--th-selection, light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%)));
 }
 
 /* Under an answer, the first control's icon sits on the text's left edge (its button hangs 6px

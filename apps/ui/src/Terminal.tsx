@@ -5,6 +5,7 @@ import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
 import { host } from './host'
 import { PRODUCT_NAME } from './product'
+import { terminalPaint } from './features/themes/store'
 import { onLook, shownLook, type Look } from './theme'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
@@ -57,8 +58,27 @@ const DARK: ITheme = {
   brightWhite: '#f4f4f5',
 }
 
-export const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
-export const TERMINAL_FONT = FONT
+const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
+
+/** The terminal's colours and font in a look: the app's own, or the person's theme's. */
+export function terminalLook(look: Look = shownLook()): { theme: ITheme; fontFamily: string } {
+  const paint = terminalPaint(look)
+  return {
+    theme: paint?.theme ?? THEMES[look],
+    fontFamily: paint?.font ? `"${paint.font}", ${FONT}` : FONT,
+  }
+}
+
+/** Draws an open terminal in the look on the page; a new font changes how much fits in it. */
+export function followLook(term: XTerm, refit: () => void) {
+  return onLook((look) => {
+    const { theme, fontFamily } = terminalLook(look)
+    term.options.theme = theme
+    if (term.options.fontFamily === fontFamily) return
+    term.options.fontFamily = fontFamily
+    refit()
+  })
+}
 
 /**
  * Keys the terminal leaves to the app. xterm turns a key it knows into input for the shell and
@@ -105,7 +125,7 @@ export function Terminal({
     let disposed = false
     let unmount = () => {}
 
-    void document.fonts.load(`12px ${FONT}`).finally(() => {
+    void document.fonts.load(`12px ${terminalLook().fontFamily}`).finally(() => {
       if (disposed) return
       const made = mount(container, { id, cwd, run }, (code) => exit.current?.(code))
       term.current = made.term
@@ -138,7 +158,7 @@ function mount(
   onExit: (code: number) => void,
 ) {
   const term = new XTerm({
-    fontFamily: FONT,
+    ...terminalLook(),
     fontSize: 12,
     lineHeight: 1.35,
     cursorBlink: true,
@@ -146,7 +166,6 @@ function mount(
     cursorWidth: 2,
     scrollback: 5000,
     allowProposedApi: false,
-    theme: THEMES[shownLook()],
   })
   // false: xterm skips the key and it goes on to the window's own shortcuts.
   term.attachCustomKeyEventHandler((e) => !leftToApp(e))
@@ -169,9 +188,7 @@ function mount(
     })
   })
   resizeObserver.observe(container)
-  const stopLook = onLook((look) => {
-    term.options.theme = THEMES[look]
-  })
+  const stopLook = followLook(term, () => fit.fit())
 
   const teardown = () => {
     stopLook()

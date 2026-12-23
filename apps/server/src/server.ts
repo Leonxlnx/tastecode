@@ -107,6 +107,8 @@ import {
   SimulatorMcpServer,
 } from './simulator/mcp.js'
 import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
+import { createThemeTools } from './theme-tools.js'
+import { ThemeLibrary } from './themes.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
@@ -460,6 +462,11 @@ export function startServer(
       else void service.startBackgroundRefresh()
       return service
     }))
+  // Read and watched from the first ask on (ThemeLibrary): a start pays nothing for it.
+  const themes = new ThemeLibrary({
+    folder: path.join(simulatorDataRoot, 'themes'),
+    changed: (change) => push.broadcast('themes.changed', change),
+  })
   const streamQuiet = new StreamQuiet()
   cliProbe.waitBeforeReads(() => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS))
   const orchestrator = new Orchestrator(store, {
@@ -501,6 +508,7 @@ export function startServer(
     appTools: {
       read: (caller, signal) => appCommands.read(caller.threadId, signal),
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
+      themes: createThemeTools(themes, appCommands),
     },
     // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
     // Only the desktop app's own server has it: without the window token (`pnpm dev`,
@@ -2869,6 +2877,22 @@ export function startServer(
         return settings
       }
 
+      case 'themes.list':
+        return themes.list()
+
+      case 'themes.save':
+        return { theme: await themes.save(parseParams(method, params)) }
+
+      case 'themes.duplicate':
+        return { theme: await themes.duplicate(parseParams(method, params)) }
+
+      case 'themes.delete':
+        await themes.delete(parseParams(method, params).id)
+        return {}
+
+      case 'themes.picture':
+        return themes.picture(parseParams(method, params))
+
       case 'schedules.list':
         return { schedules: schedules.list() }
 
@@ -2979,6 +3003,7 @@ export function startServer(
       schedulesClosed = true
       checkpointsClosing.abort()
       schedules.dispose()
+      themes.close()
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()

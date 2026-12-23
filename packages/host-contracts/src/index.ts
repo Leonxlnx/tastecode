@@ -39,6 +39,7 @@ import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
 import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 import type { TasksClientMessage, TasksHostMessage } from './tasks-extra'
+import type { ThemesClientMessage, ThemesHostMessage } from './themes-extra'
 import type { ParallelClientMessage, ParallelHostMessage } from './parallel-extra'
 
 export * from './agents-extra'
@@ -72,6 +73,7 @@ export * from './usage-extra'
 export * from './composer-extra'
 export * from './schedules-extra'
 export * from './tasks-extra'
+export * from './themes-extra'
 export * from './profile-extra'
 export * from './parallel-extra'
 
@@ -252,6 +254,7 @@ export type ClientMessage =
   | DevicesClientMessage
   | ComputerClientMessage
   | SchedulesClientMessage
+  | ThemesClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
   | ImportsClientMessage
@@ -385,6 +388,7 @@ export type HostMessage =
   | DevicesHostMessage
   | ComputerHostMessage
   | SchedulesHostMessage
+  | ThemesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
   | BackgroundHostMessage
@@ -834,6 +838,9 @@ export type DesktopBridge = {
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
+  /** The ground each look's theme gives the window, kept for the next start; a look that is not
+      named has the app's own. Missing in a desktop app from before themes. */
+  grounds?(colours: { dark?: string; light?: string }): void
   frame: {
     minimize(): void
     toggleMaximize(): void

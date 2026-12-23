@@ -30,6 +30,7 @@ export type LuneriBridge = {
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
   theme(source: LuneriTheme): Promise<boolean>
+  grounds?(colours: { dark?: string; light?: string }): void
   frame: {
     minimize(): void
     toggleMaximize(): void
@@ -142,6 +143,7 @@ export function createLuneriBridge(): LuneriBridge {
       })
     },
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,
+    grounds: (colours) => ipcRenderer.send(C.grounds, colours),
     frame: {
       minimize: () => ipcRenderer.send(C.minimize),
       toggleMaximize: () => ipcRenderer.send(C.toggleMaximize),

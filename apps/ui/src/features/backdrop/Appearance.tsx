@@ -9,12 +9,12 @@ import {
   type ReactNode,
 } from 'react'
 import { Heading, Segments, Toggle } from '../../Settings'
+import { ChevronIcon } from '../../pages/NavIcons'
 import { SwapText } from '../../pages/SwapText'
 import {
   BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
-  onGradient,
   presetOf,
   sameBackdrop,
   setBackdrop,
@@ -39,73 +39,50 @@ import {
   usePictureLook,
 } from './picture'
 import { BackdropEffect } from './BackdropEffect'
-import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
+import { GRADIENT_PICTURES, GradientBackdrop } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
-import { useHomeLook } from '../home/config'
 import { HomeSetting } from '../home/HomeSetting'
+import { useEditing } from '../themes/editor'
+import {
+  setOwnBackground,
+  setSlider,
+  useShownLook,
+  useSliderValues,
+  useThemeProblems,
+  useThemeWallpaper,
+} from '../themes'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
 /**
- * Settings › Appearance: the New chat page (features/home/HomeSetting.tsx) and, for the quiet one,
- * the background behind it. Its own arcs (the default) and the gradient are a choice alone; the
- * animated one comes with Sable's choices
+ * Settings › Appearance, under the themes: the New chat page (features/home/HomeSetting.tsx) and
+ * what stands behind it. The gradient has its framings; the animated one comes with Sable's choices
  * (Settings › Appearance › Background there): a live miniature whose focus point can be dragged,
  * the presets, and every part of the look. Changes show at once and are kept at once. The fields
  * here exist only while this page is open, and stop with it like any other.
  */
-/** One short line under the chosen background and effect: what a person gets. */
-const SOURCE_HINT: Record<BackdropSource, string> = {
-  bands: 'The page’s own colours, turned down.',
-  gradient: 'The colours of the app’s icon.',
-  pattern: 'A slowly moving pattern.',
-  picture: 'A picture of yours.',
-  off: 'The plain dark page.',
-}
-const EFFECT_HINT: Record<EffectKind, string> = {
-  none: '',
-  grain: 'A fine film grain.',
-  dither: 'Dots in the picture’s own colours.',
-  drift: 'The light on the ring breathes slowly.',
-}
-
 export function Appearance() {
   const cfg = useBackdrop()
-  const home = useHomeLook()
   // TasteCode's: an amount of 0 draws nothing (shownSource), so the switch says off then. Taking
   // the amount down to 0 turns it off and keeps the strength it had, which turning it on
   // brings back; a 0 kept from before comes back at the default strength.
-  const source = shownSource(cfg)
-  const on = source === 'pattern'
-  const custom = cfg.colour === 'custom'
-  const behind = onGradient(cfg.source) && (
-    <Toggle
-      label="Behind open chats"
-      detail="The app’s colours, very quiet, behind what you read."
-      on={cfg.behindChats}
-      onChange={(behindChats) => setBackdrop({ behindChats })}
-    />
-  )
-  // The chats' own page has no background to choose: what is set here would show nowhere on it.
-  if (home === 'bands')
-    return (
-      <>
-        <HomeSetting />
-        {behind && (
-          <div className="yl-set__sheet">
-            <div className="yl-set__card yl-bg__card">{behind}</div>
-          </div>
-        )}
-      </>
-    )
+  // A theme with a wallpaper of its own is one more choice, and the one that stands until the
+  // person takes another.
+  const { wallpaper, used } = useThemeWallpaper()
+  // Its editor has the same sliders, beside this page.
+  const editing = useEditing()
+  const stoppedFor = useStoppedWallpaper()
+  const own = shownSource(cfg)
+  const source = used ? 'theme' : own
+  const effect = own === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect
   return (
     <>
       <HomeSetting />
       <Heading title="Background">
         <button
           className="yl-set__btn"
-          disabled={sameBackdrop(cfg, DEFAULT_BACKDROP)}
+          disabled={used || sameBackdrop(cfg, DEFAULT_BACKDROP)}
           onClick={() => setBackdrop(DEFAULT_BACKDROP)}
         >
           Reset
@@ -113,12 +90,13 @@ export function Appearance() {
       </Heading>
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
-          {(cfg.source === 'gradient' || cfg.source === 'picture') && <LivePreview cfg={cfg} />}
           <div className="yl-bg__row yl-bg__row--choice">
-            <Segments<BackdropSource>
+            <Segments<BackdropSource | 'theme'>
               label="Background"
               value={source}
-              onChange={(next) =>
+              onChange={(next) => {
+                if (wallpaper) setOwnBackground(next !== 'theme')
+                if (next === 'theme') return
                 setBackdrop(
                   next === 'pattern'
                     ? {
@@ -127,8 +105,9 @@ export function Appearance() {
                       }
                     : { source: next },
                 )
-              }
+              }}
               options={[
+                ...(wallpaper ? [{ id: 'theme' as const, label: 'Theme' }] : []),
                 { id: 'bands', label: 'Bands' },
                 { id: 'gradient', label: 'Gradient' },
                 { id: 'pattern', label: 'Pattern' },
@@ -137,9 +116,35 @@ export function Appearance() {
               ]}
             />
           </div>
-          <p className="yl-bg__hint yl-bg__hint--choice">{SOURCE_HINT[source]}</p>
-          {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
-          {cfg.source === 'gradient' && (
+          {used && stoppedFor && <p className="yl-bg__hint">{stoppedFor}</p>}
+          {used && !editing && <ThemeSliders />}
+          {source === 'gradient' && <LookTiles value={cfg.look} />}
+          {source === 'picture' && <PicturePreview cfg={cfg} />}
+          {source === 'picture' && <PictureRows />}
+          {(source === 'gradient' || source === 'picture') && (
+            <Row label="Effect">
+              <Segments<EffectKind>
+                label="Effect"
+                // The gradient moves by itself (Motion); Drift is for a picture.
+                value={effect}
+                onChange={(effect) => setBackdrop({ effect })}
+                options={[
+                  { id: 'none', label: 'None' },
+                  { id: 'grain', label: 'Grain' },
+                  { id: 'dither', label: 'Dither' },
+                  ...(source === 'picture' ? [{ id: 'drift' as const, label: 'Drift' }] : []),
+                ]}
+              />
+            </Row>
+          )}
+          {(source === 'gradient' || source === 'picture') && effect !== 'none' && (
+            <Slider
+              label="Effect amount"
+              value={cfg.effectAmount}
+              onChange={(effectAmount) => setBackdrop({ effectAmount })}
+            />
+          )}
+          {source === 'gradient' && (
             <Toggle
               label="Motion"
               detail="Moves slowly, and shows when an agent starts or finishes."
@@ -147,168 +152,115 @@ export function Appearance() {
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
-          {behind}
+          {source === 'gradient' && (
+            <Toggle
+              label="Behind chats"
+              detail="A quiet version of it behind every chat."
+              on={cfg.behindChats}
+              onChange={(behindChats) => setBackdrop({ behindChats })}
+            />
+          )}
+          {source === 'pattern' && <Preview cfg={cfg} />}
+          {source === 'pattern' && <Presets cfg={cfg} />}
+          {source === 'pattern' && <FineTuning cfg={cfg} />}
         </div>
       </div>
-      {cfg.source === 'picture' && (
-        <div className="yl-set__sheet">
-          <div className="yl-set__card yl-bg__card">
-            <PictureRows />
-          </div>
-        </div>
-      )}
-      {(cfg.source === 'gradient' || cfg.source === 'picture') && (
-        <div className="yl-set__sheet">
-          <div className="yl-set__card yl-bg__card">
-            <Row label="Effect">
-              <Segments<EffectKind>
-                label="Effect"
-                // The gradient moves by itself (Motion); Drift is for a picture.
-                value={cfg.source === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect}
-                onChange={(effect) => setBackdrop({ effect })}
-                options={[
-                  { id: 'none', label: 'None' },
-                  { id: 'grain', label: 'Grain' },
-                  { id: 'dither', label: 'Dither' },
-                  ...(cfg.source === 'picture' ? [{ id: 'drift' as const, label: 'Drift' }] : []),
-                ]}
-              />
-            </Row>
-            {cfg.effect !== 'none' && !(cfg.source === 'gradient' && cfg.effect === 'drift') && (
-              <p className="yl-bg__hint">
-                {cfg.effect === 'drift' && cfg.source === 'picture'
-                  ? 'Your picture turns very slowly.'
-                  : EFFECT_HINT[cfg.effect]}
-              </p>
-            )}
-            {cfg.effect !== 'none' && !(cfg.source === 'gradient' && cfg.effect === 'drift') && (
-              <Slider
-                label="Effect amount"
-                value={cfg.effectAmount}
-                onChange={(effectAmount) => setBackdrop({ effectAmount })}
-              />
-            )}
-          </div>
-        </div>
-      )}{' '}
-      {on && (
-        <>
-          <div className="yl-set__sheet">
-            <div className="yl-set__card yl-bg__card">
-              <Preview cfg={cfg} />
-              <Presets cfg={cfg} />
-            </div>
-          </div>
-
-          <Heading title="Look" />
-          <div className="yl-set__sheet">
-            <div className="yl-set__card">
-              <Row label="Pattern">
-                <Segments<BackdropPattern>
-                  label="Pattern"
-                  value={cfg.pattern}
-                  onChange={(pattern) => setBackdrop({ pattern })}
-                  options={[
-                    { id: 'streaks', label: 'Streaks' },
-                    { id: 'tubes', label: 'Tubes' },
-                    { id: 'tiles', label: 'Tiles' },
-                    { id: 'aurora', label: 'Aurora' },
-                  ]}
-                />
-              </Row>
-              <Row label="Style">
-                <Segments<BackdropStyle>
-                  label="Style"
-                  value={cfg.style}
-                  onChange={(style) => setBackdrop({ style })}
-                  options={[
-                    { id: 'dither', label: 'Dither' },
-                    { id: 'ascii', label: 'ASCII' },
-                    { id: 'halftone', label: 'Halftone' },
-                    { id: 'soft', label: 'Soft' },
-                  ]}
-                />
-              </Row>
-              <Row label="Colour">
-                <Segments<BackdropColour>
-                  label="Colour"
-                  value={cfg.colour}
-                  onChange={(colour) => setBackdrop({ colour })}
-                  options={[
-                    { id: 'ember', label: 'Ember' },
-                    { id: 'iris', label: 'Iris' },
-                    { id: 'mint', label: 'Mint' },
-                    { id: 'forest', label: 'Forest' },
-                    { id: 'spectrum', label: 'Spectrum' },
-                    { id: 'mono', label: 'Mono' },
-                    { id: 'custom', label: 'Custom' },
-                  ]}
-                />
-              </Row>
-              {custom && (
-                <Stepper
-                  label="Hue"
-                  value={cfg.hue}
-                  max={360}
-                  step={15}
-                  unit="°"
-                  onChange={(hue) => setBackdrop({ hue })}
-                />
-              )}
-              {custom && (
-                <Stepper
-                  label="Saturation"
-                  value={cfg.saturation}
-                  onChange={(saturation) => setBackdrop({ saturation })}
-                />
-              )}
-            </div>
-          </div>
-
-          <Heading title="Motion and strength" />
-          <div className="yl-set__sheet">
-            <div className="yl-set__card">
-              <Stepper
-                label="Amount"
-                value={cfg.amount}
-                onChange={(amount) => setBackdrop(amount > 0 ? { amount } : { source: 'off' })}
-              />
-              <Stepper
-                label="Reach"
-                value={cfg.reach}
-                onChange={(reach) => setBackdrop({ reach })}
-              />
-              <Stepper
-                label="Detail"
-                value={cfg.detail}
-                onChange={(detail) => setBackdrop({ detail })}
-              />
-              <Stepper
-                label="Speed"
-                value={cfg.speed}
-                onChange={(speed) => setBackdrop({ speed })}
-              />
-              {DIRECTIONAL.includes(cfg.pattern) && (
-                <Stepper
-                  label="Angle"
-                  value={cfg.angle}
-                  max={180}
-                  step={15}
-                  unit="°"
-                  onChange={(angle) => setBackdrop({ angle })}
-                />
-              )}
-              <Toggle
-                label="Follow the pointer"
-                detail="The light leans toward the pointer and trails it."
-                on={cfg.react}
-                onChange={(react) => setBackdrop({ react })}
-              />
-            </div>
-          </div>
-        </>
-      )}
     </>
+  )
+}
+
+/** Every part of the pattern by itself, folded away: a preset is all most people want. */
+function FineTuning({ cfg }: { cfg: BackdropConfig }) {
+  return (
+    <details className="yl-bg__fine">
+      <summary className="yl-bg__row">
+        <span className="yl-set__label">Fine tuning</span>
+        <ChevronIcon size={14} />
+      </summary>
+      <Row label="Pattern">
+        <Segments<BackdropPattern>
+          label="Pattern"
+          value={cfg.pattern}
+          onChange={(pattern) => setBackdrop({ pattern })}
+          options={[
+            { id: 'streaks', label: 'Streaks' },
+            { id: 'tubes', label: 'Tubes' },
+            { id: 'tiles', label: 'Tiles' },
+            { id: 'aurora', label: 'Aurora' },
+          ]}
+        />
+      </Row>
+      <Row label="Style">
+        <Segments<BackdropStyle>
+          label="Style"
+          value={cfg.style}
+          onChange={(style) => setBackdrop({ style })}
+          options={[
+            { id: 'dither', label: 'Dither' },
+            { id: 'ascii', label: 'ASCII' },
+            { id: 'halftone', label: 'Halftone' },
+            { id: 'soft', label: 'Soft' },
+          ]}
+        />
+      </Row>
+      <Row label="Colour">
+        <Segments<BackdropColour>
+          label="Colour"
+          value={cfg.colour}
+          onChange={(colour) => setBackdrop({ colour })}
+          options={[
+            { id: 'ember', label: 'Ember' },
+            { id: 'iris', label: 'Iris' },
+            { id: 'mint', label: 'Mint' },
+            { id: 'forest', label: 'Forest' },
+            { id: 'spectrum', label: 'Spectrum' },
+            { id: 'mono', label: 'Mono' },
+            { id: 'custom', label: 'Custom' },
+          ]}
+        />
+      </Row>
+      {cfg.colour === 'custom' && (
+        <Stepper
+          label="Hue"
+          value={cfg.hue}
+          max={360}
+          step={15}
+          unit="°"
+          onChange={(hue) => setBackdrop({ hue })}
+        />
+      )}
+      {cfg.colour === 'custom' && (
+        <Stepper
+          label="Saturation"
+          value={cfg.saturation}
+          onChange={(saturation) => setBackdrop({ saturation })}
+        />
+      )}
+      <Stepper
+        label="Amount"
+        value={cfg.amount}
+        onChange={(amount) => setBackdrop(amount > 0 ? { amount } : { source: 'off' })}
+      />
+      <Stepper label="Reach" value={cfg.reach} onChange={(reach) => setBackdrop({ reach })} />
+      <Stepper label="Detail" value={cfg.detail} onChange={(detail) => setBackdrop({ detail })} />
+      <Stepper label="Speed" value={cfg.speed} onChange={(speed) => setBackdrop({ speed })} />
+      {DIRECTIONAL.includes(cfg.pattern) && (
+        <Stepper
+          label="Angle"
+          value={cfg.angle}
+          max={180}
+          step={15}
+          unit="°"
+          onChange={(angle) => setBackdrop({ angle })}
+        />
+      )}
+      <Toggle
+        label="Follow the pointer"
+        detail="The light leans toward the pointer and trails it."
+        on={cfg.react}
+        onChange={(react) => setBackdrop({ react })}
+      />
+    </details>
   )
 }
 
@@ -326,6 +278,8 @@ export function AppearanceNavIcon({ size = 16 }: { size?: number }) {
 
 /** The gradient's framings as small pictures of themselves, one to choose. */
 function LookTiles({ value }: { value: GradientLook }) {
+  // By day the page draws them pale, which the kept pictures do not show.
+  const day = useShownLook() === 'light'
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const at = Math.max(
     0,
@@ -354,7 +308,13 @@ function LookTiles({ value }: { value: GradientLook }) {
           className="yl-bg__look"
           onClick={() => setBackdrop({ look: one.id })}
         >
-          <img src={GRADIENT_PICTURES[one.id]} alt="" draggable={false} />
+          <span className="yl-bg__look-picture">
+            {day ? (
+              <GradientBackdrop look={one.id} />
+            ) : (
+              <img src={GRADIENT_PICTURES[one.id]} alt="" draggable={false} />
+            )}
+          </span>
           <span>{one.label}</span>
         </button>
       ))}
@@ -654,19 +614,46 @@ function PictureRows() {
 
 // ── the live result and the sliders ──
 
-/** The page's backdrop as it is now (the gradient or the picture, with its effect), small. */
-function LivePreview({ cfg }: { cfg: BackdropConfig }) {
-  const pictureUrl = usePictureUrl()
-  const gradient = cfg.source === 'gradient'
+/** Why the theme's wallpaper is not drawn, in a sentence; nothing while it is. */
+function useStoppedWallpaper(): string | undefined {
+  const { wallpaper } = useThemeWallpaper()
+  const problems = useThemeProblems()
+  if (!wallpaper || wallpaper.kind === 'colour') return undefined
+  const file = wallpaper.kind === 'program' ? wallpaper.program : wallpaper.picture
+  const found = problems.find((one) => one.kind === 'error' && one.file === file)
+  // A mistake in a line is for whoever writes the program; the person hears what it means.
+  return found?.key === undefined
+    ? found?.reason
+    : 'Your theme’s wallpaper has a mistake in it, so its plain colour is shown.'
+}
+
+/** The numbers a theme's wallpaper program lets people move. */
+function ThemeSliders() {
+  const { theme, wallpaper } = useThemeWallpaper()
+  const values = useSliderValues(theme, useShownLook())
+  if (wallpaper?.kind !== 'program') return null
+  return wallpaper.sliders.map((one) => (
+    <Slider
+      key={one.name}
+      label={one.label}
+      value={values[one.name] ?? one.value}
+      min={one.min}
+      max={one.max}
+      step={one.step}
+      unit=""
+      onChange={(value) => setSlider(theme.id, one.name, value === one.value ? undefined : value)}
+    />
+  ))
+}
+
+/** The page with the picture behind it as it is now, brightness, blur and effect included. */
+function PicturePreview({ cfg }: { cfg: BackdropConfig }) {
+  const url = usePictureUrl()
+  if (!url) return null
   return (
     <div className="yl-bg__preview yl-bg__preview--live" aria-hidden>
-      {gradient ? <GradientBackdrop look={cfg.look} /> : <PictureBackdrop url={pictureUrl} />}
-      <BackdropEffect
-        effect={cfg.effect}
-        amount={cfg.effectAmount}
-        src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
-        fit={gradient ? 'stretch' : 'cover'}
-      />
+      <PictureBackdrop url={url} />
+      <BackdropEffect effect={cfg.effect} amount={cfg.effectAmount} src={url} fit="cover" />
       <div className="yl-bg__mini">
         <i className="yl-bg__mini-list" />
         <i className="yl-bg__mini-box" />
@@ -675,15 +662,23 @@ function LivePreview({ cfg }: { cfg: BackdropConfig }) {
   )
 }
 
-/** A continuous value 0-100: a slider with its number beside it. */
+/** A continuous value, 0-100 unless told: a slider with its number beside it. */
 function Slider({
   label,
   value,
   onChange,
+  min = 0,
+  max = 100,
+  step = 1,
+  unit = ' %',
 }: {
   label: string
   value: number
   onChange: (value: number) => void
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
 }) {
   return (
     <div className="yl-bg__row">
@@ -691,15 +686,18 @@ function Slider({
       <span className="yl-bg__slide">
         <input
           type="range"
-          min={0}
-          max={100}
-          step={1}
+          min={min}
+          max={max}
+          step={step}
           value={value}
           aria-label={label}
-          style={{ '--yl-slide': value / 100 } as CSSProperties}
+          style={{ '--yl-slide': (value - min) / (max - min) } as CSSProperties}
           onChange={(e) => onChange(Number(e.currentTarget.value))}
         />
-        <span className="yl-bg__value">{value} %</span>
+        <span className="yl-bg__value">
+          {Number(value.toFixed(3))}
+          {unit}
+        </span>
       </span>
     </div>
   )

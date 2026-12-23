@@ -26,7 +26,6 @@ export type SearchEntry = {
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
-    { label: 'Appearance', words: 'theme dark light system mode colour' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
     { label: 'Chat', words: 'composer message' },
@@ -36,12 +35,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'New chat page', words: 'home start chats quiet list wallpaper' },
-    {
-      label: 'Colours',
-      words: 'colors palette logo ocean forest sunset amber rose lavender',
-      behind: 'New chat page',
-    },
+    { label: 'Theme', words: 'appearance dark light system mode colour look' },
+    { label: 'Make your own', words: 'theme custom editor colours font corners' },
+    { label: 'High contrast', words: 'theme accessibility readable' },
+    { label: 'New chat page', words: 'home start chats bands quiet list wallpaper' },
     {
       label: 'Background',
       words: 'wallpaper backdrop gradient animated pattern picture image photo',
@@ -58,18 +55,16 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       behind: 'New chat page',
     },
     {
-      label: 'Behind open chats',
+      label: 'Behind chats',
       words: 'chat wallpaper gradient quiet background',
       behind: 'New chat page',
     },
     { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
-    { label: 'Look', words: 'pattern style colour hue saturation', behind: 'New chat page' },
     {
-      label: 'Motion and strength',
-      words: 'speed amount reach detail angle',
+      label: 'Fine tuning',
+      words: 'pattern style colour hue saturation speed amount reach detail angle pointer mouse',
       behind: 'New chat page',
     },
-    { label: 'Follow the pointer', words: 'mouse cursor', behind: 'New chat page' },
   ],
   agents: [
     { label: 'Agents', words: 'accounts providers claude codex grok plan' },

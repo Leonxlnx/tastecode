@@ -38,6 +38,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { DemoThemes } from './demo-themes.js'
 
 /**
  * An in-memory stand-in for the local server, for the design sandbox. It
@@ -917,7 +918,14 @@ export class DemoServer {
       if (!found) throw new Error('This provider is not part of the design sandbox.')
       return found
     }
+    const themes = new DemoThemes((channel, data) => this.#push(channel, data))
     return {
+      'themes.list': () => themes.list(),
+      'themes.save': (asked) => themes.save(asked),
+      'themes.duplicate': (asked) => themes.duplicate(asked),
+      'themes.delete': (asked) => themes.delete(asked),
+      'themes.picture': (asked) => themes.picture(asked),
+
       'system.info': () => ({
         serverVersion: '0.5.0-sandbox',
         protocolVersion: PROTOCOL_VERSION,

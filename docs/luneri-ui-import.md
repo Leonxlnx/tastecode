@@ -1270,6 +1270,25 @@ place is ours (`settings/place.ts`).
 - `Palette.tsx`: `quiet` items come only once you type. `pages/NewDesign.tsx`: "Run <script>"
   among its actions.
 
+### `apps/ui/src`: themes people write themselves (2026-12-22, themes)
+
+A theme's sheet (`@harness/themes`, ours; `features/themes`, ours) sets the `--yl-*` and `--nd-*`
+tokens. A colour a rule wrote out is now `var(--th-<name>, <his value>)`; without a theme nothing
+sets a `--th-*` name, so every value is still his (`features/themes/syntax-look.test.ts`). A new
+fixed colour of his gets the same treatment.
+
+- `styles/desktop.css`, `chat.css`, `panel.css`, `effort.css`: fills, lines, hovers, knobs, picture
+  grounds, the main surface's 24px corner and the prompt bar's edge and tray. Solid buttons and
+  switches that stood on `--nd-text` and `--yl-on-ink` ask for `--th-action`, `--th-on-action` and
+  `--th-action-hover` first; the send button does not.
+- `Terminal.tsx`: `terminalLook` gives the engine a theme's colours and code font, `followLook` keeps
+  an open terminal in them. `settings/SignInScreen.tsx` uses both.
+- `chat/Mermaid.tsx`, `chat/mermaid-engine.ts`: a drawing is kept by look and theme.
+- `panel/CodeEditor.tsx`: the highlight colours ask for `--th-code-*` first.
+- `theme.ts`: `onLookChoice` and `repaintLook`, for whoever draws by hand. `main.tsx`:
+  `startThemes()` after `startTheme()`. `public/theme-start.js` puts the kept sheet on the page.
+- `chat/items.tsx`: the Undo row names a theme when that is what an agent changed.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

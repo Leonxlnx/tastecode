@@ -136,6 +136,8 @@ import { ChatBackdrop } from '../features/backdrop/home'
 import { onGradient, useBackdrop } from '../features/backdrop/config'
 import { homeLeaves } from '../features/home/flight'
 import { Home } from '../features/home/Home'
+import { useEditing } from '../features/themes/editor'
+import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
@@ -173,6 +175,7 @@ const railFade = (open: number) => {
 }
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
+const ThemeEditor = lazy(() => import('../features/themes/ThemeEditor'))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
 const Waiting = lazy(() =>
   import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
@@ -263,7 +266,7 @@ export function NewDesign() {
     panelSliding.current?.()
     root.style.removeProperty('--yl-panel-now')
     const inset = cssPx('--nd-card-inset', 8)
-    const room = window.innerWidth - railBox.width
+    const room = window.innerWidth - railBox.width - cssPx('--yl-side', 0)
     const from = column.getBoundingClientRect().left - railBox.right
     const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
     const to = wide ? (railOpen ? 0 : inset) : room - fit - inset
@@ -596,6 +599,23 @@ export function NewDesign() {
     onboardSeen.current = onboardAsked
     go('new-chat')
   })
+  // A theme that is edited (features/themes/ThemeEditor.tsx) stands beside the page it is seen on: New
+  // chat, which has its wallpaper. From there the person goes wherever they want to look.
+  const editing = useEditing()
+  const wasEditing = useRef(editing)
+  useEffect(() => {
+    if (editing === wasEditing.current) return
+    wasEditing.current = editing
+    if (editing) go('new-chat')
+  })
+  const askAgent = (words: string, frames = 12): void => {
+    go('new-chat')
+    requestAnimationFrame(() => {
+      const box = shownChatBox(shell.current)
+      if (box) addWords(box, words)
+      else if (frames > 0) askAgent(words, frames - 1)
+    })
+  }
   const openProfile = () => {
     if (active === 'profile') return
     if (panel.open && panel.wide) setWide(false)
@@ -713,7 +733,11 @@ export function NewDesign() {
     const inset = cssPx('--nd-card-inset', 8)
     const startX = e.clientX
     const startW = slide.getBoundingClientRect().width - inset
-    const room = window.innerWidth - (rail.current?.getBoundingClientRect().width ?? 0) - 460
+    const room =
+      window.innerWidth -
+      (rail.current?.getBoundingClientRect().width ?? 0) -
+      cssPx('--yl-side', 0) -
+      460
     const most = Math.max(PANEL_WIDTH.min, Math.min(PANEL_WIDTH.max, room))
     let width = startW
     root.dataset['resizing'] = ''
@@ -1105,6 +1129,7 @@ export function NewDesign() {
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
+      data-editing={editing ? '' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >
       <aside
@@ -1413,6 +1438,11 @@ export function NewDesign() {
         <RightPanelIcon />
         <Tip label={panel.open ? 'Close panel' : 'Open panel'} keys={RIGHT_PANEL_KEYS} end />
       </button>
+      {editing && (
+        <Suspense fallback={null}>
+          <ThemeEditor onAsk={askAgent} onDeleted={() => openSettings('appearance')} />
+        </Suspense>
+      )}
       <WindowControls />
       {peek && (
         <span className="nd-top__icon nd-toggle-ghost" aria-hidden>

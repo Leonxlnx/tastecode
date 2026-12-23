@@ -1,0 +1,142 @@
+/**
+ * What an editor changes in a theme's file, as plain steps from one file to the next: a colour of
+ * one look, a font, the wallpaper, a second look. Everything a person or an agent wrote beside it
+ * stays as it stands. docs/THEMES.md says what the file holds.
+ */
+import type { ThemeSide } from '@harness/contracts'
+import { fromLch, hex, parseColour, toLch } from '@harness/themes'
+import type { Look } from '../../theme'
+
+/** A theme's file as it is read, whatever else somebody wrote in it. */
+export type ThemeFile = Readonly<Record<string, unknown>>
+export type Seed = 'base' | 'text' | 'accent'
+/** What a look holds; with both looks each has a block of its own, with one it stands at the top. */
+const OF_A_LOOK = ['base', 'text', 'accent', 'colors', 'wallpaper'] as const
+
+export const isRow = (value: unknown): value is ThemeFile =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A theme's text as a file to edit; nothing when it cannot be read. */
+export function fileOf(source: string): ThemeFile | undefined {
+  try {
+    const file: unknown = JSON.parse(source)
+    return isRow(file) ? file : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function put(row: ThemeFile, key: string, value: unknown): ThemeFile {
+  if (value !== undefined) return { ...row, [key]: value }
+  const { [key]: _gone, ...rest } = row
+  return rest
+}
+
+export function withValue(file: ThemeFile, look: Look, key: string, value: unknown): ThemeFile {
+  const block = file[look]
+  return isRow(block) ? { ...file, [look]: put(block, key, value) } : put(file, key, value)
+}
+
+/** What a look takes for a key: its own block's value, else the one at the top. */
+export const valueOf = (file: ThemeFile, look: Look, key: string): unknown => {
+  const block = file[look]
+  return (isRow(block) ? block[key] : undefined) ?? file[key]
+}
+
+export const withCorners = (file: ThemeFile, corners: number) =>
+  put(file, 'corners', corners === 1 ? undefined : corners)
+
+export function withFont(file: ThemeFile, kind: 'interface' | 'code', name: string | undefined) {
+  const fonts = put(isRow(file['fonts']) ? file['fonts'] : {}, kind, name)
+  return put(file, 'fonts', Object.keys(fonts).length > 0 ? fonts : undefined)
+}
+
+/** The wallpaper a file has for a look, or for the other one when it only has that. */
+export function wallpaperIn(file: ThemeFile, look: Look): ThemeFile | undefined {
+  const found = [look, 'dark' as const, 'light' as const]
+    .map((one) => valueOf(file, one, 'wallpaper'))
+    .find(isRow)
+  return found
+}
+
+/** A colour of a look. A plain ground behind the page is the page's own colour and goes with it. */
+export function withSeed(file: ThemeFile, look: Look, seed: Seed, colour: string): ThemeFile {
+  const next = withValue(file, look, seed, colour)
+  const wallpaper = valueOf(file, look, 'wallpaper')
+  const plain = isRow(wallpaper) && !wallpaper['program'] && !wallpaper['picture']
+  return seed === 'base' && plain ? withValue(next, look, 'wallpaper', { color: colour }) : next
+}
+
+/** Another wallpaper behind every look the theme has. */
+export function withWallpaper(
+  file: ThemeFile,
+  looks: readonly Look[],
+  make: (look: Look) => ThemeFile | undefined,
+): ThemeFile {
+  // One at the top is under both looks; it goes, or taking it from a block would bring it back.
+  let next = put(file, 'wallpaper', undefined)
+  for (const look of looks) next = withValue(next, look, 'wallpaper', make(look))
+  return next
+}
+
+/** Another value in the wallpaper of one look: its shade, or where a slider stands. */
+export function withWallpaperValue(
+  file: ThemeFile,
+  look: Look,
+  change: { shade: number } | { slider: string; value: number },
+): ThemeFile {
+  const wallpaper = valueOf(file, look, 'wallpaper')
+  if (!isRow(wallpaper)) return file
+  if ('shade' in change)
+    return withValue(file, look, 'wallpaper', { ...wallpaper, shade: change.shade })
+  const sliders = isRow(wallpaper['sliders']) ? wallpaper['sliders'] : {}
+  const slider = sliders[change.slider]
+  if (!isRow(slider)) return file
+  return withValue(file, look, 'wallpaper', {
+    ...wallpaper,
+    sliders: { ...sliders, [change.slider]: { ...slider, value: change.value } },
+  })
+}
+
+/** Where a look made from the other one starts: the same hues, day for night. */
+function turned(colour: string, to: { l: (l: number) => number; c: (c: number) => number }) {
+  const { l, c, h } = toLch(parseColour(colour)!)
+  return hex(fromLch({ l: to.l(l), c: to.c(c), h }))
+}
+const START = {
+  light: {
+    base: { l: () => 0.983, c: (c: number) => Math.min(c, 0.01) },
+    text: { l: () => 0.26, c: (c: number) => Math.min(c * 1.5, 0.03) },
+    accent: { l: (l: number) => Math.min(l, 0.52), c: (c: number) => c },
+  },
+  dark: {
+    base: { l: () => 0.19, c: (c: number) => Math.min(c * 1.5, 0.025) },
+    text: { l: () => 0.92, c: (c: number) => Math.min(c, 0.02) },
+    accent: { l: (l: number) => Math.max(l, 0.76), c: (c: number) => c },
+  },
+} as const
+
+/** Gives a theme with one look the other, made from the first. */
+export function withBothLooks(file: ThemeFile, have: Look, side: ThemeSide): ThemeFile {
+  const other = have === 'dark' ? 'light' : 'dark'
+  const start = START[other]
+  let top: ThemeFile = file
+  let first: ThemeFile = isRow(file[have]) ? file[have] : {}
+  for (const key of OF_A_LOOK) {
+    if (first[key] === undefined && file[key] !== undefined) first = { ...first, [key]: file[key] }
+    top = put(top, key, undefined)
+  }
+  const wallpaper = first['wallpaper']
+  return {
+    ...top,
+    look: 'both',
+    [have]: first,
+    [other]: {
+      base: turned(side.base, start.base),
+      text: turned(side.text, start.text),
+      accent: turned(side.accent, start.accent),
+      // Its still colour is the first look's own; without one it is the page's.
+      ...(isRow(wallpaper) ? { wallpaper: put(wallpaper, 'still', undefined) } : {}),
+    },
+  }
+}

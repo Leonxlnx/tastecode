@@ -68,6 +68,7 @@ import {
   SimulatorSessionSchema,
   SimulatorStateSchema,
 } from './simulator.js'
+import { themeChannels, themeMethods } from './themes.js'
 
 /**
  * The wire protocol between the desktop renderer, web client, and local core
@@ -3310,6 +3311,7 @@ export const methods = {
     params: z.object({ id: z.string().min(1).max(64) }),
     result: z.object({ threadId: z.string().min(1) }),
   },
+  ...themeMethods,
 } as const
 
 export type MethodName = keyof typeof methods
@@ -3511,6 +3513,7 @@ export const channels = {
   'simulator.opened': SimulatorOpenedEventSchema,
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
+  ...themeChannels,
 } as const
 
 export type ChannelName = keyof typeof channels

@@ -194,6 +194,17 @@ function ownToolWords(
         TOOL.appChange,
         `${oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
       )
+    case 'theme_list':
+      return words('read', TOOL.themeRead)
+    case 'theme_read':
+      return words('read', TOOL.themeRead, oneLine(str(fields['id']), 40))
+    case 'theme_write': {
+      const theme = fields['theme']
+      const name = typeof theme === 'object' && theme !== null && 'name' in theme ? theme.name : ''
+      return words('other', TOOL.themeWrite, oneLine(str(name) || str(fields['id']), 60))
+    }
+    case 'theme_use':
+      return words('other', TOOL.themeUse, oneLine(str(fields['id']), 40))
   }
   return undefined
 }
@@ -371,7 +382,7 @@ export function describe(
   }
 }
 
-/** The `changed` record of app_change's answer, wherever its envelope put it (text in JSON). */
+/** The record of an answer with a value before it, wherever its envelope put it (text in JSON). */
 function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown } | undefined {
   if (depth > 6 || value === null || value === undefined) return undefined
   if (typeof value === 'string') {
@@ -394,6 +405,8 @@ function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown
   const record = value as Record<string, unknown>
   if (record['changed'] && typeof record['changed'] === 'object')
     return record['changed'] as { key?: unknown; before?: unknown }
+  if (record['before'] && typeof record['before'] === 'object')
+    return { key: 'themes', before: JSON.stringify(record['before']) }
   for (const entry of Object.values(record)) {
     const found = changedIn(entry, depth + 1)
     if (found) return found
@@ -402,21 +415,23 @@ function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown
 }
 
 /**
- * A finished `app_change` of the app's own tools: the value its Undo puts back, read from the
- * tool's raw answer (`{"changed":{"key","before","after"}}`). Only this one tool's text is parsed,
- * once when its call completes.
+ * A finished `app_change` or `theme_use` of the app's own tools: the value its Undo puts back, read
+ * from the tool's raw answer (`{"changed":{"key","before","after"}}`, or the themes chosen
+ * `before`). Only these tools' text is parsed, once when their call completes.
  */
 function appUndo(
   name: string,
   text: string | undefined,
   status: Item['status'],
 ): { undo?: { key: string; value: string | boolean } } {
-  if (status !== 'completed' || !text || ownToolName(name) !== 'app_change') return {}
+  const own = ownToolName(name)
+  if (status !== 'completed' || !text || (own !== 'app_change' && own !== 'theme_use')) return {}
   const rest = text.slice(text.indexOf('\n') + 1)
   const changed = changedIn(parseJsonSequence(rest) ?? [])
   const before = changed?.before
   if (
     typeof changed?.key === 'string' &&
+    (own === 'theme_use') === (changed.key === 'themes') &&
     (typeof before === 'string' || typeof before === 'boolean')
   )
     return { undo: { key: changed.key, value: before } }
