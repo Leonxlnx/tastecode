@@ -30,7 +30,6 @@ import {
   RunningIcon,
   SearchIcon,
   SideChatIcon,
-  StopIcon,
   TerminalIcon,
   ThoughtIcon,
   ToolIcon,
@@ -50,8 +49,14 @@ import { RunOut } from './RunOut'
 import { ServedPage } from './ServedPage'
 import { StepSays, StepTime } from './StepSays'
 import { Counts } from './Counts'
-import { readLines, rowDetail, shortDetail, verbAndObject, type ReadLine } from './step-text'
-import { stepsSaid } from './words'
+import {
+  isCheck,
+  readLines,
+  rowDetail,
+  shortDetail,
+  verbAndObject,
+  type ReadLine,
+} from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -331,14 +336,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const Icon = ICONS[item.tool]
   // A step waiting for your answer is not done: its row says so, its counts wait for the answer.
   const note = asking
-    ? 'Waiting'
+    ? 'Needs you'
     : item.state === 'failed'
-      ? item.exit
-        ? `Exit ${item.exit}`
-        : 'Failed'
+      ? 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
-        : null
+        : item.state === 'done' && item.tool === 'run' && isCheck(item.full ?? item.detail ?? '')
+          ? 'Passed'
+          : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
@@ -400,7 +405,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </span>
           {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
-          {note && <span className="yl-tl__note">{note}</span>}
+          {note && (
+            <span
+              className="yl-tl__note"
+              title={item.state === 'failed' && item.exit ? `Exit code ${item.exit}` : undefined}
+            >
+              {note}
+            </span>
+          )}
           <StepTime item={item} />
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
@@ -519,11 +531,24 @@ export function summary(tools: Tool[]) {
   const n = (kind: ChatToolKind) =>
     tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
   const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
+  // A file edited in five steps is one edited file.
+  const edited = new Set(
+    tools
+      .filter((tool) => tool.tool === 'edit' && !made(tool) && !plan(tool))
+      .map((tool) => tool.file?.path ?? tool.detail ?? tool.id),
+  ).size
+  // "files" once, with the first number: "Read 3 files, edited 2".
+  let named = false
+  const files = (count: number) => {
+    const words = named ? `${count}` : plural(count, 'file')
+    named = true
+    return words
+  }
   const parts = [
-    n('read') && `read ${plural(n('read'), 'file')}`,
+    n('read') && `read ${files(n('read'))}`,
+    wrote && `wrote ${files(wrote)}`,
+    edited && `edited ${files(edited)}`,
     n('search') && `searched ${plural(n('search'), 'time')}`,
-    wrote && `wrote ${plural(wrote, 'file')}`,
-    n('edit') && `made ${plural(n('edit'), 'edit')}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
     n('web') && `went online ${plural(n('web'), 'time')}`,
     n('agent') && `started ${plural(n('agent'), 'helper')}`,
@@ -628,19 +653,19 @@ export const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
 export const READING_MS = 250
 
-/** What a finished turn's line says: how long it worked, in how many steps, and its tokens when
-    known. The files it changed have their own card under the answer. */
-export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>, steps = 0) =>
-  [
-    `Worked for ${took(turn.ms)}`,
-    steps > 0 && stepsSaid(steps),
-    turn.tokens && `${count(turn.tokens)} tokens`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+/** How a turn's line begins, by how it ended. */
+const ENDED = { done: 'Worked for', stopped: 'Stopped early after', failed: 'Failed after' }
+
+/** What an ended turn's line says: how long it worked and what it did (`did`). Its tokens are in the
+    panel's Info and under the pointer; the files it changed have their own card under the answer. */
+export const workedFor = (
+  turn: Pick<Of<'turn'>, 'ms'> & { state?: Of<'turn'>['state'] },
+  did = '',
+) => [`${ENDED[turn.state ?? 'done']} ${took(turn.ms)}`, did].filter(Boolean).join(' · ')
 
 /**
- * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
+ * An ended turn's work, folded into one line over its answer ("Worked for 44s · Read 3 files,
+ * edited 2"; a turn that ended early says so): opened,
  * the short texts the agent wrote on the way and its steps, in order, each step opening again.
  * `gather`: the turn has just ended in front of the reader, so its work is shown open for a
  * moment and folds up, instead of vanishing from under the answer at once. Scrolled up into it
@@ -649,15 +674,15 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>, steps = 0) =>
 export function Work({
   id,
   end,
-  steps = 0,
+  did,
   gather,
   stood,
   children,
 }: {
   id: string
   end: Of<'turn'>
-  /** How many steps it took. */
-  steps?: number
+  /** What it did, in a few words (`summary`). */
+  did?: string
   gather: boolean
   /** What of it was in sight as the turn ended, as it stood there: that is what folds up. What
       had folded before (Earlier.tsx) doesn't come back for it. */
@@ -708,7 +733,12 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
-        <span className="yl-tl__detail">{workedFor(end, steps)}</span>
+        <span
+          className="yl-tl__detail"
+          title={end.tokens ? `${count(end.tokens)} tokens` : undefined}
+        >
+          {workedFor(end, did)}
+        </span>
       </button>
       {has && (
         <Fold id={id} open={open}>
@@ -1412,11 +1442,11 @@ function FileRow({
   turn,
   file,
   hunks,
-  alone = false,
+  acts,
 }: {
   id: string
-  /** The only file changed: its row is the card's head. */
-  alone?: boolean
+  /** The only file changed: its row is the card's head, and has what can be done with the card. */
+  acts?: ReactNode
   chat?: string | undefined
   turn: string
   file: ChatFile
@@ -1433,35 +1463,37 @@ function FileRow({
   const named = inFolder(useContext(FilesRoot), file.path)
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
   return (
-    <>
-      <button
-        className="yl-files__row yl-hov"
-        data-alone={alone || undefined}
-        aria-expanded={has ? open : undefined}
-        disabled={!has && !named}
-        onClick={(e) => {
-          if (named && keyedClick(named, e)) return
-          // A file with no patch to show opens in Files.
-          if (has) setOpen(!open)
-          else if (named) openAs(named, 'files')
-        }}
-        {...(named ? menuOn(named) : {})}
-      >
-        {alone && <ChangesIcon size={14} />}
-        <span className="yl-files__name">{nameOf(file.path)}</span>
-        {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
-        <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
-        {file.created && <span className="yl-files__new">New</span>}
-        <Counts file={file} />
-        {has && <ChevronIcon className="yl-tl__chev" size={14} />}
-      </button>
+    <div className="yl-files__file" data-alone={acts ? '' : undefined}>
+      <div className="yl-files__line" data-open={shown || undefined}>
+        <button
+          className="yl-files__row yl-hov"
+          aria-expanded={has ? open : undefined}
+          disabled={!has && !named}
+          onClick={(e) => {
+            if (named && keyedClick(named, e)) return
+            // A file with no patch to show opens in Files.
+            if (has) setOpen(!open)
+            else if (named) openAs(named, 'files')
+          }}
+          {...(named ? menuOn(named) : {})}
+        >
+          {acts && <ChangesIcon size={14} />}
+          <span className="yl-files__name">{nameOf(file.path)}</span>
+          {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
+          <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
+          {file.created && <span className="yl-files__new">New</span>}
+          <Counts file={file} />
+          {has && <ChevronIcon className="yl-tl__chev" size={14} />}
+        </button>
+        {acts}
+      </div>
       {menu}
       <Fold id={id} open={open}>
         <OnceOpened>
           <Patch hunks={hunks} file={file.path} />
         </OnceOpened>
       </Fold>
-    </>
+    </div>
   )
 }
 
@@ -1500,7 +1532,7 @@ export function Turn({
   onAgain?: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
   more?: (hints: boolean) => ReactNode
-  /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
+  /** Undo for its files, in their card's head (TasteCode's: chat/Restore.tsx). */
   undo?: ReactNode
   /** What other agents found in its changes, under its line (TasteCode's: chat/Check.tsx). */
   checks?: ReactNode
@@ -1541,16 +1573,53 @@ export function Turn({
   const git = repo?.repo === true
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
+  const alone = item.files.length === 1
+  // What can be done with the newest changes, in the card's own head.
+  const acts = (
+    <span className="yl-files__acts">
+      {last && (
+        <>
+          <button className="yl-set__btn" aria-label="Review changes" onClick={onChanges}>
+            Review
+          </button>
+          {undo}
+          {git && (
+            <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
+              Commit
+            </button>
+          )}
+          {pr ? (
+            <button className="yl-set__btn" onClick={() => openLink(pr.url)}>
+              Pull request #{pr.number}
+              <ExternalIcon size={12} />
+            </button>
+          ) : (
+            git && (
+              <button
+                className="yl-set__btn"
+                data-ink=""
+                disabled={busy}
+                onClick={() => onSay(PULL_REQUEST)}
+              >
+                Create PR
+              </button>
+            )
+          )}
+        </>
+      )}
+    </span>
+  )
   return (
     <>
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            {item.files.length > 1 && (
+            {!alone && (
               <div className="yl-files__head">
                 <ChangesIcon size={14} />
                 <span className="yl-files__title">{item.files.length} files changed</span>
                 <Counts file={{ added, removed }} />
+                {acts}
               </div>
             )}
             {item.files.map((file) => (
@@ -1561,41 +1630,10 @@ export function Turn({
                 turn={item.id}
                 file={file}
                 hunks={patches.get(file.path) ?? []}
-                alone={item.files.length === 1}
+                acts={alone ? acts : undefined}
               />
             ))}
           </div>
-          {last && (
-            <div className="yl-files__tray">
-              <button className="yl-set__btn" onClick={onChanges}>
-                Review changes
-              </button>
-              {undo}
-              <span className="yl-files__gap" />
-              {git && (
-                <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
-                  Commit
-                </button>
-              )}
-              {pr ? (
-                <button className="yl-set__btn" onClick={() => openLink(pr.url)}>
-                  Pull request #{pr.number}
-                  <ExternalIcon size={12} />
-                </button>
-              ) : (
-                git && (
-                  <button
-                    className="yl-set__btn"
-                    data-ink=""
-                    disabled={busy}
-                    onClick={() => onSay(PULL_REQUEST)}
-                  >
-                    Create PR
-                  </button>
-                )
-              )}
-            </div>
-          )}
         </section>
       )}
       {card && item.cut && <CutCard ms={item.ms} busy={busy} onSay={onSay} />}
@@ -1640,11 +1678,6 @@ export function Turn({
                   Try again
                 </button>
               )}
-            </>
-          ) : item.state === 'stopped' ? (
-            <>
-              <StopIcon size={12} />
-              {`Stopped after ${took(item.ms)}`}
             </>
           ) : folded ? null : (
             workedFor(item)

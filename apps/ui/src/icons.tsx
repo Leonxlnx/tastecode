@@ -569,8 +569,7 @@ export function ChangesIcon({ size: sizeIn }: { size?: number }) {
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <defs>
         <Cut id={cut}>
-          <path d="M8 3.9v3.6M6.2 5.7h3.6" strokeWidth="1.5" {...cutLine} />
-          <path d="M6.2 10.6h3.6" strokeWidth="1.5" {...cutLine} />
+          <path d="M7.6 6v4M5.6 8h4M5.6 12h4" strokeWidth="1.4" {...cutLine} />
         </Cut>
       </defs>
       <rect mask={`url(#${cut})`} x="1.5" y="1.5" width="13" height="13" rx="3.6" />
@@ -599,7 +598,11 @@ export function TerminalIcon({ size: sizeIn }: { size?: number }) {
           <path d="M8.6 10.4h2.6" strokeWidth="1.5" {...cutLine} />
         </Cut>
       </defs>
-      <rect mask={`url(#${cut})`} x="1.5" y="1.5" width="13" height="13" rx="3.6" />
+      {/* A sheet with its corner folded over, what came and what went cut out of it. */}
+      <g mask={`url(#${cut})`}>
+        <path d="M4.6 1.2h4.6v2.6a2 2 0 0 0 2 2h2.3v6.6a2.4 2.4 0 0 1-2.4 2.4H4.6a2.4 2.4 0 0 1-2.4-2.4V3.6a2.4 2.4 0 0 1 2.4-2.4Z" />
+      </g>
+      <path d="M10.6 1.5v2.3c0 .33.27.6.6.6h2.2c-.1-.24-.25-.46-.44-.65l-1.7-1.8a2.4 2.4 0 0 0-.66-.45Z" />
     </svg>
   )
 }

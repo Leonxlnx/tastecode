@@ -42,7 +42,7 @@ describe('a step waiting for approval', () => {
   it('reads as waiting, its patch as what it will write', () => {
     act(() => root.render(<Steps chat="c1" items={[write('asking')]} live />))
     const row = host.querySelector('.yl-tl .yl-tl__row')!
-    expect(row.querySelector('.yl-tl__note')?.textContent).toBe('Waiting')
+    expect(row.querySelector('.yl-tl__note')?.textContent).toBe('Needs you')
     expect(row.querySelector('.yl-th__counts')).toBeNull()
     expect(host.querySelector('.yl-tl__will')?.textContent).toBe(
       'Will be written once you allow it',

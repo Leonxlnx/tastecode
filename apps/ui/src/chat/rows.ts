@@ -10,7 +10,7 @@ export type Row =
 
 type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
 
-/** A finished turn's work, folded into one row over its answer: the steps and the short
+/** An ended turn's work, folded into one row over its answer: the steps and the short
     texts the agent wrote on the way, in order (`rows`), under one "Worked for" line. */
 export type WorkRow = {
   kind: 'work'
@@ -21,6 +21,9 @@ export type WorkRow = {
   end: TurnEnd
   /** How many steps it took. */
   steps: number
+  /** Its steps stand under its line instead: a turn that ended early, with no last words, leaves
+      off where you can see it. */
+  open?: true
   /** The rows it replaces. */
   from: Row[]
   /** Of `from`, what the agent said to your message before it set to work: in sight over the
@@ -172,7 +175,11 @@ const IN_SIGHT = 2
     agent's reply to it. -1: a turn with no message of yours keeps every row. */
 function earlierFrom(rows: ChatRowOf[], start: number) {
   const from = afterMessage(rows, start)
-  return from === start ? -1 : Math.max(from, replyAt(rows, from) + 1)
+  if (from === start) return -1
+  const at = Math.max(from, replyAt(rows, from) + 1)
+  // Under the line of a turn that ended early.
+  const line = rows[at]
+  return line?.kind === 'work' && line.open ? at + 1 : at
 }
 
 /**
@@ -263,7 +270,7 @@ export function lineOver(rows: ChatRowOf[], start: number) {
 }
 
 /**
- * A turn that ended well, from `start` (its first row) to the rows' end: what came between
+ * A turn that ended with words, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
  * empty one: its line still stands over the answer). What must stay in sight (a plan, a
  * notice, a question still open) is not folded: it follows the work's line, in its order,
@@ -310,6 +317,31 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   rows.splice(from, to - from, ...reply, row, ...kept)
 }
 
+/** The line of a turn that ended early (stopped, or on an error) and left no last words: over what it
+    did, in the place a finished turn's line has, and says how it ended. */
+function lineEarly(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
+  const from = afterMessage(rows, start)
+  const at = Math.max(from, (from > start ? replyAt(rows, from) : -1) + 1)
+  const was = works.get(end)
+  const row: WorkRow =
+    was?.turn === turn && was.open
+      ? was
+      : {
+          kind: 'work',
+          id: `work:${end.id}`,
+          rows: [],
+          turn,
+          end,
+          steps: stepsIn(rows, start),
+          open: true,
+          from: [],
+          reply: [],
+          kept: [],
+        }
+  works.set(end, row)
+  rows.splice(at, 0, row)
+}
+
 /** The items as rows, with each finished turn's changes by file (for its files card) and
     what the agent wrote in it (for its Copy), and where each turn's rows start (`starts`,
     the index of its first row: the column draws a long chat by turns, window.ts). */
@@ -317,8 +349,8 @@ export function rowsOf(list: ChatItem[]) {
   return rowsWith(list, false) as Omit<ReturnType<typeof rowsWith>, 'rows'> & { rows: Row[] }
 }
 
-/** rowsOf for a chat's own column: each turn that ended well has its work folded into one
-    row over its answer, each earlier one that was cut off all but its newest stretches (the
+/** rowsOf for a chat's own column: each turn that ended with an answer has its work folded into one
+    row over that, each earlier one that was cut off all but its newest stretches (the
     chat's newest turn: `foldEarlier`). A side chat and a helper's panel keep every row. */
 export function chatRowsOf(list: ChatItem[]) {
   return rowsWith(list, true)
@@ -362,8 +394,15 @@ function rowsWith(list: ChatItem[], fold: boolean) {
     endRun()
     begin()
     if (fold && item.kind === 'turn') {
-      if (item.state === 'done') foldWork(rows, starts[turn]!, item, turn)
-      else cutOff = starts[turn]!
+      const last = rows.at(-1)
+      const cut = item.cut || item.limit
+      const answered = item.state === 'stopped' && !cut && last?.kind === 'item' && isAnswer(last)
+      if (item.state === 'done' || answered) foldWork(rows, starts[turn]!, item, turn)
+      else {
+        // The app closing and an account's limit have cards of their own, which say all of it.
+        if (!cut) lineEarly(rows, starts[turn]!, item, turn)
+        cutOff = starts[turn]!
+      }
     }
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())
