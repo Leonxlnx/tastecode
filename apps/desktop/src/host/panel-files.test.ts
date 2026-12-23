@@ -3,16 +3,26 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-/** Set: opening a file fails with this. */
-const opening = vi.hoisted(() => ({ fails: undefined as string | undefined }))
+/** Set: opening a file fails with this, or each read of it gives at most so many bytes. */
+const opening = vi.hoisted(() => ({
+  fails: undefined as string | undefined,
+  most: undefined as number | undefined,
+}))
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>()
   return {
     ...real,
-    open: (...asked: Parameters<typeof real.open>) =>
-      opening.fails
-        ? Promise.reject(Object.assign(new Error(opening.fails), { code: opening.fails }))
-        : real.open(...asked),
+    open: async (...asked: Parameters<typeof real.open>) => {
+      if (opening.fails) throw Object.assign(new Error(opening.fails), { code: opening.fails })
+      const handle = await real.open(...asked)
+      const { most } = opening
+      if (most === undefined) return handle
+      return {
+        read: (room: Buffer, offset: number, length: number, position: number) =>
+          handle.read(room, offset, Math.min(length, most), position),
+        close: () => handle.close(),
+      }
+    },
   }
 })
 const { copyEntry, createEntry, readForView, renameEntry, writeText } = await import('./panel')
@@ -94,6 +104,16 @@ describe('a UTF-8 file', () => {
       expect(view.text).toBe(start + '\u{1f600}'.repeat(99_999 + (start ? 0 : 1)))
     }
   })
+})
+
+it('reads a file to its end on a disk that gives it in pieces', async () => {
+  await writeFile(at('far.md'), 'one two three')
+  opening.most = 4
+  try {
+    expect((await open('far.md')).text).toBe('one two three')
+  } finally {
+    opening.most = undefined
+  }
 })
 
 it('reads a file again only when it is another than the one the window has', async () => {

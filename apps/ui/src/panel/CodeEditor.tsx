@@ -77,7 +77,7 @@ const readWrap = () => {
   }
 }
 const ENCODING_WORD = { 'windows-1252': 'Windows-1252' } as const
-/** How often what is typed is kept while it goes on: the most a crash can take. */
+/** How often what is typed is kept while it goes on: the most a crash of the window can take. */
 const KEEP_MS = 500
 const GOTO_CLOSE_MS = 100
 const FLASH_MS = 1100

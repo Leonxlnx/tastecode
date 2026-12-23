@@ -169,11 +169,19 @@ export async function listAllFiles(
 const BINARY_LOOK = 8000
 const looksBinary = (buffer: Buffer) => buffer.subarray(0, BINARY_LOOK).includes(0)
 
+/** A read may give fewer bytes than asked for with more to come (a network disk): a file that
+    looked whole that way would be saved without its end. */
 async function firstBytes(path: string, most: number): Promise<Buffer> {
   const handle = await open(path, 'r')
   try {
     const room = Buffer.alloc(most)
-    return room.subarray(0, (await handle.read(room, 0, most, 0)).bytesRead)
+    let filled = 0
+    while (filled < most) {
+      const { bytesRead } = await handle.read(room, filled, most - filled, filled)
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return room.subarray(0, filled)
   } finally {
     await handle.close()
   }
