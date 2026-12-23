@@ -2415,11 +2415,13 @@ html[data-render='soft'] .yl-thread__scroll {
   rotate: 180deg;
 }
 
-::highlight(yl-find) {
+/* On the column, whose text takes them over: a bare ::highlight() is worked out for every element
+   (stream.css.test.ts). */
+.yl-thread__col::highlight(yl-find) {
   background-color: rgb(var(--yl-fg) / 10%);
 }
 
-::highlight(yl-find-now) {
+.yl-thread__col::highlight(yl-find-now) {
   background-color: var(--nd-text);
   color: var(--yl-on-ink);
 }
