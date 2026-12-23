@@ -798,6 +798,7 @@ describe('the history index', () => {
     expect(() => store.append(THREAD, usage(1))).toThrow('database or disk is full')
     db.exec('DROP TRIGGER fail_event')
     expect(store.append(THREAD, usage(1))).toBeGreaterThan(0)
+    store.close()
   })
 
   it('indexes interleaved items again after SQLite rolled a window back by itself', () => {

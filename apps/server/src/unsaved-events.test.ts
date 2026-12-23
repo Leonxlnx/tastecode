@@ -88,7 +88,7 @@ it('gives up on a row the database refuses, so that the chat goes on', () => {
   state.problem = undefined
   vi.advanceTimersByTime(1_000)
   expect(saved).toEqual([['a', ended('two')]])
-  expect(logs.at(-1)).toContain('cannot be saved')
+  expect(logs.filter((line) => line.includes('cannot be saved'))).toHaveLength(1)
 })
 
 it('never ends a session for a full disk, but hands on any other failure of a saved event', () => {
