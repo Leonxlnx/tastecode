@@ -17,6 +17,8 @@
  * Regular-expression tests only: they run on a chunk each time it changes while a reply streams.
  */
 
+import { closesFence, fenceAt } from './fence'
+
 /** A math sign: `\[1\]` and `$HOME$` are not formulas. */
 const MATH_SIGNS = /[\\^_{}=+\-*/<>|]/
 
@@ -92,8 +94,6 @@ export const mayHaveMath = (text: string) =>
 /** A line that opens a display formula: `$$` or `\[` at its start. */
 export const DISPLAY_OPEN = /^\s{0,3}(\$\$|\\\[)(.*)$/
 
-const FENCE = /^\s*(`{3,}|~{3,})/
-
 export type DisplayMath = { tex: string; source: string; end: number }
 
 /**
@@ -112,7 +112,7 @@ export function displayMathAt(lines: readonly string[], at: number): DisplayMath
   for (let line = at; line < lines.length; line++) {
     if (line > at) {
       rest = lines[line]!
-      if (FENCE.test(rest)) return null
+      if (fenceAt(rest)) return null
     }
     const stop = rest.indexOf(close)
     if (stop < 0) {
@@ -215,11 +215,11 @@ export function holdOpenFormula(chunk: string): { shown: string; placeholder: bo
   let close = ''
   for (let at = 0; at < lines.length; at++) {
     const line = lines[at]!
-    const mark = FENCE.exec(line)?.[1]
     if (fence) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
+      if (closesFence(line, fence)) fence = null
       continue
     }
+    const mark = fenceAt(line)?.mark
     if (mark) {
       fence = mark
       display = -1

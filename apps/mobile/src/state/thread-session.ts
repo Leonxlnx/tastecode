@@ -2,6 +2,7 @@ import type {
   ApprovalDecision,
   ApprovalMode,
   DomainEvent,
+  Item,
   QueuedTurn,
   ResultOf,
 } from '@harness/contracts'
@@ -9,6 +10,7 @@ import type { Connection } from '../link/connection'
 import { IndeterminateError } from '../link/errors'
 import { Store } from '../store'
 import {
+  isWholeOf,
   LOCAL_PREFIX,
   modelFrom,
   ThreadModel,
@@ -33,7 +35,7 @@ export type ThreadScreenState = {
   elsewhere: boolean
 }
 
-/** Whole turns in the first page; older turns load when asked. */
+/** The turns of the first page, which also ends at a size; older ones load when asked. */
 const NEWEST_TURNS = 12
 const OLDER_TURNS = 20
 /** Streamed text reaches the screen at most this often. */
@@ -63,6 +65,13 @@ export class ThreadSession {
   #frame: ReturnType<typeof setTimeout> | undefined
   #subscriptions: Array<() => void> = []
   #loading: Promise<void> | undefined
+  #shown = true
+  /** The long steps opened here, whole: history sends only a part of them. */
+  #whole = new Map<string, Item>()
+  #readingWhole = new Set<string>()
+  /** The computer has more than is here, not read while no screen shows the chat: its new
+      rows, or the whole chat once live events went on top of what is here. */
+  #behind: 'tail' | 'whole' | undefined
 
   constructor(
     readonly threadId: string,
@@ -88,7 +97,7 @@ export class ThreadSession {
         if (threadId === this.threadId) this.#listQueue(items, canSteer)
       }),
       connection.on('providerHistory.changed', ({ threadIds }) => {
-        if (threadIds.includes(this.threadId)) void this.load()
+        if (threadIds.includes(this.threadId)) void this.#changed()
       }),
       connection.onOpen(() => void this.resync()),
       connection.onGap(() => void this.resync()),
@@ -132,7 +141,7 @@ export class ThreadSession {
   }
 
   #adopt(result: ResultOf<'thread.history'>): void {
-    const model = modelFrom(result.events)
+    const model = modelFrom(result.events, result.page?.opening)
     const local = this.#model
       .view()
       .items.filter((item) => item.id.startsWith(LOCAL_PREFIX) && item.turnId === '')
@@ -151,6 +160,7 @@ export class ThreadSession {
         model.addLocalMessage(item.id, item.text ?? '', item.attachments ?? [])
       }
     }
+    this.#keepWhole()
     this.#patch({
       status: 'ready',
       error: undefined,
@@ -177,6 +187,7 @@ export class ThreadSession {
         return
       }
       for (const entry of result.events) this.#apply(entry.event, entry.seq)
+      this.#keepWhole()
       const elsewhere = runsElsewhere(result)
       this.#model.setRunning(result.running || elsewhere)
       this.#patch({
@@ -188,6 +199,27 @@ export class ThreadSession {
     } catch {
       // The next open or gap tries again.
     }
+  }
+
+  /** Whether a screen shows the chat; what it missed is read when one does again. */
+  setShown(shown: boolean): void {
+    this.#shown = shown
+    if (shown && this.#behind) void this.#changed()
+  }
+
+  /**
+   * The computer has more of the chat, or another version of it: a chat that goes on in its
+   * agent's own app says so every few seconds, so only what is new is asked for, and only
+   * while the chat is on screen.
+   */
+  async #changed(): Promise<void> {
+    this.#behind ??= this.#buffer?.length ? 'whole' : 'tail'
+    if (!this.#shown) return
+    // A read under way may have asked before the change.
+    await this.#loading
+    const whole = this.#behind === 'whole'
+    this.#behind = undefined
+    await (whole ? this.load() : this.resync())
   }
 
   async loadOlder(): Promise<void> {
@@ -204,7 +236,7 @@ export class ThreadSession {
         await this.load()
         return
       }
-      this.#model.prepend(modelFrom(result.events))
+      this.#model.prepend(modelFrom(result.events, result.page?.opening))
       this.#patch({
         view: this.#model.view(),
         olderCursor: result.page?.olderCursor ?? undefined,
@@ -212,6 +244,37 @@ export class ThreadSession {
       })
     } catch (error) {
       this.#patch({ loadingOlder: false, error: message(error) })
+    }
+  }
+
+  /** Reads a step that was opened, where history sent only a part of it. */
+  async readWhole(itemId: string): Promise<void> {
+    if (this.#readingWhole.has(itemId) || !this.#model.item(itemId)?.shortened) return
+    this.#readingWhole.add(itemId)
+    try {
+      const { item } = await this.connection.request('thread.item', {
+        threadId: this.threadId,
+        itemId,
+      })
+      this.#whole.set(itemId, item)
+      this.#model.showWhole(item)
+      this.#patch({ view: this.#model.view() })
+    } finally {
+      this.#readingWhole.delete(itemId)
+    }
+  }
+
+  /** History that was read again brings only the parts of the steps that are open. */
+  #keepWhole(): void {
+    for (const [id, whole] of this.#whole) {
+      const item = this.#model.item(id)
+      if (!item?.shortened) continue
+      if (isWholeOf(whole, item)) this.#model.showWhole(whole)
+      else {
+        // It has more in it by now.
+        this.#whole.delete(id)
+        void this.readWhole(id).catch(() => undefined)
+      }
     }
   }
 
@@ -395,6 +458,7 @@ export class ThreadSession {
   }
 
   #receive(event: DomainEvent, seq: number | undefined): void {
+    if (this.#behind) this.#behind = 'whole'
     if (this.#buffer) {
       this.#buffer.push({ seq: seq ?? -1, event })
       return
@@ -445,6 +509,7 @@ export class ThreadSessions {
     }
     entry.users += 1
     entry.lastUsed = Date.now()
+    entry.session.setShown(true)
     return entry.session
   }
 
@@ -457,6 +522,7 @@ export class ThreadSessions {
     if (!entry) return
     entry.users = Math.max(0, entry.users - 1)
     entry.lastUsed = Date.now()
+    entry.session.setShown(entry.users > 0)
     const idle = [...this.#sessions.entries()]
       .filter(([, candidate]) => candidate.users === 0)
       .sort(([, left], [, right]) => right.lastUsed - left.lastUsed)

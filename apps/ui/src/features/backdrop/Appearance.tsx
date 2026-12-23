@@ -518,7 +518,10 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
             onClick={() =>
               setBackdrop({
                 ...p.config,
+                // The look, the effect and the two switches aren't part of a preset.
                 look: cfg.look,
+                still: cfg.still,
+                behindChats: cfg.behindChats,
                 effect: cfg.effect,
                 effectAmount: cfg.effectAmount,
               })

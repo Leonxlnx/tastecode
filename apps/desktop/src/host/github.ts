@@ -7,7 +7,7 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
-import { gitGuardEnvironment, runGit } from './git'
+import { gitGuardEnvironment, runGit } from '@harness/proc/git'
 import { locate, runTool, startTool, stopTool } from './tools'
 
 const fields = (value: unknown) =>
@@ -110,7 +110,7 @@ async function repoOfFolder(folder: string) {
   try {
     const { stdout } = await runGit(['config', '--get', 'remote.origin.url'], {
       cwd: folder,
-      timeout: 4000,
+      timeoutMs: 4000,
     })
     return repoOf(stdout)
   } catch {

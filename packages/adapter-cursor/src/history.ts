@@ -40,6 +40,8 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
   const live = new Map<string, { key: string; open: boolean }>()
   let known: ProviderHistorySession[] = []
   return {
+    // The store keeps no times.
+    timesEstimated: true,
     // A chat TasteCode ran through Cursor is named after its session: `cursor-<id>`.
     resolveSessionId: (threadId) =>
       threadId.startsWith('cursor-') ? threadId.slice('cursor-'.length) : threadId,
@@ -126,10 +128,10 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
 /**
  * Which reading of a store a revision stands for. A new value makes the server list and
  * read every saved chat once more, so what an older reader got wrong is replaced: 2 took
- * TasteCode's instructions off first prompts and dated them at the chat's start, without
- * which Cursor turns showed twice.
+ * TasteCode's instructions off first prompts and dated them at the chat's start, and 3 took
+ * the list of attached files off prompts, without which Cursor turns showed twice.
  */
-const READER = 2
+const READER = 3
 
 /** The store's size and time, with its write-ahead log's, which Cursor writes first. */
 async function revision(directory: string): Promise<{ key: string; mtimeMs: number } | undefined> {
@@ -164,8 +166,9 @@ function describe(
     const meta = chatMeta(db)
     const id = text(meta['agentId']) ?? path.basename(directory)
     const chat = messages(db, meta)
-    const prompts = chat.flatMap((message) => (message.role === 'user' ? [query(message)] : []))
-    const first = prompts.find((value) => value)
+    const prompts = chat.flatMap((message) => (message.role === 'user' ? [prompt(message)] : []))
+    const asked = prompts.find((value) => value?.words) ?? prompts.find((value) => value)
+    const first = asked?.words || (asked?.files[0] && lastSegment(asked.files[0]))
     if (!first) return null
     const workspacePath = chat.map(workspaceOf).find((value) => value)
     if (!workspacePath || !path.isAbsolute(workspacePath)) return null
@@ -259,11 +262,34 @@ export function protobufFields(data: Uint8Array): Field[] {
   return fields
 }
 
-/** The words of a prompt the user typed, from Cursor's `<user_query>` wrapper. */
-function query(message: Message): string {
+type Prompt = { words: string; files: string[] }
+
+/** A prompt the user typed, from Cursor's `<user_query>` wrapper: its words and files. */
+function prompt(message: Message): Prompt | undefined {
   const words = contentText(message.content)
   const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(words)
-  return withoutInstructions(match?.[1]?.trim() ?? '')
+  const asked = withoutFiles(withoutInstructions(match?.[1]?.trim() ?? ''))
+  return asked.words || asked.files.length ? asked : undefined
+}
+
+/**
+ * The adapter names a prompt's files in a list at its end (adapter.ts); they are its
+ * attachments. A list with anything but whole paths in it is the user's own.
+ */
+function withoutFiles(words: string): Prompt {
+  const list = /(?:^|\n\n)Attached files:\n((?:- [^\n]+(?:\n|$))+)$/.exec(words)
+  const files =
+    list?.[1]
+      ?.trimEnd()
+      .split('\n')
+      .map((line) => line.slice(2)) ?? []
+  if (!list || !files.every((file) => path.posix.isAbsolute(file) || path.win32.isAbsolute(file)))
+    return { words, files: [] }
+  return { words: words.slice(0, list.index).trim(), files }
+}
+
+function lastSegment(file: string): string {
+  return file.split(/[\\/]/).at(-1) || file
 }
 
 const INSTRUCTIONS_OPEN = '<system-instructions>\n'
@@ -292,7 +318,7 @@ export function lastTurnOpen(chat: Message[]): boolean {
   for (const message of [...chat].reverse()) {
     if (message.role === 'system') continue
     if (message.role === 'tool') return true
-    if (message.role === 'user') return query(message) !== ''
+    if (message.role === 'user') return prompt(message) !== undefined
     if (message.role === 'assistant')
       return parts(message).some((part) => part['type'] === 'tool-call')
   }
@@ -306,10 +332,8 @@ export function cursorHistoryEvents(
   chat: Message[],
 ): DomainEvent[] {
   const turns: Turn[] = []
-  // The store keeps no times; the turns are spread over the chat's life in order. The
-  // first prompt is the one the chat was made for, so it takes the chat's own time: the
-  // server matches a saved prompt to the one TasteCode sent within a minute, and spread
-  // over a store written to for weeks, even the first one landed days later.
+  // The store keeps no times; the turns are spread over the chat's life in order, the first
+  // prompt at its start. The server dates them itself (`timesEstimated`).
   const at = (index: number) =>
     session.createdAt +
     Math.round(((session.updatedAt - session.createdAt) * index) / Math.max(chat.length, 1))
@@ -317,12 +341,13 @@ export function cursorHistoryEvents(
     const id = `${session.id}:${index}`
     const time = message.role === 'user' && turns.length === 0 ? session.createdAt : at(index)
     if (message.role === 'user') {
-      const words = query(message)
-      if (!words) return
+      const asked = prompt(message)
+      if (!asked) return
+      const item = chatMessage(id, id, 'user', asked.words, time)
       turns.push({
         id,
         createdAt: time,
-        items: [chatMessage(id, id, 'user', words, time)],
+        items: [asked.files.length ? { ...item, attachments: asked.files } : item],
         tools: new Map(),
       })
       return

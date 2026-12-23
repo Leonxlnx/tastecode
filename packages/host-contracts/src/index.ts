@@ -120,6 +120,16 @@ export type ClientMessage =
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
+  /** The window let go of a chat out of sight: `chat.open` reads it again. */
+  | { type: 'chat.close'; chat: string }
+  /** A row whose text came shortened (`more`) is opened: it's answered with the row again,
+      whole. With `file`, `item` is a turn's line and one of its files is opened: every step of
+      the turn that changed the file. */
+  | { type: 'chat.whole'; chat: string; item: string; file?: string }
+  /** Nothing on screen shows this open chat any more, or something does again. While its agent
+      runs outside the app, only a chat that's shown is read again as it goes on. A chat counts
+      as shown until this says otherwise. */
+  | { type: 'chat.shown'; chat: string; shown: boolean }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under
@@ -205,6 +215,8 @@ export type ClientMessage =
   | { type: 'project.where' }
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  /** Calls off the project being made or cloned under that id: git ends and its folder goes. */
+  | { type: 'project.cancel'; id: string }
   | ImageClientMessage
   | PhoneClientMessage
   | RepoClientMessage
@@ -295,7 +307,15 @@ export type HostMessage =
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
   | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
-  | { type: 'chat.history'; chat: string; items: ChatItem[]; info: ChatInfo; missing?: boolean }
+  /** `failed`: its log could not be read, `items` says why; `chat.open` reads it again. */
+  | {
+      type: 'chat.history'
+      chat: string
+      items: ChatItem[]
+      info: ChatInfo
+      missing?: boolean
+      failed?: boolean
+    }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
@@ -479,7 +499,16 @@ export type ChatWaiting = {
   since: number
 }
 
-export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
+/** A message found by its words. `result` names the hit for good, `turn` the turn it is in;
+    `item` is empty where the chat isn't open (or a command holds the words). */
+export type ChatHit = {
+  chat: string
+  item: string
+  who: 'you' | 'agent'
+  text: string
+  result?: string
+  turn?: string
+}
 
 export type McpScope = 'user' | 'project' | 'local'
 
@@ -597,10 +626,16 @@ export type ChatItem =
       name: string
       title: string
       detail?: string
+      /** All of what the step does, when `detail` is only its start: a long command, or what
+          an ask wants to be allowed. Shown inside the row, and always while it asks. */
+      full?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
       always?: string
       output?: string
       cut?: boolean
+      /** `output`, `hunks` and a command's `full` are only the first and last part of it:
+          `chat.whole` asks for the rest once it's looked at. */
+      more?: boolean
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string

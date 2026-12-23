@@ -2,7 +2,7 @@ import path from 'node:path'
 import type { Item } from '@harness/contracts'
 import { binaryPlaceholder, jsonWithoutBinary } from './binary-content.js'
 import { object } from './history-values.js'
-import { countDiffLines } from './map-item.js'
+import { CodexThreadItemSchema, countDiffLines, mapThreadItem } from './map-item.js'
 import { wholeFileHunk } from './whole-file-hunk.js'
 
 type Value = Record<string, unknown>
@@ -54,8 +54,89 @@ function toolAttachments(content: unknown): string[] {
   return attachments(content).filter((reference) => !reference.startsWith('data:'))
 }
 
+const FILES_HEADING = '# Files mentioned by the user:'
+/** What Codex's app and editor extensions write above a prompt, up to the line below. */
+const PREAMBLES = ['# Context from my IDE setup:', FILES_HEADING]
+const REQUEST_LINE = /(?:^|\n)## My request for Codex:[^\S\n]*(?:\n|$)/
+
+/** A prompt's words, and the paths of the files it named. */
+type Prompt = { text: string; files: string[] }
+
+/**
+ * A prompt as the user wrote it, without the context Codex's app or an editor put above it.
+ * The files that name are its attachments; the open tabs an editor lists are not.
+ */
+export function userWords(saved: string): Prompt {
+  if (!PREAMBLES.some((heading) => saved.startsWith(heading))) return { text: saved, files: [] }
+  const request = REQUEST_LINE.exec(saved)
+  if (!request) return { text: saved, files: [] }
+  return {
+    text: saved.slice(request.index + request[0].length).trim(),
+    files: mentionedFiles(saved.slice(0, request.index)),
+  }
+}
+
+/** The files listed as `## name: path` or `- path` under the heading for them. */
+function mentionedFiles(preamble: string): string[] {
+  const start = preamble.indexOf(FILES_HEADING)
+  if (start === -1) return []
+  const files: string[] = []
+  for (const line of preamble.slice(start + FILES_HEADING.length).split('\n')) {
+    if (line.startsWith('# ')) break
+    const entry = /^(?:##|[-*])\s+(\S.*?)\s*$/.exec(line)?.[1]
+    if (!entry) continue
+    const named = entry.slice(entry.indexOf(': ') + 2)
+    const file = [entry, named].find(
+      (value) => path.posix.isAbsolute(value) || path.win32.isAbsolute(value),
+    )
+    if (file) files.push(file.replace(/ \(lines? [\d\s,-]+\)$/, ''))
+  }
+  return files
+}
+
+/**
+ * A command the user ran in Codex with `!`, which Codex tells the model as a user message:
+ * `<user_shell_command><command>…</command><result>Exit code: 0 … Output: …</result>`.
+ */
+export function shellCommand(payload: Value, base: Base): Item | undefined {
+  if (payload.type !== 'message' || payload.role !== 'user') return undefined
+  const saved =
+    /^\s*<user_shell_command>\s*<command>\n?([\s\S]*?)\n?<\/command>\s*(?:<result>\n?([\s\S]*?)\n?<\/result>\s*)?<\/user_shell_command>\s*$/.exec(
+      text(payload.content),
+    )
+  if (!saved) return undefined
+  const [, command = '', result = ''] = saved
+  const code = /^Exit code: (-?\d+)/m.exec(result)?.[1]
+  const output = /(?:^|\n)Output:\n?([\s\S]*)$/.exec(result)?.[1]
+  return {
+    ...base,
+    type: 'command',
+    command,
+    text: output ?? result,
+    ...(code === undefined
+      ? {}
+      : { exitCode: Number(code), status: Number(code) === 0 ? 'completed' : 'failed' }),
+  }
+}
+
+/** What Codex keeps for the model or itself between the steps: nothing the chat shows. */
+const CONTEXT = new Set([
+  // The tools offered to the model and a changed reasoning effort.
+  'additional_tools',
+  'configuration_update',
+  // A Git snapshot taken before each turn, and a shortened conversation, saved encrypted.
+  'ghost_snapshot',
+  'compaction',
+  'compaction_summary',
+])
+export function isContext(payload: Value): boolean {
+  return CONTEXT.has(String(payload.type))
+}
+
 function message(payload: Value, base: Base, role: 'user' | 'assistant'): HistoryItem[] {
-  const images = attachments(payload.content)
+  const saved = text(payload.text ?? payload.content)
+  const said = role === 'user' ? userWords(saved) : { text: saved, files: [] }
+  const images = [...new Set([...attachments(payload.content), ...said.files])]
   const phase = payload.phase ?? payload.channel
   return [
     {
@@ -63,7 +144,7 @@ function message(payload: Value, base: Base, role: 'user' | 'assistant'): Histor
         ...base,
         type: 'message',
         role,
-        text: text(payload.text ?? payload.content),
+        text: said.text,
         ...(images.length ? { attachments: images } : {}),
         ...(phase === 'commentary' || phase === 'final_answer'
           ? { phase }
@@ -248,21 +329,29 @@ export function historyItem(payload: Value, original: Base, root = ''): HistoryI
           },
         },
       ]
-    // Codex 0.166 writes its web search and sleep as extensions named by `kind`;
-    // the app-server streams the same work live as `webSearch` and `sleep`.
+    case 'WebSearch':
+      return [webSearch(payload, base)]
+    case 'ImageGeneration':
+      return [{ item: { ...base, type: 'tool_call', text: 'Image generated' } }]
+    // The review itself is the message that follows them.
+    case 'EnteredReviewMode':
+      return [{ item: { ...base, type: 'tool_call', text: 'enter review mode' } }]
+    case 'ExitedReviewMode':
+      return [{ item: { ...base, type: 'tool_call', text: 'exit review mode' } }]
+    case 'HookPrompt':
+      return [{ item: { ...base, type: 'tool_call', text: 'hook prompt' } }]
+    case 'CollabAgentToolCall': {
+      const live = CodexThreadItemSchema.safeParse(liveCollabCall(payload, base.id))
+      if (!live.success || live.data.type === 'unknown')
+        return [{ item: { ...base, type: 'unknown', text: printable(payload) } }]
+      return [{ item: mapThreadItem(live.data, base) }]
+    }
+    // Codex 0.166 writes its web search, sleep and pictures as extensions named by `kind`;
+    // the app-server streams the same work live as items of their own.
     case 'Extension':
-      if (payload.kind === 'web.search') {
-        const query = payload.query ?? object(payload.action).query
-        return [
-          {
-            item: {
-              ...base,
-              type: 'tool_call',
-              text: `Web search\n${typeof query === 'string' ? query : printable(payload.action)}`,
-            },
-          },
-        ]
-      }
+      if (payload.kind === 'web.search') return [webSearch(payload, base)]
+      if (/^image[._]gen/.test(String(payload.kind)))
+        return [{ item: { ...base, type: 'tool_call', text: 'Image generated' } }]
       if (payload.kind === 'clock.sleep') {
         return [
           {
@@ -278,6 +367,49 @@ export function historyItem(payload: Value, original: Base, root = ''): HistoryI
       return [{ item: { ...base, type: 'unknown', text: printable(payload) } }]
     default:
       return [{ item: { ...base, type: 'unknown', text: printable(payload) } }]
+  }
+}
+
+function webSearch(payload: Value, base: Base): HistoryItem {
+  const query = payload.query ?? object(payload.action).query
+  return {
+    item: {
+      ...base,
+      type: 'tool_call',
+      text: `Web search\n${typeof query === 'string' ? query : printable(payload.action)}`,
+    },
+  }
+}
+
+/** A saved call to other agents in the words the app-server has for it. */
+function liveCollabCall(payload: Value, id: string) {
+  const camel = (value: unknown) =>
+    String(value ?? '')
+      .replace(/^[A-Z]/, (letter) => letter.toLowerCase())
+      .replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
+  const states = object(payload.agents_states ?? payload.agentsStates)
+  return {
+    type: 'collabAgentToolCall',
+    id,
+    tool: camel(payload.tool),
+    status: camel(payload.status),
+    prompt: typeof payload.prompt === 'string' ? payload.prompt : null,
+    receiverThreadIds: payload.receiver_thread_ids ?? payload.receiverThreadIds ?? [],
+    agentsStates: Object.fromEntries(
+      Object.entries(states).map(([agent, state]) => {
+        // Saved as a word, or as one that holds the agent's last message.
+        const [name, said] =
+          typeof state === 'string' ? [state, undefined] : (Object.entries(object(state))[0] ?? [])
+        const status = object(state).status ?? name
+        return [
+          agent,
+          {
+            status: camel(status),
+            message: object(state).message ?? (typeof said === 'string' ? said : null),
+          },
+        ]
+      }),
+    ),
   }
 }
 
@@ -337,9 +469,6 @@ export function responseItem(payload: Value, base: Base, output?: unknown): Hist
     }
     case 'function_call_output':
     case 'custom_tool_call_output':
-    // The tools offered to the model and a changed reasoning effort: context, not activity.
-    case 'additional_tools':
-    case 'configuration_update':
       return []
     case 'web_search_call':
       return [
@@ -353,6 +482,8 @@ export function responseItem(payload: Value, base: Base, output?: unknown): Hist
 }
 
 function parseObject(value: string): Value {
+  // Most output is plain text, and refusing it took JSON.parse longer than all other work.
+  if (!/^\s*\{/.test(value)) return {}
   try {
     return object(JSON.parse(value))
   } catch {

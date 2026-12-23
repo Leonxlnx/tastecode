@@ -45,7 +45,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
-import { gliding } from './follow'
+import { gliding, readFrom } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -56,6 +56,7 @@ import {
   PULL_REQUEST,
   took,
   useBullets,
+  wholeStep,
   wordsOf,
 } from './store'
 import {
@@ -148,7 +149,18 @@ function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
 export const Folds = createContext<{
   opened: ReadonlySet<string>
   set: (id: string, open: boolean) => void
+  /** Find in chat has words to look for: what a closed fold says is drawn too (FindBar.tsx
+      reads the page, and opens the folds around a match it stands on by their `data-fold`). */
+  searching?: boolean
 } | null>(null)
+
+/** Whether the fold around has been opened once: until then only what Find reads is in it. */
+const FoldSeen = createContext(true)
+
+/** The long part of a fold that Find doesn't look through (a step's output, a file's changes). */
+function OnceOpened({ children }: { children: ReactNode }) {
+  return useContext(FoldSeen) ? children : null
+}
 
 function useOpen(id: string): [boolean, (open: boolean) => void] {
   const shared = useContext(Folds)
@@ -156,14 +168,27 @@ function useOpen(id: string): [boolean, (open: boolean) => void] {
   return shared ? [shared.opened.has(id), (open) => shared.set(id, open)] : [own, setOwn]
 }
 
+/** The fold of a long message of yours (Show more): not one that Collapse all counts. */
+const promptFold = (item: string) => `prompt:${item}`
+export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
+/** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
+    long message's, a changed file's. */
+export const isFoldOf = (fold: string, item: string) =>
+  fold === item ||
+  ['steps', 'work', 'prompt'].some((kind) => fold === `${kind}:${item}`) ||
+  fold.startsWith(`file:${item}:`)
+
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-function Fold({ open, children }: { open: boolean; children: ReactNode }) {
+function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+  const searching = useContext(Folds)?.searching
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
   return (
-    <div className="yl-acc" data-open={open || undefined} inert={!open}>
-      <div className="yl-acc__inner">{seen && children}</div>
+    <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
+      <div className="yl-acc__inner">
+        <FoldSeen value={seen}>{(seen || searching) && children}</FoldSeen>
+      </div>
     </div>
   )
 }
@@ -321,10 +346,19 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       : object
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
   const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
-  const cut = short !== full
+  // All of a command replaces the row's one line of it; anything else a step has to say in full
+  // (what an ask wants to be allowed) comes under it.
+  const whole = item.tool === 'run' ? (item.full ?? full) : full
+  const more = item.tool === 'run' ? undefined : item.full
+  const cut = short !== whole
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
-  const body = Boolean(item.hunks?.length || item.output || kids.length || cut)
+  const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
+  // A long output comes as its first and last part: the rest is read once it's looked at.
+  const unread = open && item.more === true
+  useEffect(() => {
+    if (unread) wholeStep(chat, item.id)
+  }, [unread, chat, item.id])
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
@@ -358,26 +392,33 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
         {menu}
-        <Fold open={Boolean(open)}>
+        <Fold id={item.id} open={Boolean(open)}>
           {cut && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
-              {full}
+              {whole}
             </p>
           )}
-          {asking && item.hunks && item.hunks.length > 0 && (
-            <p className="yl-tl__will">Will be written once you allow it</p>
+          {more && (
+            <p className="yl-tl__full" data-mono>
+              {more}
+            </p>
           )}
-          {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
-          {lines ? (
-            <ReadOut lines={lines} cut={Boolean(item.cut)} />
-          ) : (
-            item.output && (
-              <pre className="yl-tl__out">
-                {item.output}
-                {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
-              </pre>
-            )
-          )}
+          <OnceOpened>
+            {asking && item.hunks && item.hunks.length > 0 && (
+              <p className="yl-tl__will">Will be written once you allow it</p>
+            )}
+            {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
+            {lines ? (
+              <ReadOut lines={lines} cut={Boolean(item.cut)} />
+            ) : (
+              item.output && (
+                <pre className="yl-tl__out">
+                  {item.output}
+                  {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
+                </pre>
+              )
+            )}
+          </OnceOpened>
           {kids.length > 0 && (
             <div className="yl-tl__kids">
               {kids.map((kid) => (
@@ -454,7 +495,8 @@ export function Steps({
       is the summary already). */
   flat?: boolean
 }) {
-  const [opened, setOpened] = useOpen(`steps:${items[0]?.id ?? ''}`)
+  const fold = `steps:${items[0]?.id ?? ''}`
+  const [opened, setOpened] = useOpen(fold)
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
   const ids = new Set(tools.map((tool) => tool.id))
   const tops = tools.filter((tool) => !tool.parent || !ids.has(tool.parent))
@@ -489,7 +531,7 @@ export function Steps({
         </button>
       </StepFold>
       {tops.map((tool, i) => (
-        <StepFold key={tool.id} open={!folds || opened || i >= count}>
+        <StepFold key={tool.id} id={fold} open={!folds || opened || i >= count}>
           <ToolRow chat={chat} item={tool} kids={kidsOf(tool.id)} />
         </StepFold>
       ))}
@@ -497,9 +539,9 @@ export function Steps({
   )
 }
 
-function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
+function StepFold({ id, open, children }: { id?: string; open: boolean; children: ReactNode }) {
   return (
-    <div className="yl-acc" data-open={open || undefined} inert={!open}>
+    <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
     </div>
   )
@@ -508,6 +550,8 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
 const GATHER_WAIT_MS = 400
+/** While you read in it (scrolled up from the end), how often it looks whether you still do. */
+const READING_MS = 250
 
 /** What a finished turn's line says: how long it worked, and its tokens when known. */
 export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
@@ -517,7 +561,8 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
  * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
  * the short texts the agent wrote on the way and its steps, in order, each step opening again.
  * `gather`: the turn has just ended in front of the reader, so its work is shown open for a
- * moment and folds up, instead of vanishing from under the answer at once.
+ * moment and folds up, instead of vanishing from under the answer at once. Scrolled up into it
+ * (or past it), you read on: it folds once the view is back at the end.
  */
 export function Work({
   id,
@@ -533,8 +578,10 @@ export function Work({
   const [opened, setOpened] = useOpen(id)
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
   const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!gathering) return
+    let timer: ReturnType<typeof setTimeout> | undefined
     gathered.add(id)
     // Two frames: the open work is painted once, then folds with the accordion's own motion,
     // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
@@ -544,21 +591,25 @@ export function Work({
       const fold = () => {
         if (gliding() && performance.now() - since < GATHER_WAIT_MS)
           frame = requestAnimationFrame(fold)
+        else if (root.current && readFrom(root.current)) timer = setTimeout(fold, READING_MS)
         else setGathering(false)
       }
       frame = requestAnimationFrame(fold)
     })
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
   return (
-    <div className="yl-work" data-open={open || undefined}>
+    <div className="yl-work" ref={root} data-open={open || undefined}>
       <button
         className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
         aria-expanded={has ? opened : undefined}
         disabled={!has}
-        onClick={() => setOpened(!opened)}
+        onClick={() => (gathering ? setGathering(false) : setOpened(!opened))}
       >
         {has && (
           <span className="yl-tl__icon">
@@ -568,7 +619,7 @@ export function Work({
         <span className="yl-tl__detail">{workedFor(end)}</span>
       </button>
       {has && (
-        <Fold open={open}>
+        <Fold id={id} open={open}>
           <div className="yl-work__body">{children}</div>
         </Fold>
       )}
@@ -833,11 +884,12 @@ function EditMessage({
               }}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
                 if (e.key === 'Escape') {
                   e.preventDefault()
                   e.stopPropagation()
                   cancel()
-                } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                } else if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   send()
                 }
@@ -922,7 +974,7 @@ export function UserMessage({
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
   const bullets = useBullets()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useOpen(promptFold(item.id))
   const long = isLongPrompt(wordsOf(item))
   if (shown)
     return (
@@ -988,6 +1040,7 @@ export function UserMessage({
           className="yl-msg__bubble"
           ref={bubble}
           data-long={long || undefined}
+          data-fold={long ? promptFold(item.id) : undefined}
           data-open={(long && open) || undefined}
         >
           <PromptFold long={long}>
@@ -1216,9 +1269,26 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
 const nameOf = baseName
 const dirOf = dirName
 
-function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatHunk[] }) {
+function FileRow({
+  id,
+  chat,
+  turn,
+  file,
+  hunks,
+}: {
+  id: string
+  chat?: string | undefined
+  turn: string
+  file: ChatFile
+  hunks: ChatHunk[]
+}) {
   const [open, setOpen] = useOpen(id)
   const has = hunks.length > 0
+  const shown = open && has
+  // Long changes come as their first and last part: the rest is read once it's looked at.
+  useEffect(() => {
+    if (shown && chat) wholeStep(chat, turn, file.path)
+  }, [shown, chat, turn, file.path])
   // The file in the chat's folder: Ctrl, Shift and the right button open it (features/links).
   const named = inFolder(useContext(FilesRoot), file.path)
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
@@ -1244,8 +1314,10 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
         {has && <ChevronIcon className="yl-tl__chev" size={14} />}
       </button>
       {menu}
-      <Fold open={open}>
-        <Patch hunks={hunks} />
+      <Fold id={id} open={open}>
+        <OnceOpened>
+          <Patch hunks={hunks} />
+        </OnceOpened>
       </Fold>
     </>
   )
@@ -1335,6 +1407,8 @@ export function Turn({
               <FileRow
                 key={file.path}
                 id={`file:${item.id}:${file.path}`}
+                chat={chat}
+                turn={item.id}
                 file={file}
                 hunks={patches.get(file.path) ?? []}
               />

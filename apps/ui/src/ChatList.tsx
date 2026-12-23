@@ -558,6 +558,7 @@ export function ChatList({
               cwd: project,
               ...(agent ? { agent } : {}),
               ...(model ? { model } : {}),
+              ...(data.partial ? { partial: true } : {}),
             },
             data.items,
           )
@@ -1206,6 +1207,7 @@ export function ChatList({
             }}
             onKeyDown={(e) => {
               e.stopPropagation()
+              if (e.nativeEvent.isComposing) return
               const field = e.currentTarget
               if (e.key === 'Enter') endRename(field.value, field.scrollLeft)
               else if (e.key === 'Escape') endRename(null, field.scrollLeft)
@@ -1442,6 +1444,7 @@ export function ChatList({
                         }}
                         onKeyDown={(e) => {
                           e.stopPropagation()
+                          if (e.nativeEvent.isComposing) return
                           if (e.key === 'Enter')
                             endProjectRename(section.project.id, e.currentTarget.value)
                           else if (e.key === 'Escape') endProjectRename(section.project.id, null)

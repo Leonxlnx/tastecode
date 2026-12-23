@@ -96,6 +96,9 @@ export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'>
   plan?: boolean | undefined
 }
 
+/** The model an agent switched to; see `AgentSession.onModelSwitched`. */
+export type SwitchedModel = { id: string } & Pick<Model, 'family' | 'generation'>
+
 export interface AgentSession {
   /** Credential-free adapter state persisted at completed-turn boundaries, never per delta. */
   snapshot?(): unknown
@@ -188,6 +191,11 @@ export interface AgentSession {
    * reading of its error): the server reads that account's sign-in again, once.
    */
   onSignedOut?(listener: () => void): void
+  /**
+   * The agent moved the session to another model by itself and stays on it, such as after a
+   * refusal. The id is the agent's own; family and generation find it in the model list.
+   */
+  onModelSwitched?(listener: (model: SwitchedModel) => void): void
   respondToApproval(approvalId: string, decision: ApprovalDecision): void
   respondToUserInput?(requestId: string, answers: Record<string, string[]>): void
   /**
@@ -1192,6 +1200,7 @@ function claudeRuntime(
     stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
     onDisconnected: (listener) => adapter.onDisconnected(listener),
     onSignedOut: (listener) => adapter.on('signedOut', listener),
+    onModelSwitched: (listener) => adapter.on('modelSwitched', listener),
     dispose: () => adapter.dispose(),
     on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
   })
@@ -1259,7 +1268,10 @@ function claudeRuntime(
     async listModels(agent, read, launch) {
       const adapter = await adapterFor(agent, undefined, launch?.runtime)
       try {
-        return await adapter.listModels({ refresh: read?.refresh === true })
+        return await adapter.listModels({
+          refresh: read?.refresh === true,
+          ...(read?.notLive ? { notLive: read.notLive } : {}),
+        })
       } finally {
         await adapter.dispose()
       }

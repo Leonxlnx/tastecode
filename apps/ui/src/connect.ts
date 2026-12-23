@@ -438,31 +438,46 @@ export async function projectsHome(): Promise<string> {
 /** A project made (`path`, with `note` when there's something to know about it) or why not. */
 export type Made = { path?: string; error?: string; note?: string }
 
-export async function createProject(parent: string, name: string, git: boolean): Promise<Made> {
+/** Tells the host to call off the project asked for as `id` once `signal` aborts. */
+const cancelWith = (id: string, signal: AbortSignal | undefined) =>
+  signal?.addEventListener('abort', () => host.send({ type: 'project.cancel', id }), { once: true })
+
+/** Makes a new folder. Aborted, the folder goes again. */
+export async function createProject(
+  parent: string,
+  name: string,
+  git: boolean,
+  signal?: AbortSignal,
+): Promise<Made> {
   if (!host.available) {
     await wait(500)
     return { error: 'Projects are made in the desktop app.' }
   }
-  const { path, error, note } = await request(
-    (id) => ({ type: 'project.create', id, parent, name, git }),
-    'project.made',
-  )
+  const { path, error, note } = await request((id) => {
+    cancelWith(id, signal)
+    return { type: 'project.create', id, parent, name, git }
+  }, 'project.made')
   if (error) return { error }
   if (!path) return { error: 'It couldn’t be made.' }
   return note ? { path, note } : { path }
 }
 
-export async function cloneProject(parent: string, url: string, name?: string): Promise<Made> {
+/** Clones a repository. Aborted, git stops and its half-made folder goes. */
+export async function cloneProject(
+  parent: string,
+  url: string,
+  name?: string,
+  signal?: AbortSignal,
+): Promise<Made> {
   if (!host.available) {
     await wait(900)
     return { error: 'Repositories are cloned in the desktop app.' }
   }
-  const { path, error } = await request(
-    (id) =>
-      name
-        ? { type: 'project.clone', id, parent, url, name }
-        : { type: 'project.clone', id, parent, url },
-    'project.made',
-  )
+  const { path, error } = await request((id) => {
+    cancelWith(id, signal)
+    return name
+      ? { type: 'project.clone', id, parent, url, name }
+      : { type: 'project.clone', id, parent, url }
+  }, 'project.made')
   return error ? { error } : path ? { path } : { error: 'The clone didn’t work.' }
 }

@@ -27,6 +27,12 @@ const message = (text: string): DomainEvent => ({
   },
 })
 
+/** The kept replay of the chat as it was at `seq`. */
+const replayAt = (from: Store, threadId: string, seq: number) => {
+  const base = from.replaySnapshotBase(threadId)
+  return base?.seq === seq ? base.entries : undefined
+}
+
 const userMessage = (id: string): DomainEvent => ({
   type: 'item.completed',
   item: {
@@ -1030,7 +1036,7 @@ describe('recovering interrupted turns', () => {
 })
 
 describe('a database written by a newer build', () => {
-  it('skips stored events this build cannot read instead of denying the log', () => {
+  it('skips stored events this build cannot read instead of denying the log', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-forward-events-'))
     const file = path.join(dir, 'harness.db')
     const seeded = new Store(file)
@@ -1070,7 +1076,7 @@ describe('a database written by a newer build', () => {
       expect(reopened.history('mixed').map(({ event }) => event)).toEqual([
         message('before the unknown rows'),
       ])
-      expect(reopened.localHistory('mixed')).toEqual(reopened.history('mixed'))
+      expect(await reopened.localHistory('mixed')).toEqual(reopened.history('mixed'))
       // The unreadable row is skipped; the readable open turn still recovers.
       expect(reopened.recoverInterruptedThreads()).toEqual(['good'])
       // The tombstoned rows stay stored for a build that can read them.
@@ -2142,22 +2148,22 @@ describe('events', () => {
       // Still the same replay object: no reread or parse of the saved row.
       expect(seeded.tailReplaySnapshotForResponse('t1')).toBeUndefined()
       expect(seeded.replaySnapshotBase('t1')?.entries).toBe(snapshot)
-      expect(seeded.replaySnapshotAt('t1', seq)).toBe(snapshot)
-      expect(seeded.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
+      expect(replayAt(seeded, 't1', seq)).toBe(snapshot)
+      expect(replayAt(seeded, 't1', seq + 1)).toBeUndefined()
       seeded.close()
 
       const reopened = new Store(file)
-      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
+      expect(replayAt(reopened, 't1', seq)).toEqual(snapshot)
       expect(reopened.tailReplaySnapshotForResponse('t1')).toBeUndefined()
       reopened.saveRestoreUndo('t1', seq, 'commit')
-      expect(reopened.replaySnapshotAt('t1', seq)).toBeUndefined()
+      expect(replayAt(reopened, 't1', seq)).toBeUndefined()
       reopened.close()
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
 
-  it('keeps a replay over the cache budget alone while its older pages are read', () => {
+  it('keeps a replay over the cache budget alone while it is read', () => {
     vi.useFakeTimers()
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-oversized-'))
     const file = path.join(dir, 'replay.db')
@@ -2179,93 +2185,29 @@ describe('events', () => {
       seeded.saveReplaySnapshot('big', seq, big)
 
       // The same parsed replay for every page: no reread of its saved row.
-      expect(seeded.replaySnapshotAt('big', seq)).toBe(big)
+      expect(replayAt(seeded, 'big', seq)).toBe(big)
       seeded.append('big', message('two'))
-      expect(seeded.replaySnapshotAt('big', seq)).toBe(big)
-      expect(seeded.replaySnapshotAt('big', seq + 1)).toBeUndefined()
+      expect(replayAt(seeded, 'big', seq)).toBe(big)
+      expect(replayAt(seeded, 'big', seq + 1)).toBeUndefined()
       // It is kept alone: the small replay now comes from its saved row.
-      const smallAgain = seeded.replaySnapshotAt('small', smallSeq)
+      const smallAgain = replayAt(seeded, 'small', smallSeq)
       expect(smallAgain).toEqual(small)
       expect(smallAgain).not.toBe(small)
       // Keeping another replay evicted it; the saved row still serves it, equal.
-      const reread = seeded.replaySnapshotAt('big', seq)
+      const reread = replayAt(seeded, 'big', seq)
       expect(reread).toEqual(big)
       expect(reread).not.toBe(big)
 
       // Unread for the idle time, it goes; read before that, it stays.
       vi.advanceTimersByTime(30_000)
-      expect(seeded.replaySnapshotAt('big', seq)).toBe(reread)
+      expect(replayAt(seeded, 'big', seq)).toBe(reread)
       vi.advanceTimersByTime(130_000)
-      const afterIdle = seeded.replaySnapshotAt('big', seq)
+      const afterIdle = replayAt(seeded, 'big', seq)
       expect(afterIdle).toEqual(big)
       expect(afterIdle).not.toBe(reread)
     } finally {
       seeded.close()
       vi.useRealTimers()
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('leaves a saved replay of another sequence unread when asked for an older page', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-at-other-'))
-    const file = path.join(dir, 'replay.db')
-    let open: Store | undefined
-    const close = () => {
-      open?.close()
-      open = undefined
-    }
-    const reopen = () => {
-      close()
-      open = new Store(file)
-      return open
-    }
-    try {
-      const seeded = reopen()
-      seeded.addProject('/repo', 'Repo')
-      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'codex', title: 'T' })
-      seeded.addThread({ id: 't2', projectPath: '/repo', provider: 'codex', title: 'T2' })
-      const seq = seeded.append('t1', message('one'))
-      const snapshot = [{ seq, event: message('x'.repeat(4096)) }]
-      seeded.saveReplaySnapshot('t1', seq, snapshot)
-      const malformedSeq = seeded.append('t2', message('two'))
-      close()
-      const raw = new DatabaseSync(file)
-      raw
-        .prepare('INSERT INTO thread_replay_snapshots (thread_id, seq, payload) VALUES (?, ?, ?)')
-        .run('t2', malformedSeq, '{not json')
-      raw.close()
-
-      const reopened = reopen()
-      const probe = new DatabaseSync(':memory:')
-      const statement = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
-        get: (...args: unknown[]) => unknown
-      }
-      probe.close()
-      const get = vi.spyOn(statement, 'get')
-      let missed: unknown
-      let readRows: unknown[]
-      try {
-        missed = reopened.replaySnapshotAt('t1', seq - 1)
-        readRows = get.mock.results.map((result) => result.value)
-      } finally {
-        get.mockRestore()
-      }
-      expect(missed).toBeUndefined()
-      // No saved payload crossed into JavaScript for a sequence it cannot serve.
-      const payloadCharacters = readRows.flatMap((row) =>
-        typeof row === 'object' && row && 'payload' in row ? [String(row.payload).length] : [],
-      )
-      expect(payloadCharacters).toEqual([])
-      expect(reopened.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
-      expect(reopened.replaySnapshotAt('missing', seq)).toBeUndefined()
-      expect(reopened.replaySnapshotAt('t2', malformedSeq)).toBeUndefined()
-      // The exact sequence still reads, and the base still takes any saved sequence.
-      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
-      const again = reopen()
-      expect(again.replaySnapshotAt('t1', seq - 1)).toBeUndefined()
-      expect(again.replaySnapshotBase('t1')).toEqual({ seq, entries: snapshot })
-    } finally {
-      close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
@@ -2529,6 +2471,7 @@ describe('events', () => {
       turnId: 'turn-1',
       diff: 'first patch',
     })
+    store.addCheckpoint({ threadId: 't1', seq: firstSeq, commit: 'abc', label: 'Before the rest' })
     store.append('t1', { type: 'diff.updated', turnId: 'turn-1', diff: 'final patch' })
     store.append('t1', { type: 'diff.updated', turnId: 'turn-2', diff: 'other patch' })
 

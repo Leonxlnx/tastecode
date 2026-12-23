@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ChatCommand,
   ChatEvent,
@@ -13,6 +13,7 @@ import type {
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { isTalk } from '../features/subagents/talk'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { armedNow, disarmResume } from './resume'
@@ -24,6 +25,8 @@ type ChatData = {
   info: ChatInfo | null
   loaded: boolean
   missing?: boolean
+  /** Its log could not be read: `items` says why, and `openChat` asks for it again. */
+  failed?: boolean
 }
 
 type State = {
@@ -244,6 +247,7 @@ function hear(message: HostMessage) {
     set({ known: true, chats })
     seen()
   } else if (message.type === 'chat.history') {
+    if (closed.has(message.chat) && !message.missing) return
     if (message.missing && pending.delete(message.chat))
       set({ chats: state.chats.filter((chat) => chat.id !== message.chat) })
     const standIn = standIns.get(message.chat)
@@ -258,6 +262,7 @@ function hear(message: HostMessage) {
           info: message.missing ? null : message.info,
           loaded: true,
           ...(message.missing ? { missing: true } : {}),
+          ...(message.failed ? { failed: true } : {}),
         },
       },
     })
@@ -336,12 +341,13 @@ export async function searchMessages(query: string): Promise<ChatHit[]> {
   return hits
 }
 
-type FindAsk = { chat: string; query: string; item: string; run: number }
+type FindAsk = { chat: string; query: string; item: string; turn?: string; run: number }
 let findAsk: FindAsk | null = null
 let findRuns = 0
 const findListeners = new Set<() => void>()
-export function askFind(chat: string, query: string, item: string) {
-  findAsk = { chat, query, item, run: ++findRuns }
+/** Opens Find in a chat at a hit: its message, or its turn where only that is known. */
+export function askFind(chat: string, query: string, item: string, turn?: string) {
+  findAsk = { chat, query, item, ...(turn ? { turn } : {}), run: ++findRuns }
   for (const listener of findListeners) listener()
 }
 export function doneFind(run: number) {
@@ -357,8 +363,119 @@ export const useFindAsk = (chat: string) =>
     },
     () => (findAsk?.chat === chat ? findAsk : null),
   )
-export const useChat = (id: string | null) =>
-  useSyncExternalStore(subscribe, () => (id ? (state.open[id] ?? BLANK) : BLANK))
+
+/*
+ * An open chat is held twice (its rows here, its whole log in the engine) and read again after
+ * every reconnect. So only the chats some view reads are kept for as long as they are, and the
+ * last OUT_OF_SIGHT others, which come back at once; an older one is let go when nothing is
+ * under way in it, and is read again when it is opened. Helpers' conversations are held here the
+ * same way, but no list has them and the engine sends them only while they are looked at: they
+ * have a count of their own, so they take no chat's place.
+ */
+const OUT_OF_SIGHT = 10
+/** How many views read a chat. */
+const readers = new Map<string, number>()
+/** Open chats no view reads any more, the longest out of sight first. */
+const outOfSight = new Set<string>()
+/** Let go of: what the engine still says about one is not for this window. */
+const closed = new Set<string>()
+
+/** Whether a chat can be read again as it is: at rest, with nothing of it only here. */
+function settled(id: string): boolean {
+  const data = state.open[id]
+  const summary = state.chats.find((chat) => chat.id === id)
+  return Boolean(
+    data?.loaded &&
+    summary &&
+    summary.state !== 'running' &&
+    summary.state !== 'waiting' &&
+    id !== state.current &&
+    !pending.has(id) &&
+    !standIns.has(id) &&
+    !armedNow()[id] &&
+    !data.items.some((item) => item.kind === 'user' && item.queued),
+  )
+}
+
+function letGo() {
+  for (const id of outOfSight) if (!state.open[id]) outOfSight.delete(id)
+  if (!host.engine || outOfSight.size <= OUT_OF_SIGHT) return
+  const listed = new Set(state.chats.map((chat) => chat.id))
+  const chats = [...outOfSight].filter((id) => listed.has(id))
+  const gone: string[] = []
+  for (const id of chats) {
+    if (chats.length - gone.length <= OUT_OF_SIGHT) break
+    if (settled(id)) gone.push(id)
+  }
+  const talks = [...outOfSight].filter(isTalk).slice(0, -OUT_OF_SIGHT)
+  if (gone.length === 0 && talks.length === 0) return
+  const open = { ...state.open }
+  for (const id of [...gone, ...talks]) {
+    outOfSight.delete(id)
+    // Opened again, a chat counts as shown until the engine is told otherwise.
+    away.delete(id)
+    delete open[id]
+  }
+  for (const id of gone) {
+    closed.add(id)
+    send({ type: 'chat.close', chat: id })
+  }
+  set({ open })
+}
+
+/** Counts a view of a chat until the answer is called. */
+function reads(id: string): () => void {
+  readers.set(id, (readers.get(id) ?? 0) + 1)
+  outOfSight.delete(id)
+  return () => {
+    const left = (readers.get(id) ?? 1) - 1
+    if (left > 0) return void readers.set(id, left)
+    readers.delete(id)
+    subscribers.delete(id)
+    if (!state.open[id]) return
+    outOfSight.add(id)
+    // Not inside React's commit: the view that takes this one's place may read it too.
+    queueMicrotask(letGo)
+  }
+}
+
+const subscribers = new Map<string, (listener: () => void) => () => void>()
+/** `subscribe` for a view that reads one chat (one function per chat, as React asks). */
+function subscribeTo(id: string | null) {
+  if (!id) return subscribe
+  let made = subscribers.get(id)
+  if (!made) {
+    made = (listener) => {
+      const stop = subscribe(listener)
+      const done = reads(id)
+      return () => {
+        stop()
+        done()
+      }
+    }
+    subscribers.set(id, made)
+  }
+  return made
+}
+
+/** How many places on screen show each chat, and the chats the engine was told nothing shows. */
+const places = new Map<string, number>()
+const away = new Set<string>()
+function show(chat: string) {
+  places.set(chat, (places.get(chat) ?? 0) + 1)
+  if (away.delete(chat)) send({ type: 'chat.shown', chat, shown: true })
+  return () => {
+    const left = (places.get(chat) ?? 1) - 1
+    if (left > 0) return void places.set(chat, left)
+    places.delete(chat)
+    away.add(chat)
+    send({ type: 'chat.shown', chat, shown: false })
+  }
+}
+export function useChat(id: string | null) {
+  useEffect(() => (id ? show(id) : undefined), [id])
+  return useSyncExternalStore(subscribeTo(id), () => (id ? (state.open[id] ?? BLANK) : BLANK))
+}
 /*
  * Narrow reads of an open chat for components outside the chat view. `useChat` hands back a
  * new object on every streamed batch; these return a value that only changes when the part
@@ -366,13 +483,16 @@ export const useChat = (id: string | null) =>
  * chat does not re-render per delta.
  */
 export const useChatInfo = (id: string | null) =>
-  useSyncExternalStore(subscribe, () => (id ? (state.open[id]?.info ?? null) : null))
+  useSyncExternalStore(subscribeTo(id), () => (id ? (state.open[id]?.info ?? null) : null))
 /** Whether the chat's agent takes pictures (unknown counts as yes). */
 export const useChatTakesImages = (id: string | null) =>
-  useSyncExternalStore(subscribe, () => (id ? state.open[id]?.info?.can?.images : null) !== false)
+  useSyncExternalStore(
+    subscribeTo(id),
+    () => (id ? state.open[id]?.info?.can?.images : null) !== false,
+  )
 /** Whether the chat's history is here and the chat exists. */
 export const useChatReady = (id: string | null) =>
-  useSyncExternalStore(subscribe, () => {
+  useSyncExternalStore(subscribeTo(id), () => {
     const data = id ? state.open[id] : undefined
     return !!data?.loaded && !data.missing
   })
@@ -397,8 +517,18 @@ export function askCommands(cwd: string) {
 }
 
 export function openChat(id: string) {
-  if (state.open[id]) return
-  set({ open: { ...state.open, [id]: BLANK } })
+  const held = state.open[id]
+  // Asked for by something that isn't a view (yet): it starts as the newest out of sight.
+  if (!readers.has(id)) {
+    outOfSight.delete(id)
+    outOfSight.add(id)
+  }
+  if (held && !held.failed) return
+  closed.delete(id)
+  // One whose log could not be read is asked for again each time it is opened; what it shows
+  // stays until the answer comes.
+  const { failed: _failed, ...shown } = held ?? BLANK
+  set({ open: { ...state.open, [id]: shown } })
   send({ type: 'chat.open', chat: id })
 }
 
@@ -409,6 +539,12 @@ export function setCurrentChat(id: string | null) {
   opening = id
   seen()
 }
+
+/** Chats a message was sent to here, whose view hasn't gone to its end for it yet. */
+const sentHere = new Set<string>()
+/** Whether the chat's newest message was sent from this window just now: its view goes to the
+    end once for it, also from further up. Not for one that another window sent. */
+export const takeSent = (chat: string) => sentHere.delete(chat)
 
 export function sendMessage(
   chat: string | null,
@@ -427,6 +563,7 @@ export function sendMessage(
   account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
+  sentHere.add(id)
   if (chat) disarmResume(chat)
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
   if (!quiet && parts.every((part) => 'text' in part))
@@ -484,6 +621,7 @@ export function sendMessage(
     ...(!chat && account ? { account } : {}),
   })
   if (!state.open[id]?.loaded) {
+    closed.delete(id)
     set({ open: { ...state.open, [id]: BLANK } })
     send({ type: 'chat.open', chat: id })
   }
@@ -565,23 +703,32 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
 export const olderChat = (chat: string, all = false) =>
   send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
 
+/** Asks for all of a step's text, whose row has only a part of it (`more`); with `file`, for
+    all of what a turn did to one of its files. */
+export const wholeStep = (chat: string, item: string, file?: string) =>
+  send({ type: 'chat.whole', chat, item, ...(file === undefined ? {} : { file }) })
+
 /** How long `wholeChat` waits for a long chat's earlier turns before it gives what came. */
 const WHOLE_WAIT_MS = 15_000
 
 /**
  * A chat that's open here, with all of its earlier turns: a long one asks the host for the
  * rest first (`chat.older` with `all`). Null for a chat that isn't open here or hasn't loaded;
- * after WHOLE_WAIT_MS, what has come so far. For Copy as Markdown (chat/copy-markdown.ts).
+ * after WHOLE_WAIT_MS, what has come so far, marked `partial`. For Copy as Markdown
+ * (chat/copy-markdown.ts).
  */
-export function wholeChat(id: string): Promise<ChatData | null> {
+export function wholeChat(id: string): Promise<(ChatData & { partial?: boolean }) | null> {
   const data = state.open[id]
   if (!data?.loaded) return Promise.resolve(null)
   if (!data.info?.older) return Promise.resolve(data)
   return new Promise((resolve) => {
+    const release = reads(id)
     const done = () => {
       clearTimeout(timer)
       stop()
-      resolve(state.open[id] ?? null)
+      release()
+      const now = state.open[id]
+      resolve(now ? { ...now, ...(now.info?.older ? { partial: true } : {}) } : null)
     }
     const timer = setTimeout(done, WHOLE_WAIT_MS)
     const stop = subscribe(() => {

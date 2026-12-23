@@ -1,3 +1,11 @@
+/**
+ * Find in chat: marks every match in the chat's column and steps through them. It reads the
+ * page, not the data, so ChatView has all of a chat drawn while it is up, also what closed
+ * folds say (items.tsx `Folds.searching`); a match it stands on inside closed folds has them
+ * opened. What was found is kept per box of the column (a turn is one): text that streams in,
+ * or a code block that gets its colours, has only its own box read again, before the browser
+ * paints, and the match stood on stays the same one.
+ */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { SearchIcon } from '../icons'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
@@ -14,14 +22,32 @@ const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SHUT = 'cubic-bezier(0.5, 0, 0.2, 1)'
 const clip = (hidden: number) => `inset(0 0 0 ${hidden}px round 8px 0 0 8px)`
 
-function findIn(root: HTMLElement, query: string): Range[] {
+const NONE: Range[] = []
+/** The most matches marked at once. */
+const MOST = 2000
+/** After the last letter typed, a first match inside closed folds has them opened. */
+const TYPED_MS = 300
+/** Folds take this long to open (desktop.css `.yl-acc`): then it looks where the match is. */
+const FOLD_MS = 260
+/** A message that was asked for and has none of the words: how long what's drawn may change
+    before it is shown itself. */
+const SETTLE_MS = 200
+
+/** Closed folds that Find can open, by their `data-fold` (items.tsx). */
+const CLOSED = '.yl-acc[data-fold]:not([data-open]), .yl-msg__bubble[data-fold]:not([data-open])'
+/** Not on the screen, and nothing to open: a hidden element (a drawn diagram's source,
+    Mermaid.tsx), a row that is shut for now. */
+const AWAY = '[hidden], .yl-acc:not([data-open]):not([data-fold])'
+/** Boxes in a row that scroll by themselves. */
+const SCROLLS = '.yl-tl__full, .yl-tl__out'
+
+function findIn(root: Element, query: string, most: number): Range[] {
   const found: Range[] = []
-  // Text in a hidden element (a drawn diagram's source, Mermaid.tsx) is not on the screen.
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode: (node) =>
       node.nodeType === Node.TEXT_NODE
         ? NodeFilter.FILTER_ACCEPT
-        : (node as Element).hasAttribute('hidden')
+        : (node as Element).matches(AWAY)
           ? NodeFilter.FILTER_REJECT
           : NodeFilter.FILTER_SKIP,
   })
@@ -32,41 +58,113 @@ function findIn(root: HTMLElement, query: string): Range[] {
       range.setStart(node, at)
       range.setEnd(node, at + query.length)
       found.push(range)
-      if (found.length >= 2000) return found
+      if (found.length >= most) return found
     }
   }
   return found
 }
 
+/** What was found, by the column's boxes in their order. */
+type Found = { box: Element; ranges: Range[] }[]
+
+/** Reads the column again: of the boxes known (`was`) only those that `changed`. */
+function look(column: Element, query: string, was: Found, changed: ReadonlySet<Element>): Found {
+  const known = new Map(was.map((one) => [one.box, one.ranges]))
+  let left = MOST
+  return [...column.children].map((box) => {
+    const kept = changed.has(box) ? undefined : known.get(box)
+    const ranges = kept ? kept.slice(0, left) : left > 0 ? findIn(box, query, left) : []
+    left -= ranges.length
+    return { box, ranges }
+  })
+}
+
+/** Where the match at `at` is now: the same one of its box. */
+function placeOf(at: number, was: Found, now: Found): number {
+  let nth = at
+  const from = was.find(({ ranges }) => {
+    if (nth < ranges.length) return true
+    nth -= ranges.length
+    return false
+  })
+  let before = 0
+  for (const { box, ranges } of now) {
+    if (box === from?.box) return before + Math.max(0, Math.min(nth, ranges.length - 1))
+    before += ranges.length
+  }
+  return at
+}
+
+/** The closed folds around a place, outermost last. */
+function closedAround(place: Node): string[] {
+  const folds: string[] = []
+  let el = place.parentElement?.closest<HTMLElement>(CLOSED)
+  for (; el; el = el.parentElement?.closest<HTMLElement>(CLOSED)) folds.push(el.dataset['fold']!)
+  return folds
+}
+
+/** The top of a box on the screen: a turn's own box lays out as if it weren't there. */
+function topOf(box: Element): number | null {
+  const el = box.getClientRects().length
+    ? box
+    : [...box.children].find((one) => one.getClientRects().length)
+  return el ? el.getBoundingClientRect().top : null
+}
+
+export type Asked = { query: string; item: string; turn?: string; run: number }
+
 export function FindBar({
   column,
   scroller,
-  version,
+  whole,
+  live,
+  boxOf,
+  onSearch,
+  onReveal,
   onClose,
   ask,
 }: {
   column: RefObject<HTMLElement | null>
   scroller: RefObject<HTMLElement | null>
-  version: unknown
+  /** All of the chat is in the column: what isn't found now isn't there. */
+  whole: boolean
+  /** The agent is at work: the column grows at its end. */
+  live: boolean
+  /** The message a search hit is in, or its turn; null while it isn't drawn. */
+  boxOf: (ask: Asked) => Element | null
+  /** There are words to look for (closed folds are to be drawn), or none any more. */
+  onSearch: (on: boolean) => void
+  /** The current match is about to be shown: the view leaves the end, these folds open. */
+  onReveal: (folds: string[]) => void
   onClose: () => void
-  ask?: { query: string; item: string; run: number } | null
+  /** A hit of the palette to start at. */
+  ask?: Asked | null
 }) {
   const [query, setQuery] = useState(ask?.query ?? '')
   const [at, setAt] = useState(0)
   const [taken, setTaken] = useState(ask?.run ?? 0)
-  const [startAt, setStartAt] = useState(ask?.item ?? null)
+  const [aim, setAim] = useState<Asked | null>(ask ?? null)
   const [jump, setJump] = useState(0)
   if (ask && ask.run !== taken) {
     setTaken(ask.run)
     setQuery(ask.query)
-    setStartAt(ask.item)
+    setAim(ask)
   }
   const [dir, setDir] = useState<1 | -1>(1)
-  const [ranges, setRanges] = useState<Range[]>([])
+  const [steps, setSteps] = useState(0)
+  // What was found, and for which words: the last ones' matches are none of the next ones'.
+  const [held, setHeld] = useState<{ q: string; ranges: Range[] }>({ q: '', ranges: NONE })
   const [closing, setClosing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  /** What the effects and timers below call, as of the last render. */
+  const latest = useRef({
+    onSearch,
+    bring: (_: ScrollBehavior): void => {},
+    show: (): boolean => false,
+  })
   const q = query.trim().toLowerCase()
+  const ranges = q && held.q === q ? held.ranges : NONE
   const current = ranges.length ? Math.min(at, ranges.length - 1) : -1
 
   useLayoutEffect(() => {
@@ -128,15 +226,68 @@ export function FindBar({
 
   useLayoutEffect(() => {
     const root = column.current
-    const found = root && q ? findIn(root, q) : []
-    setRanges(found)
-    if (!startAt || !root || !found.length) return
-    const message = root.querySelector(`[data-item="${CSS.escape(startAt)}"]`)
-    const first = message ? found.findIndex((range) => message.contains(range.startContainer)) : -1
-    if (first >= 0) setAt(first)
-    setStartAt(null)
-    setJump((n) => n + 1)
-  }, [q, version, column, startAt])
+    if (!root || !q) return
+    let found: Found = []
+    const take = (changed: ReadonlySet<Element>) => {
+      const was = found
+      found = look(root, q, was, changed)
+      const next = found.flatMap((one) => one.ranges)
+      const moved = found
+      setHeld((was) =>
+        was.q === q &&
+        was.ranges.length === next.length &&
+        was.ranges.every((range, i) => range === next[i])
+          ? was
+          : { q, ranges: next },
+      )
+      if (was.length) setAt((n) => placeOf(n, was, moved))
+    }
+    take(new Set())
+    const watch = new MutationObserver((records) => {
+      const changed = new Set<Element>()
+      for (const { target } of records) {
+        let node: Node | null = target
+        while (node && node.parentNode !== root) node = node.parentNode
+        if (node) changed.add(node as Element)
+      }
+      take(changed)
+    })
+    watch.observe(root, { childList: true, subtree: true, characterData: true })
+    return () => watch.disconnect()
+  }, [q, column])
+
+  const searching = q !== '' && !closing
+  useEffect(() => {
+    if (!searching) return
+    latest.current.onSearch(true)
+    return () => latest.current.onSearch(false)
+  }, [searching])
+
+  // A hit of the palette: its message's first match (earlier turns may still be on their way,
+  // closed folds may be about to be drawn), or the message itself where the words aren't in it
+  // as typed.
+  useLayoutEffect(() => {
+    if (!aim) return
+    const box = boxOf(aim)
+    if (!box && !whole) return
+    const first = box ? ranges.findIndex((range) => box.contains(range.startContainer)) : -1
+    const start = (n: number) => {
+      setAim(null)
+      setAt(n)
+      setJump((was) => was + 1)
+    }
+    if (first >= 0) return start(first)
+    const timer = setTimeout(() => {
+      if (!box) return start(0)
+      setAim(null)
+      const view = scroller.current
+      const top = topOf(box)
+      if (!view || top === null) return
+      onReveal([])
+      view.scrollTo({ top: view.scrollTop + top - view.getBoundingClientRect().top - 48 })
+    }, SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [aim, ranges, whole])
 
   useLayoutEffect(() => {
     if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
@@ -159,23 +310,60 @@ export function FindBar({
     [],
   )
 
-  const now = ranges[current]
-  useLayoutEffect(() => {
+  // Brings the current match into view: after a step, a hit asked for, or the first one of new
+  // words; not when the page changed under it.
+  const bring = (behavior: ScrollBehavior) => {
+    const now = ranges[current]
     const scroll = scroller.current
-    if (!scroll || !now) return
+    if (!scroll || !now || now.collapsed) return
+    const own = now.startContainer.parentElement?.closest(SCROLLS)
+    if (own && own.scrollHeight > own.clientHeight)
+      own.scrollTop +=
+        now.getBoundingClientRect().top - own.getBoundingClientRect().top - own.clientHeight / 2
     const r = now.getBoundingClientRect()
     const view = scroll.getBoundingClientRect()
     if (r.top >= view.top + 24 && r.bottom <= view.bottom - 24) return
+    onReveal([])
     scroll.scrollTo({
       top: scroll.scrollTop + r.top - view.top - view.height / 3,
-      behavior: 'smooth',
+      // An answer that streams in is followed at the end: a slow start from there is taken back.
+      behavior: live ? 'auto' : behavior,
     })
-  }, [current, q, jump])
+  }
+  /** Whether folds open for it: once they have, it may have to be looked for again. */
+  const show = (): boolean => {
+    const now = ranges[current]
+    if (!now || now.collapsed) return false
+    const folds = closedAround(now.startContainer)
+    if (folds.length) onReveal(folds)
+    // Folds that open while the view glides would move what it glides to: it goes there at once.
+    bring(folds.length ? 'auto' : 'smooth')
+    return folds.length > 0
+  }
+  useLayoutEffect(() => {
+    latest.current = { onSearch, bring, show }
+  })
+  const has = current >= 0
+  useLayoutEffect(() => {
+    if (!has || !latest.current.show()) return
+    const timer = setTimeout(() => latest.current.bring('smooth'), FOLD_MS)
+    return () => clearTimeout(timer)
+  }, [steps, jump])
+  useLayoutEffect(() => {
+    if (!has || aim) return
+    latest.current.bring('smooth')
+    let timer = setTimeout(() => {
+      if (latest.current.show()) timer = setTimeout(() => latest.current.bring('smooth'), FOLD_MS)
+    }, TYPED_MS)
+    return () => clearTimeout(timer)
+  }, [q, has])
 
   const step = (by: 1 | -1) => {
     if (!ranges.length) return
     setDir(by)
+    setAim(null)
     setAt((current + by + ranges.length) % ranges.length)
+    setSteps((n) => n + 1)
   }
 
   return (
@@ -185,7 +373,7 @@ export function FindBar({
       role="search"
       data-closing={closing || undefined}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
         e.preventDefault()
         e.stopPropagation()
         close()
@@ -205,6 +393,7 @@ export function FindBar({
             spellCheck={false}
             onChange={(e) => {
               setQuery(e.target.value)
+              setAim(null)
               setDir(1)
               setAt(0)
             }}

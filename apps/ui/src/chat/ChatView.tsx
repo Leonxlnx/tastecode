@@ -45,6 +45,8 @@ import { followEnd, type Follower } from './follow'
 import {
   Folds,
   imageNumber,
+  isFoldOf,
+  isPromptFold,
   Notice,
   Question,
   Steps,
@@ -67,6 +69,7 @@ import {
   sendMessage,
   sendQueuedNow,
   stopChat,
+  takeSent,
   took,
   useChat,
   useChatsKnown,
@@ -549,10 +552,17 @@ export function ChatView({
   const [length, setLength] = useState(data.items.length)
   if (length !== data.items.length) {
     setLength(data.items.length)
-    if (data.items.length < length && opened.size) setOpened(new Set())
+    // Rows went (the chat went back, a waiting message was taken out): what was opened in
+    // those that are still here stays open.
+    if (data.items.length < length && opened.size)
+      setOpened(
+        new Set([...opened].filter((fold) => data.items.some((item) => isFoldOf(fold, item.id)))),
+      )
   }
+  const [searching, setSearching] = useState(false)
   const folds = {
     opened,
+    searching,
     set: (key: string, open: boolean) =>
       setOpened((was) => {
         if (was.has(key) === open) return was
@@ -585,9 +595,12 @@ export function ChatView({
       follower.current = null
     }
   }, [id, data.loaded])
+  // A message sent here is gone to from wherever you are; the newest one changing otherwise (a
+  // waiting one taken out, one sent from another window) moves only a view at the end.
   useLayoutEffect(() => {
-    if (lastUser) follower.current?.toEnd(true)
-  }, [lastUser])
+    const sent = takeSent(id)
+    if (lastUser) follower.current?.toEnd(sent)
+  }, [id, lastUser])
   // The box's notes reach up over it: the dock makes that much room above the box while one
   // shows (the column, a smaller scroller then, stays at its end if it was there: follow.ts).
   const dock = useRef<HTMLDivElement>(null)
@@ -702,6 +715,19 @@ export function ChatView({
   }
   const itemEl = (col: HTMLElement, item: string) =>
     col.querySelector<HTMLElement>(`[data-item="${CSS.escape(item)}"]`)
+  // What a hit of the palette is in: its message, or (a command, a chat that wasn't open when it
+  // was found) its turn, which ends in the row the engine names after it. The turn under way has
+  // none yet.
+  const boxOf = (hit: { item: string; turn?: string }) => {
+    const col = column.current
+    if (!col) return null
+    const said = hit.item ? itemEl(col, hit.item) : null
+    if (said || !hit.turn) return said
+    const { rows: all, starts: firsts } = nav.current
+    const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
+    const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
+    return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
+  }
   // Puts one of your messages at the view's top, drawing its turn first if it isn't drawn.
   const land = (item: string, turn: number) => {
     const box = scroller.current
@@ -998,6 +1024,8 @@ export function ChatView({
       className="yl-thread"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || !working) return
+        // Escape that drops a half-typed word of an input method doesn't stop the agent.
+        if (e.nativeEvent.isComposing) return
         if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
         e.preventDefault()
         stopChat(id)
@@ -1043,8 +1071,11 @@ export function ChatView({
           {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
         </div>
         <span className="yl-thread__gap" />
-        <ToolFold shown={opened.size > 1}>
-          <HeadTool label="Collapse all" onClick={() => setOpened(new Set())}>
+        <ToolFold shown={[...opened].filter((key) => !isPromptFold(key)).length > 1}>
+          <HeadTool
+            label="Collapse all"
+            onClick={() => setOpened((was) => new Set([...was].filter(isPromptFold)))}
+          >
             <CollapseIcon />
           </HeadTool>
         </ToolFold>
@@ -1057,7 +1088,14 @@ export function ChatView({
           <FindBar
             column={column}
             scroller={scroller}
-            version={data.items}
+            whole={data.loaded && !more}
+            live={working}
+            boxOf={boxOf}
+            onSearch={setSearching}
+            onReveal={(keys) => {
+              follower.current?.hold()
+              for (const key of keys) folds.set(key, true)
+            }}
             ask={findAsk}
             onClose={() => {
               setFinding(false)
@@ -1073,7 +1111,7 @@ export function ChatView({
         </HeadTool>
       </header>
 
-      <KeepPlace chat={id} first={first} box={scroller} />
+      <KeepPlace chat={id} first={first} ended={lastTurn} box={scroller} />
       <div className="yl-thread__scroll" ref={scroller}>
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
