@@ -59,6 +59,9 @@ const SHEET_ID = 'yl-theme'
 export type ThemesView = {
   state: ThemesState
   selection: ThemeSelection
+  /** The same as far as it is there: a theme whose files are gone leaves the app's own, and is only
+      remembered in case they come back. */
+  there: ThemeSelection
   /** The theme each look is drawn with; the app's own when nothing else is. */
   current: Record<Look, Theme>
   /** What is wrong with it: its file's faults, and what only this window can find. */
@@ -97,6 +100,13 @@ const selectionNow = (): ThemeSelection => ({
   light: chosenTheme('light'),
 })
 
+/** The theme a look has, or the app's own where the chosen one is known to be gone. */
+function thereIs(look: Look): string {
+  const id = chosenTheme(look)
+  const known = isBuiltInTheme(id) || !state.known || !state.available
+  return known || state.list.some((theme) => theme.id === id) ? id : BUILT_IN_THEME_ID
+}
+
 /** A theme that comes with the app is part of its code: nothing is asked or kept for it. */
 const chosenFiles = () => LOOKS.some((look) => !isBuiltInTheme(chosenTheme(look)))
 
@@ -122,12 +132,13 @@ export function themesView(): ThemesView {
       : state,
     leaving: leaving?.theme,
     selection: selectionNow(),
+    there: { follow: themeChoice(), dark: thereIs('dark'), light: thereIs('light') },
     current: { dark: shown.dark ?? SYNTAX_THEME, light: shown.light ?? SYNTAX_THEME },
     problems: { dark: problemsOf('dark'), light: problemsOf('light') },
     // Whoever edits a wallpaper sees it, whatever lies over it otherwise.
     ownBackground: {
-      dark: !draft?.sides.dark && ownBackground(chosenTheme('dark')),
-      light: !draft?.sides.light && ownBackground(chosenTheme('light')),
+      dark: !draft?.sides.dark && ownBackground(thereIs('dark')),
+      light: !draft?.sides.light && ownBackground(thereIs('light')),
     },
   }
   return view
@@ -342,7 +353,7 @@ export const ownBackgroundOf = (theme: string) => ownBackground(theme)
 
 /** Under the theme on the page: the person's own background, or the wallpaper it brings. */
 export function setOwnBackground(on: boolean) {
-  keepOwnBackground(chosenTheme(shownLook()), on)
+  keepOwnBackground(thereIs(shownLook()), on)
   tell()
 }
 

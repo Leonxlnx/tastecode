@@ -184,6 +184,13 @@ export const onGradient = (source: BackdropSource) => source === 'gradient' || s
 export const shownSource = ({ source, amount }: BackdropConfig): BackdropSource =>
   source === 'pattern' && amount <= 0 ? 'off' : source
 
+/**
+ * Whether a background of the person's own is over a theme's: they took one there, and there is one
+ * now. The one background serves every theme, so taking the theme's back under one of them leaves
+ * nothing to show under the others either.
+ */
+export const takesOwn = (taken: boolean, source: BackdropSource) => taken && source !== 'bands'
+
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
   if (!Number.isFinite(n)) return fallback

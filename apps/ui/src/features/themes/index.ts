@@ -7,6 +7,7 @@ import type { Theme, ThemeProblem, ThemeSelection } from '@harness/contracts'
 import { builtInThemes, isBuiltInTheme, SYNTAX_THEME } from '@harness/themes'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { onLook, shownLook, type Look } from '../../theme'
+import { takesOwn, useBackdrop } from '../backdrop/config'
 import { onThemes, slidersOf, themesView, watchThemes } from './store'
 
 export {
@@ -57,8 +58,8 @@ export function useCurrentTheme(look?: Look): Theme {
   return current[look ?? now]
 }
 
-/** What is chosen: the look the app follows, and the theme of each look. */
-export const useThemeSelection = (): ThemeSelection => useView().selection
+/** What is chosen and there: the look the app follows, and the theme of each look. */
+export const useThemeSelection = (): ThemeSelection => useView().there
 
 /** What is wrong with the chosen theme of a look, with file, key and reason. */
 export function useThemeProblems(look?: Look): readonly ThemeProblem[] {
@@ -74,7 +75,8 @@ export function useThemeWallpaper(look?: Look) {
   const now = useShownLook()
   const theme = useCurrentTheme(look)
   const wallpaper = theme.sides[look ?? now]?.wallpaper
-  const own = ownBackground[look ?? now]
+  const { source } = useBackdrop()
+  const own = takesOwn(ownBackground[look ?? now], source)
   return { theme, wallpaper, own, used: wallpaper !== undefined && !own }
 }
 

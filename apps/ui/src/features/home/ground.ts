@@ -5,7 +5,13 @@
  * apart where they turn, and where the bands lead no wallpaper is drawn at all.
  */
 import { BUILT_IN_THEME_ID, type ThemeWallpaper } from '@harness/contracts'
-import { shownSource, useBackdrop, type BackdropSource } from '../backdrop/config'
+import {
+  onGradient,
+  shownSource,
+  takesOwn,
+  useBackdrop,
+  type BackdropSource,
+} from '../backdrop/config'
 import { usePictured } from '../backdrop/picture'
 import { useThemeWallpaper } from '../themes'
 import { useHomeLook, type HomeLook } from './config'
@@ -21,7 +27,7 @@ export function groundOf({
   look,
   source,
   wallpaper,
-  own,
+  own: taken,
   pictured = true,
 }: {
   look: HomeLook
@@ -34,6 +40,7 @@ export function groundOf({
   /** Their picture is there, not only chosen. */
   pictured?: boolean
 }): HomeGround {
+  const own = takesOwn(taken, source)
   if (wallpaper && !own) {
     // A plain colour is only another paper: the bands lie on it.
     if (wallpaper.kind === 'colour') return { behind: 'theme', open: look === 'quiet' }
@@ -63,12 +70,14 @@ export function behindChats({
   HomeGround['behind'],
   'bands' | 'off'
 > | null {
-  const { source, wallpaper, own } = from
-  if (wallpaper && !own) return wallpaper.kind === 'colour' ? null : 'theme'
+  const { source, wallpaper } = from
+  if (wallpaper && !takesOwn(from.own, source)) return wallpaper.kind === 'colour' ? null : 'theme'
   if (source === 'off') return null
   const { behind } = groundOf(from)
-  // The app's own bands have a picture of their colours; a theme that has no wallpaper has none.
-  if (behind === 'bands' || behind === 'off') return theme === BUILT_IN_THEME_ID ? 'gradient' : null
+  // The app's own bands have a picture of their colours; a theme that has no wallpaper has none, and
+  // whoever had a picture or a pattern before the bands never had the gradient behind a chat.
+  if (behind === 'bands' || behind === 'off')
+    return theme === BUILT_IN_THEME_ID && onGradient(source) ? 'gradient' : null
   return behind === 'picture' && from.pictured === false ? null : behind
 }
 
