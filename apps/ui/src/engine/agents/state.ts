@@ -53,6 +53,8 @@ export type AgentsInput = {
   resetTerminals?: ReadonlyMap<string, SignInTerminal>
   /** What went wrong with an account's sign-in or another action on it, by `accountKey`. */
   problems: ReadonlyMap<string, Problem>
+  /** Why a provider's last new account could not be added. Absent: none failed. */
+  addProblems?: ReadonlyMap<ProviderId, string>
   /** By `limitKey(provider, account)`, with when they were read. */
   limits: ReadonlyMap<string, { source: LimitSource; readAt: number }>
   now: number
@@ -239,6 +241,9 @@ export function agentsOf(input: AgentsInput): Agent[] {
         : {}),
       ...(setup ? { login: setup.login === 'app' ? ('browser' as const) : ('cli' as const) } : {}),
       ...(detail.problem ? { problem: detail.problem } : {}),
+      ...(multiple && input.addProblems?.has(provider)
+        ? { addProblem: input.addProblems.get(provider)! }
+        : {}),
     })
   }
   return out

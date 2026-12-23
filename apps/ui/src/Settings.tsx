@@ -394,6 +394,17 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           Add account
         </button>
       )}
+      {agent.addProblem && (
+        <p
+          className="yl-set__note yl-set__note--error"
+          role="alert"
+          title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
+        >
+          {isRawProblem(agent.addProblem)
+            ? 'The account could not be added. Try again.'
+            : agent.addProblem}
+        </p>
+      )}
     </div>
   )
 }

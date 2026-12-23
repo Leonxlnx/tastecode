@@ -102,6 +102,9 @@ export function createAgentsService(deps: {
   const auth = new Map<string, AuthRead>()
   const signing = new Map<string, SigningIn>()
   const problems = new Map<string, Problem>()
+  /** The providers with a new account on its way, and why the last one could not be added. */
+  const adding = new Set<ProviderId>()
+  const addProblems = new Map<ProviderId, string>()
   const limits = new Map<string, { source: LimitSource; readAt: number }>()
   /** The accounts spending a limit reset now, by `accountKey`: one at a time each. */
   const resetting = new Set<string>()
@@ -152,6 +155,7 @@ export function createAgentsService(deps: {
         signing,
         terminals: terminals(),
         problems,
+        addProblems,
         limits,
         resetting,
         resetTerminals: resetTerminals(),
@@ -620,6 +624,7 @@ export function createAgentsService(deps: {
         if (incoming.now) {
           // Asked for by hand: what an earlier action said is read, so the rows start afresh.
           for (const [key, problem] of problems) if (!problem.signIn) problems.delete(key)
+          addProblems.clear()
           void extra.refresh().then(() => readAll(true, 'refresh'))
         } else readAll(false, 'background')
         return
@@ -633,6 +638,11 @@ export function createAgentsService(deps: {
         if (!found || extra.detail(found.source.id)?.kind !== 'provider') return
         if (found.source.capabilities?.multipleAccounts !== true) return
         const provider: ProviderId = found.source.ref.provider
+        // A second press while the first is on its way would ask for the same label, or add
+        // an account nobody wanted.
+        if (adding.has(provider)) return
+        adding.add(provider)
+        if (addProblems.delete(provider)) say()
         const taken = extra.accounts(provider).map((account) => account.label)
         void connection
           .request('accounts.create', {
@@ -642,11 +652,14 @@ export function createAgentsService(deps: {
           })
           .then(async ({ account }) => {
             await extra.refreshAccounts()
+            adding.delete(provider)
             say()
             await signIn(found.source, account.id)
           })
           .catch((error: unknown) => {
-            fail(found.key, message(error))
+            // Of no account: said where accounts are added.
+            adding.delete(provider)
+            addProblems.set(provider, message(error))
             say()
           })
         return

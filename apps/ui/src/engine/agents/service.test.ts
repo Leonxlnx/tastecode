@@ -207,6 +207,53 @@ describe('agents service', () => {
     ])
   })
 
+  it('adds one account for a double press', async () => {
+    let letGo: () => void = () => {}
+    const { service, transport } = start(undefined, {
+      around: (method, answer) =>
+        method === 'accounts.create'
+          ? new Promise((resolve) => (letGo = () => resolve(answer())))
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    letGo()
+    await settle()
+    expect(asked(transport, 'accounts.create')).toHaveLength(1)
+    expect(asked(transport, 'auth.startLogin')).toHaveLength(1)
+
+    // Once it is there, the next press adds the next one.
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(asked(transport, 'accounts.create')).toHaveLength(2)
+  })
+
+  it('says why an account could not be added, and on no other account', async () => {
+    let refuse = true
+    const { service, agent } = start(undefined, {
+      around: (method, answer) => {
+        if (method === 'accounts.create' && refuse) throw new Error('No room for its folder')
+        return answer()
+      },
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(agent('claude-code')?.addProblem).toBe('No room for its folder')
+    expect(agent('claude-code')?.accounts.map((one) => one.problem)).toEqual([undefined])
+    expect(agent('claude-code')?.problem).toBeUndefined()
+    expect(agent('codex')?.addProblem).toBeUndefined()
+
+    refuse = false
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(agent('claude-code')?.addProblem).toBeUndefined()
+  })
+
   it("reads one account's limits for a view that shows them", async () => {
     const { service, transport } = start()
     service.handle({ type: 'agents.watch' })
