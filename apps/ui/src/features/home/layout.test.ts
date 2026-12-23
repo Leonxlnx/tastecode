@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import {
+  AIRY,
   bandPath,
   fitSaying,
   fitTitle,
@@ -303,6 +304,17 @@ describe('a title on its band', () => {
     expect(saying(low, 1.6)).toMatchObject({ lines: 2, say: false })
     // Where both have room it is as any other.
     expect(saying(first, 1.5, 55)).toEqual(fit(first, letters(first, 1.5)))
+  })
+
+  it('says what is new on the facts’ line where a line of its own would crowd the band', () => {
+    const name = measureTitle('Hero copy variations', 'sans-serif')
+    // A chat that waits takes the room there is; one with news only what is to spare.
+    const waits = fitSaying(third!, name, third!.title)
+    const news = fitSaying(third!, name, third!.title, AIRY)
+    expect(waits).toMatchObject({ lines: 1, say: true })
+    expect(news).toEqual({ ...waits, say: false })
+    // A high band has some to spare.
+    expect(fitSaying(first!, name, first!.title, AIRY).say).toBe(true)
   })
 
   it('stays on its one line on a low band, at its size, and is cut there', () => {

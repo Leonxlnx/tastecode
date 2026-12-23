@@ -321,6 +321,9 @@ export interface TitleFit {
 const TWO_FROM = 140
 /** How much of a band's height two lines and what is under them may take. */
 const FULL = 0.86
+/** The same for what a chat says on a line of its own, where the facts' line has room for it too: a
+    low band with three lines has no air. */
+export const AIRY = 0.8
 /** Two lines are not set smaller than this share of the band's size. */
 const LEAST_STEP = 0.7
 
@@ -329,7 +332,8 @@ export const hasRoom = (
   { height, meta }: HomeBand,
   { size, lines }: Pick<TitleFit, 'size' | 'lines'>,
   say: boolean,
-) => wordsHeight(size, meta, lines, say) <= height * FULL
+  full = FULL,
+) => wordsHeight(size, meta, lines, say) <= height * full
 
 /** The size two lines have on a band, whatever they say; none where it is not high enough. */
 function sizeOfTwo(band: HomeBand, say: boolean): number | null {
@@ -383,12 +387,13 @@ export function fitTitle(band: HomeBand, title: TitleWidths): TitleFit {
 /**
  * The same for a chat that wants you and has something to say. That is worth more than a large
  * name: where two lines leave no room for it, a name that fits on one at the size `near` has it.
+ * `full`: how much of the band all of it may take.
  */
-export function fitSaying(band: HomeBand, title: TitleWidths, near: number): TitleFit {
+export function fitSaying(band: HomeBand, title: TitleWidths, near: number, full = FULL): TitleFit {
   const fit = fitTitle(band, title)
-  if (fit.say || hasRoom(band, fit, true)) return { ...fit, say: true }
+  if (fit.say || hasRoom(band, fit, true, full)) return { ...fit, say: true }
   const small = { size: near, lines: 1 } as const
-  return widthAt(title, near) <= band.column && hasRoom(band, small, true)
+  return widthAt(title, near) <= band.column && hasRoom(band, small, true, full)
     ? { ...small, say: true, cut: false }
     : fit
 }

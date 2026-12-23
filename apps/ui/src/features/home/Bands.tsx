@@ -6,6 +6,7 @@ import type { HomeEntry } from './data'
 import { lineOf, nameOf, Said, SmallLine, StartMark } from './entry'
 import { onListKey } from './keys'
 import {
+  AIRY,
   bandPath,
   fitSaying,
   fitTitle,
@@ -212,12 +213,14 @@ export function Bands({
     const title = measureTitle(entry.title, family)
     const sign = entry.kind === 'start' ? 1.02 : 0
     const letters = { ...title, width: title.width + sign }
-    // A chat that wants you has a line of its own for its words also where the others do not. One
-    // without any words has none: title and facts stand closer together.
+    // A chat that wants you has a line of its own for its words also where the others do not: one
+    // that waits wherever there is room, the others where there is some to spare. One without any
+    // words has none: title and facts stand closer together.
     const speaks = entry.kind === 'chat' && !!lineOf(entry)
+    const near = i ? band.title : Math.round(slot.title * CALM)
     const fit =
       speaks && wantsYou(entry.reason)
-        ? fitSaying(band, letters, i ? band.title : Math.round(slot.title * CALM))
+        ? fitSaying(band, letters, near, entry.reason === 'waiting' ? undefined : AIRY)
         : fitTitle(band, letters)
     if (!speaks) fit.say = false
     const answer =
