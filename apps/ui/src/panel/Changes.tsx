@@ -80,6 +80,8 @@ const NONE: ReadonlySet<string> = new Set()
 export function ChangesPane({ active }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
+  /** `data` was read since the tool came up. */
+  const [upToDate, setUpToDate] = useState(false)
   const [openFiles, setOpenFiles] = useState<string[]>([])
   const [patches, setPatches] = useState<Record<string, Patch>>({})
   const [more, setMore] = useState(false)
@@ -173,6 +175,7 @@ export function ChangesPane({ active }: PaneProps) {
         return
       }
       setUnread(null)
+      setUpToDate(true)
       const sign = JSON.stringify(next)
       if (sign !== last.current || opened.current.length > 0) setRound(++rounds.current)
       if (sign === last.current) return
@@ -185,6 +188,7 @@ export function ChangesPane({ active }: PaneProps) {
     window.addEventListener('focus', look)
     return () => {
       alive = false
+      setUpToDate(false)
       window.clearTimeout(timer)
       window.removeEventListener('focus', look)
     }
@@ -520,6 +524,7 @@ export function ChangesPane({ active }: PaneProps) {
           path={folder.path}
           changes={data}
           active={active}
+          upToDate={upToDate}
           onChanged={() => setSpins((n) => n + 1)}
         />
       )}

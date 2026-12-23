@@ -7,7 +7,7 @@ import type { Done, FileView } from '../host'
 
 const A = 'E:/work/a'
 
-type OnDisk = Pick<FileView, 'kind' | 'text' | 'encoding' | 'mtime' | 'why'>
+type OnDisk = Pick<FileView, 'kind' | 'text' | 'encoding' | 'mtime' | 'why' | 'truncated'>
 /** The files as the host sees them, and what was written to them. */
 const disk = new Map<string, OnDisk>()
 type Written = [path: string, text: string, mtime?: number, encoding?: FileView['encoding']]
@@ -451,6 +451,35 @@ describe('an open file that is written elsewhere', () => {
     await press(button('Refresh'))
     expect(question()).toContain('Changed on disk')
     expect(words()).toBe('one mine')
+  })
+
+  it.each<[string, Partial<OnDisk>, string]>([
+    ['past the limit', { truncated: true }, 'Too long to edit here'],
+    ['into no text', { kind: 'binary' }, 'A binary file'],
+  ])('is no longer edited once it grew %s', async (_how, more, says) => {
+    await draw()
+    await openFile(file)
+    await type(' mine')
+    put(file, 'the first part', more)
+    await press(button('Save'))
+    expect(question()).toContain('Changed on disk')
+    await press(button('Reload'))
+    await vi.waitFor(async () => {
+      await settle()
+      expect(place.textContent).toContain(says)
+    })
+    expect(question()).toBe('')
+    expect(edited()).toBe(false)
+    expect(button('Save')).toBeUndefined()
+    if (more.truncated) {
+      await editorUp()
+      expect(words()).toBe('the first part')
+      expect(editor().state.readOnly).toBe(true)
+    }
+    // Nothing typed is left to come back over it, and nothing was written.
+    await settle(700)
+    expect(fileDraft(file)).toBeNull()
+    expect(disk.get(file)).toMatchObject({ text: 'the first part', ...more })
   })
 })
 

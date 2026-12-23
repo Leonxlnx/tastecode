@@ -75,7 +75,13 @@ let changed = 0
 const draw = (data: Changes) =>
   act(async () =>
     root.render(
-      <CommitBox path="E:/work/app" changes={data} active onChanged={() => void changed++} />,
+      <CommitBox
+        path="E:/work/app"
+        changes={data}
+        active
+        upToDate
+        onChanged={() => void changed++}
+      />,
     ),
   )
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
@@ -943,6 +949,107 @@ describe('the foot of a folder whose chat is off the card', () => {
       'The remote hung up.',
     ])
     expect(box().value).toBe('')
+  })
+})
+
+describe('one folder in the Changes of two window tabs', () => {
+  type Box = { data?: Changes; active?: boolean; upToDate?: boolean }
+  /** The first tab's box, and the second's, which is in front unless it says otherwise. */
+  const drawTwo = async (first: Box | null, second: Box | null = {}) => {
+    const box = (key: string, { data = changes(), active = true, upToDate = active }: Box) => (
+      <div key={key} data-tab={key}>
+        <CommitBox
+          path="E:/work/app"
+          changes={data}
+          active={active}
+          upToDate={upToDate}
+          onChanged={() => {}}
+        />
+      </div>
+    )
+    await act(async () =>
+      root.render([first && box('first', first), second && box('second', second)]),
+    )
+    await settle()
+  }
+  const inFront = (selector: string) => $(`[data-tab=second] ${selector}`)
+  const field = () => $<HTMLTextAreaElement>('[data-tab=second] textarea')!
+  const old = changes([change('old.ts')])
+
+  it('keeps a drafted message though the tab behind has an older list', async () => {
+    engine.answers['repo.draft'] = () => ({ message: 'fix: keep the thing' })
+    await drawTwo({ data: old, active: false })
+    await click(inFront('button[aria-label="Draft a message"]'))
+    await settle()
+    expect(field().value).toBe('fix: keep the thing')
+    // The first tab comes to the front: its list is the old one until it is read again.
+    await drawTwo({ data: old, upToDate: false }, { active: false })
+    expect(field().value).toBe('fix: keep the thing')
+    await drawTwo({}, { active: false })
+    expect(field().value).toBe('fix: keep the thing')
+    await drawTwo({ data: old }, { active: false })
+    expect(field().value).toBe('')
+  })
+
+  it('has one message drafted as Ship opens, by the tab in front', async () => {
+    engine.answers['repo.draft'] = () => ({ message: 'fix: keep the thing' })
+    await drawTwo({ active: false })
+    await click(inFront('button[aria-label="Commit, push and open a pull request"]'))
+    await settle()
+    expect(engine.sent.filter((one) => one.type === 'repo.draft')).toHaveLength(1)
+    expect(field().value).toBe('fix: keep the thing')
+    expect(document.activeElement).toBe(field())
+  })
+
+  it('says what failed while another tool was in front, also after a chat elsewhere', async () => {
+    engine.answers['repo.read'] = state({
+      branch: 'feature',
+      push: { ahead: 1, upstream: 'origin/feature' },
+    })
+    let refuse = () => {}
+    engine.answers['repo.push'] = () =>
+      new Promise((resolve) => (refuse = () => resolve({ error: 'The remote hung up.' })))
+    const alert = () => inFront('[role=alert]')?.textContent
+    await drawTwo(null)
+    for (const again of [false, true]) {
+      await click(button(/^Push/))
+      await drawTwo(null, { active: false })
+      await act(async () => refuse())
+      await settle()
+      await drawTwo(null, null)
+      await drawTwo(null, { active: false })
+      await drawTwo(null)
+      expect(alert(), `asked again: ${again}`).toBe('The remote hung up.')
+    }
+    // Read now: another tool in front changes nothing, a chat of another folder ends it.
+    await drawTwo(null, { active: false })
+    await drawTwo(null)
+    expect(alert()).toBe('The remote hung up.')
+    await drawTwo(null, null)
+    await drawTwo(null)
+    expect(alert()).toBeUndefined()
+  })
+
+  it('goes on saying what failed, and opens its pull request, once the other tab is closed', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', create: { branch: 'feature' } })
+    engine.answers['repo.commit'] = () => ({ error: 'There is nothing to commit.' })
+    engine.answers['repo.pr'] = () => ({
+      pr: { repo: 'owner/app', number: 12, url: 'https://x.test/12' },
+    })
+    const asked: unknown[] = []
+    const stop = onPullRequestAsk(() => asked.push(true))
+    await drawTwo({ active: false })
+    await type(field(), 'Fix')
+    await press(field(), 'Enter', { ctrlKey: true })
+    await settle()
+    await drawTwo(null)
+    expect(inFront('[role=alert]')?.textContent).toBe('There is nothing to commit.')
+    await click(button('Create PR'))
+    await type($<HTMLInputElement>('.f-commit-title')!, 'A title')
+    await click($('.f-commit-form button[aria-label="Create"]'))
+    await settle()
+    expect(asked).toHaveLength(1)
+    stop()
   })
 })
 

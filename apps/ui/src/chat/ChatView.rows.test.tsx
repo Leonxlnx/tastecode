@@ -184,8 +184,14 @@ describe('the chat column while an answer streams', () => {
     expect(line.querySelector('.yl-now__time')).not.toBeNull()
     expect(line.querySelector('.yl-now__stop')).not.toBeNull()
   })
-  it('keeps the task under way in view in a long list, once per task and not on each piece', async () => {
-    // happy-dom lays nothing out: 24 px rows in a list of 200 px.
+  describe('a long task list', () => {
+    // happy-dom lays nothing out: 24 px rows in a list as high as `height` says.
+    let height = 200
+    const sizes = new Set<() => void>()
+    const grow = (to: number) => {
+      height = to
+      for (const heard of sizes) heard()
+    }
     const size = (name: string, get: (this: HTMLElement) => number) => {
       const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)
       Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get })
@@ -194,26 +200,52 @@ describe('the chat column while an answer streams', () => {
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
       }
     }
-    const back = [
-      size('offsetTop', function () {
-        return this.matches('.yl-plan__task')
-          ? [...this.parentElement!.children].indexOf(this) * 24 + 7
-          : 0
-      }),
-      size('offsetHeight', function () {
-        return this.matches('.yl-plan__task') ? 24 : 0
-      }),
-      size('clientHeight', function () {
-        return this.matches('.yl-plan__list') ? 200 : 0
-      }),
-    ]
-    const tasksAt = (now: number) => ({
+    let back: (() => void)[] = []
+    beforeEach(() => {
+      height = 200
+      back = [
+        size('offsetTop', function () {
+          return this.matches('.yl-plan__task')
+            ? [...this.parentElement!.children].indexOf(this) * 24 + 7
+            : 0
+        }),
+        size('offsetHeight', function () {
+          return this.matches('.yl-plan__task') ? 24 : 0
+        }),
+        size('clientHeight', function () {
+          return this.matches('.yl-plan__list') ? height : 0
+        }),
+      ]
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          heard: () => void
+          constructor(heard: () => void) {
+            this.heard = heard
+          }
+          observe(el: Element) {
+            if (el.matches('.yl-plan__list')) sizes.add(this.heard)
+          }
+          unobserve() {}
+          disconnect() {
+            sizes.delete(this.heard)
+          }
+        },
+      )
+    })
+    afterEach(() => {
+      for (const one of back) one()
+      vi.unstubAllGlobals()
+      localStorage.clear()
+    })
+    const list = () => document.querySelector('.yl-plan__list')!
+    const tasksAt = (now: number, of = 18) => ({
       type: 'chat.events',
       chat: 'c1',
       events: [
         {
           info: {
-            tasks: Array.from({ length: 18 }, (_, i) => ({
+            tasks: Array.from({ length: of }, (_, i) => ({
               text: `Task ${i}`,
               state: i < now ? 'done' : i === now ? 'running' : 'open',
             })),
@@ -221,21 +253,45 @@ describe('the chat column while an answer streams', () => {
         },
       ],
     })
-    try {
+
+    it('keeps the task under way in view, once per task and not on each piece', async () => {
       await tell(tasksAt(2))
-      const list = document.querySelector('.yl-plan__list')!
       expect(document.querySelector('.yl-thread__scroll')!.hasAttribute('data-stacked')).toBe(true)
-      expect(list.scrollTop).toBe(0)
+      expect(list().scrollTop).toBe(0)
       await tell(tasksAt(12))
       // In the middle of what is seen: 12 * 24 - (200 - 24) / 2.
-      expect(list.scrollTop).toBe(200)
-      // Scrolled away by hand: a piece of the answer moves nothing.
-      list.scrollTop = 0
+      expect(list().scrollTop).toBe(200)
+      // Scrolled away by hand: neither a piece of the answer nor a new height moves it.
+      list().dispatchEvent(new Event('wheel'))
+      list().scrollTop = 0
       await tell({ type: 'chat.events', chat: 'c1', events: [{ add: 'x3', text: ' more' }] })
-      expect(list.scrollTop).toBe(0)
-    } finally {
-      for (const one of back) one()
-    }
+      grow(150)
+      expect(list().scrollTop).toBe(0)
+    })
+
+    it('has the task under way whole and in its middle once it is unfolded', async () => {
+      const press = () =>
+        act(async () => document.querySelector<HTMLElement>('.yl-plan__head')!.click())
+      await tell(tasksAt(-1, 40))
+      await press()
+      await tell(tasksAt(12, 40))
+      expect(list().scrollTop).toBe(0)
+      // The fold's motion starts: only the list's padding has a height yet.
+      height = 10
+      await press()
+      // Never above the edge while there is no room for it.
+      expect(list().scrollTop).toBe(12 * 24)
+      for (const now of [40, 130, 220]) grow(now)
+      expect(list().scrollTop).toBe(12 * 24 - (220 - 24) / 2)
+    })
+
+    it('starts with the first task whole when the card comes in with it under way', async () => {
+      height = 10
+      await tell(tasksAt(0))
+      expect(list().scrollTop).toBe(0)
+      grow(220)
+      expect(list().scrollTop).toBeLessThanOrEqual(0)
+    })
   })
   it('drops the words that do not fit whole, the last one shown ending in an ellipsis', async () => {
     // happy-dom lays nothing out: the fourth word on and every later one wrap to the hidden line.

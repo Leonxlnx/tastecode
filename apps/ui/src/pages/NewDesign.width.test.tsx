@@ -13,7 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const nothing = () => null
 vi.mock('../chat/ChatView', () => ({ ChatView: ({ id }: { id: string }) => <p>{id}</p> }))
 vi.mock('../Composer', () => ({ Composer: nothing }))
-vi.mock('../ChatList', () => ({ ChatList: nothing }))
+// The sidebar's list, as far as a chat in it can be chosen.
+vi.mock('../ChatList', () => ({
+  ChatList: ({ onSelect }: { onSelect: (id: string) => void }) => (
+    <button data-choose="b" onClick={() => onSelect('b')} />
+  ),
+}))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
 vi.mock('../Welcome', () => ({ Welcome: nothing }))
@@ -154,6 +159,28 @@ describe('a window with no room for a chat beside the panel', () => {
     await act(async () => host.querySelector<HTMLElement>('[aria-label="Show chat"]')!.click())
     expect(shell().getAttribute('data-panel')).toBe('closed')
     expect(shell().hasAttribute('data-chat')).toBe(false)
+  })
+
+  it('shows a chat chosen in the sidebar, not the panel its tab has open', async () => {
+    const panel = { open: true, tabs: [], pane: null, wide: false }
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [
+          { page: 'chat:a', panel },
+          { page: 'chat:b', panel },
+        ],
+        on: 0,
+      }),
+    )
+    await size(720)
+    await act(async () => root.render(<NewDesign />))
+    expect(shell().getAttribute('data-chat')).toBe('hidden')
+    await act(async () => host.querySelector<HTMLElement>('[data-choose="b"]')!.click())
+    expect(page('b')!.hasAttribute('data-on')).toBe(true)
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+    expect(host.querySelector('.nd-main')!.hasAttribute('inert')).toBe(false)
+    expect(shell().getAttribute('data-panel')).toBe('closed')
   })
 })
 

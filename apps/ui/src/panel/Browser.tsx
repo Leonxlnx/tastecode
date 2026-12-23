@@ -1000,6 +1000,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
+                  // Spent on the address: it stops no agent (ChatView).
+                  e.preventDefault()
                   showAddress(url ? shownIn(url, session) : '')
                   e.currentTarget.blur()
                   if (ready.current) view.current?.focus()

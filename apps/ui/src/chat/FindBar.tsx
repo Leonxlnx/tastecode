@@ -11,6 +11,7 @@ import { SearchIcon } from '../icons'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { SwapText } from '../pages/SwapText'
+import { freeEscape, looseEscape } from './escape'
 
 const ALL = 'yl-find'
 const NOW = 'yl-find-now'
@@ -162,6 +163,7 @@ export function FindBar({
     onSearch,
     bring: (_: ScrollBehavior): void => {},
     show: (): boolean => false,
+    close: (): void => {},
   })
   const q = query.trim().toLowerCase()
   const ranges = q && held.q === q ? held.ranges : NONE
@@ -341,8 +343,21 @@ export function FindBar({
     return folds.length > 0
   }
   useLayoutEffect(() => {
-    latest.current = { onSearch, bring, show }
+    latest.current = { onSearch, bring, show, close }
   })
+  // A click into the text takes the focus out of the bar: Escape still closes it from there,
+  // before the next one stops the agent (ChatView).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const text = scroller.current
+      const inText = text?.contains(e.target as Node) && !text.closest('[inert]')
+      if (inText ? !freeEscape(e) : !looseEscape(e, text)) return
+      e.preventDefault()
+      latest.current.close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [scroller])
   const has = current >= 0
   useLayoutEffect(() => {
     if (!has || !latest.current.show()) return

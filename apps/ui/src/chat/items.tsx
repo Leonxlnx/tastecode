@@ -10,6 +10,7 @@ import {
   useState,
   type ComponentType,
   type CSSProperties,
+  type FocusEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -123,26 +124,31 @@ function linesOf(hunks: ChatHunk[]): Line[] {
 }
 
 /** A card that asks takes its buttons along once it is answered, and the focus with them if one
-    was pressed: the chat box gets it then, where Escape stops the agent and typing is heard. */
+    was pressed: the box of the chat it asked in gets it then, where typing is heard (and, in the
+    main chat, Escape stops the agent). A helper's view has no box: nothing takes the focus there,
+    least of all another chat's box. */
 function useFocusOnward(asking: boolean) {
-  const held = useRef(false)
+  /** The chat around the card while the card has the focus: the thread, or the side chat. */
+  const held = useRef<Element | null>(null)
   useLayoutEffect(() => {
     if (!asking) return
     return () => {
-      if (!held.current) return
-      held.current = false
+      const chat = held.current
+      held.current = null
+      if (!chat) return
       requestAnimationFrame(() => {
-        if (!reachable(document.activeElement))
-          shownChatBox(document)?.focus({ preventScroll: true })
+        if (reachable(document.activeElement)) return
+        const box = chat.querySelector('.yl-side__field') ?? shownChatBox(document)
+        if (chat.contains(box) && reachable(box)) box.focus({ preventScroll: true })
       })
     }
   }, [asking])
   return {
-    onFocus: () => {
-      held.current = true
+    onFocus: (e: FocusEvent) => {
+      held.current = e.currentTarget.closest('.yl-thread, .yl-side')
     },
     onBlur: () => {
-      held.current = false
+      held.current = null
     },
   }
 }

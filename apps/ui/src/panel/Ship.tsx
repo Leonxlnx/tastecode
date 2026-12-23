@@ -33,6 +33,7 @@ const SUBMIT_KEYS = MAC ? '⌘↩' : 'Ctrl Enter'
 
 export function ShipForm({
   path,
+  active,
   chat,
   run,
   branch,
@@ -43,6 +44,8 @@ export function ShipForm({
 }: {
   /** The folder Changes lists. */
   path: string
+  /** The tool is up. Another window tab can hold the same form, out of sight. */
+  active: boolean
   /** The chat on the card, when it works in that folder. */
   chat: string | undefined
   /** The form as it is kept for the folder, also while the panel shows another. */
@@ -67,8 +70,12 @@ export function ShipForm({
   const field = useRef<HTMLTextAreaElement>(null)
   const place = { path, ...(chat ? { inChat: chat } : {}) }
 
-  // An empty message is drafted at once, as the commit box's Draft would.
+  // An empty message is drafted at once, as the commit box's Draft would: by the form in front,
+  // once, as it opens.
+  const opened = useRef(false)
   useEffect(() => {
+    if (!active || opened.current) return
+    opened.current = true
     if (drafting) return
     if (message.trim()) return field.current?.focus()
     change({ drafting: true, draftError: null })
@@ -82,8 +89,7 @@ export function ShipForm({
       })
       field.current?.focus()
     })
-    // Once, as the form opens.
-  }, [])
+  }, [active])
 
   const busy = step !== null
   const problem = base ? branchProblem(name, base) : null

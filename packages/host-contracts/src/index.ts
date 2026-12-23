@@ -500,9 +500,12 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  /** `passedOn`: another agent's words (chat/Check.tsx), or a log's, which you send on
-      (TasteCode's). */
-  | { text: string; passedOn?: true }
+  /**
+   * `passedOn`: another agent's words (chat/Check.tsx), or a log's, which you send on
+   * (TasteCode's). `formReply`: `Label: answer` lines, your answers to a form the agent drew
+   * (TasteCode's).
+   */
+  | { text: string; passedOn?: true; formReply?: true }
   /** `path`: where it is on disk, if it is a file there. */
   | { image: { name: string; mime: string; data: string; thumb?: string; path?: string } }
   | { file: { name: string; path?: string; text?: string } }

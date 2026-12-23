@@ -24,6 +24,7 @@ import {
   boxDrawn,
   footOf,
   isDrawn,
+  resultSeen,
   setFoot,
   useFoot,
   type PullRequestText,
@@ -136,6 +137,7 @@ export function CommitBox({
   path,
   changes,
   active,
+  upToDate,
   onChanged,
 }: {
   /** The folder Changes lists. */
@@ -143,6 +145,8 @@ export function CommitBox({
   changes: Changes
   /** The tool is up: read only then. */
   active: boolean
+  /** `changes` was read since the tool came up. */
+  upToDate: boolean
   /** A commit changed what Changes lists: read it again. */
   onChanged: () => void
 }) {
@@ -165,6 +169,9 @@ export function CommitBox({
   const place = { path, ...(chat ? { inChat: chat } : {}) }
 
   useEffect(() => boxDrawn(path), [path])
+  useEffect(() => {
+    if (active && (error || done)) resultSeen(path)
+  }, [active, path, error, done])
 
   useEffect(() => {
     alive.current = true
@@ -238,10 +245,13 @@ export function CommitBox({
     })
   }, [active, failKey, state])
 
-  // Other changes than the ones it was drafted for: the drafted message goes.
+  // Other changes than the ones it was drafted for: the drafted message goes. Another window
+  // tab's box shares the message: one that isn't in front, or came up a moment ago, still holds
+  // an old list, which says nothing about it.
   useEffect(() => {
+    if (!active || !upToDate) return
     if (drafted !== null && drafted !== version) setFoot(path, { drafted: null, message: '' })
-  }, [path, drafted, version])
+  }, [active, upToDate, path, drafted, version])
 
   if (!host.engine) return null
 
@@ -481,6 +491,7 @@ export function CommitBox({
         <ShipForm
           key="ship"
           path={path}
+          active={active}
           chat={chat}
           run={ship}
           branch={branch}

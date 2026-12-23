@@ -1213,6 +1213,15 @@ export const PASSED_ON_PREFIX = 'local:passed-on:'
  */
 export const UNTIL_PROMPT_PREFIX = 'until-'
 
+/**
+ * How the `clientSubmissionId` of a message starts that answers a form an agent drew in the
+ * chat: `Label: answer` lines, whose labels are the agent's words and whose answers the user's.
+ */
+export const FORM_REPLY_PREFIX = 'local:form-reply:'
+
+/** How the line ends that says where the code stands which the editor sends with a request. */
+export const EDITOR_PLACE_END = ' (selected in the editor), currently:'
+
 /** What stands before the files a message lists at its end, with the text of those pasted in. */
 export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
 

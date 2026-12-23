@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ClientMessage } from '@yolren/contracts'
 import type { Changes, Done, Patch } from '../host'
 
 const FOLDER = 'E:/work/notes'
@@ -27,8 +28,10 @@ const started: string[] = []
 const read: string[] = []
 const chat: { checkout?: string } = {}
 
+/** The server is there: what Changes lists can be committed. */
+const desktop = vi.hoisted(() => ({ engine: false, available: true }))
 vi.mock('../host', () => ({
-  host: { engine: false, available: true },
+  host: desktop,
   readChanges: async (path: string) => {
     read.push(path)
     await hold.wait?.()
@@ -38,7 +41,8 @@ vi.mock('../host', () => ({
     patch: answers.patch,
     ...(answers.nothing ? { nothing: answers.nothing } : {}),
   }),
-  request: async () => ({}),
+  request: async (make: (id: string) => ClientMessage) =>
+    make('ask').type === 'repo.draft' ? { message: 'fix: keep the thing' } : {},
   startRepository: async (path: string) => {
     started.push(path)
     if (answers.start.ok) answers.changes = STARTED
@@ -76,6 +80,7 @@ const draw = async () => {
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  desktop.engine = false
   answers.changes = NO_REPO
   answers.start = { ok: true }
   answers.patch = ''
@@ -234,4 +239,37 @@ describe('A diff edited outside the app', () => {
     expect(diffText()).toContain('the agent wrote this')
     expect(diffText()).not.toContain('the agnet wrote this')
   })
+})
+
+it('a drafted message outlives a switch to a window tab whose Changes has an older list', async () => {
+  desktop.engine = true
+  answers.changes = STARTED
+  const tabs = async (front: 'first' | 'second') => {
+    await act(async () =>
+      root.render(
+        ['first', 'second'].map((key) => (
+          <section key={key} id={key}>
+            <ChangesPane active={key === front} close={() => {}} open={() => {}} />
+          </section>
+        )),
+      ),
+    )
+    await settle()
+  }
+  const message = () => place.querySelector<HTMLTextAreaElement>('#second textarea')!.value
+  await tabs('first')
+  answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, added: 4 }] }
+  await tabs('second')
+  await act(async () =>
+    place.querySelector<HTMLElement>('#second [aria-label="Draft a message"]')!.click(),
+  )
+  await settle()
+  expect(message()).toBe('fix: keep the thing')
+  await tabs('first')
+  expect(message()).toBe('fix: keep the thing')
+  // The changes moved on: now it goes.
+  answers.changes = STARTED
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await settle()
+  expect(message()).toBe('')
 })

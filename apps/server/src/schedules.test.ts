@@ -678,6 +678,30 @@ describe('a clock that went back', () => {
     expect(later.nextRunAt).toBe(berlin('2026-12-19', '11:00'))
   })
 
+  it('keeps the day over when a schedule is edited but its times are not', async () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    const { id } = book.save({ setup })
+    host.clock = berlin('2026-12-18', '09:00')
+    await book.check()
+    expect(host.starts).toHaveLength(1)
+    host.clock = berlin('2026-12-18', '08:10')
+    const renamed = book.save({ id, setup: { ...setup, name: 'Another name' } })
+    expect(renamed.nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    // Also when it is edited again, after a restart, and while paused.
+    const again = new ScheduleBook(host)
+    again.setPaused(id, true)
+    again.save({ id, setup: { ...setup, prompt: 'Something else.' } })
+    expect(again.setPaused(id, false).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    host.clock = berlin('2026-12-18', '09:00')
+    await again.check()
+    expect(host.starts).toHaveLength(1)
+    // Another time is another plan for the day.
+    host.clock = berlin('2026-12-18', '08:10')
+    const moved = again.save({ id, setup: { ...setup, rule: { kind: 'daily', time: '08:30' } } })
+    expect(moved.nextRunAt).toBe(berlin('2026-12-18', '08:30'))
+  })
+
   it('follows a change of time zone, and keeps a one-time run where it was', async () => {
     const host = new FakeHost()
     host.clock = berlin('2026-12-17', '23:00')
