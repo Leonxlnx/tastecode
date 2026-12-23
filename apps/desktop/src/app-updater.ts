@@ -214,12 +214,16 @@ export function createAppUpdateController(
     })
     client.on('update-available', (info) => {
       if (beside) {
-        if (!client.besideReady?.newer(info.version, state.version ?? options.currentVersion)) {
+        const newer = client.besideReady?.newer(
+          info.version,
+          state.version ?? options.currentVersion,
+        )
+        // Called off while it asked: this search is over, and the next one may find it again.
+        if (!newer || beside.cancelled) {
           beside = undefined
           failures = 0
           return
         }
-        if (beside.cancelled) return
         beside.version = info.version
         beside.installsOnQuit = mayInstallOnQuit(info)
         void client.downloadUpdate().catch(fail)

@@ -458,6 +458,28 @@ describe('app update controller', () => {
       expect(controller.state().status).toBe('error')
     })
 
+    it('goes on looking when Update was pressed while it asked and nothing was installed', async () => {
+      const { updater, controller, hour } = await ready()
+      let answer!: () => void
+      updater.checkForUpdates.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (answer = resolve))
+        updater.emit('update-available', { version: '0.6.2' })
+        return null
+      })
+      await hour()
+      expect(controller.installable()).toBe(true)
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(updater.downloadUpdate).not.toHaveBeenCalled()
+
+      updater.checkForUpdates.mockImplementation(async () => {
+        updater.emit('update-available', { version: '0.6.2' })
+        return null
+      })
+      await hour()
+      expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    })
+
     it('shows the newer one coming when Update is pressed as it takes the place', async () => {
       const { updater, controller, finds, hour } = await ready()
       finds('0.6.2')
