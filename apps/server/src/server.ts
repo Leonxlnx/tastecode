@@ -2568,7 +2568,7 @@ export function startServer(
       case 'runGroups.list': {
         if (!runGroupsEnabled()) throw new UnknownMethodError(method)
         const p = parseParams(method, params)
-        return { groups: await runGroups.list(p.projectPath) }
+        return { groups: await runGroups.list(p.projectPath, p.groupIds) }
       }
 
       case 'runGroups.stop': {

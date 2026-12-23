@@ -17,6 +17,7 @@ import {
   type RunGroupStarts,
 } from './run-groups.js'
 import { Store } from './store.js'
+import { runGitCommand } from './workspace-git.js'
 import { createWorktree, removeWorktree } from './worktree.js'
 
 const roots: string[] = []
@@ -609,6 +610,38 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     await expect(
       groups.start({ ...request, runs: [{ provider: 'codex' }] }, fake.starts),
     ).rejects.toThrow(CHAT_NOT_ON_A_BRANCH)
+  })
+
+  it('asks git about a finished group once, and leaves it out while others are waited for', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const asked: string[] = []
+    const groups = new RunGroups(open(database).runGroups, {
+      ...fake.reads,
+      git: (cwd, args, options) => {
+        asked.push(args[0]!)
+        return runGitCommand(cwd, args, options)
+      },
+    })
+    const request = { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' as const }] }
+    const old = await startAll(groups, request, fake.starts)
+    writeFileSync(path.join(old.runs[0]!.checkout!, 'new.txt'), 'new\n')
+    fake.statuses.set(old.runs[0]!.threadId!, 'ready')
+    await groups.removeCheckout(old.id, old.runs[0]!.threadId!, false)
+    const now = await startAll(groups, request, fake.starts)
+
+    const first = (await groups.list(repo)).find((group) => group.id === old.id)
+    expect(first?.runs[0]?.result).toMatchObject({ commits: 1, changedFiles: ['new.txt'] })
+    asked.length = 0
+    const again = (await groups.list(repo)).find((group) => group.id === old.id)
+    expect(again).toEqual(first)
+    expect(asked.filter((command) => command === 'rev-parse')).toHaveLength(1)
+    // The working run's checkout is the only one compared again.
+    expect(asked.filter((command) => command === 'diff')).toHaveLength(1)
+
+    // A group that works is read although it was not named; one at rest only when named.
+    expect((await groups.list(repo, [])).map((group) => group.id)).toEqual([now.id])
+    expect((await groups.list(repo, [old.id])).map((group) => group.id)).toEqual([now.id, old.id])
   })
 
   it('says why the last turn failed: the server error or the agent error row, first line', () => {

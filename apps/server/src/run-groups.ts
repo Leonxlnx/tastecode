@@ -488,6 +488,8 @@ export class RunGroups {
   readonly #locks = new Map<string, Promise<unknown>>()
   /** Groups with a Keep under way in this process. */
   readonly #keeping = new Set<string>()
+  /** What a run without a checkout changed, by its chat: it stays so while its branch does. */
+  readonly #atRest = new Map<string, { tip: string; result: RunGroupRunResult }>()
 
   constructor(table: RunGroupTable, reads: RunGroupReads, options: RunGroupOptions = {}) {
     this.#table = table
@@ -656,18 +658,29 @@ export class RunGroups {
   /** Runs of every group that work now, or are about to start. */
   #activeRuns(): number {
     let count = 0
-    for (const group of this.#table.list()) {
-      for (const run of group.runs) {
-        if (run.threadId) {
-          if (BUSY.has(STATES[this.#reads.status(run.threadId)])) count += 1
-        } else if (!run.error && this.#starting.has(group.id)) count += 1
-      }
-    }
+    for (const group of this.#table.list()) count += this.#activeIn(group)
     return count
   }
 
-  async list(projectPath?: string): Promise<RunGroup[]> {
-    return Promise.all(this.#table.list(projectPath).map((group) => this.#view(group)))
+  #activeIn(group: StoredGroup): number {
+    return group.runs.filter((run) =>
+      run.threadId
+        ? BUSY.has(STATES[this.#reads.status(run.threadId)])
+        : !run.error && this.#starting.has(group.id),
+    ).length
+  }
+
+  /**
+   * Newest first; with `groupIds`, those and the groups a run of which works now. One group
+   * after another: each run asks git several things, and a folder may have many groups.
+   */
+  async list(projectPath?: string, groupIds?: readonly string[]): Promise<RunGroup[]> {
+    const views: RunGroup[] = []
+    for (const group of this.#table.list(projectPath)) {
+      if (groupIds && !groupIds.includes(group.id) && this.#activeIn(group) === 0) continue
+      views.push(await this.#view(group))
+    }
+    return views
   }
 
   async get(groupId: string): Promise<RunGroup | undefined> {
@@ -988,7 +1001,9 @@ export class RunGroups {
     const branch = checkout?.branch ?? run.branch
     const result =
       run.threadId && run.baseCommit && branch
-        ? await this.#result(group.projectPath, run.baseCommit, branch, checkout)
+        ? checkout
+          ? await this.#result(group.projectPath, run.baseCommit, branch, checkout)
+          : await this.#resultAtRest(group.projectPath, run.threadId, run.baseCommit, branch)
         : undefined
     return {
       ...run.setup,
@@ -1013,6 +1028,23 @@ export class RunGroups {
     const head = await this.#git(checkoutPath, ['rev-parse', 'HEAD'])
     const commit = head.stdout.trim()
     return head.code === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit) ? commit : undefined
+  }
+
+  /** A run whose checkout is gone: read again only when its branch moved. */
+  async #resultAtRest(
+    projectPath: string,
+    threadId: string,
+    base: string,
+    branch: string,
+  ): Promise<RunGroupRunResult | undefined> {
+    const found = await this.#git(projectPath, ['rev-parse', '--verify', `refs/heads/${branch}`])
+    if (found.code !== 0) return undefined
+    const tip = `${branch} ${found.stdout.trim()}`
+    const known = this.#atRest.get(threadId)
+    if (known?.tip === tip) return known.result
+    const result = await this.#result(projectPath, base, branch, undefined)
+    if (result) this.#atRest.set(threadId, { tip, result })
+    return result
   }
 
   /**

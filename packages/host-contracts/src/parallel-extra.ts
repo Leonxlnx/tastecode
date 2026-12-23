@@ -85,7 +85,8 @@ export type ParallelClientMessage =
       /** The chat the prompt was typed in; a kept run's changes go to its folder. */
       source?: string
     }
-  | { type: 'parallel.list'; id: string; cwd?: string }
+  /** With `groups`, only those and the groups a run of which works now. */
+  | { type: 'parallel.list'; id: string; cwd?: string; groups?: string[] }
   /** Remove one run's checkout after saving its uncommitted work on its branch. */
   | { type: 'parallel.remove'; id: string; group: string; chat: string; force?: boolean }
   /** Stop every run of the group that still works. */

@@ -2750,9 +2750,16 @@ export const methods = {
     }),
     result: z.object({ group: RunGroupSchema }),
   },
-  /** The stored groups, newest first, each run with its state and result read now. */
+  /**
+   * The stored groups, newest first, each run with its state and result read now. With
+   * `groupIds`, only those and the groups a run of which works now: what a client that
+   * knows the rest asks while it waits for the runs.
+   */
   'runGroups.list': {
-    params: z.object({ projectPath: z.string().min(1).optional() }),
+    params: z.object({
+      projectPath: z.string().min(1).optional(),
+      groupIds: z.array(z.string().min(1)).max(1_000).optional(),
+    }),
     result: z.object({ groups: z.array(RunGroupSchema) }),
   },
   /**
