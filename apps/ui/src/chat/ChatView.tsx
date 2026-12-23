@@ -565,16 +565,21 @@ export function ChatView({
     setLength(data.items.length)
     if (data.items.length < length && opened.size) setOpened(new Set())
   }
+  const follower = useRef<Follower | null>(null)
   const folds = {
     opened,
-    set: (key: string, open: boolean) =>
+    set: (key: string, open: boolean) => {
+      // A finished turn's work is opened to be read from its start: the view stays at its line
+      // instead of following the end, which can be thousands of steps further down.
+      if (open && key.startsWith('work:') && !working) follower.current?.hold()
       setOpened((was) => {
         if (was.has(key) === open) return was
         const next = new Set(was)
         if (open) next.add(key)
         else next.delete(key)
         return next
-      }),
+      })
+    },
   }
 
   const [finding, setFinding] = useState(false)
@@ -587,7 +592,6 @@ export function ChatView({
   const scroller = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const [away, setAway] = useState(false)
-  const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = scroller.current
     const inner = column.current
