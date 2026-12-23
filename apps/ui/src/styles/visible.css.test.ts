@@ -74,3 +74,20 @@ describe('what an error says', () => {
     expect(rule(chat, ".yl-turn[data-state='failed'] > svg")).toMatch(/flex:\s*none/)
   })
 })
+
+describe('a long name', () => {
+  it('ends in an ellipsis inside its chip: a sent file’s, a branch’s', () => {
+    for (const name of [rule(chat, '.yl-msg__name'), rule(desktop, '.yl-prd__name')]) {
+      expect(name).toMatch(/min-width:\s*0/)
+      expect(name).toMatch(/overflow:\s*hidden/)
+      expect(name).toMatch(/text-overflow:\s*ellipsis/)
+    }
+    expect(rule(chat, '.yl-msg__chip')).toMatch(/max-width:\s*calc\(100% - 2px\)/)
+  })
+
+  it('gives way in Changes, so the change bar and the letter stay in the row', () => {
+    expect(rule(panel, '.yl-chg__name')).toMatch(/flex:\s*0 1 auto/)
+    expect(rule(panel, '.yl-chg__name')).toMatch(/min-width:\s*0/)
+    expect(rule(panel, '.yl-chg__end')).toMatch(/flex:\s*none/)
+  })
+})

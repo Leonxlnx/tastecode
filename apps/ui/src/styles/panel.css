@@ -1166,7 +1166,8 @@
 }
 
 .yl-chg__name {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 62%;
   overflow: hidden;
   white-space: nowrap;
