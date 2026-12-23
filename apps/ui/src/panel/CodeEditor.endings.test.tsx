@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { redo, undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { act, createRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -86,5 +87,59 @@ describe('a file’s line endings in the editor', () => {
     const at = view().state.doc.toString().indexOf('\nthree')
     await type(at, ' ', at + 1)
     expect(handle.current!.text()).toBe('zero\r\none\r\ntwo three\r\n\n\r\nfour\rfive\r\nend!')
+  })
+
+  describe('in a file that mixes them, after undo', () => {
+    const mixed = 'a\nb\nc\r\nd\r\ne\nf\n'
+    const text = () => handle.current!.text()
+    const back = () => act(async () => void undo(view()))
+    const forth = () => act(async () => void redo(view()))
+
+    it('come back with the lines that were deleted, and go with them again', async () => {
+      await draw(mixed)
+      await type(2, '', 8)
+      expect(text()).toBe('a\ne\nf\n')
+      await back()
+      expect(text()).toBe(mixed)
+      await forth()
+      expect(text()).toBe('a\ne\nf\n')
+      await back()
+      expect(text()).toBe(mixed)
+      await type(0, 'x\n')
+      expect(text()).toBe(`x\n${mixed}`)
+    })
+
+    it('come back where several deletions are undone in one go', async () => {
+      await draw(mixed)
+      // Backspace from the end of "d" to "b": one step for undo.
+      for (let at = 7; at > 3; at--)
+        await act(async () =>
+          view().dispatch({ changes: { from: at - 1, to: at }, userEvent: 'delete.backward' }),
+        )
+      expect(text()).toBe('a\nb\r\ne\nf\n')
+      await back()
+      expect(text()).toBe(mixed)
+    })
+
+    it('come back over a line break that was typed over', async () => {
+      await draw(mixed)
+      await type(5, ' ', 6)
+      expect(text()).toBe('a\nb\nc d\r\ne\nf\n')
+      await back()
+      expect(text()).toBe(mixed)
+      await type(5, '\n\n', 6)
+      expect(text()).toBe('a\nb\nc\n\nd\r\ne\nf\n')
+      await back()
+      expect(text()).toBe(mixed)
+    })
+
+    it('stay as the file has them now where nothing was deleted', async () => {
+      await draw(mixed)
+      await type(1, 'x')
+      // Written elsewhere with one kind of line break.
+      await act(async () => handle.current!.load(mixed.replace('a', 'ax').replaceAll('\r', '')))
+      await back()
+      expect(text()).toBe('a\nb\nc\nd\ne\nf\n')
+    })
   })
 })
