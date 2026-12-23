@@ -121,6 +121,22 @@ function attachment(block: SavedRecord): string | undefined {
   return undefined
 }
 
+/**
+ * What was sent with a prompt: a picture or a file by where it is, a pasted picture as itself,
+ * and anything else (a document pasted as text, an uploaded file, a pasted PDF) by its name.
+ * Its content was for the model: as part of the prompt it read as pages of JSON.
+ */
+function sentWith(block: SavedRecord): string | undefined {
+  const type = string(block.type)
+  if (!type || type === 'text' || type === 'tool_result') return undefined
+  const ref = attachment(block)
+  if (ref && (!ref.startsWith('data:') || ref.startsWith('data:image/'))) return ref
+  const name = string(block.title)?.trim() || string(block.name)?.trim()
+  if (name) return name
+  const kind = type.replace(/_/g, ' ')
+  return kind.charAt(0).toUpperCase() + kind.slice(1)
+}
+
 function blockText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return content == null ? '' : JSON.stringify(content, null, 2)
@@ -154,22 +170,10 @@ export function historyItems(
     // again here, so the prompt reads as it was written.
     const written =
       command === undefined
-        ? splitAttachedFilePaths(
-            promptText(
-              blocks
-                .filter((block) => block.type !== 'tool_result' && !attachment(block))
-                .map((block) => string(block.text) ?? JSON.stringify(block)),
-            ),
-          )
+        ? splitAttachedFilePaths(promptText(blocks.flatMap((block) => string(block.text) ?? [])))
         : { text: command, files: [] }
     const text = written.text
-    const attachments = [
-      ...blocks.flatMap((block) => {
-        const ref = attachment(block)
-        return ref ? [ref] : []
-      }),
-      ...written.files,
-    ]
+    const attachments = [...blocks.flatMap((block) => sentWith(block) ?? []), ...written.files]
     rowItems.push({
       ...base,
       id: rowId,

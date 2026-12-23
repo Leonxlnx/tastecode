@@ -639,6 +639,28 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     expect(session.title).toBe('Describe these.')
   })
 
+  it('names what was sent with a prompt, and never shows it as JSON', async () => {
+    const f = await fixture([
+      row('u1', 'user', [
+        { type: 'document', source: { type: 'text', data: 'a,b' }, title: 'numbers.csv' },
+        {
+          type: 'document',
+          source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' },
+        },
+        { type: 'container_upload', file_id: 'file_01' },
+        { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } },
+        { type: 'text', text: 'What do they say?' },
+      ]),
+    ])
+    const session = (await f.source.list())[0]!
+    const prompt = items(await f.source.read(session)).filter((item) => item.role === 'user')
+    expect(prompt).toHaveLength(1)
+    expect(prompt[0]).toMatchObject({
+      text: 'What do they say?',
+      attachments: ['numbers.csv', 'Document', 'Container upload', 'https://example.com/a.png'],
+    })
+  })
+
   it('keeps a prompt whole that only mentions attached file paths', async () => {
     const prose = 'Why does the app write this?\n\nAttached file paths:\n- not a quoted path'
     const f = await fixture([row('u1', 'user', prose)])
