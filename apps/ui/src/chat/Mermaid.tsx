@@ -80,8 +80,8 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
     const at = where.current
     if (!at) return
     let live = true
-    const width = at.parentElement?.clientWidth ?? 640
-    void drawDiagram(look, text, inksAt(at), width - 32).then((result) => {
+    const width = Math.max(0, (at.parentElement?.clientWidth ?? 0) - 32)
+    void drawDiagram(look, text, inksAt(at), width).then((result) => {
       if (live) setDrawn({ look, text, svg: result })
     })
     return () => {

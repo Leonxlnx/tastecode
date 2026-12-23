@@ -92,11 +92,26 @@ export function keptDiagram(look: Look, source: string): SVGSVGElement | 'failed
     : (found.cloneNode(true) as SVGSVGElement)
 }
 
-function keep(key: string, value: SVGSVGElement | 'failed') {
-  kept.delete(key)
-  kept.set(key, value)
-  while (kept.size > KEPT) kept.delete(kept.keys().next().value!)
+function put<T>(into: Map<string, T>, key: string, value: T) {
+  into.delete(key)
+  into.set(key, value)
+  while (into.size > KEPT) into.delete(into.keys().next().value!)
 }
+
+const keep = (key: string, value: SVGSVGElement | 'failed') => put(kept, key, value)
+
+/**
+ * The width a source was first drawn for. Drawn again in the other look it is drawn for the same
+ * one, whatever the column has become: a gantt chart fills its width, came out another height in
+ * a window made narrower since, and moved the text under it.
+ */
+const widths = new Map<string, number>()
+
+/** The least a chart that fills its width is drawn for: narrower, its days lie on each other. */
+const NARROWEST = 320
+
+/** The full column without the card's padding: drawn for while the column has no width itself. */
+const FULL = 688
 
 /** Keys a diagram's own `%%{init}%%` or front matter may not set: how safe it is and how it looks. */
 const SECURE = [
@@ -254,7 +269,7 @@ export function configFor(look: Look, inks: Inks, width: number): MermaidConfig 
     er: { ...off },
     gantt: {
       ...off,
-      useWidth: Math.max(320, Math.round(width)),
+      useWidth: Math.max(NARROWEST, Math.round(width)),
       axisFormat: '%b %-d',
       tickInterval: '1day',
       fontSize: 12,
@@ -484,8 +499,20 @@ export function clean(markup: string): SVGSVGElement | null {
 }
 
 /**
+ * Waits for the parts of the app's font a diagram's letters are in. The font comes in parts, each
+ * loaded when a letter of it is first shown (Cyrillic, Greek, Polish); a label measured before
+ * that is measured in the font standing in for it, and is wider in its shape than it was given.
+ */
+const lettersLoaded = (font: string, source: string) =>
+  document.fonts?.load(`13px ${font}`, source).then(
+    () => {},
+    () => {},
+  )
+
+/**
  * Draws a source in the given look. Resolves with the SVG (a copy to put in the page), or
  * 'failed' when it doesn't parse or can't be drawn: then the source is shown as it is.
+ * `width` is the room there is for it, 0 while there is none (the wide panel covers the chat).
  */
 export function drawDiagram(
   look: Look,
@@ -504,15 +531,24 @@ export function drawDiagram(
     const again = keptDiagram(look, source)
     if (again) return again
     const id = `yl-mermaid-${++made}`
+    // Mermaid measures what it draws, so it draws in the page: on a desk where nothing moves
+    // (code.css), as it measures a shape in the same breath it puts it in its place.
+    const desk = document.createElement('div')
+    desk.className = 'f-mermaid-desk'
+    document.body.append(desk)
     try {
       const mermaid = await load()
-      mermaid.initialize(configFor(look, inks, width))
+      await lettersLoaded(inks.font, source)
+      const across = widths.get(source) ?? (width > 0 ? width : FULL)
+      // Kept only from a column that is there, not from one covered or still sliding open.
+      if (width >= NARROWEST) put(widths, source, across)
+      mermaid.initialize(configFor(look, inks, across))
       const handed = protectLabels(source)
       if (!(await mermaid.parse(handed, { suppressErrors: true }))) {
         keep(key, 'failed')
         return 'failed'
       }
-      const { svg } = await mermaid.render(id, handed)
+      const { svg } = await mermaid.render(id, handed, desk)
       const drawn = clean(svg)
       keep(key, drawn ?? 'failed')
       return drawn ? (drawn.cloneNode(true) as SVGSVGElement) : 'failed'
@@ -520,9 +556,8 @@ export function drawDiagram(
       keep(key, 'failed')
       return 'failed'
     } finally {
-      // Mermaid leaves its scratch box behind when a drawing throws.
-      document.getElementById(`d${id}`)?.remove()
-      document.getElementById(id)?.remove()
+      // With whatever Mermaid left on it when a drawing throws.
+      desk.remove()
     }
   })
   turn = job.catch(() => {})
