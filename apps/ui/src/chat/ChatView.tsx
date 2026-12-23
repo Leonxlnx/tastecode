@@ -279,6 +279,20 @@ const KEEPS_ROWS =
   'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
 const px = (value: string) => parseFloat(value) || 0
 
+/** What is up over the chat and takes Escape itself: a menu, the effort slider, a sheet, a
+    recording under way in the box. */
+const TAKES_ESCAPE =
+  '.yl-dd:not([data-warm]), .nd-menu, .nd-effort, dialog[open], [aria-modal], .yl-page[data-on] .f-composer-voice[data-state]'
+/** Whether this key is an Escape nobody else used: the one that stops the agent. One that drops
+    a half-typed word of an input method doesn't. */
+const freeEscape = (e: KeyboardEvent) =>
+  e.key === 'Escape' &&
+  !e.defaultPrevented &&
+  !e.isComposing &&
+  !document.querySelector(TAKES_ESCAPE)
+/** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
+const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
+
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
   const done = tasks.filter((task) => task.state === 'done').length
@@ -1023,10 +1037,7 @@ export function ChatView({
     <div
       className="yl-thread"
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.defaultPrevented || !working) return
-        // Escape that drops a half-typed word of an input method doesn't stop the agent.
-        if (e.nativeEvent.isComposing) return
-        if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
+        if (!working || !freeEscape(e.nativeEvent)) return
         e.preventDefault()
         stopChat(id)
       }}
