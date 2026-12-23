@@ -1470,6 +1470,24 @@ function Viewer({
       page.animate(SHAKE, { duration: SHAKE_MS, easing: 'ease-out', composite: 'add' })
   }
 
+  /** The question is taken back: nothing closes, and the text stays as it is. */
+  const stay = () => setState((now) => (now === 'leaving' ? null : now))
+  useEffect(() => {
+    if (state !== 'leaving' || !active) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return
+      const panel = head.current?.closest('.yl-panel, .yl-files__view')
+      const focus = document.activeElement
+      if (focus && focus !== document.body && !panel?.contains(focus)) return
+      e.preventDefault()
+      e.stopPropagation()
+      stay()
+      editor.current?.focus()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [state, active])
+
   const drop = () => {
     editor.current?.drop()
     forgetFileDraft(path)
@@ -1622,7 +1640,10 @@ function Viewer({
                 encoding={encoding}
                 place={place}
                 autoFocus={autoFocus}
-                onDirty={setDirty}
+                onDirty={(now) => {
+                  setDirty(now)
+                  stay()
+                }}
                 onSave={() => void save()}
                 draft={unsaved?.text}
                 onKeep={(text) =>

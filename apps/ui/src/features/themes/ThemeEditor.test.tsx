@@ -126,6 +126,38 @@ describe('the editor', () => {
     expect(app.editorView()?.dirty).toBe(false)
   })
 
+  it('still hears its keys after the button that was pressed can do no more', async () => {
+    const app = await open()
+    await type('Accent colour', '#ff8800')
+    const click = (name: string) =>
+      act(async () => {
+        button(name).focus()
+        button(name).click()
+      })
+    /** As the keyboard does: to what has the focus, and not to a button that is off. */
+    const typed = async (init: KeyboardEventInit) => {
+      const focus = document.activeElement!
+      if (focus.matches(':disabled')) return
+      await act(async () => {
+        focus.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }))
+      })
+    }
+    await click('Undo')
+    expect(button('Undo').disabled).toBe(true)
+    await typed({ key: 'y', ctrlKey: true, metaKey: true })
+    expect(app.editorView()?.dirty).toBe(true)
+    await click('Save')
+    await type('Accent colour', '#00ff88')
+    await typed({ key: 'z', ctrlKey: true, metaKey: true })
+    expect(app.editorView()?.dirty).toBe(false)
+    // Asked whether to save, and kept on with: the question's buttons are gone.
+    await type('Accent colour', '#0088ff')
+    await press(button('Close'))
+    await click('Keep editing')
+    await typed({ key: 'z', ctrlKey: true, metaKey: true })
+    expect(app.editorView()?.dirty).toBe(false)
+  })
+
   it('puts another wallpaper under it, with that one’s sliders', async () => {
     const app = await open()
     await press(button('Dahlia'))

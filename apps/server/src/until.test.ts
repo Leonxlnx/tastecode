@@ -21,10 +21,14 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
     stands: 'rests' as 'rests' | 'busy' | 'held',
     refuse: undefined as Error | undefined,
     lost: undefined as Error | undefined,
+    /** Holds a prompt on its way to the agent. */
+    way: undefined as Promise<void> | undefined,
   }
   const ran: string[] = []
   const signals: AbortSignal[] = []
   const prompts: string[] = []
+  /** What takes each prompt back. */
+  const taking: AbortSignal[] = []
   const said: string[] = []
   const kept: unknown[] = []
   const logs: string[] = []
@@ -39,7 +43,9 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
       signals.push(signal)
       return answers.shift() ?? FAILED
     },
-    prompt: async (_threadId, text) => {
+    prompt: async (_threadId, text, signal) => {
+      taking.push(signal)
+      await state.way
       if (state.refuse) throw state.refuse
       prompts.push(text)
     },
@@ -55,7 +61,7 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
     runs.turnEnded('chat', well)
     await settle()
   }
-  return { runs, state, ran, signals, prompts, said, kept, logs, views, turn }
+  return { runs, state, ran, signals, prompts, taking, said, kept, logs, views, turn }
 }
 
 describe('working until a command passes', () => {
@@ -196,6 +202,29 @@ describe('working until a command passes', () => {
     expect(f.runs.view('chat')).toBeNull()
     expect(f.said).toEqual([])
     expect(f.kept).toEqual([[{ threadId: 'chat', command: 'pnpm test' }], []])
+  })
+
+  it('takes back a prompt that is on its way, on Stop and for another command', async () => {
+    const f = fixture()
+    f.state.way = new Promise(() => {})
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([false])
+    f.runs.set('chat', 'pnpm lint')
+    await settle()
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([true, false])
+    f.runs.stop('chat')
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([true, true])
+    expect(f.said).toEqual([])
+  })
+
+  it('leaves the turn alone that has begun when it is stopped', async () => {
+    const f = fixture()
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    f.runs.turnStarted('chat')
+    f.runs.stop('chat')
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([false])
   })
 
   it('takes the place of the one the chat had', async () => {

@@ -22,7 +22,7 @@ import { ProviderLogo } from './ProviderLogo'
 import type { SettingsSection } from './Settings'
 import { Tip } from './Tip'
 import { useChats } from './chat/store'
-import { useWorkspace } from './workspace'
+import { projectFolders, useWorkspace } from './workspace'
 import { useBand } from './features/home/slot'
 import './styles/chat.css'
 import './styles/features/strip.css'
@@ -669,7 +669,7 @@ export function Profile({
   const nameField = useRef<HTMLInputElement>(null)
   const account = useGitHubAccount()
   const workspace = useWorkspace()
-  const folders = workspace.opened.map((one) => one.id).join('\n')
+  const folders = projectFolders(workspace).join('\n')
   const [gh, setGh] = useState<GitHub | null>(githubKept)
 
   useEffect(() => {

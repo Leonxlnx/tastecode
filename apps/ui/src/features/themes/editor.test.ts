@@ -10,33 +10,60 @@ vi.mock('../../host', async () => {
   return line.host.module
 })
 
+/** The pictures kept over a restart: the test page has no IndexedDB. */
+const shelved = vi.hoisted(() => new Map<string, unknown>())
+vi.mock('../drafts/shelf', () => ({
+  shelf: () => ({
+    get: async (key: string) => shelved.get(key),
+    put: async (key: string, value: unknown) => !!shelved.set(key, value),
+    drop: async (key: string) => void shelved.delete(key),
+    keys: async () => [...shelved.keys()],
+  }),
+}))
+
 const sheet = () => document.getElementById('yl-theme')?.textContent ?? ''
 const server = () => line.host!.themes()
 
 const LAMP = { name: 'Lamp', look: 'dark', base: '#101418', text: '#dfe6ee', accent: '#79b8ff' }
 
-/** The app as it starts, with a theme of one look open in the editor, or a copy of the app's own. */
-async function open(from?: string, { saved = true } = {}) {
+/** The app as it starts. */
+async function start() {
   vi.resetModules()
   const look = await import('../../theme')
   const store = await import('./store')
   const editor = await import('./editor')
   look.startTheme()
   store.startThemes()
-  if (from === undefined) {
-    server().save({ theme: { ...LAMP } })
-    await editor.editTheme((await store.themeById('lamp'))!)
-  } else {
-    await editor.makeOwnTheme((await store.themeById(from))!)
-    if (saved) await editor.saveEditor()
-  }
   const accent = (colour: string, group?: string) =>
     editor.change((step) => ({ file: withSeed(step.file, 'dark', 'accent', colour) }), group)
   return { ...look, ...store, ...editor, accent }
 }
 
+/** With a theme of one look open in the editor, or a copy of the app's own. */
+async function open(from?: string, { saved = true } = {}) {
+  const app = await start()
+  if (from === undefined) {
+    server().save({ theme: { ...LAMP } })
+    await app.editTheme((await app.themeById('lamp'))!)
+  } else {
+    await app.makeOwnTheme((await app.themeById(from))!)
+    if (saved) await app.saveEditor()
+  }
+  return app
+}
+
+/** The app quits and is opened again: nothing is left of it but what it kept. */
+async function restart() {
+  window.dispatchEvent(new Event('pagehide'))
+  document.getElementById('yl-theme')?.remove()
+  const app = await start()
+  await app.resumeEditor()
+  return app
+}
+
 beforeEach(() => {
   line.host?.reset()
+  shelved.clear()
   localStorage.clear()
   localStorage.setItem('yolren.theme', 'dark')
   document.getElementById('yl-theme')?.remove()
@@ -126,6 +153,140 @@ describe('a change', () => {
     const app = await open()
     app.accent(String(app.editorView()!.file['accent']))
     expect(app.editorView()?.canUndo).toBe(false)
+  })
+})
+
+describe('leaving it for something else', () => {
+  const on = (app: Awaited<ReturnType<typeof open>>) => app.themesView().current.dark.id
+
+  it('closes it at once when nothing waits to be saved', async () => {
+    const app = await open()
+    app.leaveEditor(() => void app.chooseTheme('pines'))
+    await vi.waitFor(() => expect(on(app)).toBe('pines'))
+    expect(app.editorView()).toBeUndefined()
+    // Without an editor it is simply done.
+    app.leaveEditor(() => void app.chooseTheme('pixel'))
+    await vi.waitFor(() => expect(on(app)).toBe('pixel'))
+  })
+
+  it('asks while changes wait, and goes on with what the person says', async () => {
+    const app = await open()
+    app.accent('#ff8800')
+    const then = vi.fn(() => void app.chooseTheme('pines'))
+    app.leaveEditor(then)
+    expect(app.editorView()).toMatchObject({ leaving: true, dirty: true })
+    app.stayInEditor()
+    expect(app.editorView()).toMatchObject({ leaving: false, dirty: true })
+    app.leaveEditor(then)
+    expect(then).not.toHaveBeenCalled()
+    await app.finishLeaving(true)
+    expect(then).toHaveBeenCalledTimes(1)
+    expect(app.editorView()).toBeUndefined()
+    await vi.waitFor(() => expect(on(app)).toBe('pines'))
+    expect(fileOf(server().list().themes[0]!.source)).toMatchObject({ accent: '#ff8800' })
+  })
+
+  it('throws them away when told to, a new theme with them', async () => {
+    const app = await open('pixel', { saved: false })
+    app.leaveEditor(() => void app.chooseTheme('pines'))
+    await app.finishLeaving(false)
+    await vi.waitFor(() => expect(on(app)).toBe('pines'))
+    expect(server().list().themes).toEqual([])
+  })
+
+  it('asks no more once the changes are saved or taken back', async () => {
+    const app = await open()
+    const then = vi.fn()
+    app.accent('#ff8800')
+    app.leaveEditor(then)
+    await app.saveEditor()
+    expect(app.editorView()).toMatchObject({ leaving: false, dirty: false })
+    app.accent('#00ff88')
+    expect(app.editorView()).toMatchObject({ leaving: false, dirty: true })
+    expect(then).not.toHaveBeenCalled()
+  })
+
+  it('stays open, and says why, when they could not be saved', async () => {
+    const app = await open()
+    const then = vi.fn()
+    app.accent('#ff8800')
+    app.leaveEditor(then)
+    line.host!.request.mockImplementationOnce(async () => ({ error: 'The disk is full.' }))
+    await app.finishLeaving(true)
+    expect(app.editorView()).toMatchObject({ failed: 'The disk is full.', leaving: true })
+    expect(then).not.toHaveBeenCalled()
+  })
+})
+
+describe('changes the app quit with', () => {
+  it('are there again, to be saved or taken back', async () => {
+    const before = await open()
+    const first = before.editorView()!.file['accent']
+    before.accent('#ff8800', 'accent')
+    const app = await restart()
+    expect(app.editorView()).toMatchObject({ id: 'lamp', dirty: true, resumed: true })
+    expect(app.themesView().current.dark.sides.dark?.accent).toBe('#ff8800')
+    app.undo()
+    expect(app.editorView()).toMatchObject({ dirty: false, canRedo: true })
+    expect(app.editorView()!.file['accent']).toBe(first)
+    app.redo()
+    expect(await app.saveEditor()).toBe(true)
+    expect(fileOf(server().list().themes[0]!.source)).toMatchObject({ accent: '#ff8800' })
+    expect((await restart()).editorView()).toBeUndefined()
+  })
+
+  it('stay with a new theme, which goes with them when they are thrown away', async () => {
+    await open('pines', { saved: false })
+    const app = await restart()
+    expect(app.editorView()).toMatchObject({ id: 'my-pines', fresh: true, canUndo: false })
+    await app.discardEditor()
+    expect(server().list().themes).toEqual([])
+    expect(app.themesView().selection).toMatchObject({ dark: 'syntax', light: 'syntax' })
+    expect((await restart()).editorView()).toBeUndefined()
+  })
+
+  it('bring along a picture that no file has yet, and leave none behind', async () => {
+    const app = await open()
+    const picture = {
+      name: 'picture-1.png',
+      mimeType: 'image/png' as const,
+      bytes: 3,
+      version: '1',
+    }
+    app.change((step) => ({
+      file: { ...step.file, wallpaper: { image: picture.name } },
+      pictures: [picture],
+      blobs: new Map([[picture.name, new Blob(['abc'])]]),
+    }))
+    const again = await restart()
+    expect(await (await again.themePicture('lamp', picture.name)).text()).toBe('abc')
+    again.closeEditor()
+    await vi.waitFor(() => expect(shelved.size).toBe(0))
+  })
+
+  it('say so when the file was changed meanwhile, and give way to it when asked', async () => {
+    const before = await open()
+    before.accent('#ff8800')
+    window.dispatchEvent(new Event('pagehide'))
+    server().save({ id: 'lamp', replace: true, theme: { ...LAMP, accent: '#00ff88' } })
+    const app = await restart()
+    expect(app.editorView()).toMatchObject({ dirty: true, outside: true })
+    app.takeOutside()
+    expect(app.editorView()).toMatchObject({ dirty: false, outside: false })
+    expect(app.editorView()!.file['accent']).toBe('#00ff88')
+  })
+
+  it('are let go with the theme when that is gone', async () => {
+    const before = await open()
+    before.accent('#ff8800')
+    window.dispatchEvent(new Event('pagehide'))
+    const kept = { ...localStorage }
+    server().delete({ id: 'lamp' })
+    for (const [key, text] of Object.entries(kept)) localStorage.setItem(key, String(text))
+    const app = await restart()
+    expect(app.editorView()).toBeUndefined()
+    server().save({ theme: { ...LAMP } })
+    expect((await restart()).editorView()).toBeUndefined()
   })
 })
 

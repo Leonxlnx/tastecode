@@ -34,22 +34,11 @@ vi.mock('./chat/store', async (actual) => ({
     return 'chat-1'
   },
 }))
+// The projects the sidebar lists, none of them opened in this window: as after an import.
 vi.mock('./workspace', async (actual) => {
   const real = await actual<typeof import('./workspace')>()
   const { github } = await import('./pr/github.fixture')
-  const none = real.useWorkspace
-  return {
-    ...real,
-    useWorkspace: () => {
-      const opened = [...github.folders.keys()].map((id) => ({
-        id,
-        name: id,
-        path: id,
-        main: 'main',
-      }))
-      return { ...none(), opened }
-    },
-  }
+  return { ...real, projectFolders: () => [...github.folders.keys()] }
 })
 vi.mock('./running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./Tip', () => ({ Tip: () => null }))

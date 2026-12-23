@@ -591,7 +591,7 @@ export function Composer({
   }, [])
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
-  useKeptDraft(field, boxKey, parts, setParts)
+  useKeptDraft(field, boxKey, parts, setParts, attachments, shown)
 
   // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
   // they would be on the box. (The window refuses a drop nowhere taken, so it never opens

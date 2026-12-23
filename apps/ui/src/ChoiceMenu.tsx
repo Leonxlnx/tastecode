@@ -215,7 +215,9 @@ export function ChoiceMenu({
   }, [open, fromKeys])
 
   useLayoutEffect(() => {
-    if (shown) setHost(anchor.current?.closest<HTMLElement>('.nd') ?? null)
+    // In a modal dialog (the welcome) it hangs in that: everything outside one is behind it and
+    // takes no click.
+    if (shown) setHost(anchor.current?.closest<HTMLElement>('dialog[open], .nd') ?? null)
   }, [shown, anchor])
 
   useLayoutEffect(() => {

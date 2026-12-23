@@ -5,7 +5,14 @@
  */
 import type { Theme, ThemeSide } from '@harness/contracts'
 import { builtInThemes, paintOf, parseColour, hex, type ColourName } from '@harness/themes'
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { FileIcon, MoreIcon, PencilIcon, PhotoIcon, TrashIcon } from '../../icons'
 import { ChevronIcon, CloseIcon } from '../../pages/NavIcons'
@@ -20,8 +27,11 @@ import {
   closeEditor,
   discardEditor,
   endGroup,
+  finishLeaving,
+  leaveEditor,
   redo,
   saveEditor,
+  stayInEditor,
   takeOutside,
   takeWallpaper,
   tryOn,
@@ -104,7 +114,6 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
   const shown = useShownLook()
   const look: Look = theme.sides[shown] ? shown : theme.sides.dark ? 'dark' : 'light'
   const [picking, setPicking] = useState<string>()
-  const [leaving, setLeaving] = useState(false)
   const panel = useRef<HTMLElement>(null)
 
   // The app was turned to a look the theme does not have: what is edited comes back up.
@@ -119,10 +128,20 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
     else panel.current?.focus({ preventScroll: true })
   }, [])
 
-  const close = () => {
-    if (view.dirty) setLeaving(true)
-    else closeEditor()
-  }
+  // Its keys go to what has the focus. A button that was pressed and can do no more (the last
+  // Undo, Save) loses it, and one that is gone (the question's) has lost it: the panel takes it.
+  const inside = useRef(false)
+  useLayoutEffect(() => {
+    const el = panel.current
+    const focus = document.activeElement
+    if (!el) return
+    const lost =
+      focus === document.body ? inside.current : el.contains(focus) && focus!.matches(':disabled')
+    if (lost) el.focus({ preventScroll: true })
+    inside.current = el.contains(document.activeElement)
+  })
+
+  const { leaving } = view
   /** What others read is the file, so it holds what is on the page first. */
   const saved = async () => !view.dirty || (await saveEditor())
 
@@ -130,9 +149,9 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
     const key = e.key.toLowerCase()
     if (e.key === 'Escape') {
       e.stopPropagation()
-      if (leaving) setLeaving(false)
+      if (leaving) stayInEditor()
       else if (picking) setPicking(undefined)
-      else close()
+      else leaveEditor()
       return
     }
     if (!(MAC ? e.metaKey : e.ctrlKey) || e.altKey) return
@@ -177,7 +196,12 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
         >
           <path d="m10.5 3 3 3-3 3M13 6H6.8a3.6 3.6 0 0 0 0 7.2h2.7" />
         </Tool>
-        <button type="button" className="nd-top__icon" aria-label="Close" onClick={close}>
+        <button
+          type="button"
+          className="nd-top__icon"
+          aria-label="Close"
+          onClick={() => leaveEditor()}
+        >
           <CloseIcon size={14} />
           <Tip label="Close" keys="Esc" end />
         </button>
@@ -186,7 +210,7 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
         {view.fresh ? 'New, not saved yet' : view.dirty ? 'Changes not saved yet' : 'Saved'}
       </p>
 
-      {leaving && view.dirty && (
+      {leaving && (
         <div
           className="yl-tune__leave"
           role="dialog"
@@ -200,14 +224,14 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
             // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             disabled={view.busy}
-            onClick={() => void saveEditor().then((ok) => ok && closeEditor())}
+            onClick={() => void finishLeaving(true)}
           >
             Save
           </button>
-          <button type="button" className="yl-set__btn" onClick={() => void discardEditor()}>
+          <button type="button" className="yl-set__btn" onClick={() => void finishLeaving(false)}>
             Discard
           </button>
-          <button type="button" className="yl-set__btn" onClick={() => setLeaving(false)}>
+          <button type="button" className="yl-set__btn" onClick={stayInEditor}>
             Keep editing
           </button>
         </div>

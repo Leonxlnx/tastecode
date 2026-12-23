@@ -36,6 +36,9 @@ const MINUTE = 60_000
 /** A key answers a card once it has been up this long: the one that takes an answered card's
     place is never answered by the second half of a double press. */
 const SEEN_MS = 400
+/** A digit can answer a question for good. The A that was meant to send it comes too late then:
+    for this long after the next card took its place, the first one is not that card's Allow. */
+const LATE_MS = 3000
 
 function useNow() {
   const [now, setNow] = useState(Date.now)
@@ -130,12 +133,23 @@ export function Waiting({
   const lastAt = useRef(0)
   const rows = useRef<HTMLDivElement>(null)
   const answers = useRef<Answers | null>(null)
+  /** The card a digit picked on last, with nothing pressed since. */
+  const digit = useRef<string | null>(null)
+  const lateUntil = useRef(0)
 
   // The one picked; when it's answered (or ends) elsewhere, the one now in its place.
   let at = list.findIndex((entry) => entry.key === picked)
   if (at < 0 && list.length > 0) at = Math.min(lastAt.current, list.length - 1)
   const on = at >= 0 ? list[at] : undefined
   lastAt.current = Math.max(0, at)
+
+  const shown = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const answered = shown.current !== undefined && digit.current === shown.current
+    lateUntil.current = answered ? performance.now() + LATE_MS : 0
+    digit.current = null
+    shown.current = on?.key
+  }, [on?.key])
 
   useLayoutEffect(() => {
     if (!active) return
@@ -157,16 +171,33 @@ export function Waiting({
     // Once when the page comes up, and when it had nothing and now has something.
   }, [active, list.length > 0])
 
+  /** Goes to a card oneself: a key pressed on it is meant for it. */
+  const pick = (key: string) => {
+    digit.current = null
+    setPicked(key)
+  }
+
   const move = (step: number) => {
     if (list.length === 0) return
     const next = list[(Math.max(0, at) + step + list.length) % list.length]!
-    setPicked(next.key)
+    pick(next.key)
     requestAnimationFrame(() => {
       const section = [...(rows.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].find(
         (one) => one.dataset['key'] === next.key,
       )
       section?.querySelector<HTMLElement>(':scope > .yl-pr')?.focus({ preventScroll: true })
     })
+  }
+
+  /** Whether a key answered the card shown, or was an answer that came too late for the last one. */
+  const answer = (key: string, shift: boolean) => {
+    if (key === 'a' && performance.now() < lateUntil.current) {
+      lateUntil.current = 0
+      return true
+    }
+    if (!answers.current?.(key, shift)) return false
+    digit.current = /^[1-9]$/.test(key) ? (on?.key ?? null) : null
+    return true
   }
 
   const onKey = (e: KeyboardEvent) => {
@@ -187,7 +218,7 @@ export function Waiting({
     } else if (e.key === 'Enter' && on && (e.target as HTMLElement).closest('[data-row]')) {
       e.preventDefault()
       onOpen(on.chat.id)
-    } else if (!e.repeat && answers.current?.(e.key.toLowerCase(), e.shiftKey)) {
+    } else if (!e.repeat && answer(e.key.toLowerCase(), e.shiftKey)) {
       e.preventDefault()
     }
   }
@@ -227,7 +258,7 @@ export function Waiting({
                     data-row=""
                     data-on={here || undefined}
                     aria-expanded={here}
-                    onClick={() => (here ? onOpen(chat.id) : setPicked(entry.key))}
+                    onClick={() => (here ? onOpen(chat.id) : pick(entry.key))}
                   >
                     <span className="yl-pr__state">
                       <Mark kind={item.kind} />

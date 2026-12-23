@@ -17,8 +17,10 @@ import {
   previewTheme,
   restoreSelection,
   saveTheme,
+  themeById,
   themesView,
 } from './store'
+import { forgetUnsaved, keepUnsaved, unsavedPictures, unsavedTheme } from './unsaved'
 
 /** What stands beside the editor: the New chat page, or a chat and code made up to look at. */
 export type Scene = 'start' | 'chat' | 'code'
@@ -46,10 +48,14 @@ export type EditorView = {
   scene: Scene
   /** Made just now and not saved yet: closed without saving, nothing of it stays. */
   fresh: boolean
+  /** Opened by itself, with changes the app quit with: the page stays the one it is. */
+  resumed: boolean
   dirty: boolean
   canUndo: boolean
   canRedo: boolean
   busy: boolean
+  /** The person turned to something else while changes wait: they are asked about first. */
+  leaving: boolean
   /** Why it could not be saved. */
   failed: string | undefined
   /** Its file was changed elsewhere while changes made here wait. */
@@ -79,7 +85,10 @@ type Open = {
   sceneChosen: boolean
   /** For a new theme, what was chosen before it was made. */
   fresh: ThemeSelection | undefined
+  resumed: boolean
   busy: boolean
+  /** What was asked for, done once it is said what becomes of the changes. */
+  leaving: (() => void) | undefined
   failed: string | undefined
   outside: boolean
   off: () => void
@@ -120,6 +129,16 @@ function rest() {
   open.rested = read(open)
   preview(open.rested, open.steps[open.at]!.blobs)
   tell(open.rested)
+  remember()
+}
+
+/** Keeps what is not saved for the next start, in case the app quits now: nobody is asked then. */
+function remember() {
+  if (!open) return
+  if (!changed(open)) return forgetUnsaved()
+  const { id, known, fresh } = open
+  const { blobs, ...step } = open.steps[open.at]!
+  keepUnsaved({ ...step, id, known, fresh }, blobs)
 }
 
 /** The page is still being drawn after the last change of a drag, and what came meanwhile. */
@@ -157,7 +176,11 @@ function follow(...what: Parameters<typeof previewTheme>) {
   )
 }
 
+const changed = (at: Open) => at.fresh !== undefined || at.steps[at.at] !== at.saved
+
 function tell(theme = view?.theme) {
+  // Saved or taken back meanwhile: there is nothing to ask about any more.
+  if (open && !changed(open)) open.leaving = undefined
   view =
     open && theme
       ? {
@@ -168,10 +191,12 @@ function tell(theme = view?.theme) {
           file: open.steps[open.at]!.file,
           scene: open.scene,
           fresh: open.fresh !== undefined,
-          dirty: open.fresh !== undefined || open.steps[open.at] !== open.saved,
+          resumed: open.resumed,
+          dirty: changed(open),
           canUndo: open.at > 0,
           canRedo: open.at < open.steps.length - 1,
           busy: open.busy,
+          leaving: open.leaving !== undefined,
           failed: open.failed,
           outside: open.outside,
         }
@@ -213,6 +238,12 @@ export async function editTheme(theme: Theme): Promise<void> {
   if (!file) throw new Error('This theme’s file cannot be read.')
   await chooseTheme(theme.id, { show: true, smooth: true })
   end()
+  begin(theme, file)
+  show()
+}
+
+/** Opens a theme as its file has it. */
+function begin(theme: Theme, file: ThemeFile): Open {
   const saved = stepOf(theme, file, shownLook())
   open = {
     id: theme.id,
@@ -229,11 +260,41 @@ export async function editTheme(theme: Theme): Promise<void> {
     scene: 'start',
     sceneChosen: false,
     fresh: undefined,
+    resumed: false,
     busy: false,
+    leaving: undefined,
     failed: undefined,
     outside: false,
     off: onThemes(heard),
   }
+  addEventListener('pagehide', remember)
+  return open
+}
+
+/** Opens the editor again with the changes the app quit with, if there are any. */
+export async function resumeEditor(): Promise<void> {
+  const kept = unsavedTheme()
+  if (!kept || open) return
+  const [theme, blobs] = await Promise.all([themeById(kept.id), unsavedPictures(kept)])
+  if (open) return
+  if (!theme) {
+    // Gone, and they with it. A server that has not answered yet says nothing of the kind.
+    if (themesView().state.known) forgetUnsaved()
+    return
+  }
+  const file = editable(theme)
+  if (!file) return
+  const { file: edited, programs, pictures, look } = kept
+  const at = begin(theme, file)
+  const step: Step = { file: edited, programs, pictures, blobs, look }
+  // A new theme may have been left as it was made.
+  if (JSON.stringify([edited, programs]) !== JSON.stringify([file, theme.programs]))
+    at.steps = [at.saved, step]
+  at.at = at.steps.length - 1
+  at.fresh = kept.fresh
+  at.resumed = true
+  at.outside = kept.known !== at.known
+  at.rested = read(at)
   show()
 }
 
@@ -438,6 +499,7 @@ export async function saveEditor(): Promise<boolean> {
     at.busy = false
     if (open === at) {
       tell()
+      remember()
       heard()
     }
   }
@@ -446,6 +508,8 @@ export async function saveEditor(): Promise<boolean> {
 function end() {
   if (!open) return
   clearTimeout(open.rest)
+  removeEventListener('pagehide', remember)
+  forgetUnsaved()
   open.off()
   open = undefined
 }
@@ -457,7 +521,36 @@ export async function discardEditor(): Promise<void> {
   await restoreSelection(made.before)
   await deleteTheme(made.id)
 }
-/** Closes it. What was not saved is gone: the page asks before (ThemeEditor.tsx). */
+/**
+ * Closes it for something else, `then`: another theme that is chosen, say, which would stay out of
+ * sight behind the one that is edited. With changes that are not saved the person is asked first
+ * (ThemeEditor.tsx), and `then` waits for the answer.
+ */
+export function leaveEditor(then: () => void = () => undefined) {
+  if (!open || !changed(open)) {
+    closeEditor()
+    return then()
+  }
+  open.leaving = then
+  tell()
+}
+/** The person goes on editing: what was asked for is not done. */
+export function stayInEditor() {
+  if (!open) return
+  open.leaving = undefined
+  tell()
+}
+/** The answer: the changes are saved first, or thrown away. One that cannot be saved stays open. */
+export async function finishLeaving(save: boolean): Promise<void> {
+  const then = open?.leaving
+  if (!then) return
+  if (save) {
+    if (!(await saveEditor())) return
+    closeEditor()
+  } else await discardEditor()
+  then()
+}
+/** Closes it. What was not saved is gone: who may lose something uses `leaveEditor`. */
 export function closeEditor() {
   if (!open) return
   end()

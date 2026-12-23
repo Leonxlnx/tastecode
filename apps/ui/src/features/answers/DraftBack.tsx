@@ -13,7 +13,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
 import { caretAt, endOf, inView } from '../../message'
-import { keepDraft, wordsOfBox } from '../drafts/kept'
+import { keepBox } from '../drafts/kept'
 import { fileOf, onHandedBack, takeAll, whenTaken, withoutKept } from './drafts'
 
 /** The box's own way to set files into its text at a place (Composer's `attach`). */
@@ -31,7 +31,7 @@ function takeOut(chat: string, nodes: ChildNode[], words: (string | null)[]) {
   for (const node of nodes) node.remove()
   if (box.isConnected) box.dispatchEvent(new Event('input', { bubbles: true }))
   // Its tab shows another chat: the box takes up what it still holds when it's drawn again.
-  else keepDraft(chat, wordsOfBox(box))
+  else keepBox(chat, box)
 }
 
 /** Puts a message's parts back at the end of the field, and tells the box it changed. */

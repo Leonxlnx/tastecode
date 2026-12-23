@@ -200,6 +200,24 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('says how far the end is as an answer grows below the reader who scrolled up', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far = vi.fn()
+    const follower = followEnd(box, inner, far)
+    size.top = 400
+    box.dispatchEvent(new Event('scroll'))
+    expect(far).toHaveBeenLastCalledWith(100)
+    size.tall = 1600
+    layout()
+    expect(size.top).toBe(400)
+    expect(far).toHaveBeenLastCalledWith(700)
+    // Its tab goes out of sight: nothing is laid out there, so nothing is said.
+    size.tall = size.view = 0
+    layout()
+    expect(far).toHaveBeenLastCalledWith(700)
+    follower.stop()
+  })
+
   it('jumps to the end of what was laid out while the window did not draw', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)

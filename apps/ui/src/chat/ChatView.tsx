@@ -899,6 +899,9 @@ export function ChatView({
     resting: rested,
   })
   useLayoutEffect(() => {
+    if (!rested) follower.current?.redrawn()
+  }, [rested])
+  useLayoutEffect(() => {
     narrowRef.current = span.narrow
   })
   // What a step to one of your messages reads when a key is pressed (navigator.ts): nothing
