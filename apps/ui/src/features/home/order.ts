@@ -1,8 +1,8 @@
 /**
- * Which chats New chat shows, and in what order. One rule, whatever is chosen in the chat box: what
- * waits for you first (a chat that needs an answer, one that failed, one with news, one that runs),
- * then the latest. The order is also the size, so an old chat never stands larger than one that
- * wants you. With a folder chosen in the chat box, its chats are the first among the latest ones.
+ * Which chats New chat shows, and in what order: a chat that needs an answer first, wherever it is;
+ * then what failed, what has news, what runs, and the latest. With a folder chosen in the chat box
+ * its chats all come before those of other folders, in the same order among themselves: the folder
+ * is what you said you are here for. How large a title is comes from its state (Bands.tsx).
  */
 import type { Chat } from '../../chats'
 
@@ -18,6 +18,8 @@ export interface HomeChat extends Chat {
   line?: string
   /** What kind of thing it waits for, when it waits. */
   ask?: 'approval' | 'question' | 'plan'
+  /** The request's own id, if `line` is all there is to it: then it may be answered right here. */
+  request?: string
 }
 
 const DAY = 86_400_000
@@ -38,7 +40,8 @@ export function reasonOf(chat: HomeChat, now: number): Reason {
 export const wantsYou = (reason: Reason) =>
   reason === 'waiting' || reason === 'failed' || reason === 'news'
 
-/** Whether a chat stands back: another folder is chosen in the chat box, and it wants nothing. */
+/** Whether a chat stands back, dimmed: another folder is chosen in the chat box, and it wants
+    nothing. */
 export const isAway = (chat: HomeChat, folder: string | null, now: number) =>
   folder !== null && chat.project !== folder && reasonOf(chat, now) === 'latest'
 
@@ -48,15 +51,16 @@ export function homeOrder(
 ): HomeChat[] {
   return chats
     .filter((chat) => !chat.archived)
-    .map((chat) => ({
-      chat,
-      rank: RANK[reasonOf(chat, now)],
-      away: Number(isAway(chat, folder, now)),
-    }))
+    .map((chat) => {
+      const rank = RANK[reasonOf(chat, now)]
+      const elsewhere = folder !== null && chat.project !== folder
+      return { chat, rank, elsewhere: Number(rank > RANK.waiting && elsewhere) }
+    })
     .sort(
       (a, b) =>
+        Number(a.rank > RANK.waiting) - Number(b.rank > RANK.waiting) ||
+        a.elsewhere - b.elsewhere ||
         a.rank - b.rank ||
-        a.away - b.away ||
         b.chat.updated - a.chat.updated ||
         a.chat.id.localeCompare(b.chat.id),
     )

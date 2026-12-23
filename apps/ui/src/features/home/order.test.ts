@@ -52,14 +52,14 @@ describe('the order of New chat’s chats', () => {
     expect(order([...chats].reverse())).toEqual(['c', 'a', 'b'])
   })
 
-  it('has the chosen folder’s chats first, but only among those that want nothing', () => {
+  it('has the chosen folder’s chats first, then what is new elsewhere, then the rest', () => {
     const chats = [
       chat('there', 'idle', 1),
       chat('there news', 'ready', 3),
       chat('here', 'idle', 40, { project: '/work/b' }),
       chat('here news', 'ready', 60, { project: '/work/b' }),
     ]
-    expect(order(chats, '/work/b')).toEqual(['there news', 'here news', 'here', 'there'])
+    expect(order(chats, '/work/b')).toEqual(['here news', 'here', 'there news', 'there'])
     expect(order(chats)).toEqual(['there news', 'here news', 'there', 'here'])
   })
 
