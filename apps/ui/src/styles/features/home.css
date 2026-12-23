@@ -814,6 +814,11 @@ button.f-home__act[data-fill]:hover {
   outline: none;
 }
 
+.f-home__quiet[data-tight] .f-home__row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 26%) 2.6em;
+  column-gap: 0.9em;
+}
+
 .f-home:not([data-keys]) .f-home__quiet > li:hover > .f-home__row,
 .f-home__row[data-menu] {
   background: rgb(var(--f-ink) / 6%);

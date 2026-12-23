@@ -208,6 +208,9 @@ export function homeLayout(space: HomeSpace): HomeLayout {
 /** Quiet's sizes in a full window: its first chat's title, and the others'. */
 const QUIET_TITLE = 32
 const QUIET_NAME = 16
+/** Its first title shares its line with a project and a time: it is no larger than this many of it
+    in the box's width, so that a name of three words fits. */
+const QUIET_ACROSS = 17.5
 /** How high they stand: the first chat with its line, and each of the others. */
 const QUIET_FIRST = 104
 const QUIET_ROW = 46
@@ -235,7 +238,10 @@ export function quietLayout(space: HomeSpace): QuietLayout {
   const row = snap(QUIET_ROW * large)
   const hole = CORNER + gap
   const room = cy - gap - hole
-  const sizes = { first: Math.round(QUIET_TITLE * large), name: Math.round(QUIET_NAME * large) }
+  const sizes = {
+    first: Math.round(Math.min(QUIET_TITLE * large, box / QUIET_ACROSS)),
+    name: Math.round(QUIET_NAME * large),
+  }
   const count = Math.min(
     space.count,
     QUIET_MOST,

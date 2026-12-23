@@ -9,6 +9,9 @@ import { Light } from './Light'
 import { bandSteps, spreadOf, type HomeColours } from './palette'
 import { Rename } from './Rename'
 
+/** In a box narrower than this the columns stand closer. */
+const TIGHT = 560
+
 /** The light an arc gets, from the nearest outwards: a good deal less than a band, and what more it
     has while its row is pointed at. */
 const PEAKS = [7.6, 8.3, 8, 7.8, 7.5, 7.2, 7] as const
@@ -140,6 +143,7 @@ export function Quiet({
         <ul
           className="f-home__quiet"
           data-card={card || undefined}
+          data-tight={box < TIGHT || undefined}
           style={
             {
               left: gap,

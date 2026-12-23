@@ -237,6 +237,10 @@ describe('Quiet’s list and its arcs', () => {
   it('is larger in a large window', () => {
     expect(quiet(2312, 1248).name).toBeGreaterThan(quiet(1672, 1082).name)
     expect(quiet(1672, 1082).first).toBe(32)
+    // In a narrow box the first title leaves room for the project and the time beside it.
+    const { box, first, name } = quiet(1032, 748)
+    expect(first).toBeLessThanOrEqual(box / 17)
+    expect(first).toBeGreaterThan(name * 1.5)
   })
 })
 
