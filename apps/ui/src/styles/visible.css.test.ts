@@ -32,3 +32,19 @@ describe('the rows over the chat box', () => {
     expect(rule(chat, '.yl-thread__scroll[data-stacked]')).toMatch(/min-height:/)
   })
 })
+
+describe('the find bars', () => {
+  it('are two sets of rules with names of their own: the chat’s and the code view’s', () => {
+    const bar = readFileSync(path.join(here, '../panel/findPanel.ts'), 'utf8')
+    expect(bar).toContain("'yl-edfind'")
+    expect(bar).not.toMatch(/yl-find\b/)
+    expect(panel).not.toMatch(/^\.yl-find\b/m)
+    expect(chat).not.toMatch(/^\.yl-edfind\b/m)
+  })
+
+  it('keep Replace in the code view at every width: there is no other way to it', () => {
+    const narrow = panel.match(/@container \(max-width: 380px\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
+    expect(narrow).toContain('.yl-edfind__count')
+    expect(narrow).not.toContain('.yl-edfind__more')
+  })
+})

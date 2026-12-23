@@ -4637,8 +4637,9 @@ button.yl-ask__key:hover {
   color: var(--nd-text);
 }
 
-/* Files: the code view's find bar (panel/findPanel.ts), one quiet row in the app's controls. */
-.yl-find {
+/* Files: the code view's find bar (panel/findPanel.ts), one quiet row in the app's controls. Its
+   own names: .yl-find is the chat's and the Browser's find box (chat.css). */
+.yl-edfind {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
@@ -4647,18 +4648,18 @@ button.yl-ask__key:hover {
   font: 400 12.5px / 16px var(--font-ui);
 }
 
-.yl-find__row {
+.yl-edfind__row {
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
 }
 
-.yl-find__row[hidden] {
+.yl-edfind__row[hidden] {
   display: none;
 }
 
-.yl-find__field {
+.yl-edfind__field {
   flex: 1 1 120px;
   min-width: 60px;
   height: 26px;
@@ -4673,15 +4674,15 @@ button.yl-ask__key:hover {
   font: inherit;
 }
 
-.yl-find__field::placeholder {
+.yl-edfind__field::placeholder {
   color: var(--nd-text-3);
 }
 
-.yl-find[data-none] .yl-find__count {
+.yl-edfind[data-none] .yl-edfind__count {
   color: var(--yl-del);
 }
 
-.yl-find__count {
+.yl-edfind__count {
   flex: none;
   min-width: 0;
   padding: 0 6px;
@@ -4690,9 +4691,9 @@ button.yl-ask__key:hover {
   white-space: nowrap;
 }
 
-.yl-find__btn,
-.yl-find__toggle,
-.yl-find__action {
+.yl-edfind__btn,
+.yl-edfind__toggle,
+.yl-edfind__action {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -4711,29 +4712,28 @@ button.yl-ask__key:hover {
     background-color 0.12s ease;
 }
 
-.yl-find__toggle {
+.yl-edfind__toggle {
   font-family: var(--font-mono);
 }
 
-.yl-find__more {
+.yl-edfind__more {
   font-family: var(--font-ui);
 }
 
-:is(.yl-find__btn, .yl-find__toggle, .yl-find__action):is(:hover, :focus-visible) {
+:is(.yl-edfind__btn, .yl-edfind__toggle, .yl-edfind__action):is(:hover, :focus-visible) {
   outline: none;
   background: var(--yl-menu-hover);
   color: var(--nd-text);
 }
 
-.yl-find__toggle[aria-pressed='true'] {
+.yl-edfind__toggle[aria-pressed='true'] {
   background: var(--yl-menu-hover);
   color: var(--nd-text);
 }
 
-/* Narrow: the toggles go first, the field and the arrows stay. */
+/* Narrow: only the count goes. Replace has no other way in, so its toggle always stays. */
 @container (max-width: 380px) {
-  .yl-find__more,
-  .yl-find__count {
+  .yl-edfind__count {
     display: none;
   }
 }
