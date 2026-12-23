@@ -143,6 +143,8 @@ export const themeMethods = {
       theme: z.record(z.string(), z.unknown()),
       /** The wallpaper program, written beside the file. */
       program: z.string().max(THEME_LIMITS.programBytes).optional(),
+      /** The same by file name, for a theme that names one for each look. */
+      programs: z.record(FileNameSchema, z.string().max(THEME_LIMITS.programBytes)).optional(),
       /** Pictures written beside the file, base64. */
       pictures: z
         .array(z.object({ name: FileNameSchema, data: z.string().max(17_000_000) }))

@@ -156,6 +156,25 @@ describe('Save', () => {
     expect(server().list().themes[0]!.programs['pines.glsl']).toBe(program)
   })
 
+  it('writes the program that was changed into its own file, of two', async () => {
+    const app = await open()
+    const [night, day] = ['return base;', 'return accent;'].map(
+      (body) => `vec3 paint(vec2 uv, vec2 px, float t) { ${body} }`,
+    ) as [string, string]
+    const side = { base: '#101418', text: '#dfe6ee', accent: '#79b8ff' }
+    const file = {
+      name: 'Two',
+      look: 'both',
+      dark: { ...side, wallpaper: { program: 'a.glsl' } },
+      light: { ...side, base: '#fafafa', text: '#202020', wallpaper: { program: 'b.glsl' } },
+    }
+    app.change(() => ({ file, programs: { 'a.glsl': night, 'b.glsl': night } }))
+    expect(await app.saveEditor()).toBe(true)
+    app.change((step) => ({ programs: { ...step.programs, 'b.glsl': day } }))
+    expect(await app.saveEditor()).toBe(true)
+    expect(server().list().themes[0]!.programs).toMatchObject({ 'a.glsl': night, 'b.glsl': day })
+  })
+
   it('says why it could not and keeps the changes', async () => {
     const app = await open()
     app.accent('#ff8800')

@@ -81,8 +81,17 @@ const TOP = [
 const BLOCK = ['base', 'text', 'accent', 'colors', 'wallpaper'] as const
 const WALLPAPER = ['program', 'picture', 'color', 'still', 'shade', 'sliders'] as const
 
-/** The nearest known word, for a name with a letter wrong. */
+/** More problems than this are not told, and not looked for. */
+const PROBLEMS = 100
+/** A slider's limits: any number a person would write, and none a screen or a file cannot hold. */
+const SLIDER = { most: 1_000_000, range: 0.000_1, steps: 100_000 } as const
+
+/**
+ * The nearest known word, for a name with a letter wrong. Comparing costs both lengths multiplied,
+ * so a name longer than any known one is not compared.
+ */
 function nearest(word: string, known: readonly string[]): string | undefined {
+  if (word.length > 40) return undefined
   const distance = (a: string, b: string) => {
     let row = Array.from({ length: b.length + 1 }, (_, i) => i)
     for (let i = 1; i <= a.length; i += 1) {
@@ -104,6 +113,9 @@ function nearest(word: string, known: readonly string[]): string | undefined {
 }
 
 const said = (value: unknown) => {
+  // A list in a list in a list, thousands deep, is more than the writer of JSON can follow.
+  if (typeof value === 'object' && value !== null)
+    return Array.isArray(value) ? 'A list' : 'An object'
   const text = JSON.stringify(value) ?? String(value)
   return text.length > 60 ? `${text.slice(0, 57)}...` : text
 }
@@ -136,12 +148,15 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
   const { id, file, source } = files
   const problems: ThemeProblem[] = [...(files.problems ?? [])]
   const wrong = (key: string | undefined, reason: string, from = file) =>
-    void problems.push({
-      file: from,
-      ...(key ? { key: key.slice(0, 160) } : {}),
-      reason,
-      kind: 'error',
-    })
+    void (
+      problems.length < PROBLEMS &&
+      problems.push({
+        file: from,
+        ...(key ? { key: key.slice(0, 160) } : {}),
+        reason,
+        kind: 'error',
+      })
+    )
   const theme: Theme = {
     id,
     name: id,
@@ -157,7 +172,7 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
     // A wallpaper both looks use would say its faults twice.
     const key = (one: ThemeProblem) => JSON.stringify([one.file, one.key, one.reason])
     theme.problems = [...new Map(problems.map((one) => [key(one), one])).values()]
-      .slice(0, 100)
+      .slice(0, PROBLEMS)
       .map((one) => ({ ...one, reason: one.reason.slice(0, 600) }))
     return theme
   }
@@ -180,6 +195,7 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
 
   const unknown = (row: Row, known: readonly string[], prefix: string) => {
     for (const key of Object.keys(row)) {
+      if (problems.length >= PROBLEMS) return
       if (known.includes(key) || key === '$schema') continue
       const meant = key === 'colours' ? 'colors' : nearest(key, known)
       wrong(
@@ -272,6 +288,14 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
         wrong(at, 'It needs numbers "min" and "max", min below max.')
         continue
       }
+      const range = row['max'] - row['min']
+      if (Math.max(-row['min'], row['max']) > SLIDER.most || range < SLIDER.range) {
+        wrong(
+          at,
+          `"min" and "max" have to lie between -${SLIDER.most} and ${SLIDER.most}, at least ${SLIDER.range} apart.`,
+        )
+        continue
+      }
       unknown(row, ['label', 'min', 'max', 'step', 'value'], `${at}.`)
       const { min, max } = row as { min: number; max: number }
       let start = (min + max) / 2
@@ -280,15 +304,16 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
         if (start !== row['value']) wrong(`${at}.value`, `It is not between ${min} and ${max}.`)
       } else if (row['value'] !== undefined) wrong(`${at}.value`, 'It has to be a number.')
       const step = row['step']
-      if (step !== undefined && (!number(step) || step <= 0))
-        wrong(`${at}.step`, 'It has to be a number above 0.')
+      const steps = number(step) && step <= range && step >= range / SLIDER.steps
+      if (step !== undefined && !steps)
+        wrong(`${at}.step`, 'It has to be a number above 0, and no larger than the slider is long.')
       const label = typeof row['label'] === 'string' ? row['label'].trim().slice(0, 40) : ''
       out.push({
         name,
         label: label || name.charAt(0).toUpperCase() + name.slice(1),
         min,
         max,
-        step: number(step) && step > 0 ? step : (max - min) / 100,
+        step: number(step) && steps ? step : range / 100,
         value: start,
       })
     }
@@ -418,7 +443,8 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
         const quiet = holder === top && look !== looks[0]
         const parsed = parseColour(given)
         if (!isColourName(name)) {
-          const meant = nearest(name, COLOUR_NAMES)
+          const meant =
+            quiet || problems.length >= PROBLEMS ? undefined : nearest(name, COLOUR_NAMES)
           if (!quiet)
             wrong(
               prefix + name,

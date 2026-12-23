@@ -344,7 +344,10 @@ export async function saveEditor(): Promise<boolean> {
   tell()
   try {
     const named = namedFiles(JSON.stringify(step.file))
-    const program = named.programs.find((name) => step.programs[name] !== at.saved.programs[name])
+    const programs = named.programs.flatMap((name) => {
+      const text = step.programs[name]
+      return text === undefined || text === at.saved.programs[name] ? [] : [[name, text] as const]
+    })
     const pictures = await Promise.all(
       named.pictures.flatMap((name) => {
         const blob = step.blobs.get(name)
@@ -355,7 +358,7 @@ export async function saveEditor(): Promise<boolean> {
       id: at.id,
       replace: true,
       theme: { ...step.file },
-      ...(program === undefined ? {} : { program: step.programs[program]! }),
+      ...(programs.length > 0 ? { programs: Object.fromEntries(programs) } : {}),
       ...(pictures.length > 0 ? { pictures } : {}),
     })
     forgetSliders(at.id)

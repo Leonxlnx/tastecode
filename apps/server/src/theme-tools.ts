@@ -15,6 +15,7 @@ export type ThemeWriteArgs = {
   id?: string | undefined
   theme: Record<string, unknown>
   program?: string | undefined
+  program_file?: string | undefined
   replace?: boolean | undefined
 }
 export type ThemeUseArgs = { id: string; look?: ThemeLook | undefined }
@@ -84,7 +85,11 @@ export function createThemeTools(library: ThemeLibrary, windows: Windows): Theme
       const theme = await library.save({
         theme: args.theme,
         ...(args.id === undefined ? {} : { id: args.id }),
-        ...(args.program === undefined ? {} : { program: args.program }),
+        ...(args.program === undefined
+          ? {}
+          : args.program_file === undefined
+            ? { program: args.program }
+            : { programs: { [args.program_file]: args.program } }),
         ...(args.replace === undefined ? {} : { replace: args.replace }),
       })
       const looks = THEME_LOOKS.filter((look) => theme.sides[look])

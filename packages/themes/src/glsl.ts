@@ -30,6 +30,12 @@ export const PROGRAM_HELPERS = {
 export const PROGRAM_WORK = 120_000
 const MAX_ROUNDS = 512
 const MAX_DEPTH = 3
+/** How deep statements may sit in each other, loops or not. */
+const MAX_NEST = 60
+/** How many `else if` may follow an `if`; a compiler may put each one inside the one before. */
+const MAX_BRANCHES = 200
+/** The largest number a loop's head may hold: far from where a whole number wraps round. */
+const MAX_COUNT = 1_000_000
 
 export type ProgramFault = { line?: number; reason: string }
 
@@ -195,6 +201,7 @@ function measure(tokens: readonly Token[]): Measured {
     const up = !(by[1] ?? by[2] ?? by[3] ?? '').startsWith('-')
     const size = by[4] === undefined ? 1 : Number(by[4])
     if (up !== test.startsWith('<')) return wrong()
+    if ([start, stop, by[4] ?? '1'].some((one) => Number(one) > MAX_COUNT)) return wrong()
     const from = Number(start) * (minus ? -1 : 1)
     const to = Number(stop) * (negative ? -1 : 1)
     const count = Math.ceil((Math.abs(to - from) + (test.endsWith('=') ? 1 : 0)) / size)
@@ -206,13 +213,30 @@ function measure(tokens: readonly Token[]): Measured {
     return count
   }
 
-  const statement = (i: number, depth: number, counters: readonly string[]): [number, number] => {
+  /**
+   * Refuses a loop whose body (from `i` to `end`) writes to what counts its rounds, wherever that
+   * stands: a statement, the head of an if or a switch, a label, an index. An inner loop that
+   * declares the name anew counts with its own.
+   */
+  const keeps = (name: string, i: number, end: number) => {
+    for (let k = i; k < end; k += 1) {
+      if (at(k) === 'for' && at(k + 1) === '(' && at(k + 3) === name) k = close(k + 1, '(', ')')
+      if (at(k) === name && at(k - 1) !== '.' && written(k))
+        fail(k, `"${name}" counts the rounds of a loop and may not be changed inside it.`)
+    }
+  }
+
+  const statement = (i: number, depth: number, nest: number): [number, number] => {
     const word = at(i)
+    if (nest > MAX_NEST) {
+      fail(i, `Blocks may sit in each other ${MAX_NEST} deep at most.`)
+      return [tokens.length, 0]
+    }
     if (word === '{') {
       let cost = 0
       let k = i + 1
       while (k < tokens.length && at(k) !== '}') {
-        const [next, more] = statement(k, depth, counters)
+        const [next, more] = statement(k, depth, nest + 1)
         cost += more
         k = Math.max(next, k + 1)
       }
@@ -228,18 +252,29 @@ function measure(tokens: readonly Token[]): Measured {
       const end = close(i + 1, '(', ')')
       if (depth >= MAX_DEPTH) fail(i, `Loops may sit in each other ${MAX_DEPTH} deep at most.`)
       const count = rounds(i, end)
-      const [next, cost] = statement(end, depth + 1, [...counters, at(i + 3)])
+      const [next, cost] = statement(end, depth + 1, nest + 1)
+      keeps(at(i + 3), end, next)
       return [next, (cost + 6) * count]
     }
     if (word === 'if' || word === 'switch') {
-      const end = at(i + 1) === '(' ? close(i + 1, '(', ')') : i + 1
-      const [next, cost] = statement(end, depth, counters)
-      const head = words(i, end)
-      if (word === 'if' && at(next) === 'else') {
-        const [after, more] = statement(next + 1, depth, counters)
-        return [after, head + cost + more]
+      let from = i
+      let cost = 0
+      for (let branches = 0; ; branches += 1) {
+        if (branches > MAX_BRANCHES) {
+          fail(from, `An "if" may have ${MAX_BRANCHES} "else if" at most.`)
+          return [tokens.length, cost]
+        }
+        const end = at(from + 1) === '(' ? close(from + 1, '(', ')') : from + 1
+        const [next, more] = statement(end, depth, nest + 1)
+        cost += words(from, end) + more
+        if (word === 'switch' || at(next) !== 'else') return [next, cost]
+        // `else if` goes on beside the first one, however many follow.
+        if (at(next + 1) !== 'if') {
+          const [after, last] = statement(next + 1, depth, nest + 1)
+          return [after, cost + last]
+        }
+        from = next + 1
       }
-      return [next, head + cost]
     }
     let k = i
     let round = 0
@@ -249,8 +284,6 @@ function measure(tokens: readonly Token[]): Measured {
       else if (text === ')' || text === ']') round -= 1
       else if (text === ';' && round <= 0) break
       else if (text === '}' && round <= 0) return [k, words(i, k)]
-      if (counters.includes(text) && at(k - 1) !== '.' && written(k))
-        fail(k, `"${text}" counts the rounds of a loop and may not be changed inside it.`)
       k += 1
     }
     return [k + 1, words(i, k)]
@@ -268,7 +301,7 @@ function measure(tokens: readonly Token[]): Measured {
       if (/\b(?:out|inout) (?:(?:high|medium|low)p )?u?int\b/.test(params.join(' ')))
         fail(i - 1, 'A function may not write to a whole number it is given (out int).')
       if (at(i) === '{') {
-        const [next, cost] = statement(i, 0, [])
+        const [next, cost] = statement(i, 0, 0)
         if (name === 'paint') {
           const kinds = params.filter((word) => word === 'vec2' || word === 'float').join(' ')
           if (at(start) !== 'vec3' || kinds !== 'vec2 vec2 float')
@@ -431,4 +464,6 @@ const RESERVED = new Set([
 export const isSliderName = (name: string) =>
   /^[a-z][A-Za-z0-9]{0,23}$/.test(name) &&
   !RESERVED.has(name) &&
+  // `constructor`, `valueOf`: every object has these, so a slider's value could not be told apart.
+  !(name in Object.prototype) &&
   !/^(?:gl|yl|webgl)_|^(?:i|u)?(?:sampler|image)|^texture|^texel|^dFd|^fwidth$/.test(name)

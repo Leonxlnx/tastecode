@@ -1,7 +1,8 @@
 /**
  * The page's side of a wallpaper program: one worker for one program, ended when it is done with,
  * when it says it stopped, or when it says nothing for too long. What was stopped is not started
- * again until its theme changes, and a program the app went down with twice is not either.
+ * again until the program itself changes (another colour is no other program), and one the app went
+ * down with twice is not either.
  */
 import type { Theme, ThemeLook, ThemeProblem } from '@harness/contracts'
 import { deriveTheme, fragmentShader, parseColour, type ProgramFault } from '@harness/themes'
@@ -13,8 +14,10 @@ import type { Colour3, WallpaperReply, WallpaperScene, WallpaperStop } from './w
 /** No word from the worker for this long means it hangs. */
 const START_SILENCE_MS = 15_000
 const RUN_SILENCE_MS = 8_000
-const TRIAL_KEY = 'yolren.theme.trial'
+const TRIALS_KEY = 'yolren.wallpaper.trials'
 const TRIALS = 2
+/** Programs remembered as started and never drawn; more than a gallery starts at once. */
+const TRIALS_KEPT = 24
 
 const WORDS: Record<WallpaperStop, string> = {
   build: 'The wallpaper program does not build.',
@@ -23,9 +26,31 @@ const WORDS: Record<WallpaperStop, string> = {
   none: 'This computer cannot draw a wallpaper program.',
 }
 
-/** Why a program was stopped, by theme, version and look; it stays stopped for this run. */
+/**
+ * What a look's wallpaper is drawn from: its theme, its program and its picture. Colours and
+ * sliders are handed to the program that runs, so they are no part of it.
+ */
+export function drawnFrom(theme: Theme, look: ThemeLook): string {
+  const wallpaper = theme.sides[look]?.wallpaper
+  if (!wallpaper || wallpaper.kind === 'colour') return ''
+  const picture = theme.pictures.find((one) => one.name === wallpaper.picture)
+  const drawn = `${theme.id} ${picture?.name ?? ''} ${picture?.version ?? ''}`
+  return wallpaper.kind === 'picture'
+    ? drawn
+    : `${drawn}\n${fragmentShader(theme.programs[wallpaper.program] ?? '', wallpaper.sliders)}`
+}
+
+/** The same, short enough to keep, and by look: a program may be slow in one of them only. */
+function keyOf(theme: Theme, look: ThemeLook): string {
+  const text = drawnFrom(theme, look)
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1)
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return `${theme.id} ${look} ${hash.toString(36)}`
+}
+
+/** Why a program was stopped, by what it is drawn from; it stays stopped for this run. */
 const stopped = new Map<string, readonly ThemeProblem[]>()
-const keyOf = (theme: Theme, look: ThemeLook) => `${theme.id} ${theme.version} ${look}`
 
 /** What is said where no program can be drawn at all. */
 export const noWallpapers = (file: string) => problemsOf(file, 'none')
@@ -48,25 +73,31 @@ const problemsOf = (
 
 // ── a program that takes the app down ──
 
-type Trial = { key: string; count: number }
-const trial = (): Trial | undefined => {
+/** How often each was started without ever getting to a frame, over starts of the app. */
+type Trials = Record<string, number>
+const trials = (): Trials => {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(TRIAL_KEY) ?? 'null')
-    return typeof value === 'object' && value !== null && 'key' in value && 'count' in value
-      ? { key: String(value.key), count: Number(value.count) }
-      : undefined
+    const value: unknown = JSON.parse(localStorage.getItem(TRIALS_KEY) ?? 'null')
+    if (typeof value !== 'object' || value === null) return {}
+    return Object.fromEntries(
+      Object.entries(value).filter((one): one is [string, number] => Number.isFinite(one[1])),
+    )
   } catch {
-    return undefined
+    return {}
   }
 }
-const keepTrial = (value: Trial | undefined) => {
+const keepTrial = (key: string, count: number) => {
+  const { [key]: _before, ...rest } = trials()
+  const next = Object.entries(count > 0 ? { ...rest, [key]: count } : rest).slice(-TRIALS_KEPT)
   try {
-    if (value) localStorage.setItem(TRIAL_KEY, JSON.stringify(value))
-    else localStorage.removeItem(TRIAL_KEY)
+    if (next.length > 0) localStorage.setItem(TRIALS_KEY, JSON.stringify(Object.fromEntries(next)))
+    else localStorage.removeItem(TRIALS_KEY)
   } catch {
     // Then only this run remembers.
   }
 }
+/** Counted in this run of the app already: the gallery and the page may start the same program. */
+const counted = new Set<string>()
 
 const colour3 = (text: string): Colour3 => {
   const { r, g, b } = parseColour(text) ?? { r: 0, g: 0, b: 0 }
@@ -109,6 +140,8 @@ export function runWallpaper(options: {
   let worker: Worker | undefined
   let ended = false
   let ready = false
+  /** It draws one frame and waits: this computer is too slow to let it move. */
+  let holds = false
   let running = options.run
   let silence: ReturnType<typeof setTimeout> | undefined
   /** What was asked before the worker was there. */
@@ -120,18 +153,26 @@ export function runWallpaper(options: {
     worker?.terminate()
     worker = undefined
   }
-  const stop = (problems: readonly ThemeProblem[]) => {
+  /** It got as far as this without taking the app down. */
+  const survived = (count = 0) => {
+    counted.delete(key)
+    keepTrial(key, count)
+  }
+  const refuse = (problems: readonly ThemeProblem[]) => {
     if (ended) return
     end()
-    keepTrial(undefined)
     stopped.set(key, problems)
     options.onStopped(problems)
+  }
+  const stop = (problems: readonly ThemeProblem[]) => {
+    if (!ended) survived()
+    refuse(problems)
   }
   const file = wallpaper?.kind === 'program' ? wallpaper.program : ''
   const listen = () => {
     clearTimeout(silence)
     // Holding still, or hidden (its timers sleep then), it has nothing to say.
-    if (ended || (ready && !running) || document.hidden) return
+    if (ended || (ready && (holds || !running)) || document.hidden) return
     silence = setTimeout(
       () => {
         // The computer may have slept: the worker gets a moment to say something first.
@@ -143,11 +184,14 @@ export function runWallpaper(options: {
   const post = (command: WallpaperCommand, transfer: Transferable[] = []) =>
     worker?.postMessage(command, transfer)
 
+  /** Starts of it that came to nothing before this one. */
+  let before = 0
   const begin = async () => {
     if (wallpaper?.kind !== 'program') return
-    const before = trial()
-    if (before?.key === key && before.count >= TRIALS)
-      return stop([
+    before = (trials()[key] ?? 0) - (counted.has(key) ? 1 : 0)
+    // The count stays: only an edit, which is another program, gets another try.
+    if (before >= TRIALS)
+      return refuse([
         {
           file,
           reason:
@@ -161,7 +205,8 @@ export function runWallpaper(options: {
           .catch(() => undefined)
       : undefined
     if (ended) return picture?.close()
-    keepTrial({ key, count: before?.key === key ? before.count + 1 : 1 })
+    counted.add(key)
+    keepTrial(key, before + 1)
     worker = new WallpaperWorker()
     worker.onerror = () => stop(problemsOf(file, 'none'))
     worker.onmessage = ({ data }: MessageEvent<WallpaperReply>) => {
@@ -170,7 +215,8 @@ export function runWallpaper(options: {
       if (data.type === 'stopped') return stop(problemsOf(file, data.why, data.faults))
       if (data.type === 'ready') {
         ready = true
-        keepTrial(undefined)
+        holds = data.still
+        survived()
         options.onReady(data.still)
       }
       listen()
@@ -207,7 +253,7 @@ export function runWallpaper(options: {
     step: (seconds) => post({ type: 'step', seconds }),
     end() {
       // Taken away in the middle of its start is no fault of the program.
-      if (!ended && !ready) keepTrial(undefined)
+      if (!ended && !ready && worker) survived(before)
       end()
     },
   }

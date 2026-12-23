@@ -17,9 +17,17 @@ const made = vi.hoisted(() => ({
   runs: [] as Run[],
   stopped: new Set<string>(),
   found: [] as unknown[],
+  asked: 0,
+  away: false,
 }))
 vi.mock('./wallpaper', () => ({
   noWallpapers: () => [],
+  drawnFrom: (theme: Theme) => {
+    const wallpaper = theme.sides.dark?.wallpaper
+    return !wallpaper || wallpaper.kind === 'colour'
+      ? ''
+      : JSON.stringify([wallpaper.picture, theme.pictures, theme.programs])
+  },
   stoppedBefore: (theme: Theme) => (made.stopped.has(theme.version) ? [] : undefined),
   sceneColours: (theme: Theme) => theme.sides.dark?.base,
   runWallpaper: (options: {
@@ -42,7 +50,11 @@ vi.mock('./wallpaper', () => ({
   },
 }))
 vi.mock('./store', () => ({
-  themePicture: async () => new Blob([]),
+  themePicture: async () => {
+    made.asked += 1
+    if (made.away) throw new Error('The line is down.')
+    return new Blob([])
+  },
   wallpaperFound: (_theme: Theme, problems: unknown) => made.found.push(problems),
 }))
 import { Stage } from './stage'
@@ -77,6 +89,8 @@ beforeEach(() => {
   made.runs.length = 0
   made.found.length = 0
   made.stopped.clear()
+  made.asked = 0
+  made.away = false
   class Observer {
     observe() {}
     disconnect() {}
@@ -175,6 +189,57 @@ describe('the box a wallpaper is drawn in', () => {
     expect(made.found.at(-1)).toHaveLength(1)
     show(one)
     expect(made.runs).toHaveLength(1)
+  })
+
+  const picture = (version: string) => {
+    const own = { name: 'city.png', mimeType: 'image/png', bytes: 9, version } as const
+    return readTheme(
+      {
+        id: 'city',
+        file: 'theme.json',
+        source: JSON.stringify({
+          name: 'City',
+          look: 'dark',
+          base: '#101418',
+          text: '#dfe6ee',
+          accent: '#79b8ff',
+          wallpaper: { picture: 'city.png' },
+        }),
+        pictures: [own],
+      },
+      version,
+    )
+  }
+  const opens = (how: () => Promise<void>) =>
+    Object.assign(HTMLImageElement.prototype, { decode: how })
+
+  it('asks once for a picture that does not open, until it is another one', async () => {
+    opens(() => Promise.reject(new Error('cut off')))
+    show(picture('p1'))
+    await vi.advanceTimersByTimeAsync(400)
+    expect(made.found.at(-1)).toHaveLength(1)
+    for (let i = 0; i < 5; i += 1) show(picture('p1'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    show(picture('p1'))
+    expect(made.asked).toBe(1)
+    opens(() => Promise.resolve())
+    show(picture('p2'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(made.asked).toBe(2)
+    expect(layers()[0]?.hasAttribute('data-ready')).toBe(true)
+  })
+
+  it('asks again, a little later, for one that did not come over the line', async () => {
+    opens(() => Promise.resolve())
+    made.away = true
+    show(picture('p3'))
+    await vi.advanceTimersByTimeAsync(0)
+    show(picture('p3'))
+    expect(made.asked).toBe(1)
+    made.away = false
+    await vi.advanceTimersByTimeAsync(31_000)
+    show(picture('p3'))
+    expect(made.asked).toBe(2)
   })
 
   it('moves only while someone is at the app and the page is the one in front', async () => {

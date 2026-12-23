@@ -117,9 +117,28 @@ export function pictureKind(bytes: Buffer): PictureKind | undefined {
   return undefined
 }
 
+/** The programs of a save by the file each belongs in, of those its theme names. */
+function programsOf(
+  { program, programs = {} }: Pick<ParamsOf<'themes.save'>, 'program' | 'programs'>,
+  named: readonly string[],
+): Map<string, string> {
+  const files = new Map(Object.entries(programs))
+  for (const file of files.keys())
+    if (!named.includes(file))
+      throw new ThemeRefusedError(`The theme's file names no program "${file.slice(0, 100)}".`)
+  if (program === undefined) return files
+  const [only, ...more] = named.filter((file) => !files.has(file))
+  if (only === undefined || more.length > 0)
+    throw new ThemeRefusedError(
+      `The theme names ${named.map((file) => `"${file}"`).join(' and ')}: say which of them the program is.`,
+    )
+  return files.set(only, program)
+}
+
 export class ThemeLibrary {
   readonly folder: string
   readonly #changed: (change: ThemesChange) => void
+  readonly #listen: typeof watch
   readonly #known = new Map<string, Known>()
   #ready: Promise<void> | undefined
   #watcher: FSWatcher | undefined
@@ -130,18 +149,24 @@ export class ThemeLibrary {
   #moved = new Set<string>()
   #settle: NodeJS.Timeout | undefined
 
-  constructor(options: { folder: string; changed: (change: ThemesChange) => void }) {
+  constructor(options: {
+    folder: string
+    changed: (change: ThemesChange) => void
+    /** How the folder is watched; a test takes it away. */
+    watch?: typeof watch
+  }) {
     this.folder = options.folder
     this.#changed = options.changed
+    this.#listen = options.watch ?? watch
   }
 
   async list(): Promise<ResultOf<'themes.list'>> {
-    await this.#start()
+    await this.#fresh()
     return { themes: this.#sorted(), folder: this.folder }
   }
 
   async get(id: string): Promise<Theme | undefined> {
-    await this.#start()
+    await this.#fresh()
     return this.#known.get(id)?.theme
   }
 
@@ -152,7 +177,8 @@ export class ThemeLibrary {
       // An id that is asked for is that theme or a refusal; one made from a name finds its own place,
       // so a theme may be called what one of the app's is.
       if (asked.id) this.#free(asked.id)
-      const id = asked.id ?? this.#unused(themeId(name || 'theme'))
+      const taken = await this.#entries()
+      const id = asked.id ?? this.#unused(themeId(name || 'theme'), taken)
       const before = this.#known.get(id)
       if (before && !asked.replace)
         throw new ThemeRefusedError(
@@ -162,6 +188,12 @@ export class ThemeLibrary {
       if (!place && this.#known.size >= THEME_LIMITS.themes)
         throw new ThemeRefusedError(
           `There are ${THEME_LIMITS.themes} themes already; delete one first.`,
+        )
+
+      // Another theme may sit in a file this one would take: `a b.json` has the id `a-b` too.
+      if (!place && (taken.has(id) || taken.has(`${id}.json`)))
+        throw new ThemeRefusedError(
+          `Something else called "${id}" is in the themes folder already; use another id.`,
         )
 
       const theme = { ...asked.theme }
@@ -182,12 +214,12 @@ export class ThemeLibrary {
           `The theme's file is over ${THEME_LIMITS.fileBytes / 1024} KB, the most one may have.`,
         )
       const files: { name: string; data: string | Buffer }[] = []
-      if (asked.program !== undefined) {
-        if (Buffer.byteLength(asked.program) > THEME_LIMITS.programBytes)
+      for (const [file, data] of programsOf(asked, namedFiles(source).programs)) {
+        if (Buffer.byteLength(data) > THEME_LIMITS.programBytes)
           throw new ThemeRefusedError(
             `The program is over ${THEME_LIMITS.programBytes / 1024} KB, the most one may have.`,
           )
-        files.push({ name: namedFiles(source).programs[0] ?? PROGRAM_FILE, data: asked.program })
+        files.push({ name: file, data })
       }
       for (const picture of asked.pictures ?? []) {
         const data = Buffer.from(picture.data, 'base64')
@@ -238,7 +270,7 @@ export class ThemeLibrary {
       }
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
         throw new ThemeRefusedError('Its file cannot be read, so there is nothing to copy.')
-      const next = this.#unused(themeId(name))
+      const next = this.#unused(themeId(name), await this.#entries())
       const source = `${JSON.stringify({ ...raw, name }, null, 2)}\n`
       if (!own.folder) {
         await this.#write(path.join(this.folder, `${next}.json`), source)
@@ -301,6 +333,15 @@ export class ThemeLibrary {
     return this.#ready
   }
 
+  /** What is there now. Without a watcher nobody says what moved, so the folder is read again. */
+  async #fresh(): Promise<void> {
+    const first = this.#ready === undefined
+    await this.#start()
+    if (first || this.#watcher || this.#closed) return
+    this.#watch()
+    await this.#one(() => this.#look(new Set(['']))).catch(() => undefined)
+  }
+
   #one<T>(run: () => Promise<T>): Promise<T> {
     const next = this.#turn.then(run)
     this.#turn = next.catch(() => undefined)
@@ -310,9 +351,13 @@ export class ThemeLibrary {
   #watch(): void {
     if (this.#closed || this.#watcher) return
     try {
-      const watcher = watch(this.folder, { recursive: true, persistent: false }, (_kind, name) => {
-        this.#stir(name ? (String(name).split(/[\\/]/)[0] ?? '') : '')
-      })
+      const watcher = this.#listen(
+        this.folder,
+        { recursive: true, persistent: false },
+        (_kind, name) => {
+          this.#stir(name ? (String(name).split(/[\\/]/)[0] ?? '') : '')
+        },
+      )
       watcher.on('error', () => {
         watcher.close()
         if (this.#watcher === watcher) this.#watcher = undefined
@@ -331,7 +376,7 @@ export class ThemeLibrary {
       })
       this.#watcher = watcher
     } catch {
-      // Without a watcher a change shows at the next list.
+      // Without a watcher a change shows at the next list (#fresh).
     }
   }
 
@@ -384,7 +429,11 @@ export class ThemeLibrary {
   }
 
   async #readAll(): Promise<void> {
-    const entries = (await readdir(this.folder)).toSorted()
+    // Those called as their own id first: `a-b.json` keeps `a-b` whatever `a b.json` would like.
+    const own = (entry: string) => (isThemeId(entry.replace(/\.json$/, '')) ? 0 : 1)
+    const entries = (await readdir(this.folder)).toSorted(
+      (a, b) => own(a) - own(b) || (a < b ? -1 : 1),
+    )
     const before = new Map([...this.#known].map(([id, one]) => [one.entry, id]))
     this.#known.clear()
     for (const entry of entries) {
@@ -435,13 +484,8 @@ export class ThemeLibrary {
     if (read === 'ENOENT') return undefined
     if (typeof read === 'string') {
       wrong(file, read)
-      return {
-        ...readTheme(
-          { id, file, source: undefined, problems },
-          hash.update(read).digest('hex').slice(0, 16),
-        ),
-        path: at,
-      }
+      const version = hash.update(read).digest('hex').slice(0, 16)
+      return { ...readTheme({ id, file, source: undefined, problems }, version), path: at }
     }
     const source = read.toString('utf8').replace(/^\uFEFF/, '')
     hash.update(source)
@@ -478,12 +522,16 @@ export class ThemeLibrary {
           })
       }
     }
-    return {
-      ...readTheme(
-        { id, file, source, programs, pictures, problems },
-        hash.digest('hex').slice(0, 16),
-      ),
-      path: at,
+    const version = hash.digest('hex').slice(0, 16)
+    try {
+      return {
+        ...readTheme({ id, file, source, programs, pictures, problems }, version),
+        path: at,
+      }
+    } catch {
+      // One that cannot be checked is a theme with a problem, never the end of the whole list.
+      wrong(file, 'It could not be checked.')
+      return { ...readTheme({ id, file, source: undefined, problems }, version), path: at }
     }
   }
 
@@ -600,11 +648,20 @@ export class ThemeLibrary {
     if (!isThemeId(id)) throw new ThemeRefusedError(`"${id}" cannot be a theme's id.`)
   }
 
-  #unused(id: string): string {
-    if (!this.#known.has(id) && !isBuiltInTheme(id)) return id
+  /** What lies in the folder by name, as systems compare names that keep no two apart by case. */
+  async #entries(): Promise<ReadonlySet<string>> {
+    const entries = await readdir(this.folder).catch((): string[] => [])
+    return new Set(entries.map((entry) => entry.toLowerCase()))
+  }
+
+  /** `id`, or the next like it that no theme has and, of `taken`, no file either. */
+  #unused(id: string, taken: ReadonlySet<string> = new Set()): string {
+    const free = (one: string) =>
+      !this.#known.has(one) && !isBuiltInTheme(one) && !taken.has(one) && !taken.has(`${one}.json`)
+    if (free(id)) return id
     for (let count = 2; ; count += 1) {
       const next = `${id.slice(0, 40 - `-${count}`.length).replace(/-$/, '')}-${count}`
-      if (!this.#known.has(next) && !isBuiltInTheme(next)) return next
+      if (free(next)) return next
     }
   }
 

@@ -84,7 +84,7 @@ export function useSliderValues(theme: Theme, look: Look): Readonly<Record<strin
   return Object.fromEntries(
     sliders.map(({ name, min, max, value }) => [
       name,
-      Math.min(max, Math.max(min, moved[name] ?? value)),
+      Math.min(max, Math.max(min, Object.hasOwn(moved, name) ? moved[name]! : value)),
     ]),
   )
 }

@@ -79,8 +79,31 @@ ${paint(`float a = 0.0; ${loop('a += slow(a);')} return vec3(a);`)}`
     ['a count hidden by a second name', 'int a = 0, N = 900000; for (int i = 0; i < N; i++) {}'],
     ['a count hidden without a value', 'int a, N; for (int i = 0; i < N; i++) {}'],
     ['a start in base eight', 'for (int i = 0777777777; i < 777777777; i++) {}'],
+    ['a counter reset in an if', 'for (int i = 0; i < 8; i++) { if ((i = 0) == 0) uv.x += 0.1; }'],
+    ['a counter stepped in an if', 'for (int i = 0; i < 8; i++) { if (i-- > -5) uv.x += 0.1; }'],
+    ['a counter stepped in a switch', 'for (int i = 0; i < 8; i++) { switch (i--) { case 1: } }'],
+    ['a counter stepped in an index', 'for (int i = 0; i < 8; i++) uv[i--] = 0.0;'],
+    ['a stop at the largest number', 'for (int i = 2147483640; i <= 2147483647; i++) {}'],
+    ['a step over the largest number', 'for (int i = 0; i < 2147483647; i += 2147483646) {}'],
+    ['a stop at the smallest number', 'for (int i = -2147483640; i >= -2147483647; i--) {}'],
   ])('sees %s', (_, body) => {
     expect(reasons(`const int N = 4;\n${paint(`${body}\nreturn base;`)}`)).not.toEqual([])
+  })
+
+  it('lets an inner loop count with the same name, and refuses it a hand in the outer one', () => {
+    const inner = 'for (int i = 0; i < 4; i++) { for (int i = 0; i < 4; i++) { uv.x += 0.01; } }'
+    expect(reasons(paint(`${inner}\nreturn base;`))).toEqual([])
+    const other = 'for (int i = 0; i < 4; i++) { for (int k = 0; k < 4; k++) { i = 0; } }'
+    expect(reasons(paint(`${other}\nreturn base;`))[0]).toContain('may not be changed')
+  })
+
+  it('takes many branches beside each other and refuses them deep in each other', () => {
+    const beside = Array.from({ length: 200 }, (_, i) => `if (uv.x > ${i}.0) c.r += 0.1;`)
+    expect(reasons(paint(`vec3 c = base;\n${beside.join(' else ')}\nreturn c;`))).toEqual([])
+    for (const deep of ['{', 'if(1)', 'for(int i=0;i<1;i++)', 'if(1);else ']) {
+      const faults = reasons(paint(`${deep.repeat(8_000)}\nreturn base;`))
+      expect(faults.length, deep).toBeGreaterThan(0)
+    }
   })
 
   it('takes a label before a loop that is counted', () => {
@@ -173,6 +196,8 @@ it('takes only names for sliders a program can hold', () => {
     '',
     'gl',
     'textureX',
+    'constructor',
+    'valueOf',
     'a'.repeat(30),
   ])
     expect(isSliderName(name), name).toBe(name === 'gl')

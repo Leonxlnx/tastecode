@@ -114,6 +114,23 @@ describe('a theme’s file', () => {
     expect(theme.problems[0]?.reason).toMatch(/^It is not valid JSON: .*line 3/)
   })
 
+  it('compares no more names than it tells of, and none longer than a name is', () => {
+    const colors = Object.fromEntries(
+      Array.from({ length: 4_500 }, (_, i) => [`cardd${i}`, '#fff']),
+    )
+    const many = read({ ...TOKYO, colors: { ...colors, card: '#1f2335' } })
+    expect(many.problems).toHaveLength(100)
+    expect(many.sides.dark?.colours).toEqual({ card: '#1f2335' })
+    const long = read({ ...TOKYO, colors: { ['card'.repeat(15_000)]: '#fff' } })
+    expect(long.problems[0]?.reason).toBe('No such colour.')
+  })
+
+  it('reads a value however deep it goes', () => {
+    const deep = `${'['.repeat(20_000)}${']'.repeat(20_000)}`
+    const theme = read(`{"name":"x","text":"#eee","accent":"#f00","base":${deep}}`)
+    expect(theme.problems[0]?.reason).toContain('A list is not a colour')
+  })
+
   it('has no way into Object.prototype', () => {
     const theme = read(
       '{"name":"x","base":"#101010","text":"#eee","accent":"#f00","colors":{"__proto__":"#fff","constructor":"#fff"}}',
@@ -203,6 +220,28 @@ describe('its wallpaper', () => {
       'wallpaper.sliders.b',
       'wallpaper.sliders.c',
     ])
+  })
+
+  it('takes no slider whose numbers a file or a screen cannot hold', () => {
+    const sliders = {
+      a: { min: -1.7e308, max: 1.7e308 },
+      b: { min: 1e308, max: 1.5e308 },
+      c: { min: 0, max: 5e-324 },
+      d: { min: 0, max: 1, step: 5e-324 },
+      e: { min: 0, max: 1, step: 4 },
+    }
+    const theme = read(
+      { ...TOKYO, wallpaper: { program: 'rain.glsl', sliders } },
+      { programs: { 'rain.glsl': PAINT } },
+    )
+    const wallpaper = theme.sides.dark?.wallpaper
+    expect(wallpaper?.kind === 'program' && wallpaper.sliders).toEqual([
+      { name: 'd', label: 'D', min: 0, max: 1, step: 0.01, value: 0.5 },
+      { name: 'e', label: 'E', min: 0, max: 1, step: 0.01, value: 0.5 },
+    ])
+    expect(theme.problems).toHaveLength(5)
+    // As it comes out of the line to the window.
+    expect(ThemeSchema.safeParse(JSON.parse(JSON.stringify(theme))).success).toBe(true)
   })
 
   it('names only its own files to be read', () => {

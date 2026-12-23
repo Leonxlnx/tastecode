@@ -133,9 +133,11 @@ export class WallpaperEngine {
 
   set(scene: Partial<WallpaperScene>) {
     this.#scene = { ...this.#scene, ...scene }
+    // The pointer moves 25 times a second: the next frame finds it where it is then. It neither
+    // wakes a program that holds still nor cuts short the rest of one that moves.
+    if (Object.keys(scene).every((key) => key === 'pointer')) return
     this.#due = true
-    // The pointer alone wakes nothing that holds still.
-    if (Object.keys(scene).some((key) => key !== 'pointer') || this.#run) this.#wake?.()
+    this.#wake?.()
   }
 
   run(run: boolean) {

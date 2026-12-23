@@ -21,6 +21,8 @@ export type ThemeDraft = {
   id?: string
   theme: Record<string, unknown>
   program?: string
+  /** Wallpaper programs by the file name the theme gives them. */
+  programs?: Record<string, string>
   /** Base64. */
   pictures?: { name: string; data: string }[]
   /** Write over the theme `id` names. */

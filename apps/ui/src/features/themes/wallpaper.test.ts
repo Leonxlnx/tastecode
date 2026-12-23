@@ -26,7 +26,8 @@ vi.mock('./wallpaper.worker?worker&inline', () => ({ default: FakeWorker }))
 vi.mock('../../host', () => ({ host: { engine: false }, request: vi.fn() }))
 
 let version = 0
-const rain = () =>
+let programs = 0
+const rain = (body = `return base * ${(programs += 1)}.0;`, base = '#101418') =>
   readTheme(
     {
       id: 'rain',
@@ -34,12 +35,12 @@ const rain = () =>
       source: JSON.stringify({
         name: 'Rain',
         look: 'dark',
-        base: '#101418',
+        base,
         text: '#dfe6ee',
         accent: '#79b8ff',
         wallpaper: { program: 'rain.glsl', still: '#0b0d10' },
       }),
-      programs: { 'rain.glsl': 'vec3 paint(vec2 uv, vec2 px, float t) { return base; }' },
+      programs: { 'rain.glsl': `vec3 paint(vec2 uv, vec2 px, float t) { ${body} }` },
       pictures: [],
       problems: [],
     },
@@ -88,8 +89,8 @@ describe('a wallpaper program', () => {
     expect(onReady).toHaveBeenCalledWith(false)
   })
 
-  it('is stopped for good with the line that is wrong, until its theme changes', async () => {
-    const { worker, onStopped, theme } = await start()
+  it('is stopped for good with the line that is wrong, until the program changes', async () => {
+    const { worker, onStopped, theme } = await start(rain('return fog;'))
     worker?.say({ type: 'stopped', why: 'build', faults: [{ line: 3, reason: 'no such name' }] })
     expect(onStopped).toHaveBeenCalledWith([
       { file: 'rain.glsl', key: 'line 3', reason: 'no such name', kind: 'error' },
@@ -97,7 +98,9 @@ describe('a wallpaper program', () => {
     expect(worker?.ended).toBe(true)
     const { stoppedBefore } = await import('./wallpaper')
     expect(stoppedBefore(theme, 'dark')).toHaveLength(1)
-    expect(stoppedBefore(rain(), 'dark')).toBeUndefined()
+    // Another colour is a new version of the theme and still the same program.
+    expect(stoppedBefore(rain('return fog;', '#201018'), 'dark')).toHaveLength(1)
+    expect(stoppedBefore(rain('return base;'), 'dark')).toBeUndefined()
   })
 
   it('is ended when its thread hangs', async () => {
@@ -120,14 +123,46 @@ describe('a wallpaper program', () => {
     expect(onStopped).toHaveBeenCalled()
   })
 
-  it('that the app went down with twice is not started a third time', async () => {
-    const theme = rain()
-    // Neither a first frame nor an end: the window was gone.
-    await start(theme)
+  it('may be silent when this computer only draws it once', async () => {
+    const { worker, onStopped } = await start()
+    worker?.say({ type: 'ready', still: true })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onStopped).not.toHaveBeenCalled()
+    expect(worker?.ended).toBe(false)
+  })
+
+  it('that the app went down with twice is not started again until it is edited', async () => {
+    const theme = rain('return base * 0.5;')
+    const other = rain('return base * 0.4;')
+    // Neither a first frame nor an end: the window was gone, and a new one knows only what is kept.
+    const again = async (one = theme) => {
+      vi.resetModules()
+      return start(one)
+    }
+    await again()
+    await again()
+    expect(workers).toHaveLength(2)
+    for (let i = 0; i < 3; i += 1) {
+      const { onStopped } = await again()
+      expect(onStopped.mock.calls[0]?.[0][0].reason).toContain('closed twice')
+      // Another one that draws well says nothing about this one.
+      const { worker } = await again(other)
+      worker?.say({ type: 'ready', still: false })
+    }
+    expect(workers).toHaveLength(5)
+    const { onStopped } = await again(rain('return base * 0.6;'))
+    expect(workers).toHaveLength(6)
+    expect(onStopped).not.toHaveBeenCalled()
+  })
+
+  it('that is taken away while it starts, or started twice at once, is not to blame', async () => {
+    const theme = rain('return base * 0.7;')
+    for (let i = 0; i < 4; i += 1) (await start(theme)).wallpaper.end()
     await start(theme)
     const { onStopped } = await start(theme)
-    expect(workers).toHaveLength(2)
-    expect(onStopped.mock.calls[0]?.[0][0].reason).toContain('closed twice')
+    expect(onStopped).not.toHaveBeenCalled()
+    vi.resetModules()
+    expect((await start(theme)).onStopped).not.toHaveBeenCalled()
   })
 })
 

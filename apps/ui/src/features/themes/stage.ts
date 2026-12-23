@@ -5,9 +5,9 @@
  * shown over the one before once it has a whole frame, so an edit is never seen as a gap.
  */
 import type { Theme, ThemeLook, ThemeProblem } from '@harness/contracts'
-import { fragmentShader } from '@harness/themes'
 import { themePicture, wallpaperFound } from './store'
 import {
+  drawnFrom,
   noWallpapers,
   runWallpaper,
   sceneColours,
@@ -32,14 +32,15 @@ export type Shown = {
 type Layer = { key: string; box: HTMLElement; run?: WallpaperRun; ready: boolean; end(): void }
 
 /** What a layer is drawn from; the same again needs no new one. */
-function keyOf({ theme, look }: Shown): string {
-  const wallpaper = theme.sides[look]?.wallpaper
-  if (!wallpaper || wallpaper.kind === 'colour') return ''
-  const picture = theme.pictures.find((one) => one.name === wallpaper.picture)
-  const drawn = `${theme.id} ${picture?.name ?? ''} ${picture?.version ?? ''}`
-  return wallpaper.kind === 'picture'
-    ? drawn
-    : `${drawn}\n${fragmentShader(theme.programs[wallpaper.program] ?? '', wallpaper.sliders)}`
+const keyOf = ({ theme, look }: Shown) => drawnFrom(theme, look)
+
+/** One that did not come over the line is asked for again after this, and not before. */
+const ASK_AGAIN_MS = 30_000
+/** Pictures that could not be shown, by what is drawn: until when they are left alone, and why. */
+const unopened = new Map<string, { until: number; problems: readonly ThemeProblem[] }>()
+const leftAlone = (key: string) => {
+  const found = unopened.get(key)
+  return found && Date.now() < found.until ? found.problems : undefined
 }
 
 const shadeOf = ({ theme, look }: Shown) => {
@@ -145,8 +146,11 @@ export class Stage {
     this.#layer = undefined
     const { theme, look } = shown
     const wallpaper = theme.sides[look]?.wallpaper
-    if (!wallpaper || wallpaper.kind === 'colour' || stoppedBefore(theme, look)) {
+    const why = stoppedBefore(theme, look) ?? leftAlone(key)
+    if (!wallpaper || wallpaper.kind === 'colour' || why) {
       this.#leave()
+      // Every edit is a version of its own, and the reason belongs to this one too.
+      if (why) wallpaperFound(theme, why)
       return
     }
     if (this.#under?.key === key) {
@@ -216,9 +220,12 @@ export class Stage {
       if (url) URL.revokeObjectURL(url)
       layer.box.remove()
     }
+    let until = ASK_AGAIN_MS
     const draw = async () => {
       const blob = await themePicture(theme.id, name)
       if (ended) return
+      // It is here: if it does not open now it never will, whoever asks for it again.
+      until = Infinity
       url = URL.createObjectURL(blob)
       const img = document.createElement('img')
       img.alt = ''
@@ -229,9 +236,13 @@ export class Stage {
       layer.box.append(img)
       ready()
     }
-    draw().catch(() =>
-      stopped([{ file: name, reason: 'The picture could not be opened.', kind: 'error' }]),
-    )
+    draw().catch(() => {
+      const problems = [
+        { file: name, reason: 'The picture could not be opened.', kind: 'error' as const },
+      ]
+      if (!ended) unopened.set(layer.key, { until: Date.now() + until, problems })
+      stopped(problems)
+    })
   }
 
   /** The place of the one that is still seen is taken, by a layer over it or by the still colour. */

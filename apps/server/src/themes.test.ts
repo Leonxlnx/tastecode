@@ -104,6 +104,33 @@ describe('the themes folder', () => {
   })
 })
 
+it('lists the others when one theme is made to break the check', async () => {
+  put('good.json', TOKYO)
+  put('deep/theme.json', { ...TOKYO, wallpaper: { program: 'deep.glsl' } })
+  put('deep/deep.glsl', `vec3 paint(vec2 uv, vec2 px, float t) {${'{'.repeat(32_000)}`)
+  const { themes } = await library.list()
+  expect(themes.map((theme) => theme.id)).toEqual(['deep', 'good'])
+  expect(themes[0]?.problems[0]?.file).toBe('deep.glsl')
+  expect((await library.save({ theme: { ...TOKYO, name: 'New' } })).id).toBe('new')
+})
+
+it('reads the folder again at every list when nothing can watch it', async () => {
+  const blind = new ThemeLibrary({
+    folder,
+    changed: (change) => told.push(change),
+    watch: () => {
+      throw new Error('no watches left')
+    },
+  })
+  put('tokyo.json', TOKYO)
+  expect((await blind.list()).themes.map((theme) => theme.name)).toEqual(['Tokyo'])
+  put('tokyo.json', { ...TOKYO, name: 'Kyoto' })
+  put('new.json', { ...TOKYO, name: 'New' })
+  expect((await blind.list()).themes.map((theme) => theme.name)).toEqual(['Kyoto', 'New'])
+  expect(told.at(-1)?.changed).toHaveLength(2)
+  blind.close()
+})
+
 describe('an edit in any editor', () => {
   it('is told soon, once, and only when something changed', async () => {
     put('tokyo.json', TOKYO)
@@ -269,6 +296,50 @@ describe('saving a theme', () => {
     expect(theme.sides.dark?.wallpaper?.kind).toBe('program')
     expect(readdirSync(folder)).toEqual(['tokyo'])
     expect(await ids()).toEqual(['tokyo'])
+  })
+
+  it('never writes over another theme whose file happens to be called so', async () => {
+    put('a b.json', { ...TOKYO, name: 'First' })
+    put('a-b.json', { ...TOKYO, name: 'Second' })
+    put('Tokyo.json', { ...TOKYO, name: 'Loud' })
+    put('tokyo/theme.json', { ...TOKYO, name: 'Folder' })
+    const { themes } = await library.list()
+    const id = (name: string) => themes.find((theme) => theme.name === name)!.id
+    expect([id('First'), id('Second')]).toEqual(['a-b-2', 'a-b'])
+    await library.delete(id('Second'))
+    put('a-b.json', { ...TOKYO, name: 'Not a theme we know yet' })
+    expect((await library.save({ theme: { ...TOKYO, name: 'A b' } })).id).not.toBe('a-b')
+    await expect(library.save({ id: 'a-b', theme: TOKYO })).rejects.toThrow('already')
+    await library.delete(id('Folder'))
+    const next = await library.save({ theme: TOKYO })
+    expect(next.path).not.toMatch(/^tokyo\.json$/i)
+    const kept = JSON.parse(readFileSync(path.join(folder, 'Tokyo.json'), 'utf8'))
+    expect(kept.name).toBe('Loud')
+  })
+
+  it('writes a program into the file it belongs to, and asks when that is not said', async () => {
+    const theme = {
+      name: 'Two',
+      look: 'both',
+      dark: { ...TOKYO, wallpaper: { program: 'a.glsl' } },
+      light: { base: '#fafafa', text: '#202020', wallpaper: { program: 'b.glsl' } },
+    }
+    const first = PAINT
+    const second = PAINT.replace('base', 'accent')
+    await library.save({ theme, programs: { 'a.glsl': first, 'b.glsl': first } })
+    await expect(
+      library.save({ id: 'two', replace: true, theme, program: second }),
+    ).rejects.toThrow('"a.glsl" and "b.glsl"')
+    await expect(
+      library.save({ id: 'two', replace: true, theme, programs: { 'c.glsl': second } }),
+    ).rejects.toThrow('"c.glsl"')
+    const saved = await library.save({
+      id: 'two',
+      replace: true,
+      theme,
+      programs: { 'b.glsl': second },
+    })
+    expect(saved.programs).toEqual({ 'a.glsl': first, 'b.glsl': second })
   })
 
   it('keeps a wrong theme and says what is wrong', async () => {

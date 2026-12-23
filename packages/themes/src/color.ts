@@ -33,6 +33,9 @@ export function parseColour(text: unknown): Rgb | undefined {
   const match = FUNCTION.exec(value)
   if (!match) return undefined
   const [, name = '', first = '', second = '', third = '', alpha] = match
+  // `1e999` is a number to read and none to draw with.
+  if (![first, second, third, alpha ?? '1'].every((one) => Number.isFinite(part(one, 1))))
+    return undefined
   const a = alpha === undefined ? 1 : clamp(part(alpha, 1))
   const kind = name.toLowerCase()
   if (kind.startsWith('rgb'))

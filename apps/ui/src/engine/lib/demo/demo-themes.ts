@@ -38,6 +38,7 @@ export class DemoThemes {
     const [program] = namedFiles(source).programs
     const programs = {
       ...before?.programs,
+      ...asked.programs,
       ...(asked.program !== undefined && program ? { [program]: asked.program } : {}),
     }
     const pictures = new Map(before?.pictures)
