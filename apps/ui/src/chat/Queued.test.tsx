@@ -26,7 +26,7 @@ vi.mock('../host', () => ({
 }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
-const { QueueRowActs, waitsForYou } = await import('./Queued')
+const { QueueRowActs, QueuedActs, waitsForYou } = await import('./Queued')
 
 describe('whether the waiting messages wait for you', () => {
   it('after a Stop and a new message, never says they wait for you while the server sends', () => {
@@ -56,7 +56,7 @@ const said = (parts: Said['parts']): Said => ({
 let root: Root | null = null
 let field: HTMLElement
 
-async function draw(item: Said) {
+async function draw(item: Said, inThread = false) {
   const thread = document.createElement('div')
   thread.className = 'yl-thread'
   field = document.createElement('div')
@@ -66,7 +66,15 @@ async function draw(item: Said) {
   thread.append(card, field)
   document.body.append(thread)
   root = createRoot(card)
-  await act(() => root!.render(<QueueRowActs chat="c1" item={item} />))
+  await act(() =>
+    root!.render(
+      inThread ? (
+        <QueuedActs chat="c1" item={item} queue={{ items: ['q1'], steer: false }} hints={false} />
+      ) : (
+        <QueueRowActs chat="c1" item={item} />
+      ),
+    ),
+  )
 }
 
 const button = (label: string) =>
@@ -81,6 +89,10 @@ beforeEach(() => {
   server.asked = []
   server.taken = true
   server.url = 'data:image/png;base64,UElD'
+  // happy-dom draws nothing: a box counts as in view unless its page is put aside.
+  HTMLElement.prototype.checkVisibility = function () {
+    return !this.closest('[inert]')
+  }
   // happy-dom types nothing: the words go in as typing them would.
   document.execCommand = ((command: string, _ui: boolean, text: string) => {
     if (command !== 'insertText') return false
@@ -132,6 +144,28 @@ describe('a row of the waiting-messages card', () => {
       { image: { name: 'shot.png', mime: 'image/png', data: 'UElD' } },
       { text: 'this one' },
     ])
+  })
+
+  it('keeps the words for the box when the chat was left before the server answered', async () => {
+    for (const inThread of [false, true]) {
+      await draw(said([{ text: 'fix the header' }]), inThread)
+      await act(async () => {
+        button('Edit')!.click()
+        // Another chat in its tab: the box goes.
+        field.remove()
+        await new Promise((done) => setTimeout(done, 0))
+      })
+      expect(takeBack('c1')?.parts).toEqual([{ text: 'fix the header' }])
+      await act(() => root!.unmount())
+      document.body.replaceChildren()
+    }
+  })
+
+  it('keeps them too when its tab went behind another one', async () => {
+    await draw(said([{ text: 'fix the header' }]))
+    field.parentElement!.setAttribute('inert', '')
+    await press('Edit')
+    expect(takeBack('c1')?.parts).toEqual([{ text: 'fix the header' }])
   })
 
   it("hands a picture that can't be read back by its path", async () => {
