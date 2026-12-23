@@ -1266,6 +1266,37 @@ describe('attached images', () => {
       await rm(directory, { recursive: true })
     }
   })
+
+  it("reads a tool's image by its place on a drive, not by a network or device path", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'tool-image-'))
+    try {
+      const file = path.join(directory, 'shot.png')
+      await writeFile(file, Buffer.from('png bytes'))
+      // The same file with two slashes in front, so nothing leaves this computer.
+      const device = process.platform === 'win32' ? path.toNamespacedPath(file) : `/${file}`
+      const item = (id: string, fields: object) => ({
+        seq: 1,
+        event: {
+          type: 'item.completed',
+          item: { id, turnId: 't1', status: 'completed', createdAt: 1, ...fields },
+        },
+      })
+      const picture = { result: { data: Buffer.from('png bytes').toString('base64') } }
+      state.historyEvents.push(item('v', { type: 'tool_call', attachments: [file, device] }))
+      const { port } = await listen()
+      expect(await read(port, { threadId: 't', path: file })).toMatchObject(picture)
+      expect((await read(port, { threadId: 't', path: device })).error?.message).toContain(
+        'no such image',
+      )
+      // The user may attach a picture from a network drive.
+      state.historyEvents.push(
+        item('u', { type: 'message', role: 'user', text: 'look', attachments: [device] }),
+      )
+      expect(await read(port, { threadId: 't', path: device })).toMatchObject(picture)
+    } finally {
+      await rm(directory, { recursive: true })
+    }
+  })
 })
 
 describe('paged history requests', () => {

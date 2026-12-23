@@ -44,7 +44,7 @@ import {
 } from './phone-access.js'
 import { readCredential, writeCredential } from './credentials.js'
 import type { PushSocket } from './push-bus.js'
-import { showsImage } from './markdown-images.js'
+import { isNetworkOrDevicePath, showsImage } from './markdown-images.js'
 import { imageFileName, materializeAttachment, readAttachmentImage } from './uploaded-attachment.js'
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
@@ -1358,13 +1358,19 @@ export function startServer(
         const p = parseParams(method, params)
         // Only a picture this chat's messages attached, or one its replies
         // show as a Markdown image (agents show screenshots that way); never
-        // any file by name.
+        // any file by name. What the user attached may lie on a network drive;
+        // a path a tool or a reply named has to be on this computer.
         await loadProviderHistoryForRead(p.threadId)
         const history = await orchestrator.history(p.threadId)
         const named = history.some(({ event }) => {
           if (event.type !== 'item.started' && event.type !== 'item.completed') return false
           const { item } = event
-          if (item.attachments?.includes(p.path)) return true
+          if (
+            item.attachments?.includes(p.path) &&
+            (item.role === 'user' || !isNetworkOrDevicePath(p.path))
+          ) {
+            return true
+          }
           return (
             event.type === 'item.completed' &&
             item.type === 'message' &&
