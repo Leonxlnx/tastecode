@@ -9,7 +9,7 @@ const WALLPAPER = {
 }
 
 const BANDS = {
-  dark: bands(['#ff9ec4', '#ee6aa6', '#c24690', '#8f3a80', '#633a70', '#fff0f6']),
+  dark: bands(['#ff74ae', '#e24c9c', '#b2409a', '#80409a', '#5e4894', '#fff0f6']),
   light: bands(['#e83e86', '#cf2f7c', '#a83484', '#7c3f8e', '#5f4a90', '#3c0f28']),
 }
 
