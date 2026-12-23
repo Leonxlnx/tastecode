@@ -487,10 +487,27 @@ async function restoreTree(
   // well, so a rollback would stage everything it touched and hand the user a
   // staging area they did not arrange. Nothing here moves HEAD or the branch
   // either — a rollback restores files, it is not a commit.
-  await runGit(['restore', '--source', commit, '--worktree', '--', `:(literal)${scope}`], {
-    cwd: repoPath,
-    timeoutMs: FILES_TIMEOUT_MS,
-  })
+  // --ignore-skip-worktree-bits: a file marked skip-worktree is in the snapshot
+  // with its working content, and without it git would leave the file as it is.
+  // Not in a sparse checkout: its snapshot still holds every file the checkout
+  // leaves out, and the flag would write all of them to disk.
+  const sparse = await sparseCheckout(repoPath)
+  await runGit(
+    [
+      'restore',
+      '--source',
+      commit,
+      '--worktree',
+      ...(sparse ? [] : ['--ignore-skip-worktree-bits']),
+      '--',
+      `:(literal)${scope}`,
+    ],
+    { cwd: repoPath, timeoutMs: FILES_TIMEOUT_MS },
+  )
+}
+
+async function sparseCheckout(repoPath: string): Promise<boolean> {
+  return (await git(repoPath, ['config', '--type=bool', '--get', 'core.sparseCheckout'])) === 'true'
 }
 
 /**
