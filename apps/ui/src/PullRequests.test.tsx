@@ -207,14 +207,15 @@ describe('a pull request’s page, once the list no longer has it', () => {
 
 describe('a list that couldn’t be read again', () => {
   it('leaves the page and what is typed on it alone, and says so once', async () => {
-    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    // A number of its own: what is typed here is never sent, and is kept.
+    const pr = fakePr({ number: 11, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
     await type('This needs a test for the empty case.')
     github.down = true
     await settle(2 * MINUTE)
     await focusWindow()
-    expect(title()).toBe('Change 1')
+    expect(title()).toBe('Change 11')
     expect(field()).toBe('This needs a test for the empty case.')
     expect(notice()).toContain('network is unreachable')
     await settle(5000)
