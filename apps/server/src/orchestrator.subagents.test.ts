@@ -6,7 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CLAUDE_MCP_CAPABILITIES } from '@harness/adapter-claude-code/capabilities'
 import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
 import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
-import type { ApprovalMode, Capabilities, DomainEvent, Item, ProviderId } from '@harness/contracts'
+import {
+  PASSED_ON_PREFIX,
+  type ApprovalMode,
+  type Capabilities,
+  type DomainEvent,
+  type Item,
+  type ProviderId,
+} from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions, TurnOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -46,6 +53,9 @@ class FakeSession implements AgentSession {
     this.sent.push(text)
     this.options.push(options)
     return this.turnId
+  }
+  async steer(_threadId: string, text: string): Promise<void> {
+    this.sent.push(text)
   }
   async interrupt(): Promise<void> {
     this.interrupted = true
@@ -817,6 +827,42 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
     ).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
     await until(() => h.sessions[1]?.sent.length === 1)
     expect(h.started[1]!.provider).toBe('opencode')
+  })
+
+  it('takes what a message quotes or passes on for no such wish', async () => {
+    const h = harness({ otherProviders: false })
+    await h.orchestrator.listModels('opencode')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const session = h.sessions[0]!
+    session.capabilities = { ...CAPABILITIES, steer: true }
+    const start = () =>
+      callTool(h.started[0]!.options, 'start_agent', { provider: 'opencode', task: 'Review a.ts' })
+
+    // The check that failed is called so, and its log says it: the user pressed Fix CI.
+    const fix = 'The check "OpenCode" failed on pull request #12.'
+    await h.orchestrator.submitTurn(parent.id, fix, [], {}, `${PASSED_ON_PREFIX}1`)
+    session.emit({
+      type: 'turn.started',
+      turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    expect(session.sent[0]).toContain(fix)
+    expect((await start()).error).toContain('only allowed when the user')
+
+    // Nor when it goes into the turn that runs, or stands in what the user typed around it.
+    const steer = async (id: string, text: string) => {
+      await h.orchestrator.submitTurn(parent.id, text, [], {}, id)
+      await h.orchestrator.steerQueuedTurn(parent.id, id)
+    }
+    await steer(`${PASSED_ON_PREFIX}2`, fix)
+    expect((await start()).error).toContain('only allowed when the user')
+    await steer('local:3', 'What is this?\n\n```\nopencode: exit 1\n```')
+    expect((await start()).error).toContain('only allowed when the user')
+    expect(h.started).toHaveLength(1)
+
+    await steer('local:4', 'Ask OpenCode what this is:\n\n```\nexit 1\n```')
+    await expect(start()).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
   })
 })
 

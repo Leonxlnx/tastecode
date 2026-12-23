@@ -627,7 +627,41 @@ function grokRuntime(
     })
   }
 
-  const printSessionFor = (adapter: GrokAdapter): AgentSession => ({
+  // Print mode is headless: under Ask first or Auto-approve, Grok refuses every action it would
+  // have to ask about ("a headless run cannot ask for approval") and the turn ends cancelled.
+  // ACP can ask, so a session that may need a question runs there.
+  const mayAsk = ({ ephemeral, approval }: StartOptions) =>
+    !ephemeral && (approval === 'ask' || approval === 'auto')
+
+  const resumeOverAcp = async (
+    threadId: string,
+    session: string,
+    workspacePath: string,
+    options: StartOptions,
+    harness: CustomHarness | undefined,
+  ) => {
+    const adapter = await acpAdapterFor(harness, options)
+    adapter.on('log', onLog)
+    return mapProviderSession(
+      threadId,
+      await startedSession(
+        adapter,
+        async () => {
+          const resuming = adapter.resumeThread(session, workspacePath, {
+            model: options.model,
+            approval: options.approval,
+            instructions: options.instructions,
+          })
+          return harness
+            ? await customHarnessOperation(harness, 'resume an ACP session', resuming)
+            : await resuming
+        },
+        options.cancel,
+      ),
+    )
+  }
+
+  const printSessionFor = (adapter: GrokAdapter, ephemeral = false): AgentSession => ({
     capabilities: adapter.capabilities,
     sendTurn: (threadId, text, attachments, turnOptions) =>
       adapter.sendTurn(threadId, text, attachments, turnOptions),
@@ -635,8 +669,11 @@ function grokRuntime(
     // Print mode decides permissions from the launch switches; there is no
     // mid-turn callback to answer.
     respondToApproval: () => {},
-    setApproval: (approval) => adapter.setApproval(approval),
-    approvalNextTurn: true,
+    // Any other session is resumed when its access level changes, since it may have to ask
+    // from then on.
+    ...(ephemeral
+      ? { setApproval: (approval) => adapter.setApproval(approval), approvalNextTurn: true }
+      : {}),
     onProviderSessionId: (listener) => {
       adapter.on('providerSessionId', listener)
       // The UUID is chosen at startThread, before this listener exists.
@@ -652,14 +689,8 @@ function grokRuntime(
     async start(workspacePath, options) {
       const harness = harnessFor('grok', options.agent, resolveHarness)
       const projectMcp = options.mcpServers?.some((server) => server.enabled) ?? false
-      // Print mode is headless: under Ask first or Auto-approve, Grok refuses
-      // every action it would have to ask about ("a headless run cannot ask for
-      // approval") and the turn ends cancelled. ACP can ask, so a session that
-      // may need a question runs there; a sub-agent, which gets no agent tools
-      // and so no MCP server, is the session this reaches.
-      const mayAsk =
-        !options.ephemeral && (options.approval === 'ask' || options.approval === 'auto')
-      if (projectMcp || mayAsk) {
+      // Every chat has the agent tools, an MCP server; a sub-agent has none.
+      if (projectMcp || mayAsk(options)) {
         const adapter = await acpAdapterFor(harness, options)
         adapter.on('log', onLog)
         return startedSession(
@@ -688,7 +719,7 @@ function grokRuntime(
         context: options.context,
         ...(options.ephemeral ? { ephemeral: true } : {}),
       })
-      return { thread, session: printSessionFor(adapter) }
+      return { thread, session: printSessionFor(adapter, options.ephemeral) }
     },
     async resume(threadId, workspacePath, options) {
       const harness = harnessFor('grok', options.agent, resolveHarness)
@@ -698,34 +729,23 @@ function grokRuntime(
       // the protocol capability check before loading it.
       const acpThreadId = options.providerSessionId ?? threadId
       if (acpThreadId.startsWith('acp-grok-')) {
-        const adapter = await acpAdapterFor(harness, options)
-        adapter.on('log', onLog)
-        return mapProviderSession(
-          threadId,
-          await startedSession(
-            adapter,
-            async () => {
-              const resuming = adapter.resumeThread(acpThreadId, workspacePath, {
-                model: options.model,
-                approval: options.approval,
-                instructions: options.instructions,
-              })
-              return harness
-                ? await customHarnessOperation(
-                    harness,
-                    'resume an MCP-enabled ACP session',
-                    resuming,
-                  )
-                : await resuming
-            },
-            options.cancel,
-          ),
-        )
+        return resumeOverAcp(threadId, acpThreadId, workspacePath, options, harness)
       }
       if (!options.providerSessionId) {
         throw new Error(
           `This Grok chat cannot resume because ${PRODUCT_NAME} restarted before Grok returned a native session id. Start a new Grok chat; the local history of this chat is still available.`,
         )
+      }
+      // A session of print mode or of Grok's own window: all of them lie in one store, under
+      // one id. Where ACP cannot open it, it goes on in print mode.
+      if (mayAsk(options)) {
+        try {
+          const session = `acp-grok-${options.providerSessionId}`
+          return await resumeOverAcp(threadId, session, workspacePath, options, harness)
+        } catch (error) {
+          if (options.cancel?.aborted || error instanceof StartupCleanupError) throw error
+          onLog(`Grok could not open the session over ACP, so it cannot ask: ${String(error)}`)
+        }
       }
       const { GrokAdapter } = await loadGrokAdapter()
       const adapter = new GrokAdapter(grokAdapterOptions(harness))
@@ -743,7 +763,7 @@ function grokRuntime(
           ...(options.ephemeral ? { ephemeral: true } : {}),
         },
       )
-      return { thread, session: printSessionFor(adapter) }
+      return { thread, session: printSessionFor(adapter, options.ephemeral) }
     },
     async listModels(agent, read) {
       const harness = harnessFor('grok', agent, resolveHarness)

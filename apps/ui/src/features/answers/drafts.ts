@@ -5,8 +5,9 @@
  * (DraftBack.tsx), as TasteCode's classic client hands a refused prompt back to its
  * composer.
  */
-import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
+import { CREATIFY_PATH, type ChatDraftMessage, type ChatPart } from '@yolren/contracts'
 import { host } from '../../host'
+import { setCreatify } from '../composer/creatify'
 import { keepDraft, keptDraft } from '../drafts/kept'
 import { keepPath } from './paths'
 
@@ -24,9 +25,21 @@ function joined(first: ChatDraftMessage, then: ChatDraftMessage): ChatDraftMessa
   return { ...then, parts: [...first.parts, { text: '\n\n' }, ...then.parts] }
 }
 
+/** Creatify's marker is no file: the box gets its switch back on instead of a chip for it. */
+function withoutMarker(message: ChatDraftMessage): ChatDraftMessage {
+  const parts = message.parts.filter(
+    (part) => !('file' in part && part.file.path === CREATIFY_PATH),
+  )
+  if (parts.length === message.parts.length) return message
+  if (!message.kind) setCreatify(message.gone ? null : message.chat, true)
+  return { ...message, parts }
+}
+
 /** A refused message heard: kept for its box. (Exported for the tests.) */
-export function handedBack(message: ChatDraftMessage) {
-  if (!Array.isArray(message.parts) || message.parts.length === 0) return
+export function handedBack(sent: ChatDraftMessage) {
+  if (!Array.isArray(sent.parts)) return
+  const message = withoutMarker(sent)
+  if (message.parts.length === 0) return
   // A side chat's or the editor's has a box of its own, which doesn't take one back yet: it
   // stays out of New chat's.
   const key = message.gone

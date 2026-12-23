@@ -376,6 +376,8 @@ describe('where the branch’s pull request stands', () => {
     expect(chat).toBe('th-1')
     expect(setup).toBe(SETUP)
     const text = (parts as { text: string }[])[0]!.text
+    // A log can name any agent: its words are not the user's wish.
+    expect(parts).toEqual([{ text, passedOn: true }])
     expect(text).toContain('The check "check (windows-latest)" (CI) failed on pull request #12')
     expect(text).toContain(`Its job: ${JOB}`)
     expect(text).toContain(

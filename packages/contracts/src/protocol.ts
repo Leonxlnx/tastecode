@@ -1185,6 +1185,15 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  * Method table. Adding a method means adding it here first — this object is the
  * single source of truth that the server routes against and the client calls.
  */
+/**
+ * How the `clientSubmissionId` of a message starts whose words another agent wrote and the
+ * user sends on, such as what a check found. A provider named in it is no wish of the user's.
+ */
+export const PASSED_ON_PREFIX = 'local:passed-on:'
+
+/** What stands before the files a message lists at its end, with the text of those pasted in. */
+export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
+
 /** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */

@@ -73,7 +73,7 @@ export type SubagentParent = {
   approval: ApprovalMode
   /** The turn only plans (plan mode): so do the sub-agents it starts. */
   planning?: boolean | undefined
-  /** The user's newest prompt in this chat, if one was recorded. */
+  /** What the user typed last in this chat, without what they quoted (typed-words.ts). */
   prompt?: string | undefined
 }
 

@@ -680,7 +680,8 @@ function FixCi({
     setBusy(true)
     const first = failing[0]
     const log = first?.url ? await readCheckLog(first.url) : {}
-    sendMessage(chat, [{ text: fixMessage(pr, failing, log) }], setup)
+    // Its words are the job's and the check's, which may name any agent: none of them is asked for.
+    sendMessage(chat, [{ text: fixMessage(pr, failing, log), passedOn: true }], setup)
     // Held a moment longer, until the chat says its turn runs: a second press isn't a
     // second message.
     setTimeout(() => {

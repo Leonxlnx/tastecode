@@ -915,7 +915,12 @@ export function PullRequests({
     const text = review
       ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
       : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
-    const id = sendMessage(null, [{ text }], newSetup(lastChatModel()), pr.folder ?? '')
+    const id = sendMessage(
+      null,
+      [{ text, passedOn: true }],
+      newSetup(lastChatModel()),
+      pr.folder ?? '',
+    )
     onChat(id)
   }
 
