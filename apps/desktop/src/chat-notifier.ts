@@ -8,11 +8,17 @@ import {
 /** A notification the OS is showing or keeps in its notification centre. */
 export type ShownNotification = { close: () => void }
 
-/** macOS requests one bounce. Windows and Linux can stop a visible window's flash. */
+type AttentionWindow = {
+  isDestroyed(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
+  flashFrame(on: boolean): void
+}
+
+/** macOS requests one bounce. Windows and Linux can stop a window's flash. */
 export function requestWindowAttention(
   platform: NodeJS.Platform,
-  window:
-    { isDestroyed(): boolean; isVisible(): boolean; flashFrame(on: boolean): void } | undefined,
+  window: AttentionWindow | undefined,
   dock: { bounce(type: 'informational'): number } | undefined,
 ): (() => void) | undefined {
   if (!window || window.isDestroyed()) return
@@ -20,11 +26,27 @@ export function requestWindowAttention(
     dock?.bounce('informational')
     return
   }
-  if (!window.isVisible()) return
+  // On Windows a minimized window counts as not visible, though its button is there to flash.
+  if (!window.isVisible() && !window.isMinimized()) return
   window.flashFrame(true)
   return () => {
     if (!window.isDestroyed()) window.flashFrame(false)
   }
+}
+
+const untilFocus = new WeakSet<AttentionWindow>()
+
+/** Flashes the taskbar button of a window that shows its own notifications, until it is in front. */
+export function flashUntilFocus(
+  window: AttentionWindow & { once(event: 'focus', listener: () => void): unknown },
+): void {
+  const stop = requestWindowAttention('win32', window, undefined)
+  if (!stop || untilFocus.has(window)) return
+  untilFocus.add(window)
+  window.once('focus', () => {
+    untilFocus.delete(window)
+    stop()
+  })
 }
 
 /** What the notifier needs from Electron, so the rules can be tested without it. */

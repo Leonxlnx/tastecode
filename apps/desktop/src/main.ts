@@ -63,7 +63,12 @@ import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
-import { ChatNotifier, requestWindowAttention, type ShownNotification } from './chat-notifier.js'
+import {
+  ChatNotifier,
+  flashUntilFocus,
+  requestWindowAttention,
+  type ShownNotification,
+} from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
@@ -1366,10 +1371,8 @@ function launchLuneriHost() {
 
 function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
   const asking = BrowserWindow.fromWebContents(sender)
-  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused()) {
-    asking.flashFrame(true)
-    asking.once('focus', () => asking.flashFrame(false))
-  }
+  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused())
+    flashUntilFocus(asking)
   if (!Notification.isSupported()) return
   const shown = new Notification({ title: note.title, body: note.body })
   luneriNotes.add(shown)
