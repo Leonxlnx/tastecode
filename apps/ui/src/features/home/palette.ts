@@ -181,7 +181,7 @@ const PURE = 0.62
  */
 const WARM = { from: 0.59, to: 2.75 } as const
 /** How light such a band is, and how much of that it leaves out without news. */
-const BRIGHT = { least: 0.74, most: 0.88 } as const
+const BRIGHT = { least: 0.74, most: 0.9 } as const
 const DIMMER: Partial<Record<Tone, number>> = { rest: 0.035, running: 0.018 }
 
 const partsOf = (colour: Rgb) => {

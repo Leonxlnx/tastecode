@@ -379,7 +379,7 @@ const TWO_FROM = 140
 const FULL = 0.86
 /** The same for what a chat says on a line of its own, where the facts' line has room for it too: a
     low band with three lines has no air. */
-export const AIRY = 0.8
+export const AIRY = 0.79
 /** Two lines are not set smaller than this share of the band's size. */
 const LEAST_STEP = 0.7
 

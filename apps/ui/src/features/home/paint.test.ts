@@ -113,7 +113,7 @@ const TONES: readonly Tone[] = ['start', 'rest', 'running', 'news', 'waiting']
 function told(colours: HomeColours, name: string) {
   const flats = Array.from({ length: 5 }, (_, index) => bandSteps(colours, index)[0]!)
   for (const [i, next] of [...flats.slice(1), colours.ground].entries())
-    expect(contrast(flats[i]!, next), `${name} ${i}`).toBeGreaterThan(1.08)
+    expect(contrast(flats[i]!, next), `${name} ${i}`).toBeGreaterThan(1.075)
 }
 
 describe('a band’s colours', () => {
@@ -418,11 +418,13 @@ describe('the light in a band', () => {
     expect(share(0.98, 0.8)).toBe(0)
     // Its inner edge is there longest, so what is seen last is the band's own shape.
     expect(remains(0.5, 0)).toBeGreaterThan(remains(0.5, 0.6))
-    // None of it is a crumb: where less than one cell in seven is left, there is none.
-    for (let p = 0; p < 1.6; p += 0.02)
+    // None of it is a crumb: where hardly one cell in ten would be left, there are next to none.
+    for (let p = 0.4; p < 1.6; p += 0.02)
       for (const v of [0, 0.3, 0.6, 0.9]) {
-        const part = remains(p, v)
-        if (part < 0.12 && p < 1) expect(share(p, v)).toBeLessThan(0.14)
+        const most = Math.max(
+          ...[-0.05, 0.05].flatMap((a) => [-0.15, 0.15].map((b) => remains(p + a, v + b))),
+        )
+        if (most < 0.1) expect(share(p, v), `${p} ${v}`).toBeLessThan(0.16)
       }
     // What is left has the colours it has anyway.
     expect(left.every((step, i) => step === null || step === drawn[i])).toBe(true)

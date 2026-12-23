@@ -73,7 +73,7 @@
    could not be read. */
 .f-home [data-turned] {
   --f-veil: 0.14;
-  --f-back: 0.94;
+  --f-back: 1;
 }
 
 /* The drawing and the words on it. They go up together for a chat box that grew, as they are. */
