@@ -170,9 +170,11 @@ export function flyTitle(title: HTMLElement) {
     }
     const end = target.getBoundingClientRect()
     const scale = parseFloat(getComputedStyle(target).fontSize) / size
-    // The chat's title is set in the interface's face: the copy ends as wide as that one is.
+    // The chat's title is set in the interface's face: the copy ends as wide as that one is, if it
+    // says as much.
     const [own, its] = [lettersOf(copy), lettersOf(target)]
-    const wide = title.dataset['lines'] !== '2' && own > 0 && its > 0 ? its / own : scale
+    const same = title.dataset['lines'] !== '2' && title.dataset['cut'] === undefined
+    const wide = same && own > 0 && its > 0 ? its / own : scale
     const x = (end.left - start.left) / zoom
     // The first line's middle lands on the middle of the chat's title.
     const y = (end.top + end.height / 2 - start.top) / zoom - (line * scale) / 2

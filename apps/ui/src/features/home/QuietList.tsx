@@ -1,17 +1,36 @@
 import { useState, type CSSProperties } from 'react'
+import { Tip } from '../../Tip'
 import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
 import { answering, BELOW } from './Bands'
 import type { HomeEntry } from './data'
-import { Facts, lineOf, Mark, nameOf, Said, StartMark } from './entry'
+import { Facts, lineOf, Mark, markWidth, nameOf, Said, SLACK, StartMark, type Room } from './entry'
 import { onListKey } from './keys'
-import { bandPath, type QuietLayout } from './layout'
+import {
+  bandPath,
+  linesIn,
+  QUIET_GAP,
+  QUIET_LINE,
+  QUIET_SMALL,
+  trackingOf,
+  type QuietLayout,
+} from './layout'
 import { Light } from './Light'
 import { bandSteps, spreadOf, type HomeColours } from './palette'
 import { Rename } from './Rename'
-import { REASON_WORDS } from './words'
+import { cutTo, measureTitle, titleCut } from './words'
 
-/** In a box narrower than this the columns stand closer. */
+/** Its columns: the names, then the projects as a share of the row, then the times and the space
+    between them in em. In a box narrower than `TIGHT` they stand closer. */
+const COLUMNS = { folder: 0.24, age: 3.2, gap: 1.2 }
+const CLOSER = { folder: 0.26, age: 2.6, gap: 0.9 }
 const TIGHT = 560
+/** A row's own edge on both sides, in line with what is typed in the box under it. */
+const EDGE = 16
+/** The space between a name and its state, in em. */
+const APART = 1
+/** The answers' height, and how much of a row lies outside its own shape. */
+const ACTS = 32
+const INSET = 2
 
 /** The light an arc gets, from the nearest outwards: a good deal less than a band, and what more it
     has while its row is pointed at. */
@@ -77,6 +96,7 @@ export function Quiet({
   height,
   colours,
   cell,
+  family,
   idle,
   sliding,
   arcs,
@@ -95,6 +115,8 @@ export function Quiet({
   height: number
   colours: HomeColours
   cell: number
+  /** The names' font. */
+  family: string
   idle: boolean
   sliding: boolean
   arcs: boolean
@@ -114,10 +136,30 @@ export function Quiet({
   ) => void
 }) {
   const [hot, setHot] = useState<number | null>(null)
-  const { bands, gap, box, name, first } = layout
+  const { bands, gap, box, name, first, two } = layout
   if (!bands.length) return null
   const foot = height + BELOW + Math.ceil(lift / 396) * 396
   const top = bands.at(-1)!.top
+  const { folder, age, gap: space } = box < TIGHT ? CLOSER : COLUMNS
+  const inside = box - 2 * EDGE
+  const columns: CSSProperties = {
+    gridTemplateColumns: `minmax(0, 1fr) ${Math.round(inside * folder)}px ${age}em`,
+    columnGap: `${space}em`,
+  }
+  const small = { family, size: name }
+  const nameRoom = inside - Math.round(inside * folder) - (age + 2 * space) * name
+
+  /** The first chat's name: on one line, on two a little smaller, or as much of it as they hold. */
+  const firstName = (title: string) => {
+    const at = (size: number) => linesIn(measureTitle(title, family), size, nameRoom)
+    const lines = at(first) > 1 ? 2 : 1
+    const size = lines === 2 ? two : first
+    const shown =
+      at(size) > lines
+        ? titleCut(title, { size, lines, say: true, cut: true }, nameRoom, family)
+        : title
+    return { size, lines, shown }
+  }
   return (
     <div
       className="f-home__stage"
@@ -144,7 +186,6 @@ export function Quiet({
         <ul
           className="f-home__quiet"
           data-card={card || undefined}
-          data-tight={box < TIGHT || undefined}
           style={
             {
               left: gap,
@@ -163,12 +204,26 @@ export function Quiet({
             const chat = entry.kind === 'chat' ? entry : null
             const naming = entry.id === renaming
             const waits = chat?.reason === 'waiting' && i === 0
-            // The line is as wide as the box, less its own edges and the sign before the words.
-            const sign = 1.4 * name + REASON_WORDS.waiting.length * 0.56 * name
+            // The line is as wide as the box, less its own edges and the state before the words.
+            const words = inside - (chat ? markWidth(chat.reason, small) : 0)
             const { acts, brief } = waits
-              ? answering(chat, { meta: name, say: true, width: box - 32 - sign })
+              ? answering(chat, { meta: name, say: true, width: words })
               : { acts: 0, brief: false }
+            const actsRoom = acts ? 24 + acts * (ACT + ACTS_GAP) : 0
+            const room = { ...small, width: words - actsRoom }
             const line = lineOf(entry)
+            const state =
+              i > 0 && chat && chat.reason !== 'latest'
+                ? APART * name + markWidth(chat.reason, small, 0) + SLACK
+                : 0
+            const { size, lines, shown } = i
+              ? { size: name, lines: 1, shown: cutTo(entry.title, nameRoom - state, small) }
+              : firstName(entry.title)
+            const cut = shown !== entry.title
+            // The answers stand level with the small line, wherever the name leaves it.
+            const under = QUIET_SMALL * name
+            const block = lines * size * QUIET_LINE + QUIET_GAP + under
+            const actsAt = (bands[0]!.height - block + under - ACTS) / 2
             return (
               <li
                 key={entry.id}
@@ -186,6 +241,7 @@ export function Quiet({
                   data-reason={chat?.reason}
                   data-menu={(menu !== null && menu === chat?.id) || undefined}
                   data-naming={naming || undefined}
+                  style={columns}
                   aria-label={nameOf(entry)}
                   aria-description={line}
                   onClick={(e) =>
@@ -211,31 +267,37 @@ export function Quiet({
                     )
                   }}
                 >
-                  <span className="f-home__called">
-                    <span className="f-home__name">
+                  <span className="f-home__called yl-tipped">
+                    <span
+                      className="f-home__name"
+                      data-lines={lines}
+                      style={
+                        i
+                          ? {}
+                          : { fontSize: size, letterSpacing: `${trackingOf(size).toFixed(4)}em` }
+                      }
+                    >
                       {entry.kind === 'start' && <StartMark id={entry.id} />}
-                      {entry.title}
+                      {shown}
                     </span>
                     {i > 0 && chat && <Mark reason={chat.reason} />}
+                    {cut && <Tip label={entry.title} above wide />}
                   </span>
-                  {chat ? <Facts entry={entry} /> : i > 0 && <Words entry={entry} />}
+                  {chat ? <Facts entry={entry} /> : i > 0 && <Words entry={entry} room={room} />}
                   {i === 0 && (line || (chat && chat.reason !== 'latest')) && (
-                    <span
-                      className="f-home__facts"
-                      style={waits ? { paddingRight: 24 + acts * (ACT + ACTS_GAP) } : {}}
-                    >
+                    <span className="f-home__facts" style={{ paddingRight: actsRoom }}>
                       {chat && <Mark reason={chat.reason} />}
-                      <Words entry={entry} brief={brief} />
+                      <Words entry={entry} brief={brief} room={room} />
                     </span>
                   )}
-                  {acts === 1 && !naming && <OpenIt style={{}} />}
+                  {acts === 1 && !naming && <OpenIt style={{ bottom: actsAt - INSET }} />}
                 </button>
                 {acts === 2 && !naming && (
                   <Answer
                     key={chat!.chat.request}
                     chat={entry.id}
                     ask={chat!.chat.request!}
-                    style={{}}
+                    style={{ bottom: actsAt }}
                   />
                 )}
                 {naming && (
@@ -254,9 +316,17 @@ export function Quiet({
   )
 }
 
-const Words = ({ entry, brief = false }: { entry: HomeEntry; brief?: boolean }) =>
+const Words = ({
+  entry,
+  brief = false,
+  room,
+}: {
+  entry: HomeEntry
+  brief?: boolean
+  room: Room
+}) =>
   lineOf(entry) ? (
     <span className="f-home__line">
-      <Said entry={entry} brief={brief} />
+      <Said entry={entry} brief={brief} room={room} />
     </span>
   ) : null

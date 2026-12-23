@@ -36,7 +36,7 @@ import {
   type Tone,
 } from './palette'
 import { Rename } from './Rename'
-import { ASK_WORDS, measureTitle, REASON_WORDS } from './words'
+import { ASK_WORDS, measureTitle, REASON_WORDS, titleCut } from './words'
 
 /** How far a band is drawn below the page's edge: its foot is never seen, also as it opens. */
 export const BELOW = 96
@@ -128,6 +128,8 @@ interface Placed {
   band: HomeBand
   tone: Tone
   fit: TitleFit
+  /** Its title, or as much of it as its lines hold. */
+  shown: string
   /** The first letter's own space on its left, in px. */
   side: number
   /** How it is answered, if it waits. */
@@ -231,6 +233,10 @@ export function Bands({
       entry,
       band,
       fit,
+      shown:
+        fit.cut && entry.kind === 'chat'
+          ? titleCut(entry.title, fit, band.column, family)
+          : entry.title,
       answer,
       tone: toneOf(entry, chats, i === 0),
       side: sign ? 0.03 : title.side,
@@ -346,7 +352,7 @@ export function Bands({
         })}
       </div>
       <ul className="f-home__list" aria-busy={!entries || undefined} onKeyDown={onListKey}>
-        {placed.map(({ entry, band, fit, tone, side, answer, gone }) => {
+        {placed.map(({ entry, band, fit, shown, tone, side, answer, gone }) => {
           const chat = entry.kind === 'chat' ? entry : null
           const naming = entry.id === renaming
           const line = lineOf(entry)
@@ -374,9 +380,12 @@ export function Bands({
             top: top + words - small / 2,
             width: layout.box,
           }
-          const print: CSSProperties = {
-            maxWidth: Math.min(band.column, layout.box) - (acts ? actsRoom(acts) : 0),
+          const room = {
+            width: Math.min(band.column, layout.box) - (acts ? actsRoom(acts) : 0),
+            family,
+            size: band.meta,
           }
+          const print: CSSProperties = { maxWidth: room.width }
           const lit = warm && !still && !gone ? pictureFor(band, tone, true) : null
           return (
             <li key={entry.id} inert={gone} data-gone={gone || undefined}>
@@ -458,7 +467,7 @@ export function Bands({
                   <span
                     className="f-home__title"
                     data-lines={fit.lines}
-                    data-cut={fit.cut || undefined}
+                    data-cut={fit.cut ? (shown === entry.title ? 'letters' : 'words') : undefined}
                     style={{
                       ...type,
                       marginLeft: out,
@@ -467,7 +476,7 @@ export function Bands({
                     }}
                   >
                     {entry.kind === 'start' && <StartMark id={entry.id} />}
-                    {entry.title}
+                    {shown}
                   </span>
                   {/* The small print is as wide as the box: small letters do not run into the light. */}
                   <span
@@ -475,12 +484,12 @@ export function Bands({
                     // A way to begin has its sign before its name: its line stands under the name.
                     style={entry.kind === 'start' ? { ...print, marginLeft: fit.size } : print}
                   >
-                    <SmallLine entry={entry} said={!fit.say} brief={brief} />
+                    <SmallLine entry={entry} said={!fit.say} brief={brief} room={room} />
                   </span>
                   {fit.say && (
                     <span className="f-home__say" style={print}>
                       <span className="f-home__line">
-                        <Said entry={entry} brief={brief} />
+                        <Said entry={entry} brief={brief} room={room} />
                       </span>
                     </span>
                   )}

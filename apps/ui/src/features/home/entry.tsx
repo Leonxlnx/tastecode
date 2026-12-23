@@ -3,7 +3,15 @@ import type { ReactNode } from 'react'
 import { FailedIcon, WaitingIcon } from '../../icons'
 import type { HomeEntry } from './data'
 import type { Reason } from './order'
-import { ASK_WORDS, REASON_WORDS, type StartId } from './words'
+import {
+  ASK_WORDS,
+  cutTo,
+  REASON_WORDS,
+  TITLE_WEIGHT,
+  widthOf,
+  type Face,
+  type StartId,
+} from './words'
 
 /** An agent at work: three cells of the bands' own light, one after the other. */
 const Busy = () => (
@@ -28,9 +36,53 @@ export function Mark({ reason }: { reason: Reason }) {
   )
 }
 
-/** What it waits for, in words, with the command or file itself as code; else what was said last.
-    `brief`: the command alone. */
-export function Said({ entry, brief = false }: { entry: HomeEntry; brief?: boolean }) {
+/** What room some words have, and the letters they are set in. */
+export interface Room extends Face {
+  width: number
+}
+
+/** The space between two pieces of small print, in em, and between a sign and its word. */
+const GAP = 0.75
+const SIGN_GAP = 0.45
+/** How wide each state's own sign is, in px. */
+const SIGN: Record<Reason, number> = { waiting: 13, failed: 14, news: 6, running: 16, latest: 0 }
+/** The most room a folder's name has, in em. */
+const FOLDER = 14
+/** What the pieces of a line may be wider than they measure, together. */
+export const SLACK = 4
+
+/** How wide a chat's state is with the space after it. */
+export const markWidth = (reason: Reason, face: Face, gap = GAP) =>
+  reason === 'latest'
+    ? 0
+    : SIGN[reason] +
+      (SIGN_GAP + gap) * face.size +
+      widthOf(REASON_WORDS[reason], { ...face, weight: TITLE_WEIGHT })
+
+/** The room left for the words on a line of small print that begins with the facts. */
+function roomAfter(entry: HomeEntry, room: Room): Room {
+  if (entry.kind === 'start') return room
+  const { size } = room
+  const { folder } = entry.chat
+  const facts =
+    markWidth(entry.reason, room) +
+    (folder ? Math.min(FOLDER * size, widthOf(folder, room)) + GAP * size : 0) +
+    widthOf(entry.age, room) +
+    GAP * size
+  return { ...room, width: room.width - facts - SLACK }
+}
+
+/** What it waits for, in words, with the command or file itself as code; else what was said last,
+    as much of it as there is room for. `brief`: the command alone. */
+export function Said({
+  entry,
+  brief = false,
+  room,
+}: {
+  entry: HomeEntry
+  brief?: boolean
+  room: Room
+}) {
   if (entry.kind === 'start') return <>{entry.line}</>
   const { ask, line } = entry.chat
   if (ask === 'approval' && line)
@@ -40,13 +92,8 @@ export function Said({ entry, brief = false }: { entry: HomeEntry; brief?: boole
         <code>{line}</code>
       </>
     )
-  if (ask === 'plan' && line)
-    return (
-      <>
-        {ASK_WORDS.plan} {line}
-      </>
-    )
-  return <>{line}</>
+  const text = ask === 'plan' && line ? `${ASK_WORDS.plan} ${line}` : line
+  return <>{text && cutTo(text, room.width, room)}</>
 }
 
 /** Where a chat is and when it last moved. */
@@ -67,10 +114,13 @@ export function SmallLine({
   entry,
   said = true,
   brief = false,
+  room,
 }: {
   entry: HomeEntry
   said?: boolean
   brief?: boolean
+  /** That of the whole line. */
+  room: Room
 }) {
   return (
     <>
@@ -78,7 +128,7 @@ export function SmallLine({
       <Facts entry={entry} />
       {said && lineOf(entry) && (
         <span className="f-home__line">
-          <Said entry={entry} brief={brief} />
+          <Said entry={entry} brief={brief} room={roomAfter(entry, room)} />
         </span>
       )}
     </>

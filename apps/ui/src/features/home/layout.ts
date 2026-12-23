@@ -217,10 +217,18 @@ const QUIET_ROW = 46
 /** The most chats it has. */
 export const QUIET_MOST = 7
 
+/** How high Quiet's lines are, as shares of their size, and the space between its first chat's name
+    and its small line. */
+export const QUIET_LINE = 1.2
+export const QUIET_SMALL = 1.5
+export const QUIET_GAP = 5
+
 export interface QuietLayout extends HomeLayout {
   /** The first chat's title and its small line, and the others' names, in px. */
   first: number
   name: number
+  /** The first chat's title when it needs two lines. */
+  two: number
 }
 
 /**
@@ -242,6 +250,11 @@ export function quietLayout(space: HomeSpace): QuietLayout {
     first: Math.round(Math.min(QUIET_TITLE * large, box / QUIET_ACROSS)),
     name: Math.round(QUIET_NAME * large),
   }
+  // Two lines keep a little air to the row over them and to the box.
+  const two = Math.min(
+    sizes.first,
+    Math.floor((first - 8 - QUIET_GAP - QUIET_SMALL * sizes.name) / (2 * QUIET_LINE)),
+  )
   const count = Math.min(
     space.count,
     QUIET_MOST,
@@ -264,7 +277,7 @@ export function quietLayout(space: HomeSpace): QuietLayout {
     inner += height
     return band
   })
-  return { ...base, cx, bands, ...sizes }
+  return { ...base, cx, bands, ...sizes, two }
 }
 
 /** The outline of a band `inset` pixels inside it, down to `foot`: where the focus is. */

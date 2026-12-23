@@ -113,6 +113,7 @@ beforeAll(() => {
             : 0,
   )
   Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList
+  HTMLElement.prototype.showPopover ??= () => {}
   Element.prototype.animate = () =>
     ({ finished: Promise.resolve(), playState: 'finished' }) as unknown as Animation
 })
@@ -251,6 +252,39 @@ describe('New chat with chats', () => {
     expect(sizes[0]).toBe(72)
     expect(sizes[1]).toBeLessThan(sizes[0]!)
     expect(sizes[2]).toBeLessThan(sizes[1]!)
+  })
+
+  it('ends a long name after a whole word, and has all of it in its hint', async () => {
+    const long = 'Soften the prompt bar focus ring and look at it once more in every theme we have'
+    const word = 'Donaudampfschifffahrtsgesellschaft'.repeat(4)
+    state.chats = [
+      chat('a', { updated: NOW, title: long }),
+      chat('b', { title: long }),
+      chat('c', { title: word }),
+      chat('d', { title: 'Short' }),
+    ]
+    await show()
+    const title = (i: number) => items()[i]!.querySelector<HTMLElement>('.f-home__title')!
+    for (const i of [0, 1]) {
+      const shown = title(i).textContent
+      expect(title(i).dataset['cut']).toBe('words')
+      expect(shown.endsWith('…')).toBe(true)
+      expect(long.startsWith(`${shown.slice(0, -1)} `)).toBe(true)
+      expect(items()[i]!.textContent).toContain(long)
+      expect(names()[i]).toContain(long)
+    }
+    // One word that is longer than the line is the browser's to cut.
+    expect(title(2).dataset['cut']).toBe('letters')
+    expect(title(2).textContent).toBe(word)
+    expect(title(3).dataset['cut']).toBeUndefined()
+    // Quiet's first name has two lines before it is cut, the others one.
+    await act(async () => setHomeLook('quiet'))
+    const name = (i: number) => items()[i]!.querySelector<HTMLElement>('.f-home__name')!
+    expect(name(0).dataset['lines']).toBe('2')
+    expect(name(1).dataset['lines']).toBe('1')
+    expect(name(0).textContent.length).toBeGreaterThan(name(1).textContent.length)
+    expect(name(1).textContent.endsWith('…')).toBe(true)
+    expect(name(3).textContent).toBe('Short')
   })
 
   it('opens one on click, and in another tab with Ctrl', async () => {

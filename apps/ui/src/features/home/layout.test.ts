@@ -8,7 +8,10 @@ import {
   homeLayout,
   linesIn,
   MOST,
+  QUIET_GAP,
+  QUIET_LINE,
   QUIET_MOST,
+  QUIET_SMALL,
   quietLayout,
   ringPath,
   roomFor,
@@ -243,6 +246,18 @@ describe('Quiet’s list and its arcs', () => {
     const { box, first, name } = quiet(1032, 748)
     expect(first).toBeLessThanOrEqual(box / 17)
     expect(first).toBeGreaterThan(name * 1.5)
+  })
+})
+
+describe('Quiet’s first name on two lines', () => {
+  it('has room on its row, with its small line, and is never larger than on one', () => {
+    for (const [name, width, height] of PAGES) {
+      const quiet = quietLayout({ width, height, box: BOX, count: 7 })
+      expect(quiet.two, name).toBeLessThanOrEqual(quiet.first)
+      expect(quiet.two, name).toBeGreaterThan(quiet.name)
+      const words = 2 * quiet.two * QUIET_LINE + QUIET_GAP + QUIET_SMALL * quiet.name
+      if (quiet.bands[0]) expect(words, name).toBeLessThan(quiet.bands[0].height - 4)
+    }
   })
 })
 
