@@ -214,6 +214,8 @@ import {
   type ItemDeltaEvent,
   type RecordedDelta,
 } from './recorded-delta-buffer.js'
+import { isDiskFull, isStorageFailure } from './sqlite.js'
+import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -573,6 +575,10 @@ const PANIC_STOP_TIMEOUT_MS = 5_000
  */
 const STOP_SETTLE_TIMEOUT_MS = 30_000
 const IDLE_RUNTIME_PRUNE_RETRY_MS = 30_000
+/** How long after hearing that the disk is full the user hears it again. */
+const DISK_FULL_AGAIN_MS = 10 * 60_000
+/** When a waiting prompt goes on that a full disk kept in the queue. */
+const QUEUE_RETRY_MS = 5_000
 /** How long a failed sub-agent waits for its account's sign-in check before it just fails. */
 const SUBAGENT_ACCOUNT_CHECK_MS = 15_000
 
@@ -810,6 +816,11 @@ export class Orchestrator {
   #projectGenerations = new OperationGenerations()
   #store: Store
   #recordedDeltas: RecordedDeltaBuffer
+  /** Events whose row could not be written yet, as on a full disk. */
+  #unsavedEvents: UnsavedEvents
+  #onDiskFull: () => void
+  /** When the user was last told that the disk is full. */
+  #toldDiskFullAt: number | undefined
   /** The latest patch recorded for each running turn. */
   #recordedTurnDiffs = new Map<string, { turnId: string; diff: string }>()
   #worktreeRoot: string
@@ -927,6 +938,8 @@ export class Orchestrator {
       onQueue?: (threadId: string, state: QueueState) => void
       /** A chat's background work that still runs changed: every chat's, oldest first. */
       onBackgroundTasks?: (tasks: BackgroundTask[]) => void
+      /** A chat cannot be saved because the disk is full; told again only after a while. */
+      onDiskFull?: () => void
       onLog: (line: string) => void
       /** `accountId` is absent for the default account. */
       onLogin: (
@@ -1014,6 +1027,11 @@ export class Orchestrator {
       (threadId, event) => this.#commitRecordedDelta(threadId, event),
       { commitBatch: (records) => this.#commitRecordedDeltas(records) },
     )
+    this.#unsavedEvents = new UnsavedEvents({
+      write: (threadId, event) => this.#writeEvent(threadId, event),
+      onLog: (message) => this.#onLog(message),
+    })
+    this.#onDiskFull = handlers.onDiskFull ?? (() => {})
     this.#worktreeRoot =
       handlers.worktreeRoot ??
       (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
@@ -4789,12 +4807,13 @@ export class Orchestrator {
    *
    * A client that reconnects mid-turn catches up from the log. An event that
    * went out but was never recorded would be one it can never get back, so the
-   * write has to happen first even though it is the slower half.
+   * write has to happen first even though it is the slower half. One whose write
+   * fails waits and is tried again; the caller hears nothing of it.
    */
   #record(threadId: string, event: DomainEvent): void {
     if (this.#discardedSideThreads.has(threadId)) return
     if (event.type === 'item.delta') {
-      this.#recordedDeltas.push(threadId, event)
+      this.#unsavedEvents.write(threadId, event)
       return
     }
     if (event.type === 'diff.updated') {
@@ -4810,14 +4829,60 @@ export class Orchestrator {
     }
     if ((event.type === 'item.started' || event.type === 'item.completed') && event.item.subagent)
       this.#noteEngineSubagent(threadId, event.item)
+    this.#unsavedEvents.write(threadId, event)
+  }
+
+  #writeEvent(threadId: string, event: DomainEvent): void {
+    if (event.type === 'item.delta') {
+      this.#recordedDeltas.push(threadId, event)
+      return
+    }
     this.#recordedDeltas.flush(threadId)
     this.#commitRecord(threadId, event)
+  }
+
+  /** Writes to a chat's log. A failure says that nothing was written, and a full disk is told. */
+  #saved<T>(write: () => T): T {
+    try {
+      return write()
+    } catch (error) {
+      const now = performance.now()
+      if (
+        isDiskFull(error) &&
+        (this.#toldDiskFullAt === undefined || now - this.#toldDiskFullAt > DISK_FULL_AGAIN_MS)
+      ) {
+        this.#toldDiskFullAt = now
+        this.#onDiskFull()
+      }
+      throw new NotSavedError(error)
+    }
+  }
+
+  /** For a step after a saved row: a full disk there must not keep the row from the window. */
+  #afterSaved(step: () => void): void {
+    try {
+      step()
+    } catch (error) {
+      if (!isStorageFailure(error)) throw error
+      this.#onLog(`Could not save what follows from an event: ${errorMessage(error)}`)
+    }
+  }
+
+  /** Buffered text goes out now; what cannot be saved stays buffered and is tried again. */
+  #flushDeltas(threadId: string): void {
+    try {
+      this.#recordedDeltas.flush(threadId)
+    } catch (error) {
+      if (!(error instanceof NotSavedError)) throw error
+    }
   }
 
   /** Persist and publish one coalesced stream after the write commits. */
   #commitRecordedDelta(threadId: string, event: ItemDeltaEvent): void {
     if (this.#discardedSideThreads.has(threadId)) return
-    const { seq, serializedEvent } = this.#store.appendWithSerializedEvent(threadId, event)
+    const { seq, serializedEvent } = this.#saved(() =>
+      this.#store.appendWithSerializedEvent(threadId, event),
+    )
     if (this.#sideParents.has(threadId)) {
       this.#onSideEvent(threadId, event, seq, serializedEvent)
     } else if (this.#subagentParents.size > 0 && this.#subagentParents.has(threadId)) {
@@ -4845,7 +4910,7 @@ export class Orchestrator {
       return
     }
     if (accepted.length === 0) return
-    const persisted = this.#store.appendBatchWithSerializedEvents(accepted)
+    const persisted = this.#saved(() => this.#store.appendBatchWithSerializedEvents(accepted))
     for (let index = 0; index < accepted.length; index += 1) {
       const { threadId, event } = accepted[index]!
       const { seq, serializedEvent } = persisted[index]!
@@ -4886,14 +4951,9 @@ export class Orchestrator {
     }
     let matchedStart: PendingTurnStart | undefined
     if (event.type === 'turn.started') {
-      const acceptedStarts = this.#acceptedTurnStarts.get(threadId)
-      matchedStart = acceptedStarts?.get(event.turn.id)
-      if (matchedStart) {
-        this.#deleteAcceptedTurnStart(threadId, event.turn.id)
-      } else {
-        matchedStart = this.#pendingTurnStarts.get(threadId)
-        if (matchedStart) this.#pendingTurnStarts.delete(threadId)
-      }
+      matchedStart =
+        this.#acceptedTurnStarts.get(threadId)?.get(event.turn.id) ??
+        this.#pendingTurnStarts.get(threadId)
       if (matchedStart) {
         event = {
           ...event,
@@ -4904,6 +4964,23 @@ export class Orchestrator {
           },
         }
       }
+    }
+    if (event.type === 'turn.completed') event = { ...event, completedAt: Date.now() }
+    // The store ends the undo of a restore with this row: git may drop what only that kept.
+    const release =
+      event.type === 'turn.started' && this.#store.hasRestoreUndo(threadId)
+        ? this.checkpointRelease(threadId)
+        : undefined
+    // Before anything else: when this fails, the chat stands where it stood and the event is
+    // tried again (unsaved-events.ts).
+    const { seq, serializedEvent } = this.#saved(() =>
+      this.#store.appendWithSerializedEvent(threadId, event),
+    )
+    if (release) this.#releaseLater(release)
+    if (event.type === 'turn.started') {
+      if (matchedStart && this.#pendingTurnStarts.get(threadId) === matchedStart)
+        this.#pendingTurnStarts.delete(threadId)
+      else this.#deleteAcceptedTurnStart(threadId, event.turn.id)
       // Which turn plans, for a prompt that would be handed to it mid-turn (steerQueuedTurn).
       if (matchedStart?.plan) this.#planTurnIds.set(threadId, event.turn.id)
       else this.#planTurnIds.delete(threadId)
@@ -4915,7 +4992,6 @@ export class Orchestrator {
       if (draining) draining.completedTurnId = event.turnId
       const starting = this.#turnStartBarriers.get(threadId)
       if (starting) starting.turnCompleted = true
-      event = { ...event, completedAt: Date.now() }
     }
     if (event.type === 'thread.error') {
       this.#pendingTurnStarts.delete(threadId)
@@ -4953,13 +5029,6 @@ export class Orchestrator {
       this.#recordedTurnDiffs.delete(threadId)
       this.#releaseCheckoutIfIdle(threadId)
     }
-    // The store ends the undo of a restore with this row: git may drop what only that kept.
-    const release =
-      event.type === 'turn.started' && this.#store.hasRestoreUndo(threadId)
-        ? this.checkpointRelease(threadId)
-        : undefined
-    const { seq, serializedEvent } = this.#store.appendWithSerializedEvent(threadId, event)
-    if (release) this.#releaseLater(release)
     if (event.type === 'diff.updated' && this.#activeTurnIds.get(threadId) === event.turnId) {
       this.#recordedTurnDiffs.set(threadId, { turnId: event.turnId, diff: event.diff })
     }
@@ -4984,14 +5053,14 @@ export class Orchestrator {
         event.type === 'approval.requested' ||
         event.type === 'user_input.requested')
     ) {
-      this.#wakeForActivity(threadId)
+      this.#afterSaved(() => this.#wakeForActivity(threadId))
     }
     if (
       !sideChat &&
       subagentParent === undefined &&
       (event.type === 'turn.completed' || event.type === 'thread.error')
     ) {
-      this.#wakeForActivity(threadId, true)
+      this.#afterSaved(() => this.#wakeForActivity(threadId, true))
     }
     if (sideChat) this.#onSideEvent(threadId, event, seq, serializedEvent)
     else if (subagentParent !== undefined) {
@@ -5001,7 +5070,7 @@ export class Orchestrator {
       this.#onEvent(threadId, event, seq, serializedEvent)
       // What its turn started carries on in the background.
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
-        this.#subagents.parentTurnEnded(threadId)
+        this.#afterSaved(() => this.#subagents.parentTurnEnded(threadId))
         this.#computerUse.turnEnded(threadId)
       }
     }
@@ -5050,29 +5119,36 @@ export class Orchestrator {
         createdAt: submission.createdAt,
       },
     }
-    if (submission.queueId) {
-      const { seq, serializedEvent } = this.#store.appendAndCompleteQueuedTurn(
-        threadId,
-        submission.queueId,
-        event,
+    const { queueId, channel } = submission
+    if (queueId) {
+      this.#unsavedEvents.run(threadId, () =>
+        this.#commitQueuedSubmission(threadId, queueId, event, channel),
       )
-      // A queued Side-chat prompt must stay on the Side-chat stream when it
-      // replays: the stored channel wins, and rows written before the channel
-      // was persisted fall back to the thread's side-chat linkage.
-      const side =
-        submission.channel !== undefined
-          ? submission.channel === 'side'
-          : this.#isSideThread(threadId)
-      // A sub-agent's chat streams on its own channel, as #record sends its other
-      // events; its open detail would otherwise miss the prompt until reopened.
-      const subagentParent = this.#subagentParents.get(threadId)
-      if (side) this.#onSideEvent(threadId, event, seq, serializedEvent)
-      else if (subagentParent !== undefined)
-        this.#onSubagentEvent(threadId, subagentParent, event, seq, serializedEvent)
-      else this.#onEvent(threadId, event, seq, serializedEvent)
     } else {
       this.#record(threadId, event)
     }
+  }
+
+  #commitQueuedSubmission(
+    threadId: string,
+    queueId: string,
+    event: DomainEvent,
+    channel: UserSubmission['channel'],
+  ): void {
+    const { seq, serializedEvent } = this.#saved(() =>
+      this.#store.appendAndCompleteQueuedTurn(threadId, queueId, event),
+    )
+    // A queued Side-chat prompt must stay on the Side-chat stream when it
+    // replays: the stored channel wins, and rows written before the channel
+    // was persisted fall back to the thread's side-chat linkage.
+    const side = channel !== undefined ? channel === 'side' : this.#isSideThread(threadId)
+    // A sub-agent's chat streams on its own channel, as #record sends its other
+    // events; its open detail would otherwise miss the prompt until reopened.
+    const subagentParent = this.#subagentParents.get(threadId)
+    if (side) this.#onSideEvent(threadId, event, seq, serializedEvent)
+    else if (subagentParent !== undefined)
+      this.#onSubagentEvent(threadId, subagentParent, event, seq, serializedEvent)
+    else this.#onEvent(threadId, event, seq, serializedEvent)
   }
 
   /** A thread's history, for a client opening or reattaching to it. */
@@ -5126,13 +5202,13 @@ export class Orchestrator {
     // A chat deleted meanwhile, for example under an older page's cursor, has nothing to read.
     if (!this.#store.thread(threadId)) throw new Error('Thread not found')
     this.#touchThreadRuntime(threadId)
-    this.#recordedDeltas.flush(threadId)
+    this.#flushDeltas(threadId)
   }
 
   async #readHistory(threadId: string, afterSeq: number): Promise<HistoryRead> {
     await this.#restoringThreads.get(threadId)
     this.#touchThreadRuntime(threadId)
-    this.#recordedDeltas.flush(threadId)
+    this.#flushDeltas(threadId)
     if (afterSeq === 0) {
       const snapshot = this.#store.tailReplaySnapshotForResponse(threadId)
       if (snapshot) {
@@ -5435,12 +5511,14 @@ export class Orchestrator {
     this.#stopCounts.delete(threadId)
     this.#runtimeGenerations.invalidate(threadId)
     this.#revokeAgentTools(threadId)
+    this.#unsavedEvents.discard(threadId)
     this.#subagents.forget(threadId)
     // The store deleted a chat's sub-agent chats with it.
     for (const [childId, parentId] of this.#subagentParents) {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
         this.#reviewUndos.delete(childId)
+        this.#unsavedEvents.discard(childId)
         this.#subagentParents.delete(childId)
         this.#lostBackgroundTasks.delete(childId)
       }
@@ -5844,6 +5922,9 @@ export class Orchestrator {
   #drainQueue(threadId: string, queuedTurnId?: string): Promise<void> {
     return this.#drainQueueOnce(threadId, queuedTurnId).catch((error: unknown) => {
       this.#onLog(`could not start the next queued turn; it remains queued: ${errorMessage(error)}`)
+      // Nothing else would send it once the disk takes writes again.
+      if (isStorageFailure(error))
+        setTimeout(() => void this.#drainQueue(threadId, queuedTurnId), QUEUE_RETRY_MS).unref()
     })
   }
 
@@ -6836,7 +6917,7 @@ export class Orchestrator {
     }
     stop.timer.unref?.()
     this.#settlingStops.set(threadId, stop)
-    this.#recordedDeltas.flush(threadId)
+    this.#flushDeltas(threadId)
     let open: DomainEvent[] = []
     try {
       // Stop ends the running turn only. A background sub-agent whose launching call already
@@ -7083,7 +7164,7 @@ export class Orchestrator {
     }
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId)
-    this.#recordedDeltas.flush(threadId)
+    this.#flushDeltas(threadId)
     // Always mark closed, live entry or not: closing is the user's statement
     // about the thread. Early-returning when no session was attached left a
     // thread mid-resume unmarked, so the resume guard never saw the close
@@ -7134,7 +7215,7 @@ export class Orchestrator {
     this.#returnClaimedPrompt(threadId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId, 'close')
-    this.#recordedDeltas.flush(threadId)
+    this.#flushDeltas(threadId)
     const subagentsEnded = this.#endSubagents(threadId)
     // The detached runtimes' own cleanup events are dropped, so settle their turns and
     // requests here: a chat that comes back must not wait for an answer nobody can take. After
@@ -7503,6 +7584,7 @@ export class Orchestrator {
       agentToolsClosed,
       ...providerStops,
     ])
+    this.#unsavedEvents.close()
     this.#recordedDeltas.flushAll()
     this.#threads.clear()
     this.#runtimeThreadIdsByProject.clear()
@@ -8358,7 +8440,7 @@ export class Orchestrator {
       // A terminal event can claim the next queued prompt before disconnect
       // arrives. Return that unaccepted prompt before removing its runtime.
       this.#returnClaimedPrompt(thread.id)
-      this.#recordedDeltas.flush(thread.id)
+      this.#flushDeltas(thread.id)
       const stopped = this.#disposeThreadRuntime(thread.id, 'disconnect')
       void this.#resumeQueuedAfterDisconnect(thread.id, stopped)
     })
@@ -8385,7 +8467,10 @@ export class Orchestrator {
     session.on('event', (event) => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {
         if (event.type === 'turn.completed' && session.snapshot) {
-          this.#store.saveThreadRuntimeState(thread.id, session.snapshot())
+          const state = session.snapshot()
+          this.#unsavedEvents.run(thread.id, () =>
+            this.#saved(() => this.#store.saveThreadRuntimeState(thread.id, state)),
+          )
         }
         if (this.#settlingStopEvent(thread.id, event)) return
         this.#handleSessionEvent(thread.id, event)

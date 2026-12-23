@@ -3303,6 +3303,11 @@ export const channels = {
   }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
+  /**
+   * Chats cannot be saved because the server's disk is full. It keeps what they said and saves
+   * it once there is space; sent again at most every few minutes. Older clients ignore it.
+   */
+  'storage.full': z.object({}),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */

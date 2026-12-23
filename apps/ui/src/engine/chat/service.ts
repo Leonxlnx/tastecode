@@ -91,6 +91,7 @@ export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
 export const NOT_ARCHIVED = 'Couldn’t archive that chat.'
 export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
+export const DISK_FULL = 'Your disk is full. Chats can’t be saved until there is space again.'
 export const NOT_DELETED = 'Couldn’t delete that chat.'
 export const NOT_DELETED_WORK =
   'That chat wasn’t deleted: its own checkout has changes that aren’t committed.'
@@ -700,6 +701,8 @@ export function createChatService(deps: {
     chat.mirror.patchInfo({ setup: setupOf(chat, projects.session(threadId)) })
     schedule(chat)
   })
+
+  connection.on('storage.full', () => emit({ type: 'engine.notice', text: DISK_FULL }))
 
   // A provider's own app wrote to a chat's saved conversation: what's here may be behind.
   connection.on('providerHistory.changed', ({ threadIds }) => {

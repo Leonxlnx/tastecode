@@ -478,6 +478,8 @@ function harness(
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
+  /** How often the user was told that the disk is full. */
+  const diskFull = vi.fn()
   /** The folders whose terminals the desktop was asked to end. */
   const endedTerminals: string[] = []
   const queueNotificationError: QueueNotificationError = {}
@@ -577,6 +579,7 @@ function harness(
       return `secret:${reference}`
     },
     runtimeFor,
+    onDiskFull: diskFull,
     endDesktopTerminals: async (folder) => {
       endedTerminals.push(folder)
     },
@@ -614,6 +617,7 @@ function harness(
     commandChanges,
     modelSwitches,
     backgroundTaskPushes,
+    diskFull,
     endedTerminals,
     queueNotificationError,
     lifecycleHook,
@@ -748,6 +752,90 @@ describe('deleted chat path ownership', () => {
       }
     },
   )
+})
+
+describe('a full disk', { timeout: 30_000 }, () => {
+  const full = () => Object.assign(new Error('database or disk is full'), { errcode: 13 })
+
+  it('keeps the end of a turn and what came before it, and goes on once there is space', async () => {
+    const { store, sessions, received, orchestrator, diskFull } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      await orchestrator.submitTurn(id, 'Build it.')
+      const session = sessions[0]!
+      session.emit({
+        type: 'turn.started',
+        turn: { id: 's1-turn', threadId: id, status: 'running', createdAt: 1 },
+      })
+      await orchestrator.submitTurn(id, 'And then this.')
+      received.length = 0
+
+      const append = vi.spyOn(store, 'appendWithSerializedEvent').mockImplementation(() => {
+        throw full()
+      })
+      session.emit({ type: 'item.delta', turnId: 's1-turn', itemId: 'answer', textDelta: 'Do' })
+      session.emit({ type: 'item.delta', turnId: 's1-turn', itemId: 'other', textDelta: 'ne' })
+      // The agent's session must never hear of it: an adapter may end over a listener that throws.
+      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      await new Promise((resolve) => setTimeout(resolve, 1_200))
+      expect(received).toEqual([])
+      expect(orchestrator.isTurnRunning(id)).toBe(true)
+      expect(orchestrator.queue(id).items).toHaveLength(1)
+      expect(diskFull).toHaveBeenCalledOnce()
+
+      append.mockRestore()
+      await vi.waitFor(() => expect(session.sent).toEqual(['Build it.', 'And then this.']), 5_000)
+      expect(
+        received
+          .filter(({ event }) => event.type === 'item.delta' || event.type === 'turn.completed')
+          .map(({ event }) => (event.type === 'item.delta' ? event.textDelta : event.type)),
+      ).toEqual(['Do', 'ne', 'turn.completed'])
+      expect(store.history(id).filter(({ event }) => event.type === 'turn.completed')).toHaveLength(
+        1,
+      )
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('sends a waiting prompt once it can be taken off the queue again', async () => {
+    const { store, sessions, orchestrator } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      await orchestrator.submitTurn(id, 'Build it.')
+      await orchestrator.submitTurn(id, 'And then this.')
+      vi.spyOn(store, 'claimQueuedTurn').mockImplementationOnce(() => {
+        throw full()
+      })
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      expect(sessions[0]!.sent).toEqual(['Build it.'])
+      await vi.waitFor(
+        () => expect(sessions[0]!.sent).toEqual(['Build it.', 'And then this.']),
+        10_000,
+      )
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('still shows the end of a turn when only what follows from it cannot be saved', async () => {
+    const { store, sessions, received, orchestrator } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      await orchestrator.submitTurn(id, 'Build it.')
+      vi.spyOn(store, 'touchThread').mockImplementationOnce(() => {
+        throw full()
+      })
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      expect(received.at(-1)?.event.type).toBe('turn.completed')
+      expect(orchestrator.isTurnRunning(id)).toBe(false)
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
 })
 
 describe('queue steering capability lifecycle', () => {

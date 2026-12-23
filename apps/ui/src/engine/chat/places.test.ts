@@ -18,6 +18,7 @@ import {
 import {
   createChatService,
   NOT_ARCHIVED,
+  DISK_FULL,
   NOT_DELETED,
   NOT_DELETED_UNCHECKED,
   NOT_DELETED_WORK,
@@ -389,6 +390,15 @@ describe('chat.pin and chat.archive', () => {
     await wait()
     expect(e.row('th-1')?.archived).toBe(false)
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_ARCHIVED)
+  })
+
+  it('says that chats cannot be saved on a full disk', async () => {
+    const e = engine()
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.transport.emit('storage.full', {})
+    await wait()
+    expect(e.of('engine.notice').map((one) => one.text)).toEqual([DISK_FULL])
   })
 
   it('says why a chat was not deleted', async () => {

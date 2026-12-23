@@ -4642,7 +4642,8 @@ export class Store {
       return seq
     } catch (error) {
       this.#historyOrder.forget(threadId)
-      this.#db.exec('ROLLBACK')
+      // A full disk already rolled it back; a second one would hide why the write failed.
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       throw error
     }
   }

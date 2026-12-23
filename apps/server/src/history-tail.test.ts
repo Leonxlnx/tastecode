@@ -789,6 +789,17 @@ describe('the history index', () => {
     store.close()
   })
 
+  it('says why an event could not be written when SQLite rolled it back by itself', () => {
+    const { store, db } = storeWithHandle(fileLocation())
+    db.exec(
+      `CREATE TEMP TRIGGER fail_event BEFORE INSERT ON main.usage_events
+       BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END`,
+    )
+    expect(() => store.append(THREAD, usage(1))).toThrow('database or disk is full')
+    db.exec('DROP TRIGGER fail_event')
+    expect(store.append(THREAD, usage(1))).toBeGreaterThan(0)
+  })
+
   it('indexes interleaved items again after SQLite rolled a window back by itself', () => {
     const location = fileLocation()
     const { store, db } = storeWithHandle(location)
