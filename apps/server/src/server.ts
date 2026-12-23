@@ -109,20 +109,29 @@ import {
 } from './simulator/mcp.js'
 import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
+import { LoopGuard } from './loop-guard.js'
+import { retryableLazy } from './retryable-lazy.js'
+import { StartWork } from './start-work.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
 const SERVER_VERSION = '0.0.0'
 const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5184'
 /** When no client has asked for its projects by then, background work starts anyway. */
 const BACKGROUND_WORK_DELAY_MS = 1_500
-/** Between two steps of the clean-up of old history, which hold the server for a few ms each. */
-const HISTORY_CLEANUP_PAUSE_MS = 50
 /** How long a chat that has its saved turns waits for newer ones before it is shown. */
 const HISTORY_READ_WAIT_MS = 250
 /** Between the slices of work on chats nobody has open. */
 const HISTORY_INDEX_PAUSE_MS = 20
 /** The turns a client gets that missed more than one answer holds. */
 const RESET_PAGE_TURNS = 30
+/** The same when the desktop started this server: its window comes, late on a busy computer. */
+const WINDOW_WAIT_MS = 60_000
+/** Without a request for this long, a window that has its project list has what it shows. */
+const WINDOW_SERVED_MS = 400
+/** The longest background work waits for that. */
+const WINDOW_SERVED_WAIT_MS = 10_000
+/** The longest a first look for agents waits for the chat the window opens. */
+const OPENING_CHAT_WAIT_MS = 1_000
 /**
  * The newest items a native sub-agent transcript reply carries. Its detail asks again
  * every few seconds while the agent runs, and one agent can save thousands of steps.
@@ -167,6 +176,8 @@ const LIST_CHANGES: ReadonlySet<MethodName> = new Set<MethodName>([
   'projects.rename',
   'projects.remove',
 ])
+/** What the log calls it when the server was held by it (loop-guard.ts). */
+const READING_SAVED_CHATS = 'reading saved chats'
 /** A connection the server answers: a renderer's WebSocket or a paired phone's link. */
 type ClientSocket = PushSocket
 
@@ -353,8 +364,10 @@ export function startServer(
     setupTerminals.add(terminalId)
     return terminalId
   }
-  // The launch scan answers from what the last launch read while it reads again.
-  const providerService = import('./providers.js').then((providers) => {
+  // Loaded when first asked for, so that the server listens without it. The launch scan
+  // answers from what the last launch read while it reads again.
+  const providerService = retryableLazy(async () => {
+    const providers = await import('./providers.js')
     providers.keepScanIn({
       versions: {
         read: () => store.cliVersionSnapshot(),
@@ -572,7 +585,7 @@ export function startServer(
     // Its next message names the model the chat shows, so the chat must show this one.
     onModelSwitched: (threadId, model) =>
       adoptTurnSettings(threadId, { ...store.threadSettings(threadId), model }),
-    providerBinary: async (provider) => (await providerService).providerBinary(provider),
+    providerBinary: async (provider) => (await providerService()).providerBinary(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>
       push.broadcast('models.changed', {
@@ -625,7 +638,8 @@ export function startServer(
     },
   })
   const checkpointsClosing = new AbortController()
-  const checkpointProtection = orchestrator.protectStoredCheckpoints(checkpointsClosing.signal)
+  /** Set once background work gets to it. */
+  let checkpointProtection: Promise<void> | undefined
   const runGroups = new RunGroups(
     store.runGroups,
     {
@@ -768,7 +782,7 @@ export function startServer(
       ),
     log: (line) => console.log(line),
   })
-  schedules.start()
+  const guard = new LoopGuard((line) => console.log(line))
   let historyClosing = false
   let historySessionStarts = 0
   /**
@@ -790,7 +804,7 @@ export function startServer(
       provider: 'codex',
       name: 'Codex',
       load: async (accountHome?: string) =>
-        (await import('@harness/adapter-codex')).createCodexHistorySource(
+        (await import('@harness/adapter-codex/history')).createCodexHistorySource(
           fromHome(accountHome, 'codex', (codexHome) => ({ codexHome })),
         ),
     },
@@ -798,7 +812,7 @@ export function startServer(
       provider: 'claude-code',
       name: 'Claude Code',
       load: async (accountHome?: string) =>
-        (await import('@harness/adapter-claude-code')).createClaudeHistorySource(
+        (await import('@harness/adapter-claude-code/history')).createClaudeHistorySource(
           fromHome(accountHome, 'claude-code', (configDir) => ({ configDir })),
         ),
     },
@@ -806,7 +820,7 @@ export function startServer(
       provider: 'grok',
       name: 'Grok',
       load: async (accountHome?: string) =>
-        (await import('@harness/adapter-grok')).createGrokHistorySource(
+        (await import('@harness/adapter-grok/history')).createGrokHistorySource(
           fromHome(accountHome, 'grok', (root) => ({ root })),
         ),
     },
@@ -853,8 +867,17 @@ export function startServer(
     databasePath === ':memory:' ? os.tmpdir() : path.dirname(databasePath),
     'imported-attachments',
   )
+  const loadSources = async () => {
+    const results: PromiseSettledResult<ProviderHistorySource>[] = []
+    for (const { load } of historySources) {
+      results.push(...(await Promise.allSettled([load()])))
+      // A source's modules load in one go: requests are answered before the next one's do.
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    return results
+  }
   const loadHistoryService = () =>
-    Promise.allSettled(historySources.map(({ load }) => load())).then(
+    guard.watch('loading the readers of saved chats', loadSources).then(
       (results) =>
         new ProviderHistory(
           store,
@@ -913,7 +936,9 @@ export function startServer(
     if (historyClosing || !providerHistory) return false
     // A timed refresh can read an index for hundreds of milliseconds; not mid-stream.
     await streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
-    return historyClosing ? false : (await providerHistory).refresh()
+    if (historyClosing) return false
+    const history = await providerHistory
+    return guard.watch(READING_SAVED_CHATS, () => history.refresh())
   })
   // A chat whose turn runs outside TasteCode, in its provider's CLI or app, shows as
   // working, and its transcript is read again as the provider saves more of it.
@@ -931,7 +956,7 @@ export function startServer(
     const history = providerHistoryReady
     if (!history || historyClosing) return
     try {
-      const changed = await history.pollLive()
+      const changed = await guard.watch('looking for running chats', () => history.pollLive())
       if (!changed.length || historyClosing) return
       for (const threadId of changed) orchestrator.invalidateImportedHistory(threadId)
       lifecycleScheduler.changed()
@@ -960,7 +985,11 @@ export function startServer(
   let initialProviderHistorySettled = false
   const importsAfterInitialScan = new Set<string>()
 
-  function startProviderHistory(): void {
+  let firstHistoryScan: Promise<unknown> | undefined
+
+  /** Resolves once the first scan is through. */
+  function startProviderHistory(): Promise<unknown> {
+    if (firstHistoryScan) return firstHistoryScan
     const service = (providerHistory ??= loadHistoryService())
     // Opening a task during startup must not replay an obsolete imported transcript
     // before adapter revisions and ownership have been refreshed.
@@ -969,9 +998,10 @@ export function startServer(
       history.ranHere(ownTurnsBeforeHistory)
       ownTurnsBeforeHistory.clear()
       ownTurnEnded = (threadId) => history.ranHere([threadId])
-      await history.refresh()
+      await guard.watch(READING_SAVED_CHATS, () => history.refresh())
       return history
     })
+    firstHistoryScan = initial.catch(() => undefined)
     historySchedule.start()
     void initial.then(
       () => {
@@ -1004,70 +1034,79 @@ export function startServer(
         initialProviderHistorySettled = true
         importsAfterInitialScan.clear()
       })
+    return firstHistoryScan
   }
 
   // Background startup work starts CLIs for their versions, reads the Windows
-  // PATH from the registry, scans every saved provider session and recovers
-  // worktrees. Much of it holds the event loop for seconds (a Codex index read,
-  // version probes, adapter modules loading), and the renderer's first
-  // requests waited behind all of it. It now starts once the first client has
-  // its project list, or shortly after listening when no client comes.
+  // PATH from the registry, scans every saved provider session, recovers
+  // worktrees and removes what older builds kept. Any of it can hold the event
+  // loop, and the renderer's first requests waited behind all of it. It starts
+  // once the first client has its project list and the chat it opens, or shortly
+  // after listening when no client comes, and runs one after the other.
+  const startWork = new StartWork({
+    quiet: () => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS),
+    failed: (name, error) => console.error(`[server] ${name} failed: ${messageOf(error)}`),
+    guard,
+  })
+  startWork.add('starting schedules', () => schedules.start())
+  startWork.add('looking for agents', async () => (await providerService()).prewarmProviders())
+  // A previous run killed mid-session leaves git believing in checkouts that
+  // are gone. Clearing that up at startup means the next session on that path
+  // starts instead of failing with a message about our own leftovers. Before the saved
+  // chats: reading those takes minutes on some computers.
+  startWork.add('tidying worktrees', () => orchestrator.recoverWorktrees())
+  startWork.add(READING_SAVED_CHATS, () => startProviderHistory())
+  startWork.add(
+    'protecting checkpoints',
+    () => (checkpointProtection = orchestrator.protectStoredCheckpoints(checkpointsClosing.signal)),
+  )
+  // Chats deleted before a quit or crash are already hidden; their rows go now.
+  startWork.add('removing deleted chats', (pause) => store.finishThreadDeletes(pause))
+  // What older builds kept of every earlier read of an imported chat.
+  startWork.add('removing replaced import rows', async (pause) => {
+    const removed = await store.removeReplacedImports(pause)
+    if (removed) console.log(`[server] removed ${removed} replaced import rows`)
+  })
+  // And the turn patches earlier releases kept beside the newest one: gigabytes, on some computers.
+  startWork.add('removing older turn patches', (pause) => store.cleanUpSupersededEvents(pause))
+  startWork.add('removing the old queue log', (pause) => store.removeQueuedTurnLog(pause))
+  // Chats an earlier build wrote get the index their pages are read with.
+  startWork.add('indexing older chats', async (pause) => {
+    for (const threadId of store.unindexedHistories()) {
+      await pause()
+      await store.indexHistory(threadId, HISTORY_INDEX_PAUSE_MS)
+    }
+  })
+
   let backgroundStarted = false
   let backgroundTimer: ReturnType<typeof setTimeout> | undefined
   wss.once('listening', () => {
-    if (backgroundStarted || historyClosing) return
-    backgroundTimer = setTimeout(startBackgroundWork, BACKGROUND_WORK_DELAY_MS)
+    if (backgroundStarted || historyClosing || projectsSentAt !== undefined) return
+    const wait = ownWindow ? WINDOW_WAIT_MS : BACKGROUND_WORK_DELAY_MS
+    backgroundTimer = setTimeout(startBackgroundWork, wait)
     backgroundTimer.unref()
   })
   function startBackgroundWork(): void {
     if (backgroundStarted || historyClosing) return
     backgroundStarted = true
     clearTimeout(backgroundTimer)
-    void providerService.then(({ prewarmProviders }) => prewarmProviders()).catch(() => undefined)
-    startProviderHistory()
-    // A previous run killed mid-session leaves git believing in checkouts that
-    // are gone. Clearing that up at startup means the next session on that path
-    // starts instead of failing with a message about our own leftovers.
-    void orchestrator.recoverWorktrees().catch(() => undefined)
-    // Chats deleted before a quit or crash are already hidden; their rows go now.
-    void store.finishThreadDeletes().catch((error: unknown) => {
-      if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
-    })
-    // What older builds kept of every earlier read of an imported chat.
-    void store
-      .removeReplacedImports()
-      .then(
-        (removed) => {
-          if (removed) console.log(`[server] removed ${removed} replaced import rows`)
-        },
-        (error: unknown) => {
-          if (!historyClosing)
-            console.error(`[server] removing replaced import rows failed: ${messageOf(error)}`)
-        },
-      )
-      // Chats an earlier build wrote get the index their pages are read with.
-      .then(async () => {
-        for (const threadId of historyClosing ? [] : store.unindexedHistories()) {
-          if (historyClosing) return
-          await store.indexHistory(threadId, HISTORY_INDEX_PAUSE_MS)
-        }
-      })
-      .catch((error: unknown) => {
-        if (!historyClosing) console.error(`[server] indexing chats failed: ${messageOf(error)}`)
-      })
-    // And the turn patches earlier releases kept beside the newest one: gigabytes, on some
-    // computers, so in small steps with room between them for whatever else wants the server.
-    void streamQuiet
-      .whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
-      .then(() =>
-        store.cleanUpSupersededEvents(async () => {
-          await new Promise((resolve) => setTimeout(resolve, HISTORY_CLEANUP_PAUSE_MS).unref())
-          await streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
-        }),
-      )
-      .catch((error: unknown) => {
-        if (!historyClosing) console.error(`[server] history clean-up stopped: ${messageOf(error)}`)
-      })
+    startWork.start()
+  }
+  /** When the first client got its project list. */
+  let projectsSentAt: number | undefined
+  let lastRequestAt = 0
+  /** The chats clients are reading right now. */
+  const openingChats = new Set<Promise<unknown>>()
+  /** The first client has its list: background work waits until it has the rest as well. */
+  function startOnceServed(): void {
+    if (backgroundStarted || historyClosing) return
+    const now = Date.now()
+    projectsSentAt ??= now
+    const served = openingChats.size === 0 && now - lastRequestAt >= WINDOW_SERVED_MS
+    if (served || now - projectsSentAt >= WINDOW_SERVED_WAIT_MS) return startBackgroundWork()
+    clearTimeout(backgroundTimer)
+    backgroundTimer = setTimeout(startOnceServed, WINDOW_SERVED_MS / 4)
+    backgroundTimer.unref()
   }
 
   /**
@@ -1108,7 +1147,7 @@ export function startServer(
     options: { toShow?: boolean } = {},
   ): Promise<boolean> {
     // An imported chat or a turn needs the scan now, not after the start delay.
-    startBackgroundWork()
+    if (!historyClosing) void startProviderHistory()
     historySchedule.activity()
     // A first scan of a large history took minutes, and a new chat's first
     // message waited for it although it had nothing to merge.
@@ -1156,7 +1195,7 @@ export function startServer(
   const chatImport = new ChatImportService({
     store,
     history: () => {
-      startBackgroundWork()
+      if (!historyClosing) void startProviderHistory()
       return providerHistory ?? Promise.reject(new Error('Provider history is closed'))
     },
     providerNames: new Map(historySources.map(({ provider, name }) => [provider, name])),
@@ -1426,12 +1465,21 @@ export function startServer(
     if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
       orchestrator.withdrawComputerUse(changedChat)
     }
+    lastRequestAt = Date.now()
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
-    if (PROVIDER_READS.has(method)) await new Promise<void>((resolve) => setImmediate(resolve))
+    if (PROVIDER_READS.has(method)) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (!backgroundStarted && openingChats.size > 0) await chatsOpened()
+    }
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
     if (createsSession) historySessionStarts += 1
     try {
-      const result = await route(socket, method, params, id)
+      const answer = route(socket, method, params, id)
+      if (method === 'thread.history') {
+        openingChats.add(answer)
+        void answer.catch(() => undefined).finally(() => openingChats.delete(answer))
+      }
+      const result = await answer
       if (LIST_CHANGES.has(method) || titleApplied(method, result)) announceListChange()
       if (socket.readyState === socket.OPEN) {
         push.reply(socket, serializeSuccessResponse(id, result))
@@ -1462,9 +1510,18 @@ export function startServer(
       )
     } finally {
       if (createsSession) historySessionStarts -= 1
-      // One turn of the event loop first, so the answer leaves before the work starts.
-      if (method === 'projects.list' && !backgroundStarted) setImmediate(startBackgroundWork)
+      if (method === 'projects.list' && projectsSentAt === undefined) startOnceServed()
     }
+  }
+
+  /** The chats a window opens have their first page, or take longer than a moment. */
+  async function chatsOpened(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, OPENING_CHAT_WAIT_MS)
+    })
+    await Promise.race([Promise.allSettled(openingChats), waited])
+    clearTimeout(timer)
   }
 
   async function route(
@@ -1605,7 +1662,7 @@ export function startServer(
         return (await pullRequestService()).images.image(parseParams(method, params).url)
 
       case 'providers.list': {
-        const providers = await (await providerService).detectProviders()
+        const providers = await (await providerService()).detectProviders()
         providerStatuses = providers
         return { providers }
       }
@@ -2242,12 +2299,14 @@ export function startServer(
         store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
-        // The chat is gone for every reader, so every client hears it now, not
-        // after a long chat's rows. Those go in small transactions, with other
-        // requests answered between them. A failure leaves them under a durable
-        // mark for the next delete or start; the user has no chat left to retry.
+        // The chat is gone for every reader, so every client hears it now, and
+        // the person who deleted it gets the answer. Its rows go afterwards: for
+        // a long chat that takes longer than a client waits for an answer. A
+        // failure or a quit leaves them under a durable mark for the next
+        // delete or start; the user has no chat left to retry.
         announceListChange()
-        await store.finishThreadDeletes().catch((error: unknown) => {
+        void store.finishThreadDeletes().catch((error: unknown) => {
+          if (historyClosing) return
           console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
         })
         // Not waited for: the chat is gone, and git can take seconds in a large repository.
@@ -2999,6 +3058,7 @@ export function startServer(
       clearTimeout(backgroundTimer)
       historySchedule.stop()
       clearTimeout(livePoll)
+      const startWorkClosed = startWork.close()
       cliProbe.waitBeforeReads(undefined)
       // Terminal jobs get a fixed shutdown budget; waiting on provider history
       // first would spend it. disposeAll below waits for the same close.
@@ -3022,6 +3082,7 @@ export function startServer(
         // At most a moment: the desktop ends a server that needs longer than three seconds,
         // before its database is closed, and the next start does the rest of this anyway.
         Promise.race([checkpointProtection, sleep(1_000, undefined, { ref: false })]),
+        startWorkClosed,
         new Promise<void>((resolve) => wss.close(() => resolve())),
         new Promise<void>((resolve) => {
           httpServer.closeAllConnections()

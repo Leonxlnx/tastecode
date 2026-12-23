@@ -1,6 +1,7 @@
 import type { Schedule, ScheduleSetup } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  keptTimeZone,
   nextDueAfter,
   projectUnavailable,
   SCHEDULE_LATE_LIMIT_MS,
@@ -564,8 +565,54 @@ describe('starting a run', () => {
   })
 })
 
+describe('the time zone', () => {
+  it('is not asked for by a start, nor while no schedule waits', async () => {
+    vi.useFakeTimers({ now: berlin('2026-12-18', '08:00') })
+    const host = new FakeHost()
+    host.now = () => Date.now()
+    const { id } = new ScheduleBook(host).save({ setup })
+    const zone = vi.fn(() => ZONE)
+    host.timeZone = zone
+
+    // Reading the saved schedules and listing them holds up no window.
+    const book = new ScheduleBook(host)
+    expect(book.list()).toHaveLength(1)
+    expect(zone).not.toHaveBeenCalled()
+    book.setPaused(id, true)
+    book.start(0)
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(zone).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+
+    // The first one that waits again is due as ever.
+    book.setPaused(id, false)
+    await vi.advanceTimersByTimeAsync(HOUR)
+    expect(host.starts).toHaveLength(1)
+    book.dispose()
+  })
+
+  it('is kept for a minute and asked again when the clock went back or slept', () => {
+    let clock = 1_000_000
+    const ask = vi.fn(() => ZONE)
+    const zone = keptTimeZone(ask, () => clock)
+    for (let index = 0; index < 5; index += 1) expect(zone()).toBe(ZONE)
+    clock += MINUTE - 1
+    zone()
+    expect(ask).toHaveBeenCalledTimes(1)
+    ask.mockReturnValue('Asia/Tokyo')
+    clock += 1
+    expect(zone()).toBe('Asia/Tokyo')
+    clock -= 1
+    zone()
+    expect(ask).toHaveBeenCalledTimes(3)
+    clock += 8 * HOUR
+    zone()
+    expect(ask).toHaveBeenCalledTimes(4)
+  })
+})
+
 describe('a clock that went back', () => {
-  it('works a daily time out again when the clock went back, in a check and on load', async () => {
+  it('works a daily time out again when the clock went back, also after a start', async () => {
     const host = new FakeHost()
     const book = new ScheduleBook(host)
     book.save({ setup })
@@ -575,7 +622,9 @@ describe('a clock that went back', () => {
     expect(only(book).nextRunAt).toBe(berlin('2027-01-19', '09:00'))
     // The clock is put right.
     host.clock = berlin('2026-12-18', '10:00')
-    expect(only(new ScheduleBook(host)).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    const reopened = new ScheduleBook(host)
+    await reopened.check()
+    expect(only(reopened).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
     await book.check()
     expect(only(book).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
     host.clock = berlin('2026-12-19', '09:00')

@@ -535,6 +535,26 @@ The selected source may also reuse a model catalog that the provider validated w
 minutes; opening the model picker always requests live discovery. Cached models never replace the
 per-launch sign-in check.
 
+**A start serves the window first, and does the rest one after the other.** The server listens
+without loading agents, history readers or language data, and opening an unchanged database reads
+nothing that grows with its size. Once the window has its project list and the chat it opens,
+`StartWork` runs the remaining jobs in a row: schedules, the look for agents, worktrees, saved
+chats, checkpoints, the clean-ups of rows that older builds kept, and last the history index of
+chats they wrote. Between two jobs, between two steps of a clean-up and between two chats to index,
+it waits while an answer streams. New work for a start is added there, not
+started beside it. `LoopGuard` logs by name what kept the server from answering for over 250 ms.
+
+**Clean-ups delete in a thread with its own database connection** (`clean-up-thread.ts`). A step
+is one transaction of about 8 ms, one row at a time while rows are large, and reads its rows before
+it takes the write lock, so the server waits for it only when it writes at that same moment. A
+database in memory, or a thread that does not start, gets the same steps on the server's own thread,
+without reading ahead there. Deleting a chat is answered once the chat is hidden, before its rows are
+gone: a client waits two minutes for an answer, and gigabytes take longer.
+_Rejected:_ the first steps of a delete on the server's own thread, to start no thread for a short
+chat (up to 0.65 s with every request waiting) · batches of a fixed number of rows (a hundred took between 2 ms and 10 s) · short steps
+on the server's own thread, also with the rows read ahead and the log copied in threads (each still
+waited for a busy disk, up to 2.6 s, and every request with it).
+
 **Tier 3 will break** — it's coupled to someone else's output shape. Each Tier 3 adapter
 needs a declared version range, a CI contract test that runs the real binary, graceful
 degradation to an `unknown` item (never a crash, never silent loss), and a visible
@@ -1396,6 +1416,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
+| 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
 | 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |
 | 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
-| 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
+| 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |

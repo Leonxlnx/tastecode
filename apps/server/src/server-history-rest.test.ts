@@ -40,9 +40,11 @@ vi.mock('./usage-history.js', () => ({
     dispose() {}
   },
 }))
-vi.mock('@harness/adapter-claude-code', () => ({ createClaudeHistorySource: () => state.source }))
-vi.mock('@harness/adapter-codex', () => ({ createCodexHistorySource: nothing }))
-vi.mock('@harness/adapter-grok', () => ({ createGrokHistorySource: nothing }))
+vi.mock('@harness/adapter-claude-code/history', () => ({
+  createClaudeHistorySource: () => state.source,
+}))
+vi.mock('@harness/adapter-codex/history', () => ({ createCodexHistorySource: nothing }))
+vi.mock('@harness/adapter-grok/history', () => ({ createGrokHistorySource: nothing }))
 vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: nothing }))
 vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: nothing }))
 vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: nothing }))

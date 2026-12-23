@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { CleanUpThread } from './clean-up-thread.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 import {
@@ -20,6 +21,8 @@ const roots: string[] = []
 beforeEach(() => {
   // Deletes stamp when a chat left its session; every copy gets the same time.
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  // Without its thread (clean-up-thread.test.ts) every turn runs here, where a test can hold it.
+  vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -352,6 +355,48 @@ it('hides a deleted chat from every reader from the first transaction on', async
   // About 0.3 s on a quiet machine, but it builds and reads three databases synchronously and
   // ran past 20 s on a hosted Windows runner whose disk was busy. Speed is not what it proves.
 }, 60_000)
+
+it('deletes no more in one turn than a slow disk lets it', async () => {
+  const { location } = prepare(10)
+  const store = new Store(location)
+  const reader = new DatabaseSync(location)
+  const rows = reader.prepare(`SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`)
+  const events = () => Number((rows.get() as { n: number }).n)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  // Every look at the clock finds that five more milliseconds went by. The rows of a chat were
+  // counted, not timed: a thousand large ones were one transaction.
+  let clock = 0
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+  const removed: number[] = []
+  let before = events()
+  expect(before).toBeGreaterThan(40)
+  await store.finishThreadDeletes(async () => {
+    const left = events()
+    removed.push(before - left)
+    before = left
+  })
+  now.mockRestore()
+  expect(events()).toBe(0)
+  reader.close()
+  store.close()
+  expect(Math.max(...removed)).toBeLessThanOrEqual(2)
+})
+
+it('lets a person who deletes a chat wait for no clean-up of a start', async () => {
+  const { location } = prepare()
+  const store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  // While another chat streams, a pause of a start lasts up to two minutes.
+  const slow = vi.fn(() => new Promise<void>(() => {}))
+  smallTurns(40)
+  const cleaning = store.finishThreadDeletes(slow)
+  await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1))
+  store.beginThreadDelete('imported', { keepSessionOut: true })
+  await Promise.all([cleaning, store.finishThreadDeletes()])
+  expect(slow).toHaveBeenCalledTimes(1)
+  store.close()
+  expect(count(location, 'SELECT count(*) AS n FROM thread_deletions')).toBe(0)
+})
 
 it('resumes a delete that a quit interrupted', async () => {
   const { root, seeded, location } = prepare()

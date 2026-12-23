@@ -25,6 +25,14 @@ const MIDDLE = 2
 const END = 3
 type RunKind = typeof CHAT | typeof START | typeof MIDDLE | typeof END
 
+/**
+ * Removes the runs that begin with one of these events, given as a JSON array of sequences,
+ * before the events go. Only of starts and ends: a run of other rows may go on after its first.
+ */
+export const DELETE_RUNS_OF_EVENTS = `DELETE FROM history_runs
+  WHERE kind IN (${START}, ${END}) AND (thread_id, first_seq) IN
+    (SELECT thread_id, seq FROM events WHERE seq IN (SELECT value FROM json_each(?)))`
+
 type HistoryRun = { first_seq: number; turn: string; kind: RunKind; at: number }
 
 type LogRow = { seq: number; at: number; type: string; turn: string | null }
@@ -54,7 +62,6 @@ export class HistoryOrder {
   #rowAfter: StatementSync
   #moveStart: StatementSync
   #newestStart: StatementSync
-  #deleteEnds: StatementSync
   #deleteThrough: StatementSync
   #deleteAfter: StatementSync
   #delete: StatementSync
@@ -93,10 +100,6 @@ export class HistoryOrder {
     )
     this.#newestStart = db.prepare(
       `SELECT MAX(at) AS at FROM history_runs WHERE thread_id = ? AND kind = ?`,
-    )
-    this.#deleteEnds = db.prepare(
-      `DELETE FROM history_runs WHERE thread_id = ? AND kind IN (?, ?)
-         AND first_seq IN (SELECT value FROM json_each(?))`,
     )
     this.#deleteThrough = db.prepare(
       `DELETE FROM history_runs WHERE thread_id = ? AND first_seq <= ?`,
@@ -142,11 +145,6 @@ export class HistoryOrder {
   /** A turn's start says another time than it did. */
   moveStart(threadId: string, seq: number, at: number): void {
     this.#moveStart.run(at, threadId, seq, START)
-  }
-
-  /** Removes the runs of starts and ends that are gone. One of other rows may go on after it. */
-  removeEnds(threadId: string, seqs: string): void {
-    this.#deleteEnds.run(threadId, START, END, seqs)
   }
 
   /** When the newest turn began; 0 without any. */
