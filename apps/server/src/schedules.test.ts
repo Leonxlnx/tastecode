@@ -128,6 +128,21 @@ describe('time rules', () => {
     expect(after).toBe(Date.UTC(2026, 9, 26, 1, 30))
   })
 
+  it('keeps the skipped and the repeated hour in zones behind UTC and on half hours too', () => {
+    const at = (zone: string, day: [number, number, number], hour: number, minute: number) =>
+      wallTimeInstant(zone, { year: day[0], month: day[1], day: day[2] }, hour, minute)
+    // New York, 2027-03-14: 02:00 becomes 03:00, so 02:30 runs at 03:30 (07:30 UTC).
+    expect(at('America/New_York', [2027, 3, 14], 2, 30)).toBe(Date.UTC(2027, 2, 14, 7, 30))
+    expect(at('America/New_York', [2027, 3, 14], 1, 59)).toBe(Date.UTC(2027, 2, 14, 6, 59))
+    expect(at('America/New_York', [2027, 3, 14], 3, 0)).toBe(Date.UTC(2027, 2, 14, 7, 0))
+    // 2026-11-01: 02:00 becomes 01:00. 01:30 happens twice; it runs at the later one.
+    expect(at('America/New_York', [2026, 11, 1], 1, 30)).toBe(Date.UTC(2026, 10, 1, 6, 30))
+    expect(at('America/New_York', [2026, 11, 1], 0, 30)).toBe(Date.UTC(2026, 10, 1, 4, 30))
+    expect(at('America/New_York', [2026, 11, 1], 2, 0)).toBe(Date.UTC(2026, 10, 1, 7, 0))
+    // No change of the clock, half an hour off.
+    expect(at('Asia/Kolkata', [2026, 12, 18], 9, 0)).toBe(Date.UTC(2026, 11, 18, 3, 30))
+  })
+
   it('names the chat after the schedule and the day', () => {
     expect(scheduledChatTitle('Morning review', berlin('2026-12-18', '09:00'), ZONE)).toBe(
       'Morning review · Dec 18',

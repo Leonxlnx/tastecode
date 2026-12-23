@@ -75,6 +75,8 @@ function wallParts(zone: string, instant: number): WallParts {
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /** How far the zone's wall clock is ahead of UTC at `instant`. */
 function zoneOffset(zone: string, instant: number): number {
   const wall = wallParts(zone, instant)
@@ -95,8 +97,12 @@ export function wallTimeInstant(
   minute: number,
 ): number {
   const wall = Date.UTC(date.year, date.month - 1, date.day, hour, minute)
-  const guess = wall - zoneOffset(zone, wall)
-  return wall - zoneOffset(zone, guess)
+  // The offsets on both sides of a change that night, whichever way the zone lies from UTC.
+  const offsets = [zoneOffset(zone, wall - DAY_MS), zoneOffset(zone, wall + DAY_MS)]
+  const shown = offsets
+    .map((offset) => wall - offset)
+    .filter((instant) => instant + zoneOffset(zone, instant) === wall)
+  return shown.length > 0 ? Math.max(...shown) : wall - Math.min(...offsets)
 }
 
 function parseTime(time: string) {
