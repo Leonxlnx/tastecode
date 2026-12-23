@@ -8,7 +8,7 @@ import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
 
 /**
  * The cover math of the agent's screenshots (HarnessComputer.CoverPlan, Larger and SameRects in
- * windows-helper.ts). It compiles the helper's C# and calls only those pure functions: nothing
+ * windows-helper.ts) and how a character is pressed (Way). It compiles the helper's C# and calls only those pure functions: nothing
  * reads the screen or sends input.
  */
 const onWindows = process.platform === 'win32'
@@ -109,5 +109,38 @@ describe.runIf(onWindows)("the cover over the app's windows in the agent's pictu
     expect(same).toEqual([true])
     expect(moved).toEqual([false])
     expect(shorter).toEqual([false])
+  }, 60_000)
+
+  it('presses a character with what this keyboard needs for it', () => {
+    // What VkKeyScan answers: on a German keyboard "/" is 7 with Shift (0x137) and "@" is Q with
+    // AltGr (0x651); "." needs nothing (0xBE).
+    const way = (character: string, scan: number, held: boolean) =>
+      `[HarnessComputer]::Way('${character}', ${scan}, $${held})`
+    const refused = `$(try { ${way('@', 0x651, true)} } catch { $_.Exception.InnerException.Message })`
+    const answers = run([
+      // Ctrl+/ was Ctrl+7, and a "?" alone the key without Shift.
+      way('/', 0x137, true),
+      way('/', 0x137, false),
+      way('@', 0x651, false),
+      way('.', 0xbe, true),
+      way('.', 0xbe, false),
+      // A letter or a digit in a shortcut is its key, also where the keyboard types it with Shift.
+      way('1', 0x131, true),
+      way('1', 0x131, false),
+      // No key for it here: typed as text.
+      way('a', -1, false),
+      refused,
+    ])
+    expect(answers.slice(0, 8).flat()).toEqual([
+      'shift',
+      'text',
+      'text',
+      'key',
+      'key',
+      'key',
+      'text',
+      'text',
+    ])
+    expect(answers[8]).toEqual([expect.stringContaining('cannot press "@" together')])
   }, 60_000)
 })

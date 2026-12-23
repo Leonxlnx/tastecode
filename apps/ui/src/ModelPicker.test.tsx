@@ -32,9 +32,10 @@ vi.mock('./agents', () => ({
   agentsNow: () => roster,
   logoFor: () => '',
 }))
+const fast = { offered: false }
 vi.mock('./features/agentset/fast', () => ({
-  FastRow: () => null,
-  fastTierOf: () => undefined,
+  FastRow: () => (fast.offered ? <div data-row="fast" /> : null),
+  fastTierOf: () => (fast.offered ? { id: 'priority', name: 'Fast' } : undefined),
   toggleFast: () => {},
 }))
 const askSettings = vi.hoisted(() => vi.fn<(section: string) => void>())
@@ -65,7 +66,7 @@ afterEach(() => {
 
 const onClose = vi.fn<(returnFocus: boolean) => void>()
 
-function open(value: string) {
+function open(value: string, tiers = false) {
   const anchor = createRef<HTMLButtonElement>()
   function Harness() {
     return (
@@ -78,6 +79,7 @@ function open(value: string) {
           fromKeys={false}
           anchor={anchor}
           value={value}
+          tiers={tiers}
           onSelect={() => {}}
           onClose={onClose}
         />
@@ -178,6 +180,22 @@ describe('Connect a provider', () => {
     expect(onClose).toHaveBeenCalledExactlyOnceWith(false)
     act(() => host.querySelector<HTMLElement>('[data-row="connect"]')!.click())
     expect(askSettings).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('the Fast switch', () => {
+  it('is there only where its owner sends a tier: a side chat and a schedule send none', () => {
+    fast.offered = true
+    try {
+      open(modelKey('claude-code', 'opus-5-5'))
+      expect(host.querySelector('[data-row="fast"]')).toBeNull()
+      act(() => root.unmount())
+      root = createRoot(host)
+      open(modelKey('claude-code', 'opus-5-5'), true)
+      expect(host.querySelector('[data-row="fast"]')).not.toBeNull()
+    } finally {
+      fast.offered = false
+    }
   })
 })
 

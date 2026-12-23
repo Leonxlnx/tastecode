@@ -92,6 +92,17 @@ describe('Settings: Escape closes what is open inside it first', () => {
     press('Escape')
     expect(closed).toBe(1)
   })
+
+  it('leaves a field of any kind first, a schedule’s prompt too', () => {
+    const words = document.createElement('textarea')
+    page.append(words)
+    words.focus()
+    act(() => {
+      words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(closed).toBe(0)
+    expect(document.activeElement).not.toBe(words)
+  })
 })
 
 describe('Settings › Agents: Remove', () => {

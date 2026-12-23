@@ -15,6 +15,7 @@ import {
   AgentToolError,
   type AgentToolsBroker,
   type AgentToolsCaller,
+  type OnSent,
   type StartAgentArgs,
   type StopAgentArgs,
   type WaitForAgentsArgs,
@@ -70,6 +71,8 @@ export type SubagentParent = {
   /** The turn that calls the tools; sub-agents count against it. */
   turnId: string
   approval: ApprovalMode
+  /** The turn only plans (plan mode): so do the sub-agents it starts. */
+  planning?: boolean | undefined
   /** The user's newest prompt in this chat, if one was recorded. */
   prompt?: string | undefined
 }
@@ -85,6 +88,8 @@ export type SubagentChildSpec = {
   effort?: string | undefined
   name?: string | undefined
   task: string
+  /** Its task runs as a turn that only plans, as the turn that started it does. */
+  plan?: true
 }
 
 /** What a finished child turn left: its last answer, its last error and the files it changed. */
@@ -134,6 +139,8 @@ export interface SubagentHost {
    * without asking for one in the prompt. False until the user answered.
    */
   otherProvidersAllowed(): boolean
+  /** Whether the provider declares a plan mode: a turn that reads and plans, and changes nothing. */
+  canPlan(provider: ProviderId): Promise<boolean>
   /**
    * The account a sub-agent runs as, from readings already held; never starts a
    * vendor process. Absent: the provider's account for new chats.
@@ -160,7 +167,7 @@ export interface SubagentHost {
   sendToChild(
     threadId: string,
     task: string,
-    options: { model?: string | undefined; effort?: string | undefined },
+    options: { model?: string | undefined; effort?: string | undefined; plan?: true },
   ): Promise<void>
   /** Stops the child's running turn; its chat stays readable. */
   stopChild(threadId: string): Promise<void>
@@ -278,6 +285,8 @@ export class SubagentBroker implements AgentToolsBroker {
   #prompted = new Map<string, { parentThreadId: string; text: string }>()
   /** Waits to wake when one of a parent's runs changes state. */
   #waiters = new Map<string, Set<() => void>>()
+  /** Chats whose sub-agents end at this moment because the chat's own turn does. */
+  #stopping = new Set<string>()
   /** Starts waiting for the user's answer, by the approval id the parent shows. */
   #startApprovals = new Map<string, LiveRun>()
   /** Chats whose user allowed sub-agents for the rest of this session. */
@@ -350,6 +359,7 @@ export class SubagentBroker implements AgentToolsBroker {
       )
     }
     this.#checkProvider(parent, choice, args.model)
+    if (parent.planning) await this.#checkPlan(caller.threadId, parent, choice)
     this.#checkLimits(caller.threadId, parent.turnId)
     const placement = this.#place(
       caller.threadId,
@@ -388,6 +398,7 @@ export class SubagentBroker implements AgentToolsBroker {
       effort: args.effort,
       name: args.name,
       task: args.task,
+      ...(parent.planning ? { plan: true as const } : {}),
     }
     const live = this.#track(run)
     live.spec = spec
@@ -399,7 +410,7 @@ export class SubagentBroker implements AgentToolsBroker {
     run.snapshot = this.#snapshot(live)
     this.#runs.add(run)
     this.#send(live)
-    if (live.pendingStart) this.#ask(live, live.pendingStart.approvalId)
+    if (live.pendingStart) this.#ask(live, live.pendingStart)
     else void this.#launch(live, spec)
     return {
       agent_id: run.shortId,
@@ -459,11 +470,23 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 
-  async wait(caller: AgentToolsCaller, args: WaitForAgentsArgs, signal: AbortSignal) {
+  async wait(
+    caller: AgentToolsCaller,
+    args: WaitForAgentsArgs,
+    signal: AbortSignal,
+    onSent: OnSent,
+  ) {
     this.#host.parent(caller.threadId)
     const select = () => this.#select(caller.threadId, args.agent_ids)
     if (select().length === 0) {
-      return { agents: [], note: 'This chat has not started any sub-agents.' }
+      const read = this.#runs.ofParent(caller.threadId).map((run) => run.shortId)
+      return {
+        agents: [],
+        note:
+          read.length > 0
+            ? `You have read the result of every sub-agent of this chat. Pass agent_ids to read one again: ${read.join(', ')}.`
+            : 'This chat has not started any sub-agents.',
+      }
     }
     const settled = (run: StoredSubagentRun) =>
       FINISHED_SUBAGENT_STATES.has(run.state) || this.#needsUser(run)
@@ -471,6 +494,7 @@ export class SubagentBroker implements AgentToolsBroker {
       const runs = select()
       return args.return_when === 'any' ? runs.some(settled) : runs.every(settled)
     }
+    let cutByStop = false
     if (!ready()) {
       await new Promise<void>((resolve) => {
         const waiters = this.#waiters.get(caller.threadId) ?? new Set<() => void>()
@@ -484,7 +508,9 @@ export class SubagentBroker implements AgentToolsBroker {
           resolve()
         }
         const check = () => {
-          if (ready() || this.#disposed) done()
+          if (!ready() && !this.#disposed) return
+          cutByStop = this.#disposed || this.#stopping.has(caller.threadId)
+          done()
         }
         const timer = setTimeout(done, args.timeout_seconds * 1_000)
         signal.addEventListener('abort', done, { once: true })
@@ -492,14 +518,16 @@ export class SubagentBroker implements AgentToolsBroker {
       })
     }
     const runs = select()
-    const at = this.#now()
     const agents = runs.map((run) => this.#report(run))
-    for (const run of runs) {
-      if (FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined) {
-        // The agent has read the result; it need not hear it again later.
-        run.deliveredAt = at
-        this.#runs.update(run.itemId, { deliveredAt: at })
-      }
+    // The agent need not hear these again once this answer reached it. A Stop, a Stop all,
+    // closing the chat and quitting end the agent's own turn too, so nobody knows whether it
+    // still read an answer to a wait they cut short: those results go in front of its next prompt.
+    const unread = runs.filter(
+      (run) => FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined,
+    )
+    if (unread.length > 0 && !cutByStop) {
+      const itemIds = unread.map((run) => run.itemId)
+      onSent(() => this.markRead(itemIds))
     }
     const pending = agents.some(
       (agent) => agent.status === 'running' || agent.status === 'waiting_for_approval',
@@ -686,6 +714,8 @@ export class SubagentBroker implements AgentToolsBroker {
     const at = this.#now()
     for (const itemId of itemIds) {
       const live = this.#live.get(itemId)
+      // The user prompted it again meanwhile: what it finds now is a new result.
+      if (live && !FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
       if (live) live.run.deliveredAt = at
       this.#runs.update(itemId, { deliveredAt: at })
     }
@@ -702,7 +732,19 @@ export class SubagentBroker implements AgentToolsBroker {
       if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) stopping.push(live)
     }
     if (stopping.length === 0) return undefined
-    return Promise.all(stopping.map((live) => this.#stop(live))).then(() => undefined)
+    this.#stopping.add(parentThreadId)
+    // Each run is settled, and the waits for it woken, before its first await.
+    const stopped = stopping.map((live) => this.#stop(live))
+    this.#stopping.delete(parentThreadId)
+    return Promise.all(stopped).then(() => undefined)
+  }
+
+  /** Stops the sub-agent of a chat for a reason its row and its parent read. */
+  async stopWith(threadId: string, reason: string): Promise<void> {
+    const live = this.#byChild.get(threadId)
+    if (!live || FINISHED_SUBAGENT_STATES.has(live.run.state)) return
+    live.error = reason
+    await this.#stop(live)
   }
 
   /**
@@ -711,11 +753,19 @@ export class SubagentBroker implements AgentToolsBroker {
    * every chat's runs.
    */
   release(parentThreadId?: string): void {
+    const ending: LiveRun[] = []
     for (const live of this.#live.values()) {
       if (parentThreadId !== undefined && live.run.parentThreadId !== parentThreadId) continue
-      if (FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
-      live.stopRequested = true
-      this.#finish(live, 'stopped')
+      if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) ending.push(live)
+    }
+    for (const live of ending) this.#stopping.add(live.run.parentThreadId)
+    try {
+      for (const live of ending) {
+        live.stopRequested = true
+        this.#finish(live, 'stopped')
+      }
+    } finally {
+      for (const live of ending) this.#stopping.delete(live.run.parentThreadId)
     }
   }
 
@@ -777,6 +827,17 @@ export class SubagentBroker implements AgentToolsBroker {
     if (parent.prompt !== undefined && names.some((name) => mentions(parent.prompt!, name))) return
     throw new AgentToolError(
       `Sub-agents in this chat run on ${parent.providerName}. ${choice.name} is only allowed when the user's message asks for it, or when the user allows other providers for sub-agents in Settings. Start it on ${sourceKey(parent)}, or ask the user.`,
+    )
+  }
+
+  /** A turn that only plans changes no file, through a sub-agent either. */
+  async #checkPlan(parentThreadId: string, parent: SubagentParent, choice: AgentModelChoice) {
+    const canPlan = await this.#host.canPlan(choice.provider)
+    // The turn may have ended meanwhile.
+    this.#host.parent(parentThreadId)
+    if (canPlan) return
+    throw new AgentToolError(
+      `This turn only plans, and ${choice.name} has no plan mode. Start it on ${sourceKey(parent)}, or do this part yourself.`,
     )
   }
 
@@ -899,6 +960,7 @@ export class SubagentBroker implements AgentToolsBroker {
       await this.#host.sendToChild(threadId, spec.task, {
         model: spec.model,
         effort: spec.effort,
+        ...(spec.plan ? { plan: spec.plan } : {}),
       })
     } catch (error) {
       if (this.#mayMove(live)) {
@@ -1033,7 +1095,7 @@ export class SubagentBroker implements AgentToolsBroker {
   }
 
   /** Puts the start question on the parent's transcript. */
-  #ask(live: LiveRun, approvalId: string): void {
+  #ask(live: LiveRun, { approvalId, spec }: NonNullable<LiveRun['pendingStart']>): void {
     this.#startApprovals.set(approvalId, live)
     const { run } = live
     // Named as the model picker names them (the lists `choices` holds); ids only for one
@@ -1049,7 +1111,7 @@ export class SubagentBroker implements AgentToolsBroker {
       request: {
         id: approvalId,
         kind: 'permissions',
-        reason: `Start a subagent on ${target}${run.name ? `, "${run.name}"` : ''}: ${shorten(run.task, APPROVAL_TASK_CHARACTERS)}`,
+        reason: `Start a subagent on ${target}${run.name ? `, "${run.name}"` : ''}${spec.plan ? ', only to plan' : ''}: ${shorten(run.task, APPROVAL_TASK_CHARACTERS)}`,
         createdAt: this.#now(),
       },
     })

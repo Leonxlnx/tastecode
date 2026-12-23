@@ -14,6 +14,9 @@ export function createConnection(transport: Transport): Connection {
   /** A connection was there and went: the next one has pushes to make up for. */
   let lost = false
   let opened = transport.state === 'open'
+  /** Something asked before the first connection failed (the server took longer to come up
+      than a request waits): the first one that opens has it to read again. */
+  let missed = false
   /** One resync for however many reasons came together. */
   let owed = false
 
@@ -36,8 +39,9 @@ export function createConnection(transport: Transport): Connection {
     if (state === 'reconnecting') lost = opened
     else if (state === 'open') {
       opened = true
-      if (lost) resync()
+      if (lost || missed) resync()
       lost = false
+      missed = false
     }
     for (const listener of states) listener(state)
   })
@@ -52,7 +56,14 @@ export function createConnection(transport: Transport): Connection {
     get state() {
       return transport.state
     },
-    request: (method, params, scope) => transport.request(method, params, scope),
+    request(method, params, scope) {
+      const asked = transport.request(method, params, scope)
+      if (!opened)
+        asked.catch(() => {
+          if (!opened) missed = true
+        })
+      return asked
+    },
     on: (channel, listener) => transport.on(channel, listener),
     onState(listener) {
       states.add(listener)

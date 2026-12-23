@@ -36,6 +36,25 @@ const blank = (): Live => ({
   inputs: new Set(),
 })
 
+/** A chat's note begun anew after a reconnect, when pushes may have been missed: an ask noted
+    before may be long answered. Kept is what no list of the server says: a message of yours on
+    its way, or stopped on its way. */
+export const renewed = (live: Live | undefined, running = false): Live => ({
+  ...blank(),
+  running,
+  starting: live?.starting === true,
+  stopping: live?.stopping === true,
+})
+
+/** Whether an event says by itself how its chat stands: not one that ends an ask, which says
+    nothing about a turn. */
+export const saysState = (event: DomainEvent): boolean =>
+  event.type === 'turn.started' ||
+  event.type === 'turn.completed' ||
+  event.type === 'thread.error' ||
+  event.type === 'approval.requested' ||
+  event.type === 'user_input.requested'
+
 /**
  * Notes an event for the sidebar. Returns the chat's state as changed by it, or undefined
  * for an event that says nothing about it (most: text, tools). `ended`: a turn just ended.

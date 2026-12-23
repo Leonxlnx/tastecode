@@ -394,7 +394,11 @@ export function createMcpService(deps: {
         serverId: server,
         ...accountField(account),
       })
-      if (signIn !== mine) return done(id, {})
+      // Cancelled before it had a login to cancel.
+      if (signIn !== mine) {
+        endSignIn(mine, loginId)
+        return done(id, {})
+      }
       mine.loginId = loginId
       const early = mine.early
       if (early?.loginId === loginId) {
@@ -412,20 +416,23 @@ export function createMcpService(deps: {
     }
   }
 
-  const cancelSignIn = (id: string, provider: ProviderId, cwd: string, server: string) => {
+  /** Ends a sign-in in the agent, too, and reads the list again: the server may be signed out
+      now, for an agent can drop the sign-in it had to start this one. */
+  const endSignIn = ({ provider, cwd, server, account }: SignIn, loginId: string) => {
+    void connection
+      .request('mcp.cancelOAuth', { provider, projectPath: cwd, serverId: server, loginId })
+      .catch(() => {})
+      .then(() => {
+        if (showsAccount(provider, cwd, account)) read()
+      })
+  }
+
+  const cancelSignIn = (id: string, cwd: string, server: string) => {
     const pending = signIn
     if (pending?.state === 'waiting' && pending.server === server && pending.cwd === cwd) {
       signIn = undefined
       say()
-      if (pending.loginId)
-        void connection
-          .request('mcp.cancelOAuth', {
-            provider,
-            projectPath: cwd,
-            serverId: server,
-            loginId: pending.loginId,
-          })
-          .catch(() => {})
+      if (pending.loginId) endSignIn(pending, pending.loginId)
     }
     done(id, {})
   }
@@ -525,7 +532,7 @@ export function createMcpService(deps: {
             case 'signIn':
               return void startSignIn(id, where, serverId)
             case 'cancelSignIn':
-              return cancelSignIn(id, provider, cwd, serverId)
+              return cancelSignIn(id, cwd, serverId)
           }
         }
       }

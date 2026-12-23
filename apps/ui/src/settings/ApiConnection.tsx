@@ -15,6 +15,7 @@ import { ProviderLogo } from '../ProviderLogo'
 import { Field, Heading, Segments } from '../Settings'
 import { validUrl } from '../engine/agents/connections'
 import { dropConnection, saveConnection } from '../features/agentset/store'
+import { useEscapeCloses } from './escape'
 import '../styles/features/agentset.css'
 
 /** The services the server can reach, with the address and the way it speaks to each.
@@ -72,6 +73,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'key' | 'remove' | null>(null)
   const [asking, setAsking] = useState(false)
+  useEscapeCloses(asking, () => setAsking(false))
   const [error, setError] = useState('')
   const state = connection.problem
     ? { text: connection.problem, high: true }
@@ -190,6 +192,7 @@ const idOf = (name: string) =>
 export function ApiConnections({ connections }: { connections: Connection[] }) {
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState(BLANK)
+  useEscapeCloses(adding, () => setAdding(false))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const service = serviceOf(form.service)

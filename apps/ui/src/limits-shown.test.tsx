@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import type { Agent, AgentAccount } from '@yolren/contracts'
+import { act, createRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Some agents' limits are read only for a view that shows them: the profile menu and the
+// status over a chat said "Limits not read yet" for as long as they were open.
+const readLimits = vi.hoisted(() => vi.fn<(agent: string, account: string) => void>())
+let agents: Agent[] = []
+vi.mock('./agents', async (actual) => ({
+  ...(await actual<typeof import('./agents')>()),
+  useAgents: () => ({ known: true, complete: true, agents }),
+  useNow: () => 1_000,
+  readLimits,
+}))
+
+const { StatusBand } = await import('./OverCards')
+const { ProfileMenu } = await import('./ProfileMenu')
+
+const account = (id: string, more: Partial<AgentAccount> = {}): AgentAccount => ({
+  id,
+  builtIn: id === 'default',
+  signedIn: true,
+  email: `${id}@example.com`,
+  limits: [],
+  standing: 'unknown',
+  ...more,
+})
+const agent = (accounts: AgentAccount[]): Agent => ({
+  id: 'codex',
+  name: 'Codex',
+  installed: true,
+  active: 'default',
+  chosen: 'default',
+  accounts,
+})
+const limits = [{ id: 'week', label: 'Weekly', kind: 'week' as const, percent: 20 }]
+
+let page: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  HTMLElement.prototype.showPopover ??= () => {}
+  HTMLElement.prototype.hidePopover ??= () => {}
+  readLimits.mockClear()
+  page = document.createElement('div')
+  page.className = 'nd'
+  document.body.append(page)
+  root = createRoot(page)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  page.remove()
+})
+
+describe('limits not read yet', () => {
+  const status = () =>
+    act(() => root.render(<StatusBand agent="codex" account="" info={null} onClose={() => {}} />))
+
+  it('are read once when the status over a chat shows them', () => {
+    agents = [agent([account('default')])]
+    status()
+    status()
+    expect(readLimits.mock.calls).toEqual([['codex', 'default']])
+  })
+
+  it('are left alone when they are here, or when the account has none', () => {
+    agents = [agent([account('default', { limits })])]
+    status()
+    agents = [agent([account('default', { metered: true })])]
+    status()
+    agents = [{ ...agent([account('default')]), can: { limits: false } }]
+    status()
+    expect(readLimits).not.toHaveBeenCalled()
+  })
+
+  it('are read for the account whose row is opened in the profile menu', () => {
+    agents = [agent([account('default', { limits }), account('second')])]
+    const anchor = createRef<HTMLButtonElement>()
+    const menu = (open: boolean) => (
+      <>
+        <button ref={anchor} />
+        <ProfileMenu
+          open={open}
+          anchor={anchor}
+          onClose={() => {}}
+          onSettings={() => {}}
+          onProfile={() => {}}
+        />
+      </>
+    )
+    act(() => root.render(menu(false)))
+    act(() => root.render(menu(true)))
+    expect(readLimits).not.toHaveBeenCalled()
+    const row = (id: string) => page.querySelector<HTMLElement>(`[data-row="codex:${id}"]`)!
+    act(() => row('default').click())
+    expect(readLimits).not.toHaveBeenCalled()
+    act(() => row('second').click())
+    expect(readLimits.mock.calls).toEqual([['codex', 'second']])
+    // Closing it asks for nothing.
+    act(() => row('second').click())
+    expect(readLimits).toHaveBeenCalledTimes(1)
+  })
+})
