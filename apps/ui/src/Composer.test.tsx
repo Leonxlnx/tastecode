@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
-import type { Agent, ChatInfo, ChatSummary, ClientMessage } from '@yolren/contracts'
+import {
+  CREATIFY_PATH,
+  type Agent,
+  type ChatInfo,
+  type ChatSummary,
+  type ClientMessage,
+} from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -595,6 +601,15 @@ describe('a message handed back', () => {
     await wait()
     expect(field.textContent).toBe('make it like this ')
     expect(chips()).toHaveLength(1)
+  })
+
+  it('has no file for Creatify, which the box has a switch for', async () => {
+    await draw()
+    await back(`chat-${made}`, {
+      parts: [{ text: 'make a poster' }, { file: { name: 'Creatify', path: CREATIFY_PATH } }],
+    })
+    expect(field.textContent).toBe('make a poster')
+    expect(chips()).toHaveLength(0)
   })
 
   it('goes after what was typed there, also after a restart', async () => {
