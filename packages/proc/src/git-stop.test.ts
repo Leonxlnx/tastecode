@@ -56,6 +56,20 @@ describe('a git that is still running when killTree gives up', () => {
     expect(beats()).toBe(then)
   })
 
+  // A clone: the folder it made is removed next, and its half stayed when git still held it.
+  it('answers one stopped for its silence only once git has ended too', async () => {
+    const answered = vi.fn()
+    const running = runGit(slow, { cwd: root, quietMs: 3_000 })
+    running.then(answered, answered)
+    await vi.waitFor(() => expect(killTree).toHaveBeenCalledOnce(), { timeout: 30_000 })
+    await goesOn(beats())
+    expect(answered).not.toHaveBeenCalled()
+
+    const [child] = stopped()
+    await reallyStop(child!)
+    await expect(running).rejects.toMatchObject({ timedOut: true })
+  })
+
   it('does not hold up a command that ran into its time limit', async () => {
     const { signal } = new AbortController()
     await expect(runGit(slow, { cwd: root, signal, timeoutMs: 500 })).rejects.toMatchObject({
