@@ -484,6 +484,17 @@ export function clean(markup: string): SVGSVGElement | null {
 }
 
 /**
+ * Waits for the parts of the app's font a diagram's letters are in. The font comes in parts, each
+ * loaded when a letter of it is first shown (Cyrillic, Greek, Polish); a label measured before
+ * that is measured in the font standing in for it, and is wider in its shape than it was given.
+ */
+const lettersLoaded = (font: string, source: string) =>
+  document.fonts?.load(`13px ${font}`, source).then(
+    () => {},
+    () => {},
+  )
+
+/**
  * Draws a source in the given look. Resolves with the SVG (a copy to put in the page), or
  * 'failed' when it doesn't parse or can't be drawn: then the source is shown as it is.
  */
@@ -511,6 +522,7 @@ export function drawDiagram(
     document.body.append(desk)
     try {
       const mermaid = await load()
+      await lettersLoaded(inks.font, source)
       mermaid.initialize(configFor(look, inks, width))
       const handed = protectLabels(source)
       if (!(await mermaid.parse(handed, { suppressErrors: true }))) {

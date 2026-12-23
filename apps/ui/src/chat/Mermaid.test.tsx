@@ -331,6 +331,27 @@ describe('a mermaid block in a reply', () => {
     expect(document.querySelector('.f-mermaid-desk')).toBeNull()
   })
 
+  it('is drawn only once the letters it uses are loaded: its labels are measured in the app font', async () => {
+    let loaded = () => {}
+    const load = vi.fn(() => new Promise<void>((done) => (loaded = done)))
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load } })
+    try {
+      await show('```mermaid\ngraph LR\n  A[\u0420\u0430\u0437\u043c\u0435\u0440]-->B\n```')
+      expect(load).toHaveBeenCalledWith(
+        expect.stringMatching(/^13px \S/),
+        expect.stringContaining('\u0420\u0430\u0437\u043c\u0435\u0440'),
+      )
+      expect(drawn.renders).toBe(0)
+      loaded()
+      for (let i = 0; i < 5; i++)
+        await act(async () => new Promise((done) => setTimeout(done, 0)))
+      expect(drawn.renders).toBe(1)
+      expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
   it('leaves a plain code block with an ASCII drawing as it is', async () => {
     const ascii = '```\n+---+   +---+\n| A |-->| B |\n+---+   +---+\n```'
     await show(ascii)
