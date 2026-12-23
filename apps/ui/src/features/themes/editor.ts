@@ -17,8 +17,10 @@ import {
   previewTheme,
   restoreSelection,
   saveTheme,
+  themeById,
   themesView,
 } from './store'
+import { forgetUnsaved, keepUnsaved, unsavedPictures, unsavedTheme } from './unsaved'
 
 /** What stands beside the editor: the New chat page, or a chat and code made up to look at. */
 export type Scene = 'start' | 'chat' | 'code'
@@ -46,6 +48,8 @@ export type EditorView = {
   scene: Scene
   /** Made just now and not saved yet: closed without saving, nothing of it stays. */
   fresh: boolean
+  /** Opened by itself, with changes the app quit with: the page stays the one it is. */
+  resumed: boolean
   dirty: boolean
   canUndo: boolean
   canRedo: boolean
@@ -81,6 +85,7 @@ type Open = {
   sceneChosen: boolean
   /** For a new theme, what was chosen before it was made. */
   fresh: ThemeSelection | undefined
+  resumed: boolean
   busy: boolean
   /** What was asked for, done once it is said what becomes of the changes. */
   leaving: (() => void) | undefined
@@ -124,6 +129,16 @@ function rest() {
   open.rested = read(open)
   preview(open.rested, open.steps[open.at]!.blobs)
   tell(open.rested)
+  remember()
+}
+
+/** Keeps what is not saved for the next start, in case the app quits now: nobody is asked then. */
+function remember() {
+  if (!open) return
+  if (!changed(open)) return forgetUnsaved()
+  const { id, known, fresh } = open
+  const { blobs, ...step } = open.steps[open.at]!
+  keepUnsaved({ ...step, id, known, fresh }, blobs)
 }
 
 /** The page is still being drawn after the last change of a drag, and what came meanwhile. */
@@ -176,6 +191,7 @@ function tell(theme = view?.theme) {
           file: open.steps[open.at]!.file,
           scene: open.scene,
           fresh: open.fresh !== undefined,
+          resumed: open.resumed,
           dirty: changed(open),
           canUndo: open.at > 0,
           canRedo: open.at < open.steps.length - 1,
@@ -240,13 +256,42 @@ function begin(theme: Theme, file: ThemeFile): Open {
     scene: 'start',
     sceneChosen: false,
     fresh: undefined,
+    resumed: false,
     busy: false,
     leaving: undefined,
     failed: undefined,
     outside: false,
     off: onThemes(heard),
   }
+  addEventListener('pagehide', remember)
   return open
+}
+
+/** Opens the editor again with the changes the app quit with, if there are any. */
+export async function resumeEditor(): Promise<void> {
+  const kept = unsavedTheme()
+  if (!kept || open) return
+  const [theme, blobs] = await Promise.all([themeById(kept.id), unsavedPictures(kept)])
+  if (open) return
+  if (!theme) {
+    // Gone, and they with it. A server that has not answered yet says nothing of the kind.
+    if (themesView().state.known) forgetUnsaved()
+    return
+  }
+  const file = editable(theme)
+  if (!file) return
+  const { file: edited, programs, pictures, look } = kept
+  const at = begin(theme, file)
+  const step: Step = { file: edited, programs, pictures, blobs, look }
+  // A new theme may have been left as it was made.
+  if (JSON.stringify([edited, programs]) !== JSON.stringify([file, theme.programs]))
+    at.steps = [at.saved, step]
+  at.at = at.steps.length - 1
+  at.fresh = kept.fresh
+  at.resumed = true
+  at.outside = kept.known !== at.known
+  at.rested = read(at)
+  show()
 }
 
 /** A name nobody has yet: "My Pines", then "My Pines 2". */
@@ -450,6 +495,7 @@ export async function saveEditor(): Promise<boolean> {
     at.busy = false
     if (open === at) {
       tell()
+      remember()
       heard()
     }
   }
@@ -458,6 +504,8 @@ export async function saveEditor(): Promise<boolean> {
 function end() {
   if (!open) return
   clearTimeout(open.rest)
+  removeEventListener('pagehide', remember)
+  forgetUnsaved()
   open.off()
   open = undefined
 }
