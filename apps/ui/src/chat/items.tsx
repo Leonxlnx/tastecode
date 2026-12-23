@@ -1475,7 +1475,7 @@ export function Question({
         ))}
       </div>
       <div className="yl-q__tray">
-        <span className="yl-tl__q">{trayWords(item.questions, quick)}</span>
+        <span className="yl-tl__q">{trayWords(item.questions, quick, own)}</span>
         <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
           Skip
         </button>

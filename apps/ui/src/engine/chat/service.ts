@@ -1546,6 +1546,7 @@ export function createChatService(deps: {
     /** Its number among the chat's messages. */
     number: number,
     steer = false,
+    ahead = false,
   ) {
     let started: string | undefined = chat.thread
     let owed = true
@@ -1585,6 +1586,7 @@ export function createChatService(deps: {
         // Plan mode goes as asked: the server refuses it for a source that can't plan, rather
         // than the message running as one that may change files.
         ...(setup.plan ? { plan: true } : {}),
+        ...(ahead ? { ahead: true } : {}),
       })
       chat.asking = true
       chat.stopAsked = undefined
@@ -1802,7 +1804,8 @@ export function createChatService(deps: {
       working(target.thread, true)
     }
     const steer = message.steer === true
-    target.chain = target.chain.then(() => deliver(target, id, parts, setup, number, steer))
+    const ahead = message.ahead === true
+    target.chain = target.chain.then(() => deliver(target, id, parts, setup, number, steer, ahead))
   }
 
   /* ---------- What else the window asks ---------- */

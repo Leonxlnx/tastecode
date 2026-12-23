@@ -4598,6 +4598,8 @@ export class Orchestrator {
      * the chat's computer-use permission when the prompt starts as a turn.
      */
     origin: ApprovalClient = 'unknown',
+    /** Before the prompts that wait for the user, not behind them (`thread.sendTurn`). */
+    ahead = false,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     // The user prompted a sub-agent's chat from the Agents tab: its run may reopen.
     // Read from the store, since a released child is not attached until it resumes.
@@ -4608,14 +4610,20 @@ export class Orchestrator {
     // An agent whose program exits before it has started (or resumed) is named, with where
     // to look; the chat's agent is read when it fails, as a move may have changed it.
     const submit = () =>
-      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId, origin).catch(
-        (error: unknown) => {
-          const stored = this.#store.thread(threadId)
-          throw stored
-            ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
-            : error
-        },
-      )
+      this.#submitTurn(
+        threadId,
+        text,
+        attachments,
+        options,
+        clientSubmissionId,
+        origin,
+        ahead,
+      ).catch((error: unknown) => {
+        const stored = this.#store.thread(threadId)
+        throw stored
+          ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
+          : error
+      })
     return this.trackSubmission(threadId, () => {
       const signIn =
         thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
@@ -4669,6 +4677,7 @@ export class Orchestrator {
     options: TurnOptions,
     clientSubmissionId: string | undefined,
     origin: ApprovalClient = 'unknown',
+    ahead = false,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
@@ -4685,6 +4694,7 @@ export class Orchestrator {
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
+    const first = ahead && this.#queueWaitsForUser(threadId)
     if (!sentBeforeAStop) this.#releaseHeldQueue(threadId, 'a new prompt')
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
@@ -4780,7 +4790,13 @@ export class Orchestrator {
       }
       this.#store.enqueueQueuedTurn({ ...queuedTurn, threadId })
       // Where it came from is what this server saw on this request, never the id it carries.
-      queue.push(origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn)
+      const entry: QueuedTurnEntry =
+        origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn
+      if (first) {
+        // In the database too: the next start reads the order from there.
+        for (const _waiting of queue) this.#store.moveQueuedTurn(threadId, queuedTurn.id, 'up')
+        queue.unshift(entry)
+      } else queue.push(entry)
       this.#retainQueueEntries(threadId, queue)
       this.#notifyQueue(threadId)
       if (!this.#activeTurns.has(threadId) && !this.#startingTurns.has(threadId)) {
@@ -6592,7 +6608,8 @@ export class Orchestrator {
    * The edits card and its Undo read a turn's diff, which only some agents
    * report. For the others it is what changed in the checkout since the
    * checkpoint the turn started from, unless another chat wrote in the same
-   * checkout meanwhile: its changes would then count as this turn's.
+   * checkout meanwhile: its changes would then count as this turn's. Either way the folder is
+   * snapshotted once a turn that wrote files ends, which the next message builds on.
    */
   #noteTurnDiffFromCheckpoint(threadId: string, turnId: string): void {
     const start = this.#turnStartSnapshots.get(threadId)
@@ -6604,7 +6621,27 @@ export class Orchestrator {
     else this.#lastTurnWrittenPaths.delete(threadId)
     if (!start || !reported?.size) return
     const provider = this.#store.thread(threadId)?.provider
-    if (!provider || PROVIDER_CAPABILITIES[provider].turnDiffs) return
+    if (!provider) return
+    const track = (work: Promise<void>) => {
+      const build = work.finally(() => {
+        if (this.#turnDiffBuilds.get(threadId) === build) this.#turnDiffBuilds.delete(threadId)
+      })
+      this.#turnDiffBuilds.set(threadId, build)
+      this.#checkoutAccess.reading(start.repoPath, build)
+    }
+    if (PROVIDER_CAPABILITIES[provider].turnDiffs) {
+      // The restore point of the next message, now that nobody waits for it: with nothing
+      // changed until then, sending only confirms it (takeSnapshot). A prompt already in the
+      // queue takes its own at once.
+      if (!this.#hasQueuedTurns(threadId))
+        track(
+          takeSnapshot(start.repoPath).then(
+            () => undefined,
+            () => undefined,
+          ),
+        )
+      return
+    }
     if (this.#recordedTurnDiffs.get(threadId)?.turnId === turnId) return
     // Only the files the agent said it changed: the user may have edited
     // others meanwhile, and Undo must never revert those. A file changed only
@@ -6617,10 +6654,7 @@ export class Orchestrator {
       return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? [relative] : []
     })
     if (files.length === 0 || files.length > MAX_CHECKPOINT_TURN_DIFF_FILES) return
-    const build = this.#recordTurnDiffFromCheckpoint(threadId, turnId, start, files).finally(() => {
-      if (this.#turnDiffBuilds.get(threadId) === build) this.#turnDiffBuilds.delete(threadId)
-    })
-    this.#turnDiffBuilds.set(threadId, build)
+    track(this.#recordTurnDiffFromCheckpoint(threadId, turnId, start, files))
   }
 
   /**

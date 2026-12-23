@@ -319,6 +319,15 @@ describe('a hit of the palette', () => {
     expect(current()?.startContainer.nodeValue).toBe('login two')
   })
 
+  it('marks the place in a chat that comes up with it, not only in the one on the screen', async () => {
+    await history(turns)
+    await act(async () => askFind('c1', 'login', '', 't2'))
+    await draw()
+    await wait(400)
+    expect(count()).toBe('3/3')
+    expect(current()?.startContainer.nodeValue).toBe('login two')
+  })
+
   it('waits for the turn when it is one of the earlier ones', async () => {
     const late = [asked('u3', 'login'), ended(3)]
     await history(late, { older: true })

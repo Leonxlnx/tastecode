@@ -377,6 +377,37 @@ describe('waiting messages', () => {
     ])
   })
 
+  it('sent ahead, it asks the server to go before what waits, and is not steered', async () => {
+    const { service, asked } = engine({
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: true }),
+      'thread.sendTurn': (params: { clientSubmissionId: string; text: string }) => ({
+        queued: true,
+        queuedTurn: queued(params.clientSubmissionId, params.text),
+      }),
+      'thread.steerQueuedTurn': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const say = (text: string, ahead?: boolean) =>
+      service.handle({
+        type: 'chat.send',
+        chat: 'th-1',
+        parts: [{ text }],
+        setup,
+        ...(ahead ? { ahead } : {}),
+      })
+    say('Continue where you left off.', true)
+    say('my own words')
+    await wait()
+    const sent = asked('thread.sendTurn') as { text: string; ahead?: boolean }[]
+    expect(sent.map(({ text, ahead }) => [text, ahead])).toEqual([
+      ['Continue where you left off.', true],
+      ['my own words', undefined],
+    ])
+    expect(asked('thread.steerQueuedTurn')).toEqual([])
+  })
+
   it('sent to steer, it goes to the agent at once where the chat can take that', async () => {
     let canSteer = true
     const { service, transport, asked } = engine({

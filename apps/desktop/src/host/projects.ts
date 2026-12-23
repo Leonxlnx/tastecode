@@ -41,8 +41,10 @@ const windowsRefuses = (name: string) =>
 
 function badName(name: string) {
   if (!name.trim()) return 'Give it a name.'
-  if (/[/\\:]/.test(name) || name === '.' || name === '..' || name.startsWith('.'))
+  if (/[/\\]/.test(name) || name.startsWith('.'))
     return 'A name can’t start with a dot or have slashes in it.'
+  // On a Mac too, where the Finder shows a colon as a slash.
+  if (name.includes(':')) return 'A name can’t have a : in it.'
   if (isWindows && windowsRefuses(name)) return 'Windows won’t take that name.'
   if (name.length > 120) return 'That name is too long.'
   return null

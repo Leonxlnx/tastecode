@@ -1,9 +1,10 @@
 /**
  * The groups of parallel runs the window shows (the right panel's Runs): read from the
  * server's `runGroups.list` for one folder, read again two seconds after the last answer
- * while a run of them still works and the pane is up (only the groups that work), and replaced at once by what Start, Stop and Keep
- * answer. A Start, Stop or Keep that failed may have changed the group before it did, so the
- * groups are read again then. One copy per window, so the chat box and the pane see the same.
+ * while a run of them still works or is being kept and the pane is up (only those groups), and
+ * replaced at once by what Start, Stop and Keep answer. A Start, Stop or Keep that failed may
+ * have changed the group before it did, so the groups are read again then. One copy per window,
+ * so the chat box and the pane see the same.
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRunState } from '@yolren/contracts'
@@ -12,7 +13,13 @@ import { request } from '../../host'
 /** How long after an answer a pane that is up reads the groups again while a run still works. */
 export const POLL_MS = 2_000
 
-type State = { cwd: string | null; groups: readonly ParallelGroup[]; error?: string }
+type State = {
+  cwd: string | null
+  groups: readonly ParallelGroup[]
+  error?: string
+  /** The folder was not read yet: whether it has groups is not known. */
+  unread?: true
+}
 
 let state: State = { cwd: null, groups: [] }
 const listeners = new Set<() => void>()
@@ -29,6 +36,8 @@ const BUSY: ReadonlySet<ParallelRunState> = new Set(['starting', 'working', 'nee
 
 export const runBusy = (state: ParallelRunState) => BUSY.has(state)
 export const groupBusy = (group: ParallelGroup) => group.runs.some((run) => runBusy(run.state))
+/** Something about the group changes by itself: a run works, or one is being kept. */
+const groupMoves = (group: ParallelGroup) => group.keeping === true || groupBusy(group)
 
 /** The folder read last; the late answer for another one must not take its place. */
 let reading: string | null = null
@@ -52,12 +61,12 @@ export async function readGroups(cwd: string, only?: string[]): Promise<void> {
   set({ cwd, groups: [...added, ...known.map((group) => read.get(group.id) ?? group)] })
 }
 
-/** Wait for the runs: the groups that worked when last read, or all after a failed read. */
+/** Wait for the runs: the groups that moved when last read, or all after a failed read. */
 const readWorking = (cwd: string) =>
   readGroups(
     cwd,
     state.cwd === cwd && !state.error
-      ? state.groups.filter(groupBusy).map((group) => group.id)
+      ? state.groups.filter(groupMoves).map((group) => group.id)
       : undefined,
   )
 
@@ -110,7 +119,7 @@ export function useRunGroups(cwd: string | null, active: boolean): State {
     () => state,
   )
   // A read that failed is tried again too, or the pane would stay on what it last knew.
-  const busy = shown.cwd === cwd && (!!shown.error || shown.groups.some(groupBusy))
+  const busy = shown.cwd === cwd && (!!shown.error || shown.groups.some(groupMoves))
   useEffect(() => {
     if (!cwd || !active) return
     void readGroups(cwd)
@@ -131,5 +140,5 @@ export function useRunGroups(cwd: string | null, active: boolean): State {
       timer = undefined
     }
   }, [cwd, active, busy])
-  return shown.cwd === cwd ? shown : { cwd, groups: [] }
+  return shown.cwd === cwd ? shown : { cwd, groups: [], ...(cwd ? { unread: true } : {}) }
 }
