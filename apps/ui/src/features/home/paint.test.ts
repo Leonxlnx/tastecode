@@ -5,6 +5,7 @@ import {
   across,
   along,
   drift,
+  headAt,
   ORDER,
   paintBand,
   remains,
@@ -508,6 +509,15 @@ describe('the light in a band', () => {
     const still = pictureAt(RUN_STILL)
     expect(still.pixels).toEqual(paintBand(band, RUN_STILL).pixels)
     expect(first.pixels).not.toEqual(still.pixels)
+  })
+
+  it('comes to rest in the bend and sets off from there, and is nowhere before and after', () => {
+    expect(headAt(1, true)).toBeCloseTo(RUN_STILL)
+    expect(headAt(0, false)).toBeCloseTo(RUN_STILL)
+    for (let p = 0; p <= 1.9; p += 0.05) {
+      expect(running(p, headAt(0, true))).toBe(0)
+      expect(running(p, headAt(1, false))).toBe(0)
+    }
   })
 
   it('is seen where it is: brighter there than a band at rest, darker away from it', () => {
