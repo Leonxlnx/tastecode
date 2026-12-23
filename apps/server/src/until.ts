@@ -44,8 +44,8 @@ export interface UntilHost {
   stands(threadId: string): Promise<'rests' | 'busy' | 'held'>
   /** Runs the command in the chat's folder; ends it when `signal` says so. */
   run(threadId: string, command: string, signal: AbortSignal): Promise<UntilCheck>
-  /** Sends the chat's agent a prompt, as the user would. */
-  prompt(threadId: string, text: string): Promise<void>
+  /** Sends the chat's agent a prompt, as the user would; `signal` takes back one on its way. */
+  prompt(threadId: string, text: string, signal: AbortSignal): Promise<void>
   /** Puts a line of the app's own into the chat. */
   say(threadId: string, text: string): void
   changed(threadId: string, until: ThreadUntil | null): void
@@ -63,6 +63,8 @@ type Run = {
   since: number
   /** Ends the check under way. */
   check?: AbortController | undefined
+  /** Takes back the prompt under way: until its turn starts nobody sees it in the chat. */
+  prompt?: AbortController | undefined
 }
 
 export class UntilRuns {
@@ -85,7 +87,9 @@ export class UntilRuns {
 
   /** Works towards `command` from now on, in place of what the chat worked towards. */
   set(threadId: string, command: string, rounds = UNTIL_ROUNDS): ThreadUntil {
-    this.#runs.get(threadId)?.check?.abort()
+    const before = this.#runs.get(threadId)
+    before?.check?.abort()
+    before?.prompt?.abort()
     const run: Run = { command, rounds, round: 0, phase: 'working', since: this.#host.now() }
     this.#runs.set(threadId, run)
     this.#keep()
@@ -115,6 +119,7 @@ export class UntilRuns {
     if (!run) return
     run.check?.abort()
     run.check = undefined
+    run.prompt = undefined
     this.#phase(threadId, run, 'working')
   }
 
@@ -181,8 +186,10 @@ export class UntilRuns {
     run.check = undefined
     if (now !== 'rests') return this.#phase(threadId, run, now === 'held' ? 'paused' : 'working')
     this.#phase(threadId, run, 'working', run.round + 1)
+    const prompt = new AbortController()
+    run.prompt = prompt
     try {
-      await this.#host.prompt(threadId, untilPrompt(run, result))
+      await this.#host.prompt(threadId, untilPrompt(run, result), prompt.signal)
     } catch (error) {
       // Stopped while it was on its way, or the agent could not start: it waits for the user.
       if (this.#runs.get(threadId) !== run || this.#disposed) return
@@ -215,6 +222,7 @@ export class UntilRuns {
     const run = this.#runs.get(threadId)
     if (!run) return
     run.check?.abort()
+    run.prompt?.abort()
     this.#runs.delete(threadId)
     this.#keep()
     this.#host.changed(threadId, null)

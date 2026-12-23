@@ -756,6 +756,8 @@ export class Orchestrator {
   /** The chats that work until a command passes. */
   #until: UntilRuns
   #untilWrite: LatestWrite<Array<{ threadId: string; command: string }>>
+  /** The app's prompts towards a command that were stopped before their turn had begun. */
+  #takenBack = new Set<string>()
   /** The chats whose newest prompt asked for a plan only. */
   #planAsked = new Set<string>()
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
@@ -1244,7 +1246,7 @@ export class Orchestrator {
         this.#assertFolderExists(folder)
         return runCheck(command, folder, signal)
       },
-      prompt: (threadId, text) => this.#promptUntil(threadId, text),
+      prompt: (threadId, text, signal) => this.#promptUntil(threadId, text, signal),
       say: (threadId, text) => this.#sayInChat(threadId, text),
       changed: handlers.onUntil ?? (() => {}),
       keep: (runs) => this.#untilWrite.write(runs),
@@ -3804,11 +3806,24 @@ export class Orchestrator {
     if (!stored || stored.ephemeral || stored.closedAt !== undefined)
       throw new Error('This chat is closed.')
     this.#assertFolderExists(this.#repoPath(threadId))
-    return this.#until.set(threadId, command, rounds)
+    const until = this.#until.set(threadId, command, rounds)
+    this.#takeBackQueuedUntil(threadId)
+    return until
   }
 
   stopUntil(threadId: string): void {
     this.#until.stop(threadId)
+    this.#takeBackQueuedUntil(threadId)
+  }
+
+  /** What still waits in the chat's queue for a command the chat no longer works towards goes. */
+  #takeBackQueuedUntil(threadId: string): void {
+    const draining = this.#drainingQueues.get(threadId)
+    if (draining?.queueId.startsWith(UNTIL_PROMPT_PREFIX)) this.#takenBack.add(draining.queueId)
+    const queued = this.#queueEntries(threadId).filter((one) =>
+      one.id.startsWith(UNTIL_PROMPT_PREFIX),
+    )
+    for (const { id } of queued) this.deleteQueuedTurn(threadId, id)
   }
 
   /**
@@ -3837,12 +3852,42 @@ export class Orchestrator {
     )
   }
 
-  /** The app's own prompt towards a command that passes, on the setup the chat shows. */
-  async #promptUntil(threadId: string, text: string): Promise<void> {
+  /**
+   * The app's own prompt towards a command that passes, on the setup the chat shows. Taking the
+   * folder's checkpoint or the chat's session up again can take seconds, in which the user may
+   * stop the work: then it is not sent, and a turn the agent was only beginning ends.
+   */
+  async #promptUntil(threadId: string, text: string, signal: AbortSignal): Promise<void> {
     const { approval: _approval, ...options } = this.#store.threadSettings(threadId)
-    await this.trackSubmission(threadId, () =>
-      this.submitTurn(threadId, text, [], options, `${UNTIL_PROMPT_PREFIX}${crypto.randomUUID()}`),
-    )
+    const id = `${UNTIL_PROMPT_PREFIX}${crypto.randomUUID()}`
+    const takeBack = () => this.#takenBack.add(id)
+    signal.addEventListener('abort', takeBack, { once: true })
+    try {
+      const sent = await this.trackSubmission(threadId, () =>
+        this.submitTurn(threadId, text, [], options, id),
+      )
+      if (!sent.queued) await this.#endTakenBack(threadId, id, sent.turnId)
+    } catch (error) {
+      // What the user wrote meanwhile waits behind it.
+      if (this.#takenBack.has(id)) void this.#drainQueue(threadId)
+      throw error
+    } finally {
+      signal.removeEventListener('abort', takeBack)
+      this.#takenBack.delete(id)
+    }
+  }
+
+  /** Keeps a prompt from the agent that was stopped on its way there. */
+  #refuseTakenBack(submissionId: string | undefined): void {
+    if (submissionId !== undefined && this.#takenBack.has(submissionId))
+      throw new Error('The work towards the command was stopped.')
+  }
+
+  /** Ends the turn of a prompt that was stopped while the agent was beginning it. */
+  async #endTakenBack(threadId: string, submissionId: string, turnId: string): Promise<void> {
+    const entry = this.#threads.get(threadId)
+    if (entry && this.#takenBack.has(submissionId) && this.#activeTurnIds.get(threadId) === turnId)
+      await this.#endRunningTurn(threadId, entry)
   }
 
   /** A line of the app's own between turns. */
@@ -4436,6 +4481,8 @@ export class Orchestrator {
     this.#touchThreadRuntime(threadId)
     if (!this.#sideParents.has(threadId) && !this.#subagentParents.has(threadId))
       this.#wakeForActivity(threadId)
+    const submissionId = submission?.id
+    this.#refuseTakenBack(submissionId)
     const panicGeneration = this.#panicGeneration
     const pendingStart = this.#beginTurnStart(threadId, submission, planMode)
     this.#addSidebarStatus(this.#startingTurns, threadId)
@@ -4526,6 +4573,7 @@ export class Orchestrator {
               threadId,
               continuation ? await this.#promptWithEarlierChat(threadId, prompt) : prompt,
             )
+      this.#refuseTakenBack(submissionId)
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
@@ -4762,6 +4810,7 @@ export class Orchestrator {
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
+    this.#refuseTakenBack(clientSubmissionId)
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
     // Refused now rather than when the queue reaches it.
     planModeFor(options.plan, this.#threads.get(threadId)?.session.capabilities.plan)
@@ -6461,6 +6510,7 @@ export class Orchestrator {
       if (this.#activeTurnIds.get(threadId) === turnId) {
         this.#addSidebarStatus(this.#activeTurns, threadId)
       }
+      await this.#endTakenBack(threadId, next.id, turnId)
       // Completion can arrive before the provider acknowledges the send. Its
       // drain was blocked by this dispatch, so retry after releasing the latch.
       drainNext = draining.completedTurnId === turnId && !this.isTurnRunning(threadId)
@@ -6477,6 +6527,10 @@ export class Orchestrator {
           // An empty cached array can be evicted while the send is pending.
           // Restore from storage so newer queued prompts remain visible.
           this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), next])
+          if (this.#takenBack.has(next.id)) {
+            this.deleteQueuedTurn(threadId, next.id)
+            drainNext = true
+          }
           if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
           if (failed === undefined) this.#notifyQueue(threadId)
           else {
@@ -6493,6 +6547,7 @@ export class Orchestrator {
           : 'queued turn ended after acceptance or cancellation',
       )
     } finally {
+      this.#takenBack.delete(next.id)
       if (this.#drainingQueues.get(threadId) === draining) {
         this.#drainingQueues.delete(threadId)
         this.#pruneIdleThreadRuntimes()
