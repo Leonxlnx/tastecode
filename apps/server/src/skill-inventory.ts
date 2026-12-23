@@ -2,12 +2,15 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { Skill, SkillDiscoveryError, SkillScope } from '@harness/contracts'
+import { staysOnThisComputer } from './network-links.js'
 
 export const LOCAL_SKILL_CAPABILITIES = {
   inventory: true,
   configure: false,
   install: false,
 } as const
+
+const UNREADABLE = 'Skill folder could not be read'
 
 export function userSkillsDir(home = os.homedir()): string {
   return path.join(home, '.agents', 'skills')
@@ -21,8 +24,8 @@ export async function listLocalSkills(
   projectPath: string,
   options: { userSkillsDir?: string } = {},
 ): Promise<{ skills: Skill[]; errors: SkillDiscoveryError[] }> {
-  const roots: Array<{ dir: string; scope: SkillScope }> = [
-    { dir: projectSkillsDir(projectPath), scope: 'project' },
+  const roots: Array<{ dir: string; scope: SkillScope; project?: string }> = [
+    { dir: projectSkillsDir(projectPath), scope: 'project', project: projectPath },
     { dir: options.userSkillsDir ?? userSkillsDir(), scope: 'user' },
   ]
   const skills: Skill[] = []
@@ -30,7 +33,7 @@ export async function listLocalSkills(
   const seen = new Set<string>()
 
   for (const root of roots) {
-    const listed = await listSkillsIn(root.dir, root.scope)
+    const listed = await listSkillsIn(root.dir, root.scope, root.project)
     errors.push(...listed.errors)
     for (const skill of listed.skills) {
       const key = skillKey(skill)
@@ -55,14 +58,24 @@ export function mergeSkills(primary: Skill[], extra: Skill[]): Skill[] {
   return merged
 }
 
+/**
+ * `project`: the opened folder these skills came with. A link in it is only followed to a place
+ * on this computer; the links in the user's own skill folder are the user's.
+ */
 export async function listSkillsIn(
   root: string,
   scope: SkillScope,
+  project?: string,
 ): Promise<{ skills: Skill[]; errors: SkillDiscoveryError[] }> {
   const skills: Skill[] = []
   const errors: SkillDiscoveryError[] = []
+  const checkLinks = async (location: string) => {
+    if (project === undefined || (await staysOnThisComputer(location, project))) return
+    throw new Error(UNREADABLE)
+  }
   let entries: string[]
   try {
+    await checkLinks(root)
     entries = await readdir(root)
   } catch (error) {
     if (isMissing(error)) return { skills, errors }
@@ -75,6 +88,7 @@ export async function listSkillsIn(
     const dir = path.join(root, entry)
     let info: Awaited<ReturnType<typeof stat>>
     try {
+      await checkLinks(dir)
       info = await stat(dir)
     } catch (error) {
       if (isMissing(error)) continue
@@ -86,6 +100,7 @@ export async function listSkillsIn(
     const skillFile = path.join(dir, 'SKILL.md')
     let markdown: string
     try {
+      await checkLinks(skillFile)
       const file = await stat(skillFile)
       if (!file.isFile()) continue
       markdown = await readFile(skillFile, 'utf8')
@@ -176,5 +191,5 @@ function isMissing(error: unknown): boolean {
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : 'Skill folder could not be read'
+  return error instanceof Error ? error.message : UNREADABLE
 }
