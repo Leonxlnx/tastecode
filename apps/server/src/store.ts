@@ -57,6 +57,8 @@ import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
 import {
+  HISTORY_INDEX_COMPLETE_KEY,
+  HISTORY_ORDER_COMPLETE_KEY,
   HISTORY_RUNS_TABLE,
   HistoryOrder,
   historyRunCollector,
@@ -77,6 +79,12 @@ import { orderedTurnId } from './provider-history-order.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
 import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
+import {
+  parseDomainEvent,
+  searchableEntry,
+  userSubmissionItemId,
+  type SearchableEntry,
+} from './event-rows.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
@@ -345,10 +353,6 @@ const RESTART_INTERRUPTION_MESSAGE = `Turn interrupted: ${PRODUCT_NAME} restarte
 
 // v2 bounds indexed tool output; the rebuild shrinks rows written before the bound.
 const SEARCH_INDEX_VERSION = 'session_search_v2'
-// A long command or tool result is found by its command, its opening output or
-// its final lines. Indexing a whole log duplicates it into the full-text index.
-const SEARCH_OUTPUT_HEAD_CHARACTERS = 12 * 1024
-const SEARCH_OUTPUT_TAIL_CHARACTERS = 4 * 1024
 const USAGE_INDEX_VERSION = 'usage_events_v1'
 const INBOX_INDEX_VERSION = 'inbox_events_v2'
 const USER_SUBMISSION_INDEX_VERSION = 'user_submission_items_v1'
@@ -363,11 +367,8 @@ const TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION = 'token_count_replay_snapshots_v1'
 // row above this sequence was written by another build, or by this one just
 // before a crash, and may be missing from the index.
 const HISTORY_INDEX_THROUGH_SETTING = 'history_index_through_v1'
-// A `history_keys` row with this key marks a thread whose index covers every row.
-const HISTORY_INDEX_COMPLETE_KEY = ''
-// The same two for `history_runs`, which a build with only the history index does not write.
+// The same for `history_runs`, which a build with only the history index does not write.
 const HISTORY_ORDER_THROUGH_SETTING = 'history_order_through_v1'
-const HISTORY_ORDER_COMPLETE_KEY = 'runs'
 /** Which rows each complete mark vouches for. */
 const HISTORY_INDEX_MARKS = [
   [HISTORY_INDEX_THROUGH_SETTING, HISTORY_INDEX_COMPLETE_KEY],
@@ -963,7 +964,6 @@ type SearchResultRow = {
 }
 type EventRow = { seq: SqliteInteger; thread_id: string; at: SqliteInteger; payload: string }
 type ThreadPayloadRow = { thread_id: string; payload: string }
-type SearchableEntry = { turnId: string; createdAt?: number | undefined; text: string }
 type ActiveLifecycleRow = { woke_at: SqliteInteger | null; keep_active: SqliteInteger }
 type RecoveryMutation =
   | { kind: 'start'; eventType: string; lifecycleKey: string; reopens?: true }
@@ -6717,28 +6717,6 @@ export class Store {
   }
 }
 
-/**
- * What search finds of an event: messages and commands. Tool calls and errors
- * stay out: their text is raw JSON or an engine's error, listed as if it were a
- * message, and opening such a hit found nothing the chat draws.
- */
-function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
-  if (event.type !== 'item.completed') return undefined
-  const { item } = event
-  const text =
-    item.type === 'message'
-      ? item.text
-      : item.type === 'command'
-        ? [item.command, item.text].filter(Boolean).join('\n')
-        : undefined
-  if (!text?.trim()) return undefined
-  return {
-    turnId: item.turnId,
-    createdAt: item.createdAt,
-    text: item.type === 'message' ? text : boundedSearchText(text),
-  }
-}
-
 export type ProviderHistoryEntry = { key: string; event: DomainEvent }
 
 /** How long work on a long chat runs before other requests get a turn. */
@@ -6769,24 +6747,6 @@ const LONG_STEP = new RegExp(
   `^\\{"type":"(item\\.(?:started|completed))","item":\\{"id":${JSON_TEXT},"turnId":${JSON_TEXT}`,
 )
 const LONG_DIFF = new RegExp(`^\\{"type":"diff\\.updated","turnId":${JSON_TEXT}`)
-
-function boundedSearchText(text: string): string {
-  if (text.length <= SEARCH_OUTPUT_HEAD_CHARACTERS + SEARCH_OUTPUT_TAIL_CHARACTERS) return text
-  let headEnd = SEARCH_OUTPUT_HEAD_CHARACTERS
-  if (isHighSurrogate(text.charCodeAt(headEnd - 1))) headEnd -= 1
-  let tailStart = text.length - SEARCH_OUTPUT_TAIL_CHARACTERS
-  if (isHighSurrogate(text.charCodeAt(tailStart - 1))) tailStart += 1
-  return `${text.slice(0, headEnd)}\n…\n${text.slice(tailStart)}`
-}
-
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff
-}
-
-function userSubmissionItemId(event: DomainEvent): string | undefined {
-  if (event.type !== 'item.started' && event.type !== 'item.completed') return undefined
-  return event.item.type === 'message' && event.item.role === 'user' ? event.item.id : undefined
-}
 
 function recoveryMutation(event: DomainEvent): RecoveryMutation | undefined {
   switch (event.type) {
@@ -7316,48 +7276,6 @@ function toQueuedTurn(row: QueuedTurnRow): StoredQueuedTurn | undefined {
     intent: queuedTurnIntent(row.intent),
     ...(payload.channel ? { channel: payload.channel } : {}),
   }
-}
-
-/**
- * Read one stored event without letting a row this build cannot interpret
- * deny the rest of the log. The table is shared across builds: a payload a
- * newer version wrote fails this schema, and the row becomes a tombstone —
- * still stored, skipped by every reader.
- */
-function parseDomainEvent(serialized: string, context: string): DomainEvent | undefined {
-  let value: unknown
-  try {
-    value = JSON.parse(serialized)
-  } catch {
-    console.warn(`[store] ${context}: skipped a stored event with malformed JSON`)
-    return undefined
-  }
-  // item.delta stays hand-checked: hundreds a second and zod never sees them.
-  if (value !== null && typeof value === 'object') {
-    const event = value as Record<string, unknown>
-    if (
-      event.type === 'item.delta' &&
-      typeof event.turnId === 'string' &&
-      typeof event.itemId === 'string' &&
-      typeof event.textDelta === 'string'
-    ) {
-      return {
-        type: 'item.delta',
-        turnId: event.turnId,
-        itemId: event.itemId,
-        textDelta: event.textDelta,
-      }
-    }
-  }
-  const parsed = DomainEventSchema.safeParse(value)
-  if (parsed.success) return parsed.data
-  const type =
-    value !== null && typeof value === 'object' ? (value as { type?: unknown }).type : undefined
-  console.warn(
-    `[store] ${context}: skipped a stored event this build cannot read` +
-      (typeof type === 'string' ? ` (type '${type}')` : ''),
-  )
-  return undefined
 }
 
 const USAGE_COUNTERS = [
