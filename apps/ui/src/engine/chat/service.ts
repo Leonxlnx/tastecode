@@ -49,7 +49,7 @@ import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
-import { createLocal } from './local'
+import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import { createReview } from './review'
@@ -395,6 +395,13 @@ export function createChatService(deps: {
   function working(threadId: string, on: boolean) {
     if (sending(lives, threadId, on)) tellList()
   }
+
+  // Another window started a side chat, or read or marked a chat: this one's list says so too.
+  deps.kept.onWritten?.((key) => {
+    if (key !== null && !LOCAL_KEYS.has(key)) return
+    local.reload()
+    tellList()
+  })
 
   // Settled chats by themselves count as put away, or not (the sidebar's mode changed).
   places.subscribe(tellList)

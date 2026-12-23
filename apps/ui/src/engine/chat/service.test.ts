@@ -183,6 +183,43 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('a second window of the app', () => {
+  it('lists a side chat the other one started as a side chat, under the same id', async () => {
+    const kept = memory()
+    const heard: ((key: string | null) => void)[] = []
+    const main = engine({}, { ...kept, onWritten: (listener) => void heard.push(listener) })
+    main.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      main
+        .of('chat.list')
+        .at(-1)
+        ?.chats.map((chat) => chat.id),
+    ).toContain('th-2')
+
+    const side = engine(
+      { 'thread.start': () => ({ threadId: 'th-2' }), 'thread.sendTurn': () => ({}) },
+      kept,
+    )
+    side.service.handle({ type: 'chat.watch' })
+    await wait()
+    side.service.handle({
+      type: 'chat.send',
+      chat: 'ui-side',
+      parts: [{ text: 'What is this folder?' }],
+      setup: { agent: 'codex', model: 'gpt-5.5', effort: 'low', mode: 'ask' },
+      cwd: 'E:/work/app',
+      kind: 'side',
+    })
+    await wait()
+    for (const listener of heard) listener('tastecode.ui.chatKinds')
+    await wait()
+    const chats = main.of('chat.list').at(-1)!.chats
+    expect(chats.find((chat) => chat.id === 'ui-side')?.kind).toBe('side')
+    expect(chats.some((chat) => chat.id === 'th-2')).toBe(false)
+  })
+})
+
 describe('chat.watch', () => {
   it('lists the server’s chats, newest first, once the projects are known', async () => {
     const { service, of } = engine()

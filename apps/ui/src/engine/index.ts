@@ -177,6 +177,10 @@ function pageStorage(): Kept {
           // Full or refused: it lasts until the window closes.
         }
       },
+      onWritten: (listener) =>
+        globalThis.addEventListener?.('storage', (event) => {
+          if (event.storageArea === storage) listener(event.key)
+        }),
     }
   } catch {
     return memory()
