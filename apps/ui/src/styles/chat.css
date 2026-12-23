@@ -220,6 +220,11 @@ html[data-render='soft'] .yl-thread__scroll {
   min-height: 0;
 }
 
+/* The tasks first, down to their head: the queue's line with Send next now stays readable. */
+.yl-thread__dock > .yl-thread__plan {
+  flex-shrink: 20;
+}
+
 .yl-thread__dock :is(.yl-plan, .yl-queue) {
   display: flex;
   flex-direction: column;

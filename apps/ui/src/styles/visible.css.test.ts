@@ -26,6 +26,8 @@ describe('the rows over the chat box', () => {
     const cards = rule(chat, '.yl-thread__dock > :is(.yl-thread__plan, .yl-thread__queue)')
     expect(cards).toMatch(/flex-shrink:\s*1/)
     expect(cards).toMatch(/min-height:\s*0/)
+    // The tasks before the queue, whose line with Send next now would be cut in half.
+    expect(rule(chat, '.yl-thread__dock > .yl-thread__plan')).toMatch(/flex-shrink:\s*20/)
   })
 
   it('leave some of the chat in sight', () => {
@@ -56,9 +58,12 @@ describe('a one-line code block', () => {
   })
 
   it('covers the line where Wrap and Download come over it', () => {
-    expect(rule(code, '.yl-md__code[data-one]:is(:hover, :focus-within) > .f-code-bar')).toMatch(
-      /background:\s*inherit/,
-    )
+    const bar = rule(code, '.yl-md__code[data-one]:is(:hover, :focus-within) > .f-code-bar')
+    expect(bar).toMatch(/background:\s*inherit/)
+    // Each group of lines is a layer of its own, drawn over the bar unless the bar is raised.
+    expect(rule(code, '.f-code-g')).toMatch(/contain:[^;]*paint/)
+    expect(bar).toMatch(/z-index:\s*1/)
+    expect(rule(code, '.yl-md__code[data-one]')).toMatch(/isolation:\s*isolate/)
   })
 })
 

@@ -41,7 +41,14 @@
   display: none;
 }
 
+/* Over the line, not under it: each group of lines is a layer of its own (`.f-code-g`), drawn
+   after the bar otherwise. */
+.yl-md__code[data-one] {
+  isolation: isolate;
+}
+
 .yl-md__code[data-one]:is(:hover, :focus-within) > .f-code-bar {
+  z-index: 1;
   background: inherit;
 }
 
