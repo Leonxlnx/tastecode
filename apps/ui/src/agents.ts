@@ -263,11 +263,29 @@ export function tightest(account: AgentAccount): AgentLimit | undefined {
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const day = new Intl.DateTimeFormat(undefined, { weekday: 'long' })
+const dated = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+/** From this many days ahead a weekday alone reads as this week's, so the date is said. */
+const WEEKDAY_DAYS = 6
+
+/** The calendar days from `now` to `date`, whatever the clocks did in between. */
+function daysAhead(date: Date, now: number) {
+  const from = new Date(now)
+  const midnight = (one: Date) => Date.UTC(one.getFullYear(), one.getMonth(), one.getDate())
+  return (midnight(date) - midnight(from)) / 86_400_000
+}
 
 export function when(at: number, now = Date.now()) {
   const date = new Date(Math.round(at / 60_000) * 60_000)
-  const sameDay = new Date(now).toDateString() === date.toDateString()
-  return sameDay ? clock.format(date) : `${day.format(date)} ${clock.format(date)}`
+  const days = daysAhead(date, now)
+  if (days === 0) return clock.format(date)
+  if (days >= WEEKDAY_DAYS) return dated.format(date)
+  return `${day.format(date)} ${clock.format(date)}`
 }
 
 export function resets(at: number | undefined, now = Date.now()) {
