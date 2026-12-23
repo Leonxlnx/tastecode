@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { DomainEvent, ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
@@ -662,6 +670,60 @@ describe('provider history integration', () => {
     ).toEqual([['/tmp/attachments/a-image.jpg']])
   })
 
+  it('keeps a picture of a saved prompt as a file, the same one when the chat is read again', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'pictures-'))
+    try {
+      const withPicture = (events: DomainEvent[]) =>
+        events.map((event) =>
+          event.type === 'item.completed' && event.item.role === 'user'
+            ? {
+                ...event,
+                item: {
+                  ...event.item,
+                  attachments: ['data:image/png;base64,iVBORw0KGgo=', '/work/notes.txt'],
+                },
+              }
+            : event,
+        )
+      const { history, source, hooks } = setup()
+      Object.assign(hooks, { attachmentsDir: folder })
+      vi.mocked(source.read).mockResolvedValue(withPicture(transcript('native', 'Answer')))
+      await history.refresh()
+      const id = 'external:codex:native'
+      await history.load(id)
+      const [prompt] = messages(id)
+      const [picture, notes] = prompt!.attachments!
+      expect(path.dirname(path.dirname(picture!))).toBe(folder)
+      expect(readFileSync(picture!).toString('base64')).toBe('iVBORw0KGgo=')
+      expect(notes).toBe('/work/notes.txt')
+
+      const seq = store.lastSeq(id)
+      vi.mocked(source.list).mockResolvedValue([{ ...metadata(), revision: 'later' }])
+      await history.refresh()
+      await history.load(id)
+      expect(source.read).toHaveBeenCalledTimes(2)
+      expect(store.lastSeq(id)).toBe(seq)
+    } finally {
+      rmSync(folder, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('knows a prompt again whose PDF the provider saved the bytes of', () => {
+    const withFile = (events: DomainEvent[], attachment: string) =>
+      events.map((event) =>
+        event.type === 'item.completed' && event.item.role === 'user'
+          ? { ...event, item: { ...event.item, attachments: [attachment] } }
+          : event,
+      )
+    const saved = withFile(transcript('native', 'Answer'), 'data:application/pdf;base64,JVBE')
+    const shown = (attachment: string) =>
+      importedEvents(saved, 'local', withFile(transcript('local', 'Answer'), attachment)).filter(
+        ({ event }) => event.type === 'item.completed',
+      )
+    expect(shown('/work/plan.pdf')).toHaveLength(0)
+    expect(shown('/work/plan.png')).toHaveLength(2)
+  })
+
   it('recognizes a steer that the provider saved as a turn of its own', async () => {
     store.addThread({
       id: 'local',
@@ -1187,15 +1249,17 @@ describe('provider history integration', () => {
       title: 'My design',
     })
     for (const event of transcript('native', 'Clean design progress')) store.append('native', event)
-    const merge = store.mergeProviderHistory.bind(store)
+    const merge = store.mergeProviderHistoryInSlices.bind(store)
     let failed = false
-    vi.spyOn(store, 'mergeProviderHistory').mockImplementation((threadId, revision, entries) => {
-      if (threadId === duplicateId && !failed) {
-        failed = true
-        throw new Error('disk is full')
-      }
-      return merge(threadId, revision, entries)
-    })
+    vi.spyOn(store, 'mergeProviderHistoryInSlices').mockImplementation(
+      async (threadId, ...rest) => {
+        if (threadId === duplicateId && !failed) {
+          failed = true
+          throw new Error('disk is full')
+        }
+        return merge(threadId, ...rest)
+      },
+    )
     await history.refresh()
     expect(failed).toBe(true)
     expect(messages(duplicateId).map((item) => item.text)).toContain('Internal phase output')
@@ -1815,7 +1879,7 @@ describe('provider history integration', () => {
       title: 'Existing',
     })
     for (const event of transcript('local-turn', 'Newer', 90000)) store.append('local', event)
-    const localPositions = store.localHistory('local').map(({ seq }) => seq)
+    const localPositions = (await store.localHistory('local')).map(({ seq }) => seq)
     const { history } = setup()
     await history.refresh()
     await history.load('local')
@@ -1823,8 +1887,313 @@ describe('provider history integration', () => {
     expect(
       replay.flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : [])),
     ).toEqual(['Hello', '**Bold**\n\n```ts\nconst x = 1\n```', 'Hello', 'Newer'])
-    expect(store.localHistory('local').map(({ seq }) => seq)).toEqual(localPositions)
+    expect((await store.localHistory('local')).map(({ seq }) => seq)).toEqual(localPositions)
     expect(replay.at(-1)!.seq).toBe(store.lastSeq('local'))
+  })
+
+  describe('of a provider that saves no times', () => {
+    const MINUTE = 60_000
+    /** A saved session as its reader gives it: turns in order, times spread over its life. */
+    const session = (prompts: Array<string | { text: string; files: string[] }>, end: number) => ({
+      metadata: { ...metadata(), updatedAt: end, revision: `r${prompts.length}:${end}` },
+      events: prompts.flatMap((prompt, index): DomainEvent[] => {
+        const { text, files } = typeof prompt === 'string' ? { text: prompt, files: [] } : prompt
+        const at = 1000 + Math.round(((end - 1000) * index) / prompts.length)
+        const turn = `native:${index}`
+        const base = { turnId: turn, type: 'message' as const, status: 'completed' as const }
+        return [
+          {
+            type: 'turn.started',
+            turn: { id: turn, threadId: 'native', status: 'running', createdAt: at },
+          },
+          {
+            type: 'item.completed',
+            item: {
+              ...base,
+              id: turn,
+              role: 'user',
+              text,
+              createdAt: at,
+              ...(files.length ? { attachments: files } : {}),
+            },
+          },
+          {
+            type: 'item.completed',
+            item: {
+              ...base,
+              id: `${turn}-0`,
+              role: 'assistant',
+              text: `${text}: done`,
+              createdAt: at,
+            },
+          },
+          { type: 'turn.completed', turnId: turn, status: 'completed' },
+        ]
+      }),
+    })
+    function chat(first: ReturnType<typeof session>) {
+      const { history, source } = setup([first.metadata])
+      source.timesEstimated = true
+      const saves = async (next: ReturnType<typeof session>, id: string) => {
+        vi.mocked(source.list).mockResolvedValue([next.metadata])
+        vi.mocked(source.read).mockResolvedValue([transcript()[0]!, ...next.events])
+        await history.refresh()
+        await history.load(id)
+      }
+      return { saves }
+    }
+    /** A turn this app ran, as its own log has it. */
+    const ran = (id: string, text: string, at: number, attachments?: string[]) => {
+      for (const event of transcript(id, `${text}: done`, at))
+        if (event.type === 'item.completed' && event.item.role === 'user')
+          store.append('local', {
+            ...event,
+            item: { ...event.item, text, ...(attachments ? { attachments } : {}) },
+          })
+        else if (event.type !== 'thread.started') store.append('local', event)
+    }
+    const addLocal = () => {
+      store.addProject(process.cwd())
+      store.addThread({
+        id: 'local',
+        provider: 'codex',
+        providerSessionId: 'native',
+        projectPath: process.cwd(),
+        title: 'Ours',
+      })
+    }
+    const asked = (id: string) =>
+      messages(id).flatMap((item) => (item.role === 'user' ? [item.text] : []))
+
+    it('shows a turn it ran itself once, however long after the one before it', async () => {
+      addLocal()
+      ran('first', 'The footer', 1000)
+      ran('second', 'And the header', 1000 + 30 * MINUTE, ['/work/shot.png', '/work/plan.md'])
+      ran('third', 'Again', 1000 + 31 * MINUTE)
+      const saved = session(
+        [
+          'The footer',
+          { text: 'And the header', files: ['/work/plan.md'] },
+          'Again',
+          'From the terminal',
+          'Again',
+        ],
+        1000 + 90 * MINUTE,
+      )
+      await chat(saved).saves(saved, 'local')
+      expect(asked('local')).toEqual([
+        'The footer',
+        'And the header',
+        'Again',
+        'From the terminal',
+        'Again',
+      ])
+    })
+
+    it('shows a turn taken elsewhere where it happened, between two of its own', async () => {
+      addLocal()
+      ran('first', 'One', 1000)
+      ran('third', 'Three', 1000 + 30 * MINUTE)
+      const saved = session(['One', 'Two', 'Three'], 1000 + 31 * MINUTE)
+      await chat(saved).saves(saved, 'local')
+      expect(asked('local')).toEqual(['One', 'Two', 'Three'])
+    })
+
+    describe('that was restored', () => {
+      const noted = (text: string) => `${RESTORE_CONTEXT_NOTICE}${text}`
+      /** Goes back to where the chat had `prompts` prompts, as Restore does. */
+      const restore = (prompts: number) => {
+        const ends = store
+          .history('local')
+          .filter(({ event }) => event.type === 'turn.completed')
+          .map(({ seq }) => seq)
+        return store.saveRestoreUndo('local', ends[prompts - 1]!, 'commit')
+      }
+      const later = () => Date.now() + MINUTE
+
+      it('shows a withdrawn prompt that was sent again once, without the note', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        ran('second', 'And the header', 1000 + MINUTE)
+        restore(1)
+        ran('again', 'And the header', later())
+        const saved = session(
+          ['The footer', 'And the header', noted('And the header')],
+          later() + MINUTE,
+        )
+        await chat(saved).saves(saved, 'local')
+        expect(asked('local')).toEqual(['The footer', 'And the header'])
+        expect(store.providerHistories()[0]!.loadedRevision).toBe(saved.metadata.revision)
+      })
+
+      it('leaves a withdrawn turn out however much later the chat went on', async () => {
+        addLocal()
+        // Between its neighbours the withdrawn turn would be placed after the restore.
+        ran('first', 'The footer', Date.now() - 2 * MINUTE)
+        ran('second', 'And the header', Date.now() - MINUTE)
+        restore(1)
+        ran('third', 'Only the colour', later() + 300 * MINUTE)
+        const prompts = ['The footer', 'And the header', noted('Only the colour')]
+        const saved = session(prompts, later() + 301 * MINUTE)
+        const { saves } = chat(saved)
+        await saves(saved, 'local')
+        expect(asked('local')).toEqual(['The footer', 'Only the colour'])
+        // What is written elsewhere after that is new.
+        await saves(session([...prompts, 'From the terminal'], later() + 400 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'Only the colour', 'From the terminal'])
+      })
+
+      it('shows the last of a prompt tried again and again', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const prompts = ['The footer', 'Make it blue']
+        ran('try-0', 'Make it blue', 1000 + MINUTE)
+        for (let attempt = 1; attempt < 4; attempt += 1) {
+          restore(1)
+          ran(`try-${attempt}`, 'Make it blue', later() + attempt * MINUTE)
+          prompts.push(noted('Make it blue'))
+        }
+        ran('next', 'Now the header', later() + 10 * MINUTE)
+        prompts.push('Now the header')
+        const { saves } = chat(session(prompts, later() + 11 * MINUTE))
+        await saves(session(prompts, later() + 11 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'Make it blue', 'Now the header'])
+
+        // The same once a later part of the chat was tried again too.
+        restore(2)
+        ran('next-again', 'Now the header', later() + 20 * MINUTE)
+        prompts.push(noted('Now the header'))
+        await saves(session(prompts, later() + 21 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'Make it blue', 'Now the header'])
+      })
+
+      it('leaves withdrawn turns out of a chat that went on elsewhere', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const seen = ['The footer', 'From the terminal']
+        const { saves } = chat(session(seen, 1000 + MINUTE))
+        await saves(session(seen, 1000 + MINUTE), 'local')
+        ran('second', 'And the header', 1000 + 2 * MINUTE)
+        restore(1)
+        const prompts = [...seen, 'And the header']
+        // Saved once more after the restore, with nothing new in it.
+        await saves(session(prompts, later()), 'local')
+        expect(asked('local')).toEqual(['The footer'])
+        // No prompt from here follows the restore, so none carries its note.
+        prompts.push('From the terminal', 'And the header')
+        await saves(session(prompts, later() + MINUTE), 'local')
+        const went = ['The footer', 'From the terminal', 'And the header']
+        expect(asked('local')).toEqual(went)
+
+        ran('third', 'And the font', later() + 2 * MINUTE)
+        prompts.push(noted('And the font'), 'And the header')
+        await saves(session(prompts, later() + 3 * MINUTE), 'local')
+        expect(asked('local')).toEqual([...went, 'And the font', 'And the header'])
+      })
+
+      it('leaves out what one restore after the other withdrew', async () => {
+        addLocal()
+        const prompts = ['One', 'Two', 'Three']
+        prompts.forEach((text, index) => ran(text, text, 1000 + index * MINUTE))
+        restore(2)
+        ran('Four', 'Four', later())
+        prompts.push(noted('Four'))
+        restore(2)
+        const undo = restore(1)
+        const { saves } = chat(session(prompts, later() + MINUTE))
+        await saves(session(prompts, later() + MINUTE), 'local')
+        expect(asked('local')).toEqual(['One'])
+        await saves(session([...prompts, 'Elsewhere'], later() + 2 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['One', 'Elsewhere'])
+
+        store.saveRestoreUndo('local', store.lastSeq('local'), 'commit')
+        expect(() => store.applyRestoreUndo('local', undo)).toThrow()
+        expect(store.withdrawnPrompts('local').map((item) => item.text)).toEqual([
+          'Two',
+          'Three',
+          'Four',
+        ])
+      })
+
+      it('forgets what a restore withdrew once that is undone', async () => {
+        addLocal()
+        for (const [index, text] of ['One', 'Two', 'Three'].entries())
+          ran(text, text, 1000 + index * MINUTE)
+        restore(2)
+        store.applyRestoreUndo('local', restore(1))
+        expect(store.withdrawnPrompts('local').map((item) => item.text)).toEqual(['Three'])
+        const saved = session(['One', 'Two', 'Three', 'Two'], later() + MINUTE)
+        await chat(saved).saves(saved, 'local')
+        expect(asked('local')).toEqual(['One', 'Two', 'Two'])
+        store.deleteThread('local')
+        expect(store.withdrawnPrompts('local')).toEqual([])
+      })
+
+      it('keeps turns from elsewhere that a restore left, and those of one that was undone', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const first = session(['The footer', 'From the terminal'], 1000 + MINUTE)
+        const { saves } = chat(first)
+        await saves(first, 'local')
+        ran('second', 'And the header', 1000 + 2 * MINUTE)
+        restore(2)
+        ran('third', 'Only the colour', later())
+        const prompts = [
+          'The footer',
+          'From the terminal',
+          'And the header',
+          noted('Only the colour'),
+        ]
+        await saves(session(prompts, later() + MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'From the terminal', 'Only the colour'])
+
+        await saves(session([...prompts, 'Again there'], later() + 2 * MINUTE), 'local')
+        store.applyRestoreUndo('local', restore(3))
+        ran('fourth', 'And the font', later() + 4 * MINUTE)
+        await saves(
+          session([...prompts, 'Again there', noted('And the font')], later() + 5 * MINUTE),
+          'local',
+        )
+        expect(asked('local')).toEqual([
+          'The footer',
+          'From the terminal',
+          'Only the colour',
+          'Again there',
+          'And the font',
+        ])
+      })
+    })
+
+    it('writes only the rows of a turn that was added, and keeps the times of the others', async () => {
+      const id = 'external:codex:native'
+      const prompts = Array.from({ length: 20 }, (_, index) => `Prompt ${index}`)
+      const first = session(prompts, 1000 + 10 * MINUTE)
+      const { saves } = chat(first)
+      await saves(first, id)
+      const before = store.history(id)
+      const at = store.lastSeq(id)
+      await saves(session([...prompts, 'One more'], 1000 + 500 * MINUTE), id)
+      expect(store.lastSeq(id) - at).toBe(4)
+      expect(store.historyRewrittenAfter(id, at)).toBe(false)
+      expect(store.history(id).slice(0, before.length)).toEqual(before)
+      expect(messages(id).at(-1)?.createdAt).toBe(1000 + 500 * MINUTE)
+    })
+  })
+
+  it('replays a turn from its start to its end when its rows were written in another order', () => {
+    const [, start, user, answer, end] = transcript()
+    const replay = orderProviderHistory(
+      [end!, start!, user!, answer!].map((event, seq) => ({
+        seq: seq + 1,
+        event: JSON.parse(JSON.stringify(event).replaceAll('native-turn', 'import:native-turn')),
+      })),
+    )
+    expect(replay.map(({ event }) => event.type)).toEqual([
+      'turn.started',
+      'item.completed',
+      'item.completed',
+      'turn.completed',
+    ])
   })
 
   it('hides a replaced native branch from history and triggers a partial replay reset', async () => {
@@ -1838,7 +2207,7 @@ describe('provider history integration', () => {
     await history.refresh()
     await history.load(id)
     expect(messages(id).map((item) => item.text)).toEqual(['Hello', 'New branch'])
-    expect(store.providerHistoryChangedAfter(id, before)).toBe(true)
+    expect(store.historyRewrittenAfter(id, before)).toBe(true)
   })
 
   it('reads the latest revision when a scan changes metadata during a pending read', async () => {
@@ -1879,12 +2248,12 @@ describe('provider history integration', () => {
       'Hello',
       '**Bold**\n\n```ts\nconst x = 1\n```',
     ])
-    expect(store.localHistory(thread!.id)).toEqual([])
+    expect(await store.localHistory(thread!.id)).toEqual([])
     expect(await history.load(thread!.id)).toBe(false)
     expect(source.read).toHaveBeenCalledTimes(1)
   })
 
-  it('refreshes existing items at new sequence positions without duplicates', async () => {
+  it('refreshes existing items without duplicates', async () => {
     const sessions = [metadata()]
     const { history, source } = setup(sessions)
     await history.refresh()
@@ -1898,7 +2267,7 @@ describe('provider history integration', () => {
     expect(messages(id)).toHaveLength(2)
     expect(messages(id)[1]!.text).toBe('Updated\n\n- item')
     expect(store.history(id, after)).toHaveLength(1)
-    expect(store.localHistory(id)).toEqual([])
+    expect(await store.localHistory(id)).toEqual([])
   })
 
   it('keeps local titles, pins, closed state and deletion across scans and restarts', async () => {
@@ -2374,7 +2743,10 @@ describe('provider history after a restore', () => {
       store.applyRestoreUndo('local', undo)
       expect(store.history('local')).toEqual(before)
       await saved(history)
-      expect(store.history('local')).toEqual(before)
+      // Only the session's new title comes in, as for any chat.
+      const turns = (rows: typeof before) =>
+        rows.filter(({ event }) => event.type !== 'thread.started')
+      expect(turns(store.history('local'))).toEqual(turns(before))
     },
   )
 
@@ -2826,7 +3198,7 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(imported(opening)[0]).toEqual(['user', opening])
   })
 
-  it('reads an imported chat again without changing what it saved', () => {
+  it('reads an imported chat again without changing what it saved', async () => {
     const thread = 'external:claude-code:native'
     store.addThread({
       id: thread,
@@ -2836,6 +3208,7 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     })
     // Continued here: the local log holds a prompt of its own.
     for (const event of typed('continue', 500_000, 'l1')) store.append(thread, event)
+    const local = await store.localHistory(thread)
     /** One read as ProviderHistory makes it, from freshly built native events. */
     const read = () =>
       importedEvents(
@@ -2850,7 +3223,7 @@ describe('a chat that ran in TasteCode before it was imported', () => {
           ...turn('outside', `${DESIGN_FOLLOW_UP_NOTICE}${words}`, 'pineapple', 900_000),
         ],
         thread,
-        store.localHistory(thread).map(({ event }) => event),
+        local.map(({ event }) => event),
       )
     expect(store.mergeProviderHistory(thread, '1', read())).toBe(true)
     const after = store.lastSeq(thread)

@@ -7470,6 +7470,11 @@ button.yl-usage__use {
   cursor: pointer;
 }
 
+.nd button.yl-usage__use[data-active]::before {
+  opacity: 1;
+  scale: 1;
+}
+
 .yl-dd__inuse {
   display: inline-block;
   width: 5px;

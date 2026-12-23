@@ -128,7 +128,7 @@ export class CursorEventMapper {
     } else if (event.subtype === 'completed') {
       const item = this.#tools.get(id) ?? toolItem(id, this.#turnId, name, call.args ?? {})
       this.#tools.delete(id)
-      events.push({ type: 'item.completed', item: { ...item, status: 'completed' } })
+      events.push({ type: 'item.completed', item: { ...item, ...outcome(item, call.result) } })
     }
     return events
   }
@@ -186,7 +186,94 @@ function toolItem(
       path: string(args['path']) || string(args['file_path']) || string(args['filePath']) || name,
     }
   }
-  return { ...base, type: 'tool_call', text: name }
+  // Its input as a line after the name, as every adapter writes a call and history.ts reads one.
+  const input = Object.keys(args).length > 0 ? `\n${JSON.stringify(args)}` : ''
+  return { ...base, type: 'tool_call', text: `${name}${input}` }
+}
+
+/**
+ * The outcomes of a call that failed, as the `*Result` messages in the bundle of cursor-agent
+ * 2026.07.23 name them. Others beside `success`, like an MCP call's `approved`, are none.
+ */
+const FAILED_OUTCOMES = [
+  'failure',
+  'error',
+  'rejected',
+  'timeout',
+  'spawnError',
+  'permissionDenied',
+  'readPermissionDenied',
+  'writePermissionDenied',
+  'fileNotFound',
+  'notFound',
+  'notFile',
+  'fileBusy',
+  'invalidFile',
+  'noSpace',
+  'toolNotFound',
+  'serverNotFound',
+]
+
+/**
+ * How a call ended and what it gave back. A result holds its one outcome under that outcome's
+ * name, at times beside plain fields such as `isBackground`.
+ */
+function outcome(
+  item: Item,
+  value: JsonRpcValue | undefined,
+): Pick<Item, 'status' | 'text' | 'exitCode'> {
+  const result = object(value)
+  const failure = 'success' in result ? undefined : FAILED_OUTCOMES.find((name) => name in result)
+  const given = object(result[failure ?? 'success'])
+  const failed = failure !== undefined || given['isError'] === true
+  const status = failed ? ('failed' as const) : ('completed' as const)
+  const output = failed ? printed(given) || reason(given) : printed(given)
+  if (item.type === 'command') {
+    const code = z.number().int().safeParse(given['exitCode'])
+    return {
+      status,
+      ...(output ? { text: output } : {}),
+      ...(code.success ? { exitCode: code.data } : {}),
+    }
+  }
+  // An edit's row shows the change itself; only why it failed is said in words.
+  if (item.type === 'file_change') return { status, ...(failed && output ? { text: output } : {}) }
+  return { status, ...(output ? { text: `${item.text ?? ''}\n${output}` } : {}) }
+}
+
+/** What a call printed or found: a command's output, a page, a file, an MCP answer. */
+function printed(given: Record<string, JsonRpcValue>): string {
+  const streams = [string(given['stdout']), string(given['stderr'])].filter(Boolean)
+  const blocks = z.array(JsonObjectSchema).safeParse(given['content'])
+  const files = z.array(z.string()).safeParse(given['files'])
+  return (
+    string(given['interleavedOutput']) ||
+    streams.join(streams[0]?.endsWith('\n') ? '' : '\n') ||
+    string(given['content']) ||
+    string(given['markdown']) ||
+    string(given['finalMessage']) ||
+    (blocks.success
+      ? blocks.data
+          .map((block) => string(object(block['text'])['text']))
+          .filter(Boolean)
+          .join('\n')
+      : '') ||
+    (files.success ? files.data.join('\n') : '')
+  )
+}
+
+function reason(given: Record<string, JsonRpcValue>): string {
+  return (
+    string(given['error']) ||
+    string(given['errorMessage']) ||
+    string(given['clientVisibleError']) ||
+    string(given['reason'])
+  )
+}
+
+function object(value: JsonRpcValue | undefined): Record<string, JsonRpcValue> {
+  const parsed = JsonObjectSchema.safeParse(value)
+  return parsed.success ? parsed.data : {}
 }
 
 function string(value: JsonRpcValue | undefined): string {

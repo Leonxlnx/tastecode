@@ -137,6 +137,7 @@ export function IconMenu({
   }
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return
     const steps: Record<string, number> = {
       ArrowLeft: -1,
       ArrowRight: 1,

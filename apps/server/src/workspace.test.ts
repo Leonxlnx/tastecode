@@ -10,6 +10,7 @@ import {
   switchWorkspaceBranch,
   workspaceChanges,
 } from './workspace.js'
+import { hasUncommittedChanges } from './worktree.js'
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -190,6 +191,19 @@ describe('workspace changes', () => {
       changes: ['M file.txt'],
       more: 2,
     })
+  })
+
+  it('leaves out a submodule the repository says to ignore', async () => {
+    const repo = repository()
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repository(), 'lib')
+    git(repo, 'commit', '-m', 'library')
+    writeFileSync(path.join(repo, 'lib', 'file.txt'), 'built\n')
+    expect((await workspaceChanges(repo))?.changes).toEqual(['M lib'])
+    git(repo, 'config', '-f', '.gitmodules', 'submodule.lib.ignore', 'dirty')
+    git(repo, 'commit', '-a', '-m', 'ignore')
+    expect(await workspaceChanges(repo)).toEqual({ branch: 'main', changes: [], more: 0 })
+    // It still counts as work to lose, which is what deleting a checkout asks about.
+    expect(await hasUncommittedChanges(repo)).toBe(true)
   })
 
   it('reads the branch from the status line, whatever follows it', async () => {

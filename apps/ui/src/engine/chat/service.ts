@@ -181,11 +181,18 @@ type Open = {
   sent: boolean
   /** The window asked for it (`chat.open`). */
   wanted: boolean
+  /** Something on screen shows it (`chat.shown`). */
+  shown: boolean
+  /** The server has more of it than is here (`behind`): its new rows are to be read, or, once
+      later events were put on top of what's here, the whole of it. */
+  stale: false | 'tail' | 'whole'
   timer: ReturnType<typeof setTimeout> | undefined
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
   /** Earlier turns are being read. */
   paging: boolean
+  /** The steps being read whole (`chat.whole`). */
+  readingWhole: Set<string>
   /** All of its earlier turns were asked for and aren't here yet. */
   wantAll: boolean
   /** The source it runs on. */
@@ -499,9 +506,12 @@ export function createChatService(deps: {
       unread: false,
       sent: false,
       wanted: false,
+      shown: true,
+      stale: false,
       timer: undefined,
       older: null,
       paging: false,
+      readingWhole: new Set(),
       wantAll: false,
       source: setup.agent,
       settings: {},
@@ -603,6 +613,7 @@ export function createChatService(deps: {
       // The hot path: streamed text, hundreds of pieces a second. A chat that isn't open
       // has nothing to do with it; the sidebar's state doesn't change with it.
       if (!chat) return
+      if (chat.stale) chat.stale = 'whole'
       if (chat.loading) chat.buffer.push({ seq, event })
       else {
         chat.mirror.delta(event.itemId, event.turnId, event.textDelta, seq)
@@ -634,6 +645,7 @@ export function createChatService(deps: {
     // Also while its history is still read: a new chat's first turn can fail that soon.
     if (event.type === 'turn.completed' && event.status === 'failed')
       deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
+    if (chat.stale) chat.stale = 'whole'
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
@@ -681,7 +693,7 @@ export function createChatService(deps: {
   connection.on('providerHistory.changed', ({ threadIds }) => {
     for (const id of threadIds) {
       const chat = threads.get(id)
-      if (chat && !chat.loading) void recover(chat)
+      if (chat) behind(chat)
     }
   })
 
@@ -720,9 +732,11 @@ export function createChatService(deps: {
     if (known) {
       known.wanted = true
       // Being read, or being started: it's sent when there's something to send.
-      if (known.loading) return
-      if (known.unread) void load(known)
-      else sendHistory(known)
+      if (!known.loading) {
+        if (known.unread) void load(known)
+        else sendHistory(known)
+      }
+      looked(known, true)
       return
     }
     const thread = threadOf(ui)
@@ -809,6 +823,7 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     chat.loading = true
+    chat.stale = false
     chat.queueWhileRead = undefined
     try {
       const [history, settings, asked] = await Promise.all([
@@ -827,7 +842,7 @@ export function createChatService(deps: {
       // the newest turn's plan doesn't turn it back on (the tester saw the chip go back to
       // Plan after a switch to Full access in a plan turn).
       if (chat.mirror.planWasChosen) mirror.keepPlanChoice()
-      mirror.replay(history.events)
+      mirror.replay(history.events, history.page?.opening)
       if (history.page) mirror.cursor = Math.max(mirror.cursor ?? 0, history.page.snapshotSeq)
       // What happened while the log was read: only what's after it counts.
       mirror.replay(chat.buffer)
@@ -847,6 +862,7 @@ export function createChatService(deps: {
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
+      if (chat.stale) behind(chat)
       if (chat.wantAll) askOlder(chat, true)
     } catch (error) {
       chat.loading = false
@@ -872,6 +888,25 @@ export function createChatService(deps: {
     }
   }
 
+  /**
+   * The server has more of a chat than is here. It's read now if the chat is looked at (or
+   * something waits for its turn to end), else once it is: a chat that ran on in its agent's own
+   * app was read again every few seconds for the rest of the day, looked at or not. A read under
+   * way may have asked before the change, so another one follows it.
+   */
+  function behind(chat: Open): void {
+    // Events that wait for that read go on top of what it brings, and past what's new.
+    chat.stale ||= chat.buffer.length > 0 ? 'whole' : 'tail'
+    if (chat.loading || (!chat.shown && chat.atRest.length === 0)) return
+    void recover(chat)
+  }
+
+  /** Something on screen shows the chat, or nothing does any more. */
+  function looked(chat: Open, shown: boolean): void {
+    chat.shown = shown
+    if (chat.stale) behind(chat)
+  }
+
   /** After a reconnect: what the chat missed, or the chat read again. */
   function recover(chat: Open): Promise<void> {
     return tracked(chat, recoverNow)
@@ -881,8 +916,9 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
-    if (cursor === undefined || lost || chat.unread) return load(chat)
+    if (cursor === undefined || lost || chat.unread || chat.stale === 'whole') return load(chat)
     chat.loading = true
+    chat.stale = false
     chat.queueWhileRead = undefined
     try {
       const [tail, asked] = await Promise.all([
@@ -901,6 +937,7 @@ export function createChatService(deps: {
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
+      if (chat.stale) behind(chat)
       if (chat.wantAll) askOlder(chat, true)
     } catch {
       // Still no connection: the next one tries again.
@@ -948,11 +985,10 @@ export function createChatService(deps: {
         if (chat.mirror !== mirror) continue
         // The conversation changed under the paging: read it again from its end.
         if (page.reset) return void load(chat)
-        // A page holds whole turns, so it reads on its own.
         const part = new ChatMirror({ cwd: chat.folder, setup: chat.mirror.info.setup, noticeText })
-        part.replay(page.events)
+        part.replay(page.events, page.page?.opening)
         chat.older = page.page?.olderCursor ?? null
-        chat.mirror.prepend(part.history().items, part.info)
+        chat.mirror.join(part)
         if (!chat.wantAll) break
       }
       if (chat.older === null) chat.wantAll = false
@@ -968,6 +1004,7 @@ export function createChatService(deps: {
     chat.thread !== undefined &&
     !chat.loading &&
     !chat.paging &&
+    chat.readingWhole.size === 0 &&
     !chat.mirror.running &&
     !chat.mirror.planWasChosen &&
     chat.mirror.unsaid(true).length === 0 &&
@@ -978,6 +1015,25 @@ export function createChatService(deps: {
     // A Stop the server has not answered: refused, the chat says why.
     lives.get(chat.thread)?.stopping !== true &&
     !(chat.moving || chat.move || chat.account || chat.later)
+
+  /** Reads the steps behind a row that was opened, where the log gave only a part of them. */
+  async function whole(chat: Open, id: string, file: string | undefined): Promise<void> {
+    const threadId = chat.thread
+    if (!threadId) return
+    for (const { row, item } of chat.mirror.shortened(id, file)) {
+      if (chat.readingWhole.has(item)) continue
+      chat.readingWhole.add(item)
+      try {
+        const step = await request('thread.item', { threadId, itemId: item })
+        chat.mirror.whole(row, step.item)
+        flush(chat)
+      } catch {
+        // The row keeps the part it has, and asks again the next time it's opened.
+      } finally {
+        chat.readingWhole.delete(item)
+      }
+    }
+  }
 
   function forget(chat: Open) {
     clearTimeout(chat.timer)
@@ -1856,6 +1912,16 @@ export function createChatService(deps: {
       case 'chat.close': {
         const chat = chats.get(message.chat)
         if (chat && settled(chat)) forget(chat)
+        return
+      }
+      case 'chat.whole': {
+        const chat = chats.get(message.chat)
+        if (chat) void whole(chat, message.item, message.file)
+        return
+      }
+      case 'chat.shown': {
+        const chat = chats.get(message.chat)
+        if (chat) looked(chat, message.shown)
         return
       }
       case 'chat.send':

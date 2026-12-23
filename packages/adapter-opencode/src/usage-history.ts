@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +9,11 @@ import {
   type UsageArchive,
   type UsageHistorySource,
 } from '@harness/proc/usage-archive'
+import { hasTable } from './history.js'
+
+const DATABASE = 'opencode.db'
+/** Where the preview of 2.x kept its chats. OpenCode 2.x copies them into `opencode.db`. */
+const PREVIEW_DATABASE = 'opencode-next.db'
 
 /**
  * OpenCode keeps its message databases in its data directory: OPENCODE_DATA_DIR,
@@ -27,6 +33,7 @@ export const OPENCODE_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageRe
 }
 
 type UsageRow = {
+  id: string
   session_id: string
   time_created: number
   cost: number | null
@@ -41,69 +48,108 @@ type UsageRow = {
 
 /** Reads OpenCode's local message database without touching prompts or credentials. */
 export async function readOpenCodeUsageHistory(filePath: string): Promise<LocalUsageRecord[]> {
+  const rows = usageRows(filePath)
+  const copies = path.join(path.dirname(filePath), DATABASE)
+  if (path.basename(filePath) !== PREVIEW_DATABASE || !existsSync(copies)) return usageRecords(rows)
+  const copied = new Set(usageRows(copies).map((row) => row.id))
+  return usageRecords(rows.filter((row) => !copied.has(row.id)))
+}
+
+/**
+ * The replies a database holds. OpenCode 2.x writes them to `session_message`, older builds
+ * to `message`. Upgrading copies the old ones over under their ids and leaves `message` as it
+ * was, so what is in both counts once; a database 2.x made has no `message`.
+ */
+function usageRows(filePath: string): UsageRow[] {
   const database = new DatabaseSync(filePath, { readOnly: true, allowExtension: false })
   try {
-    const rows = database
-      .prepare(
-        `SELECT session_id,
-                time_created,
-                json_extract(data, '$.cost') AS cost,
-                json_extract(data, '$.tokens.input') AS input_tokens,
-                json_extract(data, '$.tokens.cache.read') AS cached_input_tokens,
-                json_extract(data, '$.tokens.cache.write') AS cache_write_tokens,
-                json_extract(data, '$.tokens.output') AS output_tokens,
-                json_extract(data, '$.tokens.reasoning') AS reasoning_tokens,
-                json_extract(data, '$.modelID') AS model_id,
-                json_extract(data, '$.providerID') AS provider_id
-           FROM message
-          WHERE json_valid(data)
-            AND json_extract(data, '$.role') = 'assistant'
-            AND json_type(data, '$.tokens') = 'object'`,
-      )
-      .all() as UsageRow[]
-
-    const entries = new Map<string, LocalUsageRecord>()
-    for (const row of rows) {
-      const timestamp = dateValue(row.time_created)
-      if (!timestamp || typeof row.session_id !== 'string' || !row.session_id) continue
-      const inputTokens = tokenNumber(row.input_tokens)
-      const cachedInputTokens = tokenNumber(row.cached_input_tokens)
-      const cacheWriteTokens = tokenNumber(row.cache_write_tokens)
-      const rawOutputTokens = tokenNumber(row.output_tokens)
-      const reasoningTokens = tokenNumber(row.reasoning_tokens)
-      const outputTokens = rawOutputTokens + reasoningTokens
-      const providerReportedCostUsd = positiveNumber(row.cost)
-      if (
-        inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens <= 0 &&
-        providerReportedCostUsd <= 0
-      ) {
-        continue
-      }
-
-      const modelId = stringValue(row.model_id)
-      const providerId = stringValue(row.provider_id)
-      const model =
-        providerId && modelId ? `${providerId}/${modelId}` : (modelId ?? 'Unknown model')
-      mergeUsageRecord(entries, {
-        date: localDateKey(timestamp),
-        model,
-        sessionId: row.session_id,
-        longContext: inputTokens + cachedInputTokens + cacheWriteTokens > 272_000,
-        tokens: {
-          uncachedInputTokens: inputTokens,
-          cachedInputTokens,
-          cacheWrite5mInputTokens: cacheWriteTokens,
-          cacheWrite1hInputTokens: 0,
-          outputTokens,
-          reasoningTokens,
-          providerReportedCostUsd,
-        },
-      })
-    }
-    return [...entries.values()]
+    const current = hasTable(database, 'session_message')
+    return [
+      // Shortening a chat is a request of its own there, with its own usage.
+      ...(current
+        ? selectUsage(database, 'session_message', '$.model.id', '$.model.providerID', [
+            `type IN ('assistant', 'compaction')`,
+          ])
+        : []),
+      ...(hasTable(database, 'message') || !current
+        ? selectUsage(database, 'message', '$.modelID', '$.providerID', [
+            `json_extract(data, '$.role') = 'assistant'`,
+            ...(current ? ['id NOT IN (SELECT id FROM session_message)'] : []),
+          ])
+        : []),
+    ]
   } finally {
     database.close()
   }
+}
+
+function selectUsage(
+  database: DatabaseSync,
+  table: 'message' | 'session_message',
+  model: string,
+  provider: string,
+  conditions: string[],
+): UsageRow[] {
+  return database
+    .prepare(
+      `SELECT id,
+              session_id,
+              time_created,
+              json_extract(data, '$.cost') AS cost,
+              json_extract(data, '$.tokens.input') AS input_tokens,
+              json_extract(data, '$.tokens.cache.read') AS cached_input_tokens,
+              json_extract(data, '$.tokens.cache.write') AS cache_write_tokens,
+              json_extract(data, '$.tokens.output') AS output_tokens,
+              json_extract(data, '$.tokens.reasoning') AS reasoning_tokens,
+              json_extract(data, '${model}') AS model_id,
+              json_extract(data, '${provider}') AS provider_id
+         FROM ${table}
+        WHERE json_valid(data)
+          AND json_type(data, '$.tokens') = 'object'
+          AND ${conditions.join(' AND ')}`,
+    )
+    .all() as UsageRow[]
+}
+
+function usageRecords(rows: UsageRow[]): LocalUsageRecord[] {
+  const entries = new Map<string, LocalUsageRecord>()
+  for (const row of rows) {
+    const timestamp = dateValue(row.time_created)
+    if (!timestamp || typeof row.session_id !== 'string' || !row.session_id) continue
+    const inputTokens = tokenNumber(row.input_tokens)
+    const cachedInputTokens = tokenNumber(row.cached_input_tokens)
+    const cacheWriteTokens = tokenNumber(row.cache_write_tokens)
+    const rawOutputTokens = tokenNumber(row.output_tokens)
+    const reasoningTokens = tokenNumber(row.reasoning_tokens)
+    const outputTokens = rawOutputTokens + reasoningTokens
+    const providerReportedCostUsd = positiveNumber(row.cost)
+    if (
+      inputTokens + cachedInputTokens + cacheWriteTokens + outputTokens <= 0 &&
+      providerReportedCostUsd <= 0
+    ) {
+      continue
+    }
+
+    const modelId = stringValue(row.model_id)
+    const providerId = stringValue(row.provider_id)
+    const model = providerId && modelId ? `${providerId}/${modelId}` : (modelId ?? 'Unknown model')
+    mergeUsageRecord(entries, {
+      date: localDateKey(timestamp),
+      model,
+      sessionId: row.session_id,
+      longContext: inputTokens + cachedInputTokens + cacheWriteTokens > 272_000,
+      tokens: {
+        uncachedInputTokens: inputTokens,
+        cachedInputTokens,
+        cacheWrite5mInputTokens: cacheWriteTokens,
+        cacheWrite1hInputTokens: 0,
+        outputTokens,
+        reasoningTokens,
+        providerReportedCostUsd,
+      },
+    })
+  }
+  return [...entries.values()]
 }
 
 async function discoverOpenCodeDatabases(root: string): Promise<UsageArchive<LocalUsageRecord>> {
@@ -121,7 +167,11 @@ async function discoverOpenCodeDatabases(root: string): Promise<UsageArchive<Loc
         // SQLite can append only to the WAL for long stretches. Folding the
         // sidecar into the fingerprint catches new messages without reparsing
         // an unchanged database on every refresh.
-        return usageArchiveFile(filePath, readOpenCodeUsageHistory, [`${filePath}-wal`], true)
+        const companions = [`${filePath}-wal`]
+        // What this one adds depends on what was copied out of it.
+        if (entry.name === PREVIEW_DATABASE)
+          companions.push(path.join(root, DATABASE), path.join(root, `${DATABASE}-wal`))
+        return usageArchiveFile(filePath, readOpenCodeUsageHistory, companions, true)
       }),
   )
   return { available: true, files: files.filter((file) => file !== undefined) }

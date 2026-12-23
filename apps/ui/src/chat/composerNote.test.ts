@@ -91,7 +91,15 @@ describe('askLost', () => {
     expect(askLost('full', 'auto', false)).toBe(false)
   })
 
+  it('is true under Auto-approve, which promises to ask before commands, where nothing asks', () => {
+    expect(askLost('auto', 'auto', false, false)).toBe(true)
+    expect(askLost('auto', 'auto', false, true)).toBe(false)
+    // Full access promises no question.
+    expect(askLost('full', 'full', false, false)).toBe(false)
+  })
+
   it('says nothing while the chip shows Plan', () => {
     expect(askLost('ask', 'auto', true)).toBe(false)
+    expect(askLost('auto', 'auto', true, false)).toBe(false)
   })
 })

@@ -516,8 +516,8 @@ export class PiAdapter extends EventEmitter<Events> {
       return
     }
     if (event.type === 'tool_execution_update' && event.toolCallId) {
-      const text = resultText(event.partialResult)
-      if (text) this.#deltaTool(event.toolCallId, text)
+      const output = resultText(event.partialResult)
+      if (output) this.#updateTool(event.toolCallId, output)
       return
     }
     if (event.type === 'tool_execution_end' && event.toolCallId) {
@@ -582,11 +582,10 @@ export class PiAdapter extends EventEmitter<Events> {
       turnId,
       type: itemType,
       status: 'started',
-      text: name,
-      ...(itemType === 'command' && commandText
-        ? {
-            command: commandText,
-          }
+      ...(itemType === 'command' ? { command: commandText ?? name } : {}),
+      // Its input as a line after the name, as every adapter writes a call and history.ts reads one.
+      ...(itemType === 'tool_call'
+        ? { text: details ? `${name}\n${JSON.stringify(details)}` : name }
         : {}),
       ...(itemType === 'file_change' && filePath
         ? {
@@ -595,14 +594,20 @@ export class PiAdapter extends EventEmitter<Events> {
         : {}),
       createdAt: Date.now(),
     }
-    this.#items.set(`tool:${toolCallId}`, { item, text: '' })
+    this.#items.set(`tool:${toolCallId}`, { item, text: item.text ?? '' })
     this.emit('event', { type: 'item.started', item })
   }
 
-  #deltaTool(toolCallId: string, delta: string): void {
+  /** `output` is everything the call printed so far, not what it printed since. */
+  #updateTool(toolCallId: string, output: string): void {
     const open = this.#items.get(`tool:${toolCallId}`)
     if (!open) return
-    open.text += delta
+    const text = toolText(open.item, output)
+    // Pi drops the beginning of a long output. The finished call brings its text again.
+    if (!text.startsWith(open.text)) return
+    const delta = text.slice(open.text.length)
+    if (!delta) return
+    open.text = text
     this.emit('event', {
       type: 'item.delta',
       turnId: open.item.turnId,
@@ -616,7 +621,8 @@ export class PiAdapter extends EventEmitter<Events> {
     const open = this.#items.get(key)
     if (!open) return
     this.#items.delete(key)
-    const text = open.text || resultText(result) || open.item.text
+    const output = resultText(result)
+    const text = output ? toolText(open.item, output) : open.text
     this.emit('event', {
       type: 'item.completed',
       item: {
@@ -703,6 +709,11 @@ export class PiAdapter extends EventEmitter<Events> {
     }
     this.#pending.clear()
   }
+}
+
+/** A call's row: what it printed, under its name and input when the row has no other place for them. */
+function toolText(item: Item, output: string): string {
+  return item.text ? `${item.text}\n${output}` : output
 }
 
 function resultText(value: JsonRpcValue | undefined): string {

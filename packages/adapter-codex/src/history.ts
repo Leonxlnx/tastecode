@@ -2,10 +2,17 @@ import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { DomainEvent, ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
-import { parseCodexHistory } from './history-transcript.js'
+import { parseCodexTurns } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
-import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
+import {
+  allowedFile,
+  jsonLines,
+  rolloutBase,
+  stateFiles,
+  type RolloutEnd,
+} from './rollout-files.js'
 import { transcriptRecords } from './rollout-records.js'
 import { liveCodexSessions, type CodexLiveCache } from './live-sessions.js'
 import { readCodexSubagentTranscript } from './subagent-transcript.js'
@@ -29,6 +36,18 @@ const INDEXED_STAT_REUSE_MS = 60_000
 // too, so a signature taken this close to a write is checked again next time.
 const RACY_SIGNATURE_MS = 1_000
 
+/** How long a read works before other work gets a turn. */
+const SLICE_MS = 10
+/** Forks of forks and edits of edits, as far as a read follows them. */
+const MAX_LINEAGE = 32
+/**
+ * Which reading of a rollout a revision stands for. A new value makes the server read every
+ * saved chat once more when it is opened, so what an older reader got wrong is replaced: 2
+ * parts older chats into their turns, leaves out prompts the user took back, and shows what a
+ * fork or an edited chat goes on from.
+ */
+const READER = 2
+
 export type CodexHistoryOptions = { codexHome?: string }
 
 /** Reads Codex's local store without starting app-server or changing its files. */
@@ -47,6 +66,8 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
   const results = new Map<string, { inputs: readonly unknown[]; session: ProviderHistorySession }>()
   let stats: { at: number; files: Map<string, SavedFile> } | undefined
   let listing: Promise<ProviderHistorySession[]> | undefined
+  /** Every rollout the last listing found. */
+  let rollouts: string[] = []
   const liveCache: CodexLiveCache = new Map()
 
   async function list(): Promise<ProviderHistorySession[]> {
@@ -82,6 +103,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       const key = rolloutKey(file)
       return byKey.has(key) && !changedKeys.has(key) ? reusable.get(file) : undefined
     })
+    rollouts = files.map(({ file }) => file)
     if (!reusable) stats = { at: now, files: new Map() }
     for (const saved of files) stats!.files.set(saved.file, saved)
     const found = new Map<string, SessionPart[]>()
@@ -144,6 +166,37 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     )
   }
 
+  /**
+   * The rollouts that hold a session's conversation, oldest first, from its own files. One
+   * that goes on from another counts that one up to where it left it, and none of the turns
+   * written there since; else the session's file before it comes first. What a rollout that is
+   * gone held is left out.
+   */
+  async function conversation(own: string[]): Promise<RolloutPart[]> {
+    const result: RolloutPart[] = []
+    const seen = new Set<string>()
+    let next: RolloutPart | undefined = { file: own.at(-1)! }
+    while (next && !seen.has(next.file) && seen.size < MAX_LINEAGE) {
+      const part: RolloutPart = next
+      seen.add(part.file)
+      next = undefined
+      let before = own[own.indexOf(part.file) - 1]
+      let end: RolloutEnd | undefined
+      if (await allowedFile(home, part.file)) {
+        result.unshift(part)
+        const base = await rolloutBase(part.file)
+        if (base) {
+          before = rollouts.find((other) =>
+            path.basename(other).endsWith(`-${base.rolloutId}.jsonl`),
+          )
+          end = base.end
+        }
+      }
+      if (before !== undefined) next = { file: before, ...(end ? { end } : {}) }
+    }
+    return result
+  }
+
   return {
     list() {
       listing ??= list().finally(() => {
@@ -156,14 +209,22 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       // Locators from callers never grant access to arbitrary local files.
       const saved = known.get(session.id)
       if (saved?.internal || !saved?.locator) return []
-      const files = parts.get(session.id)?.map((part) => part.saved.file) ?? [saved.locator]
+      const own = parts.get(session.id)?.map((part) => part.saved.file) ?? [saved.locator]
       const histories: DomainEvent[][] = []
-      for (const [at, file] of files.entries()) {
-        if (!(await allowedFile(home, file))) continue
-        const records = await transcriptRecords(file, options?.localTurnIds)
-        // Turns without an id are numbered per file; later files number their own.
-        const prefix = at === 0 ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
-        histories.push(parseCodexHistory(records, saved, prefix))
+      for (const { file, end } of await conversation(own)) {
+        const records = await transcriptRecords(file, options?.localTurnIds, end)
+        // Turns without an id are numbered per file; other files number their own.
+        const prefix = file === own[0] ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
+        const events: DomainEvent[] = []
+        // A long session takes seconds, and the server answers everyone else meanwhile.
+        let until = performance.now() + SLICE_MS
+        for (const part of parseCodexTurns(records, saved, prefix)) {
+          for (const event of part) events.push(event)
+          if (performance.now() < until) continue
+          await nextTurn()
+          until = performance.now() + SLICE_MS
+        }
+        histories.push(events)
       }
       return joinHistories(histories)
     },
@@ -185,11 +246,14 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       index = undefined
       sidecar = undefined
       stats = undefined
+      rollouts = []
     },
   }
 }
 
 type SessionPart = { saved: SavedFile; session: ProviderHistorySession }
+/** A rollout, or what it held when another one went on from it. */
+type RolloutPart = { file: string; end?: RolloutEnd }
 
 const ROLLOUT_STAMP = /^rollout-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})/
 
@@ -273,6 +337,7 @@ function describeSession(
     revision: createHash('sha256')
       .update(
         JSON.stringify([
+          READER,
           revision,
           session.updatedAt,
           named?.updatedAt ?? 0,

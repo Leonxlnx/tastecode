@@ -119,8 +119,8 @@ watchPlaces((places) => {
         .find((one) => one !== undefined) ?? NO_FOLDER
     set({ project: next.id, branch: next === NO_FOLDER ? state.branch : next.main })
     if (next.opened) void refreshProject(next.id, true)
-  } else if (first && !state.opened.some((one) => one.id === state.project))
-    // Your last pick was one of the server's projects: its branch as it is now.
+  } else if (first)
+    // The branch as it is now, not as it was when the app was last open.
     void refreshProject(state.project, true)
 })
 
@@ -240,9 +240,12 @@ export async function addDroppedFolders(paths: readonly string[]): Promise<strin
   return id
 }
 
-export async function openFolder() {
+/** Asks for a folder and makes it a project. False when none was chosen. */
+export async function openFolder(): Promise<boolean> {
   const path = await pickFolder()
-  if (path) await addFolder(path)
+  if (!path) return false
+  await addFolder(path)
+  return true
 }
 
 /** A project's icon (one of `PROJECT_ICONS`' ids; `folder` or none is the folder) or its

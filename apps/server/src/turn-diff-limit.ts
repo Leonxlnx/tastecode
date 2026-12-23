@@ -11,6 +11,7 @@ export const MAX_TURN_DIFF_CHARS = 4 * 1024 * 1024
  * them (`parseDiff`). No patch has it by itself: a line of a file starts with a space or a sign.
  */
 const LEFT_OUT = /^Lines left out: /m
+const LEFT_OUT_LINE = /^Lines left out: \+(\d+) -(\d+)$/
 /** The lines git writes before a file's first hunk; the names of its files are in them. */
 const HEADER =
   /^(?:(?:diff --git|index|---|\+\+\+|old mode|new mode|new file mode|deleted file mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to) [^\n]*\n)*/
@@ -39,6 +40,12 @@ export function limitTurnDiff(diff: string, limit = MAX_TURN_DIFF_CHARS): string
   // So many files that their names alone are too long: one always stays, to say it was cut.
   while (length > limit && files.length > 1) length -= files.pop()!.length
   return files.join('')
+}
+
+/** The counts of a file whose lines were left out, from the line in their place. */
+export function countsLeftOut(line: string): { added: number; removed: number } | undefined {
+  const counts = LEFT_OUT_LINE.exec(line)
+  return counts ? { added: Number(counts[1]), removed: Number(counts[2]) } : undefined
 }
 
 /** How many lines one file's hunks add and remove; they start at `from`. */

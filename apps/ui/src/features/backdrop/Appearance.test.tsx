@@ -178,6 +178,18 @@ describe('Settings › Appearance', () => {
     expect(vivid.getAttribute('aria-checked')).toBe('false')
   })
 
+  // Motion and Behind chats are switches of their own: a preset used to turn both back.
+  it('leaves Motion and Behind chats as they were set', async () => {
+    localStorage.setItem(
+      'yolren.backdrop',
+      JSON.stringify({ source: 'pattern', still: true, behindChats: true }),
+    )
+    const config = await open()
+    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
+    expect(config.presetOf(config.backdrop())?.id).toBe('streaks')
+    expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
+  })
+
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
     await choose('Pattern')

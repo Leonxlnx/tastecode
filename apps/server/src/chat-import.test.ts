@@ -547,7 +547,7 @@ describe('T3 Code chats', () => {
         .history(id)
         .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : [])),
     ).toEqual(['Fix the header', 'Fixed.'])
-    expect(store.localHistory(id)).toEqual([])
+    expect(await store.localHistory(id)).toEqual([])
     expect((await retry.service.scan()).chats[0]?.imported).toBe(true)
   })
 

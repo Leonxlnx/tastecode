@@ -134,6 +134,38 @@ describe('Settings search field', () => {
     expect(picked.length).toBe(1)
   })
 
+  // 24 matches in a list with room for about ten: the arrow keys went on out of sight.
+  it('keeps the row the arrow keys reach in view, and only then scrolls', () => {
+    const seen: (string | null)[] = []
+    const real = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.textContent)
+    }
+    try {
+      type('sign in')
+      const names = found()
+      press('ArrowDown')
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain(names[1])
+      press('ArrowUp')
+      press('ArrowUp')
+      expect(seen).toHaveLength(3)
+      expect(seen[2]).toContain(names.at(-1))
+      // The pointer chooses a row that is already in view.
+      act(() => {
+        page
+          .querySelectorAll('.yl-set__found [role="option"]')[0]!
+          .dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      })
+      expect(page.querySelector('.yl-set__found [aria-selected="true"]')?.textContent).toBe(
+        names[0],
+      )
+      expect(seen).toHaveLength(3)
+    } finally {
+      Element.prototype.scrollIntoView = real
+    }
+  })
+
   it('clears on Escape first and only then lets Escape do its old work', () => {
     type('theme')
     press('Escape')

@@ -219,6 +219,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             }}
             onKeyDown={(e) => {
               e.stopPropagation()
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Enter') endRename(e.currentTarget.value)
               else if (e.key === 'Escape') endRename(null)
             }}
@@ -1085,7 +1086,7 @@ export function Settings({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
       // A menu or a field of its own takes Escape first.
       if (document.querySelector('.yl-dd:not([data-warm])')) return
       if ((e.target as HTMLElement | null)?.closest?.('input')) {

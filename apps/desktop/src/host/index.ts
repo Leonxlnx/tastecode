@@ -9,7 +9,7 @@ import { spawn, type IPty } from 'node-pty'
 import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
-import { delimiter, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
@@ -22,6 +22,7 @@ import {
   listSimulators,
   openSimulator,
   powerSimulator,
+  readBranches,
   readChanges,
   readForView,
   readPatch,
@@ -44,7 +45,7 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
-import { runGit } from './git'
+import { programFolders, systemProgram } from '@harness/proc/locate'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -60,17 +61,18 @@ const isMac = process.platform === 'darwin'
 
 function terminalShell(): string {
   if (!isWindows) return process.env['SHELL'] ?? '/bin/bash'
-  const has = (dir: string) => {
-    try {
-      lstatSync(join(dir, 'pwsh.exe'))
-      return true
-    } catch {
-      return false
-    }
-  }
-  return (process.env['PATH'] ?? '').split(delimiter).filter(Boolean).some(has)
-    ? 'pwsh.exe'
-    : 'powershell.exe'
+  // By its full path: the terminal opens in a project, where a name could be a file of it.
+  const newest = programFolders(process.env['PATH'] ?? '')
+    .map((dir) => join(dir, 'pwsh.exe'))
+    .find((file) => {
+      try {
+        lstatSync(file)
+        return true
+      } catch {
+        return false
+      }
+    })
+  return newest ?? systemProgram('WindowsPowerShell\\v1.0\\powershell')
 }
 
 const shell = terminalShell()
@@ -78,25 +80,9 @@ const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
 
 const FLUSH_MS = 4
 
-const GIT_TIMEOUT_MS = 4000
-
 function display(path: string) {
   const home = homedir()
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
-}
-
-async function readGit(path: string) {
-  const git = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeout: GIT_TIMEOUT_MS })).stdout.trim()
-  try {
-    const listed = await git('branch', '--format=%(refname:short)')
-    const branches = listed ? listed.split('\n').filter(Boolean) : []
-    const branch = await git('symbolic-ref', '--short', '-q', 'HEAD').catch(() => '')
-    if (branch && !branches.includes(branch)) branches.unshift(branch)
-    return { branch: branch || null, branches }
-  } catch {
-    return { branch: null, branches: [] }
-  }
 }
 
 const isFolder = (path: string) => {
@@ -162,6 +148,8 @@ function serve(port: MessagePortMain): void {
   let unwatch: (() => void) | null = null
   const recording = new Set<string>()
   let stopSignIn: (() => void) | null = null
+  /** The projects being made or cloned, by the id each was asked for with. */
+  const making = new Map<string, { stop: AbortController; made: Promise<void> }>()
   let unwatchProfile: (() => void) | null = null
   let unwatchBackground: (() => void) | null = null
 
@@ -222,7 +210,7 @@ function serve(port: MessagePortMain): void {
       }
       case 'git.read': {
         const { id, path } = message
-        void readGit(path).then((git) =>
+        void readBranches(path).then((git) =>
           send({ type: 'git.info', id, path, display: display(path), ...git }),
         )
         break
@@ -444,20 +432,34 @@ function serve(port: MessagePortMain): void {
         break
       case 'project.create': {
         const { id, parent, name, git } = message
-        void createProject(String(parent), String(name), git === true).then((made) =>
-          send({ type: 'project.made', id, ...made }),
+        const stop = new AbortController()
+        const made = createProject(String(parent), String(name), git === true, stop.signal).then(
+          (made) => {
+            making.delete(id)
+            send({ type: 'project.made', id, ...made })
+          },
         )
+        making.set(id, { stop, made })
         break
       }
       case 'project.clone': {
         const { id, parent, url, name } = message
-        void cloneProject(
+        const stop = new AbortController()
+        const made = cloneProject(
           String(parent),
           String(url),
           typeof name === 'string' ? name : undefined,
-        ).then((made) => send({ type: 'project.made', id, ...made }))
+          stop.signal,
+        ).then((made) => {
+          making.delete(id)
+          send({ type: 'project.made', id, ...made })
+        })
+        making.set(id, { stop, made })
         break
       }
+      case 'project.cancel':
+        making.get(message.id)?.stop.abort()
+        break
       case 'profile.watch':
         unwatchProfile ??= hostProfile().watch((profile) =>
           send({ type: 'profile.state', profile }),
@@ -498,7 +500,12 @@ function serve(port: MessagePortMain): void {
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()
-    const ending = [...terminals.values()].map(endTerminal)
+    // The sheet that waits for a project goes with the window, so nobody would get it.
+    for (const { stop } of making.values()) stop.abort()
+    const ending = [
+      ...[...terminals.values()].map(endTerminal),
+      ...[...making.values()].map(({ made }) => made),
+    ]
     terminals.clear()
     pending.clear()
     return Promise.all(ending)

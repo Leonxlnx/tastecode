@@ -1,20 +1,14 @@
 import type { DiffDecision, DiffFile, DiffHunk, DiffLine, SessionDiff } from '@harness/contracts'
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { captureCli, spawnCli } from '@harness/proc/cli'
+import { GitError, runGit } from '@harness/proc/git'
 import { realpathSync } from 'node:fs'
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
-import { z } from 'zod'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { readFilePatch, readReviewPatches, readWorkingFilePatch } from './review-patches.js'
 import type { Store } from './store.js'
-import { gitEnvironment } from './git-environment.js'
-
-const run = promisify(execFile)
 
 type ParsedHunk = { value: DiffHunk; patch: string }
 type ParsedFile = { value: DiffFile; patch: string; targetId: string; hunks: ParsedHunk[] }
@@ -971,9 +965,8 @@ async function applyUnifiedDiff(
   // what was not undone stays byte for byte; a checkout that needs it (CRLF on disk, LF in the
   // repository) does not apply that way and is tried again as Git would by default.
   let config: string[] = []
-  const apply = (extra: readonly string[]) => {
-    const child = spawnCli(
-      'git',
+  const apply = (extra: readonly string[]) =>
+    runGit(
       [
         ...config,
         'apply',
@@ -985,13 +978,15 @@ async function applyUnifiedDiff(
         '-',
       ],
       // Untranslated, so the checks below can read Git's verbose lines.
-      { cwd: repoPath, env: gitEnvironment({ LC_ALL: 'C' }) },
+      { cwd: repoPath, env: { LC_ALL: 'C' }, timeoutMs: 30_000, input: relative },
+    ).then(
+      ({ stderr }) => ({ code: 0, stderr }),
+      (error: unknown) => {
+        if (error instanceof GitError && typeof error.code === 'number')
+          return { code: error.code, stderr: error.stderr }
+        throw error
+      },
     )
-    const captured = captureCli(child, 30_000)
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(relative)
-    return captured
-  }
   // Git's own reason stays out of the message the user sees, but goes along as the
   // cause, so a log or a failed test says which file and line did not apply.
   const failure = (result: { code: number | null; stderr: string }) =>
@@ -1091,20 +1086,10 @@ function quoteGitPathContent(value: string, quoteUnicode = true): string {
 
 async function git(cwd: string, args: string[]): Promise<string> {
   try {
-    // Sessions that touch a lot of code produce diffs well past Node's 1 MiB
-    // default, and ENOBUFS would break review for exactly those sessions.
-    const { stdout } = await run('git', args, {
-      cwd,
-      env: gitEnvironment(),
-      windowsHide: true,
-      timeout: 20_000,
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    return stdout
+    return (await runGit(args, { cwd })).stdout
   } catch (error) {
-    const parsed = z.object({ stderr: z.string().optional() }).safeParse(error)
-    const stderr = parsed.success ? parsed.data.stderr : undefined
-    throw new Error(stderr?.trim() || (error instanceof Error ? error.message : String(error)))
+    const said = error instanceof GitError ? error.stderr.trim() : ''
+    throw new Error(said || (error instanceof Error ? error.message : String(error)))
   }
 }
 

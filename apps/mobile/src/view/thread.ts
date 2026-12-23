@@ -252,6 +252,37 @@ export function stepRuns(items: readonly Item[]): StepRunView[] {
   return runs
 }
 
+/**
+ * The step whose own words a fold of a row shows, if history sent only a part of them.
+ * `part` names the fold as the screens do: `step:<id>`, or a run's id. Only a thought that
+ * is a run of its own is read by opening its run; another run opens to one line per step.
+ */
+export function partlyShown(row: Row, part: string): string | undefined {
+  if (row.kind !== 'steps') return undefined
+  const alone = part.startsWith('step:')
+    ? undefined
+    : stepRuns(row.items).find((run) => run.id === part)?.steps
+  const id = part.startsWith('step:')
+    ? part.slice('step:'.length)
+    : alone?.length === 1 && alone[0]!.kind === 'thinking'
+      ? alone[0]!.id
+      : undefined
+  const item = row.items.find((entry) => entry.id === id)
+  const cut = item?.shortened
+  if (!item || !cut) return undefined
+  switch (stepKind(item)) {
+    case 'command':
+      return (item.command ? cut.command : cut.text) === undefined ? undefined : id
+    case 'thinking':
+      return cut.text === undefined ? undefined : id
+    case 'agent':
+      return cut.description === undefined && cut.summary === undefined ? undefined : id
+    default:
+      // The phone shows no more of these than their name.
+      return undefined
+  }
+}
+
 /** "Thought", or "Thought for 12s" once it took a second or more, as on the desktop. */
 function thoughtLabel(item: Item): string {
   if (item.durationMs === undefined || item.durationMs < 1000) return 'Thought'

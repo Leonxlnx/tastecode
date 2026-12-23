@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ChatCommand,
   ChatEvent,
@@ -412,6 +412,8 @@ function letGo() {
   const open = { ...state.open }
   for (const id of [...gone, ...talks]) {
     outOfSight.delete(id)
+    // Opened again, a chat counts as shown until the engine is told otherwise.
+    away.delete(id)
     delete open[id]
   }
   for (const id of gone) {
@@ -456,8 +458,24 @@ function subscribeTo(id: string | null) {
   return made
 }
 
-export const useChat = (id: string | null) =>
-  useSyncExternalStore(subscribeTo(id), () => (id ? (state.open[id] ?? BLANK) : BLANK))
+/** How many places on screen show each chat, and the chats the engine was told nothing shows. */
+const places = new Map<string, number>()
+const away = new Set<string>()
+function show(chat: string) {
+  places.set(chat, (places.get(chat) ?? 0) + 1)
+  if (away.delete(chat)) send({ type: 'chat.shown', chat, shown: true })
+  return () => {
+    const left = (places.get(chat) ?? 1) - 1
+    if (left > 0) return void places.set(chat, left)
+    places.delete(chat)
+    away.add(chat)
+    send({ type: 'chat.shown', chat, shown: false })
+  }
+}
+export function useChat(id: string | null) {
+  useEffect(() => (id ? show(id) : undefined), [id])
+  return useSyncExternalStore(subscribeTo(id), () => (id ? (state.open[id] ?? BLANK) : BLANK))
+}
 /*
  * Narrow reads of an open chat for components outside the chat view. `useChat` hands back a
  * new object on every streamed batch; these return a value that only changes when the part
@@ -684,6 +702,11 @@ export function forkChat(chat: string, at: { before: string } | { after: string 
 /** Asks for more of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one. */
 export const olderChat = (chat: string, all = false) =>
   send({ type: 'chat.older', chat, ...(all ? { all } : {}) })
+
+/** Asks for all of a step's text, whose row has only a part of it (`more`); with `file`, for
+    all of what a turn did to one of its files. */
+export const wholeStep = (chat: string, item: string, file?: string) =>
+  send({ type: 'chat.whole', chat, item, ...(file === undefined ? {} : { file }) })
 
 /** How long `wholeChat` waits for a long chat's earlier turns before it gives what came. */
 const WHOLE_WAIT_MS = 15_000
