@@ -66,6 +66,27 @@ describe('the Background tasks tool in the app', () => {
     expect(box.querySelector('.yl-task__stop')).toBeNull()
   })
 
+  it('says that it is stopping one, and why a Stop did nothing', () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b3', description: 'npm start' }] })
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    act(() => root!.render(<TasksPane active={false} />))
+    const press = () =>
+      act(() => box.querySelector<HTMLButtonElement>('[aria-label="Stop npm start"]')!.click())
+    press()
+    expect(box.textContent).toContain('Stopping…')
+    tell({ type: 'tasks.stopFailed', threadId: 'th1', taskId: 'b3', error: 'It did not stop.' })
+    expect(box.querySelector('[role="alert"]')?.textContent).toBe('It did not stop.')
+    expect(box.textContent).not.toContain('Stopping…')
+    // Pressed again, the old reason goes; the task then ends as stopped.
+    press()
+    expect(box.querySelector('[role="alert"]')).toBeNull()
+    tell({ type: 'tasks.list', tasks: [] })
+    expect(box.textContent).toContain('Stopped · just now')
+  })
+
   it('takes one that ended on its own off as finished', () => {
     tell({ type: 'tasks.list', tasks: [{ ...row, id: 'b2', description: 'npm run dev' }] })
     tell({ type: 'tasks.list', tasks: [] })

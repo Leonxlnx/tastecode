@@ -6,6 +6,7 @@ export type ComposerNote =
   | 'example'
   | 'switch-failed'
   | 'folder-gone'
+  | 'no-pictures'
   | 'cant-ask'
   | null
 
@@ -13,13 +14,15 @@ export type ComposerNote =
  * Which note wins when more than one applies: the box has room for one. Git's reason for a
  * refused branch switch comes first: it answers what the user just did, and without it the
  * chip only springs back. It lasts until the next branch pick, as before; the other notes
- * return then. That the agent can't ask first comes last: the chat can still be sent.
+ * return then. That the agent takes no pictures, with one in the box, and that it can't ask
+ * first come last: the chat can still be sent.
  * - `agent`: the model's agent is known and can send it.
  * - `runner`: the agents have named the agent that would run the model.
  * - `example`: the project is an example, with nothing on disk.
  * - `switchFailed`: git refused the branch this new chat's folder was asked to switch to.
  * - `gone`: the project's folder is gone (moved or deleted) as the server last looked: said
  *   before a send, in the words the server answers a send with, over every note but git's.
+ * - `noPictures`: a picture is in the box and the model's agent takes none.
  * - `cantAsk`: the chat's access level promises a question the model's agent can't ask
  *   (`askLost`).
  * - `notInBuild`: the model's agent is one this build doesn't offer (a chat from an older
@@ -33,6 +36,7 @@ export function composerNote(at: {
   runner: boolean
   example: boolean
   switchFailed: boolean
+  noPictures?: boolean
   cantAsk?: boolean
   noAgent?: boolean
   notInBuild?: boolean
@@ -43,6 +47,7 @@ export function composerNote(at: {
   if (!at.agent)
     return at.runner ? 'cant-run' : at.notInBuild ? 'not-in-build' : at.noAgent ? 'no-agent' : null
   if (at.example) return 'example'
+  if (at.noPictures) return 'no-pictures'
   return at.cantAsk ? 'cant-ask' : null
 }
 
@@ -65,9 +70,16 @@ export function askLost(chosen: string, shown: string, plan: boolean, asks = tru
 export const goneFolderNote = (folder: string) =>
   `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
 
+/** Said when /fork has nothing it can copy (no finished turn, or one under way). New. */
+export const CANT_FORK = 'This chat can’t be forked yet.'
+
+/** Said in the box that /clear or /fork took the words to, of files that can't be read. */
+export const leftOutNote = (names: readonly string[]) =>
+  `${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`
+
 /** Said after a send that didn't go because attached files can't be read (outgoing.ts). */
 export const unreadNote = (names: readonly string[]) =>
-  `This message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`
+  `This message wasn’t sent: ${leftOutNote(names)}`
 
 /** What was typed, short enough for a line. */
 const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`

@@ -10,7 +10,9 @@ import { projectFilePath } from './project-file-path.js'
  * (`refuseFileRequest`), so no page reaches another drive, a share on another machine or a
  * folder listing. A page of the chat's folder is served by the app under its own scheme,
  * `syntax-page://<grant>/<page>`, and that scheme serves only plain, visible files inside the
- * page's own folder, each request checked again on the real path, under an opaque origin.
+ * page's own folder, each request checked again on the real path, under an opaque origin. Such a
+ * page has no localStorage or sessionStorage: it gets one in memory that lasts as long as the
+ * page (`STORAGE`).
  */
 export const PAGE_SCHEME = 'syntax-page'
 
@@ -76,8 +78,61 @@ const PAGE_HEADERS = {
   'Cache-Control': 'no-store',
 }
 
+/**
+ * First in every html page: under an opaque origin the first touch of localStorage throws and
+ * ends the page's script. Never allow-same-origin instead: the page could then read its folder.
+ */
+const STORAGE = `<script>(() => {
+  document.currentScript.remove()
+  const storage = () => {
+    const kept = new Map()
+    const api = {
+      getItem: (key) => kept.get(String(key)) ?? null,
+      setItem: (key, value) => void kept.set(String(key), String(value)),
+      removeItem: (key) => void kept.delete(String(key)),
+      clear: () => kept.clear(),
+      key: (index) => [...kept.keys()][index] ?? null,
+      get length() { return kept.size },
+    }
+    return new Proxy(api, {
+      get: (_, key) => (key in api ? api[key] : kept.get(key)),
+      set: (_, key, value) => !!kept.set(String(key), String(value)),
+      has: (_, key) => key in api || kept.has(key),
+      deleteProperty: (_, key) => (kept.delete(key), true),
+      ownKeys: () => [...kept.keys()],
+      getOwnPropertyDescriptor: (_, key) =>
+        kept.has(key)
+          ? { value: kept.get(key), writable: true, enumerable: true, configurable: true }
+          : undefined,
+    })
+  }
+  for (const name of ['localStorage', 'sessionStorage'])
+    try {
+      window[name]
+    } catch {
+      Object.defineProperty(window, name, { value: storage(), configurable: true })
+    }
+})()</script>`
+
+/** What may stand before a page's first element: put any earlier, the script would hide the
+    doctype and the page would be drawn by the rules of old pages. */
+const BEFORE_PAGE = /^(?:\xef\xbb\xbf)?(?:\s|<!--[\s\S]*?-->|<\?[^>]*>)*(?:<!doctype[^>]*>)?/i
+
+/** An html page with STORAGE in front. One in UTF-16 (its first bytes say so) stays as it is. */
+function withStorage(page: Buffer): Buffer {
+  const start = page.subarray(0, 2).toString('hex')
+  if (start === 'fffe' || start === 'feff') return page
+  const at = BEFORE_PAGE.exec(page.toString('latin1'))?.[0].length ?? 0
+  return Buffer.concat([page.subarray(0, at), Buffer.from(STORAGE), page.subarray(at)])
+}
+
 /** A part of a path no page is ever given: a dot-file or dot-folder (.env, .git, .ssh). */
 const hidden = (part: string) => part.startsWith('.')
+
+/** What the Browser shows for an address with no page behind it, instead of an empty window. */
+const NOT_HERE =
+  '<!doctype html><title>Page not found</title><body style="font:14px system-ui;margin:2rem">' +
+  "This page isn't open any more, or its file is gone. Open it from the chat again."
 
 /** How long a page's address waits for its first load before it is dropped. */
 const UNUSED_MS = 120_000
@@ -102,11 +157,13 @@ export function tooWide(root: string, home: string): boolean {
 
 /**
  * The grants: one per page opened, for that page's OWN folder only (not the chat's whole
- * folder), dropped when the tab that showed it closes (`revoke`).
+ * folder), dropped when the tab that showed it closes (`revoke`). While that tab shows the web it
+ * answers nothing (`suspend`), until the tab itself goes back to it (`resume`).
  */
 export class ProjectPages {
   private readonly roots = new Map<string, string>()
   private readonly served = new Set<string>()
+  private readonly suspended = new Set<string>()
 
   constructor(private readonly home: () => string = os.homedir) {}
 
@@ -141,6 +198,16 @@ export class ProjectPages {
   revoke(grant: string): void {
     this.roots.delete(grant)
     this.served.delete(grant)
+    this.suspended.delete(grant)
+  }
+
+  /** The tab that showed a grant's page is on the web now: nothing until it goes back there. */
+  suspend(grant: string): void {
+    this.suspended.add(grant)
+  }
+
+  resume(grant: string): void {
+    this.suspended.delete(grant)
   }
 
   /** What the scheme answers: a plain, not hidden file inside the grant's folder, or 404. */
@@ -152,7 +219,11 @@ export class ProjectPages {
   }): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
-    const missing = () => new Response(null, { status: 404, headers: PAGE_HEADERS })
+    const missing = () =>
+      new Response(request.method === 'HEAD' ? null : NOT_HERE, {
+        status: 404,
+        headers: { ...PAGE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' },
+      })
     let url: URL
     try {
       url = new URL(request.url)
@@ -160,7 +231,7 @@ export class ProjectPages {
       return missing()
     }
     const root = url.protocol === `${PAGE_SCHEME}:` ? this.roots.get(url.hostname) : undefined
-    if (!root) return missing()
+    if (!root || this.suspended.has(url.hostname)) return missing()
     // A request another page made (a web page embedding the address) carries its referrer; the
     // grant's own page sends none (no-referrer), and the app's own load sends none.
     const from = request.referrer || request.headers?.get('referer') || ''
@@ -181,10 +252,12 @@ export class ProjectPages {
       if (path.relative(root, file).split(path.sep).some(hidden)) return missing()
       if (!(await lstat(file)).isFile()) return missing()
       this.served.add(url.hostname)
-      const body = await readFile(file)
+      const type = TYPES.get(extOf(file)) ?? 'application/octet-stream'
+      const content = await readFile(file)
+      const body = type.startsWith('text/html') ? withStorage(content) : content
       const headers = {
         ...PAGE_HEADERS,
-        'Content-Type': TYPES.get(extOf(file)) ?? 'application/octet-stream',
+        'Content-Type': type,
         'Content-Length': String(body.byteLength),
       }
       return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), {

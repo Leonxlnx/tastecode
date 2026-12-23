@@ -4,7 +4,7 @@ import {
   accountOf,
   limitName,
   logoFor,
-  nameOf,
+  shortNameOf,
   settled,
   tightest,
   useAgents,
@@ -46,7 +46,7 @@ const namesOf = (named: Agent[], of: number) =>
 
 const short = (agent: Agent, id: string) => {
   const account = accountOf(agent, id)
-  return account ? nameOf(agent, account).replace(/@.*$/, '') : 'another account'
+  return account ? shortNameOf(agent, account) : 'another account'
 }
 
 function wordsFor(state: Agents, seen: number, now: number): Words | null {

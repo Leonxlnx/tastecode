@@ -38,9 +38,9 @@ export function givenLabel(id: string, label: string | undefined): string | unde
 
 /** What a rename to nothing sends instead (`accounts.rename` needs a label): the label the
     account would have had, which `givenLabel` doesn't count, so it goes back to its address.
-    `position` is its place among the agent's accounts, the default first. */
-export const blankLabel = (id: string, position: number) =>
-  id === DEFAULT_ACCOUNT ? DEFAULT_LABEL : accountLabel(Math.max(2, position + 1))
+    `taken` are the agent's other accounts' labels: one of theirs would be refused. */
+export const blankLabel = (id: string, taken: readonly (string | undefined)[]) =>
+  id === DEFAULT_ACCOUNT ? DEFAULT_LABEL : freeAccountLabel(taken)
 
 /**
  * Why the chat box can't send with the model it shows. The designer's note was "<model> runs
@@ -71,6 +71,11 @@ export function cantRun(
     agent declares it can't ask before it acts, so the chat runs in the most careful mode it
     has. New (S03-09); the Ask first choice comes back with an agent that can ask. */
 export const cantAsk = (agent: string) => `${agent} can’t ask first. It runs without asking.`
+
+/** Said while a picture is in the chat box of an agent that takes none (Pi): the message goes
+    with the picture's name, and where it is on disk, in its words. New. */
+export const noPictures = (agent: string) =>
+  `${agent} takes no pictures here. It gets only their names.`
 
 /** Why the chat box can't send when no agent can take a chat at all (none installed, or none
     signed in) and none is named for the model. New (QA round 10, bug 2). */

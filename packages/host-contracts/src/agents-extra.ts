@@ -65,6 +65,8 @@ export type AgentExtras = {
   login?: 'browser' | 'cli'
   /** Why it can't be used now, in words to show as they are. */
   problem?: string
+  /** Why the last account to be added could not be, until the next try. */
+  addProblem?: string
 }
 
 /** What an account carries beyond the two-agent host's fields. */

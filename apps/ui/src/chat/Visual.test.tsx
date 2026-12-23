@@ -6,7 +6,7 @@ import { chatMarkdown } from './copy-markdown'
 import { Markdown } from './Markdown'
 import { Visual } from './Visual'
 import { MORE } from './VisualKinds'
-import { VisualAnswer } from './visualKit'
+import { VisualAnswer, type VisualReply } from './visualKit'
 import { CORE, MORE_KINDS, parseVisual, visualMarkdown, visualsAsMarkdown } from './visualSpec'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
@@ -428,13 +428,15 @@ describe('new kinds', () => {
 describe('choices', () => {
   const choices = JSON.stringify({ type: 'choices', items: ['Fix it', 'Leave it'] })
   it('sends one answer, shows it, and cannot be pressed again', async () => {
-    const sent: string[] = []
-    page.addEventListener('yl-visual-reply', (e) => sent.push((e as CustomEvent<string>).detail))
+    const sent: VisualReply[] = []
+    page.addEventListener('yl-visual-reply', (e) =>
+      sent.push((e as CustomEvent<VisualReply>).detail),
+    )
     await draw(<Visual source={choices} open={false} />)
     const [first, second] = page.querySelectorAll<HTMLButtonElement>('.yl-vis__choice')
     await act(async () => first!.click())
     await act(async () => second!.click())
-    expect(sent).toEqual(['Fix it'])
+    expect(sent).toEqual([{ text: 'Fix it' }])
     expect(first!.disabled && second!.disabled).toBe(true)
     expect(first!.hasAttribute('data-on')).toBe(true)
   })
@@ -490,8 +492,10 @@ describe('form', () => {
     ],
   })
   it('sends the answers as one reply and closes', async () => {
-    const sent: string[] = []
-    page.addEventListener('yl-visual-reply', (e) => sent.push((e as CustomEvent<string>).detail))
+    const sent: VisualReply[] = []
+    page.addEventListener('yl-visual-reply', (e) =>
+      sent.push((e as CustomEvent<VisualReply>).detail),
+    )
     await draw(<Visual source={form} open={false} />)
     const input = page.querySelector<HTMLInputElement>('.yl-vis__input')!
     const send = page.querySelector<HTMLButtonElement>('.yl-vis__send')!
@@ -504,7 +508,8 @@ describe('form', () => {
     const [, sqlite] = page.querySelectorAll<HTMLButtonElement>('.yl-vis__opt')
     await act(async () => sqlite!.click())
     await act(async () => page.querySelector<HTMLButtonElement>('.yl-vis__send')!.click())
-    expect(sent).toEqual(['Project name: atlas\nDatabase: SQLite'])
+    // The labels are the agent's words, and are sent as such.
+    expect(sent).toEqual([{ text: 'Project name: atlas\nDatabase: SQLite', formReply: true }])
     expect(page.querySelector('.yl-vis__send')).toBeNull()
     expect(page.querySelector<HTMLInputElement>('.yl-vis__input')!.disabled).toBe(true)
   })

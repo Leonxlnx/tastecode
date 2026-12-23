@@ -227,6 +227,13 @@ describe('checkout pull-request contracts', () => {
       remote: 'origin',
     })
     expect(push.result.safeParse({ branch: 'feature/pr-chip' }).success).toBe(false)
+
+    const stop = methods['workspace.stopWrites']
+    expect(stop.params.safeParse({ projectPath: 'D:\\project', threadId: 'th1' }).success).toBe(
+      true,
+    )
+    expect(stop.params.safeParse({ projectPath: '' }).success).toBe(false)
+    expect(stop.result.parse({ stopped: true })).toEqual({ stopped: true })
   })
 
   it('starts a new branch by a plain name only', () => {

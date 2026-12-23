@@ -1,0 +1,103 @@
+// @vitest-environment happy-dom
+import type { HostMessage } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const at = vi.hoisted(() => ({
+  build: undefined as number | undefined,
+  options: {} as { windowsPty?: { buildNumber?: number } },
+  listeners: new Set<(message: HostMessage) => void>(),
+}))
+vi.mock('./host', () => ({
+  host: {
+    available: true,
+    send: () => {},
+    on: (listener: (message: HostMessage) => void) => {
+      at.listeners.add(listener)
+      return () => at.listeners.delete(listener)
+    },
+  },
+  windowsPty: () =>
+    at.build === undefined ? undefined : { backend: 'conpty', buildNumber: at.build },
+}))
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    cols = 80
+    rows = 24
+    options: typeof at.options
+    constructor(options: typeof at.options) {
+      this.options = at.options = { ...options }
+    }
+    attachCustomKeyEventHandler() {}
+    loadAddon() {}
+    open() {}
+    focus() {}
+    write() {}
+    dispose() {}
+    onData() {
+      return { dispose() {} }
+    }
+    onResize() {
+      return { dispose() {} }
+    }
+  },
+}))
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}))
+vi.mock('@xterm/addon-webgl', () => ({
+  WebglAddon: class {
+    onContextLoss() {}
+    dispose() {}
+  },
+}))
+vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
+
+const { Terminal } = await import('./Terminal')
+
+const show = () =>
+  act(async () => {
+    createRoot(document.body.appendChild(document.createElement('div'))).render(<Terminal active />)
+  })
+
+beforeEach(() => {
+  at.build = undefined
+  at.listeners.clear()
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { load: () => Promise.resolve([]) },
+  })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+})
+afterEach(() => vi.unstubAllGlobals())
+
+it('tells the terminal the build of Windows, so a taller one keeps its scrollback', async () => {
+  at.build = 26100
+  await show()
+  expect(at.options.windowsPty).toEqual({ backend: 'conpty', buildNumber: 26100 })
+})
+
+it('tells it later when the host answers only then', async () => {
+  await show()
+  expect(at.options.windowsPty).toEqual({})
+  at.build = 26100
+  const ready = {
+    type: 'ready',
+    platform: 'win32',
+    shell: 'pwsh.exe',
+    windowsBuild: 26100,
+  } as const
+  for (const listener of at.listeners) listener(ready)
+  expect(at.options.windowsPty).toEqual({ backend: 'conpty', buildNumber: 26100 })
+})

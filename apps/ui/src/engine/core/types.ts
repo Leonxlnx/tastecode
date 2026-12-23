@@ -119,4 +119,6 @@ export interface RosterStore {
 export type Kept = {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
+  /** Hear the key another window of the app wrote; null when everything may have changed. */
+  onWritten?(listener: (key: string | null) => void): void
 }

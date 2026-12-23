@@ -46,6 +46,12 @@ describe('composerNote', () => {
     expect(composerNote({ ...ready, cantAsk: true, agent: false })).toBe('cant-run')
     expect(composerNote({ ...ready, cantAsk: true, switchFailed: true })).toBe('switch-failed')
   })
+
+  it('says the agent takes no pictures before that it cannot ask first', () => {
+    expect(composerNote({ ...ready, noPictures: true, cantAsk: true })).toBe('no-pictures')
+    expect(composerNote({ ...ready, noPictures: true, agent: false })).toBe('cant-run')
+    expect(composerNote({ ...ready, noPictures: true, gone: true })).toBe('folder-gone')
+  })
 })
 
 describe('no agent at all', () => {

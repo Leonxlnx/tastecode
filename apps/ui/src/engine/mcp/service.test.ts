@@ -688,6 +688,38 @@ describe('the mcp half of the engine', () => {
     ])
     expect(t.last().signIn).toBeUndefined()
     expect(t.done.at(-1)).toEqual({ type: 'agentMcp.done', id: 'c', ok: true })
+    // The agent may have dropped the sign-in it had: the list says what is left.
+    expect(t.params('mcp.list')).toHaveLength(2)
+  })
+
+  it('cancels a sign-in that gets its login only after the Cancel', async () => {
+    let answer = (_login: unknown) => {}
+    const t = setup((method) => {
+      if (method === 'mcp.list') return list([LINEAR])
+      if (method === 'mcp.startOAuth') return new Promise((resolve) => (answer = resolve))
+      return {}
+    })
+    t.mcp.handle({ type: 'agentMcp.watch', cwd: 'D:\\app' })
+    await settle()
+    const act = (id: string, action: 'signIn' | 'cancelSignIn') =>
+      t.mcp.handle({
+        type: 'agentMcp.do',
+        id,
+        agent: 'codex',
+        cwd: 'D:\\app',
+        server: 'linear',
+        action,
+      })
+    act('i', 'signIn')
+    await settle()
+    act('c', 'cancelSignIn')
+    await settle()
+    expect(t.params('mcp.cancelOAuth')).toEqual([])
+    answer({ loginId: 'login-3', authUrl: 'https://a.example/x' })
+    await settle()
+    expect(t.params('mcp.cancelOAuth')).toMatchObject([{ loginId: 'login-3' }])
+    // Its page is not opened any more.
+    expect(t.done.at(-1)).toEqual({ type: 'agentMcp.done', id: 'i', ok: true })
   })
 
   it('refuses an action for an agent there isn’t', async () => {

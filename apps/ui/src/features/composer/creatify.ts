@@ -75,3 +75,7 @@ export const withCreatify = (parts: ChatPart[]): ChatPart[] => [
   ...parts,
   { file: { name: 'Creatify', path: CREATIFY_PATH } },
 ]
+
+/** The same without its marker, for a box: it has the switch, and no file was attached. */
+export const withoutCreatify = (parts: ChatPart[]): ChatPart[] =>
+  parts.filter((part) => !('file' in part && part.file.path === CREATIFY_PATH))

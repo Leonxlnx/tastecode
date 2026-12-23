@@ -4,6 +4,7 @@ import type {
   DesktopBridge,
   FileEntry,
   HostMessage,
+  PatchExtras,
   SimAction,
   SimInput,
   SimDevice,
@@ -25,12 +26,21 @@ const listeners = new Set<Listener>()
 const queue: ClientMessage[] = []
 let port: MessagePort | null = null
 let shell = ''
+let windowsBuild: number | undefined
 
 export const shellName = () =>
   shell
     .split(/[\\/]/)
     .pop()
     ?.replace(/\.exe$/i, '') || 'shell'
+
+/**
+ * How xterm has to treat a terminal of this computer, once the host said that it runs Windows:
+ * there the system draws the screen again after every change of its size, and a screen that
+ * does not know moves lines out of its scrollback under that drawing, where they are lost.
+ */
+export const windowsPty = () =>
+  windowsBuild === undefined ? undefined : { backend: 'conpty' as const, buildNumber: windowsBuild }
 
 /**
  * The chats and the agents are TasteCode's server's, not the host's: the engine (engine/)
@@ -53,6 +63,8 @@ engine?.on(tell)
  * The host can start over (it crashed and was started again) and hand the page a new port.
  * What it knew is gone with it, so: the terminals that were open are told they've ended, and
  * what was being read when it went (never a write) is asked again, so nothing waits for good.
+ * A read it went down with twice may be what ends it: that one is not asked again. When the
+ * host stays down (the preload's message comes without a port), what can be told so is.
  */
 const READS = new Set<ClientMessage['type']>([
   'git.read',
@@ -71,9 +83,14 @@ const READS = new Set<ClientMessage['type']>([
   'github.status',
   'project.where',
 ])
-/** Reads still unanswered, by their id, or by their type (and folder) for those with none. */
-const reading = new Map<string, ClientMessage>()
+/** Reads still unanswered, by their id, or by their type (and folder) for those with none, and
+    how many hosts have ended over each. */
+const reading = new Map<string, { message: ClientMessage; ended: number }>()
 const terminals = new Set<string>()
+/** The host stays down until something asks for it again. */
+let down = false
+/** Whether the page ever had a port: a new one then takes over from a host that ended. */
+let had = false
 /** The simulator being watched, to watch it again. */
 let watching: ClientMessage | null = null
 /** Whether the page watches the profile, to watch it again. */
@@ -89,34 +106,107 @@ function post(to: MessagePort, message: ClientMessage) {
   else if (message.type === 'sim.watch') watching = message.udid ? message : null
   else if (message.type === 'profile.watch') watchingProfile = true
   else if (message.type === 'background.watch') watchingBackground = true
-  else if (READS.has(message.type)) reading.set(keyOf(message), message)
+  else if (READS.has(message.type)) reading.set(keyOf(message), { message, ended: 0 })
   to.postMessage(message)
+}
+
+const STOPPED = 'Files and Git stopped working. Restart the app to try again.'
+
+/** The answer that says a message failed, for those whose answer can. */
+function failureOf(message: ClientMessage): HostMessage | undefined {
+  switch (message.type) {
+    case 'pty.open':
+      return { type: 'pty.exit', id: message.id, code: -1 }
+    case 'git.read': {
+      const { id, path } = message
+      return { type: 'git.info', id, path, display: path, branch: null, branches: [] }
+    }
+    case 'fs.list':
+      return { type: 'fs.entries', id: message.id, path: message.path, entries: [], error: STOPPED }
+    case 'fs.files':
+      return { type: 'fs.all', id: message.id, path: message.path, files: [] }
+    case 'git.status': {
+      const { id, path } = message
+      const none = { repo: false, root: path, branch: null, files: [] }
+      return { type: 'git.changes', id, ...none, git: 'failed', error: STOPPED }
+    }
+    case 'git.diff':
+      return { type: 'git.patch', id: message.id, patch: null }
+    case 'mcp.list':
+      return { type: 'mcp.list', cwd: message.cwd, servers: [], error: STOPPED }
+    case 'prs.list':
+      return { type: 'prs.list', state: 'failed', prs: [], error: STOPPED }
+    case 'prs.detail':
+      return { type: 'prs.detail', id: message.id, error: STOPPED }
+    default:
+      return undefined
+  }
+}
+
+function endTerminals() {
+  for (const id of terminals) tell({ type: 'pty.exit', id, code: -1 })
+  terminals.clear()
+}
+
+/** For a host that is down: the message is told that it failed, or waits for the next one. */
+function hold(message: ClientMessage) {
+  const failure = down ? failureOf(message) : undefined
+  if (failure) tell(failure)
+  else queue.push(message)
+}
+
+function hostDown() {
+  port?.close()
+  port = null
+  down = true
+  endTerminals()
+  for (const [key, { message }] of reading) {
+    const failure = failureOf(message)
+    if (!failure) continue
+    reading.delete(key)
+    tell(failure)
+  }
+  for (const message of queue.splice(0)) hold(message)
 }
 
 if (window.yolren) {
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.data !== 'yolren:host-port') return
     const [received] = event.ports
-    if (!received) return
+    if (!received) return hostDown()
     const before = port
     port = received
+    down = false
     port.onmessage = (message: MessageEvent<HostMessage>) => {
       // A host that still answers for the engine's families isn't the one to believe.
       if (engine && ours(message.data.type)) return
-      if (message.data.type === 'ready') shell = message.data.shell
-      else if (message.data.type === 'pty.exit') terminals.delete(message.data.id)
+      if (message.data.type === 'ready') {
+        shell = message.data.shell
+        windowsBuild = message.data.windowsBuild
+      } else if (message.data.type === 'pty.exit') terminals.delete(message.data.id)
       else if (reading.size) reading.delete(keyOf(message.data))
       tell(message.data)
     }
-    if (before) {
-      before.close()
-      for (const id of terminals) tell({ type: 'pty.exit', id, code: -1 })
-      terminals.clear()
+    before?.close()
+    if (had) {
+      endTerminals()
       if (watching) port.postMessage(watching)
       if (watchingProfile) port.postMessage({ type: 'profile.watch' })
       if (watchingBackground) port.postMessage({ type: 'background.watch' })
-      for (const message of reading.values()) port.postMessage(message)
+      // A list of its own: who hears of a failure may read something new.
+      const unanswered = [...reading]
+      for (const [key, read] of unanswered) {
+        read.ended += 1
+        if (read.ended < 2) {
+          port.postMessage(read.message)
+          continue
+        }
+        reading.delete(key)
+        const failure = failureOf(read.message)
+        if (failure) tell(failure)
+      }
     }
+    had = true
     for (const message of queue.splice(0)) post(port, message)
   })
   window.yolren.connect()
@@ -132,9 +222,14 @@ export const host = {
   demo: !window.yolren && engine === null,
 
   send(message: ClientMessage): void {
-    if (engine?.handles(message)) engine.send(message)
-    else if (port) post(port, message)
-    else queue.push(message)
+    if (engine?.handles(message)) return engine.send(message)
+    if (port) return post(port, message)
+    // A terminal the person opens is the way to try a host that stays down once more.
+    if (down && message.type === 'pty.open') {
+      down = false
+      queue.push(message)
+      window.yolren?.connect()
+    } else hold(message)
   },
 
   on(listener: Listener): () => void {
@@ -206,13 +301,17 @@ export async function listAllFiles(path: string): Promise<{ files: string[]; tru
 
 export type FileView = Omit<Extract<HostMessage, { type: 'fs.file' }>, 'type' | 'id'>
 
-export async function readFile(path: string): Promise<FileView> {
+/** `since`: only when the file is another than at that `mtime` (else `unchanged`, no text). */
+export async function readFile(path: string, since?: number): Promise<FileView> {
   if (!host.available) return { path, kind: 'missing', size: 0 }
   const {
     type: _type,
     id: _id,
     ...file
-  } = await request((id) => ({ type: 'fs.read', id, path }), 'fs.file')
+  } = await request(
+    (id) => ({ type: 'fs.read', id, path, ...(since === undefined ? {} : { since }) }),
+    'fs.file',
+  )
   return file
 }
 
@@ -224,12 +323,20 @@ const done = async (make: (id: string) => ClientMessage): Promise<Done> => {
   return answer
 }
 
-export const writeFile = (path: string, text: string, mtime?: number) =>
-  done((id) =>
-    mtime === undefined
-      ? { type: 'fs.write', id, path, text }
-      : { type: 'fs.write', id, path, text, mtime },
-  )
+export const writeFile = (
+  path: string,
+  text: string,
+  mtime?: number,
+  encoding?: FileView['encoding'],
+) =>
+  done((id) => ({
+    type: 'fs.write',
+    id,
+    path,
+    text,
+    ...(mtime === undefined ? {} : { mtime }),
+    ...(encoding ? { encoding } : {}),
+  }))
 
 export const createEntry = (path: string, dir: boolean) =>
   done((id) => ({ type: 'fs.create', id, path, dir }))
@@ -267,16 +374,17 @@ export async function readChanges(path: string): Promise<Changes> {
 /** Starts a repository (branch main) in a folder that is in none. */
 export const startRepository = (path: string) => done((id) => ({ type: 'git.init', id, path }))
 
-export async function readPatch(
-  root: string,
-  change: Change,
-): Promise<{ patch: string | null; truncated?: boolean }> {
+/** A file's diff: null for a binary one; empty with `nothing` when there are no lines to show,
+    and empty without it when it isn't read. */
+export type Patch = { patch: string | null; truncated?: boolean } & PatchExtras
+
+export async function readPatch(root: string, change: Change): Promise<Patch> {
   if (!host.available) return { patch: '' }
-  const { patch, truncated } = await request(
+  const { patch, truncated, nothing } = await request(
     (id) => ({ type: 'git.diff', id, root, change }),
     'git.patch',
   )
-  return truncated ? { patch, truncated } : { patch }
+  return { patch, ...(truncated ? { truncated } : {}), ...(nothing ? { nothing } : {}) }
 }
 
 export async function listPorts(): Promise<{ port: number; command: string }[]> {

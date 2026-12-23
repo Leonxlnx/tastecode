@@ -43,6 +43,9 @@ const template = gitRepositoryTemplate('harness-diff-undo-', {
   'picture.bin': '\u0000\u0001\u0002\u0003',
 })
 
+const latin1 = (text: string) => Buffer.from(text, 'latin1')
+const bytes = (file: string) => readFileSync(path.join(repo, file))
+
 beforeAll(() => {
   template.build()
 }, 30_000)
@@ -438,6 +441,44 @@ const canLink = (() => {
     return false
   }
 })()
+
+describe('undo in a file that is not UTF-8', () => {
+  const lines = (edits: Record<number, string> = {}) =>
+    numbered(40, { 3: 'Gr\u00fc\u00dfe', 20: 'caf\u00e9 cr\u00e8me', ...edits }, '\r\n')
+  beforeEach(() => {
+    writeFileSync(path.join(repo, 'old.ini'), latin1(lines()))
+    git('add', '.')
+    git('commit', '-m', 'a Windows-1252 file')
+  })
+
+  it('brings back the bytes of a line rewritten as UTF-8, and puts them back', async () => {
+    const rewritten = Buffer.concat([
+      latin1(numbered(2, {}, '\r\n')),
+      Buffer.from('Gr\u00fc\u00dfe\r\n', 'utf8'),
+      latin1(lines().split('\r\n').slice(3).join('\r\n')),
+    ])
+    writeFileSync(path.join(repo, 'old.ini'), rewritten)
+    const rejected = await undoHunk('old.ini', 0)
+    expect(bytes('old.ini')).toEqual(latin1(lines()))
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+    expect(bytes('old.ini')).toEqual(rewritten)
+  })
+
+  it('brings back every letter of a file rewritten whole', async () => {
+    writeFileSync(path.join(repo, 'old.ini'), lines({ 3: 'Gr\u00fc\u00dfe!' }), 'utf8')
+    await undoFile('old.ini')
+    expect(bytes('old.ini')).toEqual(latin1(lines()))
+  })
+
+  it('takes out a change beside such letters', async () => {
+    writeFileSync(path.join(repo, 'old.ini'), latin1(lines({ 19: 'an edit', 21: '\u00e4nderung' })))
+    const diff = await readSessionDiff(repo, 'chat', store)
+    const shown = diff.files.find((one) => one.path === 'old.ini')!.hunks[0]!.lines
+    expect(shown.map((line) => line.text)).toContain('\ufffdnderung\r')
+    await undoHunk('old.ini', 0)
+    expect(bytes('old.ini')).toEqual(latin1(lines()))
+  })
+})
 
 describe('undo and put back never go through a symbolic link', () => {
   let outside: string

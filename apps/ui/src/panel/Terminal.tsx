@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
-import { shellName } from '../host'
+import { useSummary } from '../chat/store'
+import { host, shellName } from '../host'
 import { PlusIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
@@ -12,8 +13,12 @@ type Session = { id: string; n: number; cwd: string | null; place: string; exite
 let made = 0
 const nextMade = () => ++made
 
-export function TerminalPane({ active }: PaneProps) {
-  const folder = useFolder()
+export function TerminalPane({ active, chat }: PaneProps) {
+  const folder = useFolder(chat)
+  // A shell stays in the folder it starts in. Beside a chat the list has not brought yet (after
+  // a restart), that folder is not known: until it is, none is opened.
+  const summary = useSummary(chat ?? null)
+  const waiting = host.available && !!chat && !summary
   const [sessions, setSessions] = useState<Session[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [started, setStarted] = useState(false)
@@ -45,7 +50,7 @@ export function TerminalPane({ active }: PaneProps) {
   }
 
   useEffect(() => {
-    if (active && !started) {
+    if (active && !started && !waiting) {
       setStarted(true)
       open()
     }
@@ -61,7 +66,7 @@ export function TerminalPane({ active }: PaneProps) {
   return (
     <>
       <PaneHead title="Terminal" detail={on?.place}>
-        <Tool label="New terminal" onClick={open}>
+        <Tool label="New terminal" disabled={waiting} onClick={open}>
           <PlusIcon />
         </Tool>
       </PaneHead>

@@ -22,7 +22,7 @@ import { askSettings } from '../../settingsAsk'
 import { useWelcomeDone, useWelcomeUp } from '../../Welcome'
 import { canSetUp } from '../agentset/store'
 import { useOnboardKept } from '../onboard/state'
-import { countsOf, offerOf, useImports } from './imports'
+import { countsOf, offerOf, stillListing, useImports } from './imports'
 import '../../styles/features/upgrade.css'
 
 /** `due` once judged a first start, `skip` for a profile that had chats, `done` once
@@ -80,7 +80,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   // counts, and of a Bring in all.
   const open =
     imports.known &&
-    !imports.scanning &&
+    !stillListing(imports) &&
     offer.total > 0 &&
     agents.known &&
     !welcomeUp &&

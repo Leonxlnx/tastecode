@@ -14,6 +14,32 @@ const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 /** What the server keeps of a file too large for a turn's patch (turn-diff-limit.ts there). */
 const LEFT_OUT = /^Lines left out: \+(\d+) -(\d+)$/
 
+/** The C escapes git writes in a quoted name, besides octal bytes. */
+const ESCAPED = new Map([
+  ['n', 10],
+  ['t', 9],
+  ['r', 13],
+  ['a', 7],
+  ['b', 8],
+  ['f', 12],
+  ['v', 11],
+])
+
+/** A name as it is: git quotes one with letters outside ASCII, tabs, quotes or backslashes, and
+    writes those letters as the octal bytes of their UTF-8. */
+function unquoted(name: string): string {
+  if (name.length < 2 || !name.startsWith('"') || !name.endsWith('"')) return name
+  const bytes: number[] = []
+  for (const [, escape, plain] of name.slice(1, -1).matchAll(/\\([0-7]{3}|.)|([^\\]+)/gsu)) {
+    if (escape !== undefined && /^[0-7]{3}$/.test(escape)) bytes.push(Number.parseInt(escape, 8))
+    else {
+      const code = escape === undefined ? undefined : ESCAPED.get(escape)
+      bytes.push(...(code === undefined ? new TextEncoder().encode(escape ?? plain ?? '') : [code]))
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes))
+}
+
 /** A path from a `+++ b/x` or `--- a/x` line; null for /dev/null. */
 function pathOf(line: string): string | null {
   let path = line.slice(4)
@@ -21,7 +47,7 @@ function pathOf(line: string): string | null {
   if (tab >= 0) path = path.slice(0, tab)
   path = path.trim()
   if (path === '/dev/null') return null
-  if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1)
+  path = unquoted(path)
   return /^[ab]\//.test(path) ? path.slice(2) : path
 }
 

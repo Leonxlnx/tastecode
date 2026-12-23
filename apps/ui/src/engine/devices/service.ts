@@ -10,7 +10,13 @@
  * A server without devices (its `simulator.*` unknown) says so once: the tool then says
  * there's nothing here to run.
  */
-import type { ClientMessage, DeviceAction, DevicesState } from '@yolren/contracts'
+import type {
+  ClientMessage,
+  Device,
+  DeviceAction,
+  DevicePlatform,
+  DevicesState,
+} from '@yolren/contracts'
 import type { SimulatorState } from '../core/dev-devices'
 import type { Connection, Emit } from '../core/types'
 
@@ -23,6 +29,18 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** The server has no such method: a build without devices. */
 const unknownMethod = (error: unknown) => /unknown method|method not found/i.test(message(error))
 
+/** What a device keeps while it starts or shuts down: an Android emulator has its AVD's name
+    for an id until it runs, then a serial. */
+const keyOf = (device: SimulatorState['devices'][number]) =>
+  device.platform === 'android' && !device.physical ? `avd:${device.name}` : device.id
+
+/** A start or a shutdown that failed. */
+type NotDone = {
+  action: NonNullable<Device['doing']>
+  platform: DevicePlatform | undefined
+  error: string
+}
+
 export function createDevicesService(deps: {
   connection: Connection
   emit: Emit
@@ -33,17 +51,42 @@ export function createDevicesService(deps: {
   const request = connection.request
   let server: SimulatorState | undefined
   let missing = false
-  let busy: DevicesState['busy']
-  let failed: DevicesState['failed']
+  // Each request clears only its own: several run at once (a start takes minutes).
+  const busy = new Set<DeviceAction>()
+  const failed = new Map<DeviceAction, string>()
+  // Both by `keyOf`.
+  const doing = new Map<string, NonNullable<Device['doing']>>()
+  const notDone = new Map<string, NotDone>()
   let watching = false
   let queued = false
 
+  /** What failed is said until the device is where it was asked to be after all: a start that
+      took too long comes through later, or someone else starts the device. */
+  const forgetReached = () => {
+    if (!server) return
+    for (const [key, { action, platform }] of notDone) {
+      const on = server.devices.some((device) => device.booted && keyOf(device) === key)
+      // A device can be missing because the server couldn't read them all.
+      const unread = platform !== undefined && server.incompletePlatforms?.includes(platform)
+      if (action === 'start' ? on : !on && !unread) notDone.delete(key)
+    }
+  }
+
+  const take = (next: SimulatorState) => {
+    server = next
+    forgetReached()
+  }
+
   const stateOf = (): DevicesState => {
-    const extras = { ...(busy ? { busy } : {}), ...(failed ? { failed } : {}) }
+    const last = [...failed].at(-1)
+    const extras = {
+      ...(busy.size > 0 ? { busy: [...busy] } : {}),
+      ...(last ? { failed: { action: last[0], error: last[1] } } : {}),
+    }
     if (!server)
       return {
         // Known once the server has said, or couldn't be asked (said in `failed`).
-        known: missing || failed !== undefined,
+        known: missing || last !== undefined,
         available: false,
         on: false,
         agents: false,
@@ -80,15 +123,21 @@ export function createDevicesService(deps: {
         available,
         ...(reason ? { reason } : {}),
       })),
-      devices: server.devices.map((device) => ({
-        id: device.id,
-        name: device.name,
-        platform: device.platform,
-        version: device.version,
-        running: device.booted,
-        physical: device.physical,
-        ...(byAgent.has(device.id) ? { agent: true } : {}),
-      })),
+      devices: server.devices.map((device) => {
+        const now = doing.get(keyOf(device))
+        const error = notDone.get(keyOf(device))?.error
+        return {
+          id: device.id,
+          name: device.name,
+          platform: device.platform,
+          version: device.version,
+          running: device.booted,
+          physical: device.physical,
+          ...(byAgent.has(device.id) ? { agent: true } : {}),
+          ...(now ? { doing: now } : {}),
+          ...(error ? { failed: error } : {}),
+        }
+      }),
       ...extras,
     }
   }
@@ -104,22 +153,42 @@ export function createDevicesService(deps: {
   }
 
   /** Asks the server; what it answers becomes the state, what fails is said. */
-  const ask = async (
-    action: DeviceAction,
-    run: () => Promise<SimulatorState | void>,
-    device?: string,
-  ) => {
-    busy = { action, ...(device ? { device } : {}) }
-    failed = undefined
+  const ask = async (action: DeviceAction, run: () => Promise<SimulatorState | void>) => {
+    busy.add(action)
+    failed.delete(action)
     say()
     try {
       const next = await run()
-      if (next) server = next
+      if (next) take(next)
     } catch (error) {
       if (action === 'read' && unknownMethod(error)) missing = true
-      else failed = { action, error: message(error), ...(device ? { device } : {}) }
+      else failed.set(action, message(error))
     } finally {
-      busy = undefined
+      busy.delete(action)
+      say()
+    }
+  }
+
+  /** Starts a device or shuts it down; one that is at it already is not asked again. */
+  const change = async (
+    id: string,
+    action: NonNullable<Device['doing']>,
+    run: () => Promise<unknown>,
+  ) => {
+    const device = server?.devices.find((one) => one.id === id)
+    const key = device ? keyOf(device) : id
+    if (doing.has(key)) return
+    doing.set(key, action)
+    notDone.delete(key)
+    say()
+    try {
+      await run()
+      take(await request('simulator.state', {}))
+    } catch (error) {
+      notDone.set(key, { action, platform: device?.platform, error: message(error) })
+      forgetReached()
+    } finally {
+      doing.delete(key)
       say()
     }
   }
@@ -127,14 +196,14 @@ export function createDevicesService(deps: {
   const read = () =>
     ask('read', async () => {
       const state = await request('simulator.state', {})
-      server = state
+      take(state)
       say()
       // Set up: the server looks for devices again (the hub may have to start for it).
       return state.enabled && state.onboardingCompleted ? request('simulator.list', {}) : state
     })
 
   connection.on('simulator.changed', (state) => {
-    server = state
+    take(state)
     say()
   })
 
@@ -164,10 +233,7 @@ export function createDevicesService(deps: {
           return
         case 'devices.setup':
           void ask('setup', async () => {
-            server = await request('simulator.configure', {
-              enabled: true,
-              onboardingCompleted: true,
-            })
+            take(await request('simulator.configure', { enabled: true, onboardingCompleted: true }))
             say()
             return request('simulator.list', {})
           })
@@ -179,28 +245,18 @@ export function createDevicesService(deps: {
           return
         case 'devices.start': {
           const device = server?.devices.find((one) => one.id === message.device)
-          void ask(
-            'start',
-            async () => {
-              await request('simulator.open', {
-                threadId: deps.shown().thread ?? NO_CHAT,
-                deviceId: message.device,
-                ...(device ? { platform: device.platform } : {}),
-              })
-              return request('simulator.state', {})
-            },
-            message.device,
+          void change(message.device, 'start', () =>
+            request('simulator.open', {
+              threadId: deps.shown().thread ?? NO_CHAT,
+              deviceId: message.device,
+              ...(device ? { platform: device.platform } : {}),
+            }),
           )
           return
         }
         case 'devices.stop':
-          void ask(
-            'stop',
-            async () => {
-              await request('simulator.shutdown', { deviceId: message.device })
-              return request('simulator.state', {})
-            },
-            message.device,
+          void change(message.device, 'stop', () =>
+            request('simulator.shutdown', { deviceId: message.device }),
           )
           return
       }

@@ -27,8 +27,14 @@ export type GitOptions = {
   userAction?: boolean
   /** On top of the app's own environment; undefined removes a variable. */
   env?: Readonly<Record<string, string | undefined>>
-  /** The whole process tree is stopped at this limit. */
+  /** The whole process tree is stopped at this limit (20 seconds unless told). */
   timeoutMs?: number
+  /**
+   * It is also stopped once it has printed nothing for this long (a push reports its progress).
+   * Without a `timeoutMs` beside it there is no other limit: for a command nobody can say the
+   * length of (a clone with `--progress`).
+   */
+  quietMs?: number
   /** Aborted, the whole process tree is stopped too (a clone's index-pack and remote helper). */
   signal?: AbortSignal
   /** The most of stdout that is kept, in bytes; more than that fails the command. */
@@ -76,6 +82,9 @@ export class GitError extends Error {
   }
 }
 
+/** A command that was stopped before it had printed anything. */
+class SilentGitError extends GitError {}
+
 /** git's full path, or undefined when it is not installed. Never one inside `cwd`. */
 export async function gitFile(cwd?: string): Promise<string | undefined> {
   // A .cmd or .bat git cannot be started without a shell.
@@ -116,6 +125,50 @@ function configVariables(
 /** For a tool that runs git itself (gh): the settings above, and no hooks. */
 export function gitGuardEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return configVariables(env, [...ALWAYS, NO_HOOKS])
+}
+
+/**
+ * On Windows a git process now and then hangs at its start and never says a word. A command
+ * that only reads is started once more when it stayed silent for this long (or for its whole
+ * limit, where that is shorter): the second one has the whole limit again, so a repository
+ * that is only slow loses nothing by it.
+ */
+const SILENT_READ_MS = 20_000
+
+/** Commands that only read, whatever their options. */
+const READS = new Set([
+  'cat-file',
+  'check-ignore',
+  'check-ref-format',
+  'diff',
+  'for-each-ref',
+  'log',
+  'ls-files',
+  'ls-remote',
+  'ls-tree',
+  'merge-base',
+  'rev-list',
+  'rev-parse',
+  'show',
+  'show-ref',
+  'status',
+])
+/** Commands that only read with one of these options or subcommands. */
+const READS_WITH: ReadonlyMap<string, RegExp> = new Map([
+  ['branch', /^--(?:contains|list|show-current)$/],
+  ['config', /^(?:--get(?:-.+)?|--list|-l)$/],
+  ['remote', /^(?:-v|get-url)$/],
+  ['symbolic-ref', /^(?:-q|--quiet|--short)$/],
+  ['worktree', /^list$/],
+])
+
+/** Whether a command changes nothing, so running it a second time cannot either. */
+export function onlyReads(args: readonly string[]): boolean {
+  const [command = '', ...rest] = args.slice(commandIndex(args))
+  if (READS.has(command) || (command === 'remote' && rest.length === 0)) return true
+  if (command === 'hash-object') return !rest.includes('-w')
+  const reading = READS_WITH.get(command)
+  return reading !== undefined && rest.some((arg) => reading.test(arg))
 }
 
 /** Options before the command that take the next argument as their value. */
@@ -228,13 +281,14 @@ export async function startGit(
       submodules,
       checkout: options.checkout,
       git: (line, folder) =>
-        collect(
-          launch([...guardedArgs([]).args, ...line], folder, {
-            ...(folder === cwd ? env : elsewhere(env)),
-            // Elsewhere the pattern of settings matches none whose name is not UTF-8.
-            LC_ALL: 'C',
-          }),
-          { cwd: folder },
+        readTwice(
+          () =>
+            launch([...guardedArgs([]).args, ...line], folder, {
+              ...(folder === cwd ? env : elsewhere(env)),
+              // Elsewhere the pattern of settings matches none whose name is not UTF-8.
+              LC_ALL: 'C',
+            }),
+          { cwd: folder, ...(options.signal ? { signal: options.signal } : {}) },
           line,
         ),
     })
@@ -253,9 +307,9 @@ export async function startGit(
 
 /**
  * Run git to its end. Rejects with a GitError when it fails, is not installed, takes too long
- * or is called off. One called off has ended by then, with everything it started, however long
- * that takes: its caller removes what it wrote. One stopped at a limit is not waited for longer
- * than `killTree` does.
+ * or is called off. One called off, or stopped because it said nothing (`quietMs`), has ended by
+ * then, with everything it started, however long that takes: its caller removes what it wrote.
+ * One stopped at another limit is not waited for longer than `killTree` does.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -267,15 +321,34 @@ export async function runGitBytes(
   args: readonly string[],
   options: GitOptions,
 ): Promise<GitOutput<Buffer>> {
-  return collect(await startGit(args, options), options, args)
+  // Hooks run with a command the user asked for: it is never started a second time.
+  if (options.userAction || !onlyReads(args))
+    return collect(await startGit(args, options), options, args)
+  return readTwice(() => startGit(args, options), options, args)
+}
+
+/** A command that only reads, started a second time when the first never said a word. */
+async function readTwice(
+  start: () => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams>,
+  options: GitOptions,
+  args: readonly string[],
+): Promise<GitOutput<Buffer>> {
+  try {
+    return await collect(await start(), options, args, SILENT_READ_MS)
+  } catch (error) {
+    if (!(error instanceof SilentGitError)) throw error
+  }
+  return collect(await start(), options, args)
 }
 
 function collect(
   child: ChildProcessWithoutNullStreams,
   options: GitOptions,
   args: readonly string[],
+  silentMs?: number,
 ): Promise<GitOutput<Buffer>> {
-  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
+  const { quietMs } = options
+  const timeoutMs = options.timeoutMs ?? (quietMs === undefined ? TIMEOUT_MS : undefined)
   const maxBuffer = options.maxBuffer ?? STDOUT_LIMIT
   const name = `git ${args[commandIndex(args)] ?? ''}`.trim()
   return new Promise((resolve, reject) => {
@@ -287,39 +360,51 @@ function collect(
     const words = () => Buffer.concat(stderr).toString('utf8')
     const settle = () => {
       settled = true
+      clearTimeout(silence)
       clearTimeout(timer)
+      clearTimeout(quiet)
       options.signal?.removeEventListener('abort', callOff)
     }
-    const stop = (error: GitError) => {
+    const stop = (error: GitError, silent = false) => {
       if (settled) return
       settle()
       const answer = () => {
         const running = child.pid && child.exitCode === null && child.signalCode === null
+        const removed = options.signal?.aborted || silent
         // A slow taskkill outlives killTree's wait, and git writes on until it is through.
-        if (options.signal?.aborted && running) child.once('close', () => reject(error))
+        if (removed && running) child.once('close', () => reject(error))
         else reject(error)
       }
       void killTree(child).then(answer, answer)
     }
-    const timer = setTimeout(
-      () =>
-        stop(
-          new GitError(
-            `${name} did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
-            null,
-            words(),
-            Buffer.concat(stdout),
-            true,
-          ),
-        ),
-      timeoutMs,
-    )
+    // Set before the limit, so of two that end together this one comes first.
+    const silence =
+      silentMs === undefined
+        ? undefined
+        : setTimeout(
+            () => {
+              if (settled || size + said > 0) return
+              settle()
+              // It held nothing the second one needs, which does not wait for its end.
+              void killTree(child).catch(() => undefined)
+              reject(new SilentGitError(`${name} printed nothing`, null, '', '', true))
+            },
+            Math.min(silentMs, timeoutMs ?? silentMs),
+          )
+    const late = (what: string, ms: number, silent = false) =>
+      setTimeout(() => {
+        const message = `${name} ${what} ${Math.round(ms / 1000)} seconds`
+        stop(new GitError(message, null, words(), Buffer.concat(stdout), true), silent)
+      }, ms)
+    const timer = timeoutMs === undefined ? undefined : late('did not finish within', timeoutMs)
+    const quiet = quietMs === undefined ? undefined : late('printed nothing for', quietMs, true)
     const callOff = () =>
       stop(new GitError(`${name} was called off`, null, words(), Buffer.concat(stdout)))
     options.signal?.addEventListener('abort', callOff, { once: true })
     if (options.signal?.aborted) callOff()
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
+      quiet?.refresh()
       size += chunk.length
       stdout.push(chunk)
       if (size > maxBuffer)
@@ -333,6 +418,7 @@ function collect(
     })
     child.stderr.on('data', (chunk: Buffer) => {
       if (settled) return
+      quiet?.refresh()
       said += chunk.length
       stderr.push(chunk)
       while (said - stderr[0]!.length >= STDERR_KEPT) said -= stderr.shift()!.length

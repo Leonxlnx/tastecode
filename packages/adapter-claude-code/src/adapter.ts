@@ -855,6 +855,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #promptQueue: PromptQueue | undefined
   #steerPreparation: Promise<void> = Promise.resolve()
   #interruptCount = 0
+  /** Sign-ins to MCP servers under way, by login: each asks Claude again and again until it ends. */
+  #mcpSignIns = new Map<string, () => void>()
   #queryGeneration = 0
   #sessionGeneration = 0
   #configuration: Promise<void> = Promise.resolve()
@@ -1603,11 +1605,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       isLive: () =>
         !this.#disposed && this.#query === query && generation === this.#queryGeneration,
       onComplete: (result) => {
+        this.#mcpSignIns.delete(result.loginId)
         this.emit('mcpOAuth', result)
         this.emit('mcpChanged')
       },
     })
+    this.#mcpSignIns.set(signIn.loginId, signIn.stop)
     return { loginId: signIn.loginId, authUrl: signIn.authUrl }
+  }
+
+  /** Stops asking Claude how a sign-in goes; `mcpOAuth` never reports it. */
+  cancelMcpOAuth(loginId: string): void {
+    this.#mcpSignIns.get(loginId)?.()
+    this.#mcpSignIns.delete(loginId)
   }
 
   /** Clears the server's stored sign-in; Claude drops this session's connection to it too. */

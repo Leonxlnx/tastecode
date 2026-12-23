@@ -29,11 +29,11 @@ export async function switchBranch(
 
 /** Whether a chat has a private checkout, and whether it holds work nobody committed. */
 export async function checkoutOf(chat: string) {
-  const { isolated, uncommitted, error } = await request(
+  const { isolated, uncommitted, unchecked, error } = await request(
     (id) => ({ type: 'checkout.check', id, chat }),
     'checkout.state',
   )
-  return { isolated, uncommitted, ...(error ? { error } : {}) }
+  return { isolated, uncommitted, unchecked: !!unchecked, ...(error ? { error } : {}) }
 }
 
 /** Removes a chat's private checkout and the uncommitted work in it. */

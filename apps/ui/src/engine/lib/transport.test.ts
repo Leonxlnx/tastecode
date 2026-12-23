@@ -243,6 +243,16 @@ describe('Transport', () => {
     ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
     ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
     [
+      'a commit, with its hooks',
+      1,
+      (to) =>
+        to.request('workspace.commit', {
+          projectPath: '/repo',
+          message: 'x',
+          includeUntracked: true,
+        }),
+    ],
+    [
       'three runs, made one after another',
       3,
       (to) => {
@@ -277,6 +287,89 @@ describe('Transport', () => {
       transport.close()
     },
   )
+
+  it('waits longer for a push than the server lets one go on', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('workspace.push', { projectPath: '/repo' }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
+    transport.close()
+  })
+
+  it('waits as long as the server for hooks, pushes, runs and devices', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const givenUp = vi.fn()
+    const git = { projectPath: '/repo' }
+    for (const request of [
+      transport.request('workspace.commit', { ...git, message: 'Go', includeUntracked: true }),
+      transport.request('workspace.push', git),
+      transport.request('runGroups.keep', { groupId: 'group', threadId: 'run' }),
+      transport.request('runGroups.removeCheckout', { groupId: 'group', threadId: 'run' }),
+      transport.request('simulator.configure', { enabled: true }),
+      transport.request('simulator.open', { threadId: 'thread', deviceId: 'device' }),
+    ])
+      void request.catch(givenUp)
+    const alive = setInterval(() => socket.onmessage?.({ data: '{}' }), 4_000)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
+    clearInterval(alive)
+    transport.close()
+  })
+
+  it('keeps a live socket and its other requests when one request gets no answer', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    const lost = vi.fn()
+    transport.onLostAnswer(lost)
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const unanswered = transport
+      .request('thread.rename', { threadId: 'thread', title: 'Saved?' })
+      .catch((error: unknown) => error)
+    const other = vi.fn()
+    void transport.request('workspace.push', { projectPath: '/repo' }).catch(other)
+    // An agent streams meanwhile.
+    const alive = setInterval(() => socket.onmessage?.({ data: '{}' }), 4_000)
+
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs + 1_000)
+    expect(await unanswered).toBeInstanceOf(IndeterminateRequestError)
+    expect(FakeSocket.instances).toHaveLength(1)
+    expect(socket.readyState).toBe(1)
+    expect(other).not.toHaveBeenCalled()
+    // What the request may have done is read again, as after a reconnect.
+    expect(lost).toHaveBeenCalledTimes(1)
+    clearInterval(alive)
+    transport.close()
+  })
+
+  it('replaces a socket that has gone silent when a request on it expires', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    const lost = vi.fn()
+    transport.onLostAnswer(lost)
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    void transport
+      .request('thread.rename', { threadId: 'thread', title: 'Saved?' })
+      .catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs + HEALTH_CHECK_TIMEOUT_MS)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(socket.readyState).toBe(3)
+    expect(FakeSocket.instances.length).toBeGreaterThan(1)
+    expect(lost).not.toHaveBeenCalled()
+    transport.close()
+  })
 
   it('marks a sent mutation as uncertain after its deadline and never repeats it', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')

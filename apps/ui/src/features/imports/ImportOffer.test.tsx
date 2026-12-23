@@ -180,6 +180,15 @@ describe('the first-start offer', () => {
     ])
   })
 
+  it('waits for a source that was still listing when a read failed', async () => {
+    const sources = SCANNED.sources.map((one) =>
+      one.id === 'codex' ? { ...one, state: 'scanning' as const } : one,
+    )
+    fake.imports = { ...SCANNED, sources, failed: 'The server is busy.' }
+    await draw()
+    expect(open()).toBe(false)
+  })
+
   it('stays shut while nothing can be brought in', async () => {
     fake.imports = { ...SCANNED, chats: [] }
     await draw()

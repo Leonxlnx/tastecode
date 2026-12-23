@@ -46,6 +46,15 @@ export type SitePermissionEntry = {
     so hard that the shell slowed it down or ended it (apps/desktop browser-console.ts). */
 export type BrowserPageState = 'unresponsive' | 'responsive' | 'flooded'
 
+/**
+ * What the Browser's rules did with a page, which its view never hears (apps/desktop
+ * browser-page-notice.ts). 'refused': the page wanted to go to an address the Browser doesn't open.
+ * 'download': the address loaded is a file, which is being saved; the page stays as it was.
+ * 'unsaved': the page has unsaved changes and was kept up; the address is where it was going by
+ * itself ('' when that can't be known).
+ */
+export type BrowserPageNotice = 'refused' | 'download' | 'unsaved'
+
 /** One of the window's own keys, pressed inside a Browser page (apps/desktop browser-shortcuts.ts). */
 export type WindowKey = {
   key: string
@@ -62,7 +71,11 @@ type BrowserShell = {
   setWindowKeys?: (chords: unknown) => void
   onWindowKey?: (listener: (key: WindowKey) => void) => () => void
   onBrowserPageState?: (listener: (guestId: number, state: BrowserPageState) => void) => () => void
+  onBrowserPageNotice?: (
+    listener: (guestId: number, notice: BrowserPageNotice, url: string) => void,
+  ) => () => void
   restartBrowserPage?: (guestId: number) => Promise<boolean>
+  leaveBrowserPage?: (guestId: number) => Promise<boolean>
   onBrowserDownload?: (listener: (download: BrowserDownload) => void) => () => void
   browserDownloadAction?: (id: string, action: 'show' | 'cancel') => Promise<void>
   browserExtensions?: () => Promise<ExtensionsAnswer>
@@ -115,7 +128,7 @@ export const browserProfileAvailable = () => typeof browserShell().browserExtens
 const MAX_SHOWN = 20
 let downloads: readonly BrowserDownload[] = []
 const listeners = new Set<() => void>()
-let unsubscribe: (() => void) | undefined
+let hearing = false
 
 function heard(download: BrowserDownload) {
   const rest = downloads.filter((one) => one.id !== download.id)
@@ -129,14 +142,14 @@ function heard(download: BrowserDownload) {
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  unsubscribe ??= browserShell().onBrowserDownload?.(heard)
-  return () => {
-    listeners.delete(listener)
-    if (listeners.size === 0) {
-      unsubscribe?.()
-      unsubscribe = undefined
-    }
+  // Heard from the first Browser on, for the window's life: a download goes on after its page
+  // is closed, and the shell says only once that it ended.
+  const hear = browserShell().onBrowserDownload
+  if (!hearing && hear) {
+    hearing = true
+    hear(heard)
   }
+  return () => void listeners.delete(listener)
 }
 
 /** This window's downloads from Browser pages. */

@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -50,6 +51,45 @@ export function applyDesktopPath(env: NodeJS.ProcessEnv = process.env): string {
   }
   env.PATH = next
   return next
+}
+
+export type TerminalLocaleOptions = {
+  platform?: NodeJS.Platform
+  /** The language and region set on this Mac, as macOS writes it (`de_DE`, `zh-Hans_CN`). */
+  system?: () => string
+  /** Whether the system has a locale of this name. */
+  known?: (name: string) => boolean
+}
+
+let macLocale: string | undefined
+function readMacLocale(): string {
+  macLocale ??=
+    spawnSync('/usr/bin/defaults', ['read', '-g', 'AppleLocale'], {
+      encoding: 'utf8',
+      timeout: 1_000,
+    }).stdout ?? ''
+  return macLocale
+}
+
+/**
+ * Gives a Mac's terminal a UTF-8 locale. An app started from the Dock or Finder has none, and
+ * a shell without one runs in the plain C locale: umlauts and emoji show as byte codes.
+ * Terminal.app sets one for its shells too. Whatever the environment already says stays.
+ */
+export function applyTerminalLocale(
+  env: NodeJS.ProcessEnv,
+  options: TerminalLocaleOptions = {},
+): void {
+  if ((options.platform ?? process.platform) !== 'darwin') return
+  if (env['LC_ALL'] || env['LC_CTYPE'] || env['LANG']) return
+  const known = options.known ?? ((name) => existsSync(path.posix.join('/usr/share/locale', name)))
+  const [, language, region] =
+    /^([a-z]{2,3})(?:[-_][A-Z][a-z]{3})?[-_]([A-Z]{2})\b/.exec(
+      (options.system ?? readMacLocale)(),
+    ) ?? []
+  // A language and region that do not go together (English in Germany) have no locale.
+  const own = `${language}_${region}.UTF-8`
+  env['LANG'] = language && region && known(own) ? own : 'en_US.UTF-8'
 }
 
 /** Exports one registry key to a .reg file, the way `reg.exe export` does. */
