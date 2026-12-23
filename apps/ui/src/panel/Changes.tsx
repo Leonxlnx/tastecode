@@ -1,7 +1,7 @@
 import type { Change } from '@yolren/contracts'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
-import { readChanges, readPatch, startRepository, type Changes } from '../host'
+import { readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
@@ -56,8 +56,6 @@ function split(path: string) {
  * again with every look at the folder instead (see `round`).
  */
 const keyOf = (change: Change) => `${change.file}:${change.status}:${change.from ?? ''}`
-
-type Patch = { patch: string | null; truncated?: boolean }
 
 export function ChangesPane({ active }: PaneProps) {
   const folder = useFolder()
@@ -180,7 +178,12 @@ export function ChangesPane({ active }: PaneProps) {
           if (shownPath.current !== place) return
           settle(change.file, askedAt)
           const before = shownPatches.current[key]
-          if (before?.patch === patch.patch && before.truncated === patch.truncated) return
+          if (
+            before?.patch === patch.patch &&
+            before.truncated === patch.truncated &&
+            before.nothing === patch.nothing
+          )
+            return
           setPatches((all) => ({ ...all, [key]: patch }))
           // Its lines changed while the list stayed the same: the chat's hunks are read again too.
           if (before?.patch && listRound.current !== round)
@@ -420,7 +423,7 @@ function ChangeRow({
       {menu}
       <div className="yl-acc" data-open={open || undefined}>
         <div className="yl-acc__inner">
-          {drawn && <Diff file={change.file} patch={patch} review={review} />}
+          {drawn && <Diff change={change} patch={patch} review={review} />}
         </div>
       </div>
     </div>
@@ -463,20 +466,28 @@ function parse(patch: string): Line[] {
   return lines
 }
 
+const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
+  renamed: 'Renamed, no lines changed.',
+  empty: 'An empty file: no lines to show.',
+  mode: 'Only its permissions changed.',
+  same: 'No lines changed.',
+  unread: "Couldn't read this file's changes.",
+}
+
 function Diff({
-  file,
+  change,
   patch,
   review: hunks,
 }: {
-  file: string
+  change: Change
   patch: Patch | undefined
   review?: FileReview | undefined
 }) {
   const [all, setAll] = useState(false)
   // Kept hunks the user opened again; every other kept one is folded to its header.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
-  const review = useLineComments(file)
-  if (!patch || patch.patch === '') {
+  const review = useLineComments(change.file)
+  if (!patch || (patch.patch === '' && !patch.nothing)) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
         <i />
@@ -490,6 +501,17 @@ function Diff({
       <>
         {hunks && <FileActions review={hunks} />}
         <p className="yl-diff__quiet">A binary file: no lines to show.</p>
+      </>
+    )
+  if (patch.nothing)
+    return (
+      <>
+        {hunks && <FileActions review={hunks} />}
+        <p className="yl-diff__quiet">
+          {patch.nothing === 'renamed' && change.from
+            ? `Renamed from ${change.from}. No lines changed.`
+            : NO_LINES[patch.nothing]}
+        </p>
       </>
     )
   const lines = parse(patch.patch)

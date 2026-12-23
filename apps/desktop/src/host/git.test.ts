@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   mkdtempSync,
   mkdirSync,
   readdirSync,
@@ -223,6 +224,65 @@ describe('a repository that arrives with its own config', () => {
     const committed = plain('show', '--no-relative', '--no-renames', '--name-only', '--format=')
     expect(committed.trim().split('\n').sort()).toEqual(listed.files.map((one) => one.file))
     expect((await readChanges(opened)).files).toEqual([])
+  }, 60_000)
+
+  it('says what a diff without lines is about', async () => {
+    writeFileSync(path.join(repo, 'run.sh'), 'echo\n')
+    plain('add', '.')
+    plain('commit', '-q', '-m', 'run')
+    plain('mv', 'a.txt', 'b.txt')
+    writeFileSync(path.join(repo, 'staged.txt'), '')
+    plain('add', 'staged.txt')
+    writeFileSync(path.join(repo, 'blank.txt'), '')
+    if (process.platform === 'win32') plain('update-index', '--chmod=+x', 'run.sh')
+    else chmodSync(path.join(repo, 'run.sh'), 0o755)
+
+    const { files } = await readChanges(repo)
+    const said = await Promise.all(
+      files.map(async (change) => [change.file, (await readPatch(repo, change)).nothing]),
+    )
+    expect(Object.fromEntries(said)).toEqual({
+      'b.txt': 'renamed',
+      'blank.txt': 'empty',
+      'run.sh': 'mode',
+      'staged.txt': 'empty',
+    })
+    // Put back, or taken away, since the list was read.
+    await expect(
+      readPatch(repo, { file: '.gitattributes', status: 'modified', added: 1, removed: 0 }),
+    ).resolves.toEqual({ patch: '', nothing: 'same' })
+    await expect(
+      readPatch(repo, { file: 'gone.txt', status: 'untracked', added: 1, removed: 0 }),
+    ).resolves.toEqual({ patch: '', nothing: 'unread' })
+  }, 60_000)
+
+  it('reads no more of a large new file than it shows, and none twice', async () => {
+    const line = `${'x'.repeat(99)}\n`
+    writeFileSync(path.join(repo, 'data.csv'), line.repeat(20_000))
+    writeFileSync(path.join(repo, 'data.bin'), Buffer.alloc(2_000_000))
+    writeFileSync(path.join(repo, 'notes.md'), 'one\ntwo\nthree')
+    const noted = { file: 'notes.md', status: 'untracked', added: 3, removed: 0 }
+    const listed = await readChanges(repo)
+    expect(listed.files).toEqual([
+      { file: 'data.bin', status: 'untracked', added: 0, removed: 0, binary: true },
+      { file: 'data.csv', status: 'untracked', added: 0, removed: 0 },
+      noted,
+    ])
+    const { patch, truncated } = await readPatch(repo, listed.files[1]!)
+    expect(truncated).toBe(true)
+    expect(patch!.length).toBeLessThan(1_100_000)
+    expect(patch!.endsWith(`+${line.trimEnd()}`)).toBe(true)
+
+    // As large and as old as before: it is not looked into again. A new time counts it anew.
+    const notes = path.join(repo, 'notes.md')
+    const old = new Date(1_600_000_000_000)
+    utimesSync(notes, old, old)
+    expect((await readChanges(repo)).files).toContainEqual(noted)
+    writeFileSync(notes, 'one\ntwo three')
+    utimesSync(notes, old, old)
+    expect((await readChanges(repo)).files).toContainEqual(noted)
+    utimesSync(notes, new Date(), new Date())
+    expect((await readChanges(repo)).files).toContainEqual({ ...noted, added: 2 })
   }, 60_000)
 
   it('names only real branches, as git switch takes them', async () => {

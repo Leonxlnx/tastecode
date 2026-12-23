@@ -30,7 +30,7 @@ import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extr
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
-import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
@@ -292,7 +292,7 @@ export type HostMessage =
       branch: string | null
       files: Change[]
     } & ChangesExtras)
-  | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
+  | ({ type: 'git.patch'; id: string; patch: string | null; truncated?: boolean } & PatchExtras)
   | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
   | {
       type: 'sim.devices'

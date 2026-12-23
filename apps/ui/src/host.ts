@@ -4,6 +4,7 @@ import type {
   DesktopBridge,
   FileEntry,
   HostMessage,
+  PatchExtras,
   SimAction,
   SimInput,
   SimDevice,
@@ -275,16 +276,17 @@ export async function readChanges(path: string): Promise<Changes> {
 /** Starts a repository (branch main) in a folder that is in none. */
 export const startRepository = (path: string) => done((id) => ({ type: 'git.init', id, path }))
 
-export async function readPatch(
-  root: string,
-  change: Change,
-): Promise<{ patch: string | null; truncated?: boolean }> {
+/** A file's diff: null for a binary one; empty with `nothing` when there are no lines to show,
+    and empty without it when it isn't read. */
+export type Patch = { patch: string | null; truncated?: boolean } & PatchExtras
+
+export async function readPatch(root: string, change: Change): Promise<Patch> {
   if (!host.available) return { patch: '' }
-  const { patch, truncated } = await request(
+  const { patch, truncated, nothing } = await request(
     (id) => ({ type: 'git.diff', id, root, change }),
     'git.patch',
   )
-  return truncated ? { patch, truncated } : { patch }
+  return { patch, ...(truncated ? { truncated } : {}), ...(nothing ? { nothing } : {}) }
 }
 
 export async function listPorts(): Promise<{ port: number; command: string }[]> {

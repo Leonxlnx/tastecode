@@ -20,6 +20,7 @@ import type {
   ChangesExtras,
   ChangeStatus,
   FileEntry,
+  PatchExtras,
   SimAction,
   SimDevice,
   SimSettings,
@@ -303,17 +304,38 @@ export async function copyEntry(from: string, to: string): Promise<Done> {
   }
 }
 
+/** Lines are counted in new files up to this size, and in this many of them at one look: more of
+    them (a dataset, a node_modules nobody ignores) are listed without a number. */
+const COUNT_CAP = 1_000_000
+const COUNT_FILES = 2000
+/** The counts of files as they were last looked at: a file that is as it was is not read again. */
+const counted = new Map<string, { size: number; mtime: number; lines: number | null }>()
+
+/** A new file's lines; null for a binary one, 0 for one that isn't counted. */
 async function linesIn(path: string): Promise<number | null> {
   try {
-    const buffer = await readFile(path)
-    if (looksBinary(buffer)) return null
-    if (!buffer.length) return 0
-    let lines = 0
-    for (const byte of buffer) if (byte === 10) lines++
-    return buffer[buffer.length - 1] === 10 ? lines : lines + 1
+    const { size, mtimeMs: mtime } = await stat(path)
+    const known = counted.get(path)
+    // Taken out and put back as the newest, so the ones no longer looked at go first.
+    counted.delete(path)
+    const lines =
+      known?.size === size && known.mtime === mtime ? known.lines : await countLines(path, size)
+    counted.set(path, { size, mtime, lines })
+    if (counted.size > 2 * COUNT_FILES) counted.delete(counted.keys().next().value!)
+    return lines
   } catch {
     return 0
   }
+}
+
+async function countLines(path: string, size: number): Promise<number | null> {
+  const counts = size <= COUNT_CAP
+  const buffer = await firstBytes(path, counts ? size : BINARY_LOOK)
+  if (looksBinary(buffer)) return null
+  if (!counts || !buffer.length) return 0
+  let lines = 0
+  for (let at = buffer.indexOf(10); at >= 0; at = buffer.indexOf(10, at + 1)) lines++
+  return buffer[buffer.length - 1] === 10 ? lines : lines + 1
 }
 
 /** What the files are compared with: the last commit, or nothing where there is none yet. */
@@ -442,6 +464,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
     })
   }
   const files: Change[] = []
+  let looked = 0
   const items = status.split('\0')
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
@@ -468,7 +491,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
       change.added = count.added
       change.removed = count.removed
       if (count.binary) change.binary = true
-    } else if (kind === 'untracked') {
+    } else if (kind === 'untracked' && looked++ < COUNT_FILES) {
       const lines = await linesIn(join(root, file))
       if (lines === null) change.binary = true
       else change.added = lines
@@ -518,22 +541,43 @@ function capped(patch: string) {
 export async function readPatch(root: string, change: Change) {
   if (change.status === 'untracked') {
     try {
-      const buffer = await readFile(join(root, change.file))
+      const path = join(root, change.file)
+      const { size } = await stat(path)
+      const buffer = await firstBytes(path, Math.min(size, PATCH_CAP))
       if (looksBinary(buffer)) return { patch: null }
-      const text = buffer.toString('utf8').replace(/\n$/, '')
-      const lines = text ? text.split('\n') : []
-      return capped(`@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}`)
+      if (!buffer.length) return { patch: '', nothing: 'empty' as const }
+      const truncated = size > PATCH_CAP
+      const text = decodeText(buffer, truncated).text
+      const lines = text.replace(/\n$/, '').split('\n')
+      // Cut inside a line: only whole ones show.
+      if (truncated && lines.length > 1 && !text.endsWith('\n')) lines.pop()
+      const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}`
+      return truncated ? { ...capped(patch), truncated } : capped(patch)
     } catch {
-      return { patch: '' }
+      return { patch: '', nothing: 'unread' as const }
     }
   }
   const base = await baseOf(root).catch(() => undefined)
-  if (base === undefined) return { patch: '' }
+  if (base === undefined) return { patch: '', nothing: 'unread' as const }
   const paths = change.from ? [change.from, change.file] : [change.file]
-  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root, SLOW_GIT_TIMEOUT_MS)
-  if (/^Binary files /m.test(out)) return { patch: null }
+  let out: string
+  try {
+    const args = ['diff', '-M', base, '--', ...paths]
+    out = (await runGit(args, { cwd: root, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout
+  } catch {
+    return { patch: '', nothing: 'unread' as const }
+  }
   const start = out.indexOf('\n@@')
-  return capped(start < 0 ? '' : out.slice(start + 1))
+  if (/^Binary files /m.test(start < 0 ? out : out.slice(0, start))) return { patch: null }
+  if (start < 0) return { patch: '', nothing: withoutLines(out) }
+  return capped(out.slice(start + 1))
+}
+
+/** What a patch with no lines in it is about. */
+function withoutLines(header: string): NonNullable<PatchExtras['nothing']> {
+  if (/^rename from /m.test(header)) return 'renamed'
+  if (/^(?:new|deleted) file mode /m.test(header)) return 'empty'
+  return /^new mode /m.test(header) ? 'mode' : 'same'
 }
 
 const DEV_SERVER =
