@@ -12,6 +12,13 @@ const listed = vi.hoisted(() => ({
   stopped: [] as string[],
   kept: [] as Array<[string, string, unknown?]>,
   tabs: [] as string[],
+  /** Chats the chat list does not have any more. */
+  gone: [] as string[],
+}))
+
+vi.mock('../chat/store', async (original) => ({
+  ...(await original<typeof import('../chat/store')>()),
+  useSummary: (id: string | null) => (id && !listed.gone.includes(id) ? { id } : null),
 }))
 
 vi.mock('../features/parallel/parallel', () => ({ useParallelEnabled: () => true }))
@@ -71,6 +78,7 @@ beforeEach(() => {
   listed.stopped = []
   listed.kept = []
   listed.tabs = []
+  listed.gone = []
 })
 
 afterEach(async () => {
@@ -124,6 +132,15 @@ describe('the Runs pane', () => {
     expect(buttons('Keep')).toHaveLength(1)
     await act(async () => buttons('Stop all')[0]!.click())
     expect(listed.stopped).toEqual(['g1'])
+  })
+
+  it('offers Open only for a run whose chat is still there', async () => {
+    listed.groups = [group([run(1), run(2, { checkoutRemoved: true })], { kept: 'th-1' })]
+    listed.gone = ['th-2']
+    await act(async () => root.render(<RunsPane active />))
+    expect(buttons('Open').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Open Run 1',
+    ])
   })
 
   it('opens a run in a tab and keeps one only on the second click', async () => {

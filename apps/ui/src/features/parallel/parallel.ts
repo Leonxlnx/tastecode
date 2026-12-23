@@ -7,8 +7,8 @@
  *   /parallel <runs> <prompt>        start that many runs of the prompt here, or one run per
  *                                    model when <runs> names models: opus,sonnet
  *   /parallel                        this folder's latest group and its runs
- *   /parallel remove <run> [force]   remove that run's checkout (force: throw away its
- *                                    uncommitted work); its branch and chat stay
+ *   /parallel remove <run>           remove that run's checkout; its uncommitted work is saved
+ *                                    on its branch, which stays, and its chat is closed
  */
 import { useEffect, useState } from 'react'
 import type {
