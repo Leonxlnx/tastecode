@@ -3866,13 +3866,19 @@ export class Store {
     return [...new Set(rows.flatMap((row) => JSON.parse(row.files) as string[]))]
   }
 
-  /** Those of `files` that no message of any chat names, told by their file names. */
+  /**
+   * Those of `files` that no message of any chat names, told by their file names.
+   * A deleted chat names none, also while its rows are still being removed.
+   */
   unnamedAttachments(files: readonly string[]): string[] {
     const left = new Map(files.map((file) => [path.basename(file), file]))
+    const deleted = this.#threadDeletes.available
+      ? 'AND s.thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+      : ''
     const rows = this.#db
       .prepare(
         `SELECT e.payload FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
-         WHERE instr(e.payload, '"attachments":[')
+         WHERE instr(e.payload, '"attachments":[') ${deleted}
          UNION ALL SELECT payload FROM queued_turns WHERE instr(payload, '"attachments":[')`,
       )
       .iterate() as Iterable<{ payload: string }>
