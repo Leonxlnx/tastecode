@@ -15,7 +15,7 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
-import { EDGE, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
+import { EDGE, keepInside, placeOver, placeSheet, unfoldedHeight, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
@@ -92,6 +92,7 @@ export function ChoiceMenu({
   open,
   fromKeys,
   anchor,
+  over,
   label,
   width,
   choices,
@@ -113,6 +114,8 @@ export function ChoiceMenu({
   open: boolean
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
+  /** The box the button is in: the menu stands over all of it if there is room (placeOver). */
+  over?: RefObject<HTMLElement | null> | undefined
   label: string
   width: number
   choices: Choice[]
@@ -223,7 +226,12 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
+    const frame = height - list.offsetHeight
+    const whole = over?.current?.getBoundingClientRect()
+    setPlace(
+      (whole && placeOver(whole, height, frame, innerHeight)) ??
+        placeSheet(at, left, height, frame, innerHeight),
+    )
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it

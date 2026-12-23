@@ -1332,6 +1332,8 @@ export function Composer({
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
         anchor={projectChip}
+        // On New chat what is typed stays in sight; in a chat this row is not there.
+        over={chat ? undefined : form}
         label="Project"
         width={340}
         search="Search projects"
