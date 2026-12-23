@@ -338,6 +338,8 @@ export function Home({
     button: HTMLElement,
     point: { x: number; y: number } | null,
   ) => {
+    /** The focus goes where the pick leads: the field with the chat's name, the chat's own tab. */
+    let led = false
     const asked = askChatMenu({
       chat: entry.id,
       anchor: button.querySelector<HTMLElement>('.f-home__words') ?? button,
@@ -345,11 +347,21 @@ export function Home({
       fromKeys: !point,
       point,
       onRename: () => {
+        led = true
         typed.current = null
         setRenaming(entry.id)
       },
-      onOpened: () => onOpen(entry.id, true),
-      onClose: () => setMenu((was) => (was === entry.id ? null : was)),
+      onOpened: () => {
+        led = true
+        onOpen(entry.id, true)
+      },
+      onClose: () => {
+        setMenu((was) => (was === entry.id ? null : was))
+        // Picked with the mouse, the menu gives the focus to nobody, and takes it along as it goes.
+        const focus = document.activeElement
+        const lost = !focus || focus === document.body || focus.closest('.nd-menu') !== null
+        if (!led && lost && section.current) backToBox(section.current)
+      },
     })
     if (asked) setMenu(entry.id)
   }

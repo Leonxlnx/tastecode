@@ -436,6 +436,55 @@ describe('New chat with chats', () => {
   })
 })
 
+describe('a chat’s menu that has closed', () => {
+  /** The menu of a chat, up and with the focus in it as the sidebar's list has it. */
+  const openMenu = async () => {
+    state.chats = [chat('a'), chat('b'), chat('c')]
+    await show()
+    let ask: ChatMenuAsk | undefined
+    const stop = onChatMenuAsk((one) => ((ask = one), true))
+    act(() =>
+      items()[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })),
+    )
+    stop()
+    const sheet = document.createElement('div')
+    sheet.className = 'nd-menu'
+    sheet.tabIndex = -1
+    page.append(sheet)
+    sheet.focus()
+    return { ask: ask!, sheet }
+  }
+
+  it('hands the focus to the chat box, not to nothing', async () => {
+    const { ask, sheet } = await openMenu()
+    // Archive, picked with the mouse: the menu fades out, and the chat goes.
+    await act(async () => ask.onClose())
+    sheet.remove()
+    await change({
+      chats: [state.chats[0], chat('b', { archived: true } as Partial<ChatSummary>)],
+    })
+    expect(document.activeElement).toBe(box())
+  })
+
+  it('leaves it where it went meanwhile', async () => {
+    const { ask } = await openMenu()
+    const elsewhere = document.createElement('input')
+    page.append(elsewhere)
+    elsewhere.focus()
+    await act(async () => ask.onClose())
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it('leaves it to the chat that opened in a tab', async () => {
+    const { ask, sheet } = await openMenu()
+    await act(async () => {
+      ask.onOpened()
+      ask.onClose()
+    })
+    expect(document.activeElement).toBe(sheet)
+  })
+})
+
 describe('a chat that waits', () => {
   const asks = (id: string, ask: string, more: { whole?: true; text?: string } = {}) =>
     chat(id, {
