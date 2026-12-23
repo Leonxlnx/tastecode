@@ -16,6 +16,12 @@ export const MarkdownImageContext = createContext<MarkdownImages | undefined>(un
 /** Loads the pictures a chat's replies show, screenshots on this computer included. */
 export const ChatImageContext = createContext<MarkdownImageSource | undefined>(undefined)
 
+/**
+ * What the page may load by itself: a web address, or the picture's own bytes.
+ * Anything else is a path, and a path is read by the server or not at all.
+ */
+const LOADS_IN_PAGE = /^(?:https?:|data:|blob:)/i
+
 type ImageProps = ComponentPropsWithoutRef<'img'> & { node?: unknown }
 
 export function MarkdownImage(props: ImageProps) {
@@ -70,7 +76,9 @@ function ResolvedImage({
     setFailed(false)
     void resolve(src).then(
       (value) => {
-        if (active) setSource(value)
+        if (!active) return
+        if (LOADS_IN_PAGE.test(value)) setSource(value)
+        else setFailed(true)
       },
       () => {
         if (active) setFailed(true)

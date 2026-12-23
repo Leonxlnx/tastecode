@@ -4,9 +4,29 @@ const CACHE_BYTES = 64 * 1024 * 1024
 const caches = new WeakMap<Transport, ChatImageCache>()
 
 /**
+ * A network or device path rather than a file on one of that computer's
+ * drives: two slashes of either kind in front, the device prefix `\??\`, or
+ * the automounter's `/net`. A mapped drive has a letter of its own and is not
+ * one. The server draws the same line (apps/server/src/markdown-images.ts).
+ */
+const NETWORK_OR_DEVICE = /^(?:[\\/]{2}|[\\/]\?\?[\\/]|[\\/]net[\\/])/i
+
+/** Tests the path as written and with its `.` and `..` parts resolved. */
+function isNetworkOrDevicePath(file: string): boolean {
+  if (NETWORK_OR_DEVICE.test(file)) return true
+  if (!/^[\\/]/.test(file)) return false
+  const parts: string[] = []
+  for (const part of file.split(/[\\/]+/)) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  return NETWORK_OR_DEVICE.test(`/${parts.join('/')}`)
+}
+
+/**
  * A Markdown image source as a path on the computer the chat runs on, or
- * nothing for a web address: `/tmp/shot.png`, `C:\Shots\a.png` or a `file:`
- * URL. The server compares paths however they are spelled.
+ * nothing for a web or network address: `/tmp/shot.png`, `C:\Shots\a.png` or a
+ * `file:` URL. The server compares paths however they are spelled.
  */
 export function localImagePath(source: string): string | undefined {
   if (/^file:/i.test(source)) {
@@ -14,6 +34,7 @@ export function localImagePath(source: string): string | undefined {
       const url = new URL(source)
       if (url.host && url.host !== 'localhost') return undefined
       const file = decodeURIComponent(url.pathname)
+      if (isNetworkOrDevicePath(file)) return undefined
       // file:///C:/Shots/a.png names C:/Shots/a.png.
       return /^\/[a-z]:\//i.test(file) ? file.slice(1) : file
     } catch {
@@ -26,7 +47,7 @@ export function localImagePath(source: string): string | undefined {
   } catch {
     // A stray % in a real file name: the source is the path as written.
   }
-  if (decoded.startsWith('//')) return undefined
+  if (isNetworkOrDevicePath(decoded)) return undefined
   return decoded.startsWith('/') || /^[a-z]:[\\/]/i.test(decoded) ? decoded : undefined
 }
 

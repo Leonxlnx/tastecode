@@ -54,7 +54,43 @@ describe('images in chat replies', () => {
     )
     expect(request).not.toHaveBeenCalled()
   })
+
+  it.each([
+    '/%5Chost.example/share/a.png',
+    '/\\host.example/share/a.png',
+    '/.//host.example/share/a.png',
+    '/net/host.example/share/a.png',
+    '/%3F%3F/C:/shots/a.png',
+  ])('neither loads nor asks for a picture outside this computer: %s', async (source) => {
+    const { request, container } = chat(`![Chart](${source})`)
+    await waitFor(() => expect(container.textContent).toContain('Image unavailable'))
+    expect(container.querySelector('img')).toBeNull()
+    expect(request).not.toHaveBeenCalled()
+  })
 })
+
+const NETWORK_OR_DEVICE_PATHS = [
+  '/\\host.example/share/a.png',
+  '/%5Chost.example/share/a.png',
+  '%5C%5Chost.example%5Cshare%5Ca.png',
+  '\\\\host.example\\share\\a.png',
+  '\\/host.example/share/a.png',
+  '//host.example/share/a.png',
+  '%2F%2Fhost.example/share/a.png',
+  '\\\\?\\UNC\\host.example\\share\\a.png',
+  'file://host.example/share/a.png',
+  'file:////host.example/share/a.png',
+  'file:///%5Chost.example/share/a.png',
+  '/net/host.example/share/a.png',
+  '/usr/../net/host.example/a.png',
+  '/./net/host.example/a.png',
+  '/usr/share/..%2F../net//host.example/a.png',
+  'file:///usr/%2E%2E/net/host.example/a.png',
+  '\\\\.\\C:\\shots\\a.png',
+  '//?/C:/shots/a.png',
+  '\\??\\C:\\shots\\a.png',
+  '/%3F%3F/C:/shots/a.png',
+]
 
 describe('localImagePath', () => {
   it.each([
@@ -63,6 +99,17 @@ describe('localImagePath', () => {
     ['file:///Users/me/shot.png', '/Users/me/shot.png'],
     ['file:///C:/Shots/a.png', 'C:/Shots/a.png'],
     ['C:\\Shots\\a.png', 'C:\\Shots\\a.png'],
+    ['C:\\Users\\me\\OneDrive - Acme\\äöü (1).png', 'C:\\Users\\me\\OneDrive - Acme\\äöü (1).png'],
+    [
+      'file:///C:/Users/me/OneDrive%20-%20Acme/%C3%A4%C3%B6%C3%BC.png',
+      'C:/Users/me/OneDrive - Acme/äöü.png',
+    ],
+    // A mapped drive is a drive of that computer.
+    ['Z:\\shots\\a.png', 'Z:\\shots\\a.png'],
+    ['file:///Z:/shots/a.png', 'Z:/shots/a.png'],
+    ['/work/app/../net/a.png', '/work/app/../net/a.png'],
+    ['/work/net/a.png', '/work/net/a.png'],
+    ['/network/a.png', '/network/a.png'],
   ])('reads %s as a file on the computer', (source, file) => {
     expect(localImagePath(source)).toBe(file)
   })
@@ -73,7 +120,11 @@ describe('localImagePath', () => {
     'shots/a.png',
     'data:image/png;base64,AAAA',
     'file://server/share/a.png',
-  ])('leaves %s to the browser', (source) => {
+  ])('names no file on the computer with %s', (source) => {
+    expect(localImagePath(source)).toBeUndefined()
+  })
+
+  it.each(NETWORK_OR_DEVICE_PATHS)('never takes %s for a file on the computer', (source) => {
     expect(localImagePath(source)).toBeUndefined()
   })
 })

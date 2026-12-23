@@ -17,11 +17,27 @@ export function markdownImagePaths(text: string): string[] {
   return paths
 }
 
-/** An image source as an absolute path on this computer; nothing for a web address. */
+/**
+ * A network or device path rather than a file on one of this computer's drives: two slashes
+ * of either kind in front, the device prefix `\??\`, or the automounter's `/net`. A mapped
+ * drive has a letter of its own and is not one.
+ */
+const NETWORK_OR_DEVICE = /^(?:[\\/]{2}|[\\/]\?\?[\\/]|[\\/]net[\\/])/i
+
+/** Tests the path as written and with its `.` and `..` parts resolved, without a look at the disk. */
+export function isNetworkOrDevicePath(file: string): boolean {
+  return (
+    NETWORK_OR_DEVICE.test(file) ||
+    NETWORK_OR_DEVICE.test(path.posix.normalize(file.replaceAll('\\', '/')))
+  )
+}
+
+/** An image source as an absolute path on this computer; nothing for a web or network address. */
 export function localImagePath(source: string): string | undefined {
   if (/^file:/i.test(source)) {
     try {
-      return fileURLToPath(source)
+      const file = fileURLToPath(source)
+      return isNetworkOrDevicePath(file) ? undefined : file
     } catch {
       return undefined
     }
@@ -32,14 +48,13 @@ export function localImagePath(source: string): string | undefined {
   } catch {
     // A stray % in a real file name: the source is the path as written.
   }
-  // `//host/picture.png` is a web address without its scheme, not a path.
-  if (decoded.startsWith('//')) return undefined
+  if (isNetworkOrDevicePath(decoded)) return undefined
   return path.isAbsolute(decoded) ? decoded : undefined
 }
 
 /** Whether a chat's reply shows this file as an image, however it spelled the path. */
 export function showsImage(text: string, file: string): boolean {
-  if (!path.isAbsolute(file)) return false
+  if (!path.isAbsolute(file) || isNetworkOrDevicePath(file)) return false
   const wanted = path.resolve(file)
   return markdownImagePaths(text).some((shown) => path.resolve(shown) === wanted)
 }
