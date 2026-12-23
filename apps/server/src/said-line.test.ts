@@ -1,26 +1,44 @@
 import { describe, expect, it } from 'vitest'
 import { SAID_LINE_MOST, saidLine } from './said-line.js'
 
-describe('the line an agent said last', () => {
-  it('is the last line of prose, without Markdown', () => {
+describe('the one line an agent said', () => {
+  it('is the first sentence, where the outcome is, without Markdown', () => {
     expect(
       saidLine(
-        '1. **Your agents, one window.**\n2. **Ask once.**\n\nThe *first* is the [clearest](https://example.com) for `everyone`.',
+        'The *ring* is [softer](https://example.com) now, and `focus.test.ts` passes.\n\nIt mixes the accent at **55%**.',
       ),
-    ).toBe('The first is the clearest for everyone.')
+    ).toBe('The ring is softer now, and focus.test.ts passes.')
+  })
+
+  it('is a question at the end, since that is what you are asked', () => {
+    expect(saidLine('All tests pass.\n\n- one\n- two\n\nShall I push the branch?')).toBe(
+      'Shall I push the branch?',
+    )
+    expect(saidLine(`Moved it.\n${'x'.repeat(200_000)}\nShall I go on?`)).toBe('Shall I go on?')
+  })
+
+  it('passes over a line that announces, and one that says next to nothing', () => {
+    expect(saidLine('Three headlines:\n\n1. **Your agents, one window.**\n2. **Ask once.**')).toBe(
+      'Your agents, one window.',
+    )
+    expect(saidLine('Done.\n\nThe three rules are on the grid.')).toBe(
+      'The three rules are on the grid.',
+    )
+    expect(saidLine('Done.')).toBe('Done.')
+    expect(saidLine('Here it is:\n\n```\ncode\n```')).toBe('Here it is:')
   })
 
   it('passes over code, tables, headings and rules', () => {
     expect(
       saidLine(
-        'All tests pass.\n\n## Changes\n\n| a | b |\n| - | - |\n\n---\n\n```ts\nconst a = 1\n```',
+        '## Changes\n\n| a | b |\n| - | - |\n\n---\n\n```ts\nconst a = 1\n```\n\nAll tests pass.',
       ),
     ).toBe('All tests pass.')
   })
 
-  it('reads a list’s last point as a sentence', () => {
-    expect(saidLine('Done:\n- [x] moved the bar\n- [ ] still open: snake_case_name stays')).toBe(
-      'still open: snake_case_name stays',
+  it('reads a list’s point as a sentence', () => {
+    expect(saidLine('Done:\n- [x] moved the bar and kept snake_case_name\n- [ ] the rest')).toBe(
+      'moved the bar and kept snake_case_name',
     )
   })
 
@@ -35,8 +53,8 @@ describe('the line an agent said last', () => {
     expect(joined.isWellFormed()).toBe(true)
   })
 
-  it('reads only the end of a very long answer', () => {
-    expect(saidLine(`${'x'.repeat(200_000)}\nThe end.`)).toBe('The end.')
+  it('reads only the beginning and the end of a very long answer', () => {
+    expect(saidLine(`It is done now.\n${'x '.repeat(200_000)}\nThe end.`)).toBe('It is done now.')
   })
 
   it('is nothing for an answer without words', () => {

@@ -325,15 +325,16 @@ export class DemoServer {
     })
   }
 
-  /** The end of its agent's last message, on one line, as the server lists it. */
+  /** The first sentences of its agent's last message, on one line, as the server lists them. */
   #lastSaid(thread: DemoThread): string | undefined {
     for (let i = thread.log.length - 1; i >= 0; i -= 1) {
       const { event } = thread.log[i]!
       if (event.type !== 'item.completed') continue
       const { item } = event
       if (item.type !== 'message' || item.role !== 'assistant' || !item.text) continue
-      const last = item.text.trim().split(/\n+/).at(-1)!
-      return oneLine(last.replace(/[*`_]+/g, ''), 180)
+      const lines = item.text.trim().split(/\n+/)
+      const first = lines.find((line) => !line.endsWith(':')) ?? lines[0]!
+      return oneLine(first.replace(/^\d+\. |^- |[*`_]+/g, ''), 180)
     }
     return undefined
   }

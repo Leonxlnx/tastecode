@@ -710,7 +710,7 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
             durationMs: 8_000,
             items: [
               assistant(
-                'Nothing else. The ring, the inner hairline and both themes are covered by the focus-outline and contrast tests, and both pass.',
+                'Ready to merge. The ring, the inner hairline and both themes are covered by the focus-outline and contrast tests, and both pass.',
               ),
             ],
             usage: usage(46_100, 200_000, 'claude-opus-5-5'),
