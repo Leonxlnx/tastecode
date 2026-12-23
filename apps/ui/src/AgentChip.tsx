@@ -1,14 +1,9 @@
 import { memo } from 'react'
 import type { AgentId } from '@yolren/contracts'
 import { logoFor, useAgents } from './agents'
+import { knownAs } from './engine/agents/known-as'
 import { RunningIcon } from './icons'
 import { ProviderLogo } from './ProviderLogo'
-
-/** The agent's name as the roster gives it; the id until the roster is in. */
-export function useAgentName(agent: AgentId | undefined): string {
-  const { agents } = useAgents()
-  return agents.find((one) => one.id === agent)?.name ?? agent ?? ''
-}
 
 /**
  * Whose chat it is, in its head: the agent's own mark and name, and the app's sign for work while
@@ -23,15 +18,15 @@ export const AgentChip = memo(function AgentChip({
   working: boolean
 }) {
   const { agents } = useAgents()
-  const found = agents.find((one) => one.id === agent)
-  const name = useAgentName(agent)
+  // Until the roster is in, and for an agent it doesn't name, by what the window itself knows.
+  const own = agents.find((one) => one.id === agent) ?? { id: agent, ...knownAs(agent) }
   return (
     <>
       <span className="yl-thread__chip" role="status">
         <span className="yl-thread__logo" aria-hidden>
-          <ProviderLogo src={logoFor(found ?? { id: agent })} />
+          <ProviderLogo src={logoFor(own)} />
         </span>
-        <span className="yl-thread__name">{name}</span>
+        <span className="yl-thread__name">{own.name}</span>
         {working && <span className="yl-sr"> is working</span>}
       </span>
       {working && <RunningIcon />}
