@@ -416,7 +416,10 @@ After two crashes within ten minutes (counted in `recent-crashes.json`, so also 
 the window opens on New chat instead of the chat that was in front, because that chat may be
 the cause. A window that is up when the server goes down the second time leaves the chat in front
 the same way, without loading its page again: what was typed or attached stays, and any other
-page stays in front. The note about it waits until the server answers.
+page stays in front. The note about it waits until the server answers. Chats that were only read
+ahead (the pointer rested on their row) are let go of then too, and one whose reading the server
+did not survive at once: neither a reconnect nor the pointer reads such a chat again, only
+opening it does.
 
 A closed output is no crash: whatever started the app may be gone before it, so the app, its
 server and its host ignore a broken stdout or stderr (`packages/proc/src/output.ts`). What the

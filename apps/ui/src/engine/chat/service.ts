@@ -187,9 +187,11 @@ type Open = {
   /** The server has more of it than is here (`behind`): its new rows are to be read, or, once
       later events were put on top of what's here, the whole of it. */
   stale: false | 'tail' | 'whole'
-  /** The window left it because the server kept stopping with it in front: no reconnect reads it
-      again, only the window does. */
+  /** The window left it because the server kept stopping with it in front, or the server went as
+      it was read ahead: no reconnect reads it again, only the window does. */
   left?: boolean
+  /** Read before anyone opened it (`chat.open` with `ahead`), and nothing has shown it since. */
+  ahead?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
@@ -741,6 +743,7 @@ export function createChatService(deps: {
     const known = chats.get(ui)
     if (known) {
       known.wanted = true
+      known.ahead = ahead
       const { left } = known
       known.left = false
       // Being read, or being started: it's sent when there's something to send.
@@ -773,6 +776,7 @@ export function createChatService(deps: {
       entry.project.path,
     )
     chat.wanted = true
+    chat.ahead = ahead
     chat.shown = !ahead
     void load(chat)
   }
@@ -888,7 +892,7 @@ export function createChatService(deps: {
       chat.loading = false
       chat.buffer = []
       // The connection went: the reconnect reads it again.
-      if (connection.state !== 'open') return
+      if (connection.state !== 'open') return giveUpAhead(chat, error)
       // The server has no such chat any more (deleted elsewhere while it was asked for):
       // gone. Anything else: the chat is shown with what went wrong, not left waiting.
       await projects.refresh()
@@ -921,9 +925,23 @@ export function createChatService(deps: {
     void recover(chat)
   }
 
+  /**
+   * The connection went while a chat was read that nobody had opened. Reading it may be what
+   * stopped the server, so no reconnect asks for it again: the window hears that it could not be
+   * read, and lets go of it.
+   */
+  function giveUpAhead(chat: Open, error: unknown): void {
+    if (!chat.ahead) return
+    chat.left = true
+    chat.unread = true
+    chat.mirror.note('note:load', notRead(why(error)))
+    sendHistory(chat)
+  }
+
   /** Something on screen shows the chat, or nothing does any more. */
   function looked(chat: Open, shown: boolean): void {
     chat.shown = shown
+    if (shown) chat.ahead = false
     if (chat.stale) behind(chat)
   }
 
@@ -959,10 +977,11 @@ export function createChatService(deps: {
       rested(chat)
       if (chat.stale) behind(chat)
       if (chat.wantAll) askOlder(chat, true)
-    } catch {
+    } catch (error) {
       // Still no connection: the next one tries again.
       chat.loading = false
       chat.buffer = []
+      if (connection.state !== 'open') giveUpAhead(chat, error)
     }
   }
 

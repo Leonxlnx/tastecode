@@ -124,7 +124,7 @@ describe('the top tabs after repeated crashes', () => {
     const pages = loadPages()
     expect(pageOn(pages)).toBe('new-chat')
     expect(pagesOf(pages)).toEqual(['chat:a', 'new-chat'])
-    expect(leftChatOut()).toBe(true)
+    expect(leftChatOut()).toBe('a')
   })
 
   it('come back as they were when another page was up, or after a single crash', () => {
@@ -134,12 +134,12 @@ describe('the top tabs after repeated crashes', () => {
     )
     shell.harness = { crashedRepeatedly: true }
     expect(pageOn(loadPages())).toBe('settings')
-    expect(leftChatOut()).toBe(false)
+    expect(leftChatOut()).toBeNull()
 
     localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
     delete shell.harness
     expect(pageOn(loadPages())).toBe('chat:a')
-    expect(leftChatOut()).toBe(false)
+    expect(leftChatOut()).toBeNull()
   })
 
   it('do the same with the window up, and only when a chat is in front', () => {

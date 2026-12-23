@@ -89,7 +89,7 @@ const fresh = (was: readonly string[] = [SHARED]): Pages => {
 export function loadPages(): Pages {
   const pages = savedPages()
   const next = shellBridge()?.crashedRepeatedly === true ? leaveChat(pages) : pages
-  leftOut = next !== pages
+  leftOut = next === pages ? null : chatOf(pageOn(pages))
   return next
 }
 
@@ -102,8 +102,8 @@ export function leaveChat(pages: Pages): Pages {
     : openTab(pages, 'new-chat')
 }
 
-let leftOut = false
-/** Whether this window started without the chat that was up, because the app kept crashing. */
+let leftOut: string | null = null
+/** The chat that was up and that this window started without, because the app kept crashing. */
 export const leftChatOut = () => leftOut
 
 function savedPages(): Pages {

@@ -26,6 +26,7 @@ import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
   askFind,
+  leaveChatsAhead,
   leaveCrashedChat,
   onNotified,
   searchMessages,
@@ -1063,7 +1064,10 @@ export function NewDesign() {
 
   // The app kept crashing with a chat up: it started without it, and says so.
   useEffect(() => {
-    if (leftChatOut()) sayNotice(CHAT_LEFT_OUT)
+    const left = leftChatOut()
+    if (!left) return
+    leaveCrashedChat(left)
+    sayNotice(CHAT_LEFT_OUT)
   }, [])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
@@ -1075,6 +1079,7 @@ export function NewDesign() {
   useEffect(
     () =>
       shellBridge()?.onCrashedRepeatedly?.(() => {
+        leaveChatsAhead()
         const left = chatOf(pageOn(pages))
         if (!left) return
         flushSync(() => {

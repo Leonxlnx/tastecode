@@ -213,6 +213,45 @@ describe('reading a chat ahead', () => {
     view.unmount()
   })
 
+  it('lets go of a chat the server went down over, and reads it only once it is opened', async () => {
+    const store = await import('./store')
+    act(() => list(['a', 'b'], { a: { state: 'waiting' } }))
+    store.readAhead('a')
+    store.readAhead('b')
+    sent.length = 0
+    act(() => history('a', [answer('note:load')], { failed: true }))
+    expect(sent).toEqual([
+      { type: 'chat.close', chat: 'a', crashed: true },
+      { type: 'chat.open', chat: 'b', ahead: true },
+    ])
+    act(() => history('b', [answer('m')]))
+    sent.length = 0
+    store.readAhead('a')
+    expect(sent).toEqual([])
+    act(() => store.openChat('a'))
+    expect(opens()).toEqual(['a'])
+  })
+
+  it('lets go of all that was read ahead when the server keeps stopping, and of no other', async () => {
+    const store = await import('./store')
+    act(() => list(['a', 'b', 'c']))
+    for (const id of ['a', 'b']) {
+      store.readAhead(id)
+      act(() => history(id, [answer('m')]))
+    }
+    act(() => store.openChat('c'))
+    act(() => history('c', [answer('m')]))
+    sent.length = 0
+    act(() => store.leaveChatsAhead())
+    expect(sent).toEqual([
+      { type: 'chat.close', chat: 'a', crashed: true },
+      { type: 'chat.close', chat: 'b', crashed: true },
+    ])
+    expect(store.chatNow('c').data?.loaded).toBe(true)
+    store.readAhead('a')
+    expect(opens()).toEqual([])
+  })
+
   it('keeps the last few nobody opened, and none that could not be read', async () => {
     const store = await import('./store')
     const ids = ['a', 'b', 'c', 'd', 'e', 'f']

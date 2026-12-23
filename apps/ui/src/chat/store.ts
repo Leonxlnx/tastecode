@@ -398,7 +398,8 @@ const readers = new Map<string, number>()
 const outOfSight = new Set<string>()
 /** Let go of: what the engine still says about one is not for this window. */
 const closed = new Set<string>()
-/** Left because the server kept stopping with it in front: not read ahead, only opened. */
+/** Left because the server kept stopping with it in front, or not read when it was read ahead:
+    the pointer reads it no more, only opening it does. */
 const crashing = new Set<string>()
 
 /** Whether a chat can be read again as it is: at rest, with nothing of it only here. */
@@ -450,8 +451,8 @@ function drop(gone: string[], talks: string[] = []) {
   set({ open })
 }
 
-/** The server kept stopping with this chat in front (NewDesign): it is let go of whatever is under
-    way in it, and read again only when it is opened again. */
+/** Reading this chat may be what stops the server (NewDesign, `cameAhead`): it is let go of
+    whatever is under way in it, and read again only when it is opened again. */
 export function leaveCrashedChat(id: string) {
   outOfSight.delete(id)
   ahead.delete(id)
@@ -461,6 +462,11 @@ export function leaveCrashedChat(id: string) {
   const { [id]: _left, ...open } = state.open
   set({ open })
   send({ type: 'chat.close', chat: id, crashed: true })
+}
+
+/** The server kept stopping: so are the chats that were read ahead, which nobody asked for. */
+export function leaveChatsAhead() {
+  for (const id of [...ahead]) leaveCrashedChat(id)
 }
 
 /** Counts a view of a chat until the answer is called. */
@@ -609,8 +615,9 @@ export function readAhead(id: string) {
 
 /** A chat's history came: the next one is read ahead, and the oldest nobody opened go. */
 function cameAhead(id: string) {
-  // One that could not be read isn't kept: it's asked for again when it is opened.
-  if (ahead.has(id) && state.open[id]?.failed) drop([id])
+  // One that could not be read isn't kept, and it's asked for again only when it is opened: the
+  // server may have gone down over it, and would each time the pointer rests on its row.
+  if (ahead.has(id) && state.open[id]?.failed) leaveCrashedChat(id)
   for (const one of ahead) {
     if (!state.open[one]) ahead.delete(one)
     else if (ahead.size > AHEAD && settled(one)) drop([one])

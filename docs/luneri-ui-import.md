@@ -1252,7 +1252,8 @@ place is ours (`settings/place.ts`).
   ours), and its menu has Mute (`features/sidebar/muted.ts`, ours) with `BellIcon`.
 - `chat/store.ts`: reads a chat ahead (`readAhead`), and its notifications say what was asked or
   answered, stay quiet for a muted chat and for a turn the agent began itself that changed
-  nothing.
+  nothing. `pages/NewDesign.tsx` lets go of the chats read ahead when the server keeps stopping,
+  and of the chat a start leaves out (`leaveChatsAhead`, `leaveCrashedChat`).
 - `chat/accountRoom.ts`: of the accounts with room, the one whose week ends first.
 - `AgentsCard.tsx`: a word when the account in use nears its limit and no other has room, once for
   each time the limit fills (`yolren.agents.near`).
