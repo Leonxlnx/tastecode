@@ -43,7 +43,7 @@ import type {
 } from '@harness/contracts'
 import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
-import { oneTurn, STEP_MS, type Pause } from './clean-up-steps.js'
+import { oneTurn, Pace, STEP_MS, type Pause } from './clean-up-steps.js'
 import { canonicalDataPath } from './data-lease.js'
 import type { HistoryCarry } from './history-page.js'
 import {
@@ -329,6 +329,15 @@ const UNSEARCHED_MOVES_SETTING = 'unsearched_moves_v1'
 /** The key of an imported row that is known to be replaced, in a chat that moved. */
 const REPLACED_IMPORT_KEY = 'replaced'
 const IMPORT_PAGE_ROWS = 2_000
+/** SQLite reads every page of a row it deletes, so one statement takes about this much at most. */
+const REMOVED_IMPORT_BYTES = 512 * 1024
+/** The rows to delete with an event, by its `event_seq`: every table that names events so. */
+const EVENT_SEQ_TABLES = [
+  'provider_history_events',
+  'usage_events',
+  'inbox_events',
+  'turn_diff_events',
+] as const
 const SEARCH_RESULT_KEY_SETTING = 'search_result_key_v1'
 const SEARCH_SNAPSHOT_TTL_MS = 5 * 60 * 1_000
 // The renderer owns one active search. Keep a few recently used cursors for
@@ -2357,27 +2366,35 @@ export class Store {
       this.#db
         .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
         .run(threadId)
-    const previous = new Map(
-      sqliteRows<{ event_key: string; event_seq: number; payload: string; active: number }>(
-        this.#db
-          .prepare(`SELECT p.event_key, p.event_seq, p.active, e.payload FROM provider_history_events p
-        JOIN events e ON e.seq = p.event_seq WHERE p.thread_id = ? ORDER BY p.event_seq`),
-        threadId,
-      ).map((row) => [row.event_key, row]),
-    )
+    // The chat's current entries by key, oldest first. Their payloads stay on disk and are
+    // compared one at a time: reading every row of the chat at once, replaced ones included,
+    // took 3.9 GB for a chat whose saved session had been read twenty times.
+    const current = new Map<string, number[]>()
+    for (const row of this.#db
+      .prepare(
+        `SELECT event_key, event_seq FROM provider_history_events
+         WHERE thread_id = ? AND active = 1 ORDER BY event_seq`,
+      )
+      .iterate(threadId) as Iterable<{ event_key: string; event_seq: SqliteInteger }>) {
+      const seqs = current.get(row.event_key)
+      if (seqs) seqs.push(Number(row.event_seq))
+      else current.set(row.event_key, [Number(row.event_seq)])
+    }
     const link = this.#db.prepare(
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
+    const samePayload = this.#db.prepare('SELECT 1 FROM events WHERE seq = ? AND payload = ?')
     let changed = returned
-    this.#transaction(() => {
-      const keys = JSON.stringify(entries.map(({ key }) => key))
-      const retired = this.#db
-        .prepare(
-          `UPDATE provider_history_events SET active = 0
-        WHERE thread_id = ? AND active = 1 AND event_key NOT IN (SELECT value FROM json_each(?))`,
-        )
-        .run(threadId, keys).changes
-      if (retired) changed = true
+    this.#deleting(() => {
+      const kept = new Set(entries.map(({ key }) => key))
+      const replaced: number[] = []
+      for (const [key, seqs] of current) {
+        if (kept.has(key)) continue
+        replaced.push(...seqs)
+        current.delete(key)
+      }
+      const removed = replaced.length > 0
+      if (removed) changed = true
       // After a restore the local log holds, or deliberately dropped, everything
       // the provider saved until then; only what the provider saves later is new.
       const restoredAt = sqliteRow<{ restored_at: SqliteInteger | null }>(
@@ -2387,20 +2404,16 @@ export class Store {
       let turnAt = this.thread(threadId)?.createdAt ?? 0
       for (const { key, event } of entries) {
         const payload = JSON.stringify(event)
-        const existing = previous.get(key)
+        const seqs = current.get(key)
         if (event.type === 'turn.started') turnAt = event.turn.createdAt
         if (
-          !(retired && event.type === 'thread.started') &&
-          ((existing?.active && existing.payload === payload) ||
+          !(removed && event.type === 'thread.started') &&
+          ((seqs !== undefined && samePayload.get(seqs.at(-1)!, payload) !== undefined) ||
             (restoredAt != null && turnAt <= Number(restoredAt)))
         )
           continue
-        if (existing)
-          this.#db
-            .prepare(
-              'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_key = ?',
-            )
-            .run(threadId, key)
+        // A database can hold two current rows for one key; a change replaces both.
+        if (seqs) replaced.push(...seqs)
         const at =
           event.type === 'item.completed' || event.type === 'item.started'
             ? event.item.createdAt
@@ -2409,25 +2422,14 @@ export class Store {
               : turnAt
         const seq = this.#appendEventPayload(threadId, event, at, payload)
         link.run(threadId, key, seq)
-        previous.set(key, { event_key: key, event_seq: seq, payload, active: 1 })
+        current.set(key, [seq])
         changed = true
       }
       this.#db
         .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
         .run(revision, threadId)
       if (changed) {
-        this.#db
-          .prepare(
-            `DELETE FROM session_search WHERE rowid IN
-          (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-          )
-          .run(threadId)
-        this.#db
-          .prepare(
-            `DELETE FROM usage_events WHERE event_seq IN
-          (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-          )
-          .run(threadId)
+        this.#deleteImportedEvents(threadId, replaced)
         this.#searchRevision += 1
         this.#deleteReplaySnapshot.run(threadId)
         this.#deleteCachedReplaySnapshot(threadId)
@@ -2436,6 +2438,117 @@ export class Store {
       }
     })
     return changed
+  }
+
+  /**
+   * A transaction that deletes events with `#deleteImportedEvents`. SQLite looks for each deleted
+   * event in every column that names events and reads a whole table for the four without an index,
+   * so that check rests: the delete names the rows itself. It cannot change inside a transaction.
+   */
+  #deleting(work: () => void): void {
+    this.#db.exec('PRAGMA foreign_keys = OFF')
+    try {
+      this.#transaction(work)
+    } finally {
+      this.#db.exec('PRAGMA foreign_keys = ON')
+    }
+  }
+
+  /**
+   * Removes imported rows of a chat that a later read replaced, with everything built from them.
+   * Sequence numbers are never reused, and every read that replaces entries appends a row, so a
+   * client's cursor still tells that the chat changed after it. The recovery state never names a
+   * replaced row: each read that replaces one builds that state again without it.
+   */
+  #deleteImportedEvents(threadId: string, seqs: readonly number[]): void {
+    if (seqs.length === 0) return
+    const list = JSON.stringify(seqs)
+    const named = '(SELECT value FROM json_each(?))'
+    this.#db.prepare(`DELETE FROM session_search WHERE rowid IN ${named}`).run(list)
+    this.#db
+      .prepare(
+        `DELETE FROM history_state_events WHERE (thread_id, type, seq) IN
+           (SELECT ?, type.value, seq.value FROM json_each(?) type, json_each(?) seq)`,
+      )
+      .run(threadId, JSON.stringify([...HISTORY_STATE_EVENT_TYPES]), list)
+    this.#db
+      .prepare(`DELETE FROM user_submission_items WHERE thread_id = ? AND event_seq IN ${named}`)
+      .run(threadId, list)
+    for (const table of EVENT_SEQ_TABLES)
+      this.#db.prepare(`DELETE FROM ${table} WHERE event_seq IN ${named}`).run(list)
+    this.#db.prepare(`DELETE FROM events WHERE seq IN ${named}`).run(list)
+  }
+
+  /**
+   * Builds up to 0.5.1 kept every imported row a later read replaced, marked inactive; one Codex
+   * chat held 2.4 GB of them. Removes them in steps of a few milliseconds with a `pause` after
+   * each, so that an answer is not held up; a start goes on where a quit stopped. Returns how
+   * many went. In a chat that moved, only rows known to be replaced go: turns the move hid are
+   * marked the same way, see `returnHiddenImports`.
+   */
+  async removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
+    const moved = new Set(
+      sqliteRows<{ id: string }>(this.#db.prepare(MOVED_CHATS)).map(({ id }) => id),
+    )
+    const nextChat = this.#db.prepare(
+      `SELECT thread_id FROM provider_history_events WHERE thread_id > ?
+       ORDER BY thread_id LIMIT 1`,
+    )
+    const page = this.#db.prepare(
+      `SELECT event_seq, event_key, active FROM provider_history_events
+       WHERE thread_id = ? AND event_seq > ? ORDER BY event_seq LIMIT ?`,
+    )
+    const pace = new Pace(IMPORT_PAGE_ROWS)
+    let removed = 0
+    for (let threadId = ''; ;) {
+      const chat = sqliteRow<{ thread_id: string }>(nextChat, threadId)
+      if (!chat) return removed
+      threadId = chat.thread_id
+      for (let after = 0; ;) {
+        const rows = sqliteRows<{
+          event_seq: SqliteInteger
+          event_key: string
+          active: SqliteInteger
+        }>(page, threadId, after, IMPORT_PAGE_ROWS)
+        const replaced = rows
+          .filter(
+            ({ active, event_key }) =>
+              Number(active) === 0 && (event_key === REPLACED_IMPORT_KEY || !moved.has(threadId)),
+          )
+          .map(({ event_seq }) => Number(event_seq))
+        while (replaced.length > 0) {
+          removed += this.#removeSomeImports(threadId, replaced, pace)
+          await pause()
+          if (this.#closed) return removed
+        }
+        if (rows.length < IMPORT_PAGE_ROWS) break
+        after = Number(rows.at(-1)!.event_seq)
+        await pause()
+        if (this.#closed) return removed
+      }
+    }
+  }
+
+  /** One step of a clean-up: takes the rows it removes from the front of `seqs`. */
+  #removeSomeImports(threadId: string, seqs: number[], pace: Pace): number {
+    const size = this.#db.prepare('SELECT octet_length(payload) AS bytes FROM events WHERE seq = ?')
+    let removed = 0
+    this.#deleting(() => {
+      const began = performance.now()
+      for (let now = began; seqs.length > 0 && now - began < STEP_MS;) {
+        let rows = 0
+        for (let bytes = 0; rows < Math.min(pace.rows, seqs.length); rows += 1) {
+          bytes += Number(sqliteRow<{ bytes: SqliteInteger }>(size, seqs[rows]!)?.bytes ?? 0)
+          if (rows > 0 && bytes > REMOVED_IMPORT_BYTES) break
+        }
+        this.#deleteImportedEvents(threadId, seqs.splice(0, rows))
+        removed += rows
+        const ended = performance.now()
+        pace.took(ended - now)
+        now = ended
+      }
+    })
+    return removed
   }
 
   settleThread(
@@ -4953,6 +5066,14 @@ export class Store {
     if (!current) throw new Error('thread not found')
     this.#finishHiddenImports(threadId)
     this.#transaction(() => {
+      // From here on the clean-up asks about every hidden row of the chat; these are replaced ones.
+      if (!this.#hasMoved(threadId))
+        this.#db
+          .prepare(
+            `UPDATE provider_history_events SET event_key = '${REPLACED_IMPORT_KEY}'
+             WHERE thread_id = ? AND active = 0`,
+          )
+          .run(threadId)
       const left = current.providerSessionId ?? current.id
       if (left !== next.providerSessionId || current.provider !== next.provider) {
         this.#db

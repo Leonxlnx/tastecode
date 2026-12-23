@@ -225,6 +225,10 @@ describe('turns that moving an imported chat hid', () => {
     await store.returnHiddenImports(vi.fn())
     expect(shown(store)).toEqual(['one prompt', 'final', ...both('two', 'three')])
     expect(hidden(location)).toEqual(['draft'])
+    // The older version is known to be replaced, so the clean-up may take it.
+    await store.removeReplacedImports()
+    expect(hidden(location)).toEqual([])
+    expect(shown(store)).toEqual(['one prompt', 'final', ...both('two', 'three')])
   })
 
   it('never returns what a later read of the same session took out', async () => {
@@ -238,6 +242,19 @@ describe('turns that moving an imported chat hid', () => {
     await store.returnHiddenImports(vi.fn())
     expect(shown(store)).toEqual(both('again', 'three'))
     expect(hidden(location)).toEqual(both('kept', 'withdrawn'))
+    // What cannot be told apart stays stored.
+    expect(await store.removeReplacedImports()).toBe(0)
+    expect(hidden(location)).toEqual(both('kept', 'withdrawn'))
+  })
+
+  it('keeps hidden turns stored when the clean-up runs without having looked for them', async () => {
+    const { store, location } = opened((released) => {
+      released.read('codex', [turn('one', 10)])
+      released.move('claude-code', 'second')
+      released.read('claude-code', [turn('two', 20)])
+    })
+    expect(await store.removeReplacedImports()).toBe(0)
+    expect(hidden(location)).toEqual(both('one'))
   })
 
   it('returns nothing after a move within one provider, whose session can hold a copy', async () => {
@@ -250,6 +267,7 @@ describe('turns that moving an imported chat hid', () => {
     await store.returnHiddenImports(returned)
     expect(returned).not.toHaveBeenCalled()
     expect(shown(store)).toEqual(both('one', 'two'))
+    await store.removeReplacedImports()
     expect(hidden(location)).toEqual(both('one'))
   })
 
@@ -275,6 +293,9 @@ describe('turns that moving an imported chat hid', () => {
     expect(returned).not.toHaveBeenCalled()
     expect(shown(store)).toEqual(both('two'))
     expect(hidden(location)).toEqual(both('one'))
+    await store.removeReplacedImports()
+    expect(hidden(location)).toEqual([])
+    expect(shown(store)).toEqual(both('two'))
   })
 
   it('goes on where a quit stopped it, without returning an older version', async () => {

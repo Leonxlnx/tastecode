@@ -550,8 +550,13 @@ export function startServer(
         orchestrator.invalidateImportedHistory(threadId)
         push.broadcast('providerHistory.changed', { threadIds: [threadId] })
       }, cleanUpPause)
+      // Only then, because those turns are marked like the rows this removes.
+      .then(() => store.removeReplacedImports(cleanUpPause))
+      .then((removed) => {
+        if (removed) console.log(`[server] removed ${removed} replaced import rows`)
+      })
       .catch((error: unknown) => {
-        if (!historyClosing) console.error(`[server] hidden turns: ${messageOf(error)}`)
+        if (!historyClosing) console.error(`[server] old import rows: ${messageOf(error)}`)
       })
   }
 
