@@ -129,6 +129,29 @@ describe('the project menu', () => {
   })
 })
 
+describe('the folders a repository is looked for in', () => {
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    localStorage.clear()
+  })
+  afterEach(() => unmount())
+
+  it('are those of every project listed, also one that came with imported chats', async () => {
+    const { store, seen, tell } = await workspace([SITE])
+    expect(store.projectFolders(seen.now!)).toEqual([SITE])
+    tell([place(APP, 'The app'), place(SITE, 'site')])
+    expect(store.projectFolders(seen.now!)).toEqual([SITE, APP])
+  })
+
+  it('leave out a project whose folder is gone', async () => {
+    const { store, seen, tell } = await workspace([SITE])
+    tell([{ ...place(APP, 'The app'), gone: true }, place(SITE, 'site')])
+    expect(store.projectFolders(seen.now!)).toEqual([SITE])
+    tell([place(APP, 'The app'), place(SITE, 'site')])
+    expect(store.projectFolders(seen.now!)).toEqual([SITE, APP])
+  })
+})
+
 describe('the project a new chat starts in (QA bugs 42 and 44)', () => {
   const R5 = 'E:\\work\\r5'
   beforeEach(() => {

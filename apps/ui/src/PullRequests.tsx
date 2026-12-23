@@ -46,7 +46,7 @@ import { listAgainIn, retryIn } from './pr/pace'
 import { PrReview } from './pr/Review'
 import { useDetail } from './pr/useDetail'
 import { Tip } from './Tip'
-import { useWorkspace } from './workspace'
+import { projectFolders, useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
 import { copyText } from './clipboard'
@@ -929,7 +929,7 @@ export function PullRequests({
   const current = page && 'state' in page ? page : null
   const asked = page && !('state' in page) ? page : null
 
-  const folders = workspace.opened.map((one) => one.id)
+  const folders = projectFolders(workspace)
   const where = folders.join('\n')
 
   const say = (text: string, high?: boolean) =>

@@ -60,7 +60,10 @@ vi.mock('./connect', () => ({
   useGitHubAccount: () => null,
 }))
 vi.mock('./chat/store', () => ({ useChats: () => [] }))
-vi.mock('./workspace', () => ({ useWorkspace: () => ({ opened: [] }) }))
+vi.mock('./workspace', () => ({
+  useWorkspace: () => ({ opened: [] }),
+  projectFolders: () => [],
+}))
 
 const { Profile } = await import('./Profile')
 
