@@ -58,6 +58,7 @@ import {
   type TurnRow,
   type UserRow,
 } from './items'
+import { servedPage } from './served'
 import {
   allowedBy,
   ALWAYS,
@@ -347,10 +348,18 @@ export class ChatMirror {
       else this.out.push({ add: row.id, text })
     } else if (row?.kind === 'tool') {
       dev.item.text = (dev.item.text ?? '') + text
-      // Past what's kept, only the address of a server it starts is news (rebuildDirty).
-      if (!dev.full || (dev.item.type === 'command' && text.includes('://'))) this.dirty.add(itemId)
+      // Past what's kept, only the address of a server it starts is news.
+      if (!dev.full || (dev.item.type === 'command' && this.servesElse(dev.item, row, text)))
+        this.dirty.add(itemId)
     }
     // Thinking has no text here.
+  }
+
+  /** Whether a new piece of a command's output names another page than its row has. Only the
+      piece is read: a log full of addresses must not bring the whole output along each time. */
+  private servesElse(item: Item, row: ToolRow, text: string): boolean {
+    const page = servedPage(item.command, text)
+    return page !== undefined && (!row.page || new URL(page).host !== new URL(row.page).host)
   }
 
   /** Whether an event at this place in the log is new, noting the place. */
