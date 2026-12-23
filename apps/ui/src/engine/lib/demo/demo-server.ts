@@ -355,7 +355,9 @@ export class DemoServer {
       const { item } = event
       if (item.type !== 'message' || item.role !== 'assistant' || !item.text) continue
       const lines = item.text.split(/\n+/).filter((line) => /^[^|#`\s]/.test(line))
-      const first = lines.find((line) => !line.endsWith(':')) ?? lines[0] ?? ''
+      // One word alone ("**New**") says too little when there is another.
+      const whole = lines.filter((line) => !line.endsWith(':'))
+      const first = whole.find((line) => line.length >= 12) ?? whole[0] ?? lines[0] ?? ''
       return oneLine(first.replace(/^\d+\. |^- |[*`_]+/g, ''), 180)
     }
     return undefined
