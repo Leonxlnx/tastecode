@@ -149,6 +149,29 @@ describe('thread model', () => {
     expect(ids()).toEqual(['before', 'ask', 'first', 'middle', 'late'])
   })
 
+  it('moves a prompt shown at once to its place on an older page', () => {
+    const model = new ThreadModel()
+    const done = (id: string, over: Partial<Item> = {}): DomainEvent => ({
+      type: 'item.completed',
+      item: item({ id, status: 'completed', text: id, ...over }),
+    })
+    model.apply(done('late'))
+    model.addLocalMessage('local:ran', 'Go on', [])
+    model.addLocalMessage('local:new', 'And then', [])
+    const older = new ThreadModel()
+    older.apply(done('local:ran', { role: 'user', text: 'Go on' }))
+    older.apply(done('answer'))
+    model.prepend(older)
+    expect(model.view().items.map((entry) => entry.id)).toEqual([
+      'local:ran',
+      'answer',
+      'late',
+      'local:new',
+    ])
+    expect(model.recorded('local:ran')).toBe(true)
+    expect(model.recorded('local:new')).toBe(false)
+  })
+
   it('records the model the provider reports working with', () => {
     const model = new ThreadModel()
     model.apply({

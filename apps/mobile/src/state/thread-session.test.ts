@@ -749,8 +749,8 @@ describe('a prompt whose answer was lost', () => {
     running: boolean
     /** Set once so much was written that it sends its newest page: what else that says. */
     page?: { opening?: HistoryEntry[] }
-    /** The items on older pages. */
-    older?: string[]
+    /** What the older page holds; it is the last one. */
+    older?: HistoryEntry[]
   }
 
   /** The user's prompt as the computer keeps it once its turn began. */
@@ -789,10 +789,18 @@ describe('a prompt whose answer was lost', () => {
         return { items, canSteer: false, ...(starting ? { starting } : {}) }
       }
       if (method === 'thread.item') {
-        if (older?.includes(String(params['itemId']))) return { item: {} }
+        const has = ({ event }: HistoryEntry) =>
+          event.type === 'item.completed' && event.item.id === params['itemId']
+        if (older?.some(has)) return { item: {} }
         throw new ServerError('This step is no longer in the chat.', undefined)
       }
-      if (page && params['afterSeq'] !== undefined) return { events: [], running, reset: true }
+      if (page && params['afterSeq'] !== undefined) {
+        // Too much was written for a phone that does not have the newest page yet.
+        return { events: [], running, ...(Number(params['afterSeq']) < 9 ? { reset: true } : {}) }
+      }
+      if ((params['page'] as { before?: string } | undefined)?.before) {
+        return { events: older ?? [], running, page: { olderCursor: null, snapshotSeq: 9 } }
+      }
       if (page) return { events, running, page: { olderCursor: 'older', snapshotSeq: 9, ...page } }
       const after = Number(params['afterSeq'] ?? 0)
       return { events: events.filter(({ seq }) => seq > after), running }
@@ -854,11 +862,28 @@ describe('a prompt whose answer was lost', () => {
     const id = chat.sentId()
     chat.computer.events = [{ seq: 9, event: reply('late', 'much later') }]
     chat.computer.page = where.startsWith('answers') ? { opening: [recorded(id)] } : {}
-    chat.computer.older = where === 'is on an older page' ? [id] : []
+    chat.computer.older = where === 'is on an older page' ? [recorded(id)] : []
     chat.fake.reopen()
     await vi.advanceTimersByTimeAsync(2_000)
     expect(chat.outcome).toHaveBeenCalledWith(outcome)
     expect(chat.texts()).toEqual(texts)
+    chat.session.dispose()
+  })
+
+  it('is found when its older page is shown before the computer was asked again', async () => {
+    const chat = await lossy({ starting: [] })
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    chat.computer.events = [{ seq: 9, event: reply('late', 'much later') }]
+    chat.computer.page = {}
+    chat.computer.older = [recorded(chat.sentId()), { seq: 2, event: reply('a', 'its answer') }]
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chat.outcome).not.toHaveBeenCalled()
+    await chat.session.loadOlder()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith(undefined)
+    expect(chat.texts()).toEqual(['the prompt', 'its answer', 'much later'])
     chat.session.dispose()
   })
 

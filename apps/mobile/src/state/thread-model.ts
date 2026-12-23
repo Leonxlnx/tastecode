@@ -129,13 +129,16 @@ export class ThreadModel {
 
   /**
    * An older page, placed before everything already shown. A turn can be on both: its prompt
-   * then has its place on the older one, and what that one left open ended with the turn.
+   * then has its place on the older one, and what that one left open ended with the turn. So
+   * has a prompt shown at once whose turn ran without the phone hearing of it.
    */
   prepend(older: ThreadModel): void {
     this.#view = undefined
-    const items = this.#items.filter(
-      (item) => !this.#above.has(item.id) || !older.#index.has(item.id),
-    )
+    const items = this.#items.filter((item) => {
+      if (!older.#index.has(item.id)) return true
+      const unconfirmed = item.id.startsWith(LOCAL_PREFIX) && !this.recorded(item.id)
+      return !unconfirmed && !this.#above.has(item.id)
+    })
     const known = new Set(items.map((item) => item.id))
     const before = older.#items
       .filter((item) => !known.has(item.id))
