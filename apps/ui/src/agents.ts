@@ -153,6 +153,10 @@ export function useNow(every = 30_000) {
 }
 
 export const refreshAgents = () => send({ type: 'agents.refresh', now: true })
+/** Reads one account's limits for a view that shows them. Light: only that account, and the
+    server answers with what it has just read. */
+export const readLimits = (agent: AgentId, account: string) =>
+  send({ type: 'agents.readLimits', agent, account })
 export const addAccount = (agent: AgentId) => send({ type: 'agents.add', agent })
 export const removeAccount = (agent: AgentId, account: string) =>
   send({ type: 'agents.remove', agent, account })

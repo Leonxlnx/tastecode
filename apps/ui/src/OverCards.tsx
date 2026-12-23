@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
-import { accountOf, logoFor, resets, shortNameOf, useAgents, useNow } from './agents'
+import { accountOf, logoFor, readLimits, resets, shortNameOf, useAgents, useNow } from './agents'
 import { toneOf } from './logo-tones'
+import { accountUnread } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
 import { CloseIcon } from './pages/NavIcons'
 
@@ -69,6 +70,12 @@ export function StatusBand({
   const now = useNow()
   const agent = useAgents().agents.find((one) => one.id === agentId || sameSource(one.id, agentId))
   const on = agent && accountOf(agent, account || agent.active)
+  // Shows the account's limits, so those not read yet are read now, once.
+  const unread = agent && on && accountUnread(agent, on) ? on.id : undefined
+  const source = agent?.id
+  useEffect(() => {
+    if (source !== undefined && unread !== undefined) readLimits(source, unread)
+  }, [source, unread])
   const context = info?.context
   const full = context && context.max ? Math.round((context.used / context.max) * 100) : null
   const logo = `url("${logoFor(agent)}")`

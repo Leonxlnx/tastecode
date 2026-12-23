@@ -265,7 +265,11 @@ export function createAgentsService(deps: {
   }
 
   /** Limits belong to a provider's accounts, not to the agents reached through it. */
-  async function readLimits(source: Source, account: string, intent: 'background' | 'refresh') {
+  async function readLimits(
+    source: Source,
+    account: string,
+    intent: 'background' | 'visible' | 'refresh',
+  ) {
     if (extra.detail(source.id)?.kind !== 'provider') return
     const provider = source.ref.provider
     const key = limitKey(provider, account)
@@ -619,6 +623,11 @@ export function createAgentsService(deps: {
           void extra.refresh().then(() => readAll(true, 'refresh'))
         } else readAll(false, 'background')
         return
+      case 'agents.readLimits': {
+        const found = find(incoming.agent, incoming.account)
+        if (found) void readLimits(found.source, found.account, 'visible')
+        return
+      }
       case 'agents.add': {
         const found = find(incoming.agent)
         if (!found || extra.detail(found.source.id)?.kind !== 'provider') return

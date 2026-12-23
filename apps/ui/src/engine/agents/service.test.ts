@@ -207,6 +207,19 @@ describe('agents service', () => {
     ])
   })
 
+  it("reads one account's limits for a view that shows them", async () => {
+    const { service, transport } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'usage.summary').length
+    service.handle({ type: 'agents.readLimits', agent: 'codex', account: 'default' })
+    service.handle({ type: 'agents.readLimits', agent: 'codex', account: 'nobody' })
+    await settle()
+    expect(asked(transport, 'usage.summary').slice(before)).toEqual([
+      { provider: 'codex', intent: 'visible' },
+    ])
+  })
+
   it('signs in through the browser and hears when it is done', async () => {
     const { service, transport, agent, state } = start()
     service.handle({ type: 'agents.watch' })

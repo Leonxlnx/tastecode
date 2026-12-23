@@ -96,6 +96,8 @@ export type ClientMessage =
   | { type: 'sim.input'; udid: string; input: SimInput }
   | { type: 'agents.watch' }
   | { type: 'agents.refresh'; now?: boolean }
+  /** Reads one account's plan limits: a view that shows them has none yet. */
+  | { type: 'agents.readLimits'; agent: AgentId; account: string }
   | { type: 'agents.add'; agent: AgentId }
   | { type: 'agents.remove'; agent: AgentId; account: string }
   | { type: 'agents.use'; agent: AgentId; account: string }
