@@ -1503,6 +1503,9 @@ button.thread__older:hover {
   font-size: var(--t-sm);
   line-height: 1.6;
   margin: 0 0 12px;
+  /* It can hold a tool's whole input. An unbroken run in it wraps, so its end
+     is on the card and not far off to the side. */
+  overflow-wrap: anywhere;
   padding: 8px 10px;
 }
 
