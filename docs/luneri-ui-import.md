@@ -77,10 +77,12 @@ An imported chat reads like one made here: your message, one line for the work, 
 - `chat/rows.ts` (ours): a turn with `elsewhere` is folded however it ended, and a folded turn's last
   words stay in sight when more steps came after them.
 - `chat/items.tsx`: `Work` says "Stopped after 5m" over a stopped turn, or what was done where the
-  other app saved no times, and `Turn` does not say it again. `Steps` finds a helper's steps in one
+  other app saved no times, and `Turn` does not say it again. A turn with neither times nor steps
+  keeps all its texts in sight (`chat/rows.ts`). `Steps` finds a helper's steps in one
   walk and makes a long folded run only when it is opened. Runs of more than 80 rows (steps, a
   helper's steps, files) go through `LongRows` (`chat/LongRows.tsx`, ours), which has only the rows
-  near the view in the page. The files card lists 10 files and "Show all 140 files" from 13 on.
+  near the view in the page. The files card lists 10 files and "Show all 140 files" from 13 on; the
+  others are in a `Fold`, so Find reads them and opens it.
   `Folds` moved to `chat/folds.ts`.
 - `chat/ChatView.tsx`: `Work` gets its rows through `LongRows`, and opening it at rest keeps the view
   at its line instead of following the end; a column with no rows shows `Nothing`
@@ -88,9 +90,12 @@ An imported chat reads like one made here: your message, one line for the work, 
   has no messages.
 - `chat/ChatView.tsx`, `chat/FindBar.tsx` (ours): the rows a long list holds for Find come in and
   leave some with each frame (`FindLeaves` in `chat/folds.ts`), and Find reads each such part once.
+  A hit of the palette waits for its message (`comes`) and keeps to its match when others come in
+  above it.
+- `chat/follow.ts`: a view held where work was opened follows the end again once it is closed there.
 - `chat/items.tsx`: `Steps`, `Work` and `Turn` have no default in their props: with Babel 8 the React
   compiler leaves such a component out (`chat/compiled.test.ts` watches the chat's files).
-- `panel/SideChat.tsx`: a side chat that couldn't be read shows `Nothing` too.
+- `panel/SideChat.tsx`: a side chat with no rows shows `Nothing` too.
 - `packages/host-contracts/src/index.ts`: `elsewhere` on a turn, `failed` on `chat.history`.
 
 ### `apps/ui/src`: a chat list that says nothing new (perf, 2026-12-20)
