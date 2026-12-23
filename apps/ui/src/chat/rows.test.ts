@@ -344,6 +344,42 @@ describe('chatRowsOf', () => {
     ])
   })
 
+  describe('a turn read from the saved chat of another app', () => {
+    const ended = (state: string) =>
+      ({ id: 'turn1', kind: 'turn', state, files: [], elsewhere: true }) as unknown as ChatItem
+
+    it('is folded however it ended: a message, one line, the answer', () => {
+      for (const state of ['done', 'stopped', 'failed']) {
+        const list = [user('u1'), tool('t1'), text('x1', 'a'), tool('t2'), text('x2', 'b')]
+        expect(chatRowsOf([...list, ended(state)]).rows.map(name)).toEqual([
+          'u1',
+          'work[steps:1,x1,steps:1]',
+          'x2',
+          'turn1',
+        ])
+      }
+    })
+
+    it('keeps its last words in sight when more steps came after them', () => {
+      const list = [user('u1'), text('x1', 'a'), tool('t1'), text('x2', 'b'), tool('t2')]
+      const before = chatRowsOf([...list, ended('stopped')])
+      expect(before.rows.map(name)).toEqual(['u1', 'x1', 'work[steps:1,steps:1]', 'x2', 'turn1'])
+    })
+
+    it('shows only the line of its work where it wrote nothing', () => {
+      expect(
+        chatRowsOf([user('u1'), tool('t1'), text('x1', ' '), ended('stopped')]).rows.map(name),
+      ).toEqual(['u1', 'work[steps:1]', 'x1', 'turn1'])
+    })
+  })
+
+  it('keeps the last words of a finished turn in sight when it tidied up after them', () => {
+    const list = [user('u1'), tool('t1'), text('x1', 'All done.'), tool('t2'), turn('turn1')]
+    const before = chatRowsOf(list)
+    expect(before.rows.map(name)).toEqual(['u1', 'work[steps:1,steps:1]', 'x1', 'turn1'])
+    expect(chatRowsOf([...list, user('u2')]).rows[1]).toBe(before.rows[1])
+  })
+
   it('gives a turn with nothing to open an empty work row (its line over the answer)', () => {
     const thought = { id: 'th1', kind: 'thinking', ms: 900 } as unknown as ChatItem
     expect(

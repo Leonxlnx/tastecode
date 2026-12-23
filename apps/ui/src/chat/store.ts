@@ -15,6 +15,7 @@ import type {
 } from '@yolren/contracts'
 import { isMuted, setMuted } from '../features/sidebar/muted'
 import { isTalk } from '../features/subagents/talk'
+import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { finishedWords, lostWords } from './background-words'
@@ -27,8 +28,8 @@ type ChatData = {
   info: ChatInfo | null
   loaded: boolean
   missing?: boolean
-  /** Its log could not be read: `items` says why, and `openChat` asks for it again. */
-  failed?: boolean
+  /** Its log couldn't be read, and why: `items` says so too, and `openChat` asks again. */
+  failed?: string
 }
 
 type State = {
@@ -83,6 +84,9 @@ const subscribe = (listener: () => void) => {
 }
 
 const BLANK: ChatData = { items: [], info: null, loaded: false }
+
+/** Nothing of a chat is here: no row at all, or only the one that says it couldn't be read. */
+export const isBlank = (data: ChatData) => data.items.every((item) => item.id === NOT_READ)
 
 function apply(data: ChatData, events: ChatEvent[]): ChatData {
   let items = data.items
@@ -318,7 +322,7 @@ function hear(message: HostMessage) {
           info: message.missing ? null : message.info,
           loaded: true,
           ...(message.missing ? { missing: true } : {}),
-          ...(message.failed ? { failed: true } : {}),
+          ...(message.failed === undefined ? {} : { failed: message.failed }),
         },
       },
     })
@@ -604,11 +608,11 @@ export function openChat(id: string) {
     outOfSight.delete(id)
     outOfSight.add(id)
   }
-  if (held && !held.failed) return
+  if (held && held.failed === undefined) return
   closed.delete(id)
-  // One whose log could not be read is asked for again each time it is opened; what it shows
-  // stays until the answer comes.
-  const { failed: _failed, ...shown } = held ?? BLANK
+  // One whose log could not be read is asked for again each time it is opened; what is here of
+  // it stays until the answer comes.
+  const { failed: _failed, ...shown } = held && !isBlank(held) ? held : BLANK
   set({ open: { ...state.open, [id]: shown } })
   send({ type: 'chat.open', chat: id })
 }

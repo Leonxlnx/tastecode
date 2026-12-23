@@ -77,6 +77,7 @@ import {
   folderOf,
   doneFind,
   forkChat,
+  isBlank,
   olderChat,
   rewindable,
   sendMessage,
@@ -107,6 +108,8 @@ import {
   type WorkRow,
 } from './rows'
 import { KeepPlace } from './KeepPlace'
+import { LongRows } from './LongRows'
+import { Nothing } from './Nothing'
 import { useTurnWindow } from './window'
 import { stopUntil, UntilCard } from './Until'
 import {
@@ -413,6 +416,17 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
 
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
 
+const toolsOf = (rows: Row[]) =>
+  rows.flatMap((row) =>
+    row.kind === 'steps' ? row.items.filter((one) => one.kind === 'tool') : [],
+  )
+
+/** About how many steps' height a row inside a finished turn's work takes. */
+const heftOf = (row: Row) =>
+  row.kind === 'steps'
+    ? row.items.length
+    : 1 + Math.floor((row.item.kind === 'text' ? row.item.text.length : 0) / 200)
+
 /** One row inside a finished turn's work: its steps (each its own row) and its short texts.
     `stood`: as it stood in the column, while it folds up in front of the reader. */
 function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boolean }) {
@@ -455,10 +469,15 @@ function WorkView({
       id={row.id}
       end={row.end}
       steps={row.steps}
+      tools={toolsOf(row.rows)}
       gather={gather}
       stood={whole ? undefined : rowViews(stood, chat, true)}
     >
-      {rowViews(row.rows, chat)}
+      {row.rows.length > 0 && (
+        <LongRows count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
+          {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />}
+        </LongRows>
+      )}
     </Work>
   )
 }
@@ -724,17 +743,22 @@ export function ChatView({
       )
   }
   const [searching, setSearching] = useState(false)
+  const follower = useRef<Follower | null>(null)
   const folds = {
     opened,
     searching,
-    set: (key: string, open: boolean) =>
+    set: (key: string, open: boolean) => {
+      // A finished turn's work is opened to be read from its start: the view stays at its line
+      // instead of following the end, which can be thousands of steps further down.
+      if (open && key.startsWith('work:') && !working) follower.current?.hold()
       setOpened((was) => {
         if (was.has(key) === open) return was
         const next = new Set(was)
         if (open) next.add(key)
         else next.delete(key)
         return next
-      }),
+      })
+    },
   }
 
   const [finding, setFinding] = useState(false)
@@ -747,7 +771,6 @@ export function ChatView({
   const scroller = useRef<HTMLDivElement>(null)
   useLineGlide(column, nowAfter)
   const [away, setAway] = useState(false)
-  const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = scroller.current
     const inner = column.current
@@ -1163,7 +1186,7 @@ export function ChatView({
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
-        folded={item?.kind === 'turn' && folded}
+        folded={item?.kind === 'turn' && folded && item.state !== 'failed'}
         gather={
           sawWorking === id &&
           (row.kind === 'work'
@@ -1307,7 +1330,7 @@ export function ChatView({
               ) : (
                 <>
                   {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-                  {drawnTurns}
+                  {isBlank(data) && !nowLine ? <Nothing chat={id} data={data} /> : drawnTurns}
                   {nowAfter === undefined && nowLine}
                   <GoesOn chat={summary} items={data.items} onSay={say} />
                   <Restored chat={id} working={working} lastUser={lastUser} />

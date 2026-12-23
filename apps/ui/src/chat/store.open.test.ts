@@ -39,7 +39,7 @@ describe('openChat', () => {
     const store = await import('./store')
     const opened = () => sent.filter((message) => message.type === 'chat.open')
     store.openChat('a')
-    history('a', [answer('note:load')], { failed: true })
+    history('a', [answer('note:load')], { failed: 'The database is locked.' })
     store.openChat('a')
     expect(opened()).toHaveLength(2)
     // One request at a time.

@@ -77,6 +77,9 @@ function items(events: DomainEvent[]) {
   return events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
 }
 
+const ends = (events: DomainEvent[]) =>
+  events.flatMap((event) => (event.type === 'turn.completed' ? [event.status] : []))
+
 const MODE_ACCESS = Object.entries({
   default: 'ask',
   acceptEdits: 'auto',
@@ -639,6 +642,28 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     expect(session.title).toBe('Describe these.')
   })
 
+  it('names what was sent with a prompt, and never shows it as JSON', async () => {
+    const f = await fixture([
+      row('u1', 'user', [
+        { type: 'document', source: { type: 'text', data: 'a,b' }, title: 'numbers.csv' },
+        {
+          type: 'document',
+          source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' },
+        },
+        { type: 'container_upload', file_id: 'file_01' },
+        { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } },
+        { type: 'text', text: 'What do they say?' },
+      ]),
+    ])
+    const session = (await f.source.list())[0]!
+    const prompt = items(await f.source.read(session)).filter((item) => item.role === 'user')
+    expect(prompt).toHaveLength(1)
+    expect(prompt[0]).toMatchObject({
+      text: 'What do they say?',
+      attachments: ['numbers.csv', 'Document', 'Container upload', 'https://example.com/a.png'],
+    })
+  })
+
   it('keeps a prompt whole that only mentions attached file paths', async () => {
     const prose = 'Why does the app write this?\n\nAttached file paths:\n- not a quoted path'
     const f = await fixture([row('u1', 'user', prose)])
@@ -952,6 +977,90 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
       'Quote it: <system-reminder>x</system-reminder> stays',
       reminder,
     ])
+  })
+
+  it('leaves out what an editor puts ahead of a prompt about its open file and selection', async () => {
+    const opened =
+      '<ide_opened_file>The user opened the file src/a.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>'
+    const selected =
+      '<ide_selection>The user selected the lines 1 to 2 from src/a.ts:\nconst a = 1\n</ide_selection>'
+    const f = await fixture([
+      row('u1', 'user', [
+        { type: 'text', text: opened },
+        { type: 'text', text: 'Rename this file' },
+      ]),
+      row('u2', 'user', `${selected}\n${opened}\nWhat does it do?`, 'u1'),
+      row('u3', 'user', 'What is <ide_selection>x</ide_selection> for?', 'u2'),
+    ])
+    const session = (await f.source.list())[0]!
+    expect(session.title).toBe('Rename this file')
+    expect(items(await f.source.read(session)).map((item) => item.text)).toEqual([
+      'Rename this file',
+      'What does it do?',
+      'What is <ide_selection>x</ide_selection> for?',
+    ])
+  })
+
+  it('shows a shell command typed into Claude Code as typed, and what it printed under it', async () => {
+    const f = await fixture([
+      row('u1', 'user', '<bash-input>git status --short</bash-input>'),
+      row(
+        'o1',
+        'user',
+        '<bash-stdout> M a.ts\n</bash-stdout><bash-stderr>warning</bash-stderr>',
+        'u1',
+      ),
+      row('u2', 'user', '<bash-input>cat a.md</bash-input>', 'o1'),
+      row('o2', 'user', '<bash-stdout>```ts\n```</bash-stdout><bash-stderr></bash-stderr>', 'u2'),
+      row('u3', 'user', '<bash-input>true</bash-input>', 'o2'),
+      row('o3', 'user', '<bash-stdout></bash-stdout><bash-stderr></bash-stderr>', 'u3'),
+    ])
+    const session = (await f.source.list())[0]!
+    expect(session.title).toBe('! git status --short')
+    const events = await f.source.read(session)
+    expect(items(events).map(({ role, text }) => [role, text])).toEqual([
+      ['user', '! git status --short'],
+      ['assistant', '```\n M a.ts\nwarning\n```'],
+      ['user', '! cat a.md'],
+      ['assistant', '````\n```ts\n```\n````'],
+      ['user', '! true'],
+    ])
+    expect(ends(events)).toEqual(['completed', 'completed', 'completed'])
+  })
+
+  it('counts a turn that ended on words as over where no stop reason was saved', async () => {
+    const say = (uuid: string, parent: string, blocks: unknown[], at = AT) =>
+      row(uuid, 'assistant', blocks, parent, {
+        message: { role: 'assistant', content: blocks, stop_reason: null },
+        timestamp: new Date(at).toISOString(),
+      })
+    const words = { type: 'text', text: 'Done.' }
+    const call = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }
+    const rows = [
+      row('u1', 'user', 'First'),
+      say('a1', 'u1', [words]),
+      // Closed in the middle of a step.
+      row('u2', 'user', 'Second', 'a1'),
+      say('a2', 'u2', [words]),
+      say('a3', 'a2', [call]),
+      // Stopped by hand after its words.
+      row('u3', 'user', 'Third', 'a3'),
+      say('a4', 'u3', [words]),
+      row('stop', 'user', [{ type: 'text', text: '[Request interrupted by user]' }], 'a4'),
+      row('u4', 'user', 'Fourth', 'stop'),
+    ]
+    const old = await fixture([...rows, say('a5', 'u4', [words])])
+    expect(ends(await old.source.read((await old.source.list())[0]!))).toEqual([
+      'completed',
+      'interrupted',
+      'interrupted',
+      'completed',
+    ])
+    // Written a moment ago: the agent may only be about to call a tool.
+    const fresh = await fixture([...rows, say('a5', 'u4', [words], Date.now())])
+    expect(ends(await fresh.source.read((await fresh.source.list())[0]!)).at(-1)).toBe(
+      'interrupted',
+    )
   })
 
   it('hides SDK task notifications while preserving identical text pasted by the user', async () => {
