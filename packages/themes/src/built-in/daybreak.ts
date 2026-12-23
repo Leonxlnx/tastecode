@@ -49,17 +49,20 @@ export const DAYBREAK: BuiltInSource = {
   },
   program: `// The sea as the sun comes up: one light on the horizon, and its path on the water under it.
 const float LINE = 0.300;
-const float SUN = 0.735;
+const float SUN = 0.79;
 
 vec3 sky(float x, float up, float t) {
   vec3 high = dark ? base * vec3(0.72, 0.78, 0.86) : mix(base, vec3(0.50, 0.75, 0.97), 0.62);
   vec3 cold = dark ? vec3(0.20, 0.38, 0.54) : vec3(0.76, 0.90, 1.0);
   vec3 warm = dark ? vec3(1.0, 0.60, 0.38) : vec3(1.0, 0.80, 0.735);
   float side = (x - SUN) * size.x / size.y;
-  vec3 colour = mix(high, cold, exp(-up * 4.2));
+  // Away from the sun it is still night, so what is written on the left stays easy to read.
+  float day = dark ? smoothstep(0.12, 0.72, x) : 1.0;
+  float near = dark ? 4.4 : 1.6;
+  vec3 colour = mix(high, cold, exp(-up * 4.2) * mix(0.34, 1.0, day));
   // The brightest place is the horizon itself; the glow stands on it like a low dome.
-  float band = exp(-up * 15.0) * (0.42 + 0.58 * exp(-side * side * 1.6));
-  float dome = exp(-(side * side * 2.4 + up * up * 16.0));
+  float band = exp(-up * 15.0) * (0.42 * day * day + 0.58 * exp(-side * side * near));
+  float dome = exp(-(side * side * (near + 0.8) + up * up * 16.0));
   float lit = clamp((dark ? 0.70 : 0.85) * band + (dark ? 0.50 : 0.60) * dome, 0.0, 0.95);
   // Blue and orange alone would meet in grey: where the light is weak it is rose first.
   vec3 rose = dark ? vec3(0.70, 0.30, 0.44) : vec3(0.97, 0.77, 0.90);
@@ -93,7 +96,7 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   float finest = noise(vec2(sea.x * 10.0 - run * 0.2, sea.y * 17.0 + run * 2.6));
   float close = down / LINE;
   float wave = swell * 0.34 + chop * 0.30 + mix(fine * 0.36, fine * 0.20 + finest * 0.16, close);
-  vec3 deep = dark ? base * vec3(0.50, 0.58, 0.66) : mix(base, vec3(0.30, 0.58, 0.84), 0.62);
+  vec3 deep = dark ? base * vec3(0.50, 0.58, 0.66) : mix(base, vec3(0.30, 0.58, 0.84), 0.52);
   vec3 above = sky(uv.x, down * 0.75 + 0.012, t);
   vec3 colour = mix(deep, above, mix(dark ? 0.80 : 0.92, 0.26, smoothstep(0.0, dark ? 0.85 : 0.60, close)));
   // Quieter towards the bottom edge, where the waves are large.
@@ -103,7 +106,7 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   float glint = smoothstep(0.50, 0.60, wave + 0.10 * path - 0.06 * close);
   vec3 gold = dark ? vec3(1.0, 0.68, 0.46) : vec3(1.0, 0.90, 0.90);
   colour = mix(colour, gold, light * path * glint * mix(0.95, 0.50, close));
-  colour = mix(colour, gold, light * exp(-down * 90.0) * (0.25 + 0.55 * exp(-side * side * 2.0)));
+  colour = mix(colour, gold, light * exp(-down * 90.0) * ((dark ? 0.06 : 0.25) + 0.55 * exp(-side * side * (dark ? 5.0 : 2.0))));
   return colour;
 }
 `,
