@@ -669,7 +669,13 @@ describe('the keyboard after the Browser’s own fields', () => {
   })
 
   it('goes on in the page after Escape, in the address field and in find', async () => {
-    await act(async () => root.render(<BrowserPane active />))
+    await act(async () =>
+      root.render(
+        <section className="yl-pane">
+          <BrowserPane active />
+        </section>,
+      ),
+    )
     const page = focusable(await openPage('https://docs.test/'))
     const escape = (el: Element) =>
       act(async () => {
