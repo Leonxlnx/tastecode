@@ -307,7 +307,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       if (!(row instanceof HTMLElement)) return
       const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
       const room = box.clientHeight - row.offsetHeight
-      bring ||= top < box.scrollTop || top > box.scrollTop + room
+      if (top < box.scrollTop || top > box.scrollTop + room) bring = true
       if (bring) box.scrollTop = top - Math.max(0, room / 2)
     }
     place()
