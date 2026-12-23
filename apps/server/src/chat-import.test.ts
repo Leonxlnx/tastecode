@@ -117,6 +117,9 @@ function t3Database(
   const userData = path.join(home, 'userdata')
   mkdirSync(path.join(userData, 'attachments'), { recursive: true })
   const db = new DatabaseSync(path.join(userData, 'statev2.sqlite'))
+  // Every statement here is a write of its own: waiting for the disk after each took a test on a
+  // busy computer past its limit.
+  db.exec('PRAGMA synchronous = OFF')
   db.exec(`
     CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL);
     CREATE TABLE orchestration_v2_projection_threads (
