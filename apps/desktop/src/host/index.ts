@@ -6,11 +6,9 @@
  */
 import type { MessagePortMain } from 'electron'
 import { spawn, type IPty } from 'node-pty'
-import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
-import { PRODUCT_NAME } from '@harness/contracts/product'
+import { sep } from 'node:path'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
   copyEntry,
@@ -45,12 +43,12 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
-import { programFolders, systemProgram } from '@harness/proc/locate'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
 import { hostBackground } from './background'
 import { claudeSeat } from './seat'
+import { isFolder, TerminalShells } from './terminals'
 import { openInBrowser } from './tools'
 import { killTree } from '@harness/proc/kill'
 
@@ -59,38 +57,13 @@ enableCompileCache()
 const isWindows = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
 
-function terminalShell(): string {
-  if (!isWindows) return process.env['SHELL'] ?? '/bin/bash'
-  // By its full path: the terminal opens in a project, where a name could be a file of it.
-  const newest = programFolders(process.env['PATH'] ?? '')
-    .map((dir) => join(dir, 'pwsh.exe'))
-    .find((file) => {
-      try {
-        lstatSync(file)
-        return true
-      } catch {
-        return false
-      }
-    })
-  return newest ?? systemProgram('WindowsPowerShell\\v1.0\\powershell')
-}
-
-const shell = terminalShell()
-const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
+const shells = new TerminalShells(spawn)
 
 const FLUSH_MS = 4
 
 function display(path: string) {
   const home = homedir()
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
-}
-
-const isFolder = (path: string) => {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -152,6 +125,7 @@ function serve(port: MessagePortMain): void {
   let unwatchBackground: (() => void) | null = null
 
   const send = (message: HostMessage) => port.postMessage(message)
+  const ready = () => send({ type: 'ready', platform: process.platform, shell: shells.shell })
   const inputs = simulatorInputs((udid, ok, error) =>
     send({ type: 'sim.inputs', udid, ok, ...(error ? { error } : {}) }),
   )
@@ -175,14 +149,15 @@ function serve(port: MessagePortMain): void {
     switch (message.type) {
       case 'pty.open': {
         const { id } = message
-        const term = spawn(shell, shellArgs, {
-          name: 'xterm-256color',
-          cols: message.cols,
-          rows: message.rows,
-          // A folder that was moved or deleted: the terminal opens at home instead.
-          cwd: message.cwd && isFolder(message.cwd) ? message.cwd : homedir(),
-          env: { ...process.env, TERM_PROGRAM: PRODUCT_NAME },
-        })
+        const known = shells.shell
+        const opened = shells.open(message)
+        if (shells.shell !== known) ready()
+        if ('problem' in opened) {
+          send({ type: 'pty.data', id, data: `${opened.problem}\r\n` })
+          send({ type: 'pty.exit', id, code: 1 })
+          break
+        }
+        const { term } = opened
         terminals.set(id, term)
         term.onData((chunk) => {
           pending.set(id, (pending.get(id) ?? '') + chunk)
@@ -493,7 +468,7 @@ function serve(port: MessagePortMain): void {
   port.on('close', () => void close())
 
   port.start()
-  send({ type: 'ready', platform: process.platform, shell })
+  ready()
 }
 
 process.parentPort.on('message', ({ data, ports }) => {
