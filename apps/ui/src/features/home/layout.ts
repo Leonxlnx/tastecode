@@ -208,6 +208,9 @@ export function homeLayout(space: HomeSpace): HomeLayout {
 /** Quiet's sizes in a full window: its first chat's title, and the others'. */
 const QUIET_TITLE = 32
 const QUIET_NAME = 16
+/** Its first title shares its line with a project and a time: it is no larger than this many of it
+    in the box's width, so that a name of three words fits. */
+const QUIET_ACROSS = 17.5
 /** How high they stand: the first chat with its line, and each of the others. */
 const QUIET_FIRST = 104
 const QUIET_ROW = 46
@@ -235,7 +238,10 @@ export function quietLayout(space: HomeSpace): QuietLayout {
   const row = snap(QUIET_ROW * large)
   const hole = CORNER + gap
   const room = cy - gap - hole
-  const sizes = { first: Math.round(QUIET_TITLE * large), name: Math.round(QUIET_NAME * large) }
+  const sizes = {
+    first: Math.round(Math.min(QUIET_TITLE * large, box / QUIET_ACROSS)),
+    name: Math.round(QUIET_NAME * large),
+  }
   const count = Math.min(
     space.count,
     QUIET_MOST,
@@ -364,7 +370,25 @@ export function fitTitle(band: HomeBand, title: TitleWidths): TitleFit {
   if (widthAt(title, band.title) <= column) return { ...one, cut: false }
   for (const say of band.say ? [true, false] : [false]) {
     const size = sizeOfTwo(band, say)
-    if (size !== null) return { size, lines: 2, say, cut: linesIn(title, size, column) > 2 }
+    if (size === null) continue
+    // At that size it may need only one of them: then the other is no gap under it.
+    const lines = linesIn(title, size, column)
+    return lines === 1
+      ? { size, lines, say: band.say, cut: false }
+      : { size, lines: 2, say, cut: lines > 2 }
   }
   return { ...one, cut: true }
+}
+
+/**
+ * The same for a chat that wants you and has something to say. That is worth more than a large
+ * name: where two lines leave no room for it, a name that fits on one at the size `near` has it.
+ */
+export function fitSaying(band: HomeBand, title: TitleWidths, near: number): TitleFit {
+  const fit = fitTitle(band, title)
+  if (fit.say || hasRoom(band, fit, true)) return { ...fit, say: true }
+  const small = { size: near, lines: 1 } as const
+  return widthAt(title, near) <= band.column && hasRoom(band, small, true)
+    ? { ...small, say: true, cut: false }
+    : fit
 }

@@ -345,8 +345,8 @@ export class DemoServer {
       if (event.type !== 'item.completed') continue
       const { item } = event
       if (item.type !== 'message' || item.role !== 'assistant' || !item.text) continue
-      const lines = item.text.trim().split(/\n+/)
-      const first = lines.find((line) => !line.endsWith(':')) ?? lines[0]!
+      const lines = item.text.split(/\n+/).filter((line) => /^[^|#`\s]/.test(line))
+      const first = lines.find((line) => !line.endsWith(':')) ?? lines[0] ?? ''
       return oneLine(first.replace(/^\d+\. |^- |[*`_]+/g, ''), 180)
     }
     return undefined

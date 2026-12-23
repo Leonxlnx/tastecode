@@ -139,6 +139,40 @@ describe('what waits for you, in the chat list', () => {
     expect(waitingOf('th-2')).toBeUndefined()
   })
 
+  it('works on once the last ask from before the window started is answered', async () => {
+    const { service, transport, lists } = engine(
+      PROJECT([session({ id: 'th-1', status: 'approval' })]),
+      {
+        'thread.history': () => ({
+          events: ['a1', 'a2'].map((id, index) => ({ seq: index + 1, event: ask(id) })),
+          running: true,
+          page: { olderCursor: null, snapshotSeq: 2 },
+        }),
+      },
+    )
+    const state = () => lists().at(-1)?.chats[0]?.state
+    const resolved = async (id: string, seq: number) => {
+      const event: DomainEvent = { type: 'approval.resolved', id }
+      transport.emit('thread.event', { threadId: 'th-1', event, seq })
+      await wait()
+    }
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(state()).toBe('waiting')
+    // The server's list still says it waits: nothing announces an answer there.
+    await resolved('a1', 3)
+    expect(state()).toBe('waiting')
+    await resolved('a2', 4)
+    expect(state()).toBe('running')
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 5,
+    })
+    await wait()
+    expect(state()).toBe('idle')
+  })
+
   it('takes an ask answered in another window off at once, and lists it only once', async () => {
     const { service, transport, waitingOf, lists } = engine(
       PROJECT([session({ id: 'th-1', status: 'idle' })]),
