@@ -39,6 +39,244 @@ describe('the line over the chat box while a step runs', () => {
     expect(doingAfter([started, step(read), step(read, false)])).toBe('')
   })
 
+  it('stays on a step that still runs when another beside it ends', () => {
+    const run = { id: 'r', type: 'command' as const, command: 'npm test' }
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    const both = [started, step(run), step(read)]
+    expect(doingAfter(both)).toBe('Reading a.ts')
+    expect(doingAfter([...both, step(read, false)])).toBe('Running npm test')
+    expect(doingAfter([...both, step(read, false), step(run, false)])).toBe('')
+  })
+
+  it('leaves a step the agent let run on once it writes or thinks again', () => {
+    const server = { id: 's', type: 'command' as const, command: 'npm run dev' }
+    const words = { id: 'm', type: 'message' as const, role: 'assistant' as const }
+    const thought = { id: 'k', type: 'reasoning' as const }
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    expect(doingAfter([started, step(server), step(words)])).toBe('')
+    expect(doingAfter([started, step(server), step(thought)])).toBe('')
+    // Text whose start was never said, too.
+    const piece: DomainEvent = { type: 'item.delta', turnId: 't1', itemId: 'm', textDelta: 'It' }
+    expect(doingAfter([started, step(server), piece])).toBe('')
+    expect(doingAfter([started, step(server), step(words), step(read), step(read, false)])).toBe('')
+  })
+
+  it("calls the steps the agent announced by the agent's own words", () => {
+    const says = (text: string, id = 'm'): DomainEvent[] => [
+      step({ id, type: 'message', role: 'assistant' }),
+      step({ id, type: 'message', role: 'assistant', text }, false),
+    ]
+    const read = (id: string) => ({
+      id,
+      type: 'tool_call' as const,
+      text: `Read\n{"file_path":"${id}.ts"}`,
+    })
+    const look = [started, ...says('Found it. Let me look at the routes.')]
+    // Nothing runs yet: it thinks.
+    expect(doingAfter(look)).toBe('')
+    const both = [...look, step(read('a')), step(read('b'))]
+    expect(doingAfter(both)).toBe('Look at the routes')
+    expect(doingAfter([...both, step(read('b'), false)])).toBe('Look at the routes')
+    const over = [...both, step(read('a'), false), step(read('b'), false)]
+    expect(doingAfter(over)).toBe('')
+    // The next step is its next move, and so is one after it thought.
+    expect(doingAfter([...over, step(read('c'))])).toBe('Reading c.ts')
+    const thought = step({ id: 'k', type: 'reasoning' })
+    expect(doingAfter([...look, thought, step(read('c'))])).toBe('Reading c.ts')
+    // Words that only say what is so name nothing.
+    expect(doingAfter([started, ...says('The tests pass.'), step(read('c'))])).toBe('Reading c.ts')
+    expect(doingAfter([...both, ...says('Both are fine.', 'n'), step(read('c'))])).toBe(
+      'Reading c.ts',
+    )
+    // What it waits for by itself comes first.
+    const wait = step({ id: 'w', type: 'notice', text: 'Compacting the conversation' })
+    expect(doingAfter([...both, wait])).toBe('Compacting the conversation')
+  })
+
+  it('counts several helpers at work, and goes back to them after a step of its own', () => {
+    const helper = (id: string, state: 'running' | 'completed' = 'running') =>
+      step(
+        {
+          id,
+          type: 'tool_call',
+          text: 'Agent\n{"description":"Look around"}',
+          subagent: { id, description: `Look at ${id}`, state, background: true },
+        },
+        false,
+      )
+    const words = { id: 'm', type: 'message' as const, role: 'assistant' as const }
+    const run = { id: 'r', type: 'command' as const, command: 'npm test' }
+    const three = [started, helper('h1'), helper('h2'), helper('h3')]
+    expect(doingAfter([started, helper('h1')])).toBe('Helper: Look at h1')
+    expect(doingAfter(three)).toBe('Running 3 helpers')
+    // The agent waits for them, whatever it says meanwhile.
+    expect(doingAfter([...three, step(words), step(run)])).toBe('Running npm test')
+    expect(doingAfter([...three, step(words), step(run), step(run, false)])).toBe(
+      'Running 3 helpers',
+    )
+    expect(doingAfter([...three, helper('h2', 'completed')])).toBe('Running 2 helpers')
+    expect(doingAfter([...three, helper('h2', 'completed'), helper('h3', 'completed')])).toBe(
+      'Helper: Look at h1',
+    )
+  })
+
+  it('says what the agent waits for by itself, and keeps a line of it once it is over', () => {
+    const rows = (events: DomainEvent[]) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+      for (const [index, event] of events.entries()) chat.apply(event, index + 1)
+      return chat.history().items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
+    }
+    const wait = { id: 'w', type: 'notice' as const, text: 'Compacting the conversation' }
+    const over = { ...wait, text: 'Compacted the conversation: 168k tokens are now 21k' }
+    const run = { id: 'r', type: 'command' as const, command: 'npm run dev' }
+    const waiting = [started, step(run), step(wait)]
+    expect(doingAfter(waiting)).toBe('Compacting the conversation')
+    expect(rows(waiting)).toEqual([])
+    // Before a step that runs on beside it, and whatever its tries say.
+    expect(doingAfter([...waiting, step({ ...run, id: 'r2' })])).toBe('Compacting the conversation')
+    expect(doingAfter([...waiting, step({ ...wait, text: 'Trying again, 2 of 5' })])).toBe(
+      'Trying again, 2 of 5',
+    )
+    expect(doingAfter([...waiting, step(over, false)])).toBe('Running npm run dev')
+    expect(rows([...waiting, step(over, false)])).toEqual([over.text])
+    // The turn ended in it: its own line says how.
+    const failed: DomainEvent = {
+      type: 'item.completed',
+      item: { ...wait, turnId: 't1', status: 'failed', createdAt: 1000 },
+    }
+    expect(doingAfter([started, step(wait), failed])).toBe('')
+    expect(rows([started, step(wait), failed])).toEqual([])
+  })
+
+  it('knows since when all that runs is past its own time limit', () => {
+    const overdueAfter = (events: DomainEvent[]) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+      for (const [index, event] of events.entries()) chat.apply(event, index + 1)
+      return chat.history().info.overdue ?? 0
+    }
+    const run = { id: 'r', type: 'command' as const, command: 'npm test', timeoutMs: 120_000 }
+    // Its limit, and half a minute for its agent to stop it.
+    expect(overdueAfter([started, step(run)])).toBe(151_000)
+    // An agent that names no limit: ten minutes.
+    const free = { ...run, id: 'f', timeoutMs: undefined }
+    expect(overdueAfter([started, step(run), step(free)])).toBe(631_000)
+    // Beside something without a limit nobody knows what the agent waits for.
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    expect(overdueAfter([started, step(run), step(read)])).toBe(0)
+    expect(overdueAfter([started, step(run), step(read), step(read, false)])).toBe(151_000)
+    expect(overdueAfter([started, step(run), step(run, false)])).toBe(0)
+    // The agent went on without it.
+    expect(overdueAfter([started, step(run), step({ id: 'k', type: 'reasoning' })])).toBe(0)
+    const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
+    expect(overdueAfter([started, step(run), end])).toBe(0)
+  })
+
+  it('counts a command you allowed from your answer on, and names it at once', () => {
+    let now = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    const ask: DomainEvent = {
+      type: 'approval.requested',
+      request: { id: 'q', kind: 'command', command: 'npm test', createdAt: 5000 },
+    }
+    for (const event of [started, ask]) chat.apply(event)
+    now = 90_000
+    chat.apply({ type: 'approval.resolved', id: 'q' })
+    const { info, items } = chat.history()
+    expect(info).toMatchObject({ doing: 'Running npm test', overdue: 90_000 + 630_000 })
+    expect(items).toMatchObject([{ state: 'running', at: 90_000 }])
+  })
+
+  it('counts it from your answer on when the chat is read again, too', () => {
+    const command = (id: string) => ({
+      id,
+      type: 'command' as const,
+      command: 'npm test',
+      timeoutMs: 120_000,
+    })
+    const ask = (id: string): DomainEvent => ({
+      type: 'approval.requested',
+      request: { id, kind: 'command', command: 'npm test', createdAt: 1000 },
+    })
+    const answered = (id: string, resolvedAt?: number): DomainEvent => ({
+      type: 'approval.resolved',
+      id,
+      ...(resolvedAt === undefined ? {} : { resolvedAt }),
+    })
+    const read = (events: DomainEvent[], seen = 0) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 700_000 })
+      const log = events.map((event, index) => ({ seq: index + 1, event }))
+      // What this window saw live before it lost the server, then the rest from the log.
+      for (const { seq, event } of log.slice(0, seen)) chat.apply(event, seq)
+      chat.replay(log.slice(seen))
+      return chat.history()
+    }
+    const events = [started, step(command('r')), ask('q'), answered('q', 661_000)]
+    for (const seen of [0, 3]) {
+      const { info, items } = read(events, seen)
+      expect(items).toMatchObject([{ id: 'r', state: 'running', at: 661_000 }])
+      expect(info).toMatchObject({ doing: 'Running npm test', overdue: 661_000 + 150_000 })
+    }
+    // The same command twice, side by side: each from its own answer.
+    const twice = [...events, step(command('r2')), ask('q2'), answered('q2', 690_000)]
+    expect(read(twice).items).toMatchObject([{ at: 661_000 }, { at: 690_000 }])
+    // Written before the log said when: as it was.
+    const old = [started, step(command('r')), ask('q'), answered('q')]
+    expect(read(old).items).toMatchObject([{ state: 'running', at: 1000 }])
+  })
+
+  it('names nothing for more access you granted: it is there, and nothing runs by it', () => {
+    const ask: DomainEvent = {
+      type: 'approval.requested',
+      request: {
+        id: 'p',
+        kind: 'permissions',
+        reason: 'Network access to fetch packages',
+        command: 'Requested access:\n{ "network": true }',
+        createdAt: 5000,
+      },
+    }
+    const run = { id: 'r', type: 'command' as const, command: 'npm ci' }
+    const after = (answer: (chat: ChatMirror) => void) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+      for (const event of [started, ask]) chat.apply(event)
+      answer(chat)
+      expect(chat.history().info.doing ?? '').toBe('')
+      const [row] = chat.history().items
+      expect(row).toMatchObject({ title: 'Grant extra access', state: 'done' })
+      expect(row).not.toHaveProperty('at')
+      chat.apply(step(run))
+      expect(chat.history().info.doing).toBe('Running npm ci')
+      chat.apply(step(run, false))
+      expect(chat.history().info.doing).toBe('')
+    }
+    after((chat) => chat.settleApproval('ask:p', true))
+    after((chat) => chat.apply({ type: 'approval.resolved', id: 'p' }))
+  })
+
+  it('names no step whose Allow did not go', () => {
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+    const request = { id: 'q', kind: 'command' as const, command: 'npm test', createdAt: 5000 }
+    for (const event of [started, { type: 'approval.requested' as const, request }])
+      chat.apply(event)
+    chat.settleApproval('ask:q', true)
+    expect(chat.history().info.doing).toBe('Running npm test')
+    chat.settleApproval('ask:q', null)
+    expect(chat.history()).toMatchObject({
+      items: [{ state: 'asking' }],
+      info: { doing: '', overdue: 0 },
+    })
+  })
+
+  it('starts each turn with nothing left of the last', () => {
+    const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
+    const next: DomainEvent = {
+      type: 'turn.started',
+      turn: { id: 't2', threadId: 'th', status: 'running', createdAt: 9000 },
+    }
+    const run = { id: 'r', type: 'command' as const, command: 'npm run dev' }
+    expect(doingAfter([started, step(run), end, next])).toBe('')
+  })
+
   it('reads its words from the row', () => {
     expect(doingOf({ tool: 'other', title: 'Ask user question' })).toBe('Ask user question')
     expect(doingOf({ tool: 'read', title: 'Read', detail: 'C:\\a\\b\\notes.md' })).toBe(

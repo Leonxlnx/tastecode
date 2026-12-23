@@ -1,6 +1,6 @@
 import type { ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { atWork, nowWord } from './words'
+import { atWork, awaited, nowWord } from './words'
 
 const user: ChatItem = { id: 'u', kind: 'user', at: 0, parts: [{ text: 'hi' }] }
 
@@ -23,5 +23,18 @@ describe('atWork', () => {
     expect(atWork([user, { id: 'w', kind: 'text', text: 'a', live: true } as ChatItem], '')).toBe(
       false,
     )
+  })
+})
+
+describe('awaited', () => {
+  const run = (id: string, state = 'running') =>
+    ({ id, kind: 'tool', tool: 'run', name: 'shell', title: 'Run', state }) as ChatItem
+  const text = { id: 'x', kind: 'text', text: 'Now the tests.' } as ChatItem
+  const user = { id: 'u', kind: 'user', at: 0, parts: [] } as ChatItem
+
+  it('is what runs since the agent last wrote, whatever stands under it', () => {
+    const [server, tests, lint] = [run('server'), run('tests'), run('lint')]
+    expect(awaited([server, text, tests, run('done', 'done'), lint, user])).toEqual([lint, tests])
+    expect(awaited([server, text])).toEqual([])
   })
 })

@@ -4,6 +4,7 @@ import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
   BackgroundTaskSchema,
   DEFAULT_ACCOUNT_ID,
+  PASSED_ON_PREFIX,
   ProviderIdSchema,
   PRODUCT_NAME,
 } from '@harness/contracts'
@@ -180,6 +181,7 @@ import {
   type SubagentPlacement,
   type SubagentPlacementRequest,
 } from './subagent-broker.js'
+import { typedWords } from './typed-words.js'
 import {
   accountRoom,
   agentAccountRoom,
@@ -211,6 +213,7 @@ import {
   type ItemDeltaEvent,
   type RecordedDelta,
 } from './recorded-delta-buffer.js'
+import { StepTimes } from './step-times.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -693,7 +696,7 @@ export class Orchestrator {
   #discardedSideThreads = new Map<string, symbol>()
   /** Sub-agent chats this process runs, and the chat that started each. */
   #subagentParents = new Map<string, string>()
-  /** Each chat's newest user prompt, which may ask for a sub-agent on another provider. */
+  /** What the user typed last in each chat, which may ask for a sub-agent on another provider. */
   #latestUserPrompts = new Map<string, string>()
   #onSubagentEvent: SubagentEventHandler
   #subagents: SubagentBroker
@@ -818,6 +821,7 @@ export class Orchestrator {
   #recordedDeltas: RecordedDeltaBuffer
   /** The latest patch recorded for each running turn. */
   #recordedTurnDiffs = new Map<string, { turnId: string; diff: string }>()
+  readonly #stepTimes = new StepTimes()
   #worktreeRoot: string
   /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
   #limitResetRoot: string | undefined
@@ -4031,6 +4035,15 @@ export class Orchestrator {
     return { answer, error, changedPaths }
   }
 
+  /**
+   * Keeps the words the user typed; whatever the prompt carries in front of them is not theirs,
+   * nor is what the message quotes or passes on: a log can name any provider.
+   */
+  #noteUserPrompt(threadId: string, text: string, submissionId: string | undefined): void {
+    if (submissionId?.startsWith(PASSED_ON_PREFIX)) return
+    this.#latestUserPrompts.set(threadId, typedWords(text))
+  }
+
   async sendTurn(
     threadId: string,
     text: string,
@@ -4038,8 +4051,7 @@ export class Orchestrator {
     options: TurnOptions = {},
     submission?: UserSubmission,
   ): Promise<string> {
-    // The words the user sent; whatever the prompt carries in front of them is not theirs.
-    this.#latestUserPrompts.set(threadId, text)
+    this.#noteUserPrompt(threadId, text, submission?.id)
     // Creatify's marker is no file. It asks for the creative skills note behind
     // the words; without a skill installed the prompt goes as written. The old
     // Design marker of an earlier client or queue starts nothing; it goes too.
@@ -4739,7 +4751,7 @@ export class Orchestrator {
       this.#notifyQueue(threadId)
     }
     try {
-      this.#latestUserPrompts.set(threadId, item.text)
+      this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId)
       // A prompt queued with Creatify on (or, before it, Design mode) carries TasteCode's
       // marker. It is no file: an agent handed it as one tries to read tastecode://….
       await session.steer(
@@ -4880,6 +4892,7 @@ export class Orchestrator {
     ) {
       event = { ...event, item: { ...event.item, status: 'started' } }
     }
+    event = this.#stepTimes.timed(threadId, event)
     let matchedStart: PendingTurnStart | undefined
     if (event.type === 'turn.started') {
       const acceptedStarts = this.#acceptedTurnStarts.get(threadId)

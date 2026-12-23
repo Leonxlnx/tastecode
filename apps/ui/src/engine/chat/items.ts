@@ -11,7 +11,9 @@ import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
+import { plainOutput } from './ansi'
 import { capped, parseDiff } from './diff'
+import { failureOf } from './failure'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
 import { TOOL, turnSiteOf } from './words'
@@ -25,6 +27,8 @@ export type ShownPart = UserRow['parts'][number]
 
 /** The most of a tool's output that's kept (the host's limit). */
 const OUTPUT_MAX = 12_000
+/** The most of it that's read for that: a terminal's codes take part of it away. */
+const READ_MAX = 48_000
 
 export const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$/i
 
@@ -252,13 +256,36 @@ function plain(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
 }
 
+/** What a step gave, to read: of a long text its start. */
 export function clip(text: string | undefined): { output?: string; cut?: boolean } {
-  const clean = text?.trim()
+  const clean = text && plainOutput(text.slice(0, READ_MAX)).trim()
   if (!clean) return {}
-  return clean.length > OUTPUT_MAX
+  return clean.length > OUTPUT_MAX || text.length > READ_MAX
     ? { output: clean.slice(0, OUTPUT_MAX), cut: true }
     : { output: clean }
 }
+
+/** What a command printed, to read: of a long one its end, where it says how it went. */
+export function clipEnd(text: string | undefined): { output?: string; cut?: boolean } {
+  const clean = text && plainOutput(lastLines(text, READ_MAX)).trim()
+  if (!clean) return {}
+  return clean.length > OUTPUT_MAX || text.length > READ_MAX
+    ? { output: lastLines(clean, OUTPUT_MAX), cut: true }
+    : { output: clean }
+}
+
+/** The end of a text, from the start of a line where one starts near enough. */
+function lastLines(text: string, most: number): string {
+  if (text.length <= most) return text
+  const from = text.length - most
+  const line = text.indexOf('\n', from - 1) + 1
+  return text.slice(line > 0 && line - from < most / 4 ? line : from)
+}
+
+/** A command's output as it is kept while it grows: enough of its end to read (`clipEnd`), and
+    to know that there was more. */
+export const keptOutput = (text: string) =>
+  text.length > 4 * READ_MAX ? text.slice(-2 * READ_MAX) : text
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
@@ -428,16 +455,28 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
 /**
  * A command, a file change, a tool call, or something the adapter didn't recognise, as a
  * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
+ * It says how it went without being opened: since when it runs or how long it took, and of one
+ * that failed its exit code and a line of why (a helper's row says its own).
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  const row = rowOf(id, item, cwd)
   // The log gave the first and last part of a long text. One that still runs changes anyway.
   const { text, summary, command } = item.shortened ?? {}
-  const part = (text ?? summary ?? command) !== undefined
-  const row = rowOfTool(id, item, cwd)
-  return part && item.status !== 'started' ? { ...row, more: true } : row
+  if ((text ?? summary ?? command) !== undefined && item.status !== 'started') row.more = true
+  if (row.helper) return row
+  if (row.state === 'running') return { ...row, at: item.createdAt }
+  if (item.durationMs !== undefined) row.ms = Math.round(item.durationMs)
+  if (row.state !== 'failed') return row
+  if (item.exitCode) row.exit = item.exitCode
+  const why = failureOf(item.type, item.type === 'file_change' ? item.text : row.output)
+  if (why) row.why = why
+  return row
 }
 
-function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
+/** The exit code a command's output starts with where an agent says it there: the row says it. */
+const EXIT_LINE = /^Exit code \d+(?:\r?\n|$)/
+
+function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
     return {
@@ -448,7 +487,7 @@ function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
       title: TOOL.run,
       ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
-      ...clip(item.text),
+      ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
     }
   }
   if (item.type === 'file_change') {
@@ -498,7 +537,7 @@ function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
 function attached(path: string): ShownPart {
   if (path.startsWith('data:'))
     return path.startsWith('data:image/') ? { image: 'Image', thumb: path } : { file: 'File' }
-  return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) }
+  return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path), path }
 }
 
 /**

@@ -49,6 +49,7 @@ import { createPortal } from 'react-dom'
 import type { ChatItem, ChatSetup } from '@yolren/contracts'
 import { editSetup } from '../chat/editSetup'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
+import { fenced } from '../engine/chat/fenced'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
 import { baseName, relativeTo } from '../paths'
@@ -1014,9 +1015,7 @@ function promptOf(file: string, where: string, said: string, lines: string) {
   const shown = lines.split('\n').slice(0, 80).join('\n')
   return [
     `In ${file}, ${where} (selected in the editor), currently:`,
-    '```',
-    shown,
-    '```',
+    fenced(shown),
     '',
     said,
     '',

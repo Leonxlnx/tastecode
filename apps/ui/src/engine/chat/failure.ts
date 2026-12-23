@@ -1,0 +1,70 @@
+/**
+ * Why a step failed, in one line for its row: read once, when the step ends.
+ */
+import type { Item } from '../core/dev'
+
+/** A line with words in it (not a rule, a brace, a row of dots). */
+const WORDS = /[\p{L}\p{N}]{2}/u
+/** What programs say when something is wrong. */
+const WRONG =
+  /error\b|err!|errors\b|\bfail(?:ed|s|ure|ures)?\b|\bfatal\b|exception\b|\bpanic|\bdenied\b|\bcannot\b|\bcan't\b|\bcould not\b|not found\b|\bno such\b|\bnot recognized\b|timed out/i
+/** How they mark it, so that no title or sentence that only speaks of errors reads like it. */
+const MARKED =
+  /^\s*(?:FAIL(?:ED|URE)?\b|-{3} FAIL\b|not ok\b|\[?ERROR\b|[✗✘✖✕×❌]|[A-Z]{1,4}\d{3,5}:|(?:fatal|panic): )|(?:[Ee]rror|ERROR|[Ee]xception)(?:\[\w+\])?:|\berror [A-Z]+\d+\b|\bFAILED$/
+/** "0 errors", "no failures", "fail 0": words that say the opposite. */
+const NONE_WRONG =
+  /\b(?:0|no) (?:errors?|fail(?:ed|ures?))\b|\b(?:errors?|fail(?:ed|ures?)?)[:=]?\s*0(?=\s*(?:$|[,;|)]))/gi
+/** A line about what went well: a test that passed, whatever its name says. */
+const WENT_WELL =
+  /^(?:[✓✔√✅]|(?:-{3} )?pass(?:ed)?\b(?!:)|ok\b)|(?:[✓✔√✅]|(?<!not )\bok|[^\d\s] passed)$/i
+/** That a program it started failed, which the row's own exit code says. */
+const EXIT = /\bexit(?:ed)?(?: with)?(?: code| status)\b/i
+/** A word of a line, without the quotes, brackets and colons around it. */
+const TOKEN = /[^\s:()[\]{}<>'"`,=]+/g
+/** One that names something (a path, a file, `on-error`, `test_error`, `handleError`). */
+const NAME = /[\\/_]|\w-\w|\.[a-z][a-z0-9]{0,4}$|^[a-z]+[A-Z]/
+/** A diff's own lines, which stand before a failed edit's reason. */
+const DIFF_LINE = /^(?:[-+ @\\]|diff |index |new file|deleted file)/
+/** How Claude Code marks a tool's refusal. */
+const MARKS = /<\/?tool_use_error>/g
+
+const WHY_MAX = 200
+
+/**
+ * `text`: what the step gave. A command says somewhere in its output what went wrong: its first
+ * line marked so, else the first that reads like it, else its last one; never one about what went
+ * well. Anything else answers with the reason itself.
+ */
+export function failureOf(type: Item['type'], text: string | undefined): string | undefined {
+  const said = type === 'file_change' ? afterDiff(text) : text
+  if (!said) return undefined
+  const lines = said
+    .replace(MARKS, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => WORDS.test(line))
+  const line = type === 'command' ? wrongIn(lines) : lines[0]
+  return line && line.length > WHY_MAX ? `${line.slice(0, WHY_MAX)}…` : line
+}
+
+function wrongIn(lines: string[]): string | undefined {
+  let reads: string | undefined
+  let last: string | undefined
+  for (const line of lines) {
+    if (WENT_WELL.test(line)) continue
+    last = line
+    const said = line
+      .replace(TOKEN, (word) => (NAME.test(word) ? ' ' : word))
+      .replace(NONE_WRONG, ' ')
+    if (MARKED.test(said) && !EXIT.test(said)) return line
+    if (WRONG.test(said)) reads ??= line
+  }
+  return reads ?? last
+}
+
+/** A failed edit's reason: it comes after the diff the edit would have made. */
+function afterDiff(text: string | undefined): string | undefined {
+  const at = text?.lastIndexOf('\n\n') ?? -1
+  const tail = at < 0 ? text : text!.slice(at + 2)
+  return tail && !DIFF_LINE.test(tail) ? tail : undefined
+}

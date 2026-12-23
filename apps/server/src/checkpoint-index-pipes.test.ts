@@ -57,6 +57,23 @@ it('closes inherited pipes when an exited Git misses the probe deadline', async 
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it('asks a second git when the first hangs at its start', async () => {
+  vi.useFakeTimers()
+  const hanging = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 25)
+  await hanging.started
+  const next = exitedGit()
+  await vi.advanceTimersByTimeAsync(25)
+  await next.started
+  expect(hanging.child.stdout.destroyed).toBe(true)
+  next.child.stdout.end('H tracked\0')
+  next.child.stderr.end()
+  next.child.stdin.end()
+  next.child.emit('close', 0, null)
+  expect(await probe).toBe(true)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('releases the deadline after an early pipe error without waiting for close', async () => {
   vi.useFakeTimers()
   const { child, started } = exitedGit()

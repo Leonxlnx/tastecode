@@ -306,6 +306,14 @@ html[data-render='soft'] .yl-thread__scroll {
   font-variant-numeric: tabular-nums;
 }
 
+/* The gap before it as wide as the space after its dot. */
+.yl-now__steps {
+  flex: none;
+  margin-left: -4px;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
 .yl-now__stop {
   display: inline-flex;
   flex: none;
@@ -325,20 +333,48 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 /* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
-   was cut to "Wai…" beside the hint): the "esc to stop" hint goes first; the box's own Stop
-   button stays, and Escape still stops. */
+   was cut to "Wai…" beside the hint): how many steps were taken goes first, then the "esc to stop"
+   hint; the box's own Stop button stays, and Escape still stops.
+   Scrolled past, it stays at the top of the column over the work under it: a long turn says what
+   it does wherever you read in it. Over the column's fade (.yl-edge), inside its height, so a
+   message gone to by key or by the rail still lands under both. */
 .yl-thread__now {
+  position: sticky;
+  z-index: 6;
+  top: 10px;
   flex: none;
   /* In the column under the message being answered: its mark on the steps' icon line, as high
      as the turn's own line that takes its place when the turn ends. */
   margin: -2px 0;
   animation: yl-step-in 220ms ease-out backwards;
-  container: yl-now / inline-size;
+  container: yl-now / inline-size scroll-state;
 }
 
 .yl-thread__now > .yl-now {
+  position: relative;
   height: 28px;
   padding: 0 0 0 0;
+}
+
+/* The page's own ground behind it, only while it stands over something. */
+@container yl-now scroll-state(stuck: top) {
+  .yl-thread__now > .yl-now::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -12px -8px -16px;
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--nd-main-bg) 0%, transparent),
+      var(--nd-main-bg) 18px
+    );
+  }
+}
+
+@container yl-now (width < 420px) {
+  .yl-now__steps {
+    display: none;
+  }
 }
 
 @container yl-now (width < 340px) {
@@ -1185,6 +1221,31 @@ html[data-render='soft'] .yl-thread__scroll {
   font-size: 12px;
 }
 
+.yl-tl__time {
+  flex: none;
+  color: var(--nd-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-tl__time:has(> :empty) {
+  display: none;
+}
+
+/* Under a closed step, on its words' line: why it failed, or the newest line a command printed. */
+.yl-tl__says {
+  margin: -2px 8px 4px 32px;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-tl__says[data-mono] {
+  font: 400 11.5px / 18px var(--font-mono);
+}
+
 .yl-tl[data-state='denied'] .yl-tl__title,
 .yl-tl[data-state='failed'] .yl-tl__title {
   color: var(--nd-text-2);
@@ -1788,6 +1849,14 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-work__body .yl-steps {
   margin: 0;
+}
+
+/* What folds up in front of the reader keeps the look and the gaps it had in the column. */
+.yl-work__stood {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 8px 2px;
 }
 
 .yl-work__said {

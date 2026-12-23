@@ -192,6 +192,9 @@ describe('domain events', () => {
       (option) => option.shape.type.value === 'approval.resolved',
     )!
     expect(resolved.shape.mode.unwrap().options).toEqual(ApprovalModeSchema.options)
+    // When it was answered, for a chat read again from its log.
+    const timed = { type: 'approval.resolved', id: 'a1', resolvedAt: 5 }
+    expect(DomainEventSchema.parse(timed)).toEqual(timed)
     // Older servers and every other ending send no `by`.
     expect(DomainEventSchema.parse({ type: 'approval.resolved', id: 'a1' })).toEqual({
       type: 'approval.resolved',

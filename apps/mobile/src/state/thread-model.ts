@@ -271,12 +271,13 @@ export class ThreadModel {
     }
   }
 
-  /** Items a provider never completed stop looking live once their turn ends. */
+  /** Items a provider never completed stop looking live once their turn ends. A notice still open
+      is something the agent waited for (it compacted the conversation): that did not work out. */
   #settleStreaming(turnId: string): void {
     for (let index = 0; index < this.#items.length; index += 1) {
       const item = this.#items[index]!
       if (item.status === 'started' && item.turnId === turnId) {
-        this.#items[index] = { ...item, status: 'completed' }
+        this.#items[index] = { ...item, status: item.type === 'notice' ? 'failed' : 'completed' }
       }
     }
   }

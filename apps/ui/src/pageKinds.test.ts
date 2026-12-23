@@ -21,7 +21,7 @@ describe('the kinds of top tab', () => {
     expect(kindOf('settings')?.id).toBe('settings')
     expect(kindOf('pull-requests')?.id).toBe('pull-requests')
     expect(kindOf('chat:')).toBeUndefined()
-    expect(kindOf(`chat:${'x'.repeat(65)}`)).toBeUndefined()
+    expect(kindOf(`chat:${'x'.repeat(513)}`)).toBeUndefined()
     expect(kindOf('nowhere')).toBeUndefined()
   })
 
@@ -60,6 +60,21 @@ describe('the kinds of top tab', () => {
     expect(shownOf('profile', undefined, []).label).toBe('Profile')
     expect(shownOf('chat:a', undefined, []).label).toBe('Chat')
     expect(shownOf('nowhere', undefined, []).label).toBe('New chat')
+  })
+
+  it('know an imported chat, whose id is made of the other agent’s own', () => {
+    const id = 'external:claude-code:0a1b2c3d-1111-4222-8333-444455556666'
+    const long = `imported:t3-code:${'part.'.repeat(20)}end`
+    const chats = [
+      { id, title: 'Fix the login page', cwd: '', updated: 1, state: 'idle' },
+      { id: long, title: 'A chat from elsewhere', cwd: '', updated: 1, state: 'idle' },
+    ] as unknown as Parameters<typeof shownOf>[2]
+    expect(kindOf(`chat:${id}`)?.id).toBe('chat')
+    expect(shownOf(`chat:${id}`, undefined, chats).label).toBe('Fix the login page')
+    expect(shownOf(`chat:${long}`, undefined, chats).label).toBe('A chat from elsewhere')
+    // And its tab is still there after a restart.
+    savePages(goTo(loadPages(), `chat:${id}`))
+    expect(pageOn(loadPages())).toBe(`chat:${id}`)
   })
 
   it('drop a saved state that no kind reads back', () => {

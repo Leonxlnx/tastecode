@@ -70,7 +70,7 @@ export type SubagentParent = {
   /** The turn that calls the tools; sub-agents count against it. */
   turnId: string
   approval: ApprovalMode
-  /** The user's newest prompt in this chat, if one was recorded. */
+  /** What the user typed last in this chat, without what they quoted (typed-words.ts). */
   prompt?: string | undefined
 }
 

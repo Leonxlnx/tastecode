@@ -453,7 +453,8 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  | { text: string }
+  /** `passedOn`: another agent's words, or a log's, which you send on (TasteCode's). */
+  | { text: string; passedOn?: true }
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
@@ -610,9 +611,13 @@ export type ChatItem =
       kind: 'user'
       at: number
       /** An image's `path`: where it was saved on the computer the chat runs on, which
-          `chat.image` reads it from. */
+          `chat.image` reads it from. A file's: where it is there. */
       parts: (
-        { text: string } | { image: string; thumb?: string; path?: string } | { file: string }
+        | { text: string }
+        | { image: string; thumb?: string; path?: string }
+        /** `pasted`: the text of one that was pasted in and is no file on the disk, as long as
+            this window has it. */
+        | { file: string; path?: string; pasted?: string }
       )[]
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
@@ -630,6 +635,14 @@ export type ChatItem =
           an ask wants to be allowed. Shown inside the row, and always while it asks. */
       full?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
+      /** When it began, while it runs. */
+      at?: number
+      /** How long it took, once it has ended (what it waited for your answer left out). */
+      ms?: number
+      /** The code a command that failed ended with. */
+      exit?: number
+      /** Why it failed, in one line of what it gave. */
+      why?: string
       always?: string
       output?: string
       cut?: boolean
@@ -676,6 +689,8 @@ export type ChatInfo = {
   session?: string
   model?: string
   doing?: string
+  /** When what runs now is past its own time limit (0: nothing runs, or something without one). */
+  overdue?: number
   since?: number
   tasks: ChatTask[]
   files: ChatFile[]

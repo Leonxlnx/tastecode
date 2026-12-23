@@ -462,7 +462,7 @@ export const WarningNotificationSchema = z.object({
 export type WarningNotification = z.infer<typeof WarningNotificationSchema>
 
 export const ErrorNotificationSchema = z.object({
-  error: z.object({ message: z.string() }),
+  error: z.object({ message: z.string(), codexErrorInfo: z.unknown().optional() }),
   willRetry: z.boolean(),
   threadId: z.string(),
   turnId: z.string(),

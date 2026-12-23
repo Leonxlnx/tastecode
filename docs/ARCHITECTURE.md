@@ -608,7 +608,9 @@ project servers starts through the same installed binary's ACP stdio mode and pa
 servers in `session/new`. Print mode is also headless: it cannot ask the user, so under Ask
 first or Auto-approve Grok refuses what it would ask about. A session at one of those access
 levels therefore runs over ACP too, where Grok's permission requests reach the user. This
-includes a sub-agent, which gets no agent tools. Only full-access sessions without a project
+includes a sub-agent, which gets no agent tools, and a chat resumed from a print session or
+from Grok's own window: every session lies in one store, so ACP loads it by its id, and one it
+cannot load goes on in print mode. Only full-access sessions without a project
 server, and the product's one-shot background runs, keep the captured streaming-JSON path.
 Under Auto-approve the ACP client answers an edit itself only when every file the request names
 is inside the workspace and none is inside a git directory, where a written hook or

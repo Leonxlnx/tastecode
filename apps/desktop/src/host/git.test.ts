@@ -274,9 +274,9 @@ it('clones by the address and folder it was given', async () => {
     const address = 'https://github.com/example/repo.git'
     const target = path.join(parent, 'repo')
     await expect(cloneProject(parent, address)).resolves.toEqual({ path: target })
-    expect(runGit).toHaveBeenCalledExactlyOnceWith(['clone', '--', address, target], {
+    expect(runGit).toHaveBeenCalledExactlyOnceWith(['clone', '--progress', '--', address, target], {
       cwd: parent,
-      timeoutMs: 600_000,
+      quietMs: 600_000,
     })
   } finally {
     await rm(parent, { recursive: true, force: true })

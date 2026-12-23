@@ -38,6 +38,8 @@ import type {
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { dropFiles, filesOf, mergeFiles } from './diff'
+import { Doing, overdueFrom } from './doing'
+import { leadOf } from './lead'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
@@ -45,6 +47,7 @@ import {
   askedTool,
   askedWith,
   clip,
+  keptOutput,
   commandWords,
   describe,
   oneLine,
@@ -107,6 +110,10 @@ function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): 
 const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 export type ProviderNotice = NonNullable<Item['notice']>
 
+/** How often a running command's row is told once its output is longer than what's kept: its
+    whole end goes out each time, and a build prints thousands of lines a second. */
+export const OUTPUT_MS = 250
+
 /** One of the server's items, and the row it's drawn as. */
 type Dev = {
   row: string
@@ -118,6 +125,8 @@ type Dev = {
   watched?: boolean
   /** Its output is past what's kept: more of it changes nothing. */
   full?: boolean
+  /** When a long output's row was last told. */
+  told?: number
   /** Its change is in the turn's files already. */
   counted?: boolean
 }
@@ -335,6 +344,7 @@ export class ChatMirror {
       }
       this.devs.set(itemId, dev)
       this.open.set(itemId, itemId)
+      this.movesOn()
       this.put({ id: itemId, kind: 'text', text: '', live: true })
     }
     const row = this.items[this.at.get(dev.row) ?? -1]
@@ -346,7 +356,8 @@ export class ChatMirror {
       if (last && 'add' in last && last.add === row.id) last.text += text
       else this.out.push({ add: row.id, text })
     } else if (row?.kind === 'tool') {
-      dev.item.text = (dev.item.text ?? '') + text
+      const grown = (dev.item.text ?? '') + text
+      dev.item.text = dev.item.type === 'command' ? keptOutput(grown) : grown
       if (!dev.full) this.dirty.add(itemId)
     }
     // Thinking has no text here.
@@ -388,7 +399,7 @@ export class ChatMirror {
         this.lastTurnPlan = plan !== undefined
         if (!this.quiet) this.planChosen = false
         // A new turn starts with no plan: the last one's described work that's done.
-        this.tell({ since: startedAt, doing: '', tasks: [] })
+        this.tell({ since: startedAt, ...this.atRest(), tasks: [] })
         break
       }
       case 'turn.completed':
@@ -429,7 +440,11 @@ export class ChatMirror {
         this.asked(event.request)
         break
       case 'approval.resolved':
-        this.askResolved(event.id, event.by === 'mode' ? (event.mode ?? null) : undefined)
+        this.askResolved(
+          event.id,
+          event.resolvedAt,
+          event.by === 'mode' ? (event.mode ?? null) : undefined,
+        )
         break
       case 'user_input.requested':
         this.questioned(event.request)
@@ -516,7 +531,15 @@ export class ChatMirror {
       // An agent's own line in its words (a session that started without some of its tools).
       if (!notice && item.text) {
         this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
-        return this.put({ id: item.id, kind: 'notice', text: item.text })
+        // One still open is something the agent waits for by itself: the line of the turn under
+        // way says it, and the chat keeps a line of its own once it knows how it went. One the
+        // turn ended in leaves none: the turn says how it ended.
+        const waits = item.status === 'started' && this.turn?.id === item.turnId
+        if (waits) this.doing.waits(item.id, item.text)
+        else this.doing.ended(item.id)
+        this.tellDoing()
+        if (item.status === 'completed') this.put({ id: item.id, kind: 'notice', text: item.text })
+        return
       }
       if (!notice) return
       const fresh = !this.at.has(item.id)
@@ -564,6 +587,9 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
+    if (live && !was) this.movesOn()
+    else if (!live && item.type === 'message' && this.turn?.id === item.turnId)
+      this.doing.announces(leadOf(text))
     // A plan the agent's own plan mode handed back. A plan turn's last words become its plan
     // only when the turn ends with none (endTurn).
     // A plan that ended with no words isn't drawn as one (the turn's last words stand in).
@@ -584,6 +610,7 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
+    if (live && !was) this.movesOn()
     if (this.turn?.id === item.turnId && item.status !== 'failed') delete this.turn.lastFailed
     // How long it thought: what the agent says, else what this window watched (not a log's).
     const ms = live ? 0 : (item.durationMs ?? (was?.watched ? this.now() - seen : 0))
@@ -595,10 +622,12 @@ export class ChatMirror {
     const row = was?.row ?? this.rowOfAsk(item) ?? item.id
     // A tool's event without text keeps what streamed (its output so far).
     const { shortened } = was?.item ?? {}
-    const kept =
+    const said =
       !item.text && was?.item.text
         ? { ...item, text: was.item.text, ...(shortened ? { shortened } : {}) }
         : item
+    // It began when it was first heard of, whatever an update of it says.
+    const kept = was ? { ...said, createdAt: was.item.createdAt } : said
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     this.devs.set(item.id, dev)
@@ -618,22 +647,41 @@ export class ChatMirror {
     }
     const shown = this.asking(toolRow(row, kept, this.cwd))
     this.put(shown)
-    this.doingNow(row, shown)
+    this.doingNow(shown, kept.timeoutMs)
   }
 
-  /** The step the line over the chat box names: the one that started last and still runs.
-      Once it ends the line goes back to its word until the next step starts. Told only when
-      a step starts or ends, never per streamed piece. */
-  private doingStep: string | undefined
-  private doingNow(row: string, shown: ToolRow): void {
-    if (shown.state === 'running') {
-      this.doingStep = row
-      const doing = doingOf(shown)
-      if (this.info.doing !== doing) this.tell({ doing })
-    } else if (this.doingStep === row) {
-      this.doingStep = undefined
-      if (this.info.doing) this.tell({ doing: '' })
-    }
+  /** What the line of the turn under way names (doing.ts). Told only when a step starts or
+      ends or the agent begins to write or think, never per streamed piece. */
+  private readonly doing = new Doing()
+  private doingNow(shown: ToolRow, limit?: number): void {
+    if (shown.state === 'running')
+      this.doing.runs(shown.id, {
+        words: doingOf(shown),
+        helper: shown.helper !== undefined,
+        ...(shown.tool === 'run' && shown.at !== undefined
+          ? { overdue: overdueFrom(shown.at, limit) }
+          : {}),
+      })
+    else this.doing.ended(shown.id)
+    this.tellDoing()
+  }
+
+  private movesOn(): void {
+    this.doing.movesOn()
+    this.tellDoing()
+  }
+
+  private tellDoing(): void {
+    const { words: doing, overdue } = this.doing
+    const late = (this.info.overdue ?? 0) !== overdue
+    if (late || (this.info.doing ?? '') !== doing)
+      this.tell({ doing, ...(late ? { overdue } : {}) })
+  }
+
+  /** Nothing runs: a turn starts, or ended. */
+  private atRest(): Pick<ChatInfo, 'doing' | 'overdue'> {
+    this.doing.clear()
+    return { doing: '', ...(this.info.overdue ? { overdue: 0 } : {}) }
   }
 
   /** A row as it stands while an ask about it is open: asking, with all that it wants to be
@@ -667,17 +715,23 @@ export class ChatMirror {
     return full ? { full } : {}
   }
 
-  /** Tools whose output streamed since they were last told: told again, once each. */
-  private rebuildDirty(): void {
+  /** Tools whose output streamed since they were last told: told again, once each. `soon`: a
+      long output told less than OUTPUT_MS ago waits for a later call. */
+  private rebuildDirty(soon = false): void {
     if (this.dirty.size === 0) return
     for (const id of this.dirty) {
       const dev = this.devs.get(id)
-      if (!dev) continue
-      const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
-      if (row.cut) dev.full = true
-      this.put(row)
+      if (dev) {
+        const now = this.now()
+        if (soon && dev.told !== undefined && now - dev.told < OUTPUT_MS) continue
+        const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
+        // A command keeps its end, which goes on changing; anything else keeps its start.
+        if (row.cut && dev.item.type === 'command') dev.told = now
+        else if (row.cut) dev.full = true
+        this.put(row)
+      }
+      this.dirty.delete(id)
     }
-    this.dirty.clear()
   }
 
   /* ---------- Turns ---------- */
@@ -745,7 +799,7 @@ export class ChatMirror {
     })
     this.turn = undefined
     this.tell({
-      doing: '',
+      ...this.atRest(),
       since: 0,
       turns: this.info.turns + 1,
       worked: this.info.worked + ms,
@@ -1027,18 +1081,35 @@ export class ChatMirror {
     for (const question of this.questions.values()) if (!question.row) this.showQuestion(question)
   }
 
-  /** The row an answered ask goes back to: the step's own state, or running for its own row. */
-  private afterAsk(ask: Ask, allow: boolean): void {
+  /** The row an answered ask goes back to: the step's own state, or running for its own row.
+      `at`: when it was answered. */
+  private afterAsk(ask: Ask, allow: boolean, at = this.now()): void {
     const item = ask.row ? this.rowAt(ask.row) : undefined
     if (item?.kind !== 'tool') return
     const { always: _always, ...rest } = item
-    if (!allow) return this.put({ ...rest, state: 'denied' })
+    if (!allow) {
+      this.doing.ended(item.id)
+      this.tellDoing()
+      return this.put({ ...rest, state: 'denied' })
+    }
+    // More access was all it asked for: it has it, and nothing runs by that.
+    if (ask.own && ask.request.kind === 'permissions' && !askedCall(ask.request)) {
+      this.put({ ...rest, state: 'done' })
+      return
+    }
     const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
-    this.put(step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running' })
+    // It runs from then on: the time it waited for the answer is none of its own.
+    if (step) step.item = { ...step.item, createdAt: at }
+    const running: ToolRow = step
+      ? toolRow(item.id, step.item, this.cwd)
+      : { ...rest, state: 'running', at }
+    this.put(running)
+    this.doingNow(running, step?.item.timeoutMs)
   }
 
-  /** `by`: the mode that allowed it (`null`: one the server didn't name), not the person. */
-  private askResolved(id: string, by?: ApprovalMode | null): void {
+  /** `at`: when, where the server says it. `by`: the mode that allowed it (`null`: one the
+      server didn't name), not the person. */
+  private askResolved(id: string, at: number | undefined, by?: ApprovalMode | null): void {
     const ask = this.asks.get(id)
     if (!ask) return
     // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
@@ -1046,13 +1117,18 @@ export class ChatMirror {
     if (by !== undefined) this.note(`mode:${id}`, allowedBy(by ?? undefined), false)
     if (!ask.row) {
       this.asks.delete(id)
+      // In a log: the step it was about, if that runs, does so from the answer on.
+      const row = at === undefined ? undefined : this.stepOf(ask.request)
+      if (row === undefined) return
+      this.askRows.set(row, id)
+      this.afterAsk({ ...ask, row, own: false }, true, at)
       return
     }
     // Answered here: the row says so already. Answered elsewhere: how isn't said, so the
     // step is taken to go on, and what it then does shows.
     if (ask.state === 'open') {
       ask.state = 'resolved'
-      this.afterAsk(ask, true)
+      this.afterAsk(ask, true, at)
     }
   }
 
@@ -1126,7 +1202,7 @@ export class ChatMirror {
   /** What's queued for the window since the last time. `reset`: rows went, which events
       can't say, so the window gets the chat whole (`history`). */
   drain(): { events: ChatEvent[]; reset: boolean } {
-    this.rebuildDirty()
+    this.rebuildDirty(true)
     const events = this.out
     const reset = this.resetOwed
     this.out = []
@@ -1411,7 +1487,10 @@ export class ChatMirror {
     if (allow === null) {
       ask.state = 'open'
       const item = this.rowAt(row)
-      if (item?.kind === 'tool') this.put(this.asking(item))
+      if (item?.kind !== 'tool') return
+      const asking = this.asking(item)
+      this.put(asking)
+      this.doingNow(asking)
       return
     }
     ask.state = allow ? 'allowed' : 'denied'

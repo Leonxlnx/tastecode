@@ -37,7 +37,10 @@ import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
+import { RunOut } from './RunOut'
+import { StepSays, StepTime } from './StepSays'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
+import { stepsSaid } from './words'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -162,7 +165,7 @@ function OnceOpened({ children }: { children: ReactNode }) {
   return useContext(FoldSeen) ? children : null
 }
 
-function useOpen(id: string): [boolean, (open: boolean) => void] {
+export function useOpen(id: string): [boolean, (open: boolean) => void] {
   const shared = useContext(Folds)
   const [own, setOwn] = useState(false)
   return shared ? [shared.opened.has(id), (open) => shared.set(id, open)] : [own, setOwn]
@@ -180,7 +183,7 @@ export const isFoldOf = (fold: string, item: string) =>
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+export function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
   const searching = useContext(Folds)?.searching
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
@@ -324,7 +327,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const note = asking
     ? 'Waiting'
     : item.state === 'failed'
-      ? 'Failed'
+      ? item.exit
+        ? `Exit ${item.exit}`
+        : 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
         : null
@@ -389,9 +394,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
+          <StepTime item={item} />
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
         {menu}
+        <StepSays item={item} open={Boolean(open)} />
         <Fold id={item.id} open={Boolean(open)}>
           {cut && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
@@ -410,6 +417,8 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
             {lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
+            ) : item.tool === 'run' && item.output && !asking ? (
+              <RunOut output={item.output} cut={Boolean(item.cut)} />
             ) : (
               item.output && (
                 <pre className="yl-tl__out">
@@ -539,7 +548,15 @@ export function Steps({
   )
 }
 
-function StepFold({ id, open, children }: { id?: string; open: boolean; children: ReactNode }) {
+export function StepFold({
+  id,
+  open,
+  children,
+}: {
+  id?: string
+  open: boolean
+  children: ReactNode
+}) {
   return (
     <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
@@ -549,13 +566,20 @@ function StepFold({ id, open, children }: { id?: string; open: boolean; children
 
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
-const GATHER_WAIT_MS = 400
+export const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
-const READING_MS = 250
+export const READING_MS = 250
 
-/** What a finished turn's line says: how long it worked, and its tokens when known. */
-export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
-  `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
+/** What a finished turn's line says: how long it worked, in how many steps, and its tokens when
+    known. The files it changed have their own card under the answer. */
+export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>, steps = 0) =>
+  [
+    `Worked for ${took(turn.ms)}`,
+    steps > 0 && stepsSaid(steps),
+    turn.tokens && `${count(turn.tokens)} tokens`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 /**
  * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
@@ -567,17 +591,27 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
 export function Work({
   id,
   end,
+  steps = 0,
   gather,
+  stood,
   children,
 }: {
   id: string
   end: Of<'turn'>
+  /** How many steps it took. */
+  steps?: number
   gather: boolean
+  /** What of it was in sight as the turn ended, as it stood there: that is what folds up. What
+      had folded before (Earlier.tsx) doesn't come back for it. */
+  stood?: ReactNode
   children: ReactNode
 }) {
   const [opened, setOpened] = useOpen(id)
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
   const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  const searching = useContext(Folds)?.searching
+  const [whole, setWhole] = useState(!gathering || !stood)
+  if (!whole && (opened || searching)) setWhole(true)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!gathering) return
@@ -616,11 +650,15 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
-        <span className="yl-tl__detail">{workedFor(end)}</span>
+        <span className="yl-tl__detail">{workedFor(end, steps)}</span>
       </button>
       {has && (
         <Fold id={id} open={open}>
-          <div className="yl-work__body">{children}</div>
+          {whole ? (
+            <div className="yl-work__body">{children}</div>
+          ) : (
+            <div className="yl-work__stood">{stood}</div>
+          )}
         </Fold>
       )}
     </div>
@@ -1337,6 +1375,7 @@ export function Turn({
   onFork,
   onChanges,
   onSay,
+  onAgain,
   more,
   undo,
   folded = false,
@@ -1352,6 +1391,8 @@ export function Turn({
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
+  /** Try again, under a turn that failed (again.ts). */
+  onAgain?: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
   more?: (hints: boolean) => ReactNode
   /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
@@ -1485,11 +1526,7 @@ export function Turn({
                 </button>
               )}
               {last && (
-                <button
-                  className="yl-set__btn"
-                  disabled={busy}
-                  onClick={() => onSay('Try that again.')}
-                >
+                <button className="yl-set__btn" disabled={busy} onClick={onAgain}>
                   Try again
                 </button>
               )}

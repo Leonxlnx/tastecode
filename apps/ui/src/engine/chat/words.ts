@@ -139,6 +139,9 @@ export function doingOf(step: {
   return verb ? `${verb} ${on}` : `${step.title} · ${on}`
 }
 
+/** Several helpers at work at once: how many, not the newest one's name. New. */
+export const runningHelpers = (count: number) => `Running ${count} helpers`
+
 /** How risky the automatic reviewer found a step, over its reasons. New. */
 export const risk = (level: string) => `Risk: ${level}`
 

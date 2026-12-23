@@ -251,7 +251,7 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     expect(session.answered).toEqual([])
     expect(h.events).toContainEqual({
       threadId: chat.id,
-      event: { type: 'approval.resolved', id: ask.id },
+      event: { type: 'approval.resolved', id: ask.id, resolvedAt: expect.any(Number) },
     })
     expect(h.orchestrator.computerUseStatus().controlling).toEqual([
       { threadId: chat.id, since: expect.any(Number) },
@@ -299,7 +299,7 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     // The question stays open, nothing ran, and the agent was told nothing.
     expect(h.events).not.toContainEqual({
       threadId: chat.id,
-      event: { type: 'approval.resolved', id: ask.id },
+      event: { type: 'approval.resolved', id: ask.id, resolvedAt: expect.any(Number) },
     })
     expect(h.driver.screenshot).not.toHaveBeenCalled()
     expect(session.answered).toEqual([])
@@ -979,7 +979,7 @@ describe('a provider that ends without ending its turn', { timeout: 30_000 }, ()
     expect((await shot).isError).toBe(true)
     expect(h.events).toContainEqual({
       threadId: chat.id,
-      event: { type: 'approval.resolved', id: ask.id },
+      event: { type: 'approval.resolved', id: ask.id, resolvedAt: expect.any(Number) },
     })
     expect(h.driver.screenshot).not.toHaveBeenCalled()
   })

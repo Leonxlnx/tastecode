@@ -1,3 +1,4 @@
+import type { Item } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import {
   ClaudeEventSchema,
@@ -536,6 +537,44 @@ describe('tool results meant only for the model', () => {
   })
 })
 
+describe('the time a command gets', () => {
+  it('is the one its call names, else what Claude Code gives it', () => {
+    const command = 'pnpm test'
+    expect(toolUseItemFields('Bash', { command, timeout: 600_000 })).toMatchObject({
+      timeoutMs: 600_000,
+    })
+    expect(toolUseItemFields('Bash', { command })).toMatchObject({ timeoutMs: 120_000 })
+    const behind = { command, run_in_background: true }
+    expect(toolUseItemFields('Bash', behind)).not.toHaveProperty('timeoutMs')
+  })
+})
+
+describe('a command that failed', () => {
+  const result = (content: string, is_error: boolean) => {
+    const tools = new Map<string, Item>()
+    const input = { command: 'pnpm test' }
+    const call = { type: 'tool_use', id: 'c1', name: 'Bash', input }
+    toDomainEvents({ type: 'assistant', message: { id: 'm1', content: [call] } }, 't1', tools)
+    const block = { type: 'tool_result', tool_use_id: 'c1', content, is_error }
+    const [done] = toDomainEvents({ type: 'user', message: { content: [block] } }, 't1', tools)
+    return done?.type === 'item.completed' ? done.item : undefined
+  }
+
+  it('says the exit code its result starts with', () => {
+    expect(result('Exit code 127\nnope: command not found', true)).toMatchObject({
+      status: 'failed',
+      exitCode: 127,
+      text: 'Exit code 127\nnope: command not found',
+    })
+    expect(result('Exit code 1', true)).toMatchObject({ exitCode: 1 })
+  })
+
+  it('says none where the result names none, or only prints one', () => {
+    expect(result('The user stopped it', true)).not.toHaveProperty('exitCode')
+    expect(result('Exit code 1\nis what the script printed', false)).not.toHaveProperty('exitCode')
+  })
+})
+
 describe('a shell call that has not brought its command yet', () => {
   it('has no command, never the tool name in its place', () => {
     // Streamed, content_block_start carries `input: {}`; the command follows.
@@ -543,6 +582,7 @@ describe('a shell call that has not brought its command yet', () => {
     expect(toolUseItemFields('PowerShell', { command: 'Get-ChildItem' })).toEqual({
       type: 'command',
       command: 'Get-ChildItem',
+      timeoutMs: 120_000,
     })
   })
 })

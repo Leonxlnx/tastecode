@@ -22,9 +22,11 @@ import type {
   ChatSummary,
   ChatWhere,
 } from '@yolren/contracts'
-import { CREATIFY_PATH } from '@yolren/contracts'
+import { CREATIFY_MESSAGE_PREFIX, CREATIFY_PATH } from '@yolren/contracts'
 import {
+  ATTACHED_FILES_HEADING,
   isIndeterminate,
+  PASSED_ON_PREFIX,
   type ApprovalMode,
   type ProviderId,
   type ParamsOf,
@@ -49,6 +51,7 @@ import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
+import { fenced } from './fenced'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
@@ -564,6 +567,8 @@ export function createChatService(deps: {
     const { events, reset } = chat.mirror.drain()
     if (reset) sendHistory(chat)
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
+    // A long output is told in steps (mirror.ts): the rest follows, also when nothing more comes.
+    if (chat.mirror.pending) schedule(chat)
   }
 
   const schedule = (chat: Open) => {
@@ -1063,7 +1068,14 @@ export function createChatService(deps: {
                   ? { thumb: part.image.thumb }
                   : {}),
               }
-            : { file: part.file.name },
+            : {
+                file: part.file.name,
+                ...(part.file.path
+                  ? { path: part.file.path }
+                  : part.file.text
+                    ? { pasted: part.file.text }
+                    : {}),
+              },
       )
 
   const titleOf = (parts: ChatPart[]) =>
@@ -1096,11 +1108,11 @@ export function createChatService(deps: {
       } else if (part.file.path) attachments.push(part.file.path)
       else if (part.file.text)
         pasted.push(
-          `- ${part.file.name}, its text:\n\`\`\`\n${part.file.text.slice(0, PASTED_MAX)}\n\`\`\``,
+          `- ${part.file.name}, its text:\n${fenced(part.file.text.slice(0, PASTED_MAX))}`,
         )
       else pasted.push(`- ${part.file.name}: ${FILE_NOT_ATTACHED}`)
     }
-    if (pasted.length > 0) text += `\n\nAttached files:\n${pasted.join('\n')}`
+    if (pasted.length > 0) text += `${ATTACHED_FILES_HEADING}${pasted.join('\n')}`
     return { text, attachments }
   }
 
@@ -1499,7 +1511,11 @@ export function createChatService(deps: {
       // its own agent calls an earlier pick off.
       chat.move = message.setup.agent !== chat.source ? message.setup.agent : undefined
     }
-    const id = `local:${crypto.randomUUID()}`
+    // The server reads what the user asked for out of their messages, not out of these words.
+    const passedOn = parts.some((part) => 'text' in part && part.passedOn)
+    const creatify = parts.some((part) => 'file' in part && part.file.path === CREATIFY_PATH)
+    const kind = passedOn ? PASSED_ON_PREFIX : creatify ? CREATIFY_MESSAGE_PREFIX : 'local:'
+    const id = `${kind}${crypto.randomUUID()}`
     const target = chat
     // Sent again in a chat whose start failed: it starts anew, and the list says so.
     const again = fresh.get(target.ui)

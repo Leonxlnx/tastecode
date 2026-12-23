@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { chatMarkdown } from '../../chat/copy-markdown'
-import { ChatMirror, type Entry } from './mirror'
+import { ChatMirror, OUTPUT_MS, type Entry } from './mirror'
 import { ALWAYS } from './words'
 
 const SETUP = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
@@ -165,6 +165,69 @@ describe('streamed text', () => {
     expect(chat.drain().events).toEqual([])
   })
 
+  it('keeps the end of a long output, and goes on telling it, a few times a second', () => {
+    let now = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    let seq = 0
+    chat.apply(started(), ++seq)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'pnpm build' }), ++seq)
+    const print = (from: number, to: number) => {
+      for (let n = from; n < to; n += 1)
+        chat.delta('c1', 't1', `\u001b[32m✓\u001b[0m module ${n} transformed\r\n`, ++seq)
+    }
+    const told = () =>
+      chat
+        .drain()
+        .events.flatMap((event) => ('item' in event ? [event.item] : []))
+        .at(-1)
+    print(0, 3000)
+    const first = told()
+    if (first?.kind !== 'tool') throw new Error('no row')
+    expect(first.cut).toBe(true)
+    expect(first.output!.length).toBeLessThanOrEqual(12_000)
+    // Whole lines, in words alone, up to the newest.
+    expect(first.output).toMatch(/^✓ module \d+ transformed\n/)
+    expect(first.output!.endsWith('✓ module 2999 transformed')).toBe(true)
+
+    // More comes at once: the row waits its turn, and is not forgotten when nothing follows.
+    print(3000, 3010)
+    expect(chat.drain().events).toEqual([])
+    expect(chat.pending).toBe(true)
+    now += OUTPUT_MS
+    expect(told()).toMatchObject({ output: expect.stringMatching(/module 3009 transformed$/) })
+    expect(chat.pending).toBe(false)
+
+    // However much it prints, what is kept of it stays bounded, and it is known to be cut.
+    print(3010, 30_000)
+    now += OUTPUT_MS
+    expect(told()).toMatchObject({ cut: true })
+    chat.apply(end({ id: 'c1', type: 'command', command: 'pnpm build', exitCode: 1 }), ++seq)
+    expect(told()).toMatchObject({
+      state: 'failed',
+      cut: true,
+      output: expect.stringMatching(/module 29999 transformed$/),
+    })
+  })
+
+  it('keeps the end of a finished output, and the start of anything else that is long', () => {
+    const long = Array.from({ length: 4000 }, (_, n) => `line ${n}`).join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', text: `${long}\nFAIL`, exitCode: 1 }),
+      end({ id: 'g1', type: 'tool_call', text: `Grep\n{"pattern":"a"}\n${long}` }),
+    ])
+    const [command, search] = chat.history().items
+    expect(command).toMatchObject({ cut: true, output: expect.stringMatching(/^line \d+\n/) })
+    expect(command).toMatchObject({ output: expect.stringMatching(/line 3999\nFAIL$/) })
+    expect(search).toMatchObject({ cut: true, output: expect.stringMatching(/^line 0\nline 1\n/) })
+    // One line longer than all that is kept still shows its end.
+    const one = run([
+      started(),
+      end({ id: 'c2', type: 'command', command: 'cat', text: `${'x'.repeat(90_000)}\nend` }),
+    ])
+    expect(one.history().items[0]).toMatchObject({ output: expect.stringMatching(/^x{100}/) })
+  })
+
   it("streams a command's output onto its row", () => {
     const chat = run([started(), begin({ id: 'c1', type: 'command', command: 'pnpm test' })])
     chat.drain()
@@ -181,6 +244,7 @@ describe('streamed text', () => {
           title: 'Run',
           detail: 'pnpm test',
           state: 'running',
+          at: 1000,
           output: 'line 1\nline 2',
         },
       },

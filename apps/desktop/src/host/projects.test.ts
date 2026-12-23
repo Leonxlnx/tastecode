@@ -181,6 +181,57 @@ describe('a clone that is called off', () => {
   })
 })
 
+describe('a clone that gets nowhere', () => {
+  let parent: string
+  const url = 'https://example.invalid/repo.git'
+  beforeEach(() => {
+    parent = mkdtempSync(join(tmpdir(), 'edge-clone-'))
+    runGit.mockReset()
+  })
+  afterEach(() => rmSync(parent, { recursive: true, force: true }))
+
+  // A fixed limit of ten minutes cut off a large repository that was still coming in.
+  it('has no fixed limit, only one on how long git says nothing', async () => {
+    runGit.mockResolvedValue({ stdout: '', stderr: '' })
+    await expect(cloneProject(parent, url)).resolves.toEqual({ path: join(parent, 'repo') })
+    expect(runGit).toHaveBeenCalledExactlyOnceWith(
+      ['clone', '--progress', '--', url, join(parent, 'repo')],
+      { cwd: parent, quietMs: 10 * 60_000 },
+    )
+  })
+
+  // The half stayed, and trying again said it was already there.
+  it('leaves nothing behind once it was stopped, so it can be tried again', async () => {
+    const path = join(parent, 'repo')
+    runGit.mockImplementationOnce(async () => {
+      mkdirSync(join(path, '.git', 'objects'), { recursive: true })
+      throw Object.assign(new Error('git clone printed nothing for 600 seconds'), {
+        stderr: "Cloning into 'repo'...\nReceiving objects:  45% (9/20)\r",
+        timedOut: true,
+      })
+    })
+    await expect(cloneProject(parent, url)).resolves.toEqual({
+      error: 'Git stopped answering, so the clone was ended. Try again.',
+    })
+    expect(readdirSync(parent)).toEqual([])
+    runGit.mockResolvedValueOnce({ stdout: '', stderr: '' })
+    await expect(cloneProject(parent, url)).resolves.toEqual({ path })
+  })
+
+  it('leaves alone what came to its place meanwhile', async () => {
+    const path = join(parent, 'repo')
+    runGit.mockImplementationOnce(async () => {
+      rmSync(path, { recursive: true })
+      await new Promise((done) => setTimeout(done, 50))
+      mkdirSync(path)
+      writeFileSync(join(path, 'my-work.txt'), 'work')
+      throw Object.assign(new Error('git clone printed nothing'), { timedOut: true })
+    })
+    await cloneProject(parent, url)
+    expect(readdirSync(path)).toEqual(['my-work.txt'])
+  })
+})
+
 describe('a clone that fails', () => {
   let parent: string
   beforeEach(() => {
@@ -223,6 +274,25 @@ describe('a clone that fails', () => {
     const url = 'https://example.invalid/repo.git'
     await expect(cloneProject(parent, url)).resolves.toEqual({ error: 'unable to checkout' })
     expect(readdirSync(path)).toEqual(['.git'])
+  })
+
+  it('says git’s reason, not how far it had come', async () => {
+    const url = 'https://example.invalid/repo.git'
+    const said = (...lines: string[]) =>
+      runGit.mockRejectedValueOnce(
+        Object.assign(new Error('git failed'), { stderr: lines.join('') }),
+      )
+    said(
+      "Cloning into 'repo'...\n",
+      'remote: Enumerating objects: 20, done.        \n',
+      'Receiving objects:   5% (1/20)\rReceiving objects:  45% (9/20), 1.20 MiB | 2.00 MiB/s\r',
+      'fatal: the remote end hung up unexpectedly\n',
+    )
+    await expect(cloneProject(parent, url)).resolves.toEqual({
+      error: 'the remote end hung up unexpectedly',
+    })
+    said('error: something odd\n', 'Receiving objects:  45% (9/20)\r', 'Resolving deltas: 7\r')
+    await expect(cloneProject(parent, url)).resolves.toEqual({ error: 'error: something odd' })
   })
 
   it('falls back to the last line when git printed no fatal line', async () => {
