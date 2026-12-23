@@ -68,7 +68,7 @@ import {
   HISTORY_STATE_EVENT_TYPES,
   type HistoryTailRows,
 } from './history-tail.js'
-import { oneTurn, STEP_MS, type Pause } from './clean-up-steps.js'
+import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
 import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
@@ -397,8 +397,6 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
   return Array.from(rowIds.subarray(start, end))
 }
 
-/** Steps of a chat's delete the server does itself while they are quick: a thread starts slower. */
-const QUICK_DELETE_STEPS = 10
 /** How long a write waits for a step of the clean-up thread, which locks the database. */
 const CLEAN_UP_BUSY_MS = 30_000
 
@@ -2552,28 +2550,24 @@ export class Store {
 
   /**
    * Runs a clean-up (clean-ups.ts) to its end, in short steps with a `pause` after each. A
-   * thread does them, so that no request waits for the disk with them; the server only does the
-   * first ones of a chat's delete, while they are quick. A start resumes what a quit left.
-   * Returns how much went.
+   * thread does them, so that no request waits for the disk with them; the server does them only
+   * when no thread starts. A start resumes what a quit left. Returns how much went.
    */
   async #cleanUp(name: CleanUpName, pause: Pause): Promise<number> {
-    const here = new CleanUps(this.#db, this.#threadDeletes)
+    const here = new CleanUps(this.#db, { deletes: this.#threadDeletes })
     if (!here.needed(name)) return 0
     this.#db.exec(`PRAGMA busy_timeout = ${CLEAN_UP_BUSY_MS}`)
     const thread = new CleanUpThread(this.location)
-    let quick = name === 'deletedChats'
     let removed = 0
     try {
-      for (let steps = 1; !this.#closed; steps += 1) {
-        const began = performance.now()
-        let step = quick ? undefined : await thread.step(name)
+      while (!this.#closed) {
+        const answer = await thread.step(name)
         if (this.#closed) break
-        step ??= here.step(name)
+        const step = answer ?? here.step(name)
         // Only then: any look into the database can wait for the disk the thread is busy with.
         if (name === 'deletedChats') this.#threadDeletes.followMarks()
         removed += step.removed
         if (!step.more) break
-        quick &&= steps < QUICK_DELETE_STEPS && performance.now() - began < 2 * STEP_MS
         await pause()
       }
     } finally {

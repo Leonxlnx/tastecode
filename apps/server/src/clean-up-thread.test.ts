@@ -60,14 +60,8 @@ function older(location: string, write: (db: InstanceType<typeof DatabaseSync>) 
   }
 }
 
-/** The steps the server's own thread did. */
-function ownSteps() {
-  const step = vi.spyOn(CleanUps.prototype, 'step')
-  return (name: CleanUpName) => step.mock.calls.filter(([called]) => called === name).length
-}
-
-it('does every clean-up of a start in a thread of its own', async () => {
-  const { store, location } = setup()
+/** Twenty replaced import entries, turn patches and queue changes each. */
+function olderRows(location: string) {
   older(location, (db) => {
     const event = db.prepare("INSERT INTO events (thread_id, at, payload) VALUES ('kept', 1, ?)")
     const replaced = db.prepare(
@@ -86,6 +80,17 @@ it('does every clean-up of a start in a thread of its own', async () => {
     }
     db.exec("DELETE FROM app_settings WHERE key = 'superseded-events-cleanup'")
   })
+}
+
+/** The steps the server's own thread did. */
+function ownSteps() {
+  const step = vi.spyOn(CleanUps.prototype, 'step')
+  return (name: CleanUpName) => step.mock.calls.filter(([called]) => called === name).length
+}
+
+it('does every clean-up of a start in a thread of its own', async () => {
+  const { store, location } = setup()
+  olderRows(location)
   const own = ownSteps()
   const reads = vi.spyOn(ThreadDeletes.prototype, 'followMarks')
   const written: number[] = []
@@ -112,7 +117,7 @@ it('does every clean-up of a start in a thread of its own', async () => {
   })
 })
 
-it('hands the rest of a long chat to the thread, but not a chat whose id is in use again', async () => {
+it('removes deleted chats in the thread, but not a chat whose id is in use again', async () => {
   const { store, root, location } = setup()
   for (const id of ['gone', 'gone-too'])
     for (let index = 0; index < 60; index += 1) store.append(id, message(`${id}-${index}`, large))
@@ -122,13 +127,13 @@ it('hands the rest of a long chat to the thread, but not a chat whose id is in u
   let again = false
   await store.finishThreadDeletes(async () => {
     // Between two steps a new chat takes the id of one whose rows are still going.
-    if (again || own('deletedChats') === 0) return
+    if (again) return
     again = true
     store.addThread({ id: 'gone-too', projectPath: root, provider: 'codex', title: 'New' })
     store.append('gone-too', message('new', 'a new chat'))
   })
   expect(again).toBe(true)
-  expect(own('deletedChats')).toBeLessThanOrEqual(10)
+  expect(own('deletedChats')).toBe(0)
   expect(store.history('gone-too').map(({ event }) => event)).toEqual([
     message('new', 'a new chat'),
   ])
@@ -137,6 +142,33 @@ it('hands the rest of a long chat to the thread, but not a chat whose id is in u
       db.prepare("SELECT count(*) AS rows FROM events WHERE thread_id = 'gone'").get(),
     ).toEqual({ rows: 0 })
     expect(db.prepare('SELECT count(*) AS rows FROM thread_deletions').get()).toEqual({ rows: 0 })
+  })
+})
+
+it('reads no rows ahead on the thread that answers requests', async () => {
+  const { store, location } = setup()
+  olderRows(location)
+  for (let index = 0; index < 20; index += 1) store.append('gone', message(`gone-${index}`, large))
+  store.beginThreadDelete('gone')
+  vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
+  const own = ownSteps()
+  const statement = Object.getPrototypeOf(new DatabaseSync(':memory:').prepare('SELECT 1')) as {
+    get: (...args: unknown[]) => unknown
+  }
+  const get = vi.spyOn(statement, 'get')
+  await store.finishThreadDeletes()
+  expect(await store.removeReplacedImports()).toBe(20)
+  await store.cleanUpSupersededEvents(async () => {})
+  const read = get.mock.contexts.map((context) => (context as { sourceSQL: string }).sourceSQL)
+  get.mockRestore()
+  for (const name of ['deletedChats', 'replacedImports', 'supersededEvents'] as const)
+    expect(own(name)).toBeGreaterThan(0)
+  expect(read.filter((sql) => sql.includes('length(payload)'))).toEqual([])
+  older(location, (db) => {
+    expect(
+      db.prepare("SELECT count(*) AS rows FROM events WHERE thread_id = 'gone'").get(),
+    ).toEqual({ rows: 0 })
+    expect(db.prepare('SELECT count(*) AS rows FROM turn_diff_events').get()).toEqual({ rows: 1 })
   })
 })
 

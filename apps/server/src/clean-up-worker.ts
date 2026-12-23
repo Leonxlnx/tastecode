@@ -16,7 +16,7 @@ const db = new DatabaseSync(workerData as string)
 db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`)
 db.exec('PRAGMA synchronous = NORMAL')
 db.exec('PRAGMA foreign_keys = ON')
-const cleanUps = new CleanUps(db)
+const cleanUps = new CleanUps(db, { readsAhead: true })
 
 parentPort?.on('message', (request: CleanUpRequest) => {
   if (request === 'close') {

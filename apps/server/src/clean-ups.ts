@@ -45,6 +45,7 @@ export class CleanUps {
   #deleteImported: StatementSync[]
   #deleteQueueLog: StatementSync
   #length: StatementSync
+  #readsAhead: boolean
   #replacedPace = new Pace(READ_AHEAD_ROWS)
   #queueLogPace = new Pace(QUEUED_TURN_LOG_BATCH)
   /** The last replaced entry removed, so that one that will not go is not tried for ever. */
@@ -52,9 +53,14 @@ export class CleanUps {
   /** The events read last. */
   #read = new Set<number>()
 
-  constructor(db: DatabaseSync, deletes = new ThreadDeletes(db)) {
+  /**
+   * `readsAhead` is for the clean-up thread, where only the thread waits for what is read. On the
+   * server's own thread every request would wait for up to 200 rows, which no clock ends.
+   */
+  constructor(db: DatabaseSync, options: { deletes?: ThreadDeletes; readsAhead?: boolean } = {}) {
     this.#db = db
-    this.#deletes = deletes
+    this.#deletes = options.deletes ?? new ThreadDeletes(db)
+    this.#readsAhead = options.readsAhead ?? false
     this.#superseded = new SupersededEvents(db)
     this.#replaced = db.prepare(
       `SELECT event_seq FROM provider_history_events
@@ -81,12 +87,12 @@ export class CleanUps {
     if (name === 'deletedChats') return this.#removeDeleted()
     if (name === 'replacedImports') return this.#removeReplaced()
     if (name === 'queuedTurnLog') return this.#removeQueueLog()
-    this.#readAhead(this.#superseded.upcoming())
+    if (this.#readsAhead) this.#readAhead(this.#superseded.upcoming())
     return { removed: 0, more: this.#superseded.cleanUpSlice() }
   }
 
   #removeDeleted(): CleanUpStep {
-    this.#readAhead(this.#deletes.nextEvents(READ_AHEAD_ROWS))
+    if (this.#readsAhead) this.#readAhead(this.#deletes.nextEvents(READ_AHEAD_ROWS))
     const before = this.#deletes.pending.size
     const more = this.#deletes.runTurn()
     return { removed: Math.max(0, before - this.#deletes.pending.size), more }
@@ -97,7 +103,8 @@ export class CleanUps {
    * One Codex chat that was read twenty times held 2.4 GB of them.
    */
   #removeReplaced(): CleanUpStep {
-    const ready = this.#readAhead(this.#nextReplaced(READ_AHEAD_ROWS))
+    const next = this.#nextReplaced(READ_AHEAD_ROWS)
+    const ready = this.#readsAhead ? this.#readAhead(next) : next.length
     if (ready === 0) return { removed: 0, more: false }
     let removed = 0
     this.#db.exec('BEGIN IMMEDIATE')
