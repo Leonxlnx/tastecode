@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import {
   ScheduleSchema,
   type Schedule,
@@ -115,7 +116,6 @@ function parseDate(date: string) {
   return { year, month, day }
 }
 
-/** The first time the rule is due strictly after `after`; undefined when it never is again. */
 /**
  * A repeating schedule's next time worked out again, when the stored one lies later than it: the
  * clock went back (a wrong clock at boot, a manual change, a resumed VM) or the time zone changed
@@ -150,6 +150,7 @@ function nextDueOf(
     : next
 }
 
+/** The first time the rule is due strictly after `after`; undefined when it never is again. */
 export function nextDueAfter(rule: ScheduleRule, after: number, zone: string): number | undefined {
   const { hour, minute } = parseTime(rule.time)
   if (rule.kind === 'once') {
@@ -410,11 +411,15 @@ export class ScheduleBook {
       )
     }
     const now = this.#host.now()
-    const dueAt = nextDueAfter(setup.rule, now, this.#host.timeZone())
-    if (dueAt === undefined) throw new ScheduleRefusedError('That time has already passed.')
     const earlier = request.id === undefined ? undefined : this.#entries.get(request.id)
     if (request.id !== undefined && !earlier)
       throw new ScheduleRefusedError('That schedule no longer exists.')
+    // With the same times, the day it already ran on stays over. Other times are another plan
+    // for that day.
+    const cameDueOn =
+      earlier && isDeepStrictEqual(earlier.schedule.rule, setup.rule)
+        ? earlier.cameDueOn
+        : undefined
     const schedule: Schedule = ScheduleSchema.parse({
       ...setup,
       id: earlier?.schedule.id ?? crypto.randomUUID(),
@@ -422,9 +427,12 @@ export class ScheduleBook {
       createdAt: earlier?.schedule.createdAt ?? now,
       ...(earlier?.schedule.lastRun ? { lastRun: earlier.schedule.lastRun } : {}),
     })
+    const dueAt = nextDueOf({ schedule, cameDueOn }, now, this.#host.timeZone())
+    if (dueAt === undefined) throw new ScheduleRefusedError('That time has already passed.')
     const entry: Entry = {
       schedule,
       ...(schedule.paused ? {} : { dueAt }),
+      ...(cameDueOn === undefined ? {} : { cameDueOn }),
       ...(earlier?.threadId ? { threadId: earlier.threadId } : {}),
     }
     this.#entries.set(schedule.id, entry)
