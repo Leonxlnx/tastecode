@@ -90,7 +90,7 @@ import {
 } from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
-import { InvalidHistoryCursorError } from './history-page.js'
+import { InvalidHistoryCursorError, type HistoryPage } from './history-page.js'
 import {
   createSerializedResultCache,
   SerializedResult,
@@ -116,6 +116,12 @@ const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5184'
 const BACKGROUND_WORK_DELAY_MS = 1_500
 /** Between two steps of the clean-up of old history, which hold the server for a few ms each. */
 const HISTORY_CLEANUP_PAUSE_MS = 50
+/** How long a chat that has its saved turns waits for newer ones before it is shown. */
+const HISTORY_READ_WAIT_MS = 250
+/** Between the slices of work on chats nobody has open. */
+const HISTORY_INDEX_PAUSE_MS = 20
+/** The turns a client gets that missed more than one answer holds. */
+const RESET_PAGE_TURNS = 30
 /**
  * The newest items a native sub-agent transcript reply carries. Its detail asks again
  * every few seconds while the agent runs, and one agent can save thousands of steps.
@@ -730,7 +736,9 @@ export function startServer(
             store.renameThread(threadId, name)
             announceListChange()
           },
-          loadHistory: (threadId) => loadProviderHistory(threadId),
+          loadHistory: async (threadId) => {
+            await loadProviderHistory(threadId)
+          },
           trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
           // Nobody sent it from this computer's window: computer use is not carried over.
           submitTurn: (...args) => orchestrator.submitTurn(...args),
@@ -824,6 +832,11 @@ export function startServer(
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
   const unavailableHistory = new Map<string, unknown>()
+  /** Files of chats from other apps, kept here so that a chat has them if that app goes. */
+  const importedAttachments = path.join(
+    databasePath === ':memory:' ? os.tmpdir() : path.dirname(databasePath),
+    'imported-attachments',
+  )
   const loadHistoryService = () =>
     Promise.allSettled(historySources.map(({ load }) => load())).then(
       (results) =>
@@ -849,6 +862,7 @@ export function startServer(
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
             worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
+            attachmentsDir: importedAttachments,
             changed: (threadIds) => {
               if (!historyClosing) {
                 lifecycleScheduler.changed()
@@ -1004,15 +1018,27 @@ export function startServer(
       if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
     })
     // What older builds kept of every earlier read of an imported chat.
-    void store.removeReplacedImports().then(
-      (removed) => {
-        if (removed) console.log(`[server] removed ${removed} replaced import rows`)
-      },
-      (error: unknown) => {
-        if (!historyClosing)
-          console.error(`[server] removing replaced import rows failed: ${messageOf(error)}`)
-      },
-    )
+    void store
+      .removeReplacedImports()
+      .then(
+        (removed) => {
+          if (removed) console.log(`[server] removed ${removed} replaced import rows`)
+        },
+        (error: unknown) => {
+          if (!historyClosing)
+            console.error(`[server] removing replaced import rows failed: ${messageOf(error)}`)
+        },
+      )
+      // Chats an earlier build wrote get the index their pages are read with.
+      .then(async () => {
+        for (const threadId of historyClosing ? [] : store.unindexedHistories()) {
+          if (historyClosing) return
+          await store.indexHistory(threadId, HISTORY_INDEX_PAUSE_MS)
+        }
+      })
+      .catch((error: unknown) => {
+        if (!historyClosing) console.error(`[server] indexing chats failed: ${messageOf(error)}`)
+      })
     // And the turn patches earlier releases kept beside the newest one: gigabytes, on some
     // computers, so in small steps with room between them for whatever else wants the server.
     void streamQuiet
@@ -1028,16 +1054,43 @@ export function startServer(
       })
   }
 
-  /** Import outside changes before a history read, without holding a native chat on the first scan. */
+  /**
+   * Import outside changes before a history read, without holding a native chat on the first
+   * scan. A chat that has its saved turns is shown with them soon: reading a long session
+   * again took seconds, and what that adds is announced like any other change.
+   */
   async function loadProviderHistoryForRead(threadId: string): Promise<void> {
     if (!initialProviderHistorySettled && !threadId.startsWith('external:')) {
       importsAfterInitialScan.add(threadId)
       return
     }
-    await loadProviderHistory(threadId)
+    const loading = loadProviderHistory(threadId, { toShow: true })
+    if (!store.hasImportedHistory(threadId)) {
+      await loading
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(resolve, HISTORY_READ_WAIT_MS, 'late')
+    })
+    const first = await Promise.race([loading, late]).finally(() => clearTimeout(timer))
+    if (first !== 'late') return
+    void loading.then(
+      (changed) => {
+        if (!changed || historyClosing) return
+        lifecycleScheduler.changed()
+        push.broadcast('providerHistory.changed', { threadIds: [threadId] })
+      },
+      // The chat's next read or turn tries again.
+      () => undefined,
+    )
   }
 
-  async function loadProviderHistory(threadId: string): Promise<void> {
+  /** Whether the chat's transcript changed. `toShow`: see ProviderHistory.load. */
+  async function loadProviderHistory(
+    threadId: string,
+    options: { toShow?: boolean } = {},
+  ): Promise<boolean> {
     // An imported chat or a turn needs the scan now, not after the start delay.
     startBackgroundWork()
     historySchedule.activity()
@@ -1048,7 +1101,7 @@ export function startServer(
       (store.threadMarkedThisRun(threadId, 'started') ||
         (!threadId.startsWith('external:') && !store.thread(threadId)))
     )
-      return
+      return false
     let history: ProviderHistory
     try {
       if (!providerHistory) throw new Error('Provider history is closed')
@@ -1056,7 +1109,7 @@ export function startServer(
     } catch (error) {
       // Only an imported chat depends on the history service for its transcript.
       if (threadId.startsWith('external:')) throw error
-      return
+      return false
     }
     for (const [prefix, reason] of unavailableHistory) {
       if (threadId.startsWith(prefix)) throw reason
@@ -1066,7 +1119,22 @@ export function startServer(
     // which took 30-180 s on a large Claude history.
     const provider = historyProvider(threadId)
     if (provider) await history.scanned(provider)
-    if (await history.load(threadId)) orchestrator.invalidateImportedHistory(threadId)
+    const changed = await history.load(threadId, options)
+    if (changed) orchestrator.invalidateImportedHistory(threadId)
+    return changed
+  }
+
+  /** What happened after `afterSeq`; the newest page where that is no longer the whole of it. */
+  async function historySince(
+    threadId: string,
+    afterSeq: number,
+  ): Promise<Pick<HistoryPage, 'events' | 'reset'> & Partial<Pick<HistoryPage, 'page'>>> {
+    const events = store.historyRewrittenAfter(threadId, afterSeq)
+      ? undefined
+      : await orchestrator.historyAfter(threadId, afterSeq)
+    if (events) return { events }
+    const newest = await orchestrator.historyPage(threadId, { turnLimit: RESET_PAGE_TURNS })
+    return { ...newest, reset: true }
   }
 
   const chatImport = new ChatImportService({
@@ -1084,10 +1152,9 @@ export function startServer(
     offered: providerOffered,
     readers: [
       // OpenCode's saved chats come from its history source, like the other providers'.
-      createT3CodeReader({
-        attachmentsDir: path.join(path.dirname(databasePath), 'imported-attachments'),
-      }),
+      createT3CodeReader({ attachmentsDir: importedAttachments }),
     ],
+    attachmentsDir: importedAttachments,
     changed: (threadIds) => {
       lifecycleScheduler.changed()
       push.broadcast('providerHistory.changed', { threadIds })
@@ -2088,8 +2155,7 @@ export function startServer(
         // show as a Markdown image (agents show screenshots that way); never
         // any file by name.
         await loadProviderHistoryForRead(p.threadId)
-        const history = await orchestrator.history(p.threadId)
-        const named = history.some(({ event }) => {
+        const named = await orchestrator.historyHas(p.threadId, ({ event }) => {
           if (event.type !== 'item.started' && event.type !== 'item.completed') return false
           const { item } = event
           if (item.attachments?.includes(p.path)) return true
@@ -2176,52 +2242,56 @@ export function startServer(
       case 'thread.history': {
         const p = parseParams(method, params)
         historySchedule.activity()
-        await loadProviderHistoryForRead(p.threadId)
+        // An older page is of what the newest one showed.
+        if (p.page?.before === undefined) await loadProviderHistoryForRead(p.threadId)
         // A turn running outside TasteCode keeps no end until its provider saves one.
         const elsewhere =
           !orchestrator.isTurnRunning(p.threadId) &&
           providerHistoryReady?.runningElsewhere(p.threadId) === true
         const openTurn = elsewhere ? providerHistoryReady?.openTurn(p.threadId) : undefined
-        if (p.page) {
-          const history = await orchestrator.historyPage(p.threadId, p.page)
+        if (p.page || p.afterSeq !== undefined) {
+          const history = p.page
+            ? await orchestrator.historyPage(p.threadId, p.page)
+            : await historySince(p.threadId, p.afterSeq!)
           const running = orchestrator.isTurnRunning(p.threadId)
           const approval = store.threadApproval(p.threadId) ?? 'ask'
-          if (p.page.before === undefined) orchestrator.markThreadRead(p.threadId)
+          if (p.page?.before === undefined && !p.peek) orchestrator.markThreadRead(p.threadId)
           return {
             events: withOpenTurn(history.events, openTurn),
             running,
             ...(elsewhere ? { runningElsewhere: true } : {}),
             approval,
             ...(history.reset ? { reset: true } : {}),
-            page: history.page,
+            ...(history.page ? { page: history.page } : {}),
           }
         }
-        const reset =
-          p.afterSeq !== undefined &&
-          (store.providerHistoryChangedAfter(p.threadId, p.afterSeq) ||
-            store.historyRewrittenAfter(p.threadId, p.afterSeq))
-        const history = await orchestrator.historyForResponse(
-          p.threadId,
-          reset ? 0 : (p.afterSeq ?? 0),
-        )
+        const history = await orchestrator.historyForResponse(p.threadId)
         const running = orchestrator.isTurnRunning(p.threadId)
         const approval = store.threadApproval(p.threadId) ?? 'ask'
         const result = historyResponse(history.events, running, approval)
-        orchestrator.markThreadRead(p.threadId)
+        if (!p.peek) orchestrator.markThreadRead(p.threadId)
         if (elsewhere)
           return {
             ...result,
             events: withOpenTurn(history.events, openTurn),
             runningElsewhere: true,
-            ...(reset ? { reset: true } : {}),
           }
-        if (reset) return { ...result, reset: true }
         return serializeHistory(
           result,
           history.serializedEvents === undefined
             ? undefined
             : `{"events":${history.serializedEvents},"running":${String(running)},"approval":${JSON.stringify(approval)}}`,
         )
+      }
+
+      case 'thread.item': {
+        const p = parseParams(method, params)
+        return { item: await orchestrator.historyItem(p.threadId, p.itemId) }
+      }
+
+      case 'thread.turnDiff': {
+        const p = parseParams(method, params)
+        return { diff: orchestrator.turnDiff(p.threadId, p.turnId) }
       }
 
       case 'thread.diff': {

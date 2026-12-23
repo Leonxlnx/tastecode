@@ -340,6 +340,36 @@ describe('Antigravity ACP adapter', () => {
     await adapter.dispose()
   })
 
+  it.each(['start', 'resume'] as const)(
+    'starts no agent for a %s that was given up while the model list was read',
+    async (operation) => {
+      resetAntigravityIndexForTests()
+      const spawned: string[] = []
+      let models: FakeAgyAcpChild | undefined
+      const adapter = new AntigravityAdapter({
+        spawn: ((_command: string, args: string[]) => {
+          spawned.push(args[0]!)
+          const child = new FakeAgyAcpChild()
+          if (args[0] === 'models') models = child
+          return child
+        }) as never,
+      })
+      const options = { model: 'gemini-3.8-flash-high', effort: 'low' }
+      const opening =
+        operation === 'start'
+          ? adapter.startThread('C:\\repo', options)
+          : adapter.resumeThread('acp-antigravity-agy-sess-1', 'C:\\repo', options)
+      const failed = expect(opening).rejects.toThrow('stopped while it was starting')
+      expect(spawned).toEqual(['models'])
+
+      await adapter.dispose()
+      models!.stdout.write('gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n')
+      models!.kill()
+      await failed
+      expect(spawned).toEqual(['models'])
+    },
+  )
+
   it('rejects automatic approval review', async () => {
     const adapter = new AntigravityAdapter()
     await expect(adapter.startThread('C:\\repo', { approval: 'auto-review' })).rejects.toThrow(

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import type {
   DomainEvent,
   Item,
@@ -9,7 +10,7 @@ import type {
   ProviderHistorySource,
   ProviderLiveSession,
 } from '@harness/contracts'
-import { toolKind } from './events.js'
+import { callText, exitCode, toolKind } from './events.js'
 
 /**
  * OpenCode's chats live in `opencode.db`. 2.x writes `session_v2` and
@@ -18,6 +19,9 @@ import { toolKind } from './events.js'
  * OpenCode 2.2.1. Tables it did not have before it migrated are simply absent.
  */
 const DATABASE = 'opencode.db'
+
+/** Counted up when this reader reads more of a session, so chats read before are read again. */
+const READER = 2
 
 type Row = Record<string, unknown>
 /** `open`: the turn has not ended; its last reply is unfinished or none came yet. */
@@ -97,7 +101,7 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   )
 }
 
-function hasTable(db: DatabaseSync, name: string): boolean {
+export function hasTable(db: DatabaseSync, name: string): boolean {
   return (
     db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !==
     undefined
@@ -143,7 +147,7 @@ function savedSession(row: Row): ProviderHistorySession[] {
       title: text(row['title']) ?? '',
       createdAt,
       updatedAt,
-      revision: `${updatedAt}:${prompts}`,
+      revision: `${READER}:${updatedAt}:${prompts}`,
       ...(row['time_archived'] === null || row['time_archived'] === undefined
         ? {}
         : { archived: true }),
@@ -178,11 +182,9 @@ function readV2(db: DatabaseSync, sessionId: string): Turn[] {
     if (!id || !data) continue
     const createdAt = number(row['time_created']) ?? 0
     if (row['type'] === 'user') {
-      const prompt = text(data['text'])
-      if (!prompt) continue
-      const turn: Turn = { id, createdAt, items: [], failed: false, open: true }
-      turn.items.push(message(id, id, 'user', prompt, createdAt))
-      turns.push(turn)
+      const files = Array.isArray(data['files']) ? (data['files'] as Array<Row | null>) : []
+      const prompt = promptItem(id, text(data['text']) ?? '', files, createdAt)
+      if (prompt) turns.push({ id, createdAt, items: [prompt], failed: false, open: true })
     } else if (row['type'] === 'assistant') {
       const turn = turns.at(-1)
       if (!turn) continue
@@ -252,20 +254,18 @@ function readLegacy(db: DatabaseSync, sessionId: string): Turn[] {
     const createdAt = number(row['time_created']) ?? 0
     const owned = byMessage.get(id) ?? []
     if (data['role'] === 'user') {
-      const prompt = owned
-        .flatMap((part) => {
-          const value = parsed(part['data'])
-          return value?.['type'] === 'text' && text(value['text']) ? [text(value['text'])!] : []
-        })
-        .join('\n')
-      if (!prompt) continue
-      turns.push({
-        id,
-        createdAt,
-        items: [message(id, id, 'user', prompt, createdAt)],
-        failed: false,
-        open: true,
+      const sent = owned.flatMap((part): Row[] => {
+        const value = parsed(part['data'])
+        return value && !addedByOpenCode(value) ? [value] : []
       })
+      const words = sent.flatMap((part): string[] =>
+        part['type'] === 'text' && text(part['text']) ? [text(part['text'])!] : [],
+      )
+      const files = sent.filter((part) => part['type'] === 'file')
+      // One OpenCode wrote itself (what a sub-agent's end is told with) starts no turn: the
+      // reply to it goes on with the one before.
+      const prompt = promptItem(id, words.join('\n'), files, createdAt)
+      if (prompt) turns.push({ id, createdAt, items: [prompt], failed: false, open: true })
       continue
     }
     const turn = turns.at(-1)
@@ -399,6 +399,39 @@ function busySessions(db: DatabaseSync, now: number): ProviderLiveSession[] {
   })
 }
 
+/**
+ * OpenCode puts what it read of a mentioned file into the prompt as more text (`synthetic`),
+ * and keeps notes the model never gets (`ignored`). Neither is what was typed.
+ */
+function addedByOpenCode(part: Row): boolean {
+  return part['synthetic'] === true || part['ignored'] === true
+}
+
+/** What was typed, with the files that went with it; undefined for neither. */
+function promptItem(
+  id: string,
+  words: string,
+  files: ReadonlyArray<Row | null>,
+  createdAt: number,
+): Item | undefined {
+  const attachments = files.flatMap((file) => attachedFile(file) ?? [])
+  if (!words && !attachments.length) return undefined
+  const prompt = message(id, id, 'user', words, createdAt)
+  return attachments.length ? { ...prompt, attachments } : prompt
+}
+
+/** Where an attached file is; a picture OpenCode read already is a data URL in its place. */
+function attachedFile(file: Row | null): string | undefined {
+  const url = text(file?.['url']) ?? text(file?.['uri'])
+  if (url?.startsWith('data:')) return url
+  if (!url?.startsWith('file:')) return undefined
+  try {
+    return fileURLToPath(url)
+  } catch {
+    return undefined
+  }
+}
+
 function message(
   id: string,
   turnId: string,
@@ -432,6 +465,7 @@ function toolItem(
       status,
       command: text(input['command']) ?? text(input['cmd']) ?? name,
       ...(output ? { text: output } : {}),
+      ...exitCode(state['metadata']),
       createdAt,
     }
   }
@@ -450,7 +484,7 @@ function toolItem(
     turnId,
     type: 'tool_call',
     status,
-    text: `${name}\n${JSON.stringify(input)}${output ? `\n${output}` : ''}`,
+    text: callText(name, input, output),
     createdAt,
   }
 }

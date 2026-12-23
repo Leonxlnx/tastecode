@@ -37,7 +37,8 @@ vi.mock('./features/agentset/fast', () => ({
   fastTierOf: () => undefined,
   toggleFast: () => {},
 }))
-vi.mock('./settingsAsk', () => ({ askSettings: () => {} }))
+const askSettings = vi.hoisted(() => vi.fn<(section: string) => void>())
+vi.mock('./settingsAsk', () => ({ askSettings }))
 // The row highlight glides with the Web Animations API, which the test page lacks.
 vi.mock('./menu', () => ({ light: () => {} }))
 
@@ -62,6 +63,8 @@ afterEach(() => {
   host.remove()
 })
 
+const onClose = vi.fn<(returnFocus: boolean) => void>()
+
 function open(value: string) {
   const anchor = createRef<HTMLButtonElement>()
   function Harness() {
@@ -76,7 +79,7 @@ function open(value: string) {
           anchor={anchor}
           value={value}
           onSelect={() => {}}
-          onClose={() => {}}
+          onClose={onClose}
         />
       </>
     )
@@ -153,6 +156,28 @@ describe('the model’s detail card', () => {
     const shown = card()
     expect(shown.hasAttribute('data-no-room')).toBe(false)
     expect(shown.dataset['side']).toBe('right')
+  })
+})
+
+describe('Connect a provider', () => {
+  // Enter closed the menu and did nothing else; only a click opened Settings.
+  it('opens Settings with Enter as it does with a click', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
+    const press = (key: string) =>
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    // It's the last row: up from the search field.
+    press('ArrowUp')
+    expect(input.getAttribute('aria-activedescendant')).toMatch(/connect$/)
+    askSettings.mockClear()
+    onClose.mockClear()
+    press('Enter')
+    expect(askSettings).toHaveBeenCalledExactlyOnceWith('agents')
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(false)
+    act(() => host.querySelector<HTMLElement>('[data-row="connect"]')!.click())
+    expect(askSettings).toHaveBeenCalledTimes(2)
   })
 })
 

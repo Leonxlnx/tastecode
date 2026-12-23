@@ -55,6 +55,7 @@ import {
   type QuestionRow,
   type ShownPart,
   type ToolRow,
+  type TurnRow,
   type UserRow,
 } from './items'
 import {
@@ -121,6 +122,16 @@ type Dev = {
   counted?: boolean
 }
 
+type TurnDiff = Extract<DomainEvent, { type: 'diff.updated' }>
+
+/** The files of a turn's whole change, also where the log gave only a part of it. */
+const filesOfTurn = (event: TurnDiff): ChatFile[] => event.shortened?.files ?? filesOf(event.diff)
+
+/** A plan turn writes only the agent's own plan file, outside the chat's folder (Claude
+    Code's plans folder, Grok's session): no change of the project to review or commit. */
+const written = (turn: Turn): ChatFile[] =>
+  turn.plan ? turn.files.filter((file) => !OUTSIDE.test(file.path)) : turn.files
+
 type Turn = {
   id: string
   startedAt?: number
@@ -130,7 +141,7 @@ type Turn = {
   /** The output tokens used before it. */
   out: number
   files: ChatFile[]
-  diff?: string
+  diff?: TurnDiff
   error?: string
   /** The note its last error was shown as, until the turn ends. */
   errorRow?: string
@@ -193,8 +204,9 @@ export class ChatMirror {
   cursor: number | undefined
   /** An event came with no place in the log: a later read can't ask for "what's after". */
   lost = false
-  /** The newest change a turn reported (a patch; empty once undone), for its Undo. */
-  lastDiff: { turnId: string; diff: string } | undefined
+  /** The newest change a turn reported (a patch; empty once undone), for its Undo. `whole`:
+      the log gave only its first and last part, and this is how long all of it is. */
+  lastDiff: { turnId: string; diff: string; whole?: number } | undefined
 
   private cwd: string
   private readonly now: () => number
@@ -239,6 +251,12 @@ export class ChatMirror {
   /** The window turned plan mode on or off since the last turn it saw start: a later read of
       the log leaves that choice as it is. */
   private planChosen = false
+  /** The turn the oldest rows here are from the middle of: it began on an older page. */
+  private inside: string | undefined
+  /** That turn's prompt, shown above everything until the page with its own place is read. */
+  private above: string[] = []
+  /** The turns that ended with the files their steps changed, the agent having told none. */
+  private readonly countedBySteps = new Set<string>()
 
   constructor(options: {
     cwd: string
@@ -255,8 +273,11 @@ export class ChatMirror {
 
   /* ---------- In ---------- */
 
-  /** Takes in a chat's log. Nothing is queued: the window gets the result whole. */
-  replay(entries: readonly Entry[]): void {
+  /**
+   * Takes in a chat's log. Nothing is queued: the window gets the result whole. A page of it
+   * can begin inside a turn; it then says which prompt that turn answers (`opening`).
+   */
+  replay(entries: readonly Entry[], opening?: readonly Entry[]): void {
     this.quiet = true
     // A log comes in the order it's shown, which isn't always the order of its places: the
     // server puts a provider's turns found later among the earlier ones by when they ran.
@@ -265,6 +286,12 @@ export class ChatMirror {
     const planBefore = this.lastTurnPlan
     this.lastTurnPlan = undefined
     try {
+      if (opening) {
+        for (const { event } of entries)
+          if (event.type === 'turn.started') this.inside ??= event.turn.id
+        for (const { seq, event } of opening) this.fold(event, seq)
+        this.above = this.items.map((item) => item.id)
+      }
       for (const { seq, event } of entries) this.fold(event, seq)
       this.rebuildDirty()
       this.showOpenAsks()
@@ -388,11 +415,15 @@ export class ChatMirror {
         this.used(event.usage)
         break
       case 'diff.updated':
-        this.lastDiff = { turnId: event.turnId, diff: event.diff }
+        this.lastDiff = {
+          turnId: event.turnId,
+          diff: event.diff,
+          ...(event.shortened ? { whole: event.shortened.diff } : {}),
+        }
         // A turn that has ended (its changes undone since) isn't under way again.
         if (this.turn?.id === event.turnId || !this.at.has(`turn:${event.turnId}`))
-          this.turnFor(event.turnId).diff = event.diff
-        else this.diffAfterEnd(event.turnId, event.diff)
+          this.turnFor(event.turnId).diff = event
+        else this.diffAfterEnd(event)
         break
       case 'approval.requested':
         this.asked(event.request)
@@ -563,7 +594,11 @@ export class ChatMirror {
   private did(item: Item, was: Dev | undefined): void {
     const row = was?.row ?? this.rowOfAsk(item) ?? item.id
     // A tool's event without text keeps what streamed (its output so far).
-    const kept = !item.text && was?.item.text ? { ...item, text: was.item.text } : item
+    const { shortened } = was?.item ?? {}
+    const kept =
+      !item.text && was?.item.text
+        ? { ...item, text: was.item.text, ...(shortened ? { shortened } : {}) }
+        : item
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     this.devs.set(item.id, dev)
@@ -663,21 +698,7 @@ export class ChatMirror {
     this.rebuildDirty()
     const state = status === 'completed' ? 'done' : status === 'interrupted' ? 'stopped' : 'failed'
 
-    // What the turn left open is closed: nothing is written, thought or run any more.
-    for (const [row] of this.open) {
-      const item = this.rowAt(row)
-      if (!item) continue
-      if (item.kind === 'text' || item.kind === 'thinking') {
-        const { live: _live, ...rest } = item
-        this.put(rest)
-      } else if (item.kind === 'tool' && item.state === 'running') {
-        // A helper whose call was still open doesn't run on either.
-        const how = state === 'stopped' ? 'stopped' : 'failed'
-        const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
-        this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
-      }
-    }
-    this.open.clear()
+    this.closeOpen(state)
     // A step a Stop cut off did not fail: it ends with no note, and the turn's line says it
     // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
     if (state === 'stopped') {
@@ -701,11 +722,10 @@ export class ChatMirror {
     const from = turn.startedAt ?? turn.firstAt
     const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
     const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
-    // A plan turn writes only the agent's own plan file, outside the chat's folder (Claude
-    // Code's plans folder, Grok's session): no change of the project to review or commit.
-    const written = turn.plan ? turn.files.filter((file) => !OUTSIDE.test(file.path)) : turn.files
-    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : written
-    const tokens = this.info.tokens.out - turn.out
+    const files = turn.diff?.diff ? this.shownFiles(filesOfTurn(turn.diff)) : written(turn)
+    if (!turn.diff?.diff) this.countedBySteps.add(id)
+    // What a turn that began on an older page used before this one isn't known here.
+    const tokens = this.inside === id ? 0 : this.info.tokens.out - turn.out
     const why = error ?? turn.error
     // The error a turn ends on is said once, on the turn's line with its Try again, not also
     // as the note it first came as. A log being replayed reaches the window whole anyway.
@@ -733,6 +753,24 @@ export class ChatMirror {
     })
   }
 
+  /** What a turn left open is closed: nothing is written, thought or run any more. */
+  private closeOpen(state: TurnRow['state']): void {
+    for (const [row] of this.open) {
+      const item = this.rowAt(row)
+      if (!item) continue
+      if (item.kind === 'text' || item.kind === 'thinking') {
+        const { live: _live, ...rest } = item
+        this.put(rest)
+      } else if (item.kind === 'tool' && item.state === 'running') {
+        // A helper whose call was still open doesn't run on either.
+        const how = state === 'stopped' ? 'stopped' : 'failed'
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
+        this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
+      }
+    }
+    this.open.clear()
+  }
+
   /**
    * The asks are over with their turn: one nobody answered can't be answered now (the host
    * marks it denied too); one that was allowed, and whose step never showed as an item of its
@@ -758,12 +796,14 @@ export class ChatMirror {
    * file), so the turn's card and the chat's count go by it. An empty one (the change was
    * undone since) leaves the card as it was.
    */
-  private diffAfterEnd(turnId: string, diff: string): void {
+  private diffAfterEnd(event: TurnDiff): void {
+    const { turnId, diff } = event
     const rowId = `turn:${turnId}`
     const row = this.rowAt(rowId)
     if (row?.kind !== 'turn' || !diff) return
-    const files = this.shownFiles(filesOf(diff))
+    const files = this.shownFiles(filesOfTurn(event))
     if (files.length === 0) return
+    this.countedBySteps.delete(turnId)
     this.put({ ...row, files })
     this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
     this.countRows(turnId, files)
@@ -1227,6 +1267,74 @@ export class ChatMirror {
       files: mergeFiles(totals.files, this.info.files),
     })
     this.resetOwed = true
+  }
+
+  /**
+   * An older page of the chat's log, read into a mirror of its own, goes before what's here.
+   * A turn this began inside of goes on in it: its prompt has its place there, and the files
+   * and open steps of that part are the turn's as well.
+   */
+  join(older: ChatMirror): void {
+    const begun = older.turn
+    if (begun && begun.id === this.inside) {
+      const end = this.rowAt(`turn:${begun.id}`)
+      if (end?.kind === 'turn') {
+        older.closeOpen(end.state)
+        const files = this.countedBySteps.has(begun.id) ? written(begun) : []
+        if (files.length > 0) {
+          this.put({ ...end, files: mergeFiles(files, end.files) })
+          this.info.files = mergeFiles(files, this.info.files)
+        }
+      } else if (this.turn?.id === begun.id) {
+        this.turn.files = mergeFiles(begun.files, this.turn.files)
+        for (const [row, item] of older.open) {
+          const dev = item === undefined ? undefined : older.devs.get(item)
+          if (item === undefined || !dev || this.at.has(row)) continue
+          this.open.set(row, item)
+          this.devs.set(item, dev)
+        }
+      }
+    }
+    for (const id of this.above) if (older.at.has(id)) this.drop(id)
+    this.above = older.above
+    this.inside = older.inside
+    for (const [row, item] of older.steps) if (!this.steps.has(row)) this.steps.set(row, item)
+    this.prepend(older.items, older.info)
+  }
+
+  /**
+   * The server's items behind a row whose text came shortened. For a turn's line and one of
+   * its files, those of the steps that changed it.
+   */
+  shortened(id: string, file?: string): Array<{ row: string; item: string }> {
+    const found: Array<{ row: string; item: string }> = []
+    const add = (row: ChatItem | undefined) => {
+      if (row?.kind === 'tool' && row.more)
+        found.push({ row: row.id, item: this.steps.get(row.id) ?? row.id })
+    }
+    if (file === undefined) add(this.rowAt(id))
+    else
+      for (let index = (this.at.get(id) ?? 0) - 1; index >= 0; index -= 1) {
+        const row = this.items[index]!
+        if (row.kind === 'turn') break
+        if (row.kind === 'tool' && row.file?.path === file) add(row)
+      }
+    return found
+  }
+
+  /** A step's whole text, in place of the part its row has. */
+  whole(id: string, item: Item): void {
+    const row = this.rowAt(id)
+    if (row?.kind !== 'tool' || !row.more) return
+    const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = row
+    const { output, cut, hunks, full } = toolRow(id, item, this.cwd)
+    this.put({
+      ...rest,
+      ...(full === undefined ? {} : { full }),
+      ...(output === undefined ? {} : { output }),
+      ...(cut === undefined ? {} : { cut }),
+      ...(hunks === undefined ? {} : { hunks }),
+    })
   }
 
   /** A line of the engine's own in the chat (a message that couldn't be sent, say). */

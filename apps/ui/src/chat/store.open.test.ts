@@ -106,6 +106,10 @@ describe('chats out of sight', () => {
     expect(sent).toEqual([{ type: 'chat.open', chat: 'c3' }])
     act(() => history('c3', [answer('again')]))
     expect(store.chatNow('c3').data?.items).toEqual([answer('again')])
+    // Read anew it counts as shown by itself; one that was only out of sight is told of.
+    sent.length = 0
+    tab.rerender({ id: 'c3' })
+    expect(sent).toEqual([{ type: 'chat.shown', chat: 'c12', shown: false }])
     tab.unmount()
     beside.unmount()
   })
@@ -128,9 +132,8 @@ describe('chats out of sight', () => {
       tab.rerender({ id })
       await act(async () => {})
     }
-    expect(sent.filter((message) => message.type !== 'chat.watch')).toEqual(
-      ['c0', 'c1', 'c2'].map((chat) => ({ type: 'chat.open', chat })),
-    )
+    const opened = sent.filter(({ type }) => type === 'chat.open' || type === 'chat.close')
+    expect(opened).toEqual(['c0', 'c1', 'c2'].map((chat) => ({ type: 'chat.open', chat })))
     // Of the helpers' own, the newest ten are held.
     expect(talks.filter((id) => !store.chatNow(id).data)).toEqual(talks.slice(0, 2))
     tab.unmount()

@@ -33,7 +33,43 @@ class FakeChild extends ChildProcess {
   }
 }
 
-function attachRpc(child: FakeChild): PiCommand[] {
+/** What a turn sends unless a test names its own events. */
+const TURN: object[] = [
+  {
+    type: 'message_update',
+    assistantMessageEvent: { type: 'thinking_delta', delta: 'Considering' },
+  },
+  {
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: 'Checking' },
+  },
+  {
+    type: 'message_end',
+    message: {
+      stopReason: 'toolUse',
+      usage: { input: 12, cacheRead: 3, output: 4, totalTokens: 19 },
+    },
+  },
+  {
+    type: 'tool_execution_start',
+    toolCallId: 'tool-1',
+    toolName: 'bash',
+    args: { command: 'pwd' },
+  },
+  {
+    type: 'tool_execution_end',
+    toolCallId: 'tool-1',
+    result: { content: [{ text: '/repo' }] },
+  },
+  {
+    type: 'message_update',
+    assistantMessageEvent: { type: 'text_delta', delta: 'Done' },
+  },
+  { type: 'message_end', message: { stopReason: 'stop' } },
+  { type: 'agent_end', willRetry: false },
+]
+
+function attachRpc(child: FakeChild, frames: object[] = TURN): PiCommand[] {
   let buffered = ''
   const commands: PiCommand[] = []
   child.stdin.setEncoding('utf8')
@@ -71,44 +107,7 @@ function attachRpc(child: FakeChild): PiCommand[] {
         `${JSON.stringify({ id: command.id, type: 'response', command: command.type, success: true, data })}\n`,
       )
       if (command.type === 'prompt') {
-        child.stdout.write(
-          [
-            {
-              type: 'message_update',
-              assistantMessageEvent: { type: 'thinking_delta', delta: 'Considering' },
-            },
-            {
-              type: 'message_update',
-              assistantMessageEvent: { type: 'text_delta', delta: 'Checking' },
-            },
-            {
-              type: 'message_end',
-              message: {
-                stopReason: 'toolUse',
-                usage: { input: 12, cacheRead: 3, output: 4, totalTokens: 19 },
-              },
-            },
-            {
-              type: 'tool_execution_start',
-              toolCallId: 'tool-1',
-              toolName: 'bash',
-              args: { command: 'pwd' },
-            },
-            {
-              type: 'tool_execution_end',
-              toolCallId: 'tool-1',
-              result: { content: [{ text: '/repo' }] },
-            },
-            {
-              type: 'message_update',
-              assistantMessageEvent: { type: 'text_delta', delta: 'Done' },
-            },
-            { type: 'message_end', message: { stopReason: 'stop' } },
-            { type: 'agent_end', willRetry: false },
-          ]
-            .map((event) => JSON.stringify(event))
-            .join('\n') + '\n',
-        )
+        child.stdout.write(frames.map((event) => JSON.stringify(event)).join('\n') + '\n')
       }
     }
   })
@@ -116,6 +115,67 @@ function attachRpc(child: FakeChild): PiCommand[] {
 }
 
 describe('Pi adapter', () => {
+  /** What the adapter sends for a turn in which Pi reports these events. */
+  async function toolEvents(frames: object[]): Promise<DomainEvent[]> {
+    const child = new FakeChild()
+    attachRpc(child, [...frames, { type: 'agent_end', willRetry: false }])
+    const adapter = new PiAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Go')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(events.at(-1)).toMatchObject({ type: 'turn.completed', status: 'completed' })
+    adapter.dispose()
+    return events
+  }
+  const printed = (text: string) => ({ content: [{ type: 'text', text }] })
+
+  it('shows the output of a running command once', async () => {
+    const update = (text: string) => ({
+      type: 'tool_execution_update',
+      toolCallId: 'tool-1',
+      partialResult: printed(text),
+    })
+    const events = await toolEvents([
+      {
+        type: 'tool_execution_start',
+        toolCallId: 'tool-1',
+        toolName: 'bash',
+        args: { command: 'pnpm build' },
+      },
+      // Pi sends the output so far each time, and its end only once that is long.
+      ...['a', 'a b', 'a b', 'a b c', 'c d'].map(update),
+      { type: 'tool_execution_end', toolCallId: 'tool-1', result: printed('a b c d') },
+    ])
+
+    expect(
+      events.flatMap((event) => (event.type === 'item.delta' ? [event.textDelta] : [])),
+    ).toEqual(['a', ' b', ' c'])
+    const [started] = events.flatMap((event) => (event.type === 'item.started' ? [event.item] : []))
+    expect(started).toMatchObject({ type: 'command', command: 'pnpm build' })
+    expect(started?.text).toBeUndefined()
+    expect(
+      events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : [])),
+    ).toMatchObject([{ command: 'pnpm build', text: 'a b c d' }])
+  })
+
+  it('keeps the name and input of a tool above what it answered', async () => {
+    const events = await toolEvents([
+      {
+        type: 'tool_execution_start',
+        toolCallId: 'tool-1',
+        toolName: 'read',
+        args: { path: 'a.ts' },
+      },
+      { type: 'tool_execution_end', toolCallId: 'tool-1', result: printed('let a = 1') },
+    ])
+
+    expect(
+      events.flatMap((event) => (event.type === 'item.completed' ? [event.item.text] : [])),
+    ).toEqual(['read\n{"path":"a.ts"}\nlet a = 1'])
+  })
+
   it('launches a custom executable in RPC mode and maps streamed events', async () => {
     const child = new FakeChild()
     attachRpc(child)

@@ -20,6 +20,7 @@ export const THREAD_ROW_TABLES = [
   'recovery_errors',
   'queued_turns',
   'restore_undos',
+  'withdrawn_prompts',
   'design_runs',
 ] as const
 
@@ -40,6 +41,7 @@ export const THREAD_DELETE_STEP_TABLES = [
   'diff_decisions',
   'history_keys',
   'history_state_events',
+  'history_runs',
 ] as const
 
 /**
@@ -133,6 +135,7 @@ export class ThreadDeletes {
       }
       if (table === 'history_keys') return byKey(table, 'key')
       if (table === 'history_state_events') return byKey(table, 'type, seq')
+      if (table === 'history_runs') return byKey(table, 'first_seq')
       return byRowid(table, table === 'recovery_lifecycles' ? 2 : 1)
     })
     // The search table is a full-text table: a scan of it reads every row's

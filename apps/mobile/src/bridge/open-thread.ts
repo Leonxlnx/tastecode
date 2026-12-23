@@ -10,7 +10,15 @@ import { effortFor, sourceKey, type Source } from '../state/catalog'
 import { findSession } from '../state/projects'
 import type { ThreadSession } from '../state/thread-session'
 import { resolveModel, setupView, unlistedModel } from '../view/catalog'
-import { approvalView, buildRows, questionsView, rowView, sameRow, type Row } from '../view/thread'
+import {
+  approvalView,
+  buildRows,
+  partlyShown,
+  questionsView,
+  rowView,
+  sameRow,
+  type Row,
+} from '../view/thread'
 import type { ChangesView, RowView, ThreadMetaView, ThreadPatch } from '../view/types'
 
 type Setup = Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>
@@ -170,6 +178,13 @@ export class OpenThread {
       order: orderChanged || reset ? order : null,
       reset,
     })
+  }
+
+  /** A fold in a row was opened: a long step in it is shown whole once the computer sent it. */
+  async openPart(key: string, part: string): Promise<void> {
+    const row = this.#rows.get(key)?.row
+    const step = row && partlyShown(row, part)
+    if (step) await this.session.readWhole(step)
   }
 
   /** A turn's duration is known only once it ends, after its steps were last worded. */

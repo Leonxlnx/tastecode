@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { optionFor, type PermissionOption } from './approvals.js'
+import { askedFor, optionFor, type PermissionOption } from './approvals.js'
 
 /** The exact option set gemini-cli offers for a shell command. */
 const GEMINI: PermissionOption[] = [
@@ -50,5 +50,35 @@ describe('optionFor', () => {
 
   it('never expands Allow once into a lasting grant', () => {
     expect(optionFor([{ optionId: 'always', kind: 'allow_always' }], 'approve')).toBeUndefined()
+  })
+})
+
+describe('askedFor', () => {
+  it('says what the agent said it wants to do', () => {
+    expect(askedFor({ kind: 'fetch', title: 'Fetch: https://example.com' })).toBe(
+      'Fetch: https://example.com',
+    )
+    expect(askedFor({ kind: 'delete', title: 'Delete a.ts', locations: [{ path: 'a.ts' }] })).toBe(
+      'Delete a.ts',
+    )
+  })
+
+  it('names the files of an edit whose title is only the tool', () => {
+    expect(
+      askedFor({
+        kind: 'edit',
+        title: 'write',
+        rawInput: { file_path: '/repo/a.ts' },
+        content: [{ type: 'diff', path: '/repo/b.ts', oldText: '', newText: 'x' }],
+      }),
+    ).toBe('/repo/b.ts, /repo/a.ts')
+    expect(askedFor({ kind: 'edit', title: 'Edit' })).toBe('Edit')
+  })
+
+  it('is never empty when the call has no title', () => {
+    expect(askedFor({ kind: 'execute', rawInput: { command: 'npm test' } })).toBe('npm test')
+    expect(askedFor({ kind: 'read', locations: [{ path: 'notes.md' }] })).toBe('notes.md')
+    expect(askedFor({ kind: 'other', rawInput: { issue: 7 } })).toBe('other {"issue":7}')
+    expect(askedFor({})).toBe('tool')
   })
 })

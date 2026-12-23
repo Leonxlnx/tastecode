@@ -66,8 +66,8 @@ import {
 import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
-import { readIndexedNewestHistoryPage } from './history-tail.js'
+import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
+import { historyHas, readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
   lostTasksNotice,
@@ -379,7 +379,12 @@ type BackgroundSourceEntry = {
   /** Infinite while the read is in flight. */
   expiresAt: number
 }
-type OperationGeneration = { cancelled: boolean; revision: number }
+type OperationGeneration = {
+  cancelled: boolean
+  revision: number
+  /** Aborted when the generation is cancelled, for a start that would otherwise run on. */
+  stop: AbortController
+}
 
 /** A cancelled operation keeps its token, even if another starts for the same key. */
 class OperationGenerations {
@@ -391,7 +396,7 @@ class OperationGenerations {
   ): Promise<T> {
     let generation = this.#current.get(key)
     if (!generation) {
-      generation = { cancelled: false, readers: 0, revision: 0 }
+      generation = { cancelled: false, readers: 0, revision: 0, stop: new AbortController() }
       this.#current.set(key, generation)
     }
     generation.readers++
@@ -414,6 +419,7 @@ class OperationGenerations {
     if (generation) {
       generation.cancelled = true
       this.#current.delete(key)
+      generation.stop.abort()
     }
   }
 }
@@ -722,10 +728,13 @@ export class Orchestrator {
   #userStoppedTurns = new Map<string, string>()
   /** The checkpoint each chat's latest turn started from, for agents that report no turn diff. */
   #turnStartSnapshots = new Map<string, { repoPath: string; commit: string }>()
-  /** The files each chat's running turn reported changing, as the agent named them. */
-  #turnWrittenPaths = new Map<string, Set<string>>()
+  /**
+   * The files each chat's running turn reported changing, as the agent named them, by the item
+   * that reported each: an edit that then failed or was refused leaves the list again.
+   */
+  #turnWrittenPaths = new Map<string, Map<string, string>>()
   /** The files each chat's last finished turn reported changing. */
-  #lastTurnWrittenPaths = new Map<string, Set<string>>()
+  #lastTurnWrittenPaths = new Map<string, ReadonlyMap<string, string>>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
   /** Chats resuming their provider session for a prompt the user just sent. */
@@ -4922,8 +4931,9 @@ export class Orchestrator {
       event.item.type === 'file_change' &&
       event.item.path
     ) {
-      const paths = this.#turnWrittenPaths.get(threadId) ?? new Set<string>()
-      paths.add(event.item.path)
+      const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
+      if (event.item.status === 'failed') paths.delete(event.item.id)
+      else paths.set(event.item.id, event.item.path)
       this.#turnWrittenPaths.set(threadId, paths)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
@@ -4940,7 +4950,13 @@ export class Orchestrator {
       this.#recordedTurnDiffs.delete(threadId)
       this.#releaseCheckoutIfIdle(threadId)
     }
+    // The store ends the undo of a restore with this row: git may drop what only that kept.
+    const release =
+      event.type === 'turn.started' && this.#store.hasRestoreUndo(threadId)
+        ? this.checkpointRelease(threadId)
+        : undefined
     const { seq, serializedEvent } = this.#store.appendWithSerializedEvent(threadId, event)
+    if (release) this.#releaseLater(release)
     if (event.type === 'diff.updated' && this.#activeTurnIds.get(threadId) === event.turnId) {
       this.#recordedTurnDiffs.set(threadId, { turnId: event.turnId, diff: event.diff })
     }
@@ -5066,57 +5082,48 @@ export class Orchestrator {
     return this.#readHistory(threadId, afterSeq)
   }
 
-  /** Newest whole turns first; `before` walks back through the same compact replay. */
+  /** The newest turns, or the ones before a cursor, as much of them as one page holds. */
   async historyPage(
     threadId: string,
     request: { before?: string | undefined; turnLimit?: number | undefined },
   ): Promise<HistoryPage> {
     const before =
       request.before === undefined ? undefined : decodeHistoryCursor(threadId, request.before)
-    if (before) {
-      await this.#restoringThreads.get(threadId)
-      this.#touchThreadRuntime(threadId)
-      // Older pages come from the replay that issued the cursor while it is
-      // still saved. Appended events, a streaming turn's deltas included,
-      // reach older rows only as late updates the client already received
-      // live; reading the current replay instead would flush, re-compact and
-      // re-save the whole thread for every page.
-      const issued = this.#store.providerHistoryChangedAfter(threadId, before.seq)
-        ? undefined
-        : this.#store.replaySnapshotAt(threadId, before.seq)
-      if (issued) {
-        const page = readHistoryPage(threadId, issued, { before, turnLimit: request.turnLimit })
-        // A restart's newest page comes from the current replay, not the cursor's.
-        if (!page.reset) return page
-      }
-    } else {
-      const page = await this.#readNewestHistoryPage(threadId, request.turnLimit)
-      if (page) return page
-    }
-    const { events } = await this.#readHistory(threadId, 0)
-    return readHistoryPage(threadId, events, {
-      before,
-      turnLimit: request.turnLimit,
-      // Truncation or a provider rewrite since the cursor was issued may have
-      // moved turns across its boundary; the client restarts from the newest page.
-      isStale: (cursor, snapshotSeq) =>
-        cursor.seq > snapshotSeq || this.#store.providerHistoryChangedAfter(threadId, cursor.seq),
-    })
+    await this.#readyToRead(threadId)
+    return readHistoryPage(this.#store, threadId, { before, turnLimit: request.turnLimit })
   }
 
-  /**
-   * A cold open reads only the end of the event log when the history index
-   * can vouch for it. A replay still held in memory is cheaper to cut.
-   */
-  async #readNewestHistoryPage(
-    threadId: string,
-    turnLimit: number | undefined,
-  ): Promise<HistoryPage | undefined> {
+  /** What happened after `afterSeq`; undefined when it is more than one answer holds. */
+  async historyAfter(threadId: string, afterSeq: number): Promise<HistoryEntry[] | undefined> {
+    await this.#readyToRead(threadId)
+    return readHistoryAfter(this.#store, threadId, afterSeq)
+  }
+
+  /** One step whole, for a page that sent it shortened. */
+  async historyItem(threadId: string, itemId: string): Promise<Item> {
+    await this.#readyToRead(threadId)
+    const item = await readHistoryItem(this.#store, threadId, itemId)
+    if (!item) throw new Error('This step is no longer in the chat.')
+    return item
+  }
+
+  /** Whether a row of a chat's history passes a test; the newest rows are looked at first. */
+  async historyHas(threadId: string, test: (entry: HistoryEntry) => boolean): Promise<boolean> {
+    await this.#readyToRead(threadId)
+    return historyHas(this.#store, threadId, test)
+  }
+
+  /** A turn's change whole, for a page that sent it shortened. */
+  turnDiff(threadId: string, turnId: string): string {
+    return this.#store.turnDiff(threadId, turnId) ?? ''
+  }
+
+  async #readyToRead(threadId: string): Promise<void> {
     await this.#restoringThreads.get(threadId)
+    // A chat deleted meanwhile, for example under an older page's cursor, has nothing to read.
+    if (!this.#store.thread(threadId)) throw new Error('Thread not found')
     this.#touchThreadRuntime(threadId)
     this.#recordedDeltas.flush(threadId)
-    if (this.#store.hasTailReplaySnapshotInMemory(threadId)) return undefined
-    return readIndexedNewestHistoryPage(this.#store, threadId, turnLimit)
   }
 
   async #readHistory(threadId: string, afterSeq: number): Promise<HistoryRead> {
@@ -5136,8 +5143,6 @@ export class Orchestrator {
       if (!this.#store.thread(threadId)) throw new Error('Thread not found')
       const base = this.#store.replaySnapshotBase(threadId)
       const tail = this.#store.history(threadId, base?.seq ?? 0)
-      // A thread that predates the history index gets it from this full read.
-      if (!base) this.#store.backfillHistoryIndex(threadId, tail)
       const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
       const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
       // History skips unreadable and retired rows, so `seq` can name an older
@@ -6101,12 +6106,12 @@ export class Orchestrator {
   #noteTurnDiffFromCheckpoint(threadId: string, turnId: string): void {
     const start = this.#turnStartSnapshots.get(threadId)
     this.#turnStartSnapshots.delete(threadId)
-    const written = this.#turnWrittenPaths.get(threadId)
+    const reported = this.#turnWrittenPaths.get(threadId)
     this.#turnWrittenPaths.delete(threadId)
     // A chat that shared this checkout and ends later compares its files with these.
-    if (written) this.#lastTurnWrittenPaths.set(threadId, written)
+    if (reported?.size) this.#lastTurnWrittenPaths.set(threadId, reported)
     else this.#lastTurnWrittenPaths.delete(threadId)
-    if (!start || !written) return
+    if (!start || !reported?.size) return
     const provider = this.#store.thread(threadId)?.provider
     if (!provider || PROVIDER_CAPABILITIES[provider].turnDiffs) return
     if (this.#recordedTurnDiffs.get(threadId)?.turnId === turnId) return
@@ -6114,6 +6119,7 @@ export class Orchestrator {
     // others meanwhile, and Undo must never revert those. A file changed only
     // by a command (a formatter, a generator) is therefore not on the card.
     const folder = path.resolve(start.repoPath)
+    const written = new Set(reported.values())
     if (!this.#checkoutWasOwn(threadId, folder, written)) return
     const files = [...written].flatMap((file) => {
       const relative = path.relative(folder, path.resolve(folder, file))
@@ -6140,8 +6146,8 @@ export class Orchestrator {
     for (const other of others) {
       if (other !== parent && this.#store.thread(other)?.ownerThreadId !== threadId) return false
       const theirs = [
-        ...(this.#turnWrittenPaths.get(other) ?? []),
-        ...(this.#lastTurnWrittenPaths.get(other) ?? []),
+        ...(this.#turnWrittenPaths.get(other)?.values() ?? []),
+        ...(this.#lastTurnWrittenPaths.get(other)?.values() ?? []),
       ]
       const otherFolder = path.resolve(this.#repoPath(other))
       if (theirs.some((file) => own.has(checkoutPathKey(otherFolder, file)))) return false
@@ -7424,6 +7430,8 @@ export class Orchestrator {
   async disposeAll(): Promise<void> {
     this.#disposeGeneration += 1
     this.#cancelResumingPrompts('turn cancelled by panic stop or shutdown')
+    // An agent still starting belongs to no session yet, so nothing below would end it.
+    for (const generation of this.#resumeGenerations.values()) generation.stop.abort()
     // Their git runs work in the checkouts.
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
@@ -7666,6 +7674,7 @@ export class Orchestrator {
       ...(turnOptions.serviceTier ? { serviceTier: turnOptions.serviceTier } : {}),
       ...(stored.agent ? { agent: stored.agent } : {}),
       ...(approval ? { approval } : {}),
+      cancel: generation.stop.signal,
       // Side chats and sub-agents never get the agent tools: one level deep.
       ...(stored.ephemeral || !this.#offersAgentTools(stored.provider)
         ? this.#mcpRuntimeOptions(

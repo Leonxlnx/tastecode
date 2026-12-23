@@ -29,6 +29,8 @@ export type GitOptions = {
   env?: Readonly<Record<string, string | undefined>>
   /** The whole process tree is stopped at this limit. */
   timeoutMs?: number
+  /** Aborted, the whole process tree is stopped too (a clone's index-pack and remote helper). */
+  signal?: AbortSignal
   /** The most of stdout that is kept, in bytes; more than that fails the command. */
   maxBuffer?: number
   input?: string | Uint8Array
@@ -192,14 +194,18 @@ export async function startGit(
   const git = await gitFile(options.cwd)
   if (!git) throw new GitError('git isn’t installed (not found on PATH)', 'ENOENT')
   const env = gitEnvironment(options.env)
-  const launch = (line: readonly string[], cwd: string, environment = env) =>
-    spawnOwned(git, line, {
+  const launch = (line: readonly string[], cwd: string, environment = env) => {
+    if (options.signal?.aborted) throw new GitError('git was called off', null)
+    return spawnOwned(git, line, {
       cwd,
       env: environment,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       ...(options.stopAtExit ? {} : { runsPastExit: true }),
+      // A clone may leave something running on purpose (the daemon that remembers a sign-in).
+      ...(options.signal ? { keepGroupAfterExit: true } : {}),
     })
+  }
   if (options.userAction) {
     Object.assign(env, configVariables(env, ALWAYS))
     return launch(['-c', 'core.fsmonitor=false', ...args], options.cwd)
@@ -246,8 +252,10 @@ export async function startGit(
 }
 
 /**
- * Run git to its end. Rejects with a GitError when it fails, is not installed or takes too
- * long; a command that took too long has ended, with everything it started, by then.
+ * Run git to its end. Rejects with a GitError when it fails, is not installed, takes too long
+ * or is called off. One called off has ended by then, with everything it started, however long
+ * that takes: its caller removes what it wrote. One stopped at a limit is not waited for longer
+ * than `killTree` does.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -277,14 +285,21 @@ function collect(
     let said = 0
     let settled = false
     const words = () => Buffer.concat(stderr).toString('utf8')
-    const stop = (error: GitError) => {
-      if (settled) return
+    const settle = () => {
       settled = true
       clearTimeout(timer)
-      void killTree(child).then(
-        () => reject(error),
-        () => reject(error),
-      )
+      options.signal?.removeEventListener('abort', callOff)
+    }
+    const stop = (error: GitError) => {
+      if (settled) return
+      settle()
+      const answer = () => {
+        const running = child.pid && child.exitCode === null && child.signalCode === null
+        // A slow taskkill outlives killTree's wait, and git writes on until it is through.
+        if (options.signal?.aborted && running) child.once('close', () => reject(error))
+        else reject(error)
+      }
+      void killTree(child).then(answer, answer)
     }
     const timer = setTimeout(
       () =>
@@ -299,6 +314,10 @@ function collect(
         ),
       timeoutMs,
     )
+    const callOff = () =>
+      stop(new GitError(`${name} was called off`, null, words(), Buffer.concat(stdout)))
+    options.signal?.addEventListener('abort', callOff, { once: true })
+    if (options.signal?.aborted) callOff()
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
       size += chunk.length
@@ -320,14 +339,12 @@ function collect(
     })
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (settled) return
-      settled = true
-      clearTimeout(timer)
+      settle()
       reject(new GitError(error.message, error.code ?? null))
     })
     child.once('close', (code, signal) => {
       if (settled) return
-      settled = true
-      clearTimeout(timer)
+      settle()
       if (code === 0) return resolve({ stdout: Buffer.concat(stdout), stderr: words() })
       reject(
         new GitError(

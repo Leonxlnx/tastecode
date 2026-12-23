@@ -1139,6 +1139,7 @@ function NameField({
             setError(null)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
             if (e.key === 'Enter') {
               e.preventDefault()
               void finish()
@@ -1488,7 +1489,7 @@ function FilterField({ value, onChange }: { value: string; onChange: (text: stri
         spellCheck={false}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
+          if (e.key === 'Escape' && value && !e.nativeEvent.isComposing) {
             e.preventDefault()
             e.stopPropagation()
             onChange('')

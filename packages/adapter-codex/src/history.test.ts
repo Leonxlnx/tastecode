@@ -677,6 +677,360 @@ describe('native Codex history', () => {
     expect(events.at(-1)).toMatchObject({ turnId: 'second-turn', status: 'interrupted' })
   })
 
+  describe('a rollout of a Codex before 0.100, which marks no turns', () => {
+    const said = (role: 'user' | 'assistant', text: string) =>
+      response({
+        type: 'message',
+        role,
+        content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }],
+      })
+    /** One turn as Codex 0.80 to 0.98 saved it: the prompt twice, and no turn records. */
+    const turnOf = (prompt: string, answer: string) => [
+      said('user', '<environment_context>\n  <cwd>/project</cwd>\n</environment_context>'),
+      said('user', prompt),
+      event({ type: 'user_message', message: prompt }),
+      response({ type: 'ghost_snapshot', ghost_commit: { id: 'abc' } }),
+      record('turn_context', { cwd: '/project', model: 'gpt-5' }),
+      event({ type: 'agent_reasoning', text: `Thinking about ${prompt}` }),
+      said('assistant', answer),
+      event({ type: 'agent_message', message: answer }),
+    ]
+    const shape = (events: DomainEvent[]) => {
+      const turns: Array<{ said: string[]; status?: string }> = []
+      for (const entry of events) {
+        if (entry.type === 'turn.started') turns.push({ said: [] })
+        else if (entry.type === 'item.completed' && entry.item.type === 'message')
+          turns.at(-1)!.said.push(entry.item.text ?? '')
+        else if (entry.type === 'turn.completed') turns.at(-1)!.status = entry.status
+      }
+      return turns
+    }
+
+    it('gives each prompt a turn of its own', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        ...turnOf('Second', 'Two'),
+        ...turnOf('Second', 'Again two'),
+      ])
+      const events = await source.read((await source.list())[0]!)
+      expect(shape(events)).toEqual([
+        { said: ['First', 'One'], status: 'completed' },
+        { said: ['Second', 'Two'], status: 'completed' },
+        { said: ['Second', 'Again two'], status: 'completed' },
+      ])
+      expect(items(events).filter((entry) => entry.type === 'unknown')).toEqual([])
+    })
+
+    it('says a turn was stopped where the rollout says so', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        event({ type: 'turn_aborted', reason: 'interrupted' }),
+        ...turnOf('Second', 'Two'),
+      ])
+      expect(shape(await source.read((await source.list())[0]!))).toEqual([
+        { said: ['First', 'One'], status: 'interrupted' },
+        { said: ['Second', 'Two'], status: 'completed' },
+      ])
+    })
+
+    it('keeps the turns apart that a newer Codex added to it, and a steer inside its turn', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        event({ type: 'task_started', turn_id: 'named' }),
+        said('user', 'Second'),
+        event({ type: 'user_message', message: 'Second' }),
+        said('assistant', 'Working'),
+        said('user', 'Also this'),
+        event({ type: 'user_message', message: 'Also this' }),
+        said('assistant', 'Two'),
+        event({ type: 'task_complete', turn_id: 'named' }),
+      ])
+      expect(shape(await source.read((await source.list())[0]!))).toEqual([
+        { said: ['First', 'One'], status: 'completed' },
+        { said: ['Second', 'Working', 'Also this', 'Two'], status: 'completed' },
+      ])
+    })
+
+    it('leaves out the turns the user took back', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        ...turnOf('Wrong ask', 'Discarded'),
+        ...turnOf('Wrong again', 'Discarded too'),
+        event({ type: 'thread_rolled_back', num_turns: 2 }),
+        ...turnOf('Right ask', 'Kept'),
+      ])
+      expect(shape(await source.read((await source.list())[0]!)).map(({ said }) => said)).toEqual([
+        ['First', 'One'],
+        ['Right ask', 'Kept'],
+      ])
+    })
+  })
+
+  it('leaves out turns with ids that the user took back, also beside turns stored locally', async () => {
+    const turnOf = (id: string, prompt: string) => [
+      event({ type: 'task_started', turn_id: id }),
+      event({ type: 'user_message', message: prompt }),
+      event({ type: 'agent_message', message: `${prompt}: done` }),
+      event({ type: 'task_complete', turn_id: id }),
+    ]
+    const { source } = await store([
+      ...turnOf('a', 'Kept'),
+      ...turnOf('b', 'Withdrawn'),
+      event({ type: 'thread_rolled_back', num_turns: 1 }),
+      ...turnOf('c', 'After'),
+    ])
+    const session = (await source.list())[0]!
+    for (const localTurnIds of [undefined, new Set(['b'])])
+      expect(
+        items(await source.read(session, localTurnIds ? { localTurnIds } : undefined)).map(
+          ({ text }) => text,
+        ),
+      ).toEqual(['Kept', 'Kept: done', 'After', 'After: done'])
+  })
+
+  describe('a rollout that goes on from another one', () => {
+    const [PARENT, CHILD, EDITED] = [
+      '01a1a489-6770-7312-b2bc-dd7f815b0180',
+      '01a1a48a-599f-7510-a828-7657da72f6a9',
+      '01a1a48b-10de-77a0-a232-646b9eae9da4',
+    ]
+    const turnOf = (id: string, prompt: string) => [
+      event({ type: 'task_started', turn_id: id }),
+      event({ type: 'user_message', message: prompt }),
+      event({ type: 'agent_message', message: `${prompt}: done` }),
+      event({ type: 'task_complete', turn_id: id }),
+    ]
+    /** Writes one rollout under its own id; the thread it belongs to can be another. */
+    async function save(
+      root: string,
+      day: string,
+      rolloutId: string,
+      meta: Record<string, unknown>,
+      records: unknown[],
+    ) {
+      const directory = path.join(root, 'sessions', '2026', '11', day)
+      await mkdir(directory, { recursive: true })
+      const file = path.join(directory, `rollout-2026-11-${day}T10-00-00-${rolloutId}.jsonl`)
+      const lines = [
+        record('session_meta', { id: rolloutId, cwd: '/project', timestamp: at, ...meta }),
+        ...records,
+      ].map((line, ordinal) => JSON.stringify({ ordinal, ...(line as object) }))
+      await writeFile(file, lines.join('\n') + '\n')
+      /** Where the file ends after so many records, its header included. */
+      const end = (count: number) => ({
+        end_ordinal_exclusive: count,
+        end_byte_offset: Buffer.byteLength(lines.slice(0, count).join('\n') + '\n'),
+      })
+      return { file, end }
+    }
+    const home = async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'codex-history-'))
+      roots.push(root)
+      return root
+    }
+    const prompts = async (root: string, id: string) => {
+      const source = createCodexHistorySource({ codexHome: root })
+      const session = (await source.list()).find((one) => one.id === id)!
+      return items(await source.read(session)).flatMap((item) =>
+        item.role === 'user' ? [item.text] : [],
+      )
+    }
+
+    it('shows a fork with the conversation before it, up to where it left', async () => {
+      const root = await home()
+      const parent = await save(root, '01', PARENT, {}, [
+        ...turnOf('a', 'One'),
+        ...turnOf('b', 'Two'),
+        ...turnOf('c', 'Only in the first chat'),
+      ])
+      await save(
+        root,
+        '02',
+        CHILD,
+        { forked_from_id: PARENT, history_base: { thread_id: PARENT, ...parent.end(9) } },
+        turnOf('d', 'After the fork'),
+      )
+      expect(await prompts(root, CHILD)).toEqual(['One', 'Two', 'After the fork'])
+      expect(await prompts(root, PARENT)).toEqual(['One', 'Two', 'Only in the first chat'])
+    })
+
+    it('shows an edited chat without the turns after the edited prompt', async () => {
+      const root = await home()
+      const first = await save(root, '01', PARENT, {}, [
+        ...turnOf('a', 'One'),
+        ...turnOf('b', 'Edited away'),
+      ])
+      // The new rollout has an id of its own and stays in the thread.
+      await save(
+        root,
+        '02',
+        EDITED,
+        { id: PARENT, history_base: { thread_id: PARENT, ...first.end(5) } },
+        turnOf('c', 'Edited'),
+      )
+      expect(await prompts(root, PARENT)).toEqual(['One', 'Edited'])
+    })
+
+    it('shows what is there when the rollout it goes on from is gone', async () => {
+      const root = await home()
+      await save(
+        root,
+        '02',
+        CHILD,
+        { history_base: { thread_id: PARENT, end_ordinal_exclusive: 9, end_byte_offset: 900 } },
+        turnOf('d', 'After the fork'),
+      )
+      expect(await prompts(root, CHILD)).toEqual(['After the fork'])
+    })
+
+    it('ends at rollouts that name each other', async () => {
+      const root = await home()
+      const end = { end_ordinal_exclusive: 100 }
+      await save(
+        root,
+        '01',
+        PARENT,
+        { history_base: { thread_id: CHILD, ...end } },
+        turnOf('a', 'One'),
+      )
+      await save(
+        root,
+        '02',
+        CHILD,
+        { history_base: { thread_id: PARENT, ...end } },
+        turnOf('b', 'Two'),
+      )
+      expect(await prompts(root, CHILD)).toEqual(['One', 'Two'])
+    })
+  })
+
+  it('shows a prompt without the context the Codex app or an editor put above it', async () => {
+    const files = [
+      '# Files mentioned by the user:',
+      '',
+      '## plan.md: /project/docs/plan.md',
+      '## shot 1.png: C:\\shots\\shot 1.png',
+      '',
+      '## My request for Codex:',
+      'Read both',
+      '',
+    ].join('\n')
+    const editor = [
+      '# Context from my IDE setup:',
+      '',
+      '## Active file: src/app.ts',
+      '',
+      '## Open tabs:',
+      '- app.ts: /project/src/app.ts',
+      '',
+      '## My request for Codex:',
+      'Fix it. ## My request for Codex: is a line I typed',
+    ].join('\n')
+    const typed = 'Explain this:\n## My request for Codex:\nwhat is it?'
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      event({ type: 'user_message', message: files, local_images: ['C:\\shots\\shot 1.png'] }),
+      event({ type: 'task_complete', turn_id: 'turn-one' }),
+      event({ type: 'task_started', turn_id: 'turn-two' }),
+      rich(
+        { type: 'UserMessage', id: 'u2', content: [{ type: 'text', text: editor }] },
+        'turn-two',
+      ),
+      event({ type: 'task_complete', turn_id: 'turn-two' }),
+      event({ type: 'task_started', turn_id: 'turn-three' }),
+      event({ type: 'user_message', message: typed }),
+      event({ type: 'task_complete', turn_id: 'turn-three' }),
+    ])
+    const said = items(await source.read((await source.list())[0]!))
+    expect(said.map(({ text, attachments }) => ({ text, attachments }))).toEqual([
+      { text: 'Read both', attachments: ['C:\\shots\\shot 1.png', '/project/docs/plan.md'] },
+      { text: 'Fix it. ## My request for Codex: is a line I typed', attachments: undefined },
+      { text: typed, attachments: undefined },
+    ])
+  })
+
+  it('shows a command the user ran in Codex as a command, once', async () => {
+    const shell = (command: string, code: number, output: string) =>
+      response({
+        type: 'message',
+        role: 'user',
+        content: [
+          {
+            type: 'input_text',
+            text: `<user_shell_command>\n<command>\n${command}\n</command>\n<result>\nExit code: ${code}\nDuration: 0.1 seconds\nOutput:\n${output}\n</result>\n</user_shell_command>`,
+          },
+        ],
+      })
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      shell('git status', 0, 'clean'),
+      event({ type: 'task_complete', turn_id: 'turn-one' }),
+      event({ type: 'task_started', turn_id: 'turn-two' }),
+      rich(
+        {
+          type: 'CommandExecution',
+          id: 'own',
+          command: ['bash', '-lc', 'false'],
+          aggregated_output: 'no',
+          exit_code: 1,
+        },
+        'turn-two',
+      ),
+      shell('false', 1, 'no'),
+      event({ type: 'task_complete', turn_id: 'turn-two' }),
+    ])
+    const read = items(await source.read((await source.list())[0]!))
+    expect(read).toEqual([
+      expect.objectContaining({
+        type: 'command',
+        command: 'git status',
+        text: 'clean',
+        exitCode: 0,
+        status: 'completed',
+      }),
+      expect.objectContaining({ type: 'command', command: 'bash -lc false', exitCode: 1 }),
+    ])
+  })
+
+  it('names reviews, searches, pictures and calls to other agents instead of showing their data', async () => {
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      rich({ type: 'EnteredReviewMode', id: '1', user_facing_hint: 'current changes' }),
+      rich({ type: 'ExitedReviewMode', id: '2', review_output: { findings: [{ title: 'P1' }] } }),
+      rich({ type: 'WebSearch', id: '3', query: 'horsetail fall', action: { type: 'search' } }),
+      rich({ type: 'ImageGeneration', id: '4', status: 'completed', result: 'aGVsbG8=' }),
+      rich({
+        type: 'CollabAgentToolCall',
+        id: '5',
+        tool: 'spawn_agent',
+        status: 'completed',
+        sender_thread_id: 'main',
+        receiver_thread_ids: ['helper'],
+        prompt: 'Read the docs',
+        agents_states: { helper: 'pending_init' },
+      }),
+      rich({
+        type: 'CollabAgentToolCall',
+        id: '6',
+        tool: 'wait',
+        status: 'completed',
+        receiver_thread_ids: ['helper'],
+        agents_states: { helper: { completed: 'All read' } },
+      }),
+      rich({ type: 'CollabAgentToolCall', id: '7', tool: 'future_tool', status: 'completed' }),
+    ])
+    const read = items(await source.read((await source.list())[0]!))
+    expect(read.map((item) => [item.type, item.text?.split('\n')[0]])).toEqual([
+      ['tool_call', 'enter review mode'],
+      ['tool_call', 'exit review mode'],
+      ['tool_call', 'Web search'],
+      ['tool_call', 'Image generated'],
+      ['tool_call', 'Spawned a subagent'],
+      ['tool_call', 'Subagent finished'],
+      ['unknown', expect.stringContaining('{')],
+    ])
+  })
+
   it('opens sessions listed from a linked sessions folder', async () => {
     const { root, source } = await store([event({ type: 'user_message', message: 'Linked chat' })])
     const elsewhere = await mkdtemp(path.join(os.tmpdir(), 'codex-history-linked-'))
@@ -1095,6 +1449,7 @@ describe('native Codex history', () => {
     expect(items(events).map((item) => item.command)).toContainEqual(
       expect.stringContaining('git status --short'),
     )
+    expect(items(events).filter((item) => item.type === 'unknown')).toEqual([])
 
     // The chat that ran the review has that turn; nothing else is left to import, and the
     // review's own records are skipped without being parsed.

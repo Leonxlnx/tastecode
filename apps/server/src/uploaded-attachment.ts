@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { ensurePrivateDirectory } from './safe-command-environment.js'
@@ -40,6 +40,37 @@ export async function materializeAttachment(
   ensurePrivateDirectory(directory, 'attachment directory')
   const target = path.join(directory, `${randomUUID()}-${safeFileName(input.name)}`)
   await writeFile(target, bytes, { flag: 'wx', mode: 0o600 })
+  return target
+}
+
+/**
+ * Keeps a picture that came as a data URL as a file named after what is in it, so the same
+ * picture has the same path every time. Undefined for anything `readAttachmentImage` would
+ * not read back.
+ */
+export async function keepPicture(url: string, directory: string): Promise<string | undefined> {
+  const comma = url.indexOf(',')
+  const type = /^data:(image\/[a-z]+);base64$/i.exec(url.slice(0, comma))?.[1]?.toLowerCase()
+  if (!type) return undefined
+  const name = imageFileName(type)
+  const data = url.slice(comma + 1)
+  if (imageType(name) !== type || data.length > MAX_BASE64_LENGTH || !isValidBase64(data))
+    return undefined
+
+  const folder = path.join(directory, createHash('sha256').update(data).digest('hex').slice(0, 32))
+  const target = path.join(folder, name)
+  if (await stat(target).catch(() => undefined)) return target
+  await mkdir(folder, { recursive: true, mode: 0o700 })
+  // Named only once it is whole: a file that is there is taken to be the picture.
+  const partial = `${target}.${randomUUID()}`
+  try {
+    await writeFile(partial, Buffer.from(data, 'base64'), { flag: 'wx', mode: 0o600 })
+    await rename(partial, target)
+  } catch (error) {
+    await rm(partial, { force: true }).catch(() => {})
+    // Windows refuses a name another read of the same picture has just given out.
+    if (!(await stat(target).catch(() => undefined))) throw error
+  }
   return target
 }
 
@@ -107,6 +138,15 @@ export function imageFileName(mimeType: string): string {
       return 'image.heic'
     case 'image/heif':
       return 'image.heif'
+    case 'image/svg+xml':
+      return 'image.svg'
+    case 'image/avif':
+      return 'image.avif'
+    case 'image/tiff':
+      return 'image.tiff'
+    case 'image/x-icon':
+    case 'image/vnd.microsoft.icon':
+      return 'image.ico'
     default:
       return 'image.png'
   }

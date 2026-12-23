@@ -1221,6 +1221,7 @@ export function PullRequests({
                     setCursor(null)
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
                     arrows(e)
                     const on = reachable.find((pr) => pr.url === cursor) ?? reachable[0]
                     if (e.key === 'Enter' && on) {

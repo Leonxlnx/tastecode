@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activeBranch, createPiHistorySource, PI_QUIET_MS } from './history.js'
 
 let root: string
@@ -154,6 +154,39 @@ describe('Pi history', () => {
     const source = createPiHistorySource({ root })
     await source.list()
     expect((await source.live()).map((entry) => entry.id)).toEqual([ID])
+  })
+
+  it('lets other work run while it reads a long session', async () => {
+    session(
+      Array.from({ length: 100 }, () => [
+        user('Go'),
+        assistant([{ type: 'text', text: 'Done' }], 'stop'),
+      ]).flat(),
+    )
+    const source = createPiHistorySource({ root })
+    const [saved] = await source.list()
+    // Every look at the clock is a slice later, so each line is a slice of its own.
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000))
+    const parse = JSON.parse
+    let inOneGo = 0
+    let longest = 0
+    vi.spyOn(JSON, 'parse').mockImplementation((value, reviver) => {
+      longest = Math.max(longest, ++inOneGo)
+      return parse(value, reviver)
+    })
+    let reading = true
+    const otherWork = () => {
+      inOneGo = 0
+      if (reading) setImmediate(otherWork)
+    }
+    setImmediate(otherWork)
+    const events = await source.read(saved!).finally(() => {
+      reading = false
+      vi.restoreAllMocks()
+    })
+    expect(events.filter((event) => event.type === 'item.completed')).toHaveLength(200)
+    expect(longest).toBeLessThan(10)
   })
 
   it('resolves a chat TasteCode ran through Pi to its session', () => {
