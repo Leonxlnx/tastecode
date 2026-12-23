@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { GitError, runGit } from '@harness/proc/git'
 import { ownershipRefusal } from './git-ownership.js'
 
@@ -7,8 +11,10 @@ const READ_TIMEOUT_MS = 10_000
 // sign-in can take far longer than a read.
 const WRITE_TIMEOUT_MS = 120_000
 const OUTPUT_LIMIT = 4 * 1024 * 1024
-const ERROR_LINES = 4
-const ERROR_LENGTH = 600
+const ERROR_LINES = 20
+const ERROR_LENGTH = 2000
+/** Files named in one message. */
+const NAMES_SHOWN = 5
 
 export type GitCommandResult = { code: number; stdout: string; stderr: string }
 
@@ -70,10 +76,7 @@ export async function commitCheckout(
   // commits without one.
   const scope = prefix.stdout.trim() ? ['--', '.'] : []
 
-  // Staging would mark a conflicted file resolved with its markers still in it.
-  const unmerged = await git(cwd, ['diff', '--name-only', '--diff-filter=U'])
-  if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
-  if (unmerged.stdout.trim()) throw new Error('Resolve the merge conflicts before committing.')
+  await refuseConflicts(cwd, git)
 
   const staged = await git(
     cwd,
@@ -105,6 +108,79 @@ export async function commitCheckout(
   const branch = branchOf(ref)
   return { commit, ...(branch ? { branch } : {}) }
 }
+
+/** A git that was ended in the middle of its work can leave the index locked. */
+async function cutOff(cwd: string, result: GitCommandResult, git: GitCommand): Promise<Error> {
+  const { code, stdout } = await git(cwd, ['rev-parse', '--git-path', 'index.lock'])
+  const lock = path.resolve(cwd, stdout.trim())
+  return new Error(
+    code === 0 && existsSync(lock)
+      ? `${result.stderr}\nGit left ${lock} behind. Delete that file if git says the index is locked.`
+      : result.stderr,
+  )
+}
+
+/** The lines git puts around the two sides of a conflict; longer ones for one inside another. */
+const CONFLICT_MARK = /^(?:<{7,}|\|{7,}|>{7,})(?: |\r?$)/m
+
+/**
+ * Staging tells git that a file's conflict is settled. That is for the app to say only where
+ * the file shows it: both sides had it, git wrote its marks into it, and they are gone. Of a
+ * binary file, or one that a side deleted, staging would silently pick the version that
+ * happens to lie there.
+ */
+async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
+  const unmerged = await git(cwd, ['ls-files', '--unmerged', '-z', '--', ':/'])
+  if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
+  /** Each file with the sides of it that are ordinary files. */
+  const sides = new Map<string, string[]>()
+  for (const entry of unmerged.stdout.split('\0')) {
+    const [, mode, stage, name] = /^(\d+) [0-9a-f]+ (\d)\t([^]+)$/.exec(entry) ?? []
+    if (!name || !mode || !stage) continue
+    const known = sides.get(name) ?? []
+    sides.set(name, mode.startsWith('100') ? [...known, stage] : known)
+  }
+  if (sides.size === 0) return
+
+  // Files a .gitattributes keeps whole get no marks either.
+  const attributes = await git(cwd, ['check-attr', '--stdin', '-z', 'merge'], {
+    stdin: [...sides.keys()].map((name) => `${name}\0`).join(''),
+  })
+  const whole = new Set<string>()
+  const fields = attributes.stdout.split('\0')
+  for (let at = 0; at + 2 < fields.length; at += 3)
+    if (fields[at + 2] === 'unset' || fields[at + 2] === 'binary') whole.add(fields[at]!)
+
+  const marked: string[] = []
+  const unclear: string[] = []
+  for (const [name, stages] of sides) {
+    const bytes = await readFile(path.join(cwd, name)).catch(() => undefined)
+    if (bytes && CONFLICT_MARK.test(bytes.toString('latin1'))) marked.push(name)
+    else if (
+      !bytes ||
+      bytes.subarray(0, 8000).includes(0) ||
+      !(stages.includes('2') && stages.includes('3')) ||
+      whole.has(name)
+    )
+      unclear.push(name)
+  }
+  const lines = [
+    ...(marked.length
+      ? [`Resolve the merge conflicts before committing: ${namesOf(marked)}.`]
+      : []),
+    ...(unclear.length
+      ? [
+          `Git can’t tell which version to keep of ${namesOf(unclear)}. Choose one in a terminal with git add or git rm, then commit again.`,
+        ]
+      : []),
+  ]
+  if (lines.length) throw new Error(lines.join('\n'))
+}
+
+const namesOf = (names: string[]) =>
+  names.length > NAMES_SHOWN
+    ? `${names.slice(0, NAMES_SHOWN).join(', ')} and ${names.length - NAMES_SHOWN} more`
+    : names.join(', ')
 
 /**
  * Push the checked-out branch to a branch of the same name and track it.

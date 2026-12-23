@@ -50,6 +50,37 @@ async function checkout(): Promise<{ root: string; work: string; remote: string 
   return { root, work, remote }
 }
 
+/** A merge that stops at `files`, each `[before, on main, on the merged branch]`; null: deleted. */
+async function conflicted(
+  work: string,
+  files: Record<string, [string | Buffer, string | Buffer | null, string | Buffer | null]>,
+): Promise<void> {
+  const put = async (at: 0 | 1 | 2) => {
+    for (const [name, versions] of Object.entries(files)) {
+      const file = path.join(work, name)
+      const version = versions[at]
+      if (version === null) await rm(file)
+      else await writeFile(file, version)
+    }
+    git(work, 'add', '--all')
+    git(work, 'commit', '-q', '--allow-empty', '-m', `version ${at}`)
+  }
+  await put(0)
+  git(work, 'switch', '-q', '-c', 'other')
+  await put(2)
+  git(work, 'switch', '-q', 'main')
+  await put(1)
+  expect(() => git(work, 'merge', '-q', 'other')).toThrow()
+}
+
+/** A pre-commit hook of the checkout. */
+async function hook(root: string, work: string, script: string): Promise<void> {
+  const hooks = path.join(root, 'hooks')
+  await mkdir(hooks)
+  await writeFile(path.join(hooks, 'pre-commit'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  git(work, 'config', 'core.hooksPath', hooks)
+}
+
 /**
  * Git's own test switch refuses the repository as if another account owned
  * it, and an empty global config keeps this machine's safe.directory out.
@@ -114,13 +145,11 @@ describe('committing a checkout', () => {
 
   it('refuses to stage a file that still has merge conflicts', async () => {
     const { work } = await checkout()
-    git(work, 'switch', '-q', '-c', 'other')
-    await writeFile(path.join(work, 'tracked.txt'), 'other\n')
-    git(work, 'commit', '-q', '-am', 'other')
-    git(work, 'switch', '-q', 'main')
-    await writeFile(path.join(work, 'tracked.txt'), 'main\n')
-    git(work, 'commit', '-q', '-am', 'main')
-    expect(() => git(work, 'merge', '-q', 'other')).toThrow()
+    await conflicted(work, {
+      'tracked.txt': ['one\n', 'main\n', 'other\n'],
+      'Grüße.txt': ['one\n', 'main\n', 'other\n'],
+    })
+    await writeFile(path.join(work, 'tracked.txt'), 'both\n')
 
     await expect(
       commitCheckout(work, { message: 'merge', includeUntracked: true }),
