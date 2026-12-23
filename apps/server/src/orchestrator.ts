@@ -143,6 +143,7 @@ import {
   restoreRejectedFiles,
   reviewDiffFile,
   reviewDiffHunk,
+  LostLettersError,
   reverseUnifiedDiff,
   StaleDiffSnapshotError,
   type RejectedFiles,
@@ -5232,8 +5233,13 @@ export class Orchestrator {
         const leftOut = filesLeftOut(diff)
         if (leftOut.length > 0) throw new Error(tooLargeToUndo(leftOut))
         try {
-          await reverseUnifiedDiff(this.#repoPath(threadId), diff)
+          await reverseUnifiedDiff(
+            this.#repoPath(threadId),
+            diff,
+            this.#commitBeforeTurn(threadId, turnId),
+          )
         } catch (error) {
+          if (error instanceof LostLettersError) throw error
           const reason =
             error instanceof Error && error.cause instanceof Error ? error.cause : error
           this.#onLog(`Undo of an edit block did not apply: ${errorMessage(reason)}`)
@@ -5247,6 +5253,14 @@ export class Orchestrator {
         this.#pruneIdleThreadRuntimes()
       }
     })
+  }
+
+  /** The checkpoint taken before a turn, which its patch was made against. */
+  #commitBeforeTurn(threadId: string, turnId: string): string | undefined {
+    const whole = { from: 0, before: Number.MAX_SAFE_INTEGER }
+    const reported = this.#store.latestTurnDiff(threadId, turnId, whole)?.seq
+    if (reported === undefined) return undefined
+    return this.#store.checkpoints(threadId).findLast((point) => point.seq < reported)?.commit
   }
 
   async reviewHunk(

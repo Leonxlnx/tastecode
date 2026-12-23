@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Changes, Done } from '../host'
+import type { Changes, Done, Patch } from '../host'
 
 const FOLDER = 'E:/work/notes'
 const NO_REPO: Changes = { repo: false, root: FOLDER, branch: null, files: [] }
@@ -18,6 +18,7 @@ const answers = {
   changes: NO_REPO as Changes,
   start: { ok: true } as Done,
   patch: '' as string,
+  nothing: undefined as Patch['nothing'],
 }
 /** Set: git takes until this is done to answer. */
 const hold: { wait?: (() => Promise<void>) | undefined } = {}
@@ -33,7 +34,10 @@ vi.mock('../host', () => ({
     await hold.wait?.()
     return answers.changes
   },
-  readPatch: async () => ({ patch: answers.patch }),
+  readPatch: async (): Promise<Patch> => ({
+    patch: answers.patch,
+    ...(answers.nothing ? { nothing: answers.nothing } : {}),
+  }),
   request: async () => ({}),
   startRepository: async (path: string) => {
     started.push(path)
@@ -75,6 +79,7 @@ beforeEach(() => {
   answers.changes = NO_REPO
   answers.start = { ok: true }
   answers.patch = ''
+  answers.nothing = undefined
   started.length = 0
   read.length = 0
   delete chat.checkout
@@ -183,6 +188,24 @@ describe('Changes of a chat with its own checkout', () => {
   it('lists the project folder for a chat that works there', async () => {
     await draw()
     expect(new Set(read)).toEqual(new Set([FOLDER]))
+  })
+})
+
+describe('A diff without lines', () => {
+  it.each([
+    ['renamed', 'Renamed from old.md. No lines changed.'],
+    ['empty', 'An empty file'],
+    ['mode', 'Only its permissions changed.'],
+    ['unread', "Couldn't read this file's changes."],
+  ] as const)('says so for %s, and does not look as if it still loads', async (nothing, words) => {
+    const change = { file: 'new.md', from: 'old.md', status: 'renamed', added: 0, removed: 0 }
+    answers.changes = { ...STARTED, files: [change as Changes['files'][number]] }
+    answers.nothing = nothing
+    await draw()
+    await act(async () => place.querySelector<HTMLButtonElement>('.yl-chg__row')!.click())
+    await settle()
+    expect(text()).toContain(words)
+    expect(place.querySelector('[aria-busy]')).toBeNull()
   })
 })
 

@@ -10730,6 +10730,68 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  describe('undoing a turn in a file that is not UTF-8', () => {
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    const original = latin1('eins\nGr\u00fc\u00dfe\ncaf\u00e9\nvier\n')
+    const turn = async (write: () => void) => {
+      writeFileSync(path.join(repo, 'old.ini'), original)
+      const { orchestrator, sessions, store } = harness()
+      const thread = await orchestrator.startThread('claude-code', repo)
+      sessions[0]!.turnIds.push('turn-1')
+      await orchestrator.sendTurn(thread.id, 'change the file')
+      sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+      write()
+      sessions[0]!.emit(fileEdit('old.ini', 'turn-1'))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+      await vi.waitFor(() => expect(store.turnDiff(thread.id, 'turn-1')).toBeTruthy(), {
+        timeout: 15_000,
+      })
+      const diff = store.turnDiff(thread.id, 'turn-1')!
+      return { orchestrator, sessions, store, thread, diff }
+    }
+    const now = () => readFileSync(path.join(repo, 'old.ini'))
+
+    it('brings back the original bytes, never committed ones too', async () => {
+      const { orchestrator, thread, diff } = await turn(() =>
+        writeFileSync(
+          path.join(repo, 'old.ini'),
+          'eins\nGr\u00fc\u00dfe!\ncaf\u00e9\nvier\n',
+          'utf8',
+        ),
+      )
+      expect(diff).toContain('-Gr\ufffd\ufffde')
+      await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+      expect(now()).toEqual(original)
+      await orchestrator.disposeAll()
+    })
+
+    it('takes out a change beside its letters', async () => {
+      const { orchestrator, thread, diff } = await turn(() =>
+        writeFileSync(
+          path.join(repo, 'old.ini'),
+          latin1('eins\nGr\u00fc\u00dfe\nth\u00e9\nvier\n'),
+        ),
+      )
+      await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+      expect(now()).toEqual(original)
+      await orchestrator.disposeAll()
+    })
+
+    it('changes nothing when the original is nowhere any more', async () => {
+      const rewritten = 'eins\nGr\u00fc\u00dfe\ncaf\u00e9\nvier\n'
+      const { orchestrator, store, thread, diff } = await turn(() =>
+        writeFileSync(path.join(repo, 'old.ini'), rewritten, 'utf8'),
+      )
+      vi.spyOn(store, 'checkpoints').mockReturnValue([])
+      await expect(orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)).rejects.toThrow(
+        'Some letters in these files can\u2019t be put back',
+      )
+      expect(now().toString('utf8')).toBe(rewritten)
+      expect(store.turnDiff(thread.id, 'turn-1')).toBe(diff)
+      await orchestrator.disposeAll()
+    })
+  })
+
   it('keeps files the agent did not report out of a turn diff built from its checkpoint', async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('claude-code', repo)

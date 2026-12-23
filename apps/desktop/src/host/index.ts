@@ -229,15 +229,15 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'fs.read': {
-        const { id, path } = message
-        void readForView(path)
-          .catch(() => ({ kind: 'missing' as const, size: 0 }))
-          .then((file) => send({ type: 'fs.file', id, path, ...file }))
+        const { id, path, since } = message
+        void readForView(path, since).then((file) => send({ type: 'fs.file', id, path, ...file }))
         break
       }
       case 'fs.write': {
-        const { id, path, text, mtime } = message
-        void writeText(path, text, mtime).then((done) => send({ type: 'fs.done', id, ...done }))
+        const { id, path, text, mtime, encoding } = message
+        void writeText(path, text, mtime, encoding).then((done) =>
+          send({ type: 'fs.done', id, ...done }),
+        )
         break
       }
       case 'fs.create': {

@@ -30,8 +30,8 @@ export type RepoState = {
       outside git. */
   branch?: string
   /** Commits its upstream doesn't have (`upstream` set), or a branch never pushed that can
-      be published to origin (`ahead` 0, no `upstream`). */
-  push?: { ahead: number; upstream?: string }
+      be published (`ahead` 0, no `upstream`): to `remote`, else to origin. */
+  push?: { ahead: number; upstream?: string; remote?: string }
   /** The pushed, up-to-date branch can open a pull request into `base` (absent: the
       repository's default branch). */
   create?: { branch: string; base?: string }
@@ -61,6 +61,9 @@ export type RepoClientMessage =
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
   | { type: 'repo.push'; id: string; path: string; inChat?: string }
+  /** Stops the commit or the push that runs in the folder. Not answered itself: what it
+      stops answers, with an error. */
+  | { type: 'repo.stop'; path: string; inChat?: string }
   /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
   | {
       type: 'repo.pr'

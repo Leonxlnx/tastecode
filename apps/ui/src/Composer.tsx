@@ -56,7 +56,7 @@ import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
-import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
+import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { logoFor, shortNameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
@@ -445,6 +445,7 @@ export function Composer({
   // Yolren's @ mentions: the project's files, from the host's list (as Go to file reads it).
   const root = cwd ?? ''
   const files = useFiles(root)
+  const filesCut = useFilesCut(root)
   const [mention, setMention] = useState<{ typed: string; active: number } | null>(null)
   const [mentionShut, setMentionShut] = useState<string | null>(null)
   const typedAt = mention?.typed
@@ -453,7 +454,10 @@ export function Composer({
     [files, root, typedAt],
   )
   const mentionAt = Math.min(mention?.active ?? 0, Math.max(0, found.length - 1))
-  const mentionOpen = mention !== null && mentionShut !== mention.typed && found.length > 0
+  const mentionOpen =
+    mention !== null &&
+    mentionShut !== mention.typed &&
+    (found.length > 0 || (filesCut && mention.typed !== ''))
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -1193,7 +1197,7 @@ export function Composer({
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
               if (mentionOpen && mention) {
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found.length > 0) {
                   e.preventDefault()
                   const by = e.key === 'ArrowDown' ? 1 : -1
                   setMention({ ...mention, active: (mentionAt + by + found.length) % found.length })
@@ -1687,6 +1691,7 @@ export function Composer({
         open={mentionOpen}
         anchor={form}
         found={found}
+        cut={filesCut}
         active={mentionAt}
         onActive={(at) => mention && setMention({ ...mention, active: at })}
         onPick={putMention}

@@ -30,7 +30,7 @@ import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extr
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
-import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
@@ -78,8 +78,18 @@ export type ClientMessage =
   | { type: 'git.read'; id: string; path: string }
   | { type: 'fs.list'; id: string; path: string }
   | { type: 'fs.files'; id: string; path: string }
-  | { type: 'fs.read'; id: string; path: string }
-  | { type: 'fs.write'; id: string; path: string; text: string; mtime?: number }
+  /** `since`: the `mtime` of the file the window has; the answer is `unchanged`, with no text,
+      while the file still has it. */
+  | { type: 'fs.read'; id: string; path: string; since?: number }
+  | {
+      type: 'fs.write'
+      id: string
+      path: string
+      text: string
+      mtime?: number
+      /** As `fs.file` gave it: the text is written back in the encoding it was read in. */
+      encoding?: 'windows-1252'
+    }
   | { type: 'fs.create'; id: string; path: string; dir: boolean }
   | { type: 'fs.rename'; id: string; from: string; to: string }
   | { type: 'fs.copy'; id: string; from: string; to: string }
@@ -269,12 +279,18 @@ export type HostMessage =
       id: string
       path: string
       kind: 'text' | 'image' | 'binary' | 'missing'
+      /** With `missing`, for a file that is there but could not be read: another program holds
+          it, this user may not read it, or the disk gave an error. */
+      why?: 'locked' | 'denied' | 'failed'
+      unchanged?: true
       size: number
       text?: string
       truncated?: boolean
       data?: Uint8Array
       mime?: string
       mtime?: number
+      /** The text isn't UTF-8 and was read as this. */
+      encoding?: 'windows-1252'
     }
   | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
   | ({
@@ -285,7 +301,7 @@ export type HostMessage =
       branch: string | null
       files: Change[]
     } & ChangesExtras)
-  | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
+  | ({ type: 'git.patch'; id: string; patch: string | null; truncated?: boolean } & PatchExtras)
   | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
   | {
       type: 'sim.devices'

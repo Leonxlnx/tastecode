@@ -77,7 +77,14 @@ import { imageFileName, materializeAttachment, readAttachmentImage } from './upl
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
-import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
+import {
+  commitCheckout,
+  createCheckoutBranch,
+  pushCheckout,
+  runGitCommand,
+  stoppable,
+  stopWrites,
+} from './workspace-git.js'
 import { lastTurnFailure, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import {
@@ -1973,8 +1980,11 @@ export function startServer(
       case 'workspace.commit': {
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
-        return orchestrator.whileCheckoutIdle(checkout, () =>
-          commitCheckout(checkout, { message: p.message, includeUntracked: p.includeUntracked }),
+        const request = { message: p.message, includeUntracked: p.includeUntracked }
+        return stoppable(checkout, (signal) =>
+          orchestrator.whileCheckoutIdle(checkout, () =>
+            commitCheckout(checkout, request, runGitCommand, signal),
+          ),
         )
       }
 
@@ -1995,11 +2005,18 @@ export function startServer(
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
         try {
-          return await pushCheckout(checkout)
+          return await stoppable(checkout, (signal) =>
+            pushCheckout(checkout, runGitCommand, signal),
+          )
         } finally {
           // New commits on a pull request's head restart its checks.
           checkoutChanged(checkout)
         }
+      }
+
+      case 'workspace.stopWrites': {
+        const p = parseParams(method, params)
+        return { stopped: stopWrites(workspaceForRequest(store, p)) }
       }
 
       case 'models.list': {

@@ -10,9 +10,9 @@
  * the rest its description. Nothing runs while the chat's turn does.
  */
 import type { RepoState } from '@yolren/contracts'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { footOf, setFoot, type ShipRun } from '../features/commit/foot'
 import {
-  branchFrom,
   branchProblem,
   onDefaultBranch,
   ship,
@@ -33,10 +33,9 @@ const SUBMIT_KEYS = MAC ? '⌘↩' : 'Ctrl Enter'
 export function ShipForm({
   path,
   chat,
-  title,
+  run,
   branch,
   state,
-  message: typed,
   blocked,
   onDone,
   onCancel,
@@ -45,12 +44,10 @@ export function ShipForm({
   path: string
   /** The chat on the card, when it works in that folder. */
   chat: string | undefined
-  /** The chat's title: the new branch's name comes from it. */
-  title: string | undefined
+  /** The form as it is kept for the folder, also while the panel shows another. */
+  run: ShipRun
   branch: string | undefined
   state: RepoState | null
-  /** What the commit box held: it starts the message. */
-  message: string
   /** The chat's turn runs: nothing starts until it ends. */
   blocked: boolean
   onDone: (result: ShipResult, message: string) => void
@@ -58,36 +55,29 @@ export function ShipForm({
 }) {
   // Fixed once Ship runs: the branch it starts moves the folder off the default branch, and the
   // form must keep showing the plan it runs.
-  const [frozen, setFrozen] = useState<{ base?: string; into?: string } | null>(null)
-  const base = frozen ? frozen.base : onDefaultBranch(branch, state)
-  const into = frozen ? frozen.into : state?.defaultBranch
-  const [name, setName] = useState(() => (base ? branchFrom(title) : ''))
-  const [message, setMessage] = useState(typed)
-  const [draft, setDraft] = useState(false)
-  const [drafting, setDrafting] = useState(false)
-  const [draftError, setDraftError] = useState<string | null>(null)
-  const [step, setStep] = useState<ShipStep | null>(null)
-  const [done, setDone] = useState<ShipStep[]>([])
-  const alive = useRef(true)
+  const { plan, name, message, draft, drafting = false, draftError, step = null, done = [] } = run
+  const base = plan ? plan.base : onDefaultBranch(branch, state)
+  const into = plan ? plan.into : state?.defaultBranch
+  const change = (some: Partial<ShipRun>) => {
+    const now = footOf(path).ship
+    if (now) setFoot(path, { ship: { ...now, ...some } })
+  }
   const field = useRef<HTMLTextAreaElement>(null)
   const place = { path, ...(chat ? { inChat: chat } : {}) }
 
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-
   // An empty message is drafted at once, as the commit box's Draft would.
   useEffect(() => {
-    if (typed.trim()) return field.current?.focus()
-    setDrafting(true)
+    if (drafting) return
+    if (message.trim()) return field.current?.focus()
+    change({ drafting: true, draftError: null })
     void request((id) => ({ type: 'repo.draft', id, ...place }), 'repo.drafted').then((answer) => {
-      if (!alive.current) return
-      setDrafting(false)
-      if (answer.message) setMessage((now) => (now.trim() ? now : (answer.message ?? '')))
-      else setDraftError(answer.error ?? SHIP_WORDS.fallback)
+      const typed = footOf(path).ship?.message ?? ''
+      change({
+        drafting: false,
+        ...(answer.message
+          ? { message: typed.trim() ? typed : answer.message }
+          : { draftError: answer.error ?? SHIP_WORDS.fallback }),
+      })
       field.current?.focus()
     })
     // Once, as the form opens.
@@ -102,20 +92,13 @@ export function ShipForm({
   const submit = async () => {
     if (!ready) return
     const text = message
-    setFrozen({ ...(base ? { base } : {}), ...(into ? { into } : {}) })
-    setDone([])
+    change({ plan: { ...(base ? { base } : {}), ...(into ? { into } : {}) }, done: [] })
     const result = await ship(
       { ...(base ? { branch: name.trim() } : {}), message: text, draft },
       place,
       request,
-      (now) => {
-        if (!alive.current) return
-        setStep(now)
-        setDone(steps.slice(0, steps.indexOf(now)))
-      },
+      (now) => change({ step: now, done: steps.slice(0, steps.indexOf(now)) }),
     )
-    if (!alive.current) return
-    setStep(null)
     onDone(result, text)
   }
 
@@ -151,7 +134,7 @@ export function ShipForm({
             spellCheck={false}
             autoComplete="off"
             readOnly={busy}
-            onChange={(e) => setName(e.target.value.replace(/\s+/g, '-'))}
+            onChange={(e) => change({ name: e.target.value.replace(/\s+/g, '-') })}
             onKeyDown={keys}
           />
         ) : (
@@ -176,7 +159,7 @@ export function ShipForm({
         aria-label={SHIP_WORDS.message}
         spellCheck
         readOnly={busy || drafting}
-        onChange={(e) => setMessage(e.target.value)}
+        onChange={(e) => change({ message: e.target.value })}
         onKeyDown={keys}
       />
       {draftError && !message.trim() && (
@@ -206,7 +189,7 @@ export function ShipForm({
             role="switch"
             aria-checked={draft}
             className="f-commit-switch yl-hov"
-            onClick={() => setDraft((on) => !on)}
+            onClick={() => change({ draft: !draft })}
           >
             <span className="yl-switch" data-on={draft ? '' : undefined} aria-hidden />
             {SHIP_WORDS.asDraft}

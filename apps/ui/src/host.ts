@@ -4,6 +4,7 @@ import type {
   DesktopBridge,
   FileEntry,
   HostMessage,
+  PatchExtras,
   SimAction,
   SimInput,
   SimDevice,
@@ -206,13 +207,17 @@ export async function listAllFiles(path: string): Promise<{ files: string[]; tru
 
 export type FileView = Omit<Extract<HostMessage, { type: 'fs.file' }>, 'type' | 'id'>
 
-export async function readFile(path: string): Promise<FileView> {
+/** `since`: only when the file is another than at that `mtime` (else `unchanged`, no text). */
+export async function readFile(path: string, since?: number): Promise<FileView> {
   if (!host.available) return { path, kind: 'missing', size: 0 }
   const {
     type: _type,
     id: _id,
     ...file
-  } = await request((id) => ({ type: 'fs.read', id, path }), 'fs.file')
+  } = await request(
+    (id) => ({ type: 'fs.read', id, path, ...(since === undefined ? {} : { since }) }),
+    'fs.file',
+  )
   return file
 }
 
@@ -224,12 +229,20 @@ const done = async (make: (id: string) => ClientMessage): Promise<Done> => {
   return answer
 }
 
-export const writeFile = (path: string, text: string, mtime?: number) =>
-  done((id) =>
-    mtime === undefined
-      ? { type: 'fs.write', id, path, text }
-      : { type: 'fs.write', id, path, text, mtime },
-  )
+export const writeFile = (
+  path: string,
+  text: string,
+  mtime?: number,
+  encoding?: FileView['encoding'],
+) =>
+  done((id) => ({
+    type: 'fs.write',
+    id,
+    path,
+    text,
+    ...(mtime === undefined ? {} : { mtime }),
+    ...(encoding ? { encoding } : {}),
+  }))
 
 export const createEntry = (path: string, dir: boolean) =>
   done((id) => ({ type: 'fs.create', id, path, dir }))
@@ -267,16 +280,17 @@ export async function readChanges(path: string): Promise<Changes> {
 /** Starts a repository (branch main) in a folder that is in none. */
 export const startRepository = (path: string) => done((id) => ({ type: 'git.init', id, path }))
 
-export async function readPatch(
-  root: string,
-  change: Change,
-): Promise<{ patch: string | null; truncated?: boolean }> {
+/** A file's diff: null for a binary one; empty with `nothing` when there are no lines to show,
+    and empty without it when it isn't read. */
+export type Patch = { patch: string | null; truncated?: boolean } & PatchExtras
+
+export async function readPatch(root: string, change: Change): Promise<Patch> {
   if (!host.available) return { patch: '' }
-  const { patch, truncated } = await request(
+  const { patch, truncated, nothing } = await request(
     (id) => ({ type: 'git.diff', id, root, change }),
     'git.patch',
   )
-  return truncated ? { patch, truncated } : { patch }
+  return { patch, ...(truncated ? { truncated } : {}), ...(nothing ? { nothing } : {}) }
 }
 
 export async function listPorts(): Promise<{ port: number; command: string }[]> {

@@ -27,11 +27,12 @@ export type GitOptions = {
   userAction?: boolean
   /** On top of the app's own environment; undefined removes a variable. */
   env?: Readonly<Record<string, string | undefined>>
-  /** The whole process tree is stopped at this limit. */
+  /** The whole process tree is stopped at this limit (20 seconds unless told). */
   timeoutMs?: number
   /**
-   * In place of `timeoutMs`, for a command nobody can say the length of (a clone with
-   * `--progress`): it is stopped once it has printed nothing for this long.
+   * It is also stopped once it has printed nothing for this long (a push reports its progress).
+   * Without a `timeoutMs` beside it there is no other limit: for a command nobody can say the
+   * length of (a clone with `--progress`).
    */
   quietMs?: number
   /** Aborted, the whole process tree is stopped too (a clone's index-pack and remote helper). */
@@ -347,7 +348,7 @@ function collect(
   silentMs?: number,
 ): Promise<GitOutput<Buffer>> {
   const { quietMs } = options
-  const timeoutMs = quietMs ?? options.timeoutMs ?? TIMEOUT_MS
+  const timeoutMs = options.timeoutMs ?? (quietMs === undefined ? TIMEOUT_MS : undefined)
   const maxBuffer = options.maxBuffer ?? STDOUT_LIMIT
   const name = `git ${args[commandIndex(args)] ?? ''}`.trim()
   return new Promise((resolve, reject) => {
@@ -361,14 +362,15 @@ function collect(
       settled = true
       clearTimeout(silence)
       clearTimeout(timer)
+      clearTimeout(quiet)
       options.signal?.removeEventListener('abort', callOff)
     }
-    const stop = (error: GitError) => {
+    const stop = (error: GitError, silent = false) => {
       if (settled) return
       settle()
       const answer = () => {
         const running = child.pid && child.exitCode === null && child.signalCode === null
-        const removed = options.signal?.aborted || quietMs !== undefined
+        const removed = options.signal?.aborted || silent
         // A slow taskkill outlives killTree's wait, and git writes on until it is through.
         if (removed && running) child.once('close', () => reject(error))
         else reject(error)
@@ -387,32 +389,22 @@ function collect(
               void killTree(child).catch(() => undefined)
               reject(new SilentGitError(`${name} printed nothing`, null, '', '', true))
             },
-            Math.min(silentMs, timeoutMs),
+            Math.min(silentMs, timeoutMs ?? silentMs),
           )
-    const timer = setTimeout(() => {
-      const seconds = Math.round(timeoutMs / 1000)
-      stop(
-        new GitError(
-          quietMs === undefined
-            ? `${name} did not finish within ${seconds} seconds`
-            : `${name} printed nothing for ${seconds} seconds`,
-          null,
-          words(),
-          Buffer.concat(stdout),
-          true,
-        ),
-      )
-    }, timeoutMs)
-    const heard = () => {
-      if (quietMs !== undefined) timer.refresh()
-    }
+    const late = (what: string, ms: number, silent = false) =>
+      setTimeout(() => {
+        const message = `${name} ${what} ${Math.round(ms / 1000)} seconds`
+        stop(new GitError(message, null, words(), Buffer.concat(stdout), true), silent)
+      }, ms)
+    const timer = timeoutMs === undefined ? undefined : late('did not finish within', timeoutMs)
+    const quiet = quietMs === undefined ? undefined : late('printed nothing for', quietMs, true)
     const callOff = () =>
       stop(new GitError(`${name} was called off`, null, words(), Buffer.concat(stdout)))
     options.signal?.addEventListener('abort', callOff, { once: true })
     if (options.signal?.aborted) callOff()
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
-      heard()
+      quiet?.refresh()
       size += chunk.length
       stdout.push(chunk)
       if (size > maxBuffer)
@@ -426,7 +418,7 @@ function collect(
     })
     child.stderr.on('data', (chunk: Buffer) => {
       if (settled) return
-      heard()
+      quiet?.refresh()
       said += chunk.length
       stderr.push(chunk)
       while (said - stderr[0]!.length >= STDERR_KEPT) said -= stderr.shift()!.length

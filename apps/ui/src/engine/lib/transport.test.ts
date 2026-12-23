@@ -243,6 +243,16 @@ describe('Transport', () => {
     ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
     ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
     [
+      'a commit, with its hooks',
+      1,
+      (to) =>
+        to.request('workspace.commit', {
+          projectPath: '/repo',
+          message: 'x',
+          includeUntracked: true,
+        }),
+    ],
+    [
       'three runs, made one after another',
       3,
       (to) => {
@@ -277,6 +287,20 @@ describe('Transport', () => {
       transport.close()
     },
   )
+
+  it('waits longer for a push than the server lets one go on', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('workspace.push', { projectPath: '/repo' }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
+    transport.close()
+  })
 
   it('marks a sent mutation as uncertain after its deadline and never repeats it', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')

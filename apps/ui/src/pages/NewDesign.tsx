@@ -116,6 +116,7 @@ import {
   type PanelState,
   type TabId,
 } from '../RightPanel'
+import { askToClose, paneKey } from '../panel/leave'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
@@ -704,9 +705,17 @@ export function NewDesign() {
   }
 
   const closeTool = (tab: TabId) => {
-    const at = panel.tabs.indexOf(tab)
-    const tabs = panel.tabs.filter((one) => one !== tab)
-    keepPanel({ tabs, pane: panel.pane === tab ? (tabs[at] ?? tabs[at - 1] ?? null) : panel.pane })
+    const { on } = pages
+    const close = () =>
+      setPages((was) => {
+        const had = was.tabs.find((one) => one.id === on)?.panel ?? SHUT
+        const at = had.tabs.indexOf(tab)
+        const tabs = had.tabs.filter((one) => one !== tab)
+        const pane = had.pane === tab ? (tabs[at] ?? tabs[at - 1] ?? null) : had.pane
+        return withPanel(was, on, { tabs, pane })
+      })
+    if (askToClose(paneKey(on, tab), close)) showPane(tab)
+    else close()
   }
 
   const toolKey = (tool: PaneId) => {
