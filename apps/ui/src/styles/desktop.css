@@ -8516,9 +8516,16 @@ button.yl-usage__use {
 
 /* The one number here that asks for something: it is as strong as a name. */
 .nd-nav__count {
+  /* In line with the times of the chats under it. */
+  margin-right: -5px;
   margin-left: auto;
   color: var(--nd-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* Nothing waits: its sign is as quiet as the others in the list. */
+.nd-nav__item:not(:has(> .nd-nav__count)) .yl-mark-waiting {
+  color: inherit;
 }
 
 /* The designer's "Use a reset" (ResetButton.tsx). */
