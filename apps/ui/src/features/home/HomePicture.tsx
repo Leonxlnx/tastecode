@@ -6,10 +6,11 @@ import { bandSteps, css, rampOf, type HomeColours, type Tone } from './palette'
 import '../../styles/features/home.css'
 
 /** The page in a window of this size, scaled down to the picture's width: whole, or beside the
-    window's sidebar (features/themes/ThemePicture.tsx). */
+    window's sidebar (features/themes/ThemePicture.tsx). A cell is two pixels of the picture: as
+    fine as it can be and still be seen. */
 const PAGES = {
-  whole: { width: 1600, height: 1000, box: 150 },
-  beside: { width: 1280, height: 888, box: 150 },
+  whole: { width: 1600, height: 1000, box: 150, cell: 8.14 },
+  beside: { width: 1280, height: 888, box: 150, cell: 18 },
 } as const
 type Shape = keyof typeof PAGES
 const layoutsOf = (shape: Shape) => {
@@ -18,8 +19,6 @@ const layoutsOf = (shape: Shape) => {
 }
 const LAYOUTS = { whole: layoutsOf('whole'), beside: layoutsOf('beside') }
 
-/** A cell there, so that it is about three pixels of the picture. */
-const CELL = 18
 /** How long the titles are, of the box's width. */
 const LONG = [0.86, 0.6, 0.72, 0.46, 0.58]
 const LONG_NAME = [0.6, 0.34, 0.42, 0.28, 0.38]
@@ -27,12 +26,14 @@ const LONG_NAME = [0.6, 0.34, 0.42, 0.28, 0.38]
 function Bands({
   layout,
   height,
+  cell,
   colours,
   look,
   open,
 }: {
   layout: HomeLayout
   height: number
+  cell: number
   colours: HomeColours
   look: HomeLook
   open: boolean
@@ -59,7 +60,7 @@ function Bands({
             peak: (bare ? 8.6 : 13.4) - band.index * 0.2,
             steps,
             below: height - layout.cy,
-            cell: CELL * (colours.grain ?? 1),
+            cell: cell * (colours.grain ?? 1),
             open: open && !bare,
           }}
           layout={layout}
@@ -84,13 +85,20 @@ export function HomePicture({
   open: boolean
   shape?: Shape
 }) {
-  const { width, height, box } = PAGES[shape]
+  const { width, height, box, cell } = PAGES[shape]
   const layout = LAYOUTS[shape][look]
   const quiet = look === 'quiet'
   return (
     <span className="f-home-mini__page" data-shape={shape} style={{ width, height }} aria-hidden>
       {(!quiet || !open) && (
-        <Bands layout={layout} height={height} colours={colours} look={look} open={open} />
+        <Bands
+          layout={layout}
+          height={height}
+          cell={cell}
+          colours={colours}
+          look={look}
+          open={open}
+        />
       )}
       {layout.bands.map((band, i) => {
         const high = quiet ? (i ? 16 : 38) : band.title * 0.5

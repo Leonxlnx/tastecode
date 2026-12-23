@@ -926,8 +926,8 @@ button.f-home__act[data-fill]:hover {
 
 .f-home-mini__box {
   border-radius: 28px;
-  background: var(--f-mini-box, color-mix(in srgb, var(--nd-text) 13%, var(--nd-main-bg)));
-  box-shadow: 0 0 0 3px var(--f-mini-edge, transparent);
+  background: var(--f-mini-box, var(--yl-paper));
+  box-shadow: 0 0 0 3px var(--f-mini-edge, var(--th-prompt-edge, var(--yl-edge)));
 }
 
 .f-home-mini__box::after {

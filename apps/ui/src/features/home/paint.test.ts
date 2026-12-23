@@ -196,6 +196,8 @@ describe('a band’s colours', () => {
       for (let index = 0; index < 5; index++) {
         const flat = (tone: Tone, lit = false) => chroma(bandSteps(colours, index, tone, lit)[0]!)
         const name = `${colours.name} ${index}`
+        // Black and white has none to keep.
+        if (flat('rest') < 0.001) continue
         // Near white there is less colour to be had.
         const least = name.includes('light') ? 0.45 : 0.72
         expect(flat('start'), name).toBeGreaterThan(flat('rest') * least)
