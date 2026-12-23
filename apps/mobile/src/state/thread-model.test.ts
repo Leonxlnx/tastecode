@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
-import { ThreadModel } from './thread-model'
+import { modelFrom, ThreadModel, type HistoryEntry } from './thread-model'
 
 const turn = (id: string, createdAt = 1): DomainEvent => ({
   type: 'turn.started',
@@ -121,6 +121,32 @@ describe('thread model', () => {
     expect(model.view().items.map((entry) => entry.id)).toEqual(['old', 'new'])
     model.apply({ type: 'item.delta', turnId: 'turn-1', itemId: 'new', textDelta: 'x' })
     expect(model.view().items[1]?.text).toBe('b')
+  })
+
+  it('puts a turn that is on two pages together', () => {
+    const log = (events: DomainEvent[]): HistoryEntry[] =>
+      events.map((event, index) => ({ seq: index + 1, event }))
+    const step = (id: string, status: Item['status'] = 'completed'): DomainEvent => ({
+      type: status === 'started' ? 'item.started' : 'item.completed',
+      item: item({ id, type: 'command', status, text: id }),
+    })
+    const prompt: DomainEvent = {
+      type: 'item.completed',
+      item: item({ id: 'ask', role: 'user', status: 'completed', text: 'Do it all' }),
+    }
+    const end: DomainEvent = { type: 'turn.completed', turnId: 'turn-1', status: 'completed' }
+    const model = modelFrom(log([turn('turn-1'), step('late'), end]), log([prompt]))
+    const ids = () => model.view().items.map((entry) => entry.id)
+    // The prompt stands above the steps it asked for until its own page is there.
+    expect(ids()).toEqual(['ask', 'late'])
+    model.prepend(modelFrom(log([turn('turn-1'), step('middle', 'started')]), log([prompt])))
+    expect(ids()).toEqual(['ask', 'middle', 'late'])
+    // The turn has ended, whatever the older page still holds open.
+    expect(model.view().items[1]).toMatchObject({ id: 'middle', status: 'completed' })
+    model.prepend(
+      modelFrom(log([turn('turn-0'), step('before'), turn('turn-1'), prompt, step('first')])),
+    )
+    expect(ids()).toEqual(['before', 'ask', 'first', 'middle', 'late'])
   })
 
   it('records the model the provider reports working with', () => {

@@ -1,14 +1,10 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { z } from 'zod'
+import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { takeSnapshot } from './checkpoint.js'
 import { ownershipRefusal } from './git-ownership.js'
-import { listWorkspaceBranches } from './workspace.js'
-import { gitEnvironment } from './git-environment.js'
-
-const run = promisify(execFile)
+import { CHECKOUT_TIMEOUT_MS, listWorkspaceBranches } from './workspace.js'
 
 /** Larger uncommitted changes stay where they are; the new chat is told where. */
 const MAX_CARRIED_PATCH_BYTES = 64 * 1024 * 1024
@@ -72,6 +68,7 @@ export async function createWorktree(
   threadId: string,
   root: string,
   baseRef?: string,
+  timeoutMs = CHECKOUT_TIMEOUT_MS,
 ): Promise<Worktree> {
   // Git refuses another user's repository with the same failure as a folder
   // that is none, so its stderr tells the two apart.
@@ -91,15 +88,44 @@ export async function createWorktree(
   // worktrees whose directory is already gone.
   await git(repoPath, ['worktree', 'prune'])
 
-  const result = await gitOrThrow(repoPath, [
-    'worktree',
-    'add',
-    '-b',
-    branch,
-    target,
-    baseRef === undefined ? 'HEAD' : `refs/heads/${baseRef}`,
-  ])
-  if (result instanceof Error) throw result
+  const newFolder = !existsSync(target)
+  const newBranch = await isMissingRef(repoPath, `refs/heads/${branch}`)
+  const until = Date.now() + timeoutMs
+  const added = await gitOrThrow(
+    repoPath,
+    [
+      'worktree',
+      'add',
+      '--no-checkout',
+      '-b',
+      branch,
+      target,
+      baseRef === undefined ? 'HEAD' : `refs/heads/${baseRef}`,
+    ],
+    timeoutMs,
+  )
+  // The files come from a git started in the new checkout. `worktree add` would start that one
+  // itself, and a config that includes other files there (`includeIf` with the branch or the
+  // checkout's git folder) could name programs the guard never saw in the project's folder.
+  const result =
+    added instanceof Error
+      ? added
+      : await gitOrThrow(
+          target,
+          ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
+          Math.max(1, until - Date.now()),
+        )
+  if (result instanceof Error) {
+    // Half a checkout and its branch would stay for ever, one more with each try. Only what
+    // this call made goes: a folder or branch that was there before is someone's work.
+    if (newFolder) {
+      if (existsSync(target)) await deleteFolder(target).catch(() => undefined)
+      // Twice, because git locks a worktree while it fills it, and a stopped git leaves that.
+      await git(repoPath, ['worktree', 'remove', '--force', '--force', target])
+    }
+    if (newBranch) await git(repoPath, ['branch', '-D', branch])
+    throw result
+  }
 
   // A project opened at a repository subfolder keeps that scope in its
   // checkout. A folder the commit does not contain falls back to the root.
@@ -132,8 +158,8 @@ export async function carryUncommittedChanges(
     // working tree with its untracked files, as a commit whose parent is HEAD.
     const snapshot = await takeSnapshot(from)
     if (snapshot.clean) return undefined
-    const { stdout: patch } = await run(
-      'git',
+    // Bytes, not text: a file in another encoding must arrive unchanged.
+    const { stdout: patch } = await runGitBytes(
       [
         'diff',
         '--binary',
@@ -146,27 +172,14 @@ export async function carryUncommittedChanges(
         `${snapshot.commit}^`,
         snapshot.commit,
       ],
-      // Bytes, not text: a file in another encoding must arrive unchanged.
-      {
-        cwd: from,
-        env: gitEnvironment(),
-        windowsHide: true,
-        timeout: 60_000,
-        maxBuffer: maxPatchBytes,
-        encoding: 'buffer',
-      },
+      { cwd: from, timeoutMs: 60_000, maxBuffer: maxPatchBytes },
     )
     if (patch.length === 0) return undefined
-    await new Promise<void>((resolve, reject) => {
-      // Plain apply: the working tree only, so nothing is staged in the new checkout.
-      const child = execFile(
-        'git',
-        ['apply', '--binary', '--whitespace=nowarn', '-'],
-        { cwd: to.path, env: gitEnvironment(), windowsHide: true, timeout: 60_000 },
-        (error) => (error ? reject(error) : resolve()),
-      )
-      child.stdin?.on('error', reject)
-      child.stdin?.end(patch)
+    // Plain apply: the working tree only, so nothing is staged in the new checkout.
+    await runGit(['apply', '--binary', '--whitespace=nowarn', '-'], {
+      cwd: to.path,
+      timeoutMs: 60_000,
+      input: patch,
     })
     return { carried: true }
   } catch (error) {
@@ -179,15 +192,35 @@ export async function carryUncommittedChanges(
  *
  * `force` is the user answering "yes, discard it" — never a default, and never
  * something we decide for them.
+ *
+ * `begun` says that an earlier removal of this very path started, after the same check. Git
+ * forgets a worktree even when it could not delete all of it (a file still open on Windows)
+ * and then refuses to remove what is left, for good; only then is the rest deleted here.
  */
-export async function removeWorktree(worktree: Worktree, force = false): Promise<void> {
+export async function removeWorktree(
+  worktree: Worktree,
+  force = false,
+  begun = false,
+): Promise<void> {
+  if (begun && (await isLeftover(worktree))) return deleteFolder(worktree.path)
   if (!force && (await hasUncommittedChanges(worktree.path))) {
     throw new WorktreeDirty(worktree.path)
   }
 
-  const args = ['worktree', 'remove', worktree.path]
-  if (force) args.push('--force')
-  const removed = await gitOrThrow(worktree.repoPath, args)
+  // Without it git cannot delete paths over 260 characters on Windows (node_modules/.pnpm).
+  const args = ['-c', 'core.longpaths=true', 'worktree', 'remove', worktree.path]
+  // Git takes a checkout with submodules apart only when forced. The check above has just
+  // looked into those too.
+  const forced = force || (await hasSubmodules(worktree.path))
+  if (forced) args.push('--force')
+  const known = await isRegistered(worktree)
+  // Unforced, git runs a status of its own in the checkout, under the settings that hold there.
+  const removed = await gitOrThrow(
+    worktree.repoPath,
+    args,
+    CHECKOUT_TIMEOUT_MS,
+    forced ? undefined : worktree.path,
+  )
 
   // The directory can already be gone — a manual delete, a cleaned temp dir.
   // git then refuses, but the outcome the caller wanted is already true.
@@ -198,7 +231,11 @@ export async function removeWorktree(worktree: Worktree, force = false): Promise
   // my work" to the discard prompt could lose it anyway — the exact opposite
   // of what this file promises.
   if (removed instanceof Error) {
-    if (existsSync(worktree.path)) throw removed
+    if (existsSync(worktree.path)) {
+      // It was git's a moment ago and no longer is: git began and could not finish.
+      if (!known || !(await isLeftover(worktree))) throw removed
+      await deleteFolder(worktree.path)
+    }
     await git(worktree.repoPath, ['worktree', 'prune'])
   }
 
@@ -207,17 +244,101 @@ export async function removeWorktree(worktree: Worktree, force = false): Promise
   // scaffolding.
 }
 
+/** Whether the folder is still there and git certainly no longer knows it as a worktree. */
+export async function isLeftover(worktree: Worktree): Promise<boolean> {
+  return existsSync(worktree.path) && (await isRegistered(worktree)) === false
+}
+
+/** Whether git has this path as one of the repository's worktrees; undefined: it did not say. */
+async function isRegistered(worktree: Worktree): Promise<boolean | undefined> {
+  const listed = await git(worktree.repoPath, ['worktree', 'list', '--porcelain'])
+  if (listed === undefined) return undefined
+  const wanted = comparable(worktree.path)
+  return listed
+    .split(/\r?\n/)
+    .some((line) => line.startsWith('worktree ') && comparable(line.slice(9)) === wanted)
+}
+
+/** One spelling for a folder: links, 8.3 names, slashes and, on Windows, case. */
+function comparable(folder: string): string {
+  let real = path.resolve(folder)
+  try {
+    real = realpathSync.native(real)
+  } catch {
+    // Not there: compared as it is written.
+  }
+  return process.platform === 'win32' ? real.toLowerCase() : real
+}
+
+/** What another program holds open on Windows is often free a moment later. */
+async function deleteFolder(folder: string): Promise<void> {
+  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+}
+
+/** Only git's own "there is none" (exit 1) counts; when it cannot say, the ref may exist. */
+async function isMissingRef(repoPath: string, ref: string): Promise<boolean> {
+  return runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: repoPath }).then(
+    () => false,
+    (error: unknown) => error instanceof GitError && error.code === 1,
+  )
+}
+
+async function submoduleFolders(checkout: string): Promise<string[] | undefined> {
+  const listed = await git(checkout, ['ls-files', '--stage', '-z', '--', ':/'])
+  return listed
+    ?.split('\0')
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => path.join(checkout, entry.slice(entry.indexOf('\t') + 1)))
+}
+
+async function hasSubmodules(checkout: string): Promise<boolean> {
+  if (!existsSync(checkout)) return false
+  if ((await submoduleFolders(checkout))?.length) return true
+  // One the branch no longer has can still keep its repository here, and git refuses then too.
+  const modules = await git(checkout, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-path',
+    'modules',
+  ])
+  return modules !== undefined && existsSync(modules)
+}
+
+/**
+ * Whether a submodule holds commits no remote has. A private checkout keeps its submodules'
+ * repositories inside itself, so they go with it, unlike the commits of its own branch.
+ */
+async function hasUnpushedSubmodules(checkout: string): Promise<boolean> {
+  const folders = await submoduleFolders(checkout)
+  if (folders === undefined) return true
+  for (const folder of folders) {
+    if (!existsSync(path.join(folder, '.git'))) continue
+    const only = await git(folder, [
+      'rev-list',
+      '-n',
+      '1',
+      'HEAD',
+      '--branches',
+      '--not',
+      '--remotes',
+    ])
+    if (only !== '' || (await hasUnpushedSubmodules(folder))) return true
+  }
+  return false
+}
+
 export async function hasUncommittedChanges(worktreePath: string): Promise<boolean> {
   // A checkout that is not there holds nothing to lose. Asking git about a
   // missing cwd fails, and without this the user would be warned about losing
   // work in a directory that no longer exists.
   if (!existsSync(worktreePath)) return false
-  const status = await git(worktreePath, ['status', '--porcelain'])
+  // Work inside a submodule counts too, whatever the repository's settings hide.
+  const status = await git(worktreePath, ['status', '--porcelain', '--ignore-submodules=none'])
   // `git` swallows every other failure into undefined — a timeout, a missing
   // git, a corrupt index. Reading that as "clean" would green-light a
   // destructive removal on no evidence, so unknown counts as dirty.
-  if (status === undefined) return true
-  return status !== ''
+  if (status !== '') return true
+  return hasUnpushedSubmodules(worktreePath)
 }
 
 /**
@@ -241,12 +362,7 @@ function short(threadId: string): string {
 
 async function git(cwd: string, args: string[]): Promise<string | undefined> {
   try {
-    const { stdout } = await run('git', args, {
-      cwd,
-      env: gitEnvironment(),
-      windowsHide: true,
-      timeout: 15000,
-    })
+    const { stdout } = await runGit(args, { cwd, timeoutMs: 15_000 })
     return stdout.trim()
   } catch {
     return undefined
@@ -254,32 +370,31 @@ async function git(cwd: string, args: string[]): Promise<string | undefined> {
 }
 
 /** Like `git`, but returns the failure so a caller can report what went wrong. */
-async function gitOrThrow(cwd: string, args: string[]): Promise<string | Error> {
+async function gitOrThrow(
+  cwd: string,
+  args: string[],
+  timeoutMs = 30_000,
+  checkout?: string,
+): Promise<string | Error> {
   try {
-    const { stdout } = await run('git', args, {
-      cwd,
-      env: gitEnvironment(),
-      windowsHide: true,
-      timeout: 30000,
-    })
+    const { stdout } = await runGit(args, { cwd, timeoutMs, ...(checkout ? { checkout } : {}) })
     return stdout.trim()
   } catch (error) {
-    const parsed = z.object({ stderr: z.string().optional() }).safeParse(error)
-    const stderr = parsed.success ? parsed.data.stderr : undefined
-    return new Error(stderr?.trim() || (error instanceof Error ? error.message : String(error)))
+    return new Error(reasonOf(error))
   }
 }
 
-/** Why changes could not be carried, for the log: git's own words where it gave any. */
+/** Git's own words where it gave any; one that ran out of time only said what it began. */
+function reasonOf(error: unknown): string {
+  const said = error instanceof GitError && !error.timedOut ? error.stderr.trim() : ''
+  return said || (error instanceof Error ? error.message : String(error))
+}
+
+/** Why changes could not be carried, for the log. */
 function carryFailure(error: unknown, maxPatchBytes: number): string {
-  const parsed = z
-    .object({ code: z.unknown().optional(), stderr: z.unknown().optional() })
-    .safeParse(error)
-  if (parsed.success && parsed.data.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+  if (error instanceof GitError && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
     const megabytes = maxPatchBytes / 1024 / 1024
     return `the changes are larger than ${megabytes >= 1 ? `${Math.round(megabytes)} MB` : `${maxPatchBytes} bytes`}`
   }
-  const stderr = parsed.success ? parsed.data.stderr : undefined
-  const said = typeof stderr === 'string' || Buffer.isBuffer(stderr) ? String(stderr).trim() : ''
-  return said || (error instanceof Error ? error.message : String(error))
+  return reasonOf(error)
 }

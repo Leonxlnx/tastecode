@@ -502,14 +502,14 @@ export function PageNotes({
             value={writing.words}
             onChange={(event) => setWriting({ ...writing, words: event.target.value })}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) {
+                event.stopPropagation()
+                return
+              }
               if (event.key === 'Escape') {
                 event.stopPropagation()
                 closeField()
-              } else if (
-                event.key === 'Enter' &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
+              } else if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
                 add()
               }

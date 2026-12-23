@@ -28,6 +28,19 @@ export function grokHistoryEvents(
   updates: RecordValue[],
   chat: RecordValue[],
 ) {
+  const steps = grokHistorySteps(session, updates, chat)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+/** The same a row at a time, for a caller with other work to do in between. */
+export function* grokHistorySteps(
+  session: ProviderHistorySession,
+  updates: RecordValue[],
+  chat: RecordValue[],
+): Generator<void, DomainEvent[]> {
   const replay = new Replay(session)
   const seen = new Set<string>()
   const backgroundTools = new Map<string, Item>()
@@ -42,6 +55,7 @@ export function grokHistoryEvents(
     }
   }
   for (const [index, row] of updates.entries()) {
+    yield
     const params = record(row.params),
       update = record(params.update),
       meta = record(params._meta)

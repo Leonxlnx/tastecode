@@ -568,7 +568,7 @@ export function SideChatPane({
                 aria-label="Search side chats"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
+                  if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
                   e.preventDefault()
                   if (query) setQuery('')
                   else setHistory(false)

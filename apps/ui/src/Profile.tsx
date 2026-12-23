@@ -794,6 +794,7 @@ export function Profile({
                   onChange={(e) => setDraft(e.target.value)}
                   onBlur={commit}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
                     if (e.key === 'Enter') nameField.current?.blur()
                     else if (e.key === 'Escape') {
                       e.preventDefault()

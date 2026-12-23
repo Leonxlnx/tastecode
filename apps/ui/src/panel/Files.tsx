@@ -338,7 +338,8 @@ export function FilesPane({ active }: PaneProps) {
     let alive = true
     void readChanges(root)
       .then((data) => {
-        if (!alive) return
+        // Git that gave no answer says nothing about the files: the letters stay as they are.
+        if (!alive || data.git === 'failed') return
         if (!data.repo) return setChanges(null)
         // git names its top folder with / on Windows too: keys are written one way.
         const files = new Map<string, Change['status']>()
@@ -1138,6 +1139,7 @@ function NameField({
             setError(null)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
             if (e.key === 'Enter') {
               e.preventDefault()
               void finish()
@@ -1487,7 +1489,7 @@ function FilterField({ value, onChange }: { value: string; onChange: (text: stri
         spellCheck={false}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
+          if (e.key === 'Escape' && value && !e.nativeEvent.isComposing) {
             e.preventDefault()
             e.stopPropagation()
             onChange('')

@@ -1,9 +1,17 @@
 import childProcess, { type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import os from 'node:os'
+import path from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
+
+// Outside every repository, so the one git started is the probe's own.
+const folder = mkdtempSync(path.join(os.tmpdir(), 'index-pipes-'))
+afterAll(() => rmSync(folder, { recursive: true, force: true }))
+const nextTurn = setImmediate
 
 function exitedGit() {
   const child = Object.assign(new EventEmitter(), {
@@ -13,9 +21,15 @@ function exitedGit() {
     stderr: new PassThrough(),
   })
   // Replace only the native spawn. The probe still uses its real process-ownership code.
-  vi.spyOn(childProcess, 'spawn').mockReturnValueOnce(child as unknown as ChildProcess)
+  const started = new Promise<void>((resolve) => {
+    vi.spyOn(childProcess, 'spawn').mockImplementationOnce(() => {
+      // The probe listens to the child by the next turn of the event loop.
+      nextTurn(resolve)
+      return child as unknown as ChildProcess
+    })
+  })
   syncBuiltinESMExports()
-  return child
+  return { child, started }
 }
 
 afterEach(() => {
@@ -26,8 +40,9 @@ afterEach(() => {
 
 it('closes inherited pipes when an exited Git misses the probe deadline', async () => {
   vi.useFakeTimers()
-  const child = exitedGit()
-  const probe = indexTrustsWorkingTree(process.cwd(), 25)
+  const { child, started } = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 25)
+  await started
   child.stdout.write('H tracked\0')
   child.emit('exit', 0, null)
   await vi.advanceTimersByTimeAsync(25)
@@ -44,8 +59,9 @@ it('closes inherited pipes when an exited Git misses the probe deadline', async 
 
 it('releases the deadline after an early pipe error without waiting for close', async () => {
   vi.useFakeTimers()
-  const child = exitedGit()
-  const probe = indexTrustsWorkingTree(process.cwd(), 25)
+  const { child, started } = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 25)
+  await started
   child.stderr.emit('error', new Error('pipe closed'))
   expect(await probe).toBe(false)
   expect(child.stdout.destroyed).toBe(true)
@@ -58,8 +74,9 @@ it.each([
   ['h hidden\0', false],
 ] as const)('drains trailing index flags after exit (%j)', async (tail, trusted) => {
   vi.useFakeTimers()
-  const child = exitedGit()
-  const probe = indexTrustsWorkingTree(process.cwd(), 25)
+  const { child, started } = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 25)
+  await started
   child.stdout.write('H tracked\0')
   child.emit('exit', 0, null)
   child.stdout.end(tail)
