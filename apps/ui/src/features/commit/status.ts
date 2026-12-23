@@ -105,7 +105,6 @@ export function statusOf(
   return { ...(checks ? { checks } : {}), ...(review ? { review } : {}) }
 }
 
-/** A fence the text can't close early: longer than any run of backticks in it. */
 const quoted = (check: PullRequestCheck) =>
   check.workflow && check.workflow !== check.name
     ? `"${check.name}" (${check.workflow})`
