@@ -706,7 +706,20 @@ describe('a file that can’t be read any more', () => {
     expect(note()).toBe('')
   })
 
-  it('has the words in the chat’s box also when you left the chat meanwhile', async () => {
+  it('leaves the box empty when it was all there was', async () => {
+    await draw()
+    await paste([gonePng('shot.png')])
+    await press('Enter')
+    expect(field.childNodes).toHaveLength(0)
+    expect(note()).toBe(
+      'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
+    )
+  })
+
+  it.each([
+    ['left', false],
+    ['left and opened again', true],
+  ])('gives the words back, and says why, in a chat you %s meanwhile', async (_how, again) => {
     await draw()
     await type('make it like this')
     const photo = png('shot.png')
@@ -715,11 +728,16 @@ describe('a file that can’t be read any more', () => {
     await paste([photo])
     await press('Enter')
     await act(async () => root.render(null))
+    if (again) await draw()
     fail(new Error('NotReadableError'))
     await wait()
-    await draw()
+    if (!again) await draw()
+    await wait()
     expect(field.textContent?.trim()).toBe('make it like this')
     expect(chips()).toHaveLength(0)
+    expect(notes()).toContain(
+      'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
+    )
     expect(said()).toEqual([])
   })
 })

@@ -84,9 +84,12 @@ export function handedBack(message: ChatDraftMessage) {
  * the box says over itself with them, until the next send.
  */
 export function handToBox(chat: string | null, parts: ChatPart[], note = '') {
-  if (parts.length === 0 && !note) return
+  // Blanks alone, left of a message that was only its files, are nothing to put in a box.
+  const blank = parts.every((part) => 'text' in part && !part.text.trim())
+  if (blank && !note) return
   const key = chat ?? NEW_CHAT
-  wait(key, { type: 'chat.draft', chat: key, parts, why: '', note })
+  const handed = { type: 'chat.draft', chat: key, parts: blank ? [] : parts, why: '' } as const
+  wait(key, note ? { ...handed, note } : handed)
 }
 
 /** The messages waiting for a box (`chat`: the chat's; none: New chat's), taken: once. */

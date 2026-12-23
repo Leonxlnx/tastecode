@@ -946,8 +946,15 @@ export function Composer({
   const takeBackUnread = (
     written: Node[],
     files: Map<number, Attachment>,
-    lost: readonly Attachment[],
+    { files: lost, rest }: Pick<UnreadFiles, 'files' | 'rest'>,
   ) => {
+    const names = lost.map((one) => one.name)
+    const box = field.current
+    if (!box) {
+      // The chat was left meanwhile: its box takes it, and says why, once it's drawn again.
+      letGo(files)
+      return handToBox(chat?.id ?? null, rest, unreadNote(names))
+    }
     const back = document.createElement('div')
     back.append(...written)
     for (const { id, preview } of lost) {
@@ -955,18 +962,9 @@ export function Composer({
       if (preview) URL.revokeObjectURL(preview)
       files.delete(id)
     }
-    setUnread(lost.map((one) => one.name))
-    const box = field.current
-    if (!box) {
-      // The chat was left meanwhile: its box has the message when it's drawn again.
-      const was = boxes.get(boxKey)
-      was?.box.append('\n\n', ...back.childNodes)
-      boxes.set(boxKey, {
-        box: was?.box ?? back,
-        files: new Map([...(was?.files ?? []), ...files]),
-      })
-      return
-    }
+    setUnread(names)
+    // It was those files alone: the blanks beside them are nothing to put back.
+    if (!saysSomething(partsOf(back))) return
     if (partsOf(box).length) box.append('\n\n')
     for (const [id, item] of files) {
       attachments.current.set(id, item)
@@ -1095,7 +1093,11 @@ export function Composer({
     const going = Promise.allSettled([message, before])
       .then(() => message)
       .then(go, (error: unknown) =>
-        takeBackUnread(typed, files, error instanceof UnreadFiles ? error.files : []),
+        takeBackUnread(
+          typed,
+          files,
+          error instanceof UnreadFiles ? error : { files: [], rest: [] },
+        ),
       )
     if (!chat) return
     reading.set(chat.id, going)
