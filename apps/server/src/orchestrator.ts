@@ -6296,7 +6296,8 @@ export class Orchestrator {
    * The edits card and its Undo read a turn's diff, which only some agents
    * report. For the others it is what changed in the checkout since the
    * checkpoint the turn started from, unless another chat wrote in the same
-   * checkout meanwhile: its changes would then count as this turn's.
+   * checkout meanwhile: its changes would then count as this turn's. Either way the folder is
+   * snapshotted once a turn that wrote files ends, which the next message builds on.
    */
   #noteTurnDiffFromCheckpoint(threadId: string, turnId: string): void {
     const start = this.#turnStartSnapshots.get(threadId)
@@ -6308,7 +6309,27 @@ export class Orchestrator {
     else this.#lastTurnWrittenPaths.delete(threadId)
     if (!start || !reported?.size) return
     const provider = this.#store.thread(threadId)?.provider
-    if (!provider || PROVIDER_CAPABILITIES[provider].turnDiffs) return
+    if (!provider) return
+    const track = (work: Promise<void>) => {
+      const build = work.finally(() => {
+        if (this.#turnDiffBuilds.get(threadId) === build) this.#turnDiffBuilds.delete(threadId)
+      })
+      this.#turnDiffBuilds.set(threadId, build)
+      this.#checkoutAccess.reading(start.repoPath, build)
+    }
+    if (PROVIDER_CAPABILITIES[provider].turnDiffs) {
+      // The restore point of the next message, now that nobody waits for it: with nothing
+      // changed until then, sending only confirms it (takeSnapshot). A prompt already in the
+      // queue takes its own at once.
+      if (!this.#hasQueuedTurns(threadId))
+        track(
+          takeSnapshot(start.repoPath).then(
+            () => undefined,
+            () => undefined,
+          ),
+        )
+      return
+    }
     if (this.#recordedTurnDiffs.get(threadId)?.turnId === turnId) return
     // Only the files the agent said it changed: the user may have edited
     // others meanwhile, and Undo must never revert those. A file changed only
@@ -6321,10 +6342,7 @@ export class Orchestrator {
       return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? [relative] : []
     })
     if (files.length === 0 || files.length > MAX_CHECKPOINT_TURN_DIFF_FILES) return
-    const build = this.#recordTurnDiffFromCheckpoint(threadId, turnId, start, files).finally(() => {
-      if (this.#turnDiffBuilds.get(threadId) === build) this.#turnDiffBuilds.delete(threadId)
-    })
-    this.#turnDiffBuilds.set(threadId, build)
+    track(this.#recordTurnDiffFromCheckpoint(threadId, turnId, start, files))
   }
 
   /**

@@ -11036,6 +11036,32 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('has the next restore point ready when a turn that wrote files ends', async () => {
+    const { orchestrator, sessions } = harness()
+    // Reports its own diff, so nothing else would read the folder at the turn's end.
+    const thread = await orchestrator.startThread('codex', repo)
+    sessions[0]!.turnIds.push('turn-1', 'turn-2')
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit(fileEdit('file.txt', 'turn-1'))
+    const snapshots = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/snapshots/'], {
+        cwd: repo,
+        windowsHide: true,
+      })
+        .toString()
+        .split('\n')
+        .filter(Boolean).length
+    expect(snapshots()).toBe(1)
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    await vi.waitFor(() => expect(snapshots()).toBe(2), { timeout: 60_000, interval: 200 })
+    // Nothing changed since, so the next message's restore point is that one.
+    await orchestrator.sendTurn(thread.id, 'go on')
+    expect(snapshots()).toBe(2)
+    await orchestrator.disposeAll()
+  })
+
   describe('undoing a turn in a file that is not UTF-8', () => {
     const latin1 = (text: string) => Buffer.from(text, 'latin1')
     const original = latin1('eins\nGr\u00fc\u00dfe\ncaf\u00e9\nvier\n')
