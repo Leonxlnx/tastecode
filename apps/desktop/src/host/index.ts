@@ -49,7 +49,7 @@ import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
 import { hostBackground } from './background'
 import { claudeSeat } from './seat'
-import { isFolder, TerminalEnds, TerminalShells, windowsBuild } from './terminals'
+import { busyTerminals, isFolder, TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 import { openInBrowser } from './tools'
 
 enableCompileCache()
@@ -452,19 +452,21 @@ function serve(port: MessagePortMain): void {
   ready()
 }
 
-/** Ends every window's terminals in a folder; settles once they are gone. */
-async function endWithin(folder: string): Promise<boolean> {
-  await Promise.all(shells.within(folder).map((term) => ends.end(term)))
-  return true
+/** What main asks: to end every window's terminals in a folder, or how many run a program. */
+async function answerTo(question: HostQuestion): Promise<number> {
+  if (question.type === 'busyTerminals') return busyTerminals(shells.running)
+  const inside = shells.within(question.folder)
+  await Promise.all(inside.map((term) => ends.end(term)))
+  return inside.length
 }
 
 process.parentPort.on('message', ({ data, ports }) => {
   // Main's own messages (luneri-host-supervisor.ts).
   const asked = data as { type?: 'shutdown' | 'connect' } | (HostQuestion & { seq: number })
   if (asked?.type === 'shutdown') return shutdown()
-  if (asked?.type === 'endTerminals') {
+  if (asked?.type === 'endTerminals' || asked?.type === 'busyTerminals') {
     const { seq } = asked
-    void endWithin(asked.folder).then((value) =>
+    void answerTo(asked).then((value) =>
       process.parentPort.postMessage({ type: 'answer', seq, value }),
     )
     return

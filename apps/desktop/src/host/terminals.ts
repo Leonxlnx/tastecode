@@ -98,6 +98,11 @@ export class TerminalShells {
     }
   }
 
+  /** Every terminal that runs. */
+  get running(): IPty[] {
+    return [...this.#open.keys()]
+  }
+
   /** The terminals opened in a folder or below it. */
   within(folder: string): IPty[] {
     return [...this.#open].filter(([, place]) => holds(folder, place)).map(([term]) => term)
@@ -118,6 +123,18 @@ export class TerminalShells {
     term.onExit(() => this.#open.delete(term))
     return term
   }
+}
+
+/**
+ * How many of these terminals run a program in front of their shell. Not known on Windows,
+ * where nobody asks: a closed window only hides there, and its terminals go on.
+ */
+export function busyTerminals(terms: IPty[], processes: Processes = processTable): number {
+  const rows = processes.inspect(terms.map(({ pid }) => pid))
+  return terms.filter(({ pid }) => {
+    const shell = ownedShell(rows, pid)
+    return shell !== undefined && shell.foreground > 1 && shell.foreground !== shell.group
+  }).length
 }
 
 /** How long each step of ending a terminal may take off Windows, from its start. */

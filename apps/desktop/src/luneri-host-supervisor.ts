@@ -24,7 +24,7 @@ export interface HostChild {
 }
 
 /** What main asks the host; it answers `{ type: 'answer', seq, value }`. */
-export type HostQuestion = { type: 'endTerminals'; folder: string }
+export type HostQuestion = { type: 'endTerminals'; folder: string } | { type: 'busyTerminals' }
 
 /** A page that asked for a port: its webContents, narrowed. */
 export interface PortTarget {
@@ -46,6 +46,8 @@ export const HOST_RESTART_WINDOW_MS = 60_000
 export const HOST_SHUTDOWN_GRACE_MS = 2_000
 /** How long a question waits for the host's answer. */
 export const HOST_ANSWER_MS = 7_000
+/** The same for one the person waits for, closing a window. */
+export const HOST_BUSY_ANSWER_MS = 2_000
 
 export type LuneriHostOptions = {
   launch: () => HostChild
@@ -92,8 +94,14 @@ export class LuneriHost {
     await this.ask({ type: 'endTerminals', folder })
   }
 
+  /** How many terminals run a program right now; none when the host does not say. */
+  async busyTerminals(): Promise<number> {
+    const count = await this.ask({ type: 'busyTerminals' }, HOST_BUSY_ANSWER_MS)
+    return typeof count === 'number' ? count : 0
+  }
+
   /** The host's answer; undefined when none runs, when it exits first, or after a while. */
-  private ask(question: HostQuestion): Promise<unknown> {
+  private ask(question: HostQuestion, within = HOST_ANSWER_MS): Promise<unknown> {
     const child = this.child
     if (!child || this.stopping) return Promise.resolve(undefined)
     const seq = ++this.asked
@@ -103,7 +111,7 @@ export class LuneriHost {
         this.answers.delete(seq)
         resolve(value)
       }
-      const timer = setTimeout(done, HOST_ANSWER_MS)
+      const timer = setTimeout(done, within)
       this.answers.set(seq, done)
       try {
         child.postMessage({ ...question, seq })

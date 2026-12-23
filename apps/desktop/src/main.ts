@@ -50,6 +50,7 @@ import {
 } from './attachment-preview.js'
 import { keepFilesOnThisComputer } from './app-requests.js'
 import { shouldHideWindowOnClose } from './background-lifecycle.js'
+import { CloseQuestion, closeWarning } from './close-question.js'
 import {
   createAppUpdateController,
   installsUpdateOnQuit,
@@ -949,12 +950,30 @@ function createWindow(): void {
   window.on('hide', closeSideChat)
   window.on('closed', closeSideChat)
 
+  const closeQuestion = new CloseQuestion({
+    busy: () => luneriHost?.busyTerminals() ?? Promise.resolve(0),
+    ask: async (programs) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning',
+        title: nativeAppName,
+        message: 'Close the window?',
+        detail: closeWarning(programs),
+        buttons: ['Close', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      return response === 0
+    },
+    close: () => {
+      if (!window.isDestroyed()) window.close()
+    },
+  })
   window.on('close', (event) => {
+    const hides = shouldHideWindowOnClose(process.platform, appIsQuitting)
+    if (!hides && !appIsQuitting && closeQuestion.holds(event)) return
     // Its tabs' pop-ups go with it, also when it only hides to the tray.
     browserPopups.closeAll(window)
-    closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
-      serverSupervisor?.stopComputerUse(),
-    )
+    closeMainWindow(hides, event, window, () => serverSupervisor?.stopComputerUse())
   })
   window.on('closed', () => {
     if (mainWindow === window) {

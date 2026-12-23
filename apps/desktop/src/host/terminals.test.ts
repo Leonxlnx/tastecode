@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { spawn, type IPty, type spawn as Spawn } from 'node-pty'
 import type { Processes } from '@harness/proc/terminal-processes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TerminalEnds, TerminalShells, windowsBuild } from './terminals'
+import { busyTerminals, TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 
 let exit = () => {}
 const term = {
@@ -122,6 +122,17 @@ function machine(ends: { hangup?: boolean; terminate?: boolean }) {
   } as IPty
   return { processes, term, signals }
 }
+
+it('counts the terminals that run a program, not those that wait at their prompt', () => {
+  const { processes, term } = machine({})
+  const waiting = { pid: 777 } as IPty
+  expect(busyTerminals([term, waiting], processes)).toBe(1)
+  const idle: Processes = {
+    ...processes,
+    inspect: (pids) => processes.inspect(pids).map((row) => ({ ...row, foreground: row.group })),
+  }
+  expect(busyTerminals([term], idle)).toBe(0)
+})
 
 describe('ending a terminal off Windows', () => {
   it('hangs up, and that is all for a program that ends with it', async () => {

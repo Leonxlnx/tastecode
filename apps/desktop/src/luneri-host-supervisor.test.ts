@@ -234,6 +234,19 @@ describe('LuneriHost terminals', () => {
     await waiting
   })
 
+  it('says how many terminals run a program, and none when the host does not know', async () => {
+    const { supervisor, hosts } = setup()
+    expect(await supervisor.busyTerminals()).toBe(0)
+    supervisor.start()
+    const two = supervisor.busyTerminals()
+    expect(hosts[0]!.messages.at(-1)!.message).toEqual({ type: 'busyTerminals', seq: 1 })
+    hosts[0]!.answer({ type: 'answer', seq: 1, value: 2 })
+    expect(await two).toBe(2)
+    const silent = supervisor.busyTerminals()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await silent).toBe(0)
+  })
+
   it('does not wait for a host that is gone or says nothing', async () => {
     const { supervisor, hosts } = setup()
     await supervisor.endTerminals('/trees/a')
