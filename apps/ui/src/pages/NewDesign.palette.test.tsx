@@ -17,7 +17,7 @@ vi.mock('../Palette', () => ({
   },
 }))
 vi.mock('../chat/store', async (real) => {
-  const chats = [{ id: 'old', title: 'An old chat', project: '/work/app', at: 1, state: 'idle' }]
+  const chats = [{ id: 'old', title: 'An old chat', cwd: '/work/app', at: 1, state: 'idle' }]
   return {
     ...(await real<typeof import('../chat/store')>()),
     useChats: () => chats,

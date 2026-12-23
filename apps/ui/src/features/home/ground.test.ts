@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import type { ThemeWallpaper } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { behindChats, groundOf } from './ground'

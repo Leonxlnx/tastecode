@@ -51,7 +51,7 @@
   /* While the page steps back: how much of the ground lies over a band, and what is left of the
      words. Dark words on a pale band need more of themselves to be read. */
   --f-veil: 0.52;
-  --f-back: 0.72;
+  --f-back: 0.79;
   /* The page has a face of its own, for its titles and for what stands under them. */
   --home-title: var(--font-geist);
   position: absolute;
@@ -66,7 +66,7 @@
 :root[data-theme='light'] .f-home {
   --f-ink: 20 20 24;
   --f-on-ink: #fff;
-  --f-back: 0.8;
+  --f-back: 0.9;
 }
 
 /* The drawing and the words on it. They go up together for a chat box that grew, as they are. */

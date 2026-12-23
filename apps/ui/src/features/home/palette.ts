@@ -143,6 +143,10 @@ const RAISE: Record<Tone, number> = {
   waiting: 0,
 }
 const LIT = 0.04
+/** On a page as dark as black the stair begins here: below it no two steps are told apart. */
+const DARK_FOOT = 0.17
+/** On a paler one the stair is lower, so that its top is still dark enough for white words. */
+const DARK_TOP = 0.462
 /** Ways to begin beside real chats: the same stair, a good deal closer to the page's ground. */
 const START = {
   dark: [0.15, 0.112, 0.076, 0.056, 0.038],
@@ -173,7 +177,9 @@ export function bandSteps(
   const stair = STAIR[dark ? 'dark' : 'light']
   const at = Math.min(index, 4)
   const level = tone === 'start' ? START[dark ? 'dark' : 'light'] : stair.light
-  let flat = ground[0] + way * (tone === 'bare' ? 0 : level[at]!)
+  const foot = dark ? Math.max(ground[0], DARK_FOOT) : ground[0]
+  const steep = dark ? Math.min(1, (DARK_TOP - foot) / stair.light[0]) : 1
+  let flat = tone === 'bare' ? ground[0] : foot + way * steep * level[at]!
   let chroma = C * stair.chroma[at]! * (tone === 'start' ? 0.62 : tone === 'news' ? 1.1 : 1)
   if (tone === 'bare') chroma = Math.min(C, Math.hypot(ground[1], ground[2]))
   if (tone === 'waiting') {
@@ -201,6 +207,7 @@ export function bandSteps(
         [1, pure, C * 1.25],
       ]
   return Array.from({ length: STEPS + 1 }, (_, step): Rgb => {
+    if (tone === 'bare' && !step) return colours.ground
     const t = step / STEPS
     const next = Math.max(
       1,

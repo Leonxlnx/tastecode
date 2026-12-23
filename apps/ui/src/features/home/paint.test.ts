@@ -153,7 +153,7 @@ describe('a band’s colours', () => {
             (tone === 'news' ? 1 : how.title[index]!) * (how === INK.dark ? dark! : light!)
           const name = `${colours.name} ${tone} ${index}`
           expect(contrast(over(ink, strength, band), band), name).toBeGreaterThan(4.5)
-          expect(contrast(over(ink, strength * how.small, band), band), name).toBeGreaterThan(3.9)
+          expect(contrast(over(ink, strength * how.small, band), band), name).toBeGreaterThan(4.5)
         }
   })
 
