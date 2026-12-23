@@ -466,7 +466,7 @@ export function leaveCrashedChat(id: string) {
 
 /** The server kept stopping: so are the chats that were read ahead, which nobody asked for. */
 export function leaveChatsAhead() {
-  for (const id of [...ahead]) leaveCrashedChat(id)
+  for (const id of ahead) leaveCrashedChat(id)
 }
 
 /** Counts a view of a chat until the answer is called. */
