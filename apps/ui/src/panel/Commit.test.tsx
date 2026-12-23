@@ -14,7 +14,11 @@ const engine = {
   sent: [] as ClientMessage[],
 }
 vi.mock('../host', () => ({
-  host: { engine: true, available: true },
+  host: {
+    engine: true,
+    available: true,
+    send: (message: ClientMessage) => void engine.sent.push(message),
+  },
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make(`ask-${engine.sent.length + 1}`)
     engine.sent.push(message)
@@ -49,6 +53,7 @@ vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { CommitBox, pullRequestFrom } = await import('./Commit')
 const { onPullRequestAsk } = await import('../features/commit/ask')
+const { forgetFeet } = await import('../features/commit/foot')
 
 const HASH = 'a'.repeat(40)
 const change = (file: string, added = 1) => ({
@@ -99,6 +104,8 @@ const state = (value: RepoState) => () => ({ state: value })
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  forgetFeet()
   engine.sent = []
   engine.answers = { 'repo.read': state({ branch: 'feature' }) }
   chats.current = null
@@ -731,5 +738,166 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     await draw(changes([]))
     await settle()
     expect(button('Ship')).toBeUndefined()
+  })
+})
+
+describe('the foot of a folder whose chat is off the card', () => {
+  const box = () => $<HTMLTextAreaElement>('.f-commit-box textarea')!
+  /** Another folder's chat comes on the card, or the panel closes. */
+  const leave = () => act(async () => root.render(null))
+  const back = async (data = changes()) => {
+    await draw(data)
+    await settle()
+  }
+  /** An answer that comes when it is let. */
+  const held = (type: string) => {
+    let answer: (value: Partial<HostMessage>) => void = () => {}
+    engine.answers[type] = () => new Promise((resolve) => (answer = resolve))
+    return (value: Partial<HostMessage>) => act(async () => answer(value))
+  }
+
+  it('keeps a typed message, over a restart too, until it is committed', async () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH })
+    await back()
+    await type(box(), 'Fix the thing\n\nAt length.')
+    await leave()
+    await back()
+    expect(box().value).toBe('Fix the thing\n\nAt length.')
+    await leave()
+    forgetFeet()
+    await back()
+    expect(box().value).toBe('Fix the thing\n\nAt length.')
+    await click(button('Commit 3 files'))
+    await settle()
+    await leave()
+    forgetFeet()
+    await back()
+    expect(box().value).toBe('')
+  })
+
+  it('keeps a drafted message only for the changes it is about', async () => {
+    engine.answers['repo.draft'] = () => ({ message: 'fix: keep the thing' })
+    await back()
+    await click(button('Draft'))
+    await settle()
+    await leave()
+    await back()
+    expect(box().value).toBe('fix: keep the thing')
+    await leave()
+    await back(changes([change('other.ts')]))
+    expect(box().value).toBe('')
+  })
+
+  it('keeps the pull request’s form and Ship’s', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', create: { branch: 'feature' } })
+    await back()
+    await click(button('Create PR'))
+    await type($<HTMLInputElement>('.f-commit-title')!, 'A title')
+    await type($<HTMLTextAreaElement>('.f-commit-form textarea')!, 'And why')
+    await leave()
+    forgetFeet()
+    await back()
+    expect($<HTMLInputElement>('.f-commit-title')!.value).toBe('A title')
+    expect($<HTMLTextAreaElement>('.f-commit-form textarea')!.value).toBe('And why')
+    await click(button('Cancel'))
+    await click(button('Ship'))
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-form textarea')!, 'Ship this')
+    await leave()
+    await back()
+    expect($<HTMLTextAreaElement>('.f-commit-form textarea')!.value).toBe('Ship this')
+  })
+
+  it('says on return what failed meanwhile, once', async () => {
+    engine.answers['repo.read'] = state({
+      branch: 'feature',
+      push: { ahead: 1, upstream: 'origin/feature' },
+    })
+    const answer = held('repo.push')
+    await back()
+    await click(button(/^Push/))
+    await leave()
+    await back()
+    // Still under way: it isn't started twice.
+    expect(button(/^Push/)?.disabled).toBe(true)
+    await leave()
+    await answer({ error: 'The remote hung up.' })
+    await settle()
+    await back()
+    expect($('[role=alert]')?.textContent).toBe('The remote hung up.')
+    expect(button(/^Push/)?.disabled).toBe(false)
+    await leave()
+    await settle()
+    await back()
+    expect($('[role=alert]')).toBeNull()
+  })
+
+  it('opens the pull request’s page only for who is still there', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', create: { branch: 'feature' } })
+    const answer = held('repo.pr')
+    const asked: unknown[] = []
+    const stop = onPullRequestAsk(() => asked.push(true))
+    await back()
+    await click(button('Create PR'))
+    await type($<HTMLInputElement>('.f-commit-title')!, 'A title')
+    await click($('.f-commit-form button[aria-label="Create"]'))
+    await leave()
+    await settle()
+    await answer({ pr: { repo: 'owner/app', number: 12, url: 'https://x.test/12' } } as never)
+    await settle()
+    expect(asked).toHaveLength(0)
+    await back()
+    expect($('.f-commit-done')?.textContent).toBe('Opened pull request #12Show')
+    expect($('.f-commit-form')).toBeNull()
+    stop()
+  })
+
+  it('ships to the end, and says what came of it', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
+    engine.answers['repo.push'] = () => ({ error: 'The remote hung up.' })
+    const answer = held('repo.commit')
+    await back()
+    await type(box(), 'Fix')
+    await click(button('Ship'))
+    await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+    await leave()
+    await back()
+    expect($('.f-ship-steps li[data-state=run]')?.textContent).toBe('Commit')
+    await leave()
+    await answer({ commit: HASH, branch: 'feature' } as never)
+    await settle()
+    await back()
+    expect([...$('[role=alert]')!.children].map((one) => one.textContent)).toEqual([
+      'Committed, but the push didn’t go through.',
+      'The remote hung up.',
+    ])
+    expect(box().value).toBe('')
+  })
+})
+
+describe('a commit or push that takes long', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const tick = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms))
+
+  it('can be stopped after a few seconds', async () => {
+    let answer: (value: Partial<HostMessage>) => void = () => {}
+    engine.answers['repo.commit'] = () => new Promise((resolve) => (answer = resolve))
+    await draw(changes())
+    await tick(0)
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Commit 3 files'))
+    await tick(1000)
+    expect(button('Stop')).toBeUndefined()
+    await tick(5000)
+    expect($('.f-commit-done')?.textContent).toBe('Still committing…Stop')
+    await click(button('Stop'))
+    expect(engine.sent.at(-1)).toEqual({ type: 'repo.stop', path: 'E:/work/app' })
+    expect(button('Stop')?.disabled).toBe(true)
+    await act(async () => answer({ error: 'Stopped.' }))
+    await tick(0)
+    expect(button('Stop')).toBeUndefined()
+    expect($('[role=alert]')?.textContent).toBe('Stopped.')
+    expect($<HTMLTextAreaElement>('.f-commit-box textarea')!.value).toBe('Fix')
   })
 })
