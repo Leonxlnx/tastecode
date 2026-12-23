@@ -111,12 +111,14 @@ import {
   attachmentOf,
   mentionFor,
   mentionTyped,
+  besideChip,
   caretAt,
   chipBeside,
   chipFor,
   endOf,
   foldOut,
   growIn,
+  inView,
   lineBefore,
   partsOf,
   replaceBefore,
@@ -679,6 +681,12 @@ export function Composer({
     if (go) form.current?.requestSubmit()
   }
 
+  /** Says why what was sent is still in the box; the box has room for one note. */
+  const stay = (why: string) => {
+    setParallelNote(null)
+    setStayed(why)
+  }
+
   /** Runs one of Yolren's own commands. `kept`: it stays in the box, and a note says why;
       null: the text is none of them. */
   const runOwn = (text: string): 'done' | 'kept' | null => {
@@ -688,7 +696,7 @@ export function Composer({
     if (name === 'clear') onCommand?.(name)
     else if (name === 'fork') {
       if (onCommand?.(name) === undefined) {
-        setStayed(CANT_FORK)
+        stay(CANT_FORK)
         return 'kept'
       }
     } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
@@ -746,7 +754,7 @@ export function Composer({
       const named = runner ? findModel(runner, rest) : undefined
       const id = runner && named ? pickerModel(runner.id, named.id) : null
       if (!id) {
-        setStayed(noModel(rest))
+        stay(noModel(rest))
         return 'kept'
       }
       setModel(id)
@@ -755,7 +763,7 @@ export function Composer({
     } else if (name === 'effort') {
       const named = inUse.efforts.find((one) => one === rest.trim().toLowerCase())
       if (!named) {
-        setStayed(noLevel(inUse.efforts))
+        stay(noLevel(inUse.efforts))
         return 'kept'
       }
       setEffort(named)
@@ -790,20 +798,21 @@ export function Composer({
     sync()
   }
 
-  const placeFor = (at?: Range | null) => {
+  /** Where you were typing in the box, or `at` (a drop at `x`): never inside a chip. */
+  const placeFor = (at?: Range | null, x?: number) => {
     const box = field.current!
     const inside = [at, caret.current].find(
       (range) => range && box.contains(range.commonAncestorContainer),
     )
-    return inside ? inside.cloneRange() : endOf(box)
+    return inside ? besideChip(inside.cloneRange(), x) : endOf(box)
   }
 
   /** Sets chips in where you were typing (or at `at`), a space on either side. */
-  const setIn = (added: Attachment[], at?: Range | null) => {
+  const setIn = (added: Attachment[], at?: Range | null, x?: number) => {
     const box = field.current
     if (!box) return
     if (added.length === 0) return
-    const range = placeFor(at)
+    const range = placeFor(at, x)
     range.deleteContents()
     const run = document.createDocumentFragment()
     const { before, after } = textAround(range)
@@ -824,16 +833,19 @@ export function Composer({
       const beside = { before: i === 0 && lead ? widthOf(lead) : 0, after: gap ? widthOf(gap) : 0 }
       growIn(chip, beside, i * 60)
     })
-    box.focus({ preventScroll: true })
-    const onward = document.createRange()
-    onward.setStartAfter(last)
-    onward.collapse(true)
-    caretAt(onward)
+    // Out of sight (a message handed back to it), the box leaves the caret where you type.
+    if (inView(box)) {
+      box.focus({ preventScroll: true })
+      const onward = document.createRange()
+      onward.setStartAfter(last)
+      onward.collapse(true)
+      caretAt(onward)
+    }
     sync()
   }
 
-  const attach = (files: Iterable<File>, at?: Range | null) =>
-    setIn([...files].map(attachmentOf), at)
+  const attach = (files: Iterable<File>, at?: Range | null, x?: number) =>
+    setIn([...files].map(attachmentOf), at, x)
   attachDropped.current = attach
 
   /** A file picked from the @ sheet: a chip in place of the @ and what was typed after it. */
@@ -920,7 +932,7 @@ export function Composer({
         void outgoing(rest, clearBox()).then((parts) => handToBox(opened, parts))
         return
       }
-      if (own === 'fork') return setStayed(CANT_FORK)
+      if (own === 'fork') return stay(CANT_FORK)
       // New chat's own box: the chat is new already.
       return takeName(after)
     }
@@ -1143,7 +1155,7 @@ export function Composer({
         if (!carriesFiles(e.dataTransfer.types)) return
         e.preventDefault()
         setDropping(false)
-        attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY))
+        attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY), e.clientX)
       }}
     >
       {statusOpen && (

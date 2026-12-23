@@ -461,3 +461,60 @@ describe('a paste', () => {
     expect(chips()).toHaveLength(1)
   })
 })
+
+describe('a file dropped on a chip', () => {
+  it.each([
+    ['its first half', -1, ['b.txt', 'a.txt']],
+    ['its second half', 1, ['a.txt', 'b.txt']],
+  ])('goes beside it, on %s', async (_where, clientX, order) => {
+    await draw()
+    await paste([new File(['a'], 'a.txt', { type: 'text/plain' })])
+    const over = document.createRange()
+    over.setStart(field.querySelector('.yl-inline__name')!.firstChild!, 1)
+    document.caretRangeFromPoint = () => over.cloneRange()
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(drop, {
+      clientX,
+      clientY: 0,
+      dataTransfer: { types: ['Files'], files: [new File(['b'], 'b.txt')] },
+    })
+    await act(async () => field.dispatchEvent(drop))
+    expect(chips().map((chip) => chip.textContent)).toEqual(order)
+    expect(field.querySelector('.yl-inline .yl-inline')).toBeNull()
+    await press('Enter')
+    expect(messages()[0]?.parts.filter((part) => 'file' in part)).toHaveLength(2)
+  })
+})
+
+describe('a message handed back to a box out of sight', () => {
+  it('leaves the caret where you type', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <div className="aside" inert>
+            <Composer chat={chatOf({ id: 'chat-a' })} info={info} />
+          </div>
+          <div className="up">
+            <Composer chat={chatOf({ id: 'chat-b' })} info={info} />
+          </div>
+        </>,
+      ),
+    )
+    await tell({ type: 'agents.state', complete: true, agents: [agent] })
+    field = shell.querySelector<HTMLElement>('.up .yl-chat__field')!
+    field.focus()
+    await type('typing here')
+    await act(async () =>
+      handedBack({
+        type: 'chat.draft',
+        chat: 'chat-a',
+        parts: [{ text: 'look ' }, { image: { name: 'a.png', mime: 'image/png', data: 'AAAA' } }],
+        why: 'No.',
+      }),
+    )
+    const aside = shell.querySelector('.aside .yl-chat__field')!
+    expect(aside.textContent).toContain('look ')
+    expect(aside.querySelectorAll('.yl-inline')).toHaveLength(1)
+    expect(field.contains(getSelection()!.anchorNode)).toBe(true)
+  })
+})

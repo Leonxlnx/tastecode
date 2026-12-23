@@ -11,7 +11,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
-import { caretAt, endOf } from '../../message'
+import { caretAt, endOf, inView } from '../../message'
 import { fileOf, onHandedBack, takeBack } from './drafts'
 
 /** The box's own way to set files into its text at a place (Composer's `attach`). */
@@ -33,7 +33,7 @@ function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
   }
   field.dispatchEvent(new Event('input', { bubbles: true }))
   // In view: you're in it, at its end, to send it again or change it.
-  if (field.checkVisibility({ visibilityProperty: true })) {
+  if (inView(field)) {
     field.focus({ preventScroll: true })
     caretAt(endOf(field))
   }
@@ -67,7 +67,7 @@ export function DraftBack({
       const box = field.current
       if (!box) return
       // New chat's: only the box in view (another New chat tab, out of sight, isn't it).
-      if (chat === null && !box.checkVisibility({ visibilityProperty: true })) return
+      if (chat === null && !inView(box)) return
       const draft = takeBack(chat)
       if (!draft) return
       // Its words were kept as the box's draft (drafts.ts), which the box may have put in

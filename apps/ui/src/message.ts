@@ -174,6 +174,26 @@ export function selectionIn(element: HTMLElement) {
   return element.contains(range.commonAncestorContainer) ? range : null
 }
 
+/** Whether the page a box is on is the one that's up (a visited tab's stays behind it, inert). */
+export const inView = (element: HTMLElement) =>
+  element.checkVisibility({ visibilityProperty: true })
+
+/**
+ * A place that isn't inside a chip: one in it goes beside it, before it where `x` is left of
+ * its middle. What is put into a chip is drawn there but is no part of the message (partsOf
+ * reads a chip by its own id only).
+ */
+export function besideChip(range: Range, x = Infinity) {
+  const { startContainer: node } = range
+  const chip = (node instanceof Element ? node : node.parentElement)?.closest('.yl-inline')
+  if (!chip) return range
+  const { left, width } = chip.getBoundingClientRect()
+  if (x < left + width / 2) range.setStartBefore(chip)
+  else range.setStartAfter(chip)
+  range.collapse(true)
+  return range
+}
+
 export function caretAt(range: Range) {
   const selection = getSelection()
   selection?.removeAllRanges()
