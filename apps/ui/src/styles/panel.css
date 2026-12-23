@@ -150,22 +150,6 @@
   color: var(--nd-text);
 }
 
-.yl-chat__window {
-  transform-box: fill-box;
-  transform-origin: left center;
-  scale: 1.45 1;
-  transition: scale 320ms var(--nd-glide);
-}
-
-.yl-wide-toggle:hover .yl-chat__window,
-.nd[data-chat='hidden'] .yl-chat__window {
-  scale: 0.35 1;
-}
-
-.nd[data-chat='hidden'] .yl-wide-toggle:hover .yl-chat__window {
-  scale: 1.45 1;
-}
-
 @property --yl-on-x {
   syntax: '<number>';
   inherits: false;
@@ -373,17 +357,6 @@
   transition:
     opacity 160ms ease,
     scale 280ms var(--nd-glide);
-}
-
-/* With a theme that draws lines around things, the open tab has one under its name. */
-.yl-ptab[data-on] .yl-ptab__main::after {
-  content: '';
-  position: absolute;
-  right: 10px;
-  bottom: 0;
-  left: 9px;
-  height: 2px;
-  background: var(--th-frame-on, transparent);
 }
 
 .yl-ptab:not([data-on]):hover .yl-ptab__main::before {
@@ -1504,6 +1477,20 @@
   color: var(--th-text-faint, light-dark(#a9aab0, #656567));
 }
 
+/* What changed is read first: every other name is a step quieter. */
+.yl-tree__row:not([data-ignored], [data-current], [data-selected], :hover, :focus-visible) {
+  color: var(--nd-text-2);
+}
+
+.yl-tree__row[data-changed]:not([data-ignored]) {
+  color: var(--nd-text);
+}
+
+.yl-tree__row > .yl-th__counts {
+  margin-left: auto;
+  padding: 0 4px 0 8px;
+}
+
 .yl-tree__name {
   min-width: 0;
   overflow: hidden;
@@ -1536,7 +1523,7 @@
   height: 5px;
   margin: 0 8px 0 auto;
   border-radius: 50%;
-  background: var(--nd-text-3);
+  background: var(--nd-text);
 }
 
 .yl-tree__kids {

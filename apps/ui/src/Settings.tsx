@@ -48,7 +48,7 @@ import {
   AgentsIcon,
   BrowserIcon,
   GitHubIcon,
-  HistoryIcon,
+  CalendarIcon,
   InfoIcon,
   KeyboardIcon,
   PlugIcon,
@@ -81,6 +81,8 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { Gallery } from './features/themes/Gallery'
+import { useBand } from './features/home/slot'
+import './styles/features/strip.css'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
@@ -202,7 +204,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 : (state.title ?? state.text)
             }
           >
-            {account.signingIn && <RunningIcon kind="chase" />}
+            {account.signingIn && <RunningIcon />}
             <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
@@ -465,7 +467,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
-  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <CalendarIcon /> },
   ...(browserProfileAvailable()
     ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
     : []),
@@ -831,7 +833,7 @@ function GitHub() {
                     )}
                     {one.active && one.ok && <span className="yl-set__tag">In use</span>}
                     <span className="yl-set__state" data-high={!one.ok || undefined}>
-                      {switching === one.login && <RunningIcon kind="chase" />}
+                      {switching === one.login && <RunningIcon />}
                       {one.ok ? 'Signed in' : 'Sign-in expired'}
                     </span>
                   </div>
@@ -1003,6 +1005,7 @@ export function Settings({
   /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
   onSection?: (section: SettingsSection) => void
 }) {
+  const band = useBand('settings')
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
@@ -1078,9 +1081,10 @@ export function Settings({
         <h1 className="yl-set__title">Settings</h1>
         {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
         <SettingsSearch sections={SECTIONS} onGo={pick} />
-        <button className="yl-set__btn" onClick={onClose}>
+        <button className="yl-set__btn" data-soft="" onClick={onClose}>
           Done
         </button>
+        <span className="yl-strip" data-band={band} aria-hidden />
       </header>
       <div className="yl-set__layout">
         <nav className="yl-set__nav" aria-label="Sections">
