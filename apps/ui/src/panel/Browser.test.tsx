@@ -628,6 +628,52 @@ describe('the address field says whose session the page runs in', () => {
   })
 })
 
+describe('the page zoom', () => {
+  it('shows in every Browser with a page of the site that is zoomed', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <section>
+            <BrowserPane active />
+          </section>
+          <section>
+            <BrowserPane active={false} />
+          </section>
+        </>,
+      ),
+    )
+    const [first, second] = [...host.querySelectorAll('section')]
+    // The session keeps one level for the site.
+    let level = 1.5
+    for (const pane of [first!, second!]) {
+      const input = pane.querySelector<HTMLInputElement>('input.yl-address__field')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          'localhost:3000',
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      const page = fakeView(pane.querySelector('webview')!)
+      Object.assign(page, {
+        getZoomFactor: () => level,
+        setZoomFactor: (to: number) => {
+          level = to
+        },
+      })
+      await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    }
+    const shown = () =>
+      [first!, second!].map((pane) => pane.querySelector('.f-bpage-zoom')?.textContent ?? null)
+    expect(shown()).toEqual(['150 %', '150 %'])
+    await act(async () => first!.querySelector<HTMLButtonElement>('.f-bpage-zoom')!.click())
+    expect(shown()).toEqual([null, null])
+  })
+})
+
 describe('what is typed in the address field', () => {
   it.each([
     ['5173', 'http://localhost:5173'],

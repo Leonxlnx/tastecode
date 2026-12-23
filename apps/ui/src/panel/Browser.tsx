@@ -9,6 +9,8 @@ import {
   useBrowserKeys,
   useBrowserPageNotice,
   useBrowserPageState,
+  useZoomChange,
+  zoomChanged,
   ZoomLevel,
   type PageAct,
   type PageView,
@@ -591,7 +593,17 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     const level = nextZoom(el.getZoomFactor() / base, key)
     el.setZoomFactor(level * base)
     setZoom(level)
+    // Another open page of the same site is zoomed with it, and shows so.
+    zoomChanged()
   }
+  const readZoom = () => {
+    if (view.current && ready.current) setZoom(view.current.getZoomFactor() / appZoom())
+  }
+  useZoomChange(readZoom)
+  // Another window may have changed it meanwhile.
+  useEffect(() => {
+    if (active) readZoom()
+  }, [active])
   const onKey = (key: BrowserKey) => {
     const el = view.current
     if (key === 'address') {

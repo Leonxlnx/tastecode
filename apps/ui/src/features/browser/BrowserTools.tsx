@@ -274,6 +274,28 @@ export function appZoom(): number {
   return typeof factor === 'number' && Number.isFinite(factor) && factor > 0 ? factor : 1
 }
 
+/**
+ * Zoom is kept per site for every Browser at once (the session has it): the window's Browsers,
+ * each to read its page's level again once one of them changed it (`zoomChanged`).
+ */
+const zoomReaders = new Set<() => void>()
+export const zoomChanged = () => {
+  for (const read of zoomReaders) read()
+}
+
+/** Calls `read` when any Browser of the window changed its zoom. */
+export function useZoomChange(read: () => void) {
+  const latest = useRef(read)
+  useEffect(() => {
+    latest.current = read
+  })
+  useEffect(() => {
+    const call = () => latest.current()
+    zoomReaders.add(call)
+    return () => void zoomReaders.delete(call)
+  }, [])
+}
+
 /** A browser's zoom steps. */
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
 
