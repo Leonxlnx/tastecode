@@ -113,7 +113,7 @@ describe('Settings › Appearance', () => {
     const config = await open()
     await choose('Gradient')
     const tiles = [...page.querySelectorAll<HTMLElement>('[aria-label="Gradient"] .yl-bg__look')]
-    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
+    expect(tiles.map((t) => t.textContent)).toEqual(['Left', 'Right', 'Horizon'])
     // By day they are drawn, pale as the page is; at night the kept pictures are the same.
     const drawn = () =>
       tiles.map((t) => t.querySelector<HTMLElement>('.yl-backdrop')?.dataset['look'])
@@ -168,7 +168,7 @@ describe('Settings › Appearance', () => {
     expect(checked('Background')).toBe('Theme')
     expect(named('radiogroup', 'Effect')).toBeNull()
     await choose('Gradient')
-    expect(checked('Gradient')).toBe('Logo')
+    expect(checked('Gradient')).toBe('Left')
     expect(q('.yl-bg__presets')).toBeNull()
     await choose('Horizon')
     expect(config.backdrop().look).toBe('horizon')
@@ -186,7 +186,7 @@ describe('Settings › Appearance', () => {
     expect(config.backdrop().source).toBe('pattern')
     expect(named('radiogroup', 'Gradient')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
-    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
+    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(4)
     expect(checkedPreset()).toBe('Quiet')
     await choose('Off')
     expect(config.backdrop().source).toBe('off')
@@ -197,16 +197,27 @@ describe('Settings › Appearance', () => {
   it('takes a preset whole and shows it as the chosen one', async () => {
     const config = await open()
     await choose('Pattern')
-    const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
-      el.textContent?.includes('Vivid'),
+    const dots = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
+      el.textContent?.includes('Halftone'),
     )!
-    await press(vivid)
-    expect(config.presetOf(config.backdrop())?.id).toBe('vivid')
-    expect(vivid.getAttribute('aria-checked')).toBe('true')
+    await press(dots)
+    expect(config.presetOf(config.backdrop())?.id).toBe('halftone')
+    expect(dots.getAttribute('aria-checked')).toBe('true')
     await press(named('radio', 'Tiles'))
     expect(config.backdrop().pattern).toBe('tiles')
     expect(config.presetOf(config.backdrop())).toBeUndefined()
-    expect(vivid.getAttribute('aria-checked')).toBe('false')
+    expect(dots.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('has Motion and Behind chats for a pattern as well', async () => {
+    const config = await open()
+    await choose('Pattern')
+    await press(named('switch', 'Motion')!)
+    await press(named('switch', 'Behind chats')!)
+    expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
+    await choose('Off')
+    expect(named('switch', 'Motion')).toBeNull()
+    expect(named('switch', 'Behind chats')).toBeNull()
   })
 
   // Motion and Behind chats are switches of their own: a preset used to turn both back.
@@ -217,20 +228,20 @@ describe('Settings › Appearance', () => {
     )
     const config = await open()
     await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
-    expect(config.presetOf(config.backdrop())?.id).toBe('streaks')
+    expect(config.presetOf(config.backdrop())?.id).toBe('corner')
     expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
   })
 
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
     await choose('Pattern')
-    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
-    expect(config.backdrop().amount).toBe(22)
+    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][2]!)
+    expect(config.backdrop().amount).toBe(36)
     await press(q('[aria-label="More amount"]'))
-    expect(config.backdrop().amount).toBe(25)
+    expect(config.backdrop().amount).toBe(40)
     await press(q('[aria-label="Less amount"]'))
     await press(q('[aria-label="Less amount"]'))
-    expect(config.backdrop().amount).toBe(15)
+    expect(config.backdrop().amount).toBe(30)
     expect(q<HTMLButtonElement>('[aria-label="More reach"]')).toHaveProperty('disabled', true)
   })
 
@@ -301,9 +312,10 @@ describe('Settings › Appearance › Picture', () => {
     expect(q('input[aria-label="Picture blur"]')).toBeNull()
     await press(named('radio', 'Picture'))
     expect(config.backdrop().source).toBe('picture')
-    expect(page.textContent).toContain('No picture yet')
-    expect(q('input[aria-label="Picture blur"]')).not.toBeNull()
-    expect(named('radiogroup', 'Effect')).not.toBeNull()
+    // Nothing to set until there is one.
+    expect(page.textContent).toContain('Drop a picture here')
+    expect(q('input[aria-label="Picture blur"]')).toBeNull()
+    expect(named('radiogroup', 'Effect')).toBeNull()
     expect(named('radiogroup', 'Gradient')).toBeNull()
     await press(named('radio', 'Gradient'))
     expect(config.backdrop().source).toBe('gradient')

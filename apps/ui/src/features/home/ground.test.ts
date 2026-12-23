@@ -1,6 +1,6 @@
 import type { ThemeWallpaper } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
-import { groundOf } from './ground'
+import { behindChats, groundOf } from './ground'
 
 const program: ThemeWallpaper = {
   kind: 'program',
@@ -49,5 +49,40 @@ describe('who leads on New chat', () => {
   it('leaves the new page to everybody who had a background before it', () => {
     expect(at({ source: 'gradient' })).toEqual(['bands', false])
     expect(at({ source: 'gradient', look: 'quiet' })).toEqual(['gradient', true])
+  })
+
+  it('stays with the bands while the picture somebody chose is not there', () => {
+    expect(at({ own: true, source: 'picture', pictured: false })).toEqual(['picture', false])
+  })
+})
+
+describe('what stands quietly behind a chat', () => {
+  const behind = (over: Partial<Parameters<typeof behindChats>[0]> = {}) =>
+    behindChats({
+      theme: 'mine',
+      look: 'bands',
+      source: 'bands',
+      wallpaper: undefined,
+      own: false,
+      ...over,
+    })
+
+  it('is the theme’s wallpaper, also one that leaves New chat to the bands', () => {
+    expect(behind({ wallpaper: program })).toBe('theme')
+    expect(behind({ wallpaper: { ...program, leads: false } })).toBe('theme')
+    expect(behind({ wallpaper: { kind: 'colour', still: '#101418' } })).toBeNull()
+  })
+
+  it('is what the person took', () => {
+    expect(behind({ own: true, source: 'pattern', wallpaper: program })).toBe('pattern')
+    expect(behind({ own: true, source: 'picture' })).toBe('picture')
+    expect(behind({ own: true, source: 'picture', pictured: false })).toBeNull()
+    expect(behind({ own: true, source: 'off' })).toBeNull()
+  })
+
+  it('is the app’s own colours in the app’s own theme, and nothing foreign in another', () => {
+    expect(behind({ theme: 'syntax' })).toBe('gradient')
+    expect(behind()).toBeNull()
+    expect(behind({ source: 'gradient' })).toBeNull()
   })
 })

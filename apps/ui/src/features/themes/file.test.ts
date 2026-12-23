@@ -1,4 +1,4 @@
-import { readTheme } from '@harness/themes'
+import { builtInTheme, readTheme } from '@harness/themes'
 import { describe, expect, it } from 'vitest'
 import {
   fileOf,
@@ -7,6 +7,7 @@ import {
   withBothLooks,
   withCorners,
   withFont,
+  withColour,
   withSeed,
   withWallpaper,
   withWallpaperValue,
@@ -56,6 +57,24 @@ describe('a theme’s file while it is edited', () => {
       ...both,
       light: { base: '#ffffff' },
     })
+  })
+
+  it('lets go of the surfaces it was copied with once the page is another one', () => {
+    const pines = builtInTheme('pines')!.sides.dark!.colours
+    const copy: ThemeFile = { ...rain, colors: { ...pines, card: '#123456' } }
+    // A colour somebody chose stays; what came with the copy was made for its page.
+    expect(withSeed(copy, 'dark', 'base', '#201010')['colors']).toEqual({ card: '#123456' })
+    expect(withSeed(copy, 'dark', 'text', '#ffffff')['colors']).toEqual(copy['colors'])
+    expect(withSeed(copy, 'dark', 'accent', '#ff8800')['colors']).toEqual({
+      sidebar: pines['sidebar'],
+      card: '#123456',
+    })
+  })
+
+  it('takes a colour by its name, and gives it back to the theme', () => {
+    const one = withColour(rain, 'dark', 'bubble', '#332211')
+    expect(one['colors']).toEqual({ bubble: '#332211' })
+    expect(withColour(one, 'dark', 'bubble', undefined)).toEqual(rain)
   })
 
   it('keeps a plain ground the colour of the page', () => {

@@ -39,7 +39,7 @@ describe('the backdrop config', () => {
     expect(by('ascii')).toMatchObject({ speed: 30, focus: { x: 0.72, y: 0.78 }, reach: 100 })
     expect(by('halftone')).toMatchObject({ speed: 30, amount: 44 })
     expect(by('mono')).toMatchObject({ speed: 30, detail: 94 })
-    expect(by('quiet')).toMatchObject({ amount: 4, reach: 60, speed: 20, focus: { x: 0.62, y: 1 } })
+    expect(by('quiet')).toMatchObject({ amount: 9, reach: 66, speed: 20, focus: { x: 0.62, y: 1 } })
   })
 
   it('makes a complete, valid config out of anything', async () => {
@@ -67,7 +67,7 @@ describe('the backdrop config', () => {
       ...DEFAULT_BACKDROP,
       // Sable's image source and Agent colour do not exist here: back to the default.
       source: 'bands',
-      colour: 'ember',
+      colour: 'theme',
       pattern: 'streaks',
       style: 'ascii',
       amount: 100,
@@ -88,7 +88,7 @@ describe('the backdrop config', () => {
       'Quiet',
       'Streaks',
       'Corner',
-      'ASCII',
+      'Letters',
       'Halftone',
       'Still',
       'Mono',

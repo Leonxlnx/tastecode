@@ -4,18 +4,20 @@
  * same values as the app itself, so a picture cannot promise what the theme does not hold.
  */
 import type { Theme } from '@harness/contracts'
-import { hex, paintOf, parseColour, type ThemeColours } from '@harness/themes'
+import { BUILT_IN_THEME_ID } from '@harness/contracts'
+import { paintOf, type ThemeColours } from '@harness/themes'
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Look } from '../../theme'
 import { shownSource, useBackdrop } from '../backdrop/config'
 import { GradientBackdrop, GRADIENT_PICTURES } from '../backdrop/GradientBackdrop'
+import { usePictured } from '../backdrop/picture'
 import { usePictureUrl } from '../backdrop/PictureBackdrop'
 import { useHomeLook } from '../home/config'
 import { groundOf } from '../home/ground'
 import { HomePicture } from '../home/HomePicture'
 import { homeColoursOf } from '../home/palette'
 import { useSliderValues } from './index'
-import { askShot, moveShot, shotKey, type Frame } from './shots'
+import { askShot, moveShot, shotKey, SMALL, type Frame } from './shots'
 import { ownBackgroundOf, themePicture } from './store'
 import '../../styles/features/themes.css'
 
@@ -26,7 +28,6 @@ const PatternBackdrop = lazy(() =>
 /** A pointer that only crosses a picture starts nothing. */
 const SETTLE_MS = 120
 
-const solid = (colour: string) => hex({ ...parseColour(colour)!, a: 1 })
 const NAMES = {
   '--tp-side': 'sidebar',
   '--tp-page': 'base',
@@ -34,6 +35,7 @@ const NAMES = {
   '--tp-row': 'text-faint',
   '--tp-on': 'selected',
   '--tp-text': 'text',
+  '--tp-frame': 'frame',
   '--tp-prompt': 'prompt',
   '--tp-edge': 'prompt-edge',
 } satisfies Record<string, keyof ThemeColours>
@@ -53,6 +55,7 @@ export function ThemePicture({
 }) {
   const page = useHomeLook()
   const source = shownSource(useBackdrop())
+  const pictured = usePictured()
   const paint = paintOf(theme, look)
   const side = theme.sides[look]
   if (!paint || !side) return <span className="yl-tp" data-broken="" aria-hidden />
@@ -62,12 +65,15 @@ export function ThemePicture({
     source,
     wallpaper,
     own: ownBackgroundOf(theme.id),
+    pictured,
   })
   const style = {
     '--tp-round': paint.corners ?? 1,
+    // The app's own look sends with its ink (css.ts gives every other one its accent there).
+    '--tp-send': paint.colours[theme.id === BUILT_IN_THEME_ID ? 'text' : 'accent'],
     '--tp-shade': wallpaper && wallpaper.kind !== 'colour' ? `${wallpaper.shade}%` : '0%',
     ...Object.fromEntries(
-      Object.entries(NAMES).map(([token, name]) => [token, solid(paint.colours[name])]),
+      Object.entries(NAMES).map(([token, name]) => [token, paint.colours[name]]),
     ),
   } as CSSProperties
   return (
@@ -144,11 +150,12 @@ function Program({
   const put = ({ picture }: Frame) => {
     const el = canvas.current
     if (!el) return
-    if (el.width !== picture.width || el.height !== picture.height) {
-      el.width = picture.width
-      el.height = picture.height
-    }
-    el.getContext('2d')?.drawImage(picture, 0, 0)
+    // A moving one comes as large as its page.
+    if (el.width !== SMALL.width) Object.assign(el, SMALL)
+    const paint = el.getContext('2d')
+    if (!paint) return
+    paint.imageSmoothingQuality = 'high'
+    paint.drawImage(picture, 0, 0, SMALL.width, SMALL.height)
     el.dataset['ready'] = ''
   }
   // What is drawn is named by `shown`; the values themselves are new with every render.

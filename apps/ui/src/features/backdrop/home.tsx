@@ -5,6 +5,7 @@ import { GroundCues } from './GroundCues'
 import { onGradient, shownSource, useBackdrop } from './config'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import { useBehindChats } from '../home/ground'
 import { useThemeWallpaper } from '../themes'
 
 /** The field's code (the engine and its worker) loads only once the backdrop is turned on. */
@@ -38,7 +39,7 @@ function OwnBackdrop() {
   // The gradient lives unless it is set still or Dither redraws it (awake.ts: never with reduced
   // motion, hidden, unfocused or left alone).
   const alive = gradient && !cfg.still && cfg.effect !== 'dither'
-  const moving = useBackdropAwake(drift || alive)
+  const moving = useBackdropAwake((drift && !cfg.still) || alive)
   const pictureUrl = usePictureUrl()
   if (gradient || cfg.source === 'picture') {
     return (
@@ -74,20 +75,32 @@ function OwnBackdrop() {
 }
 
 /**
- * Behind a chat (Settings › Appearance › Behind chats, off by default): the same gradient, very
- * quiet and still, so a long read stays calm. It only answers the work cues (a glow while an agent
- * works). Nothing is drawn while another background is chosen, or the switch is off.
+ * Behind a chat (Settings › Appearance › Behind chats, off by default): the background of the New
+ * chat page, whichever it is, very quiet and still, so a long read stays calm. Only the gradient
+ * answers the work cues (a glow while an agent works); it is there for the app's own bands too.
+ * Nothing is drawn while the switch is off.
  */
 export function ChatBackdrop() {
   const cfg = useBackdrop()
-  // The app's gradient belongs to its own background, not under a theme's wallpaper.
   const { used } = useThemeWallpaper()
-  const on = onGradient(cfg.source) && cfg.behindChats && !used
-  if (!on) return null
+  const picture = usePictureUrl()
+  const kind = useBehindChats()
+  if (!cfg.behindChats || !kind) return null
+  const what = {
+    theme: () => <ThemeBackdrop still />,
+    gradient: () => (
+      <>
+        <GradientBackdrop look={cfg.look} />
+        <GroundCues on />
+      </>
+    ),
+    pattern: () => <Backdrop surface="chat" />,
+    picture: () => picture && <PictureBackdrop url={picture} />,
+  }[kind]()
+  if (!what) return null
   return (
-    <div className="yl-backdrop-chat" aria-hidden>
-      <GradientBackdrop look={cfg.look} />
-      <GroundCues on />
+    <div className="yl-backdrop-chat" data-kind={kind} aria-hidden>
+      <Suspense fallback={null}>{what}</Suspense>
     </div>
   )
 }

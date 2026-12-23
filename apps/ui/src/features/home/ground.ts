@@ -4,10 +4,11 @@
  * The two never lie over each other: where a wallpaper leads, the bands carry their words and come
  * apart where they turn, and where the bands lead no wallpaper is drawn at all.
  */
-import type { ThemeWallpaper } from '@harness/contracts'
+import { BUILT_IN_THEME_ID, type ThemeWallpaper } from '@harness/contracts'
 import { shownSource, useBackdrop, type BackdropSource } from '../backdrop/config'
+import { usePictured } from '../backdrop/picture'
 import { useThemeWallpaper } from '../themes'
-import type { HomeLook } from './config'
+import { useHomeLook, type HomeLook } from './config'
 
 export interface HomeGround {
   /** `bands`: nothing but the page's own drawing. */
@@ -21,6 +22,7 @@ export function groundOf({
   source,
   wallpaper,
   own,
+  pictured = true,
 }: {
   look: HomeLook
   /** The person's background (backdrop/config.ts). */
@@ -29,6 +31,8 @@ export function groundOf({
   wallpaper: ThemeWallpaper | undefined
   /** The person has taken a background of their own under this theme. */
   own: boolean
+  /** Their picture is there, not only chosen. */
+  pictured?: boolean
 }): HomeGround {
   if (wallpaper && !own) {
     // A plain colour is only another paper: the bands lie on it.
@@ -40,11 +44,38 @@ export function groundOf({
   // until the person takes one for this page.
   const behind = own || look === 'quiet' ? source : 'bands'
   if (behind === 'off' && look === 'bands') return { behind: 'bands', open: false }
-  return { behind, open: behind !== 'bands' && behind !== 'off' }
+  const there = behind !== 'bands' && behind !== 'off' && (behind !== 'picture' || pictured)
+  return { behind, open: there }
 }
 
 export function useHomeGround(look: HomeLook): HomeGround {
   const source = shownSource(useBackdrop())
   const { wallpaper, own } = useThemeWallpaper()
-  return groundOf({ look, source, wallpaper, own })
+  const pictured = usePictured()
+  return groundOf({ look, source, wallpaper, own, pictured })
+}
+
+/** What can stand quietly behind a chat (Settings › Appearance › Behind chats), or nothing. */
+export function behindChats({
+  theme,
+  ...from
+}: Parameters<typeof groundOf>[0] & { theme: string }): Exclude<
+  HomeGround['behind'],
+  'bands' | 'off'
+> | null {
+  const { source, wallpaper, own, look } = from
+  if (wallpaper && !own) return wallpaper.kind === 'colour' ? null : 'theme'
+  if (source === 'off' && (own || look === 'quiet')) return null
+  const { behind } = groundOf(from)
+  // The app's own bands have a picture of their colours; a theme that has no wallpaper has none.
+  if (behind === 'bands' || behind === 'off') return theme === BUILT_IN_THEME_ID ? 'gradient' : null
+  return behind === 'picture' && from.pictured === false ? null : behind
+}
+
+export function useBehindChats() {
+  const look = useHomeLook()
+  const source = shownSource(useBackdrop())
+  const { theme, wallpaper, own } = useThemeWallpaper()
+  const pictured = usePictured()
+  return behindChats({ look, source, wallpaper, own, pictured, theme: theme.id })
 }

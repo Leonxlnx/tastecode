@@ -13,12 +13,16 @@ export type Shot = {
   sliders: Readonly<Record<string, number>>
 }
 
-/** The page a small picture shows: small enough that a dither keeps its dots, wide as a window. */
-const PAGE = { width: 420, height: 264, density: 1.5 }
+/** The page a small picture shows is as large as a window's: a scene drawn small is another scene. */
+const PAGE = { width: 1280, height: 800, density: 1 }
+/** What is kept of it, twice as sharp as the largest place that shows one. */
+export const SMALL = { width: 560, height: 350 }
 /** The moment a still one shows: far enough in that everything has come up. */
 const MOMENT = 12
-/** Pictures kept, about 1 MB each; the gallery and the editor's strip need fewer. */
+/** Pictures kept, under 1 MB each; the gallery and the editor's strip need fewer. */
 const KEPT = 32
+/** Several asked for at once come up together, but none waits longer than this for the others. */
+const TOGETHER_MS = 900
 
 export type Frame = { picture: ImageBitmap; at: number }
 
@@ -66,20 +70,46 @@ function draw(shot: Shot, run: boolean, at: number, onFrame: (frame?: Frame) => 
   })
 }
 
+/** What is drawn and not shown yet, and since when the first of it waits. */
+let drawn: (() => void)[] = []
+let drawnAt = 0
+function showDrawn() {
+  const now = drawn
+  drawn = []
+  for (const show of now) show()
+}
+
+const smaller = (picture: ImageBitmap) =>
+  createImageBitmap(picture, {
+    resizeWidth: SMALL.width,
+    resizeHeight: SMALL.height,
+    resizeQuality: 'high',
+  }).finally(() => picture.close())
+
 function next() {
   if (current) return
   const job = jobs.shift()
-  if (!job) return
+  if (!job) return showDrawn()
   current = job
   // Without a frame it was stopped and has ended by itself, perhaps before `run` is there.
-  const run = draw(job.shot, false, MOMENT, (frame) => {
-    if (frame) {
-      run.end()
-      keep(job.key, frame)
-    }
+  const come = (frame?: Frame) => {
+    if (frame) keep(job.key, frame)
     current = undefined
-    for (const done of job.done) done(frame)
+    if (drawn.length === 0) drawnAt = Date.now()
+    // Taken back meanwhile, or pushed out by newer ones: nobody shows it.
+    drawn.push(() => {
+      for (const done of job.done) done(frame && kept.get(job.key))
+    })
+    if (Date.now() - drawnAt > TOGETHER_MS) showDrawn()
     next()
+  }
+  const run = draw(job.shot, false, MOMENT, (frame) => {
+    if (!frame) return come()
+    run.end()
+    smaller(frame.picture).then(
+      (picture) => come({ picture, at: frame.at }),
+      () => come(),
+    )
   })
 }
 
@@ -128,6 +158,11 @@ export function moveShot(shot: Shot, onFrame: (frame: Frame) => void): () => voi
   })
   return () => {
     run.end()
-    if (last) keep(key, last)
+    if (!last) return
+    const { picture, at } = last
+    smaller(picture).then(
+      (small) => keep(key, { picture: small, at }),
+      () => undefined,
+    )
   }
 }

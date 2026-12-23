@@ -903,6 +903,17 @@ button.f-home__act[data-fill]:hover {
   box-shadow: 0 0 0 3px var(--f-mini-edge, transparent);
 }
 
+.f-home-mini__box::after {
+  content: '';
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--f-mini-send, var(--th-action, var(--nd-text)));
+}
+
 /* The same distance all around the pictures and between them (the card has 4 px of its own). */
 .f-home-mini__looks {
   gap: 16px;

@@ -139,10 +139,11 @@ import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
 import { ChatBackdrop } from '../features/backdrop/home'
-import { onGradient, useBackdrop } from '../features/backdrop/config'
+import { useBackdrop } from '../features/backdrop/config'
 import { homeLeaves } from '../features/home/flight'
 import { Home } from '../features/home/Home'
 import { useEditing } from '../features/themes/editor'
+import { LeavingTheme } from '../features/themes/LeavingTheme'
 import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
@@ -182,6 +183,7 @@ const railFade = (open: number) => {
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
 const ThemeEditor = lazy(() => import('../features/themes/ThemeEditor'))
+const ThemeSample = lazy(() => import('../features/themes/ThemeSample'))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
 const Waiting = lazy(() =>
   import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
@@ -1269,6 +1271,11 @@ export function NewDesign() {
               data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
               inert={!on}
             >
+              {tab.page === 'new-chat' && editing && (
+                <Suspense fallback={null}>
+                  <ThemeSample />
+                </Suspense>
+              )}
               {tab.page === 'new-chat' && (
                 <Composer
                   draft={tab.draft}
@@ -1466,7 +1473,7 @@ export function NewDesign() {
       </button>
       {editing && (
         <Suspense fallback={null}>
-          <ThemeEditor onAsk={askAgent} onDeleted={() => openSettings('appearance')} />
+          <ThemeEditor onAsk={askAgent} />
         </Suspense>
       )}
       <WindowControls />
@@ -1519,12 +1526,12 @@ export function NewDesign() {
       )}
       <MessageIndexHost />
       <FeedbackSheet />
+      <LeavingTheme />
     </div>
   )
 }
 
 /** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
 function BehindChat() {
-  const backdrop = useBackdrop()
-  return onGradient(backdrop.source) && backdrop.behindChats ? <ChatBackdrop /> : null
+  return useBackdrop().behindChats ? <ChatBackdrop /> : null
 }

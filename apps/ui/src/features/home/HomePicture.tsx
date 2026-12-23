@@ -9,7 +9,7 @@ import '../../styles/features/home.css'
     window's sidebar (features/themes/ThemePicture.tsx). */
 const PAGES = {
   whole: { width: 1600, height: 1000, box: 150 },
-  beside: { width: 1280, height: 1000, box: 150 },
+  beside: { width: 1280, height: 888, box: 150 },
 } as const
 type Shape = keyof typeof PAGES
 const layoutsOf = (shape: Shape) => {

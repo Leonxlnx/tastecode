@@ -353,6 +353,12 @@ export const slidersOf = (theme: string) => (draft?.id === theme ? {} : sliderVa
 /** Forgets what was moved, once the theme itself holds it. */
 export const forgetSliders = (theme: string) => keepSliders(theme, undefined)
 
+/** Puts all of a theme's sliders back where the theme has them. */
+export function resetSliders(theme: string) {
+  keepSliders(theme, undefined)
+  tell()
+}
+
 /** Moves a slider; `undefined` puts the theme's own value back. */
 export function setSlider(theme: string, name: string, value: number | undefined) {
   const { [name]: _before, ...rest } = sliderValues(theme)
@@ -403,7 +409,7 @@ function unchoose(theme: string) {
 }
 
 /** How long a deleted theme can come back. */
-const UNDO_MS = 10_000
+const UNDO_MS = 8_000
 
 /**
  * Takes a theme out of the app at once and deletes its files a little later, so Undo brings back

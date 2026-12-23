@@ -1,22 +1,20 @@
 /**
- * Settings › Appearance, first: every theme as a small picture of the app in it (ThemePicture.tsx).
- * Click puts one on with a soft fade of the whole window, the pointer over one lets its wallpaper
- * move, and the first tile makes a theme of the person's own from the one they have.
+ * Settings › Appearance, first: every theme as a small picture of the app in it (ThemePicture.tsx),
+ * the person's own before those that come with the app. Click puts one on, from where it was
+ * clicked; the pointer over one lets its wallpaper move.
  */
 import type { Theme } from '@harness/contracts'
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
-import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from '../../icons'
+import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, TrashIcon } from '../../icons'
 import { Heading, Segments } from '../../Settings'
 import { setThemeChoice, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
 import { editable, editTheme, makeOwnTheme } from './editor'
 import {
-  bringThemeBack,
   chooseTheme,
   isBuiltInTheme,
   takeThemeAway,
   useCurrentTheme,
-  useLeavingTheme,
   useShownLook,
   useThemes,
   useThemeSelection,
@@ -27,8 +25,7 @@ import { faultsOf } from './store'
 import { pictureLook, ThemePicture } from './ThemePicture'
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
-/** More than this many broken files at once say nothing more. */
-const PROBLEMS = 3
+type Point = { x: number; y: number }
 
 export function Gallery() {
   const { themes, available } = useThemes()
@@ -36,10 +33,8 @@ export function Gallery() {
   const selection = useThemeSelection()
   const shown = useShownLook()
   const current = useCurrentTheme()
-  const leaving = useLeavingTheme()
   const [failed, setFailed] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const grid = useRef<HTMLDivElement>(null)
 
   const run = (what: () => Promise<unknown>) => {
     setFailed(undefined)
@@ -51,105 +46,99 @@ export function Gallery() {
     run(() => makeOwnTheme(from).finally(() => setBusy(false)))
   }
 
-  const own = themes.filter((theme) => !isBuiltInTheme(theme.id))
+  /** The person's own: those with the look on the page before those without. */
+  const own = themes
+    .filter((theme) => !isBuiltInTheme(theme.id))
+    .toSorted((a, b) => Number(!a.sides[shown]) - Number(!b.sides[shown]))
   const shipped = themes.filter((theme) => isBuiltInTheme(theme.id))
-  const problems = own.flatMap((theme) => {
-    const said = problemSentence(theme, faultsOf(theme))
-    return said ? [{ theme, ...said }] : []
-  })
-  /** The look a theme is used for while the page shows the other one. */
-  const waits = (id: string): Look | undefined => {
+  /** With System, two themes may take turns: one while it is dark, one while it is light. */
+  const turns = choice === 'system' && selection.dark !== selection.light
+  const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? 'Syntax'
+
+  /** The look worth a mark: the one it waits for, or the only one it has. */
+  const markOf = (theme: Theme): Mark | undefined => {
     const other = shown === 'dark' ? 'light' : 'dark'
-    return choice === 'system' && selection.dark !== selection.light && selection[other] === id
-      ? other
-      : undefined
+    if (turns && selection[other] === theme.id) return { look: other, waits: true }
+    const looks = Object.keys(theme.sides)
+    return looks.length === 1 ? { look: looks[0] as Look, waits: false } : undefined
   }
 
   // Arrows move between the pictures; only Enter or a click puts one on.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowRight: 1, ArrowDown: 3, ArrowLeft: -1, ArrowUp: -3 }[e.key]
+    const grid = e.currentTarget
+    const across = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+    const step = { ArrowRight: 1, ArrowDown: across, ArrowLeft: -1, ArrowUp: -across }[e.key]
     if (!step) return
-    const tiles = [...(grid.current?.querySelectorAll<HTMLElement>('.yl-theme__tile') ?? [])]
+    const tiles = [...grid.querySelectorAll<HTMLElement>('.yl-theme__tile')]
     const next = tiles[tiles.indexOf(document.activeElement as HTMLElement) + step]
     if (!next) return
     e.preventDefault()
     next.focus()
   }
 
+  const group = (label: string, list: readonly Theme[]) => (
+    <div className="yl-themes" role="group" aria-label={label} onKeyDown={onKeyDown}>
+      {list.map((theme) => (
+        <Tile
+          key={theme.id}
+          theme={theme}
+          look={pictureLook(theme, shown)}
+          on={theme.id === current.id}
+          mark={markOf(theme)}
+          onUse={(from) => run(() => chooseTheme(theme.id, { show: true, smooth: true, from }))}
+          onEdit={() => run(() => editTheme(theme))}
+          onCopy={available ? () => make(theme) : undefined}
+          onOpen={(file) => run(() => openThemeFile(theme, file))}
+          onDelete={() => run(() => takeThemeAway(theme))}
+        />
+      ))}
+    </div>
+  )
+
   return (
     <>
       <Heading title="Theme">
-        <Segments<ThemeChoice>
-          label="Light or dark"
-          value={choice}
-          onChange={setThemeChoice}
-          options={[
-            { id: 'system', label: 'System' },
-            { id: 'light', label: 'Light' },
-            { id: 'dark', label: 'Dark' },
-          ]}
-        />
-      </Heading>
-      <div ref={grid} className="yl-themes" role="group" aria-label="Themes" onKeyDown={onKeyDown}>
-        {available && (
-          <div className="yl-theme">
+        <span className="yl-themes__do">
+          {available && (
             <button
               type="button"
-              className="yl-theme__tile"
+              className="yl-set__btn"
               disabled={busy}
               onClick={() => make(current)}
             >
-              <span className="yl-theme__frame">
-                <span className="yl-tp" data-new="">
-                  <PlusIcon size={20} />
-                </span>
-              </span>
-              <span className="yl-theme__name">Make your own</span>
+              Make your own
             </button>
-          </div>
-        )}
-        {[...own, ...shipped].map((theme) => (
-          <Tile
-            key={theme.id}
-            theme={theme}
-            look={pictureLook(theme, shown)}
-            on={theme.id === current.id}
-            waits={waits(theme.id)}
-            onUse={() => run(() => chooseTheme(theme.id, { show: true, smooth: true }))}
-            onEdit={() => run(() => editTheme(theme))}
-            onCopy={available ? () => make(theme) : undefined}
-            onOpen={() => run(() => openThemeFile(theme))}
-            onDelete={() => run(() => takeThemeAway(theme))}
+          )}
+          <Segments<ThemeChoice>
+            label="Light or dark"
+            value={choice}
+            onChange={setThemeChoice}
+            options={[
+              { id: 'system', label: 'System' },
+              { id: 'light', label: 'Light' },
+              { id: 'dark', label: 'Dark' },
+            ]}
           />
-        ))}
-      </div>
-      {leaving && (
-        <p className="yl-themes__note" role="status">
-          Deleted “{leaving.name}”.
-          <button type="button" className="yl-set__btn" onClick={() => run(bringThemeBack)}>
-            Undo
-          </button>
-        </p>
-      )}
+        </span>
+      </Heading>
       {failed && (
         <p className="yl-themes__note" role="alert">
           {failed}
         </p>
       )}
-      {problems.slice(0, PROBLEMS).map(({ theme, text, file }) => (
-        <p key={theme.id} className="yl-themes__note" role="status">
-          <span>{text}</span>
-          {theme.path && (
-            <button
-              type="button"
-              className="yl-set__btn"
-              onClick={() => run(() => openThemeFile(theme, file))}
-            >
-              Open file
-            </button>
-          )}
+      {own.length > 0 && (
+        <>
+          <h3 className="yl-themes__title">Yours</h3>
+          {group('Your themes', own)}
+          <h3 className="yl-themes__title">Included</h3>
+        </>
+      )}
+      {group('Included themes', shipped)}
+      {turns && (
+        <p className="yl-themes__note">
+          {`${nameOf(selection.dark)} while the system is dark, ${nameOf(selection.light)} while it is light.`}
         </p>
-      ))}
+      )}
     </>
   )
 }
@@ -158,7 +147,7 @@ function Tile({
   theme,
   look,
   on,
-  waits,
+  mark,
   onUse,
   onEdit,
   onCopy,
@@ -168,11 +157,12 @@ function Tile({
   theme: Theme
   look: Look
   on: boolean
-  waits: Look | undefined
-  onUse: () => void
+  mark: Mark | undefined
+  /** `from`: where the new look comes up. */
+  onUse: (from: Point) => void
   onEdit: () => void
   onCopy: (() => void) | undefined
-  onOpen: () => void
+  onOpen: (file?: string) => void
   onDelete: () => void
 }) {
   const [over, setOver] = useState(false)
@@ -181,6 +171,7 @@ function Tile({
   const tile = useRef<HTMLButtonElement>(null)
   const own = !isBuiltInTheme(theme.id)
   const broken = Object.keys(theme.sides).length === 0
+  const problem = own ? problemSentence(theme, faultsOf(theme)) : undefined
   const ways: (Choice & { run: () => void })[] = [
     ...(own && editable(theme)
       ? [{ id: 'edit', label: 'Edit', icon: <PencilIcon />, run: onEdit }]
@@ -189,7 +180,7 @@ function Tile({
       ? [
           {
             id: 'copy',
-            label: own ? 'Duplicate' : 'Make a copy',
+            label: own ? 'Duplicate' : 'Duplicate and edit',
             icon: <DuplicateIcon />,
             run: onCopy,
           },
@@ -197,11 +188,16 @@ function Tile({
       : []),
     ...(own
       ? [
-          { id: 'open', label: 'Open file', icon: <FileIcon />, run: onOpen },
+          { id: 'open', label: 'Open file', icon: <FileIcon />, run: () => onOpen() },
           { id: 'delete', label: 'Delete', icon: <TrashIcon />, run: onDelete },
         ]
       : []),
   ]
+  const use = (e: MouseEvent<HTMLButtonElement>) => {
+    if (e.detail > 0) return onUse({ x: e.clientX, y: e.clientY })
+    const { left, top, width, height } = e.currentTarget.getBoundingClientRect()
+    onUse({ x: left + width / 2, y: top + height / 2 })
+  }
   return (
     <div
       className="yl-theme"
@@ -221,17 +217,28 @@ function Tile({
         className="yl-theme__tile"
         aria-pressed={on}
         disabled={broken}
-        onClick={onUse}
+        onClick={use}
       >
         <span className="yl-theme__frame">
           <ThemePicture theme={theme} look={look} moving={over} />
+          {problem && <WarnMark />}
         </span>
         <span className="yl-theme__name">
           <span>{theme.name}</span>
-          {waits && <LookMark look={waits} />}
+          {mark && <LookMark {...mark} />}
         </span>
       </button>
-      {own && (
+      {problem && (
+        <p className="yl-theme__wrong" role="status">
+          {problem.short}{' '}
+          {theme.path && (
+            <button type="button" onClick={() => onOpen(problem.file)}>
+              Open file
+            </button>
+          )}
+        </p>
+      )}
+      {ways.length > 0 && (
         <button
           ref={more}
           type="button"
@@ -261,10 +268,17 @@ function Tile({
     </div>
   )
 }
-type Point = { x: number; y: number }
 
-/** Which look a theme waits for while the system shows the other: a moon or a sun. */
-function LookMark({ look }: { look: Look }) {
+type Mark = { look: Look; waits: boolean }
+
+/** A moon or a sun: the only look a theme has, or the one it waits for with System. */
+function LookMark({ look, waits }: Mark) {
+  const dark = look === 'dark'
+  const said = waits
+    ? `Used while the system is ${dark ? 'dark' : 'light'}`
+    : dark
+      ? 'Dark only'
+      : 'Light only'
   return (
     <svg
       className="yl-theme__look"
@@ -272,9 +286,10 @@ function LookMark({ look }: { look: Look }) {
       height="12"
       viewBox="0 0 12 12"
       role="img"
-      aria-label={look === 'dark' ? 'Used when it is dark' : 'Used when it is light'}
+      aria-label={said}
     >
-      {look === 'dark' ? (
+      <title>{said}</title>
+      {dark ? (
         <path d="M10.2 7.3A4.4 4.4 0 0 1 4.7 1.8a4.4 4.4 0 1 0 5.5 5.5Z" />
       ) : (
         <>
@@ -285,3 +300,10 @@ function LookMark({ look }: { look: Look }) {
     </svg>
   )
 }
+
+const WarnMark = () => (
+  <svg className="yl-theme__warn" width="22" height="22" viewBox="0 0 22 22" aria-hidden>
+    <circle cx="11" cy="11" r="11" />
+    <path d="M11 6v6M11 15.4v.1" />
+  </svg>
+)

@@ -368,6 +368,48 @@
   opacity: 0.86;
 }
 
+.yl-bg__drag {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  pointer-events: none;
+}
+
+/* Where a picture goes, until there is one. */
+.yl-bg__drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 168px;
+  margin: 4px;
+  border: 1px dashed rgb(var(--yl-fg) / 18%);
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  transition:
+    background-color var(--dur-hover) ease,
+    border-color var(--dur-hover) ease;
+}
+
+.yl-bg__drop > svg {
+  margin-bottom: 6px;
+}
+
+.yl-bg__drop:hover,
+.yl-bg__drop[data-over] {
+  border-color: rgb(var(--yl-fg) / 40%);
+  background: rgb(var(--yl-fg) / 4%);
+}
+
+.yl-bg__drop:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
 .yl-bg__focus {
   position: absolute;
   width: 14px;
@@ -432,7 +474,7 @@
 }
 
 .yl-bg__preset[aria-checked='true'] .yl-bg__swatch {
-  box-shadow: 0 0 0 1.5px var(--nd-text);
+  box-shadow: 0 0 0 1.5px var(--th-action, var(--nd-text));
 }
 
 .yl-bg__preset-name {
@@ -492,8 +534,28 @@
   margin-left: auto;
 }
 
-.yl-bg__slide input[type='range'] {
+.yl-range {
+  position: relative;
+  display: flex;
+  align-items: center;
   width: 180px;
+}
+
+/* Where it stood at first, on the track (the thumb is 14 px wide, so it never reaches the ends). */
+.yl-range > i {
+  position: absolute;
+  top: 50%;
+  left: calc(7px + (100% - 14px) * var(--yl-first));
+  width: 2px;
+  height: 8px;
+  border-radius: 1px;
+  background: rgb(var(--yl-fg) / 45%);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.yl-bg__slide input[type='range'] {
+  width: 100%;
   height: 18px;
   margin: 0;
   background: transparent;
@@ -506,7 +568,7 @@
   border-radius: 2px;
   background: linear-gradient(
     to right,
-    var(--nd-text) calc(var(--yl-slide, 0.5) * 100%),
+    var(--th-action, var(--nd-text)) calc(var(--yl-slide, 0.5) * 100%),
     rgb(var(--yl-fg) / 14%) calc(var(--yl-slide, 0.5) * 100%)
   );
 }
@@ -609,7 +671,7 @@
 .yl-bg__look[aria-checked='true'] .yl-bg__look-picture {
   box-shadow:
     0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3px var(--nd-text);
+    0 0 0 3px var(--th-action, var(--nd-text));
 }
 
 .yl-bg__look:focus-visible {
@@ -634,12 +696,17 @@
   background: rgb(var(--yl-fg) / 8%);
 }
 
-/* Behind a chat (ChatBackdrop): the gradient at a fifth of its strength over the chat's own ground,
-   still; the chat's text keeps the plain page's contrast within a few percent. */
+/* Behind a chat (ChatBackdrop): the background at a fifth of its strength over the chat's own ground,
+   still; the chat's text keeps the plain page's contrast within a few percent. A picture or a theme's
+   wallpaper can be brighter than the gradient ever is, so less of it shows. */
 .yl-backdrop-chat {
   position: absolute;
   inset: 0;
   z-index: 0;
   opacity: 0.2;
   pointer-events: none;
+}
+
+.yl-backdrop-chat:is([data-kind='theme'], [data-kind='picture']) {
+  opacity: 0.15;
 }
