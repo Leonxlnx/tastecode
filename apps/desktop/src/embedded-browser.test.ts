@@ -1170,9 +1170,14 @@ describe('embedded browser guest', () => {
 
     const nextTick = () => new Promise<void>((resolve) => process.nextTick(resolve))
 
+    /** An empty pop-up as an https page asks for it: Chromium sends no referrer to about:blank. */
+    const blank = {
+      url: 'about:blank',
+      referrer: { url: '', policy: 'strict-origin-when-cross-origin' },
+    }
+
     it('opens a pop-up that starts empty, but never empties the page that asked for it', () => {
       const { guest, popup, input, popups, mount, agentSession } = setup()
-      const blank = { url: 'about:blank' }
       input({ type: 'mouseDown' })
       expect(popup(blank)).toMatchObject({ action: 'allow', outlivesOpener: false })
       // The click is used; then no click at all, a new tab, no window for it, an agent's page.
@@ -1186,6 +1191,46 @@ describe('embedded browser guest', () => {
       expect(popup(blank, agents)).toEqual({ action: 'deny' })
       expect(guest.loadURL).not.toHaveBeenCalled()
       expect(agents.loadURL).not.toHaveBeenCalled()
+    })
+
+    it('keeps an empty pop-up only when the page itself asked for it', async () => {
+      const { popup, input, popups, userSession } = setup()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      /** The window Chromium makes for an allowed empty pop-up, opened by a frame of `origin`. */
+      const make = async (allowed: ReturnType<typeof popup>, origin: string | undefined) => {
+        expect(allowed).toMatchObject({ action: 'allow' })
+        const child = { ...contentsMock(userSession, 50), mainFrame: { origin } }
+        allowed.createWindow({ webContents: child })
+        await nextTick()
+        return popups.create.mock.results.at(-1)!.value as { destroy: ReturnType<typeof vi.fn> }
+      }
+      // Another site's frame, one without an origin, a window that names none.
+      for (const origin of ['https://ads.test', 'https://x.opener.test', 'null', undefined]) {
+        input({ type: 'mouseDown' })
+        expect((await make(popup(blank), origin)).destroy).toHaveBeenCalledOnce()
+        // The same press opens no second one for it, and still the page's own pop-up.
+        expect(popup(blank)).toEqual({ action: 'deny' })
+        expect(popup()).toMatchObject({ action: 'allow' })
+        expect(popup()).toEqual({ action: 'deny' })
+      }
+      expect(popups.created).not.toHaveBeenCalled()
+      warn.mockRestore()
+      input({ type: 'mouseDown' })
+      expect((await make(popup(blank), 'https://opener.test')).destroy).not.toHaveBeenCalled()
+      expect(popups.created).toHaveBeenCalledOnce()
+    })
+
+    it('knows no page without an origin of its own as the one that asked', async () => {
+      const { guest, popup, input, popups, userSession } = setup()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      guest.mainFrame.origin = 'null'
+      input({ type: 'mouseDown' })
+      const child = { ...contentsMock(userSession, 50), mainFrame: { origin: 'null' } }
+      popup(blank).createWindow({ webContents: child })
+      await nextTick()
+      expect(popups.create.mock.results.at(-1)!.value.destroy).toHaveBeenCalledOnce()
+      expect(popups.created).not.toHaveBeenCalled()
+      warn.mockRestore()
     })
 
     it('closes a pop-up that is not in its opener’s session', async () => {

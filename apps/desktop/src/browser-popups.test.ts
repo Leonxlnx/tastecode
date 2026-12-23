@@ -61,6 +61,29 @@ describe('a page pop-up', () => {
     expect(gate.recent(9_001)).toBe(false)
   })
 
+  it('gives an input back once, as old as it is, and not over a newer one', () => {
+    const gate = new PopupGate()
+    const click = { type: 'mouseDown' }
+    gate.giveBack()
+    expect(gate.givenBack).toBe(false)
+    gate.noteInput(click, 1_000)
+    expect(gate.take(1_100)).toBe(true)
+    gate.giveBack()
+    expect(gate.givenBack).toBe(true)
+    expect(gate.recent(1_000 + POPUP_GESTURE_MS + 1)).toBe(false)
+    expect(gate.take(1_200)).toBe(true)
+    // The next input is a new one, whatever the last was taken for.
+    gate.noteInput(click, 2_000)
+    expect(gate.givenBack).toBe(false)
+    gate.giveBack()
+    expect(gate.givenBack).toBe(false)
+    // Nor does it come back to the next document.
+    expect(gate.take(2_000)).toBe(true)
+    gate.reset()
+    gate.giveBack()
+    expect(gate.recent(2_001)).toBe(false)
+  })
+
   it('counts an input for the gate’s own time: a second for a window, Chromium’s five for a page', () => {
     expect(LINK_GESTURE_MS).toBe(5_000)
     const page = new PopupGate(LINK_GESTURE_MS)

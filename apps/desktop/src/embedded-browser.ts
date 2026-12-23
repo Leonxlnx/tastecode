@@ -330,6 +330,7 @@ export function guardBrowserContents(
     popups: BrowserPopupWindows,
     options: BrowserWindowConstructorOptions,
     child: WebContents | undefined,
+    unnamed: boolean,
   ): WebContents | undefined => {
     if (!child) {
       console.warn('[browser] refused a pop-up Electron would make outside its opener')
@@ -338,12 +339,21 @@ export function guardBrowserContents(
     const window = popups.create(options, child)
     adopted.add(window)
     const kind = browserSessionKind(child.session)
+    // An empty document has the origin of the frame that opened it, from the start.
+    const stray = unnamed && !isFromMainFrame(child.mainFrame?.origin, contents.mainFrame?.origin)
     const problem =
       kind !== 'user' || kind !== browserSessionKind(contents.session)
         ? 'not in its opener’s session'
-        : popups.problem(window)
+        : stray
+          ? 'asked for by a frame of another site'
+          : popups.problem(window)
     if (problem) {
       console.warn(`[browser] closed a pop-up window: ${problem}`)
+      // The press was on the page, not on that frame: the page's own pop-up may still use it.
+      if (stray) {
+        gate.giveBack()
+        pressed.giveBack()
+      }
       // Never shown (it is only shown from `created`). Destroyed once Electron has tied the
       // page to its opener, so its own clean-up sees the page go rather than find it gone.
       process.nextTick(() => {
@@ -381,6 +391,10 @@ export function guardBrowserContents(
       if (pressed.recent(Date.now()) && !/^(?:javascript|about):/i.test(url)) refused(url)
       return { action: 'deny' }
     }
+    // Chromium sends no referrer from an https page to an empty one, so nothing says yet which
+    // frame asked: `adopt` reads it from the window's own document, before it is ever shown. A
+    // frame of another site that was refused so gets no second try from the same press.
+    const unnamed = blank && !referrer?.url
     const popups = services.popups
     const kind = browserSessionKind(contents.session)
     const now = Date.now()
@@ -393,7 +407,7 @@ export function guardBrowserContents(
       // A window that keeps its opener (one without may be made outside its session).
       !isDetachedPopupRequest(features) &&
       // Asked by the main frame's document, not by a frame of another site on the page.
-      isFromMainFrame(referrer?.url, contents.mainFrame?.origin)
+      (unnamed ? !gate.givenBack : isFromMainFrame(referrer?.url, contents.mainFrame?.origin))
     ) {
       if (gate.take(now)) {
         // The press is used: it loads nothing else in the page either.
@@ -413,6 +427,7 @@ export function guardBrowserContents(
                 popups,
                 options,
                 (made as { webContents?: WebContents }).webContents,
+                unnamed,
               ) as WebContents,
           }
       } else if (!pressed.recent(now)) {

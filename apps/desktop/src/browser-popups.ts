@@ -70,6 +70,9 @@ export function isPopupRequest(disposition: unknown): boolean {
  */
 export class PopupGate {
   #input: number | undefined
+  /** The input the last `take` used, until the next input. */
+  #taken: number | undefined
+  #givenBack = false
   /** Keys down, with when they went down. */
   #keysDown = new Map<string, number>()
   /** `windowMs`: how long an input counts (POPUP_GESTURE_MS for a window, LINK_GESTURE_MS for
@@ -102,10 +105,14 @@ export class PopupGate {
       this.#keysDown.clear()
     }
     this.#input = now
+    this.#taken = undefined
+    this.#givenBack = false
   }
   /** The page's main frame went to another document: an earlier gesture serves nothing there. */
   reset(): void {
     this.#input = undefined
+    this.#taken = undefined
+    this.#givenBack = false
     // A key-up the last document took with it must not keep the next press from counting.
     this.#keysDown.clear()
   }
@@ -116,8 +123,20 @@ export class PopupGate {
   }
   take(now: number): boolean {
     if (!this.recent(now)) return false
+    this.#taken = this.#input
     this.#input = undefined
     return true
+  }
+  /** What took the input was not the page's to open: the input counts again, as old as it is. */
+  giveBack(): void {
+    if (this.#taken === undefined) return
+    this.#input = this.#taken
+    this.#taken = undefined
+    this.#givenBack = true
+  }
+  /** The last input was taken and given back. */
+  get givenBack(): boolean {
+    return this.#givenBack
   }
 }
 
@@ -241,7 +260,9 @@ export function webOrigin(url: unknown): string | undefined {
  * Whether window.open came from the document in the opener's main frame. Electron names no
  * frame for the request, but the referrer is the asking document's address (or origin) under
  * its referrer policy, and a frame cannot claim another origin's: a cross-site iframe has its
- * own. No referrer (a no-referrer policy) or no main-frame origin is a no.
+ * own. No referrer (a no-referrer policy) or no main-frame origin is a no. For an empty pop-up,
+ * which gets no referrer from an https page, the origin of its own document stands in: it is
+ * that of the document that opened it.
  */
 export function isFromMainFrame(referrerUrl: unknown, mainFrameOrigin: unknown): boolean {
   const origin = webOrigin(referrerUrl)
