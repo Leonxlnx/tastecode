@@ -40,6 +40,13 @@ describe("the chat's agent", () => {
     expect(page.querySelector('.yl-run')).toBeNull()
   })
 
+  it('has its proper name and mark also while the roster is not in', () => {
+    act(() => root.render(<AgentChip agent="codex" working={false} />))
+    expect(page.querySelector('[role="status"]')?.textContent).toBe('Codex')
+    const logo = page.querySelector<HTMLElement>('.yl-thread__logo > .yl-logo')
+    expect(logo?.style.maskImage).toContain('/logo/openai.svg')
+  })
+
   it('has the sign for work beside its name while its turn runs, and says so', () => {
     act(() => root.render(<AgentChip agent="claude-code" working />))
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Claude Code is working')
