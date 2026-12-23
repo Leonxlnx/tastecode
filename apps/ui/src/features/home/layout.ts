@@ -27,8 +27,9 @@ export const META_LINE = 1.4
 export const SAY_GAP = 3
 /** The smallest the last titles get before a band is left out instead. */
 const LEAST_TITLE = 19
-/** How much of a band's height its words take: the rest is what makes them a poster. */
-const FILL = 0.6
+/** How much of a band's height its words take: the rest is what makes them a poster. So much gives
+    five chats in a full window the sizes of TITLES exactly. */
+const FILL = 0.615
 /** Below this much room over the box no band is drawn: the box has the page to itself. */
 const LEAST_ROOM = 84
 /** How far everything may be scaled up on a large window, and titles on a page with few of them. */

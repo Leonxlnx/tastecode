@@ -58,11 +58,15 @@ describe('New chat’s layout', () => {
     for (const [width, height] of [
       [1672, 1082],
       [2312, 1248],
-      [1032, 748],
+      [1118, 716],
     ] as const) {
       const { gap, cx, bands } = at(width, height)
       expect(Math.abs(cx + bands.at(-1)!.outer - (width - gap))).toBeLessThanOrEqual(1)
     }
+    // Where the box already has its least width the last band comes a few pixels closer.
+    const { gap, cx, bands, box } = at(1032, 748)
+    expect(box).toBe(440)
+    expect(cx + bands.at(-1)!.outer - (1032 - gap)).toBeLessThanOrEqual(4)
   })
 
   it('has bands that touch, one around the other, around one centre', () => {
