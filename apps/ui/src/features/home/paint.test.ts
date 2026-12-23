@@ -384,6 +384,23 @@ describe('the light in a band', () => {
     expect(left.every((step, i) => step === null || step === drawn[i])).toBe(true)
   })
 
+  it('wakes an open band where it passes, and goes out where that band ends', () => {
+    const count = (one: Uint8ClampedArray) => stepsOf({ pixels: one }).filter((v) => v !== null)
+    const pictureAt = runner({ ...band, open: true })
+    expect(count(pictureAt(RUN_STILL).pixels).length).toBeGreaterThan(
+      1.2 * count(paintBand({ ...band, open: true }).pixels).length,
+    )
+    // Far down, past the last cells of the band itself, no light stands alone.
+    const end = (picture.over + 40) * picture.columns
+    expect(drawn.slice(end).some((step) => step !== null)).toBe(true)
+    for (let head = 0; head < 2.4; head += 0.1)
+      expect(
+        stepsOf(pictureAt(head))
+          .slice(end)
+          .every((step) => step === null),
+      ).toBe(true)
+  })
+
   it('is drawn in cells of the theme’s size, in whole pixels of the screen', () => {
     expect(cellOf(1640, 1)).toBe(4)
     expect(cellOf(1640, 1, 0.5)).toBe(2)
