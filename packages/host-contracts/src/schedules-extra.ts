@@ -5,7 +5,7 @@
  * the window lists, makes, changes, pauses, removes and runs them now. Answered by the engine
  * from the server (`schedules.*` there).
  */
-import type { AgentId, ChatMode, ChatSetup } from './index'
+import type { AgentId, ChatEffort, ChatMode, ChatSetup } from './index'
 
 /** When a schedule runs, in this computer's own time zone. `time` is `HH:MM` (24-hour),
     `date` is `YYYY-MM-DD`; `days` count 0 for Sunday to 6 for Saturday. */
@@ -41,6 +41,10 @@ export type ScheduledChat = {
   agent: AgentId
   /** The agent's own model id; empty: its default. */
   model: string
+  /** What else its runs start with, where it says so: the effort, the tier and the account. */
+  effort?: ChatEffort
+  tier?: string
+  account?: string
   mode: ChatMode
   when: ScheduleWhen
   paused: boolean

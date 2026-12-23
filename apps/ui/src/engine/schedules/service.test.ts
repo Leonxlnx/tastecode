@@ -79,6 +79,14 @@ describe('the schedules half of the engine', () => {
     })
   })
 
+  it('says the effort, the tier and the account a schedule runs with', async () => {
+    const own = { effort: 'high', serviceTier: 'fast', accountId: 'work' }
+    const t = setup(() => ({ schedules: [{ ...SCHEDULE, ...own }] }))
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    expect(t.last().list[0]).toMatchObject({ effort: 'high', tier: 'fast', account: 'work' })
+  })
+
   it('saves a draft with the server’s setup and the confirmation for full access', async () => {
     const t = setup((method, params) => {
       if (method === 'schedules.list') return { schedules: [] }

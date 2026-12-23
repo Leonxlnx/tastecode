@@ -150,6 +150,26 @@ describe('Settings › Schedules', () => {
     expect(draft).toMatchObject({ id: 's1', setup: { agent: 'cursor', model: 'sonnet-4' } })
   })
 
+  it('keeps the effort, tier and account of a schedule whose model stays', async () => {
+    fake.schedules = state([schedule({ effort: 'high', tier: 'fast', account: 'work' })])
+    await draw()
+    await act(async () => button('Edit').click())
+    await act(async () =>
+      el
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+    // The chat box is at medium by now.
+    expect((fake.saved as ScheduleDraft[])[0]?.setup).toEqual({
+      agent: 'codex',
+      model: 'gpt-5.5',
+      effort: 'high',
+      tier: 'fast',
+      account: 'work',
+      mode: 'ask',
+    })
+  })
+
   it('asks for full access again whenever it is chosen again', async () => {
     await draw()
     await act(async () => button('New schedule').click())
