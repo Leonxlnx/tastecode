@@ -3307,6 +3307,9 @@ export class Orchestrator {
     // agent — it is the directory the agent will be spawned in.
     const threadId = simulatorThreadKey ?? `${provider}-${crypto.randomUUID()}`
     const resolvedWorkspacePath = resolveWorkspacePath(workspacePath)
+    // Beside a chat with a checkout of its own: it works there, in that chat's project.
+    const host = checkoutOwner(this.#store, resolvedWorkspacePath)
+    const projectPath = host?.projectPath ?? workspacePath
     const runtime = this.#runtimeFor(provider, this.#onLog, accountHome)
     const runtimeOptions = {
       ...options,
@@ -3374,12 +3377,12 @@ export class Orchestrator {
       throw new Error('task start cancelled by shutdown or panic stop')
     }
     try {
-      this.#store.addProject(workspacePath)
+      this.#store.addProject(projectPath)
       this.#store.addThread({
         id: thread.id,
         // The project is the repository, not the private checkout. A session
         // still belongs to the folder the user chose.
-        projectPath: workspacePath,
+        projectPath,
         provider,
         ...(options.agent ? { agent: options.agent } : {}),
         ...(thread.accountId ? { accountId: thread.accountId } : {}),
@@ -3392,7 +3395,10 @@ export class Orchestrator {
               worktreePath: directory,
               worktreeBranch: worktree.branch,
             }
-          : {}),
+          : // Without a branch: the checkout stays the other chat's.
+            host
+            ? { worktreePath: directory }
+            : {}),
       })
     } catch (error) {
       // Nothing records this session. Stop it through the tracked path so a
@@ -3407,7 +3413,7 @@ export class Orchestrator {
     }
     // Attach before any further storage read so a failure there leaves the
     // session owned by the thread rather than by nobody.
-    this.#attachThread(thread, session, workspacePath, runtime.resume !== undefined, worktree)
+    this.#attachThread(thread, session, projectPath, runtime.resume !== undefined, worktree)
     if (carried) {
       // Its session already holds the earlier conversation.
       this.#store.clearThreadContinueContext(thread.id)
@@ -7376,24 +7382,31 @@ export class Orchestrator {
       repoPath: resolveWorkspacePath(stored.projectPath),
     }
 
-    const assertUnshared = () => {
-      const referenced =
-        this.#store
-          .projects()
-          .some((project) => canonicalCheckoutRoot(resolveWorkspacePath(project.path)) === root) ||
-        this.#store
-          .threads()
-          .some(
-            (thread) =>
-              thread.id !== threadId &&
-              canonicalCheckoutRoot(
-                thread.worktreePath ?? resolveWorkspacePath(thread.projectPath),
-              ) === root,
-          )
-      if (referenced || this.#sideThreads.has(threadId))
-        throw new Error(
-          'This checkout is used by another project or chat. Remove those references before discarding it.',
+    const others = () =>
+      this.#store
+        .threads()
+        .filter(
+          (thread) =>
+            thread.id !== threadId &&
+            canonicalCheckoutRoot(
+              thread.worktreePath ?? resolveWorkspacePath(thread.projectPath),
+            ) === root,
         )
+    /** A side chat started beside this one: it works in this checkout and goes with it. */
+    const isGuest = (thread: StoredThread) => !!thread.worktreePath && !thread.worktreeBranch
+    const assertUnshared = () => {
+      const project = this.#store
+        .projects()
+        .find((entry) => canonicalCheckoutRoot(resolveWorkspacePath(entry.path)) === root)
+      if (project)
+        throw new Error(
+          `Its checkout is also the project “${project.name}”. Remove that project first.`,
+        )
+      const chat = others().find((thread) => !isGuest(thread))
+      if (chat)
+        throw new Error(`The chat “${chat.title}” works in its checkout. Delete that chat first.`)
+      if (this.#sideThreads.has(threadId))
+        throw new Error('Its side chat is open in its checkout. Close the side chat first.')
     }
     assertUnshared()
     await this.#checkoutAccess.exclusive(stored.worktreePath, async () => {
@@ -7405,6 +7418,8 @@ export class Orchestrator {
       // The agent process works inside this checkout. Close the chat and wait
       // for that process to exit; a failed stop keeps the checkout in place.
       await this.close(threadId)
+      const guests = others().filter(isGuest)
+      for (const guest of guests) await this.close(guest.id)
       this.#store.noteWorktreeRemoval(threadId, worktree.path)
       try {
         await removeWorktree(worktree, force, begun)
@@ -7414,6 +7429,7 @@ export class Orchestrator {
         throw error
       }
       this.#store.forgetWorktree(threadId)
+      for (const guest of guests) this.#store.forgetWorktree(guest.id)
     })
   }
 

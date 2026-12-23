@@ -106,6 +106,7 @@ import {
   SIMULATOR_MCP_SERVER_ID,
   SimulatorMcpServer,
 } from './simulator/mcp.js'
+import { unlistCheckoutProjects } from './checkout-owner.js'
 import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
@@ -1014,6 +1015,11 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    try {
+      if (unlistCheckoutProjects(store)) announceListChange()
+    } catch (error) {
+      console.error(`[server] a checkout stays on the project list: ${messageOf(error)}`)
+    }
     // Chats deleted before a quit or crash are already hidden; their rows go now.
     void store.finishThreadDeletes().catch((error: unknown) => {
       if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
@@ -2069,7 +2075,7 @@ export function startServer(
         // from the sidebar — so the worktree and its branch would survive
         // with nothing left able to reach them. Refuse instead, naming what
         // the user has to deal with first.
-        const isolated = store.threads(p.path).filter((thread) => thread.worktreePath)
+        const isolated = store.threads(p.path).filter((thread) => thread.worktreeBranch)
         if (isolated.length > 0) {
           throw new Error(
             `${isolated.length} isolated session${isolated.length === 1 ? '' : 's'} in this project still ` +
@@ -2199,7 +2205,7 @@ export function startServer(
 
       case 'thread.delete': {
         const p = parseParams(method, params)
-        if (store.thread(p.threadId)?.worktreePath) {
+        if (store.thread(p.threadId)?.worktreeBranch) {
           throw new Error('discard the isolated session checkout before deleting it')
         }
         // Closing ends a running turn, so nothing the provider still writes can
@@ -2519,7 +2525,8 @@ export function startServer(
         const p = parseParams(method, params)
         const stored = store.thread(p.threadId)
         return {
-          isolated: stored?.worktreePath !== undefined,
+          // One that works in another chat's checkout has none of its own to lose.
+          isolated: stored?.worktreePath !== undefined && stored.worktreeBranch !== undefined,
           uncommitted: await orchestrator.hasUnsavedWork(p.threadId),
         }
       }

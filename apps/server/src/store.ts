@@ -2030,7 +2030,7 @@ export class Store {
     return sqliteRows<WorktreeRow>(
       this.#db.prepare(
         `SELECT id, project_path, worktree_path, worktree_branch FROM threads
-                WHERE worktree_path IS NOT NULL AND ephemeral = 0`,
+                WHERE worktree_path IS NOT NULL AND worktree_branch IS NOT NULL AND ephemeral = 0`,
       ),
     ).map((row) => {
       return {
@@ -2138,6 +2138,26 @@ export class Store {
     this.#db
       .prepare('UPDATE threads SET worktree_removal = ? WHERE id = ?')
       .run(folder ?? null, threadId)
+  }
+
+  /**
+   * A chat's checkout that was listed as a project of its own: its chats go to the project the
+   * checkout is of and keep working in the checkout.
+   */
+  mergeCheckoutProject(checkout: string, projectPath: string): void {
+    this.#transaction(() => {
+      this.#db
+        .prepare(
+          `UPDATE threads SET worktree_path = COALESCE(worktree_path, ?), project_path = ?
+           WHERE project_path = ?`,
+        )
+        .run(checkout, projectPath, checkout)
+      this.#db.prepare(`DELETE FROM projects WHERE path = ?`).run(checkout)
+    })
+    this.#threadCache.clear()
+    this.#projectCache.delete(checkout)
+    this.#projectsCache = undefined
+    this.#invalidateSidebarThreads()
   }
 
   forgetWorktree(threadId: string): void {
@@ -3743,7 +3763,7 @@ export class Store {
    */
   deleteThread(id: string, options: { keepSessionOut?: boolean } = {}): void {
     const thread = this.thread(id)
-    if (thread?.worktreePath) {
+    if (thread?.worktreeBranch) {
       throw new Error('discard the isolated session checkout before deleting it')
     }
     // A chat's sub-agents go with it.
@@ -3827,7 +3847,7 @@ export class Store {
       return
     }
     const thread = this.thread(id)
-    if (thread?.worktreePath) {
+    if (thread?.worktreeBranch) {
       throw new Error('discard the isolated session checkout before deleting it')
     }
     const ids = [id, ...this.ownedThreadIds(id)]

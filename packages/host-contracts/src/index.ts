@@ -477,7 +477,8 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
-  /** The chat's own checkout (a private git worktree of its project, on `branch`): the
+  /** The chat's own checkout (a private git worktree of its project, on `branch`), or the one
+      of the chat it was started beside (a side chat's; no `branch` then): the
       folder its agent works in, and the one its files, changes, terminals and commits are
       in. Absent when it works in `cwd` itself (or in `work`). */
   checkout?: string

@@ -15,7 +15,13 @@ import {
   placesOf,
   type SidebarSettings,
 } from './places'
-import { createChatService, NOT_ARCHIVED, NOT_DELETED_WORK, NOT_PINNED } from './service'
+import {
+  createChatService,
+  NOT_ARCHIVED,
+  NOT_DELETED,
+  NOT_DELETED_WORK,
+  NOT_PINNED,
+} from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 type Session = Projects[number]['sessions'][number]
@@ -394,6 +400,23 @@ describe('chat.pin and chat.archive', () => {
     await wait(200)
     expect(e.asked('thread.delete')).toEqual([])
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_DELETED_WORK)
+    expect(e.row('th-1')).toBeDefined()
+  })
+
+  it('names the server’s reason when it keeps the chat', async () => {
+    const reason = 'The chat “Tests” works in its checkout. Delete that chat first.'
+    const e = engine({
+      'thread.unsavedWork': () => ({ isolated: true, uncommitted: false }),
+      'thread.discardWorktree': () => {
+        throw new Error(reason)
+      },
+    })
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.chat.handle({ type: 'chat.delete', chat: 'th-1' })
+    await wait(200)
+    expect(e.asked('thread.delete')).toEqual([])
+    expect(e.of('engine.notice').at(-1)?.text).toBe(`${NOT_DELETED} ${reason}`)
     expect(e.row('th-1')).toBeDefined()
   })
 })

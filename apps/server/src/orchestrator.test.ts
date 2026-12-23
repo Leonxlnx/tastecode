@@ -68,6 +68,8 @@ import type {
 import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
+import { unlistCheckoutProjects } from './checkout-owner.js'
+import { addProjectFolder } from './provider-history.js'
 import { Store } from './store.js'
 import { RunGroups } from './run-groups.js'
 import { subagentRunItem } from './subagent-runs.js'
@@ -9915,15 +9917,58 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await orchestrator.disposeAll()
   })
 
-  it('does not discard a checkout that another chat opened as its project', async () => {
+  it('files a chat started in another chat’s checkout under its project, and closes it with it', async () => {
+    const { orchestrator, store, sessions, startedIn } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    const guest = await orchestrator.startThread('codex', checkout)
+    // It works in the checkout, which is no project of its own and stays the first chat's.
+    expect(startedIn.at(-1)).toBe(checkout)
+    expect(store.projects().map((project) => project.path)).toEqual([repo])
+    expect(store.thread(guest.id)).toMatchObject({ projectPath: repo, worktreePath: checkout })
+    expect(store.thread(guest.id)?.worktreeBranch).toBeUndefined()
+    expect(addProjectFolder(store, checkout).path).toBe(repo)
+
+    // Not while the guest's agent works there.
+    await orchestrator.sendTurn(guest.id, 'look around')
+    await expect(orchestrator.discardWorktree(owner.id, true)).rejects.toThrow(/still working/)
+    sessions[1]!.emit({ type: 'turn.completed', turnId: 's2-turn', status: 'completed' })
+    await orchestrator.discardWorktree(owner.id, true)
+    expect(existsSync(checkout)).toBe(false)
+    expect(sessions[1]!.disposed).toBe(true)
+    expect(store.thread(guest.id)?.closedAt).toBeDefined()
+    // Neither is held by a checkout any more: both can be deleted.
+    store.deleteThread(guest.id)
+    store.deleteThread(owner.id)
+    await orchestrator.disposeAll()
+  })
+
+  it('deletes a chat that works in another chat’s checkout and leaves the checkout', async () => {
     const { orchestrator, store } = harness(trees)
     const owner = await orchestrator.startThread('codex', repo, { isolate: true })
     const checkout = store.thread(owner.id)!.worktreePath!
-    await orchestrator.startThread('codex', checkout)
-    await expect(orchestrator.discardWorktree(owner.id, true)).rejects.toThrow(
-      /another project or chat/,
-    )
+    const guest = await orchestrator.startThread('codex', checkout)
+    await orchestrator.discardWorktree(guest.id)
+    await orchestrator.close(guest.id)
+    store.deleteThread(guest.id)
     expect(existsSync(path.join(checkout, 'file.txt'))).toBe(true)
+    await orchestrator.disposeAll()
+  })
+
+  it('takes a checkout off the project list that an earlier version put there', async () => {
+    const { orchestrator, store } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    store.addProject(checkout)
+    store.addThread({ id: 'old-side', projectPath: checkout, provider: 'codex', title: 'Side' })
+    await expect(orchestrator.discardWorktree(owner.id, true)).rejects.toThrow(/also the project/)
+    expect(unlistCheckoutProjects(store)).toBe(true)
+    expect(unlistCheckoutProjects(store)).toBe(false)
+    expect(store.projects().map((project) => project.path)).toEqual([repo])
+    expect(store.thread('old-side')).toMatchObject({ projectPath: repo, worktreePath: checkout })
+    expect(store.sidebarThreads().find((one) => one.id === 'old-side')?.projectPath).toBe(repo)
+    await orchestrator.discardWorktree(owner.id, true)
+    expect(existsSync(checkout)).toBe(false)
     await orchestrator.disposeAll()
   })
 

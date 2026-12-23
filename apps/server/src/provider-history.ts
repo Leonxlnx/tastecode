@@ -11,6 +11,7 @@ import type {
   ProviderHistorySource,
   ProviderId,
 } from '@harness/contracts'
+import { checkoutOwner } from './checkout-owner.js'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
@@ -1039,6 +1040,9 @@ export class ProjectFolders {
  * (`E:/site`, `e:\site\`) is that project, not a second one.
  */
 export function addProjectFolder(store: Store, folder: string, name?: string) {
+  // A chat's private checkout is not a project: it is a copy of the one the chat is in.
+  const owner = checkoutOwner(store, folder)
+  if (owner) return store.addProject(owner.projectPath)
   return store.addProject(new ProjectFolders(store).project(folder) ?? folder, name)
 }
 

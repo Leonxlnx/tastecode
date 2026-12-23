@@ -1154,7 +1154,16 @@ export function createChatService(deps: {
     if (!chat.folder) {
       chat.folder = workspacePath
       chat.mirror.useFolder(workspacePath)
-    } else if (!projects.projects().some((project) => project.path === chat.cwd))
+    } else if (
+      // A chat's own checkout, for a side chat beside it, is no project of its own.
+      !projects
+        .projects()
+        .some(
+          (project) =>
+            project.path === chat.cwd ||
+            project.sessions.some((session) => session.worktreePath === chat.cwd),
+        )
+    )
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
     if (chat.removed) {
       if (chat.cwd === '') void request('projects.remove', { path: workspacePath }).catch(() => {})
@@ -1806,7 +1815,10 @@ export function createChatService(deps: {
       gone = false
       projects.remove(threadId, true)
       const work = error instanceof Error && error.message === UNCOMMITTED
-      emit({ type: 'engine.notice', text: work ? NOT_DELETED_WORK : NOT_DELETED })
+      emit({
+        type: 'engine.notice',
+        text: work ? NOT_DELETED_WORK : `${NOT_DELETED} ${why(error)}`,
+      })
     }
     void projects.refresh()
     return gone

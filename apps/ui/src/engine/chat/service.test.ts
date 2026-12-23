@@ -893,6 +893,41 @@ describe('chat.open', () => {
 describe('chat.send', () => {
   const setup = { agent: 'codex', model: '', effort: '', mode: 'auto' as const }
 
+  it('starts a side chat in another chat’s checkout without making that a project', async () => {
+    const checkout = 'E:/data/trees/th-1'
+    const [app, ...rest] = PROJECTS
+    const [first, ...others] = app!.sessions
+    const { service, asked } = engine({
+      'projects.list': () => ({
+        projects: [
+          {
+            ...app!,
+            sessions: [
+              { ...first!, worktreeBranch: 'tastecode/th-1', worktreePath: checkout },
+              ...others,
+            ],
+          },
+          ...rest,
+        ],
+      }),
+      'thread.start': () => ({ threadId: 'th-side' }),
+      'thread.sendTurn': () => ({}),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-side',
+      parts: [{ text: 'What does this do?' }],
+      setup,
+      cwd: checkout,
+      kind: 'side',
+    })
+    await wait()
+    expect(asked('projects.add')).toEqual([])
+    expect(asked('thread.start')[0]).toMatchObject({ workspacePath: checkout })
+  })
+
   it('starts a chat with no folder under the window’s id', async () => {
     const { service, of, asked, kept } = engine({
       'projects.createChatFolder': () => ({
