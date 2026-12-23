@@ -1632,15 +1632,17 @@
           server listens and serves the window first, and agents, saved chats and clean-ups follow.
           On a copy of a 4.7 GB database it listens after 1.3 to 2.4 s, before 55 to 89 s, and the
           slowest answer in five minutes took 206 ms (built server and a test client, not a packaged
-          window). A delete of a chat is answered at once. An update installs at the end of the quit
-          and the app comes back; one that failed says why, with Retry. After repeated crashes only
-          the open chat is put away, and a log of crashes says why. --version and --help answer
-          without a window. <a href="https://github.com/Leonxlnx/tastecode/pull/3334">#3334</a> (184
-          commits from seven branches): nothing typed gets lost when a send fails, a tab closes or
-          the app restarts. Escape closes what is open first and stops the agent only from the chat.
-          The agent has a Browser tab of its own. Files keep their letters and line endings. A
-          commit or a push has the time it needs and can be stopped. Parallel runs, a full disk,
-          schedules, terminals, settings and long names were corrected too.
+          window). A delete of a chat is answered at once. An update installs at the end of the
+          quit; the app comes back when Update was pressed or when it was started again during the
+          quit, and stays closed after a plain quit. An update that failed says why, with Retry.
+          After repeated crashes only the open chat is put away, and a log of crashes says why.
+          --version and --help answer without a window.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3334">#3334</a> (184 commits from
+          seven branches): nothing typed gets lost when a send fails, a tab closes or the app
+          restarts. Escape closes what is open first and stops the agent only from the chat. The
+          agent has a Browser tab of its own. Files keep their letters and line endings. A commit or
+          a push has the time it needs and can be stopped. Parallel runs, a full disk, schedules,
+          terminals, settings and long names were corrected too.
           <a href="https://github.com/Leonxlnx/tastecode/pull/3335">#3335</a> (59 commits): a chat
           read from another app reads like the app's own. Turns with thousands of steps open, scroll
           and search without a pause. A pull request counts as merged only once GitHub says so, a
@@ -3501,14 +3503,15 @@
           new interface, kept outside the repository). Its P1 rows 2, 3, 4, 10 and 22 are done in
           the base; rows 1, 8, 9, 13, 14, 23, 24, 25, 36, 37 and 38 came with #2754 (read from the
           code, line by line in <a href="./feature-inventory.html">feature-inventory.html</a>); row
-          71, the dark theme, is open. Each package PR states its own verification. Open problems
-          from the base integration, rechecked: #2754's packaged flows check that the chat box
-          cannot send until the agents are known; the sidebar keeps a project with no chats since
-          #2719 (read from the code); whether the box's model changes while agents load was not
-          rechecked. The desktop menu still leaves out Archive chat, Rollback, Fast mode, Creatify
-          and Isolated chat, although dev has those features since #2754: no PR since has changed
-          the desktop menu. Older open PRs (#2709, #2711 and earlier) are outside this board; #2710
-          and #2468 merged with #2801.
+          71, the dark theme, is done: the designer's dark mode came with
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3030">#3030</a>. Each package PR
+          states its own verification. Open problems from the base integration, rechecked: #2754's
+          packaged flows check that the chat box cannot send until the agents are known; the sidebar
+          keeps a project with no chats since #2719 (read from the code); whether the box's model
+          changes while agents load was not rechecked. The desktop menu still leaves out Archive
+          chat, Rollback, Fast mode, Creatify and Isolated chat, although dev has those features
+          since #2754: no PR since has changed the desktop menu. Older open PRs (#2709, #2711 and
+          earlier) are outside this board; #2710 and #2468 merged with #2801.
         </p>
       </section>
 
