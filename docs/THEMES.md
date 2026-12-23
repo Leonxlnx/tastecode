@@ -14,8 +14,8 @@ written.
 { "name": "Harbour", "look": "dark", "base": "#10161c", "text": "#d5dee6", "accent": "#6fb7c9" }
 ```
 
-Everything else is worked out from `base` (the page), `text` and `accent` (buttons, focus, the
-effort bar). Colours are `#rrggbb`, `rgb()`, `hsl()` or `oklch()`.
+Everything else is worked out from `base` (the page), `text` and `accent` (buttons, focus, links, a
+breath of it in your words and the chosen row). Colours are `#rrggbb`, `rgb()`, `hsl()` or `oklch()`.
 
 ## Every value
 
@@ -32,22 +32,24 @@ effort bar). Colours are `#rrggbb`, `rgb()`, `hsl()` or `oklch()`.
 A `dark` or `light` block holds `base`, `text`, `accent`, `colors` and `wallpaper`; what a block
 leaves out comes from the top of the file. `fonts` and `corners` stand at the top.
 
-Text reaches a contrast of 4.5 on every surface, quiet text and controls 3. A colour that does not
-is moved until it does, and the theme's problems say which one, from what, to what. A wrong value is
+Text reaches a contrast of 4.5 wherever it sits, also in code and on changed lines; what is switched
+off 3.5, controls 3. A colour that does not is moved until it does, and the theme's problems say which one, from what, to what. A wrong value is
 left out and named the same way; the rest of the theme still works.
 
 ## Colour names
 
-Surfaces: `sidebar` `card` `prompt` `tray` `menu` `menu-tray` `selected` `code` `well`
+Surfaces: `sidebar` `card` `prompt` `tray` `menu` `menu-tray` `selected` `bubble` (your words in a
+chat) `code` `well`
 
 Fills and lines: `overlay` `hover` `fill` `fill-strong` `raised` `knob` `picture` `line` `edge`
-`prompt-edge` `outline` `scrim`
+`prompt-edge` `outline` `scrim` `frame` (a line around the page, the open tab and bubbles; none by
+itself)
 
 Text: `text-strong` `text-soft` `text-faint` `text-off`
 
 Pressed and chosen: `accent-hover` `on-accent` `ink-hover` `on-ink` `focus` `selection`
 
-States: `attention` `warning` `error` `added` `removed`
+States: `attention` `warning` `error` `added` `removed` `added-fill` `removed-fill`
 
 Code: `code-keyword` `code-string` `code-number` `code-type` `code-function` `code-property`
 `code-attribute` `code-escape` `code-punctuation` `code-comment`

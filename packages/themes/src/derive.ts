@@ -30,9 +30,19 @@ export type Correction = {
 export type ThemeColours = Record<'base' | 'text' | 'accent' | ColourName, string>
 export type DerivedTheme = { look: ThemeLook; colours: ThemeColours; corrections: Correction[] }
 
-/** Contrast every body word reaches on its surface, and every quiet word and control. */
+/** Contrast every word reaches where it sits, what cannot be used now, and every control. */
 export const BODY = 4.5
+export const OFF = 3.5
 export const QUIET = 3
+/** Contrast of what lies behind a changed line against the code around it. */
+export const SEEN = 1.3
+/** Contrast of the prompt bar's edge against the page: a picture may lie behind it. */
+const EDGE = 1.5
+/** Contrast of the chosen row against the sidebar, and of the person's own words against the page. */
+const ROW = 1.09
+const BUBBLE = 1.16
+/** From this much colour on, a hue is one a person would name. */
+const COLOURED = 0.03
 
 /** How far each surface is from the page, in OKLCH lightness: the app's own steps. */
 const STEPS = {
@@ -114,14 +124,16 @@ const HUES = {
   },
 } as const satisfies Record<ThemeLook, Record<string, readonly [number, number, number]>>
 
-/** Code's hues beside the keyword, which is the accent's own. Pulled a little toward it. */
+/**
+ * Code's hues beside the keyword, which is the accent's own: where each would like to be, best
+ * first. Strings, numbers and types keep apart from the keyword and from each other.
+ */
 const CODE = {
-  'code-string': 153,
-  'code-number': 260,
-  'code-type': 207,
-  'code-attribute': 293,
-  'code-escape': 349,
+  'code-string': [153, 75, 210, 20],
+  'code-number': [260, 60, 320, 200],
+  'code-type': [205, 320, 95, 265, 160, 20],
 } as const
+const APART = 44
 
 const SOLID_SURFACES = [
   'sidebar',
@@ -131,6 +143,7 @@ const SOLID_SURFACES = [
   'menu',
   'menu-tray',
   'selected',
+  'bubble',
   'code',
   'well',
 ] as const satisfies readonly ColourName[]
@@ -150,6 +163,13 @@ function mix(a: Rgb, b: Rgb, share: number): Rgb {
   const [l, u, v] = p.map((value, i) => value + (q[i]! - value) * share) as [number, number, number]
   return fromLch({ l, c: Math.hypot(u, v), h: ((Math.atan2(v, u) * 180) / Math.PI + 360) % 360 })
 }
+
+/** The angle between two hues. */
+const between = (a: number, b: number) => Math.abs(((((a - b) % 360) + 540) % 360) - 180)
+
+/** A surface with a breath of another colour in it, exactly as light as it was. */
+const tinted = (surface: Rgb, by: Rgb, share: number): Rgb =>
+  fromLch({ ...toLch(mix(surface, by, share)), l: toLch(surface).l })
 
 const written = (all: Record<keyof ThemeColours, Rgb>): ThemeColours =>
   Object.fromEntries(
@@ -204,7 +224,31 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     return fromLch({ l, c, h: page.h })
   }
   const steps = STEPS[look]
+  const wantedAccent = alpha(
+    parseColour(seeds.accent) ?? parseColour(seeds.text) ?? parseColour(dark ? '#fff' : '#000')!,
+    1,
+  )
+  const accented = toLch(wantedAccent)
+  // The sidebar is the theme's largest quiet surface, so it says which theme this is: in the page's
+  // own hue, or the accent's where the page has none.
+  const sidebarStep = () => {
+    const one = toLch(step(steps.sidebar))
+    if (Math.max(page.c, accented.c) < COLOURED && page.c < 0.006) return fromLch(one)
+    return fromLch({
+      ...one,
+      c: Math.max(one.c * 1.25, dark ? 0.014 : 0.012),
+      h: page.c >= 0.006 ? page.h : accented.h,
+    })
+  }
   const own = <T extends ColourName>(name: T, derived: Rgb) => set[name] ?? derived
+  /** The chosen row carries some of the accent, and is seen on the sidebar whatever that is. */
+  const chosenRow = () => {
+    const sidebar = over(set.sidebar ?? sidebarStep(), base)
+    let row = tinted(step(steps.selected), wantedAccent, 0.16)
+    for (let by = 0.01; by < 0.12 && contrast(row, sidebar) < ROW; by += 0.01)
+      row = tinted(step(steps.selected + (dark ? by : -by)), wantedAccent, 0.16)
+    return row
+  }
 
   const solid = (name: ColourName, derived: Rgb): Rgb => {
     const chosen = set[name]
@@ -219,13 +263,15 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   const followsCard = (name: ColourName) =>
     Boolean(set.card) && !set[name] && (name === 'prompt' || (name === 'menu' && !dark))
   const surfaces = {
-    sidebar: solid('sidebar', step(steps.sidebar)),
+    sidebar: solid('sidebar', sidebarStep()),
     card,
-    prompt: solid('prompt', card),
-    tray: solid('tray', step(steps.tray)),
+    prompt: solid('prompt', set.card ? card : step(steps.card + (dark ? 0.012 : 0))),
+    tray: solid('tray', tinted(step(steps.tray), wantedAccent, dark ? 0.04 : 0.06)),
     menu: solid('menu', followsCard('menu') ? card : step(steps.menu)),
     'menu-tray': solid('menu-tray', step(steps['menu-tray'])),
-    selected: solid('selected', step(steps.selected)),
+    selected: solid('selected', chosenRow()),
+    // Mixed below, once it is known what has to read on it.
+    bubble: solid('bubble', base),
     code: solid('code', step(steps.code)),
     well: solid('well', step(steps.well)),
   }
@@ -233,7 +279,7 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   // ── text ──
   const derivedGrounds = [
     base,
-    ...SOLID_SURFACES.filter((name) => !set[name] && !followsCard(name)).map(
+    ...SOLID_SURFACES.filter((name) => !set[name] && !followsCard(name) && name !== 'bubble').map(
       (name) => surfaces[name],
     ),
   ]
@@ -245,6 +291,14 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     text,
     `It read at ${ratio(Math.min(...derivedGrounds.map((one) => contrast(wantedText, one))))} to 1 on this base; text needs ${BODY}.`,
   )
+  // The person's own words lie on the accent, thinned until they read as well as anywhere.
+  if (!set.bubble) {
+    let share = accented.c < COLOURED ? 0.08 : dark ? 0.17 : 0.13
+    const bubble = () => (surfaces.bubble = mix(base, wantedAccent, share))
+    // A pale accent takes more of itself to be seen on the page.
+    while (contrast(bubble(), base) < BUBBLE && share < 0.3) share += 0.01
+    while (contrast(text, bubble()) < BODY * 1.2 && share > 0.01) share -= 0.01
+  }
   // A surface the theme chose gives way to the text, which has to read on all of them.
   for (const name of SOLID_SURFACES) {
     const chosen = set[name]
@@ -289,15 +343,23 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
 
   const ink = toLch(text)
   const strong = fromLch({ ...ink, l: clamp(ink.l + (dark ? 0.042 : -0.031), 0, 1) })
-  const soft = word('text-soft', mix(base, text, dark ? 0.677 : 0.62), reading, BODY)
-  const faint = word('text-faint', mix(base, text, dark ? 0.47 : 0.48), reading, QUIET)
+  const rows = [...reading, surfaces.selected]
+  const faint = word('text-faint', mix(base, text, dark ? 0.47 : 0.48), rows, BODY)
+  // A step above the quietest words, wherever those had to go.
+  const softer = mix(base, text, dark ? 0.677 : 0.62)
+  const least = toLch(faint).l + (dark ? 0.06 : -0.06)
+  const soft = word(
+    'text-soft',
+    fromLch({ ...toLch(softer), l: (dark ? Math.max : Math.min)(toLch(softer).l, least) }),
+    [...rows, surfaces.bubble],
+    BODY,
+  )
   const overlay = own(
     'overlay',
     fromLch({ l: dark ? 0.985 : 0.12, c: Math.min(ink.c, dark ? 0.02 : 0.03), h: ink.h }),
   )
 
   // ── what is pressed ──
-  const wantedAccent = alpha(parseColour(seeds.accent) ?? text, 1)
   const accent = readable(wantedAccent, reading, QUIET)
   corrected(
     'accent',
@@ -333,25 +395,60 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     return alpha(accent, 0.08)
   }
 
+  // ── what changed ──
+  const hues = HUES[look]
+  const meaning = (name: keyof (typeof HUES)['dark']): Rgb => {
+    const [l, c, h] = hues[name]
+    return fromLch({ l, c, h })
+  }
+  /** Behind a changed line: seen at once against the code around it, whatever the theme. */
+  const behindLine = (name: 'added' | 'removed'): Rgb => {
+    const chosen = set[`${name}-fill`]
+    if (chosen) return over(chosen, surfaces.code)
+    const mark = set[name] ?? meaning(name)
+    let fill = surfaces.code
+    for (let a = 0.08; a <= 0.5; a += 0.01) {
+      fill = over(alpha(mark, a), surfaces.code)
+      if (contrast(fill, surfaces.code) >= SEEN) break
+    }
+    return fill
+  }
+  const changed = (name: 'added' | 'removed') => {
+    const fill = behindLine(name)
+    // The words that changed lie a step deeper in the same tint (panel.css).
+    const deeper = over(alpha(set[name] ?? meaning(name), 0.2), fill)
+    const mark = word(name, meaning(name), [...reading, surfaces.code, fill], BODY)
+    return { fill, deeper, mark }
+  }
+  const added = changed('added')
+  const removed = changed('removed')
+
   // ── code ──
-  const codeGrounds = [base, surfaces.code]
-  const coloured = hue.c >= 0.03
-  const lightness = dark ? 0.775 : 0.5
-  const depth = clamp(hue.c, 0.06, 0.12)
-  const codeWord = (name: keyof typeof CODE) =>
-    word(
-      name,
-      fromLch({
-        l: lightness,
-        c: name === 'code-type' ? depth * 0.8 : depth,
-        h: coloured ? towards(CODE[name], hue.h, 0.2) : CODE[name],
-      }),
-      codeGrounds,
-      BODY,
-    )
-  const codeWords = Object.fromEntries(
-    (Object.keys(CODE) as (keyof typeof CODE)[]).map((name) => [name, codeWord(name)]),
-  ) as Record<keyof typeof CODE, Rgb>
+  const codeGrounds = [
+    base,
+    surfaces.code,
+    ...[added, removed].flatMap(({ fill, deeper }) => [fill, deeper]),
+  ]
+  const coloured = hue.c >= COLOURED
+  const lightness = dark ? 0.79 : 0.48
+  const depth = clamp(hue.c, 0.08, 0.13)
+  const taken: number[] = coloured ? [hue.h] : []
+  /** The first place on the wheel that is free, a little towards the accent; else the freest. */
+  const place = (wanted: readonly number[]): number => {
+    const room = (one: number) => Math.min(180, ...taken.map((other) => between(one, other)))
+    const all = wanted.map((one) => (coloured ? towards(one, hue.h, 0.12) : one))
+    const found =
+      all.find((one) => room(one) >= APART) ?? all.toSorted((a, b) => room(b) - room(a))[0]!
+    taken.push(found)
+    return found
+  }
+  const codeWord = (name: ColourName, h: number, c = depth, l = lightness) =>
+    word(name, fromLch({ l, c, h }), codeGrounds, BODY)
+  const stringHue = place(CODE['code-string'])
+  const numberHue = place(CODE['code-number'])
+  // Types and functions share one more colour, the function's the quieter.
+  const typeHue = place(CODE['code-type'])
+  const number = codeWord('code-number', numberHue)
 
   // ── the terminal ──
   const wantedTerminal = solid('terminal', dark ? base : surfaces.card)
@@ -359,12 +456,8 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   const terminal = wantedTerminal
   const onTerminal = (name: ColourName, derived: Rgb) =>
     word(name, derived, [terminal], kindOf(name) === 'terminal' ? BODY : QUIET)
-  const hues = HUES[look]
-  const meaning = (name: keyof (typeof HUES)['dark']): Rgb => {
-    const [l, c, h] = hues[name]
-    return fromLch({ l, c, h })
-  }
 
+  const edge = own('edge', step(steps.edge))
   const out = {
     ...surfaces,
     overlay,
@@ -375,9 +468,10 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     knob: own('knob', dark ? strong : surfaces.card),
     picture: own('picture', step(steps.picture)),
     line: own('line', dark ? alpha(overlay, 0.06) : step(-0.052)),
-    edge: own('edge', step(steps.edge)),
-    'prompt-edge': own('prompt-edge', own('edge', step(steps.edge))),
+    edge,
+    'prompt-edge': own('prompt-edge', readable(alpha(edge, 1), [base], EDGE)),
     outline: own('outline', step(steps.outline)),
+    frame: own('frame', { r: 0, g: 0, b: 0, a: 0 }),
     scrim: own(
       'scrim',
       dark ? { r: 0, g: 0, b: 0, a: 0.5 } : alpha(fromLch({ l: 0.18, c: 0.01, h: page.h }), 0.22),
@@ -385,7 +479,12 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     'text-strong': word('text-strong', strong, grounds, BODY),
     'text-soft': soft,
     'text-faint': faint,
-    'text-off': own('text-off', mix(base, text, dark ? 0.32 : 0.305)),
+    'text-off': word(
+      'text-off',
+      mix(base, text, dark ? 0.32 : 0.305),
+      [base, surfaces.sidebar, surfaces.card, surfaces.menu, surfaces.code],
+      OFF,
+    ),
     'accent-hover': accentHover,
     'on-accent': onAccent,
     'ink-hover': inkHover,
@@ -395,24 +494,30 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     attention: word('attention', accent, reading, QUIET),
     warning: word('warning', meaning('warning'), [...reading, surfaces.code], BODY),
     error: word('error', meaning('error'), [...reading, surfaces.code], BODY),
-    added: word('added', meaning('added'), [...reading, surfaces.code], BODY),
-    removed: word('removed', meaning('removed'), [...reading, surfaces.code], BODY),
+    added: added.mark,
+    removed: removed.mark,
+    'added-fill': added.fill,
+    'removed-fill': removed.fill,
     'code-keyword': word(
       'code-keyword',
       fromLch({ l: lightness, c: coloured ? depth : 0.02, h: coloured ? hue.h : ink.h }),
       codeGrounds,
       BODY,
     ),
-    ...codeWords,
-    'code-function': word('code-function', text, codeGrounds, BODY),
-    'code-property': word(
-      'code-property',
-      mix(text, codeWords['code-number'], 0.35),
-      codeGrounds,
-      BODY,
+    'code-string': codeWord('code-string', stringHue),
+    'code-number': number,
+    'code-type': codeWord('code-type', typeHue),
+    'code-function': codeWord(
+      'code-function',
+      typeHue,
+      depth * 0.62,
+      lightness + (dark ? 0.07 : -0.07),
     ),
+    'code-property': word('code-property', mix(text, number, 0.35), codeGrounds, BODY),
+    'code-attribute': codeWord('code-attribute', 293),
+    'code-escape': codeWord('code-escape', 349),
     'code-punctuation': word('code-punctuation', soft, codeGrounds, QUIET),
-    'code-comment': word('code-comment', faint, codeGrounds, QUIET),
+    'code-comment': word('code-comment', faint, codeGrounds, BODY),
     terminal,
     'terminal-text': onTerminal('terminal-text', text),
     'terminal-cursor': onTerminal('terminal-cursor', accent),

@@ -111,6 +111,16 @@ const ROOT = {
 
   // What the stylesheets write as a fixed pair of colours and give a theme by name:
   // `var(--th-line, light-dark(...))`. Nothing else sets these.
+  '--th-frame': 'frame',
+  // Where the theme draws lines around things, the one that is open or chosen has the accent's.
+  '--th-frame-on': {
+    css: (colour) => (parseColour(colour('frame'))!.a > 0 ? colour('accent') : 'transparent'),
+  },
+  '--th-bubble': 'bubble',
+  '--th-link': 'accent',
+  '--th-mark': 'attention',
+  '--th-added-fill': 'added-fill',
+  '--th-removed-fill': 'removed-fill',
   '--th-prompt-edge': 'prompt-edge',
   '--th-prompt-tray': 'tray',
   '--th-code': 'code',
@@ -127,7 +137,6 @@ const ROOT = {
   '--th-outline': 'outline',
   '--th-text': 'text',
   '--th-text-faint': 'text-faint',
-  '--th-ink-hover': 'ink-hover',
   '--th-selection': 'selection',
   '--th-action': 'accent',
   '--th-action-hover': 'accent-hover',
@@ -247,7 +256,7 @@ function sideCss({ look, colours, fonts, corners }: ThemePaint): string {
     words.push(`--th-code-font: ${fontStack('code', fonts.code)}`)
   }
   const round = corners === undefined || corners === 1 ? undefined : corners
-  if (round !== undefined) words.push(`--th-r-main: ${px(24 * round)}`)
+  if (round !== undefined) words.push(`--th-round: ${Math.round(round * 100) / 100}`)
   const start = `:root[data-theme='${look}']:not([data-material])`
   const parts = [
     // Before the interface has started, the window is the theme's own ground.
@@ -294,7 +303,7 @@ export const themeCss = (paints: readonly (ThemePaint | undefined)[]): string =>
 
 /** The tokens a theme sets, for the tests that hold them to the app's stylesheets. */
 export const THEME_TOKENS = {
-  root: [...Object.keys(ROOT), '--font-ui', '--font-mono', '--th-code-font', '--th-r-main'],
+  root: [...Object.keys(ROOT), '--font-ui', '--font-mono', '--th-code-font', '--th-round'],
   shell: [...Object.keys({ ...SHELL, ...DARK_SHELL }), '--yl-r-control', '--yl-r-panel'],
   menu: Object.keys(MENU),
   prompt: Object.keys(PROMPT),

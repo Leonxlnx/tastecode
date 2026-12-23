@@ -62,20 +62,43 @@ export function repaintLook(swap: () => void) {
   )
 }
 
-/** A crossfade of the whole window is on its way: what changes inside it swaps at once. */
-let fading = false
+/** A change of the whole window is being shown; `changed` is when the page itself has turned. */
+let fading: { changed: Promise<void> } | undefined
+
+/** Until a change that was handed over is made: what follows it may not be made before it. */
+export const faded = (): Promise<void> | undefined => fading?.changed
 
 /**
- * One change of the whole window, another theme for one, as a single short crossfade (its length
- * is with `::view-transition` in desktop.css). At once without motion, or while one runs.
+ * One change of the whole window, another theme for one, in one movement: it opens from where the
+ * person pressed (`from`, in the window), or fades over shortly (`data-turn` in desktop.css). At once
+ * without motion. The page is changed only at the next frame, so one that comes meanwhile waits for
+ * it: two quick choices end on the second.
  */
-export async function crossfade(change: () => void): Promise<void> {
-  if (fading || still.matches || document.hidden || !document.startViewTransition) return change()
-  fading = true
+export async function crossfade(
+  change: () => void,
+  from?: { x: number; y: number },
+): Promise<void> {
+  if (fading) {
+    await fading.changed
+    return change()
+  }
+  if (still.matches || document.hidden || !document.startViewTransition) return change()
+  const root = document.documentElement
+  root.dataset['turn'] = from ? 'open' : 'fade'
+  if (from) {
+    root.style.setProperty('--turn-x', `${Math.round(from.x)}px`)
+    root.style.setProperty('--turn-y', `${Math.round(from.y)}px`)
+  }
   const transition = document.startViewTransition(change)
   transition.ready.catch(() => {})
+  const mine = { changed: transition.updateCallbackDone.catch(() => {}) }
+  fading = mine
   const done = () => {
-    fading = false
+    if (fading !== mine) return
+    fading = undefined
+    delete root.dataset['turn']
+    root.style.removeProperty('--turn-x')
+    root.style.removeProperty('--turn-y')
   }
   void transition.finished.then(done, done)
   await transition.updateCallbackDone

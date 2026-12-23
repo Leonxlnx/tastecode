@@ -186,6 +186,42 @@ describe('a chosen theme', () => {
     expect(app.themesView().ownBackground.dark).toBe(true)
   })
 
+  it('tells what a wallpaper’s run found once, not again and again', async () => {
+    const app = await chosen()
+    const told = vi.fn()
+    app.onThemes(told)
+    const theme = app.themesView().current.dark
+    const why = () => [{ file: 'a.png', reason: 'It does not open.', kind: 'error' as const }]
+    app.wallpaperFound(theme, why())
+    app.wallpaperFound(theme, why())
+    expect(told).toHaveBeenCalledTimes(1)
+    app.wallpaperFound(theme, [])
+    app.wallpaperFound(theme, [])
+    expect(told).toHaveBeenCalledTimes(2)
+  })
+
+  it('ends on the second of two quick choices, though the page turns a frame later', async () => {
+    const app = await chosen()
+    say([written('night', night), written('both', both)])
+    const turns: (() => void)[] = []
+    Object.assign(document, {
+      startViewTransition: (change: () => void) => {
+        const updateCallbackDone = new Promise<void>((done) => {
+          turns.push(() => done(change()))
+        })
+        return { ready: Promise.resolve(), updateCallbackDone, finished: updateCallbackDone }
+      },
+    })
+    const first = app.chooseTheme('both', { smooth: true })
+    const second = app.chooseTheme('night', { smooth: true })
+    await new Promise((done) => setTimeout(done, 0))
+    expect(turns).toHaveLength(1)
+    turns[0]!()
+    await Promise.all([first, second])
+    expect(app.themesView().selection.dark).toBe('night')
+    delete (document as { startViewTransition?: unknown }).startViewTransition
+  })
+
   it('keeps a slider the person moved, and forgets one put back', async () => {
     const app = await chosen()
     app.setSlider('night', 'rain', 0.4)

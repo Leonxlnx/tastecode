@@ -28,6 +28,7 @@ import type { ThemeDraft, ThemesState } from '@yolren/contracts'
 import { host, request } from '../../host'
 import {
   crossfade,
+  faded,
   onLookChoice,
   repaintLook,
   setThemeChoice,
@@ -297,11 +298,16 @@ export async function themeById(id: string): Promise<Theme | undefined> {
 /**
  * Use a theme for one look, or for every look it has.
  * `show`: when the look on the page is none of them, the app turns to one that is.
- * `smooth`: the window fades over to it instead of changing in one step.
+ * `smooth`: the window turns to it in one movement instead of one step, from the point `from`.
  */
 export async function chooseTheme(
   id: string,
-  options: { look?: Look | undefined; show?: boolean; smooth?: boolean } = {},
+  options: {
+    look?: Look | undefined
+    show?: boolean
+    smooth?: boolean
+    from?: { x: number; y: number } | undefined
+  } = {},
 ): Promise<ThemeSelection> {
   const theme = await themeById(id)
   if (!theme) throw new Error('There is no such theme.')
@@ -314,14 +320,18 @@ export async function chooseTheme(
     apply()
     if (options.show && !looks.includes(shownLook())) setThemeChoice(looks[0]!)
   }
-  if (options.smooth) await crossfade(put)
-  else put()
+  if (options.smooth) await crossfade(put, options.from)
+  else {
+    await faded()
+    put()
+  }
   return selectionNow()
 }
 
 /** Everything chosen at once: what Undo puts back. */
 export async function restoreSelection(selection: ThemeSelection): Promise<void> {
   if (LOOKS.some((look) => !isBuiltInTheme(selection[look]))) await listed()
+  await faded()
   for (const look of LOOKS) keepChosen(look, selection[look])
   apply()
   setThemeChoice(selection.follow)
@@ -441,7 +451,8 @@ export async function themePicture(theme: string, name: string): Promise<Blob> {
 /** What a wallpaper's run in this window found; empty when it runs. */
 export function wallpaperFound(theme: Theme, problems: readonly ThemeProblem[]) {
   const key = runKey(theme)
-  if ((found.get(key) ?? []).length === 0 && problems.length === 0) return
+  // Told only when it is news: a page that hears of it draws again, and would find the same.
+  if (JSON.stringify(found.get(key) ?? []) === JSON.stringify(problems)) return
   found.delete(key)
   found.set(key, problems)
   // Every edit is a version of its own; the last few are all anybody asks for.

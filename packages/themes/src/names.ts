@@ -5,13 +5,15 @@
 
 /**
  * How a colour is checked: text sits on a `surface`, so that one is solid; `body` text reads at
- * 4.5 on every surface, `quiet` text and controls at 3; `terminal` words read on the terminal's
- * own ground, `code` words on code and the page; `free` may be see-through and is not checked.
+ * 4.5 where it sits, `off` text at 3.5, `quiet` things and controls at 3; `terminal` words read on
+ * the terminal's own ground, `code` words on code, changed lines and the page; `free` may be
+ * see-through and is not checked.
  */
 export type ColourKind =
   | 'surface'
   | 'body'
   | 'quiet'
+  | 'off'
   | 'code'
   | 'code-quiet'
   | 'terminal'
@@ -28,6 +30,7 @@ export const COLOURS = {
   menu: ['surface', 'Menus, popovers and tooltips.'],
   'menu-tray': ['surface', 'The quieter part of a menu.'],
   selected: ['surface', 'The chosen row in the sidebar.'],
+  bubble: ['surface', 'What the person wrote, in a chat.'],
   code: ['surface', 'Code blocks, diffs and diagrams.'],
   well: ['surface', 'Quiet areas set into a card.'],
   // Fills and lines.
@@ -42,17 +45,21 @@ export const COLOURS = {
   edge: ['free', 'The edge around cards.'],
   'prompt-edge': ['free', 'The edge around the prompt bar.'],
   outline: ['free', 'Empty checkboxes and dashed outlines.'],
+  frame: [
+    'free',
+    'A line around the page, the open tab, bubbles and the chosen row; none by itself.',
+  ],
   scrim: ['free', 'What dims the window behind a dialog.'],
   // Text.
   'text-strong': ['body', 'The chosen row’s words and other strong text.'],
   'text-soft': ['body', 'Secondary text.'],
-  'text-faint': ['quiet', 'Hints, times and labels.'],
-  'text-off': ['free', 'Things that cannot be used now.'],
+  'text-faint': ['body', 'Hints, times and labels.'],
+  'text-off': ['off', 'Things that cannot be used now, and the numbers beside lines of code.'],
   // What is pressed.
   'accent-hover': ['free', 'The accent under the pointer.'],
   'on-accent': ['label', 'Words on the accent.'],
-  'ink-hover': ['free', 'The send button under the pointer.'],
-  'on-ink': ['label', 'The mark on the send button.'],
+  'ink-hover': ['free', 'A button in the text’s colour under the pointer.'],
+  'on-ink': ['label', 'The mark on a button in the text’s colour.'],
   focus: ['quiet', 'The ring around what has the keyboard.'],
   selection: ['free', 'Selected text.'],
   // What a state is.
@@ -61,6 +68,8 @@ export const COLOURS = {
   error: ['body', 'Errors.'],
   added: ['body', 'Added lines and what went well.'],
   removed: ['body', 'Removed lines.'],
+  'added-fill': ['free', 'Behind an added line.'],
+  'removed-fill': ['free', 'Behind a removed line.'],
   // Code.
   'code-keyword': ['code', 'if, return, const.'],
   'code-string': ['code', 'Text in quotes.'],
@@ -71,7 +80,7 @@ export const COLOURS = {
   'code-attribute': ['code', 'Attributes.'],
   'code-escape': ['code', 'Patterns and escapes.'],
   'code-punctuation': ['code-quiet', 'Brackets and operators.'],
-  'code-comment': ['code-quiet', 'Comments.'],
+  'code-comment': ['code', 'Comments.'],
   // The terminal.
   terminal: ['surface', 'The terminal’s ground.'],
   'terminal-text': ['terminal', 'Its words.'],

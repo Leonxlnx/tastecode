@@ -59,4 +59,26 @@ describe('theme switches', () => {
     expect(document.documentElement.dataset['themeSwap']).toBeUndefined()
     expect(unhandled).toEqual([])
   })
+
+  it('makes a change that comes while the first still waits for its frame after it', async () => {
+    let turn = () => {}
+    const start = (change: () => void) => {
+      const updateCallbackDone = new Promise<void>((done) => {
+        turn = () => done(change())
+      })
+      return { ready: Promise.resolve(), updateCallbackDone, finished: updateCallbackDone }
+    }
+    Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true })
+    const theme = await import('./theme')
+    const page: string[] = []
+    const first = theme.crossfade(() => void page.push('first'), { x: 40.4, y: 80 })
+    expect(document.documentElement.style.getPropertyValue('--turn-x')).toBe('40px')
+    const second = theme.crossfade(() => void page.push('second'))
+    turn()
+    await Promise.all([first, second])
+    expect(page).toEqual(['first', 'second'])
+    await settled()
+    expect(theme.faded()).toBeUndefined()
+    expect(document.documentElement.dataset['turn']).toBeUndefined()
+  })
 })

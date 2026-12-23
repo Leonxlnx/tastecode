@@ -40,7 +40,14 @@ describe('a theme’s sheet', () => {
     expect(css).toMatch(/\.nd\.nd\.nd \{\n {2}--yl-r-control: 4px;\n {2}--yl-r-panel: 9px;/)
     expect(css).toMatch(/\.yl-chat \{\n {2}--yl-r-control: 8px;\n {2}--yl-r-panel: 18px;/)
     expect(css).toMatch(/@supports \(corner-shape: squircle\) \{[\s\S]*--yl-r-panel: 13px/)
-    expect(themeCss([paintOf(theme(), 'dark')])).not.toContain('--yl-r-')
+    expect(css).toContain('--th-round: 0.5;')
+    expect(themeCss([paintOf(theme(), 'dark')])).not.toMatch(/--yl-r-|--th-round/)
+  })
+
+  it('marks what is open with the accent once it draws lines around things', () => {
+    const on = (more = {}) => themeCss([paintOf(theme(more), 'dark')])
+    expect(on()).toContain('--th-frame-on: transparent;')
+    expect(on({ colors: { frame: '#888888' } })).toContain('--th-frame-on: #7aa2f7;')
   })
 
   it('gives the prompt bar’s hint a colour that reads', () => {

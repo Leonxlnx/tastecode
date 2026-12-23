@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { contrast, hex, over, parseColour, toLch } from './color.js'
-import { BODY, deriveTheme, QUIET, type ThemeSeeds } from './derive.js'
+import { BODY, deriveTheme, OFF, QUIET, SEEN, type ThemeSeeds } from './derive.js'
 import { COLOUR_NAMES, kindOf } from './names.js'
 import { SYNTAX_SEEDS } from './syntax.js'
 
@@ -42,19 +42,30 @@ describe('every colour of a theme from three', () => {
       }
     }
     for (const ground of pages) {
-      for (const name of ['text-soft', 'warning', 'error', 'added', 'removed'] as const)
+      for (const name of [
+        'text-soft',
+        'text-faint',
+        'warning',
+        'error',
+        'added',
+        'removed',
+      ] as const)
         expect(on(colours[name], colours[ground]), `${name} on ${ground}`).toBeGreaterThanOrEqual(
           BODY,
         )
-      for (const name of ['text-faint', 'accent', 'focus', 'attention'] as const)
+      for (const name of ['accent', 'focus', 'attention'] as const)
         expect(on(colours[name], colours[ground]), `${name} on ${ground}`).toBeGreaterThanOrEqual(
           QUIET,
         )
     }
+    for (const ground of ['base', 'sidebar', 'card', 'code'] as const)
+      expect(on(colours['text-off'], colours[ground]), ground).toBeGreaterThanOrEqual(OFF)
+    for (const fill of ['added-fill', 'removed-fill'] as const)
+      expect(on(colours[fill], colours.code), fill).toBeGreaterThanOrEqual(SEEN)
     for (const name of COLOUR_NAMES) {
       const kind = kindOf(name)
       if (kind === 'code')
-        for (const ground of ['base', 'code'] as const)
+        for (const ground of ['base', 'code', 'added-fill', 'removed-fill'] as const)
           expect(on(colours[name], colours[ground]), `${name} on ${ground}`).toBeGreaterThanOrEqual(
             BODY,
           )
@@ -109,8 +120,6 @@ describe('every colour of a theme from three', () => {
     near('dark', 'selected', '#232325')
     near('dark', 'edge', '#262628')
     near('dark', 'text-soft', '#9a9a9d')
-    near('dark', 'text-faint', '#6b6b6e')
-    near('dark', 'text-off', '#4e4e51')
     near('dark', 'text-strong', '#f4f4f5')
     near('dark', 'added', '#55c07f')
     near('dark', 'removed', '#ee7064')
@@ -119,11 +128,18 @@ describe('every colour of a theme from three', () => {
     near('light', 'menu-tray', '#ebebed')
     near('light', 'selected', '#e5e7eb')
     near('light', 'edge', '#dcdde2')
-    near('light', 'text-soft', '#6b6b70')
-    near('light', 'text-faint', '#8a8a90', 0.03)
-    near('light', 'text-off', '#b2b3b9')
-    // Darker than the app's: it reads at 4.5 on every surface here, not on the page alone.
-    near('light', 'added', '#2f8a4e', 0.04)
+    // Darker than the app's: it also reads at 4.5 on the tint of its own line.
+    near('light', 'added', '#2f8a4e', 0.09)
+  })
+
+  it('makes the quietest words stronger than the app’s own, and nothing louder than the text', () => {
+    for (const look of ['dark', 'light'] as const) {
+      const { colours } = deriveTheme(look, SYNTAX_SEEDS[look])
+      const away = (name: keyof typeof colours) => on(colours[name], colours.base)
+      expect(away('text-off')).toBeLessThan(away('text-faint'))
+      expect(away('text-faint')).toBeLessThan(away('text-soft'))
+      expect(away('text-soft')).toBeLessThan(away('text'))
+    }
   })
 
   it('needs no correction for the app’s own three', () => {
@@ -132,14 +148,48 @@ describe('every colour of a theme from three', () => {
   })
 })
 
+describe('what a theme is known by in a chat', () => {
+  const hueOf = (text: string) => toLch(at(text)).h
+  const angle = (a: string, b: string) => Math.abs(((hueOf(a) - hueOf(b) + 540) % 360) - 180)
+  const coloured = EVERY.filter(([, name]) => name !== 'syntax')
+
+  it.each(coloured)('keywords, strings, numbers and types apart: %s %s', (look, _name, seeds) => {
+    const { colours } = deriveTheme(look, seeds)
+    const words = ['code-keyword', 'code-string', 'code-number', 'code-type'] as const
+    for (const [i, one] of words.entries())
+      for (const other of words.slice(i + 1))
+        expect(angle(colours[one], colours[other]), `${one} ${other}`).toBeGreaterThanOrEqual(38)
+  })
+
+  it.each(coloured)('the person’s words lie on the accent: %s %s', (look, _name, seeds) => {
+    const { colours } = deriveTheme(look, seeds)
+    expect(on(colours.bubble, colours.base)).toBeGreaterThan(1.05)
+    expect(on(colours.text, colours.bubble)).toBeGreaterThanOrEqual(BODY)
+    expect(on(colours['text-soft'], colours.bubble)).toBeGreaterThanOrEqual(BODY)
+  })
+
+  it('gives a grey page the accent’s breath in the sidebar, and a grey theme none', () => {
+    const { colours } = deriveTheme('dark', { base: '#111111', text: '#eee', accent: '#ff6a2b' })
+    expect(toLch(at(colours.sidebar)).c).toBeGreaterThan(0.01)
+    expect(angle(colours.sidebar, '#ff6a2b')).toBeLessThan(25)
+    expect(toLch(at(deriveTheme('dark', SYNTAX_SEEDS.dark).colours.sidebar)).c).toBeLessThan(0.004)
+  })
+
+  it('draws no lines around things unless it asks for them', () => {
+    expect(deriveTheme('dark', DARK.tokyo).colours.frame).toBe('#00000000')
+    const lined = deriveTheme('dark', { ...DARK.tokyo, colours: { frame: '#8a8a8a' } })
+    expect(lined.colours.frame).toBe('#8a8a8a')
+  })
+})
+
 describe('what a theme sets itself', () => {
   it('is kept as it is while it reads', () => {
     const { colours, corrections } = deriveTheme('dark', {
       ...DARK.tokyo,
-      colours: { card: '#1f2335', 'code-string': '#9ece6a', line: '#ffffff14' },
+      colours: { card: '#1f2335', 'code-string': '#b4e07f', line: '#ffffff14' },
     })
     expect(colours.card).toBe('#1f2335')
-    expect(colours['code-string']).toBe('#9ece6a')
+    expect(colours['code-string']).toBe('#b4e07f')
     expect(colours.line).toBe('#ffffff14')
     expect(corrections).toEqual([])
   })
