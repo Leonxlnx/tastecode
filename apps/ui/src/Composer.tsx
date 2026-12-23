@@ -58,6 +58,7 @@ import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
 import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
+import { usePromptCommands } from './features/prompts/prompts'
 import { logoFor, nameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
@@ -80,6 +81,7 @@ import {
   takeDraft,
   useBullets,
   useCommands,
+  useWhileWorking,
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
@@ -92,6 +94,7 @@ import {
   modelNote,
   unreadNote,
 } from './chat/composerNote'
+import { whileWorkingWords } from './chat/whileWorking'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -192,6 +195,7 @@ export function Composer({
   chat: chatIn,
   info: infoIn,
   visible = true,
+  canSteer = false,
   draft: draftKey = '',
   onSent,
   onCommand,
@@ -200,6 +204,8 @@ export function Composer({
   info?: ChatInfo | null
   /** Whether its page is the one that's up (a visited tab's stays mounted behind it). */
   visible?: boolean
+  /** Whether the chat's agent takes a message into its running turn (chat/Queued.tsx). */
+  canSteer?: boolean
   /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
   draft?: string
   onSent?: (id: string) => void
@@ -419,10 +425,12 @@ export function Composer({
     gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
+  const whileBusy = whileWorkingWords(useWhileWorking(), canSteer)
   const [dropping, setDropping] = useState(false)
   // A chat in its own checkout reads its files, commands and skills there.
   const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
+  const saved = usePromptCommands()
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
@@ -437,7 +445,9 @@ export function Composer({
   }
   const commands = slash
     ? matching(
-        slash.mid ? midCommands(!!chat, context) : commandsFor(listed, !!chat, context),
+        slash.mid
+          ? midCommands(!!chat, context, saved)
+          : commandsFor(listed, !!chat, context, saved),
         slash.typed,
       )
     : []
@@ -614,14 +624,14 @@ export function Composer({
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
     }
     setMention(null)
-    const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
+    const typing = /^\/([\p{L}\p{N}_:.-]*)$/u.exec(box.textContent ?? '')
     if (typing && !chips.length) {
       if (cwd !== null) askCommands(cwd)
       return setSlash((was) =>
         was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
       )
     }
-    const mid = /(?:^|\s)\/([\w-]*)$/.exec(lineBefore(box) ?? '')
+    const mid = /(?:^|\s)\/([\p{L}\p{N}_-]*)$/u.exec(lineBefore(box) ?? '')
     if (!mid) return setSlash(null)
     setSlash((was) =>
       was?.typed === mid[1] && was?.mid ? was : { typed: mid[1]!, active: 0, mid: true },
@@ -632,6 +642,11 @@ export function Composer({
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
+    // A saved prompt goes in where its name was typed, and waits there for you.
+    if (command.text !== undefined) {
+      replaceBefore((slash?.typed.length ?? 0) + 1, command.text)
+      return setSlash(null)
+    }
     if (slash?.mid) {
       replaceBefore(slash.typed.length + 1, command.hint ? `/${command.name} ` : '')
       setSlash(null)
@@ -1315,7 +1330,9 @@ export function Composer({
           <div className="yl-chat__placeholder" data-typed={!empty || undefined} aria-hidden>
             <span className="yl-chat__ask">
               {chat
-                ? 'Reply, or ask for more'
+                ? working
+                  ? whileBusy.ask
+                  : 'Reply, or ask for more'
                 : none
                   ? 'What’s next?'
                   : `What’s next for ${here.name}?`}
@@ -1416,7 +1433,13 @@ export function Composer({
             <StopIcon />
           </button>
         ) : (
-          <button type="submit" className="yl-chat__send" aria-label="Send" disabled={!ready}>
+          <button
+            type="submit"
+            className="yl-chat__send"
+            aria-label="Send"
+            title={working ? whileBusy.send : undefined}
+            disabled={!ready}
+          >
             <SendIcon />
           </button>
         )}

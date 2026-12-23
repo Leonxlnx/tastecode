@@ -1,0 +1,75 @@
+// @vitest-environment happy-dom
+import type { PromptsState } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+const fake = vi.hoisted(() => ({
+  prompts: undefined as unknown,
+  saved: vi.fn(),
+  removed: vi.fn(),
+}))
+vi.mock('../features/prompts/prompts', async (real) => ({
+  ...(await real<typeof import('../features/prompts/prompts')>()),
+  usePrompts: () => fake.prompts,
+  savePrompt: fake.saved,
+  removePrompt: fake.removed,
+}))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+const { SavedPrompts } = await import('./SavedPrompts')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+let host: HTMLElement
+let root: Root
+beforeEach(() => {
+  vi.clearAllMocks()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const REVIEW = { id: 'p1', name: 'Review', text: 'Review the diff.' }
+const show = (state: Partial<PromptsState>) => {
+  fake.prompts = { known: true, available: true, list: [], ...state }
+  act(() => root.render(<SavedPrompts />))
+}
+const button = (words: string) =>
+  [...host.querySelectorAll('button')].find((one) => one.textContent === words)!
+const fill = (selector: string, value: string) =>
+  act(() => {
+    const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+it('keeps a new prompt, and its words while the server refuses it', () => {
+  show({})
+  act(() => button('New prompt').click())
+  fill('input', ' Review ')
+  fill('textarea', 'Review the diff.')
+  act(() => button('Add').click())
+  expect(fake.saved).toHaveBeenCalledWith({ name: 'Review', text: 'Review the diff.' })
+  show({ saving: true })
+  show({ failed: 'There is room for 200 saved prompts.' })
+  expect(host.querySelector('textarea')?.value).toBe('Review the diff.')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('room for 200')
+  act(() => button('Add').click())
+  show({ saving: true })
+  show({ list: [REVIEW] })
+  expect(host.querySelector('form')).toBeNull()
+  expect(host.querySelector('.yl-set__name')?.textContent).toBe('Review')
+})
+
+it('removes one only after asking, and shows nothing where none can be kept', () => {
+  show({ list: [REVIEW] })
+  act(() => button('Remove').click())
+  expect(fake.removed).not.toHaveBeenCalled()
+  act(() => button('Remove').click())
+  expect(fake.removed).toHaveBeenCalledWith('p1')
+  show({ available: false })
+  expect(host.textContent).toBe('')
+})

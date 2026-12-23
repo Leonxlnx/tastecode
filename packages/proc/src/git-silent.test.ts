@@ -17,6 +17,7 @@ class FakeGit extends EventEmitter {
   get command(): string {
     return this.args.find((arg, at) => !arg.startsWith('-') && this.args[at - 1] !== '-c') ?? ''
   }
+  unref = vi.fn()
   kill = vi.fn(() => {
     this.signalCode = 'SIGTERM'
     this.emit('close', null, 'SIGTERM')
@@ -79,15 +80,18 @@ async function git(count: number): Promise<FakeGit> {
 const heard = () => new Promise((done) => setImmediate(() => setImmediate(done)))
 
 describe('a git that hangs at its start', () => {
-  it('is stopped and started once more, for a command that only reads', async () => {
+  it('is started once more beside the first, for a command that only reads', async () => {
     const answer = runGit(['status', '--porcelain'], { cwd, timeoutMs: 60_000 })
     const first = await git(1)
-    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.advanceTimersByTimeAsync(5_000)
     const second = await git(2)
-    expect(first.kill).toHaveBeenCalled()
     expect(second.args).toEqual(first.args)
+    // It may only be slow, and still answer first.
+    expect(first.kill).not.toHaveBeenCalled()
     second.end(' M a.txt\n')
     await expect(answer).resolves.toMatchObject({ stdout: ' M a.txt\n' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(first.kill).toHaveBeenCalled()
     expect(started).toHaveLength(2)
   })
 
@@ -98,7 +102,7 @@ describe('a git that hangs at its start', () => {
       timedOut: true,
     })
     await git(1)
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(2_500)
     const second = await git(2)
     await vi.advanceTimersByTimeAsync(4_900)
     expect(second.kill).not.toHaveBeenCalled()
@@ -138,7 +142,7 @@ describe('a git that hangs at its start', () => {
     guard.reads = true
     const answer = runGit(['add', '.'], { cwd, timeoutMs: 60_000 })
     expect((await git(1)).command).toBe('config')
-    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.advanceTimersByTimeAsync(5_000)
     const second = await git(2)
     expect(second.command).toBe('config')
     second.end()

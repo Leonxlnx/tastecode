@@ -34,6 +34,7 @@ import {
   UsageSchema,
 } from './domain.js'
 import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
+import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
   CheckoutPullRequestResultSchema,
@@ -3268,6 +3269,20 @@ export const methods = {
     }),
     result: SimulatorStateSchema,
   },
+  /** The texts the user keeps under a name for the message box, for every provider. */
+  'savedPrompts.list': {
+    params: z.object({}),
+    result: z.object({ prompts: z.array(SavedPromptSchema) }),
+  },
+  /** Keep a new prompt, or change the one `id` names. */
+  'savedPrompts.save': {
+    params: SavedPromptSchema.partial({ id: true }),
+    result: SavedPromptSchema,
+  },
+  'savedPrompts.remove': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({}),
+  },
   /** Every scheduled chat, of every project, with its next and last run. */
   'schedules.list': {
     params: z.object({}),
@@ -3503,6 +3518,8 @@ export const channels = {
   'simulator.changed': SimulatorStateSchema,
   /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
   'simulator.opened': SimulatorOpenedEventSchema,
+  /** A saved prompt was made, changed or removed: the whole list again. */
+  'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
 } as const

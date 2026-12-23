@@ -2,14 +2,24 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UpdateState } from '../shell'
 import { About } from './About'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../chat/store', () => ({ openLink: vi.fn() }))
 vi.mock('../host', () => ({ host: { engine: undefined } }))
+const signals = vi.hoisted(() => ({
+  update: { status: 'current', currentVersion: '1.2.3' } as UpdateState,
+  check: vi.fn(async () => undefined),
+  requestInstall: vi.fn(async () => {}),
+}))
 vi.mock('../signals', () => ({
-  updates: { check: vi.fn(), source: vi.fn(), requestInstall: vi.fn() },
-  useUpdate: () => ({ status: 'current', currentVersion: '1.2.3' }),
+  updates: {
+    check: signals.check,
+    source: vi.fn(),
+    requestInstall: signals.requestInstall,
+  },
+  useUpdate: () => signals.update,
   useInstall: () => ({ phase: 'idle' }),
 }))
 // Settings' heading and switch only: the whole Settings module would start the window's engine.
@@ -54,6 +64,7 @@ beforeEach(() => {
   root = createRoot(host)
 })
 afterEach(() => {
+  signals.update = { status: 'current', currentVersion: '1.2.3' }
   act(() => root.unmount())
   host.remove()
   delete (globalThis as { harness?: unknown }).harness
@@ -140,5 +151,46 @@ describe('Settings › About › open-source licences', () => {
     await settle()
     expect(button('Open folder')).toBeUndefined()
     expect(host.textContent).not.toContain('Open-source licences')
+  })
+})
+
+describe("Settings › About's updates", () => {
+  const draw = (update: UpdateState) => {
+    signals.update = update
+    act(() => root.render(<About />))
+    return [...host.querySelectorAll('button')].find((button) =>
+      ['Update', 'Retry', 'Check for updates'].includes(button.textContent ?? ''),
+    )!
+  }
+
+  it('offers a ready update as Update', async () => {
+    const button = draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
+    expect(button.textContent).toBe('Update')
+    await act(async () => button.click())
+    expect(signals.requestInstall).toHaveBeenCalledOnce()
+  })
+
+  it('says why an update failed, with Retry', async () => {
+    const button = draw({
+      status: 'error',
+      currentVersion: '1.2.3',
+      error: 'GitHub answered the update check with HTTP 502.',
+    })
+    expect(button.textContent).toBe('Retry')
+    const line = host.querySelector<HTMLElement>('.yl-set__note--error')!
+    expect(line.textContent).toBe(
+      'The update didn’t work. GitHub has trouble answering right now. Try again in a few minutes.',
+    )
+    // The updater's own words stay within reach.
+    expect(line.title).toBe('GitHub answered the update check with HTTP 502.')
+    await act(async () => button.click())
+    expect(signals.check).toHaveBeenCalledOnce()
+  })
+
+  it('says that a version did not install the last time', () => {
+    draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0', installFailed: true })
+    expect(host.querySelector('.yl-set__note--error')!.textContent).toBe(
+      'Version 1.3.0 didn’t install last time. Press Update to try again.',
+    )
   })
 })

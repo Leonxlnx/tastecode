@@ -13,6 +13,7 @@ import type {
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { isMuted, setMuted } from '../features/sidebar/muted'
 import { isTalk } from '../features/subagents/talk'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
@@ -145,8 +146,15 @@ export type WhileWorking = 'queue' | 'now'
 const WHILE_KEY = 'yolren.chat.whileWorking'
 export const whileWorking = (): WhileWorking =>
   localStorage.getItem(WHILE_KEY) === 'now' ? 'now' : 'queue'
+const whileListeners = new Set<() => void>()
+export const useWhileWorking = () =>
+  useSyncExternalStore((listener) => {
+    whileListeners.add(listener)
+    return () => void whileListeners.delete(listener)
+  }, whileWorking)
 export function setWhileWorking(how: WhileWorking) {
   localStorage.setItem(WHILE_KEY, how)
+  for (const listener of whileListeners) listener()
 }
 
 const notified = new Set<(chat: string) => void>()
@@ -188,45 +196,58 @@ export async function testNotification() {
 /** An agent whose helpers end begins a turn of its own within moments, and that one's end is the
     news: "Finished" waits this long for it. */
 export const HELPERS_SETTLE_MS = 5_000
-/** Chats whose turn ended while helpers went on. "Finished" is owed once those are done; the
-    timer runs from then. */
+/** Chats whose turn ended while helpers went on. "Finished" is owed once those are done, with the
+    end of the turn the agent then begins or, when it begins none, of the timer that runs from
+    there. */
 const finishOwed = new Map<string, ReturnType<typeof setTimeout> | undefined>()
 
 const helping = (chat: ChatSummary) => (chat.background?.agents ?? 0) > 0
 
 function tellOf(chat: ChatSummary) {
-  if (document.hasFocus()) return
+  if (document.hasFocus() || isMuted(chat.id)) return
   const level = notifyLevel()
   if (level === 'off' || (level === 'needs-you' && chat.state !== 'waiting')) return
+  // What it asks, and what it answered; the bare words where the chat says neither.
+  const asks = chat.waiting?.at(-1)?.text
   const body =
     chat.state === 'waiting'
-      ? 'Needs you'
+      ? asks
+        ? `Needs you: ${asks}`
+        : 'Needs you'
       : chat.state === 'failed'
         ? 'Stopped on an error'
         : chat.lost
           ? lostWords(chat.lost.count)
-          : finishedWords(chat.background)
+          : finishedWords(chat.background, chat.ended?.said)
   showNotification(chat.title || 'New chat', body, chat.id)
 }
 
 function notify(was: ChatSummary[], now: ChatSummary[]) {
+  // The popped-out side chat holds the same list: the main window says it, once, and knows
+  // whether you are looking at it.
+  if (location.hash.startsWith('#side-chat')) return
   if (!state.known) return
   const held = new Map(was.map((chat) => [chat.id, chat]))
   for (const chat of now) {
     if (chat.kind) continue
-    if (finishOwed.has(chat.id) && (chat.state !== 'idle' || helping(chat))) {
+    const owed = finishOwed.has(chat.id)
+    if (owed && (chat.state !== 'idle' || helping(chat))) {
       clearTimeout(finishOwed.get(chat.id))
-      if (chat.state === 'idle') finishOwed.set(chat.id, undefined)
-      else finishOwed.delete(chat.id)
+      finishOwed.set(chat.id, undefined)
     }
     const before = held.get(chat.id)?.state
     if (before === 'running' && chat.state !== 'running') {
       if (chat.state === 'idle' && helping(chat)) finishOwed.set(chat.id, undefined)
-      else tellOf(chat)
+      else {
+        if (chat.state !== 'waiting') finishOwed.delete(chat.id)
+        // A turn the agent began by itself that changed nothing is no news, unless the end of
+        // the one before it was not told yet.
+        if (chat.state !== 'idle' || !chat.ended?.minor || chat.lost || owed) tellOf(chat)
+      }
     } else if (before === 'idle' && chat.state === 'waiting') {
       // A helper that goes on after the turn asks for something.
       tellOf(chat)
-    } else if (finishOwed.has(chat.id) && !finishOwed.get(chat.id) && !helping(chat))
+    } else if (owed && chat.state === 'idle' && !finishOwed.get(chat.id) && !helping(chat))
       finishOwed.set(
         chat.id,
         setTimeout(() => {
@@ -301,6 +322,7 @@ function hear(message: HostMessage) {
         },
       },
     })
+    cameAhead(message.chat)
   } else if (message.type === 'chat.commands') {
     set({ commands: { ...state.commands, [message.cwd]: message.commands } })
   } else if (message.type === 'chat.events') {
@@ -414,6 +436,8 @@ const readers = new Map<string, number>()
 const outOfSight = new Set<string>()
 /** Let go of: what the engine still says about one is not for this window. */
 const closed = new Set<string>()
+/** Left because the server kept stopping with it in front: not read ahead, only opened. */
+const crashing = new Set<string>()
 
 /** Whether a chat can be read again as it is: at rest, with nothing of it only here. */
 function settled(id: string): boolean {
@@ -443,10 +467,16 @@ function letGo() {
     if (settled(id)) gone.push(id)
   }
   const talks = [...outOfSight].filter(isTalk).slice(0, -OUT_OF_SIGHT)
+  drop(gone, talks)
+}
+
+/** Lets go of chats, and of helpers' conversations, which the engine drops by itself. */
+function drop(gone: string[], talks: string[] = []) {
   if (gone.length === 0 && talks.length === 0) return
   const open = { ...state.open }
   for (const id of [...gone, ...talks]) {
     outOfSight.delete(id)
+    ahead.delete(id)
     // Opened again, a chat counts as shown until the engine is told otherwise.
     away.delete(id)
     delete open[id]
@@ -458,10 +488,24 @@ function letGo() {
   set({ open })
 }
 
+/** The server kept stopping with this chat in front (NewDesign): it is let go of whatever is under
+    way in it, and read again only when it is opened again. */
+export function leaveCrashedChat(id: string) {
+  outOfSight.delete(id)
+  ahead.delete(id)
+  away.delete(id)
+  closed.add(id)
+  crashing.add(id)
+  const { [id]: _left, ...open } = state.open
+  set({ open })
+  send({ type: 'chat.close', chat: id, crashed: true })
+}
+
 /** Counts a view of a chat until the answer is called. */
 function reads(id: string): () => void {
   readers.set(id, (readers.get(id) ?? 0) + 1)
   outOfSight.delete(id)
+  ahead.delete(id)
   return () => {
     const left = (readers.get(id) ?? 1) - 1
     if (left > 0) return void readers.set(id, left)
@@ -553,6 +597,8 @@ export function askCommands(cwd: string) {
 
 export function openChat(id: string) {
   const held = state.open[id]
+  ahead.delete(id)
+  crashing.delete(id)
   // Asked for by something that isn't a view (yet): it starts as the newest out of sight.
   if (!readers.has(id)) {
     outOfSight.delete(id)
@@ -565,6 +611,51 @@ export function openChat(id: string) {
   const { failed: _failed, ...shown } = held ?? BLANK
   set({ open: { ...state.open, [id]: shown } })
   send({ type: 'chat.open', chat: id })
+}
+
+/*
+ * Read ahead: the pointer or the focus rests on a chat's row (features/sidebar/rest.ts), and the
+ * chat is read before the click, so the click finds it here. One at a time, and the row rested on
+ * last goes next. Those nobody opened take no place among the chats out of sight: the last
+ * AHEAD of them are held beside those. A chat at work is left out, whose words would then
+ * stream here for nobody.
+ */
+const AHEAD = 4
+/** A read that brought nothing for this long keeps no other waiting. */
+const AHEAD_WAIT_MS = 10_000
+/** Read ahead and not opened, the oldest first. */
+const ahead = new Set<string>()
+let readingAhead: { id: string; at: number } | null = null
+let nextAhead: string | null = null
+
+export function readAhead(id: string) {
+  nextAhead = null
+  const summary = state.chats.find((chat) => chat.id === id)
+  if (!host.engine || !summary || summary.state === 'running') return
+  if (state.open[id] || pending.has(id) || crashing.has(id)) return
+  if (readingAhead && Date.now() - readingAhead.at < AHEAD_WAIT_MS) {
+    nextAhead = id
+    return
+  }
+  readingAhead = { id, at: Date.now() }
+  ahead.add(id)
+  closed.delete(id)
+  away.add(id)
+  set({ open: { ...state.open, [id]: BLANK } })
+  send({ type: 'chat.open', chat: id, ahead: true })
+}
+
+/** A chat's history came: the next one is read ahead, and the oldest nobody opened go. */
+function cameAhead(id: string) {
+  // One that could not be read isn't kept: it's asked for again when it is opened.
+  if (ahead.has(id) && state.open[id]?.failed) drop([id])
+  for (const one of ahead) {
+    if (!state.open[one]) ahead.delete(one)
+    else if (ahead.size > AHEAD && settled(one)) drop([one])
+  }
+  if (readingAhead?.id !== id) return
+  readingAhead = null
+  if (nextAhead) readAhead(nextAhead)
 }
 
 export function setCurrentChat(id: string | null) {
@@ -818,6 +909,7 @@ export function markChat(chat: string, unread: boolean) {
 }
 export function deleteChat(chat: string) {
   disarmResume(chat)
+  setMuted(chat, false)
   const { [chat]: _gone, ...open } = state.open
   set({ chats: state.chats.filter((one) => one.id !== chat), open })
   send({ type: 'chat.delete', chat })

@@ -11,11 +11,16 @@ export function goesOnWords({ agents, commands }: Pick<ChatBackground, 'agents' 
   return agents ? `${helpers} working` : `${tasks} running`
 }
 
-/** A finished chat's notification: what its agent left running is said with it. */
-export const finishedWords = (background: Pick<ChatBackground, 'commands'> | undefined) =>
-  background?.commands
-    ? `Finished, ${counted(background.commands, 'background task')} still running`
-    : 'Finished'
+/** A finished chat's notification: the first sentence of its answer, where it has one, and on
+    its own line what its agent left running. */
+export function finishedWords(
+  background: Pick<ChatBackground, 'commands'> | undefined,
+  said?: string,
+) {
+  if (!background?.commands) return said ?? 'Finished'
+  const goesOn = `${counted(background.commands, 'background task')} still running`
+  return said ? `${said}\n${goesOn}` : `Finished, ${goesOn}`
+}
 
 export const lostWords = (count: number) =>
   count === 1

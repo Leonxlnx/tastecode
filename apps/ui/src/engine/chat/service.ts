@@ -50,6 +50,7 @@ import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import { createChecks } from './checks'
+import { createEndings } from './endings'
 import { createUntil } from './until'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
@@ -192,6 +193,9 @@ type Open = {
   /** The server has more of it than is here (`behind`): its new rows are to be read, or, once
       later events were put on top of what's here, the whole of it. */
   stale: false | 'tail' | 'whole'
+  /** The window left it because the server kept stopping with it in front: no reconnect reads it
+      again, only the window does. */
+  left?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
@@ -294,6 +298,8 @@ export function createChatService(deps: {
   let watching = false
   let listOwed = false
 
+  /** How each chat's last turn ended (endings.ts), for its notification. */
+  const endings = createEndings()
   /** What waits for you in each chat (waiting.ts), for the overview of all of them. */
   const waiting = createWaiting({
     kept: deps.kept,
@@ -374,6 +380,7 @@ export function createChatService(deps: {
         const waits = kind ? undefined : waiting.of(session.id)
         const until = session.background && commandHoldsUntil(session.background, now)
         if (until !== undefined) ages = Math.min(ages ?? until, until)
+        const ended = kind ? undefined : endings.of(session.id)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
@@ -381,6 +388,7 @@ export function createChatService(deps: {
             unread: local.unread(session.id),
             kind,
             archived: places.archived(session),
+            ...(ended ? { ended } : {}),
             ...(waits ? { waiting: waits } : {}),
             ...(session.writingBeside ? { beside: session.writingBeside.map(local.uiId) } : {}),
             now,
@@ -664,6 +672,7 @@ export function createChatService(deps: {
       )
         read.stale = true
     }
+    endings.heard(threadId, event)
     const waited = waiting.heard(threadId, event)
     const changed = track(lives, threadId, event)
     if (waited && !changed) tellList()
@@ -732,6 +741,7 @@ export function createChatService(deps: {
   connection.onResync(() => {
     // What was noted from events may have missed some: the list (read again) says.
     lives.clear()
+    endings.clear()
     // So may what waits: it is read again with the list.
     waiting.clear()
     readForStatus.clear()
@@ -759,16 +769,18 @@ export function createChatService(deps: {
 
   /* ---------- Opening ---------- */
 
-  function open(ui: string) {
+  function open(ui: string, ahead = false) {
     const known = chats.get(ui)
     if (known) {
       known.wanted = true
+      const { left } = known
+      known.left = false
       // Being read, or being started: it's sent when there's something to send.
       if (!known.loading) {
-        if (known.unread) void load(known)
+        if (known.unread || (left && known.thread)) void load(known)
         else sendHistory(known)
       }
-      looked(known, true)
+      looked(known, !ahead)
       return
     }
     const thread = threadOf(ui)
@@ -793,6 +805,7 @@ export function createChatService(deps: {
       entry.project.path,
     )
     chat.wanted = true
+    chat.shown = !ahead
     void load(chat)
   }
 
@@ -847,6 +860,9 @@ export function createChatService(deps: {
     await load(chat)
   }
 
+  /** A chat nothing on screen shows stays unread on the server, however often it is read. */
+  const unseen = (chat: Open): { peek?: true } => (chat.shown ? {} : { peek: true })
+
   /** Reads a chat's newest turns and what waits in it, then shows it. */
   function load(chat: Open): Promise<void> {
     return tracked(chat, loadNow)
@@ -860,7 +876,11 @@ export function createChatService(deps: {
     chat.queueWhileRead = undefined
     try {
       const [history, settings, asked] = await Promise.all([
-        request('thread.history', { threadId, page: { turnLimit: NEWEST_TURNS } }),
+        request('thread.history', {
+          threadId,
+          ...unseen(chat),
+          page: { turnLimit: NEWEST_TURNS },
+        }),
         request('thread.settings', { threadId }).catch((): ThreadSettings => ({})),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
@@ -947,7 +967,7 @@ export function createChatService(deps: {
 
   async function recoverNow(chat: Open): Promise<void> {
     const threadId = chat.thread
-    if (!threadId || chat.loading) return
+    if (!threadId || chat.loading || chat.left) return
     const { cursor, lost } = chat.mirror
     if (cursor === undefined || lost || chat.unread || chat.stale === 'whole') return load(chat)
     chat.loading = true
@@ -955,7 +975,7 @@ export function createChatService(deps: {
     chat.queueWhileRead = undefined
     try {
       const [tail, asked] = await Promise.all([
-        request('thread.history', { threadId, afterSeq: cursor }),
+        request('thread.history', { threadId, ...unseen(chat), afterSeq: cursor }),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
       const queue = newestQueue(chat, asked)
@@ -1797,6 +1817,7 @@ export function createChatService(deps: {
     if (!threadId) return tellList()
     projects.remove(threadId)
     lives.delete(threadId)
+    endings.forget(threadId)
     try {
       // A chat with a checkout of its own can only go once that's gone, and that only goes
       // by itself when nothing in it is uncommitted: your work is never thrown away from here.
@@ -1947,7 +1968,7 @@ export function createChatService(deps: {
         watching = true
         return tellList()
       case 'chat.open':
-        return open(message.chat)
+        return open(message.chat, message.ahead === true)
       case 'chat.older': {
         const chat = chats.get(message.chat)
         if (chat) askOlder(chat, message.all === true)
@@ -1956,6 +1977,8 @@ export function createChatService(deps: {
       case 'chat.close': {
         const chat = chats.get(message.chat)
         if (chat && settled(chat)) forget(chat)
+        // Kept for what is only here, such as a message on its way.
+        else if (chat && message.crashed) chat.left = true
         return
       }
       case 'chat.whole': {

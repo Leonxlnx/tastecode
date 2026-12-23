@@ -11,6 +11,7 @@ const store = vi.hoisted(() => {
     data: { items: [] as unknown[], info: null, loaded: true },
     openChat: vi.fn(),
     answerAsk: vi.fn(),
+    question: { pick: vi.fn(), send: vi.fn(), skip: vi.fn() },
     setChats(next: unknown[]) {
       chats = next
       for (const listener of listeners) listener()
@@ -29,6 +30,7 @@ vi.mock('../../chat/store', async () => {
         return () => store.listeners.delete(listener)
       }, store.chats),
     useChat: () => store.data,
+    answerAsk: store.answerAsk,
   }
 })
 // The chat's own cards, as stand-ins that say which one is drawn and answer the way they do.
@@ -38,7 +40,10 @@ vi.mock('../../chat/items', () => ({
       Allow
     </button>
   ),
-  Question: ({ item }: { item: { id: string } }) => <div data-card="question">{item.id}</div>,
+  Question: ({ item, keys }: { item: { id: string }; keys?: { current: unknown } }) => {
+    if (keys) keys.current = store.question
+    return <div data-card="question">{item.id}</div>
+  },
 }))
 vi.mock('../../chat/PlanCard', () => ({
   PlanCard: ({ item }: { item: { id: string } }) => <div data-card="plan">{item.id}</div>,
@@ -82,9 +87,12 @@ const picked = () => page.querySelector<HTMLElement>('section[data-on]')?.datase
 const press = (
   key: string,
   target: Element = page.querySelector('[data-on] > [data-row]') ?? page,
+  more: KeyboardEventInit = {},
 ) =>
   act(async () => {
-    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
+    )
   })
 
 beforeEach(() => {
@@ -164,6 +172,101 @@ describe('Waiting', () => {
     await draw()
     expect(rows()).toHaveLength(0)
     expect(page.textContent).toContain(WAITING_WORDS.empty)
+  })
+})
+
+describe('answering from the keyboard', () => {
+  const ask = (id: string, over = {}) => ({
+    id: `ask:${id}`,
+    kind: 'tool',
+    tool: 'run',
+    title: 'Run',
+    state: 'asking',
+    ...over,
+  })
+  const hold = (...items: unknown[]) => {
+    store.data = { items, info: null, loaded: true }
+  }
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    store.setChats([
+      chat('c1', 'E:/work/app', waits(['approval', 'a1', 10])),
+      chat('c2', 'E:/work/site', waits(['approval', 'a2', 20])),
+      chat('c3', 'E:/work/docs', waits(['question', 'q1', 30])),
+    ])
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    hold()
+  })
+  /** The card has been up long enough to have been seen. */
+  const look = () => vi.advanceTimersByTime(1000)
+
+  it('allows, always allows and denies the ask shown', async () => {
+    hold(ask('a1', { always: 'Always allow' }))
+    await draw()
+    look()
+    await press('a')
+    expect(store.answerAsk).toHaveBeenLastCalledWith('c1', 'ask:a1', true)
+    await press('A', undefined, { shiftKey: true })
+    expect(store.answerAsk).toHaveBeenLastCalledWith('c1', 'ask:a1', true, { always: true })
+    await press('d')
+    expect(store.answerAsk).toHaveBeenLastCalledWith('c1', 'ask:a1', false)
+    expect(store.answerAsk).toHaveBeenCalledTimes(3)
+  })
+
+  it('offers Always only where the ask does, and answers nothing before the ask is shown', async () => {
+    hold(ask('a1'))
+    await draw()
+    look()
+    await press('A', undefined, { shiftKey: true })
+    expect(store.answerAsk).not.toHaveBeenCalled()
+    hold()
+    await press('ArrowDown')
+    look()
+    await press('a')
+    expect(store.answerAsk).not.toHaveBeenCalled()
+  })
+
+  it('never answers the next ask with a held key or the second half of a double press', async () => {
+    hold(ask('a1'), ask('a2'))
+    await draw()
+    look()
+    await press('a', undefined, { repeat: true })
+    expect(store.answerAsk).not.toHaveBeenCalled()
+    await press('a')
+    expect(store.answerAsk).toHaveBeenCalledTimes(1)
+    // The one answered goes; the next takes its place under the same finger.
+    await act(async () =>
+      store.setChats([chat('c2', 'E:/work/site', waits(['approval', 'a2', 20]))]),
+    )
+    expect(picked()).toBe('c2:a2')
+    await press('a')
+    expect(store.answerAsk).toHaveBeenCalledTimes(1)
+    look()
+    await press('a')
+    expect(store.answerAsk).toHaveBeenLastCalledWith('c2', 'ask:a2', true)
+  })
+
+  it('picks, sends and skips a question, and leaves typing alone', async () => {
+    hold({ id: 'q:q1', kind: 'question', questions: [], state: 'open' })
+    await draw()
+    await press('ArrowUp')
+    expect(picked()).toBe('c3:q1')
+    look()
+    await press('2')
+    expect(store.question.pick).toHaveBeenCalledExactlyOnceWith(1)
+    await press('a')
+    expect(store.question.send).toHaveBeenCalledTimes(1)
+    await press('s')
+    expect(store.question.skip).toHaveBeenCalledTimes(1)
+    const box = document.createElement('textarea')
+    page.querySelector('.yl-waiting__card')!.append(box)
+    await press('1', box)
+    await press('s', box)
+    expect(store.question.pick).toHaveBeenCalledTimes(1)
+    expect(store.question.skip).toHaveBeenCalledTimes(1)
+    expect(store.answerAsk).not.toHaveBeenCalled()
   })
 })
 

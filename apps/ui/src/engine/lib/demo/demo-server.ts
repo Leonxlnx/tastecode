@@ -22,6 +22,7 @@ import {
   type ThreadUntil,
   type UsageHistoryRange,
   type UsageHistoryResult,
+  type SavedPrompt,
   type UsageHistoryTotals,
 } from '@harness/contracts'
 import {
@@ -150,6 +151,14 @@ export class DemoServer {
   #sidebar: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
   #subagents: SubagentSettings = {}
   #hiddenModels: string[] = []
+  #savedPrompts: SavedPrompt[] = [
+    {
+      id: 'prompt-review',
+      name: 'Review the diff',
+      text: 'Review the changes in this branch. List what needs a fix, the worst first, each with its file and line.',
+    },
+    { id: 'prompt-tests', name: 'Run the tests', text: 'Run the tests and fix what fails.' },
+  ]
   #roster: string[] | null = null
   #composerDefaults: ComposerDefaults | null = null
   #contextSettings: ProviderContextSettingsMap = {}
@@ -891,6 +900,20 @@ export class DemoServer {
       'models.list': (params) => {
         if (params.agent) throw new Error('Custom agents are not part of the design sandbox.')
         return { models: provider(params.provider).models }
+      },
+      'savedPrompts.list': () => ({ prompts: this.#savedPrompts }),
+      'savedPrompts.save': ({ id, name, text }) => {
+        const prompt = { id: id ?? crypto.randomUUID(), name, text }
+        this.#savedPrompts = this.#savedPrompts.some((one) => one.id === prompt.id)
+          ? this.#savedPrompts.map((one) => (one.id === prompt.id ? prompt : one))
+          : [...this.#savedPrompts, prompt]
+        this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
+        return prompt
+      },
+      'savedPrompts.remove': ({ id }) => {
+        this.#savedPrompts = this.#savedPrompts.filter((one) => one.id !== id)
+        this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
+        return {}
       },
       'models.hidden': () => ({ keys: this.#hiddenModels }),
       'models.setHidden': ({ keys }) => {

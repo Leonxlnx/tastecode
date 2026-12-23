@@ -4,8 +4,9 @@
  * ready, ready, failed). It is the designer's nav row, like Settings under it; ready, waiting
  * or failed it stands on a quiet ground, the one row that carries news. A press does what
  * UpdateOffer.tsx says: installs at once when no chat runs, asks in a menu hung from the row
- * while chats run, retries after a failure. It replaced the top bar's icon: the top bar and
- * this foot are in the same sidebar, shown and hidden together.
+ * while chats run, retries after a failure, whose reason stands over the row as the sidebar's
+ * other lines do. It replaced the top bar's icon: the top bar and this foot are in the same
+ * sidebar, shown and hidden together.
  */
 import { useRef } from 'react'
 import { LaterIcon, UpdateIcon } from '../shell/icons'
@@ -31,6 +32,12 @@ export function UpdateRow() {
 
   return (
     <>
+      {offer.problem && (
+        <p className="f-sidebar-line" data-tone={retry ? 'error' : 'high'} role="alert">
+          <span className="f-sidebar-line__mark" aria-hidden />
+          <span className="f-sidebar-line__text">{offer.problem}</span>
+        </p>
+      )}
       <button
         ref={row}
         className="nd-nav__item yl-foot__update"

@@ -1260,6 +1260,31 @@ place is ours (`settings/place.ts`).
 - `Palette.tsx`: `quiet` items come only once you type. `pages/NewDesign.tsx`: "Run <script>"
   among its actions.
 
+### `apps/ui/src`: small comforts (2026-12-22)
+
+- `chat/items.tsx`: `Question` takes `keys` (a ref `Waiting.tsx`, ours, answers it through from
+  the keyboard); `ToolRow` ends in `ServedPage` (`chat/ServedPage.tsx`, ours) where the command
+  serves a page on this computer. `styles/chat.css`: `.yl-tl__page` and the two rules that put it
+  beside the row, since a button can't stand inside the row's own. Why: requests are answered
+  without the mouse, and a dev server's address is one click away.
+- `Composer.tsx`: `canSteer` and the words of `chat/whileWorking.ts` (ours) in the empty box and
+  in the send button's title while the agent works; saved prompts among the commands of the
+  slash menu (`features/prompts/prompts.ts`, ours), put into the box instead of sent. The box and
+  its button look as before. `chat/ChatView.tsx` passes `canSteer`.
+- `SlashMenu.tsx`: whose a saved prompt is, that Enter puts it into the box, and that it is found
+  by its name alone (a word of its text would match a path like "/api"). `chat/commands.ts`: the
+  saved prompts after his own commands.
+- `ChatList.tsx`: a row reads its chat after the pointer has rested on it (`features/sidebar/rest.ts`,
+  ours), and its menu has Mute (`features/sidebar/muted.ts`, ours) with `BellIcon`.
+- `chat/store.ts`: reads a chat ahead (`readAhead`), and its notifications say what was asked or
+  answered, stay quiet for a muted chat and for a turn the agent began itself that changed
+  nothing.
+- `chat/accountRoom.ts`: of the accounts with room, the one whose week ends first.
+- `AgentsCard.tsx`: a word when the account in use nears its limit and no other has room, once for
+  each time the limit fills (`yolren.agents.near`).
+- `Settings.tsx`: Saved prompts under General (`settings/SavedPrompts.tsx`, ours), the Waiting
+  group among the shortcuts, and a row for sending into the running turn.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

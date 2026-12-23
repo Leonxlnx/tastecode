@@ -16,6 +16,7 @@ import { capped, parseDiff } from './diff'
 import { failureOf } from './failure'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
+import { servedPage } from './served'
 import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -479,6 +480,7 @@ const EXIT_LINE = /^Exit code \d+(?:\r?\n|$)/
 function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
+    const page = failed || !item.text ? undefined : servedPage(item.command, item.text)
     return {
       id,
       kind: 'tool',
@@ -488,6 +490,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
       ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
       ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
+      ...(page ? { page } : {}),
     }
   }
   if (item.type === 'file_change') {

@@ -16,6 +16,7 @@
  * would keep the update waiting forever.
  */
 import type { SourceCheck } from '@yolren/contracts'
+import { PRODUCT_NAME } from './product'
 import type { ShellBridge, UpdateState } from './shell'
 
 export type { UpdateState }
@@ -55,6 +56,55 @@ export const waitingLabel = (running: number) =>
 export const offered = (state: UpdateState | undefined) =>
   !!state && ['downloading', 'preparing', 'ready', 'error'].includes(state.status)
 
+/** A network code (net::ERR_PROXY_CONNECTION_FAILED) says nothing a person can act on. */
+const NET_CODE = /\s*\(?\bnet::ERR_[A-Z_]+\)?/g
+const OFFLINE = 'Check your connection, then try again.'
+/** What the updater's own messages mean for the person reading them, first match first. */
+const REASONS: [RegExp, string][] = [
+  [/\bENOSPC\b|no space left/i, 'There isn’t enough free disk space for the update.'],
+  [
+    /\b(?:EACCES|EPERM|EBUSY)\b/,
+    'Another program is using the update’s files, such as a virus scanner. Try again in a moment.',
+  ],
+  [
+    /read-only volume/i,
+    `Move ${PRODUCT_NAME} to the Applications folder and open it from there, then try again.`,
+  ],
+  [
+    /^The newest release is missing /,
+    'The new version has no download for this computer yet. Try again later.',
+  ],
+  [
+    /does not match the GitHub file hash|larger than GitHub announced/,
+    'The download arrived damaged. Try again to load it afresh.',
+  ],
+  [
+    /not signed by the application owner|signature mismatch|did not pass validation/i,
+    `The download isn’t signed by ${PRODUCT_NAME}’s makers, so it was not installed.`,
+  ],
+  [/\bHTTP 5\d\d\b/, 'GitHub has trouble answering right now. Try again in a few minutes.'],
+  [
+    /^(?:fetch failed|terminated|socket hang up)|\b(?:ECONN\w+|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b|aborted due to timeout/,
+    OFFLINE,
+  ],
+  // A program's output, or an answer that could not be read: nothing in it helps.
+  [/^(?:Command failed|[[{])/, 'The update couldn’t be read. Try again in a few minutes.'],
+]
+
+/** Why an update failed, in words a person can act on. */
+export function plainUpdateError(error: string | undefined): string {
+  const known = REASONS.find(([pattern]) => pattern.test(error ?? ''))
+  if (known) return known[1]
+  const plain = (error ?? '').replace(NET_CODE, '').trim().split('\n')[0]!
+  if (!plain) return OFFLINE
+  return /[.!?]$/.test(plain) ? plain : `${plain}.`
+}
+
+/** The update was started, and the app came back in the version it had. */
+export const notInstalled = (update: UpdateState) =>
+  `${update.version ? `Version ${update.version}` : 'The update'} didn’t install last time. Press Update to try again.`
+export const INSTALL_FAILED = 'The update couldn’t be installed. Try again.'
+
 export type Updates = ReturnType<typeof createUpdates>
 
 export function createUpdates(deps: {
@@ -90,8 +140,21 @@ export function createUpdates(deps: {
   /** Read afresh after an await: a press or a report may have moved it on. */
   const phase = (): InstallState['phase'] => install.phase
   const take = (next: UpdateState) => {
+    const before = update?.status
     update = next
+    if (next.status === 'error' && install.phase !== 'idle') {
+      // The shell accepted the install and it failed after that (macOS says so only then).
+      clearTimer()
+      install = { phase: 'idle', failed: true }
+    } else if (install.phase === 'idle' && install.failed && next.status !== before)
+      // A new attempt is under way: the failed one is over.
+      install = { phase: 'idle' }
     changed()
+  }
+
+  function clearTimer() {
+    if (timer !== undefined) cancel(timer)
+    timer = undefined
   }
 
   /** Reads the shell's state once and follows it; a push that comes first wins. */
@@ -115,11 +178,6 @@ export function createUpdates(deps: {
         if (!pushed) take({ status: 'unsupported', currentVersion: '' })
       },
     )
-  }
-
-  const clearTimer = () => {
-    if (timer !== undefined) cancel(timer)
-    timer = undefined
   }
 
   async function serverRunning(): Promise<number | undefined> {

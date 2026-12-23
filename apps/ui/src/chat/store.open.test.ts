@@ -93,6 +93,43 @@ describe('wholeChat', () => {
   })
 })
 
+describe('a chat left because the server kept stopping', () => {
+  it('is let go of with a turn under way, and read again when it is opened', async () => {
+    const store = await import('./store')
+    act(() =>
+      hear({
+        type: 'chat.list',
+        chats: [{ id: 'a', title: 'a', state: 'running', unread: false }],
+      } as unknown as HostMessage),
+    )
+    act(() => store.setCurrentChat('a'))
+    act(() => history('a', [answer('m1')]))
+    const view = renderHook(() => store.useChat('a'))
+    view.unmount()
+    act(() => store.setCurrentChat(null))
+    sent.length = 0
+    act(() => store.leaveCrashedChat('a'))
+    expect(sent).toEqual([{ type: 'chat.close', chat: 'a', crashed: true }])
+    // What the engine still says about it is not for this window.
+    act(() => history('a', [answer('late')]))
+    expect(store.chatNow('a').data).toBeUndefined()
+    // The pointer on its row reads it no more than a reconnect does.
+    act(() =>
+      hear({
+        type: 'chat.list',
+        chats: [{ id: 'a', title: 'a', state: 'idle', unread: false }],
+      } as unknown as HostMessage),
+    )
+    sent.length = 0
+    store.readAhead('a')
+    expect(sent).toEqual([])
+    act(() => store.setCurrentChat('a'))
+    expect(sent.at(-1)).toEqual({ type: 'chat.open', chat: 'a' })
+    act(() => history('a', [answer('m2')]))
+    expect(store.chatNow('a').data?.items).toEqual([answer('m2')])
+  })
+})
+
 describe('chats out of sight', () => {
   type Row = { id: string; state?: string }
   const list = (chats: Row[]) =>
@@ -157,5 +194,61 @@ describe('chats out of sight', () => {
     // Of the helpers' own, the newest ten are held.
     expect(talks.filter((id) => !store.chatNow(id).data)).toEqual(talks.slice(0, 2))
     tab.unmount()
+  })
+})
+
+describe('reading a chat ahead', () => {
+  const list = (ids: string[], more: Record<string, object> = {}) =>
+    hear({
+      type: 'chat.list',
+      chats: ids.map((id) => ({ id, title: id, state: 'idle', unread: true, ...more[id] })),
+    } as unknown as HostMessage)
+  const opens = () => sent.flatMap((m) => (m.type === 'chat.open' ? [m.chat] : []))
+  const closes = () => sent.flatMap((m) => (m.type === 'chat.close' ? [m.chat] : []))
+
+  it('goes one at a time, the row rested on last next, and leaves the chat unread', async () => {
+    const store = await import('./store')
+    act(() => list(['a', 'b', 'c', 'busy'], { busy: { state: 'running' } }))
+    store.readAhead('a')
+    store.readAhead('b')
+    store.readAhead('c')
+    expect(sent.filter((m) => m.type === 'chat.open')).toEqual([
+      { type: 'chat.open', chat: 'a', ahead: true },
+    ])
+    act(() => history('a', [answer('m')]))
+    expect(opens()).toEqual(['a', 'c'])
+    act(() => history('c', [answer('m')]))
+    // Held already, or at work: nothing to read.
+    store.readAhead('a')
+    store.readAhead('busy')
+    expect(opens()).toEqual(['a', 'c'])
+    expect(sent.some((m) => m.type === 'chat.read')).toBe(false)
+    // The click finds it here, tells the engine that it's looked at, and only then it's read.
+    const view = renderHook(() => store.useChat('a'))
+    act(() => store.setCurrentChat('a'))
+    expect(view.result.current.items).toEqual([answer('m')])
+    expect(opens()).toEqual(['a', 'c'])
+    expect(sent).toContainEqual({ type: 'chat.shown', chat: 'a', shown: true })
+    expect(sent).toContainEqual({ type: 'chat.read', chat: 'a', unread: false })
+    view.unmount()
+  })
+
+  it('keeps the last few nobody opened, and none that could not be read', async () => {
+    const store = await import('./store')
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+    act(() => list(ids))
+    for (const id of ids) {
+      store.readAhead(id)
+      if (id === 'c') act(() => store.openChat('c'))
+      act(() => history(id, [answer('m')], id === 'b' ? { failed: true } : {}))
+    }
+    // b was not read, c was opened: of the others all four are held.
+    expect(closes()).toEqual(['b'])
+    expect(store.chatNow('b').data).toBeUndefined()
+    act(() => list([...ids, 'g']))
+    store.readAhead('g')
+    act(() => history('g', [answer('m')]))
+    expect(closes()).toEqual(['b', 'a'])
+    expect(store.chatNow('c').data?.loaded).toBe(true)
   })
 })

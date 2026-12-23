@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
+import type { UpdateInfo } from 'electron-updater'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { endApp } from './app-end.js'
 import {
   createAppUpdateController,
   installsUpdateOnQuit,
@@ -66,7 +68,8 @@ describe('app update controller', () => {
     })
     expect(states).toEqual(['checking', 'downloading', 'downloading', 'ready'])
     expect(controller.install()).toBe(true)
-    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true)
+    // Silent, and opens the new version by itself: no installer page waits for a click.
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true)
   })
 
   it('stays inert outside a packaged build', async () => {
@@ -311,6 +314,188 @@ describe('app update controller', () => {
     })
   })
 
+  it('answers that an install was refused, and shows why', () => {
+    const onInstall = vi.fn()
+    const updater = fakeUpdater()
+    const controller = createAppUpdateController({
+      updater,
+      currentVersion: '0.1.2',
+      enabled: true,
+      onInstall,
+    })
+    updater.emit('update-downloaded', { version: '0.1.3' })
+    // As electron-updater does: its error event comes before quitAndInstall returns.
+    updater.quitAndInstall.mockImplementation(() => {
+      updater.emit('error', new Error('The installer could not be started.'))
+    })
+    expect(controller.install()).toBe(false)
+    expect(onInstall).toHaveBeenCalledExactlyOnceWith('0.1.3')
+    expect(controller.state()).toMatchObject({
+      status: 'error',
+      error: 'The installer could not be started.',
+    })
+  })
+
+  it('does not quit for an update whose download is gone, and fetches it again on Retry', async () => {
+    const updater = Object.assign(fakeUpdater(), {
+      installProblem: vi.fn((): string | undefined => 'The downloaded update is gone.'),
+    })
+    const controller = createAppUpdateController({
+      updater,
+      currentVersion: '0.1.2',
+      enabled: true,
+    })
+    updater.emit('update-downloaded', { version: '0.1.3' })
+    expect(controller.installable()).toBe(false)
+    expect(controller.state()).toMatchObject({
+      status: 'error',
+      error: 'The downloaded update is gone.',
+    })
+    expect(updater.quitAndInstall).not.toHaveBeenCalled()
+
+    updater.checkForUpdates.mockImplementation(async () => {
+      updater.emit('update-available', { version: '0.1.3' })
+      return null
+    })
+    await controller.check()
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    updater.installProblem.mockReturnValue(undefined)
+    updater.emit('update-downloaded', { version: '0.1.3' })
+    expect(controller.installable()).toBe(true)
+  })
+
+  describe('with a newer release while one is ready', () => {
+    async function ready() {
+      vi.useFakeTimers()
+      const updater = Object.assign(fakeUpdater(), {
+        installProblem: vi.fn((): string | undefined => undefined),
+        besideReady: {
+          newer: (version: string, than: string) => version > than,
+          cancel: vi.fn(),
+        },
+      })
+      const finds = (version: string) =>
+        updater.checkForUpdates.mockImplementation(async () => {
+          updater.emit('checking-for-update')
+          updater.emit('update-available', { version })
+          return null
+        })
+      const onError = vi.fn()
+      const controller = createAppUpdateController({
+        updater,
+        currentVersion: '0.6.0',
+        enabled: true,
+        onError,
+      })
+      const shown: string[] = []
+      controller.subscribe((state) => shown.push(`${state.status} ${state.version ?? ''}`.trim()))
+      finds('0.6.1')
+      controller.start()
+      await vi.advanceTimersByTimeAsync(15_000)
+      updater.emit('update-downloaded', { version: '0.6.1' })
+      shown.length = 0
+      updater.downloadUpdate.mockClear()
+      return {
+        updater,
+        controller,
+        finds,
+        shown,
+        onError,
+        hour: () => vi.advanceTimersByTimeAsync(60 * 60 * 1000),
+      }
+    }
+
+    it('fetches it beside the ready one, which stays until the newer one is whole', async () => {
+      const { updater, controller, finds, shown, hour } = await ready()
+      await hour()
+      expect(updater.downloadUpdate).not.toHaveBeenCalled()
+
+      finds('0.6.2')
+      await hour()
+      expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+      updater.emit('download-progress', { percent: 40 })
+      expect(controller.state()).toMatchObject({ status: 'ready', version: '0.6.1' })
+      expect(controller.installsOnQuit()).toBe('0.6.1')
+      expect(shown).toEqual([])
+      updater.emit('update-downloaded', { version: '0.6.2' })
+      expect(shown).toEqual(['ready 0.6.2'])
+      expect(controller.installsOnQuit()).toBe('0.6.2')
+    })
+
+    it('keeps the ready one when the newer one fails, and tries that again', async () => {
+      const { updater, controller, finds, shown, onError, hour } = await ready()
+      finds('0.6.2')
+      updater.downloadUpdate.mockRejectedValue(new Error('offline'))
+      await hour()
+      expect(onError).toHaveBeenCalledOnce()
+      expect(shown).toEqual([])
+      expect(controller.installable()).toBe(true)
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+      expect(updater.downloadUpdate).toHaveBeenCalledTimes(2)
+      // What had begun to take its place and failed leaves nothing to install.
+      updater.installProblem.mockReturnValue('gone')
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000)
+      expect(controller.state().status).toBe('idle')
+    })
+
+    it('stops fetching as the ready one is installed, and still shows a failed install', async () => {
+      const { updater, controller, finds, onError, hour } = await ready()
+      finds('0.6.2')
+      let refuse!: (cause: Error) => void
+      updater.downloadUpdate.mockReturnValue(new Promise((_, reject) => (refuse = reject)))
+      await hour()
+      expect(controller.installable()).toBe(true)
+      expect(updater.besideReady.cancel).toHaveBeenCalledOnce()
+      controller.prepareForQuit(false)
+      expect(updater.besideReady.cancel).toHaveBeenCalledOnce()
+      refuse(new Error('Update download was cancelled.'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onError).not.toHaveBeenCalled()
+      updater.quitAndInstall.mockImplementation(() => {
+        updater.emit('error', new Error('The installer could not be started.'))
+      })
+      expect(controller.install()).toBe(false)
+      expect(controller.state().status).toBe('error')
+    })
+
+    it('goes on looking when Update was pressed while it asked and nothing was installed', async () => {
+      const { updater, controller, hour } = await ready()
+      let answer!: () => void
+      updater.checkForUpdates.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (answer = resolve))
+        updater.emit('update-available', { version: '0.6.2' })
+        return null
+      })
+      await hour()
+      expect(controller.installable()).toBe(true)
+      answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(updater.downloadUpdate).not.toHaveBeenCalled()
+
+      updater.checkForUpdates.mockImplementation(async () => {
+        updater.emit('update-available', { version: '0.6.2' })
+        return null
+      })
+      await hour()
+      expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    })
+
+    it('shows the newer one coming when Update is pressed as it takes the place', async () => {
+      const { updater, controller, finds, hour } = await ready()
+      finds('0.6.2')
+      await hour()
+      updater.installProblem.mockReturnValue('gone')
+      expect(controller.installsOnQuit()).toBeUndefined()
+      expect(controller.installable()).toBe(false)
+      expect(updater.besideReady.cancel).not.toHaveBeenCalled()
+      expect(controller.state()).toMatchObject({ status: 'downloading', version: '0.6.2' })
+      updater.installProblem.mockReturnValue(undefined)
+      updater.emit('update-downloaded', { version: '0.6.2' })
+      expect(controller.state()).toMatchObject({ status: 'ready', version: '0.6.2' })
+      expect(controller.installsOnQuit()).toBe('0.6.2')
+    })
+  })
+
   it('waits for a rate limit to reset instead of retrying early', async () => {
     vi.useFakeTimers()
     const updater = fakeUpdater()
@@ -474,7 +659,7 @@ describe('app update controller', () => {
   })
 
   describe('installing by itself on quit', () => {
-    const ready = (options: { installOnQuit?: boolean } = {}) => {
+    const ready = (options: { installOnQuit?: boolean; systemHoldsReadyUpdate?: boolean } = {}) => {
       const updater = fakeUpdater()
       const controller = createAppUpdateController({
         updater,
@@ -499,6 +684,57 @@ describe('app update controller', () => {
       controller.prepareForQuit(true)
       expect(updater.autoInstallOnAppQuit).toBe(false)
       expect(updater.quitAndInstall).not.toHaveBeenCalled()
+    })
+
+    describe('on macOS, where the system already has a ready update', () => {
+      const again = (controller: ReturnType<typeof ready>['controller']) => {
+        const relaunch = vi.fn()
+        const quit = vi.fn()
+        controller.prepareForQuit(true)
+        endApp({
+          updater: controller,
+          installRequested: false,
+          startAgain: true,
+          onInstall: () => {},
+          relaunch,
+          quit,
+        })
+        return { relaunch, quit }
+      }
+
+      it('lets the installer open the app again, also after a quit with agents running', () => {
+        const { updater, controller } = ready({ systemHoldsReadyUpdate: true })
+        const { relaunch } = again(controller)
+        expect(updater.quitAndInstall).toHaveBeenCalledOnce()
+        // The old version would start while its files are replaced.
+        expect(relaunch).not.toHaveBeenCalled()
+        // Read by quitAndInstall: false would hand the same update over a second time.
+        expect(updater.autoInstallOnAppQuit).toBe(true)
+      })
+
+      it('starts the same version again when the system never got the update', () => {
+        const { updater, controller } = ready({
+          systemHoldsReadyUpdate: true,
+          installOnQuit: false,
+        })
+        const { relaunch, quit } = again(controller)
+        expect(updater.quitAndInstall).not.toHaveBeenCalled()
+        expect(relaunch).toHaveBeenCalledOnce()
+        expect(quit).toHaveBeenCalledOnce()
+      })
+
+      it('still holds back an update that is not ready when the quit begins', () => {
+        const updater = fakeUpdater()
+        const controller = createAppUpdateController({
+          updater,
+          currentVersion: '0.4.0',
+          enabled: true,
+          systemHoldsReadyUpdate: true,
+        })
+        controller.prepareForQuit(true)
+        updater.emit('update-available', { version: '0.5.0' })
+        expect(updater.autoInstallOnAppQuit).toBe(false)
+      })
     })
 
     it('keeps the answer from the start of the quit while the agents shut down', () => {
@@ -535,14 +771,59 @@ describe('app update controller', () => {
       expect(updater.autoInstallOnAppQuit).toBe(false)
       expect(updater.quitAndInstall).not.toHaveBeenCalled()
       expect(controller.install()).toBe(true)
-      expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true)
+      expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true)
     })
 
-    it('installs on quit only outside a dev build', () => {
+    it('installs on quit outside a dev build, and in one only a newer preview build', () => {
+      const release = { version: '0.7.0' } as UpdateInfo
+      const preview = { ...release, previewAsset: 'https://api.github.com/x' } as UpdateInfo
       // A dev build would otherwise trade its extra providers for the release's.
-      expect(installsUpdateOnQuit('dev')).toBe(false)
-      expect(installsUpdateOnQuit('release')).toBe(true)
-      expect(installsUpdateOnQuit(undefined)).toBe(true)
+      expect(installsUpdateOnQuit('dev', release)).toBe(false)
+      expect(installsUpdateOnQuit('dev', preview)).toBe(true)
+      expect(installsUpdateOnQuit('release', release)).toBe(true)
+      expect(installsUpdateOnQuit(undefined, release)).toBe(true)
+    })
+
+    it('decides for each update it finds, and names the version a quit installs', () => {
+      const updater = fakeUpdater()
+      const controller = createAppUpdateController({
+        updater,
+        currentVersion: '0.6.0',
+        enabled: true,
+        installOnQuit: (info) => installsUpdateOnQuit('dev', info),
+      })
+      const found = (info: object) => {
+        updater.emit('update-available', info)
+        updater.emit('update-downloaded', { version: '0.6.4' })
+      }
+      found({ version: '0.6.4' })
+      expect(updater.autoInstallOnAppQuit).toBe(false)
+      expect(controller.installsOnQuit()).toBeUndefined()
+      found({ version: '0.6.4', previewAsset: 'https://api.github.com/x' })
+      expect(updater.autoInstallOnAppQuit).toBe(true)
+      expect(controller.installsOnQuit()).toBe('0.6.4')
+      controller.prepareForQuit(true)
+      expect(controller.installsOnQuit()).toBeUndefined()
+    })
+
+    it('says that the last install did not take, and tries again only on Update', () => {
+      const updater = fakeUpdater()
+      const controller = createAppUpdateController({
+        updater,
+        currentVersion: '0.6.0',
+        enabled: true,
+        failedInstall: '0.6.4',
+      })
+      updater.emit('update-available', { version: '0.6.4' })
+      updater.emit('update-downloaded', { version: '0.6.4' })
+      expect(controller.state()).toMatchObject({ status: 'ready', installFailed: true })
+      expect(updater.autoInstallOnAppQuit).toBe(false)
+      expect(controller.install()).toBe(true)
+      // A newer version is none of that.
+      updater.emit('update-available', { version: '0.6.5' })
+      updater.emit('update-downloaded', { version: '0.6.5' })
+      expect(controller.state().installFailed).toBeUndefined()
+      expect(updater.autoInstallOnAppQuit).toBe(true)
     })
 
     it('accepts only a whole, non-negative running agent count', () => {

@@ -20,6 +20,7 @@
  */
 import type { ChatActivity, ChatSummary } from '@yolren/contracts'
 import { COMMAND_AWAKE_MS, holds } from './engine/shell/background'
+import { isMuted } from './features/sidebar/muted'
 import type {
   ChatAttentionReport,
   ChatNotificationMode,
@@ -114,7 +115,12 @@ export function attentionReport(
     const state = reportedState(chat)
     if (!state) continue
     seen.add(chat.id)
-    reported.push({ id: chat.id, title: chat.title, state })
+    reported.push({
+      id: chat.id,
+      title: chat.title,
+      state,
+      ...(isMuted(chat.id) ? { muted: true } : {}),
+    })
   }
   return { mode, chats: reported }
 }

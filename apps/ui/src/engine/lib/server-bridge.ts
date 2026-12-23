@@ -21,11 +21,14 @@ export type ServerBridge = {
 }
 
 /**
- * Why the server the desktop started for this window failed to start: another program holds
- * its port, or it stopped for a reason it wrote. Mirrors apps/desktop/src/server-supervisor.ts.
+ * Why the server the desktop started for this window isn't there: another program holds its
+ * port, it stopped before it was ready for a reason it wrote, or it starts and keeps stopping.
+ * Mirrors apps/desktop/src/server-supervisor.ts.
  */
 export type ServerStartFailure =
-  { kind: 'port-taken'; port: number } | { kind: 'failed'; reason: string }
+  | { kind: 'port-taken'; port: number }
+  | { kind: 'failed'; reason: string }
+  | { kind: 'stopping'; reason: string }
 
 export type RendererStartupMilestone =
   | 'module-loaded'

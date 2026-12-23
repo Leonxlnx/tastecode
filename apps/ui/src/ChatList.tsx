@@ -76,7 +76,8 @@ import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
 import { WorkingMark } from './WorkingMark'
-import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { ArchiveIcon, BellIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
@@ -85,6 +86,7 @@ import {
   saveChatOrder,
   saveProjectOrder,
 } from './features/sidebar/order'
+import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
 import {
   archiveChat,
@@ -483,6 +485,7 @@ export function ChatList({
   const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
   const menuReady = useChatReady(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  const menuMuted = useMuted(menuOf?.id ?? null)
   const { agents } = useAgents()
   const marks = menuOf && marked(menuOf)
   const chatChoices: Choice[] = menuOf
@@ -502,6 +505,15 @@ export function ChatList({
                 id: 'read',
                 label: marks === 'read' ? 'Mark as read' : 'Mark as unread',
                 icon: <UnreadIcon />,
+              },
+            ]
+          : []),
+        ...(menuOf.real
+          ? [
+              {
+                id: 'mute',
+                label: menuMuted ? 'Unmute' : 'Mute',
+                icon: <BellIcon off={!menuMuted} />,
               },
             ]
           : []),
@@ -532,6 +544,8 @@ export function ChatList({
       moving()
       if (hold?.id === menuOf.id) setHold(null)
       setStatus(menuOf.id, marks === 'read' ? 'idle' : 'ready')
+    } else if (choice === 'mute') {
+      setMuted(menuOf.id, !menuMuted)
     } else if (choice === 'archive') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)
@@ -1156,6 +1170,8 @@ export function ChatList({
         data-renaming={isRenaming || undefined}
         data-dragged={drag?.id === chat.id && !drag.returning ? '' : undefined}
         style={isPinned && drag ? { translate: `0 ${shiftOf(pinAt)}px` } : undefined}
+        onPointerEnter={() => chat.real && restOn(chat.id)}
+        onPointerLeave={restOff}
       >
         <span className="yl-crow__field" aria-hidden />
         <button
@@ -1167,6 +1183,8 @@ export function ChatList({
               ? 'Alt+ArrowUp Alt+ArrowDown F2'
               : 'F2'
           }
+          onFocus={() => chat.real && restOn(chat.id)}
+          onBlur={restOff}
           onPointerDown={(e) => press(e, chat)}
           onClick={(e) => {
             if (!suppressClick.current) open(chat, e.metaKey || e.ctrlKey)

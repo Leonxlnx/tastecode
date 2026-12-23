@@ -23,11 +23,19 @@ export type UpdateState = {
   version?: string
   progress?: number
   error?: string
+  /** With `ready`: this version was being installed when the app last ended, and is not here. */
+  installFailed?: boolean
 }
 
 /** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */
 export type ReportedChatState = 'working' | 'approval' | 'input' | 'failed'
-export type ReportedChat = { id: string; title: string; state: ReportedChatState }
+export type ReportedChat = {
+  id: string
+  title: string
+  state: ReportedChatState
+  /** Muted: it counts on the badge, and the taskbar doesn't flash for it. */
+  muted?: true
+}
 /** Which chats the shell notifies about: none, those that need you, or also those that end;
     or none while it still badges the icon (the page shows its own notifications). */
 export type ChatNotificationMode = 'off' | 'needs-you' | 'needs-you-or-finished' | 'badge-only'
@@ -38,6 +46,10 @@ type Off = () => void
 /** The calls this interface makes, each one possibly missing. */
 export type ShellBridge = {
   isDesktop?: true
+  /** The app kept crashing with the last chat open: this page starts without it. */
+  crashedRepeatedly?: boolean
+  /** The server kept crashing while this page was up. */
+  onCrashedRepeatedly?: (listener: () => void) => Off
   getUpdateState?: () => Promise<UpdateState>
   checkForUpdates?: () => Promise<UpdateState>
   installUpdate?: () => Promise<boolean>

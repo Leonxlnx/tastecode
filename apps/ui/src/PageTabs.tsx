@@ -7,6 +7,7 @@ import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { MoreTabs } from './MoreTabs'
 import { isTab, type PanelState } from './RightPanel'
+import { shellBridge } from './shell'
 import { moved, useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
 
@@ -83,7 +84,29 @@ const fresh = (was: readonly string[] = [SHARED]): Pages => {
   return { tabs: [tab], on: tab.id, left }
 }
 
+/** The window's tabs as they were left; after repeated crashes with a chat up, New chat in front
+    of them instead (its tab stays: a press opens the chat again). */
 export function loadPages(): Pages {
+  const pages = savedPages()
+  const next = shellBridge()?.crashedRepeatedly === true ? leaveChat(pages) : pages
+  leftOut = next !== pages
+  return next
+}
+
+/** New chat in front instead of the chat that is up, whose tab stays. With any other page up,
+    the tabs as they are. */
+export function leaveChat(pages: Pages): Pages {
+  if (!chatOf(pageOn(pages))) return pages
+  return pages.tabs.some((tab) => tab.page === 'new-chat')
+    ? goTo(pages, 'new-chat')
+    : openTab(pages, 'new-chat')
+}
+
+let leftOut = false
+/** Whether this window started without the chat that was up, because the app kept crashing. */
+export const leftChatOut = () => leftOut
+
+function savedPages(): Pages {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as {
       tabs?: unknown

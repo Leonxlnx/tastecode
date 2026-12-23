@@ -1,4 +1,5 @@
 import type { AppUpdateState } from './app-updater.js'
+import type { ServerStartFailure } from './server-supervisor.js'
 
 export function droppedFilePath(
   file: File,
@@ -40,15 +41,15 @@ export function isOwnServerToken(value: unknown): value is string {
   return typeof value === 'string' && /^[\w-]{16,128}$/.test(value)
 }
 
-/** Why the app's server failed to start, as main sends it: exactly one of its two shapes. */
-export function isServerStartFailure(
-  value: unknown,
-): value is { kind: 'port-taken'; port: number } | { kind: 'failed'; reason: string } {
+/** Why the app's server is not there, as main sends it: exactly one of its shapes. */
+export function isServerStartFailure(value: unknown): value is ServerStartFailure {
   if (typeof value !== 'object' || value === null) return false
   const failure = value as { kind?: unknown; port?: unknown; reason?: unknown }
   if (failure.kind === 'port-taken')
     return Number.isInteger(failure.port) && (failure.port as number) > 0
-  return failure.kind === 'failed' && typeof failure.reason === 'string'
+  return (
+    (failure.kind === 'failed' || failure.kind === 'stopping') && typeof failure.reason === 'string'
+  )
 }
 
 export function isFiniteNumber(value: unknown): value is number {
@@ -63,6 +64,7 @@ export function isAppUpdateState(value: unknown): value is AppUpdateState {
     typeof state['currentVersion'] === 'string' &&
     (state['version'] === undefined || typeof state['version'] === 'string') &&
     (state['progress'] === undefined || isFiniteNumber(state['progress'])) &&
-    (state['error'] === undefined || typeof state['error'] === 'string')
+    (state['error'] === undefined || typeof state['error'] === 'string') &&
+    (state['installFailed'] === undefined || typeof state['installFailed'] === 'boolean')
   )
 }

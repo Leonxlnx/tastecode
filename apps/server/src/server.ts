@@ -80,6 +80,7 @@ import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { lastTurnFailure, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
+import { SavedPrompts } from './saved-prompts.js'
 import {
   localTimeZone,
   projectUnavailable,
@@ -700,6 +701,11 @@ export function startServer(
   lifecycleScheduler.refreshNow()
   // Scheduled chats: each run is a new chat started here, as `thread.start` and
   // `thread.sendTurn` would, with nobody at the window.
+  const savedPrompts = new SavedPrompts({
+    read: () => store.savedPrompts(),
+    write: (value) => store.setSavedPrompts(value),
+    changed: (prompts) => push.broadcast('savedPrompts.changed', { prompts }),
+  })
   let schedulesClosed = false
   const schedules = new ScheduleBook({
     now: () => Date.now(),
@@ -2868,6 +2874,16 @@ export function startServer(
         lifecycleScheduler.refreshNow()
         return settings
       }
+
+      case 'savedPrompts.list':
+        return { prompts: savedPrompts.list() }
+
+      case 'savedPrompts.save':
+        return savedPrompts.save(parseParams(method, params))
+
+      case 'savedPrompts.remove':
+        savedPrompts.remove(parseParams(method, params).id)
+        return {}
 
       case 'schedules.list':
         return { schedules: schedules.list() }

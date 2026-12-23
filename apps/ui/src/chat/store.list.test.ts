@@ -135,6 +135,26 @@ describe('the notification of a finished chat', () => {
     expect(said).toEqual(['Finished'])
   })
 
+  it('is still owed when the turn the agent begins then changes nothing', async () => {
+    const { said, settle } = await away()
+    const minor = { ended: { said: 'Both reviews are in.', minor: true } }
+    list(chat('a', running))
+    list(chat('a', helpers))
+    // One of two helpers is done: the turn the agent begins for it is no news by itself.
+    list(chat('a', { ...running, ...helpers }))
+    list(chat('a', { ...helpers, ...minor }))
+    settle()
+    expect(said).toEqual([])
+    list(chat('a', running))
+    list(chat('a', minor))
+    expect(said).toEqual(['Both reviews are in.'])
+    // Told once: the next such turn says nothing.
+    list(chat('a', running))
+    list(chat('a', minor))
+    settle()
+    expect(said).toEqual(['Both reviews are in.'])
+  })
+
   it('comes at once when only a command goes on, and names it', async () => {
     const { said } = await away()
     list(chat('a', running))
