@@ -4,6 +4,7 @@ import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { isInstalled } from '@harness/proc'
+import { programFile } from '@harness/proc/locate'
 import { scrub } from './local-diagnostics.js'
 
 export const CRASH_AGENT_IDS = ['claude-code', 'codex', 'grok'] as const
@@ -243,7 +244,7 @@ export async function launchCrashAgent(
   if (launch.script.executable) await chmod(scriptPath, 0o700)
   const { command, args } = launch.spawn(scriptPath)
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(programFile(command, process.env, directory), args, {
       cwd: directory,
       detached: true,
       stdio: 'ignore',
