@@ -34,6 +34,7 @@ const { NewDesign } = await import('./NewDesign')
 
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel() {} })
 
 let root: Root
 let host: HTMLElement

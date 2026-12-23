@@ -16,7 +16,7 @@ vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { Composer } = await import('../../Composer')
 
-let grown: () => void = () => {}
+let grown: (() => void)[] = []
 /** How far down the chips' line is in the whole text. */
 let line = 0
 let root: Root
@@ -24,10 +24,11 @@ let host: HTMLElement
 
 beforeEach(async () => {
   localStorage.clear()
+  grown = []
   // happy-dom has no motion and lays nothing out: a box 240 px high.
   Element.prototype.animate = function () {
     return {
-      finished: new Promise<void>((done) => (grown = done)),
+      finished: new Promise<void>((done) => grown.push(done)),
       cancel() {},
     } as unknown as Animation
   }
@@ -66,7 +67,7 @@ it('scrolls to a chip put in below what is seen, and again once it has grown ont
   expect(field().querySelector('.yl-inline')).not.toBeNull()
   expect(field().scrollTop).toBe(64)
   line = 322
-  await act(async () => grown())
+  await act(async () => grown.forEach((done) => done()))
   expect(field().scrollTop).toBe(86)
 })
 
