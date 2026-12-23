@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   bandPath,
+  fitSaying,
   fitTitle,
   homeLayout,
   linesIn,
@@ -280,6 +281,28 @@ describe('a title on its band', () => {
     // However long the name is, the page has no size more.
     for (const share of [1.05, 1.2, 1.5, 1.8])
       expect(fit(first, letters(first, share)).size).toBe(long.size)
+  })
+
+  it('leaves no empty line under a name that fits on one at the size of two', () => {
+    // As many letters as a line just does not hold at the band's size.
+    const near = fit(first, letters(first, 1.04))
+    expect(near).toMatchObject({ lines: 1, say: true, cut: false })
+    expect(near.size).toBe(fit(first, letters(first, 1.5)).size)
+  })
+
+  it('is smaller before it takes the room of what a chat asks', () => {
+    const [low] = at(1032, 748).bands
+    const near = Math.round(low!.title * 0.7)
+    const saying = (band: HomeBand | undefined, share: number, size = near) =>
+      fitSaying(band!, measureTitle(letters(band, share), 'sans-serif'), size)
+    // The band has no line for it of its own, but room for one under one line.
+    expect(low!.say).toBe(false)
+    expect(saying(low, 0.9)).toEqual({ size: low!.title, lines: 1, say: true, cut: false })
+    expect(saying(low, 1.35)).toEqual({ size: near, lines: 1, say: true, cut: false })
+    // Too long for that too: the name has its two lines, and what it asks goes with the facts.
+    expect(saying(low, 1.6)).toMatchObject({ lines: 2, say: false })
+    // Where both have room it is as any other.
+    expect(saying(first, 1.5, 55)).toEqual(fit(first, letters(first, 1.5)))
   })
 
   it('stays on its one line on a low band, at its size, and is cut there', () => {

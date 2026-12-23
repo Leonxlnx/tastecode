@@ -56,8 +56,10 @@ vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => <div data-wallpaper /> 
 
 import { setBackdrop } from '../backdrop/config'
 import { READ_MS } from './Answer'
+import { answering } from './Bands'
 import { boxCameFrom, enterHome } from './bar'
 import { setHomeLook } from './config'
+import { entriesOf, homeChat, type HomeEntry } from './data'
 import { Home } from './Home'
 import { onChatMenuAsk, type ChatMenuAsk } from '../sidebar/menuAsk'
 
@@ -441,6 +443,20 @@ describe('a chat that waits', () => {
     later(READ_MS + 1)
     await act(async () => buttons()[1]!.click())
     expect(state.answered).toEqual([['a', 'ask-2', true]])
+  })
+
+  it('leaves out the words before a command first, and never the command', () => {
+    const at = (width: number, whole: { whole?: true } = { whole: true }) => {
+      const text = 'pnpm test --filter sidebar'
+      const [entry] = entriesOf([homeChat(asks('a', 'ask-1', { ...whole, text }), new Map())], NOW)
+      const chats = entry as Extract<HomeEntry, { kind: 'chat' }>
+      return answering(chats, { meta: 15, say: true, width })
+    }
+    expect(at(600)).toEqual({ acts: 2, brief: false })
+    expect(at(450)).toEqual({ acts: 2, brief: true })
+    // Something of it is not seen: it is read in the chat, and still the command has the room.
+    expect(at(400)).toEqual({ acts: 1, brief: true })
+    expect(at(600, {})).toEqual({ acts: 1, brief: false })
   })
 
   it('is only opened when something of it is not seen', async () => {

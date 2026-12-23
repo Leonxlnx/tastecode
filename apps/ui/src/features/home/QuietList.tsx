@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
-import { BELOW, seesAll } from './Bands'
+import { answering, BELOW } from './Bands'
 import type { HomeEntry } from './data'
 import { Facts, lineOf, Mark, nameOf, Said, StartMark } from './entry'
 import { onListKey } from './keys'
@@ -8,6 +8,7 @@ import { bandPath, type QuietLayout } from './layout'
 import { Light } from './Light'
 import { bandSteps, spreadOf, type HomeColours } from './palette'
 import { Rename } from './Rename'
+import { REASON_WORDS } from './words'
 
 /** In a box narrower than this the columns stand closer. */
 const TIGHT = 560
@@ -162,9 +163,11 @@ export function Quiet({
             const chat = entry.kind === 'chat' ? entry : null
             const naming = entry.id === renaming
             const waits = chat?.reason === 'waiting' && i === 0
-            const room = box - 32 - 24 - 2 * ACT - ACTS_GAP
-            const answer =
-              waits && !!chat.chat.request && seesAll(chat, { meta: name - 1, say: true, room })
+            // The line is as wide as the box, less its own edges and the sign before the words.
+            const sign = 1.4 * name + REASON_WORDS.waiting.length * 0.56 * name
+            const { acts, brief } = waits
+              ? answering(chat, { meta: name, say: true, width: box - 32 - sign })
+              : { acts: 0, brief: false }
             const line = lineOf(entry)
             return (
               <li
@@ -219,21 +222,19 @@ export function Quiet({
                   {i === 0 && (line || (chat && chat.reason !== 'latest')) && (
                     <span
                       className="f-home__facts"
-                      style={
-                        waits ? { paddingRight: 24 + (answer ? 2 : 1) * (ACT + ACTS_GAP) } : {}
-                      }
+                      style={waits ? { paddingRight: 24 + acts * (ACT + ACTS_GAP) } : {}}
                     >
                       {chat && <Mark reason={chat.reason} />}
-                      <Words entry={entry} />
+                      <Words entry={entry} brief={brief} />
                     </span>
                   )}
-                  {waits && !answer && !naming && <OpenIt style={{}} />}
+                  {acts === 1 && !naming && <OpenIt style={{}} />}
                 </button>
-                {answer && !naming && (
+                {acts === 2 && !naming && (
                   <Answer
-                    key={chat.chat.request}
-                    chat={chat.id}
-                    ask={chat.chat.request!}
+                    key={chat!.chat.request}
+                    chat={entry.id}
+                    ask={chat!.chat.request!}
                     style={{}}
                   />
                 )}
@@ -253,9 +254,9 @@ export function Quiet({
   )
 }
 
-const Words = ({ entry }: { entry: HomeEntry }) =>
+const Words = ({ entry, brief = false }: { entry: HomeEntry; brief?: boolean }) =>
   lineOf(entry) ? (
     <span className="f-home__line">
-      <Said entry={entry} />
+      <Said entry={entry} brief={brief} />
     </span>
   ) : null

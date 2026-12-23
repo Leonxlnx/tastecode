@@ -370,7 +370,25 @@ export function fitTitle(band: HomeBand, title: TitleWidths): TitleFit {
   if (widthAt(title, band.title) <= column) return { ...one, cut: false }
   for (const say of band.say ? [true, false] : [false]) {
     const size = sizeOfTwo(band, say)
-    if (size !== null) return { size, lines: 2, say, cut: linesIn(title, size, column) > 2 }
+    if (size === null) continue
+    // At that size it may need only one of them: then the other is no gap under it.
+    const lines = linesIn(title, size, column)
+    return lines === 1
+      ? { size, lines, say: band.say, cut: false }
+      : { size, lines: 2, say, cut: lines > 2 }
   }
   return { ...one, cut: true }
+}
+
+/**
+ * The same for a chat that wants you and has something to say. That is worth more than a large
+ * name: where two lines leave no room for it, a name that fits on one at the size `near` has it.
+ */
+export function fitSaying(band: HomeBand, title: TitleWidths, near: number): TitleFit {
+  const fit = fitTitle(band, title)
+  if (fit.say || hasRoom(band, fit, true)) return { ...fit, say: true }
+  const small = { size: near, lines: 1 } as const
+  return widthAt(title, near) <= band.column && hasRoom(band, small, true)
+    ? { ...small, say: true, cut: false }
+    : fit
 }

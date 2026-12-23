@@ -515,17 +515,26 @@
   white-space: normal;
 }
 
-/* A command stands on a ground of its own, a little higher than the line. */
+/* A command stands on a ground of its own, a little higher than the line. Too long, it ends in dots
+   on that ground, which is always whole. */
 .f-home__line:has(code) {
-  display: block;
-  overflow: clip visible;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+  overflow: visible;
   white-space: nowrap;
 }
 
+.f-home__line > span {
+  flex: none;
+}
+
 .f-home__line code {
-  margin-left: 0.15em;
+  overflow: hidden;
+  min-width: 0;
+  margin-block: -3px;
   padding: 3px 7px;
+  text-overflow: ellipsis;
   border-radius: 5px;
   background: rgb(0 0 0 / 26%);
   font: 500 0.92em / 1.2 var(--font-mono);
@@ -636,7 +645,7 @@ button.f-home__act[data-fill]:hover {
 
 .f-home__keys {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + var(--f-keys, 8px));
   right: 0;
   color: rgb(var(--f-ink) / 78%);
   font: 400 15px / 1.4 var(--home-title);

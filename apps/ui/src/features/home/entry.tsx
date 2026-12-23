@@ -28,14 +28,16 @@ export function Mark({ reason }: { reason: Reason }) {
   )
 }
 
-/** What it waits for, in words, with the command or file itself as code; else what was said last. */
-export function Said({ entry }: { entry: HomeEntry }) {
+/** What it waits for, in words, with the command or file itself as code; else what was said last.
+    `brief`: the command alone. */
+export function Said({ entry, brief = false }: { entry: HomeEntry; brief?: boolean }) {
   if (entry.kind === 'start') return <>{entry.line}</>
   const { ask, line } = entry.chat
   if (ask === 'approval' && line)
     return (
       <>
-        {ASK_WORDS.approval} <code>{line}</code>
+        {!brief && <span>{ASK_WORDS.approval} </span>}
+        <code>{line}</code>
       </>
     )
   if (ask === 'plan' && line)
@@ -61,14 +63,22 @@ export function Facts({ entry }: { entry: HomeEntry }) {
 
 /** The small print, in one order everywhere: its state, its project, its time, then the words.
     `said`: whether the words are on this line; a large band has them on the next one. */
-export function SmallLine({ entry, said = true }: { entry: HomeEntry; said?: boolean }) {
+export function SmallLine({
+  entry,
+  said = true,
+  brief = false,
+}: {
+  entry: HomeEntry
+  said?: boolean
+  brief?: boolean
+}) {
   return (
     <>
       {entry.kind === 'chat' && <Mark reason={entry.reason} />}
       <Facts entry={entry} />
       {said && lineOf(entry) && (
         <span className="f-home__line">
-          <Said entry={entry} />
+          <Said entry={entry} brief={brief} />
         </span>
       )}
     </>
