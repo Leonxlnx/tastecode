@@ -37,6 +37,21 @@ const ROW = `number title url state isDraft updatedAt additions deletions
         author { login avatarUrl(size: 48) }
         repository { nameWithOwner }`
 
+/**
+ * What a query got. gh fails the whole call when GitHub kept back any part of it (an
+ * organization that asks for its own sign-in, a scope the token lacks) and prints the rest all
+ * the same. Null: nothing came.
+ */
+function dataOf(done: { code: number | null; stdout: string }) {
+  if (done.code === null) return null
+  try {
+    const data: unknown = JSON.parse(done.stdout)
+    return fields(fields(data)['data'])
+  } catch {
+    return null
+  }
+}
+
 const QUERY = `query($q: String!, $n: Int!) {
   search(query: $q, type: ISSUE, first: $n) {
     nodes {
@@ -146,16 +161,13 @@ async function readParents(gh: Tool, repos: string[]) {
     ['api', 'graphql', '-f', `query=query(${params}) { ${each.join(' ')} }`, ...names],
     { timeout: 15_000 },
   )
-  try {
-    // One it can't see fails the call; the others are answered all the same.
-    const data = fields(fields(JSON.parse(done.stdout))['data'])
-    for (const [at, repo] of asked.entries())
-      if (data[`r${at}`] !== undefined)
-        parents.set(
-          repo,
-          str(fields(fields(data[`r${at}`])['parent'])['nameWithOwner']).toLowerCase(),
-        )
-  } catch {}
+  const data = dataOf(done) ?? {}
+  for (const [at, repo] of asked.entries())
+    if (data[`r${at}`] !== undefined)
+      parents.set(
+        repo,
+        str(fields(fields(data[`r${at}`])['parent'])['nameWithOwner']).toLowerCase(),
+      )
 }
 
 const SIGNED_OUT = /auth login|not logged|401|Bad credentials/i
@@ -185,9 +197,9 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
       ['api', 'graphql', '-f', `query=${QUERY}`, '-f', `q=${q}`, '-F', `n=${n}`],
       { timeout: 25_000 },
     )
-    if (done.code !== 0) throw new Error(lastLine(done.stderr) || 'gh failed')
-    const nodes = list(fields(fields(JSON.parse(done.stdout))['data'])['search'])
-    return nodes.flatMap((node) => {
+    const answer = dataOf(done)?.['search']
+    if (!answer) throw new Error(lastLine(done.stderr) || 'gh failed')
+    return list(answer).flatMap((node) => {
       const pr = prOf(node)
       if (!pr) return []
       const from = str(fields(fields(node)['headRepository'])['nameWithOwner']).toLowerCase()
@@ -377,16 +389,16 @@ export async function pullRequestDetail(
     ],
     { timeout: 25_000 },
   )
-  if (done.code !== 0) return { error: lastLine(done.stderr) || 'GitHub didn’t answer.' }
-  let data: Record<string, unknown>
-  try {
-    data = fields(fields(JSON.parse(done.stdout))['data'])
-  } catch {
-    return { error: 'GitHub’s answer couldn’t be read.' }
-  }
+  const data = dataOf(done) ?? {}
   const node = fields(fields(data['repository'])['pullRequest'])
   const url = str(node['url'])
-  if (!url.startsWith('https://')) return { error: 'GitHub didn’t find it.' }
+  if (!url.startsWith('https://'))
+    return {
+      error:
+        done.code === 0
+          ? 'GitHub didn’t find it.'
+          : lastLine(done.stderr) || 'GitHub didn’t answer.',
+    }
 
   const reviews: PullRequestDetail['reviews'] = []
   for (const raw of list(node['latestReviews'])) {

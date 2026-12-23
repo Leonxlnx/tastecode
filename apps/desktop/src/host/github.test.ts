@@ -130,6 +130,43 @@ describe('the list of pull requests', () => {
     expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
   })
 
+  it('has the rest when GitHub keeps some back, as an organization with its own sign-in does', async () => {
+    // gh prints what it got and exits with 1 when any part of a query was refused (2.83.2).
+    const partly = (nodes: (object | null)[]): Ran => ({
+      code: 1,
+      stdout: JSON.stringify({
+        data: { search: { nodes } },
+        errors: [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML.' }],
+      }),
+      stderr: 'gh: Resource protected by organization SAML.',
+    })
+    tools.runTool.mockImplementation(async (_tool, args) =>
+      args[1] === 'user'
+        ? { code: 0, stdout: 'you\n', stderr: '' }
+        : partly(args.some((arg) => arg.includes('is:open author:@me')) ? [null, found(1)] : []),
+    )
+    expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
+  })
+
+  it('says why when GitHub refused all of it', async () => {
+    tools.runTool.mockImplementation(async (_tool, args) =>
+      args[1] === 'user'
+        ? { code: 0, stdout: 'you\n', stderr: '' }
+        : {
+            code: 1,
+            stdout: JSON.stringify({
+              data: null,
+              errors: [{ message: 'API rate limit exceeded' }],
+            }),
+            stderr: 'gh: API rate limit exceeded',
+          },
+    )
+    expect(await listPullRequests([])).toMatchObject({
+      state: 'failed',
+      error: 'API rate limit exceeded',
+    })
+  })
+
   describe('says where each is opened here', () => {
     /** The folder each of these comes with, in a list of all of them. */
     const placed = async (nodes: object[], parents: { [fork: string]: string } = {}) => {
@@ -218,6 +255,29 @@ describe('one pull request', () => {
       checks: 'failing',
       mine: true,
       reviewing: false,
+    })
+  })
+
+  it('is there without the part GitHub keeps back', async () => {
+    tools.runTool.mockResolvedValue({
+      ...answer([run('build', 'SUCCESS')]),
+      code: 1,
+      stderr: 'gh: Your token has not been granted the required scopes',
+    })
+    expect(await pullRequestDetail('o/r', 7)).toMatchObject({
+      row: { number: 7 },
+      detail: { rollup: 'passing' },
+    })
+  })
+
+  it('says why when GitHub gives nothing of it', async () => {
+    tools.runTool.mockResolvedValue({
+      code: 1,
+      stdout: JSON.stringify({ data: { viewer: { login: 'mara' }, repository: null } }),
+      stderr: "gh: Could not resolve to a Repository with the name 'o/r'.",
+    })
+    expect(await pullRequestDetail('o/r', 7)).toEqual({
+      error: "Could not resolve to a Repository with the name 'o/r'.",
     })
   })
 })
