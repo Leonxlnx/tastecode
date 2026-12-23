@@ -1500,8 +1500,9 @@ export function createClaudeHistorySource(
             // or Stop markers, were listed without their access level, showed a slash
             // command as raw command tags beside the prompt it echoes, or showed the JSON of a
             // document, what an editor said about its open file, the tags of a "!" command, or
-            // a finished turn as stopped.
-            const revision = `6:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+            // a finished turn as stopped, gave thinking saved without its words a placeholder
+            // to read, or left a failed command's exit code in its output.
+            const revision = `7:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
             const id = path.basename(locator).slice(0, -6)
             const index = byId.get(id)
             // A sessions index entry can name a session without its transcript changing.
