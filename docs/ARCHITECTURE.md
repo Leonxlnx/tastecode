@@ -375,6 +375,11 @@ app is gone, so the app writes down which version it was installing
 (`update-install.json`): still in the old version at the next start, it says so and does not
 try again unasked. Starting the app while it is still quitting opens it again afterwards.
 
+On Windows a ready update does not end the search: the hourly check fetches a newer one beside it,
+and the older one stays installable until the newer one is whole and verified. Someone who leaves
+the app open over several releases restarts once. On macOS the first ready update stays, because
+Squirrel.Mac already holds it and what a second one does to it has not been tried on a Mac.
+
 Installation remains owned by electron-updater's NSIS and Squirrel.Mac paths. On macOS,
 the client mounts the DMG read-only, validates its app ID, version and signature, and
 creates Squirrel's ZIP locally. A private loopback endpoint supplies the verified file
