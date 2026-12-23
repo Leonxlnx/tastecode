@@ -943,7 +943,8 @@ async function withOwnLetters(
   }
 
   const lines = patch.split('\n')
-  let files: { old?: string | undefined; now?: string | undefined } = {}
+  let oldName: string | undefined
+  let newName: string | undefined
   let oldAt = 0
   let newAt = 0
   let oldLeft = 0
@@ -959,8 +960,10 @@ async function withOwnLetters(
         newLeft = Number(hunk[4] ?? 1)
         continue
       }
-      if (line.startsWith('--- ')) files = { old: patchedFile(line.slice(4)) }
-      else if (line.startsWith('+++ ')) files.now = patchedFile(line.slice(4))
+      if (line.startsWith('--- ')) {
+        oldName = patchedFile(line.slice(4))
+        newName = undefined
+      } else if (line.startsWith('+++ ')) newName = patchedFile(line.slice(4))
       // A header that counts too few lines: the rest of them can't be placed.
       else if (line.startsWith('-') && line.includes('\ufffd')) throw new LostLettersError()
       continue
@@ -969,8 +972,8 @@ async function withOwnLetters(
     if (line.includes('\ufffd')) {
       const text = line.slice(1)
       const exact =
-        (sign === '+' ? undefined : await own(files.old, true, oldAt, text)) ??
-        (sign === '-' ? undefined : await own(files.now ?? files.old, false, newAt, text))
+        (sign === '+' ? undefined : await own(oldName, true, oldAt, text)) ??
+        (sign === '-' ? undefined : await own(newName ?? oldName, false, newAt, text))
       if (exact !== undefined) lines[index] = `${sign}${exact}`
       // Every other line must stand in the file as it is, or git refuses the patch.
       else if (sign === '-') throw new LostLettersError()
