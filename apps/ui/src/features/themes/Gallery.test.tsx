@@ -156,6 +156,22 @@ describe('the gallery', () => {
     act(() => app.closeEditor())
   })
 
+  it('marks the look that is on the page while a theme is edited, and the choice again after it', async () => {
+    const app = await open()
+    await press(tile('Pixel'))
+    await press(button('Make your own'))
+    const marked = () =>
+      ['System', 'Light', 'Dark'].filter(
+        (one) => button(one).getAttribute('aria-checked') === 'true',
+      )
+    expect(marked()).toEqual(['Dark'])
+    act(() => app.turnTo('light'))
+    expect(marked()).toEqual(['Light'])
+    act(() => app.closeEditor())
+    expect(marked()).toEqual(['Dark'])
+    expect(localStorage.getItem('yolren.theme')).toBe('dark')
+  })
+
   it('deletes one of the person’s own from its menu, and brings it back', async () => {
     await open([{ ...night, name: 'Harbour' }])
     await press(button('More for Harbour'))
