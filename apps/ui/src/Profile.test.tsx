@@ -26,7 +26,8 @@ const STATS: ProfileStats = {
 }
 
 let stats: ProfileStats | null = STATS
-const read = vi.fn(async () => stats)
+let failed = false
+const read = vi.fn(async () => (failed ? { stats: null, failed } : { stats }))
 
 vi.mock('./me', () => ({
   NAME_MAX: 60,
@@ -78,6 +79,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   stats = STATS
+  failed = false
 })
 
 async function page() {
@@ -118,7 +120,7 @@ describe('the profile page', () => {
     )
     expect(texts('.yl-prof__facts b')[0]).toContain('2 days')
     expect(texts('.yl-prof__since')[0]).toBe(
-      `On ${PRODUCT_NAME} since ${MONTH_YEAR.format(STATS.first!)} · 3 chats · 2 days active this year`,
+      `On ${PRODUCT_NAME} since ${MONTH_YEAR.format(STATS.first!)} · 3 chats · 2 days active in the last year`,
     )
     expect((host.querySelector('.yl-prof__name') as HTMLInputElement).value).toBe('Ada')
   })
@@ -141,5 +143,22 @@ describe('the profile page', () => {
       '–',
     ])
     expect(texts('.yl-prof__since')[0]).toBe('Reading your chats…')
+  })
+
+  it('says when the totals could not be read, and reads them again when asked', async () => {
+    failed = true
+    await page()
+    expect(texts('.yl-prof__since')[0]).toBe('Your totals could not be read.')
+    const again = () =>
+      [...host.querySelectorAll('button')].find((one) => one.textContent === 'Try again')
+    failed = false
+    await act(async () => {
+      again()!.click()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(texts('.yl-prof__since')[0]).toContain('3 chats')
+    expect(again()).toBeUndefined()
   })
 })
