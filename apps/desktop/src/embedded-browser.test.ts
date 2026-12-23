@@ -98,6 +98,19 @@ describe('embedded browser guest', () => {
     expect(preferences).not.toHaveProperty('preload')
   })
 
+  it('lets no page keep the window behind its message boxes, and shows none of an agent’s', () => {
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const willAttach = owner.listener('will-attach-webview')
+    const preferences = (partition: string): WebPreferences => {
+      const made: WebPreferences = { partition }
+      willAttach({ preventDefault: vi.fn() }, made, { src: 'https://a.test/' })
+      return made
+    }
+    expect(preferences('persist:any')).toMatchObject({ safeDialogs: true, disableDialogs: false })
+    expect(preferences(AGENT_BROWSER_REQUEST).disableDialogs).toBe(true)
+  })
+
   it('denies permissions and keeps new-window links inside the guest', async () => {
     const owner = ownerHarness()
     configureEmbeddedBrowser(owner.contents, { userSession: () => session as never })
@@ -728,11 +741,12 @@ describe('embedded browser guest', () => {
     willDownload(event, {}, { id: 1 })
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(download).not.toHaveBeenCalled()
-    // The same window-open and navigation rules.
+    // The same window-open and navigation rules; only its message boxes are told to the agent.
     expect(agentTab.setWindowOpenHandler).toHaveBeenCalledOnce()
-    expect(agentTab.on.mock.calls.map(([name]) => name)).toEqual(
-      userTab.on.mock.calls.map(([name]) => name),
-    )
+    expect(agentTab.on.mock.calls.map(([name]) => name)).toEqual([
+      ...userTab.on.mock.calls.map(([name]) => name),
+      '-run-dialog',
+    ])
   })
 
   it.each([

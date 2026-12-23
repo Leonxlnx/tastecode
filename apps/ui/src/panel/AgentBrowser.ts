@@ -95,14 +95,21 @@ export function agentCanDrive(): boolean {
 
 /* ---------- Running one command ---------- */
 
+/** Where an agent's page is, its title, and the alert and confirm boxes it showed since the
+    last answer (none is ever shown to anyone, apps/desktop `agent-browser-dialogs.ts`). */
+export type AgentPage = {
+  url: string
+  title: string
+  dialogs?: { kind: 'alert' | 'confirm'; text: string }[]
+}
+
 /** The parts of a page the agent's commands use. */
 export type AgentGuest = {
   loadURL(url: string): Promise<void>
-  /** Where the page is now and its title. */
-  page(): Promise<{ url: string; title: string }>
+  page(): Promise<AgentPage>
   /** The same after a click, once a navigation it started has committed; an empty address when
       that did not happen in time (the server then treats the site as unknown). */
-  settledPage(): Promise<{ url: string; title: string }>
+  settledPage(): Promise<AgentPage>
   /** Runs in the page's own world: what it returns is the page's word, which may lie. */
   executeJavaScript(code: string): Promise<unknown>
   /** Runs in TasteCode's own world on the same page, where the page can't replace
@@ -151,6 +158,16 @@ export const NO_PAGE = 'No page of yours is open in the browser. Open one first.
 /** What it reads when the user took the Browser it was about to open its page in. */
 export const USERS_PAGE = 'The user has a page open there now. Open yours again.'
 
+/** What the agent reads of the boxes its page showed. */
+const dialogWords = (dialogs: NonNullable<AgentPage['dialogs']>) =>
+  dialogs
+    .map(({ kind, text }) =>
+      kind === 'alert'
+        ? `The page showed a message: ${JSON.stringify(text)}`
+        : `The page asked: ${JSON.stringify(text)} It was answered with Cancel, as every question of a page here is.`,
+    )
+    .join('\n')
+
 /**
  * Runs one command on a page and answers it. Every refusal is an `ok: false` answer with a
  * reason the agent reads; nothing here leans on the engine's checks alone.
@@ -162,7 +179,14 @@ export async function runAgentCommand(
   scale: ScaleScreenshot,
 ): Promise<AgentBrowserAnswer> {
   const refuse = (error: string): AgentBrowserAnswer => ({ id: command.id, ok: false, error })
-  const page = async () => ({ id: command.id, ok: true as const, ...(await guest.page()) })
+  const answered = ({ url, title, dialogs }: AgentPage) => ({
+    id: command.id,
+    ok: true as const,
+    url,
+    title,
+    ...(dialogs?.length ? { text: dialogWords(dialogs) } : {}),
+  })
+  const page = async () => answered(await guest.page())
   try {
     switch (command.action) {
       case 'open':
@@ -205,7 +229,7 @@ export async function runAgentCommand(
           })()`,
         )
         if (outcome !== 'ok') return refuse(REFUSED_FIELD.missing)
-        return { id: command.id, ok: true as const, ...(await guest.settledPage()) }
+        return answered(await guest.settledPage())
       }
       case 'type': {
         const outcome = await guest.executeIsolated(
@@ -241,7 +265,8 @@ export async function runAgentCommand(
             : `(document.querySelector(${JSON.stringify(command.selector)}) || {}).innerText ?? null`,
         )
         if (typeof text !== 'string') return refuse(REFUSED_FIELD.missing)
-        return { ...(await page()), text }
+        const at = await page()
+        return { ...at, text: at.text ? `${at.text}\n\n${text}` : text }
       }
       case 'console': {
         const since = command.since ?? 0
@@ -650,9 +675,8 @@ export function useAgentBrowser(pane: {
         command,
         {
           loadURL: async (url) => void (await act(id, { kind: 'load', url })),
-          page: async () => (await act(id, { kind: 'page' })) as { url: string; title: string },
-          settledPage: async () =>
-            (await act(id, { kind: 'settled' })) as { url: string; title: string },
+          page: async () => (await act(id, { kind: 'page' })) as AgentPage,
+          settledPage: async () => (await act(id, { kind: 'settled' })) as AgentPage,
           executeJavaScript: (code) => act(id, { kind: 'script', code }),
           executeIsolated: (code) => isolated(id, code),
           capturePng: async () => (await act(id, { kind: 'capture' })) as string,

@@ -30,6 +30,8 @@ export const KEY_HELD_MS = 3_000
 /** At most this many pop-up windows of one page are open at once ("Sign in" needs one; a second
     covers a site that opens a new one before the old one has closed). */
 export const MAX_OPEN_POPUPS = 2
+/** The choice a page's alert or confirm box offers from its second on. */
+export const NO_MORE_DIALOGS = 'Show no more messages from this page until it is closed'
 export const POPUP_DEFAULT_SIZE = { width: 500, height: 600 }
 export const POPUP_MIN_SIZE = { width: 320, height: 240 }
 export const POPUP_MAX_SIZE = { width: 1000, height: 900 }
@@ -308,6 +310,8 @@ export function popupWindowOptions(
       navigateOnDragDrop: false,
       backgroundThrottling: true,
       transparent: false,
+      safeDialogs: true,
+      safeDialogsMessage: NO_MORE_DIALOGS,
     },
   }
 }

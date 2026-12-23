@@ -202,6 +202,34 @@ describe('running an agent’s command on a page', () => {
     })
   })
 
+  it('tells the agent what its page asked, and that the answer was Cancel', async () => {
+    document.body.innerHTML = '<button id="delete">Delete</button><main>Rows</main>'
+    const page = guest({
+      settledPage: async () => ({
+        url: 'https://admin.test/',
+        title: 'Admin',
+        dialogs: [{ kind: 'confirm', text: 'Delete 3 rows?' }],
+      }),
+      page: async () => ({
+        url: 'https://admin.test/',
+        title: 'Admin',
+        dialogs: [{ kind: 'alert', text: 'Saved' }],
+      }),
+      executeJavaScript: async () => 'Rows',
+    })
+    const clicked = await run({ action: 'click', selector: '#delete' }, page)
+    expect(clicked).toEqual({
+      id: ID,
+      ok: true,
+      url: 'https://admin.test/',
+      title: 'Admin',
+      text: expect.stringMatching(/"Delete 3 rows\?".*Cancel/),
+    })
+    expect(await run({ action: 'read_text' }, page)).toMatchObject({
+      text: 'The page showed a message: "Saved"\n\nRows',
+    })
+  })
+
   it('clicks by selector or at a point, and refuses a missing element', async () => {
     document.body.innerHTML = '<button id="buy">Buy</button>'
     const button = document.querySelector('#buy')!

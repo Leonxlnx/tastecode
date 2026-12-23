@@ -8,6 +8,7 @@ import type {
   WebContents,
   WebPreferences,
 } from 'electron'
+import { hearAgentDialogs } from './agent-browser-dialogs.js'
 import { boundConsoleMessages, endFloodingPage, slowDownPage } from './browser-console.js'
 import { isPageUrl, PAGE_SCHEME, projectPages, refuseFileRequest } from './project-pages.js'
 import { tellBrowserPage } from './browser-page-notice.js'
@@ -21,6 +22,7 @@ import {
   KEY_HELD_MS,
   LINK_GESTURE_MS,
   MAX_OPEN_POPUPS,
+  NO_MORE_DIALOGS,
   PopupGate,
 } from './browser-popups.js'
 
@@ -204,6 +206,12 @@ export function configureEmbeddedBrowser(
     // it, a page's window.open reaches the window-open handler (guardBrowserContents), which
     // opens a pop-up window only under its own rules.
     ;(webPreferences as WebPreferences & { disablePopups?: boolean }).disablePopups = false
+    // A page's alert and confirm boxes stop the whole window: from its second on, a box offers
+    // to have no more of them (Electron keeps that until the page is closed). An agent's page
+    // shows none (agent-browser-dialogs.ts).
+    webPreferences.safeDialogs = true
+    webPreferences.safeDialogsMessage = NO_MORE_DIALOGS
+    webPreferences.disableDialogs = webPreferences.partition === AGENT_BROWSER_PARTITION
 
     // A chat's own page (project-pages.ts) only in the user's own tab, never the agent's.
     const userTab = webPreferences.partition === BROWSER_PARTITION
@@ -220,6 +228,7 @@ export function configureEmbeddedBrowser(
       )
     configureBrowserSession(guest.session, services, kind)
     guardBrowserContents(guest, services)
+    if (kind === 'agent') hearAgentDialogs(guest)
     // Every console message of a tab reaches the window; a page logging in a loop froze it.
     // The window hears at once that the page flooded, so that it does not load it again by
     // itself at the next start (browser-page-state.ts).

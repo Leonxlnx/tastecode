@@ -231,6 +231,7 @@ describe('a page pop-up', () => {
       webviewTag: false,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      safeDialogs: true,
     })
     expect(options.webPreferences).not.toHaveProperty('preload')
     expect(options.webPreferences).not.toHaveProperty('partition')
