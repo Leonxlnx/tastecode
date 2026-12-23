@@ -216,11 +216,16 @@ describe('folding status checks', () => {
   })
 })
 
+/** The commit GitHub has at the end of a pull request's branch. */
+const PUSHED = 'c'.repeat(40)
+
 /** What `gh pr list --json …` printed for a real pull request (captured 2026-10-17). */
 function listed(overrides: Record<string, unknown> = {}) {
   return {
     baseRefName: 'nightly',
     headRefName: 'feature/pr-chip',
+    headRefOid: PUSHED,
+    headRepositoryOwner: { id: 'MDQ6VXNlcjE=', login: 'Leonxlnx' },
     isCrossRepository: false,
     isDraft: false,
     number: 1676,
@@ -235,14 +240,31 @@ function listed(overrides: Record<string, unknown> = {}) {
 
 function fakeGit(
   branch = 'feature/pr-chip',
-  options: { upstream?: string | null; defaultBranch?: string | null } = {},
+  options: {
+    upstream?: string | null
+    defaultBranch?: string | null
+    /** The branch's own settings, and remotes besides origin. */
+    settings?: { [key: string]: string }
+    /** Commits here that GitHub does not have; null: it has some this checkout lacks. */
+    unpushed?: number | null
+  } = {},
 ): GitRunner {
   const upstream = options.upstream === undefined ? `origin/${branch}` : options.upstream
   const defaultBranch = options.defaultBranch === undefined ? 'main' : options.defaultBranch
   return async (_cwd, args) => {
     if (args[0] === 'symbolic-ref') return { code: 0, stdout: `refs/heads/${branch}\n` }
-    if (args[0] === 'config')
-      return { code: 0, stdout: 'https://github.com/Leonxlnx/personalharness.git\n' }
+    if (args[0] === 'config') {
+      const settings = {
+        'remote.origin.url': 'https://github.com/Leonxlnx/personalharness.git',
+        ...options.settings,
+      }
+      const entries = Object.entries(settings).map(([key, value]) => `${key}\n${value}\u0000`)
+      return { code: 0, stdout: entries.join('') }
+    }
+    if (args[0] === 'rev-list')
+      return options.unpushed === null || args[2] !== `${PUSHED}..HEAD`
+        ? { code: 128, stdout: '' }
+        : { code: 0, stdout: `${options.unpushed ?? 0}\n` }
     return {
       code: 0,
       stdout:
@@ -296,9 +318,9 @@ describe('the pull request for a checkout', () => {
         '--state',
         'all',
         '--limit',
-        '5',
+        '30',
         '--json',
-        'number,title,url,state,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,isCrossRepository',
+        'number,title,url,state,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,isCrossRepository,headRefOid,headRepositoryOwner',
       ],
       { timeoutMs: 30_000 },
     )
@@ -345,6 +367,107 @@ describe('the pull request for a checkout', () => {
     const own = listed({ number: 7, state: 'MERGED' })
     expect((await service([fork, own]).lookups.forCheckout('/p')).pullRequest?.number).toBe(7)
     expect((await service([fork]).lookups.forCheckout('/p')).pullRequest).toBeUndefined()
+  })
+
+  describe("once a fork's pull request is checked out", () => {
+    const fork = (overrides: Record<string, unknown> = {}) =>
+      listed({
+        number: 41,
+        headRefName: 'fix',
+        isCrossRepository: true,
+        headRepositoryOwner: { id: 'MDQ6VXNlcjI=', login: 'Mara' },
+        ...overrides,
+      })
+    const checkedOut = (
+      output: unknown,
+      options: Parameters<typeof fakeGit>[1] & { branch?: string },
+    ) => {
+      const run = vi.fn<GhRunner>(async () => JSON.stringify(output))
+      const lookups = new CheckoutPullRequests({
+        run,
+        account: async () => signedIn,
+        git: fakeGit(options.branch ?? 'fix', { upstream: null, ...options }),
+        now: () => 1_000,
+      })
+      return { lookups, run }
+    }
+    const address = {
+      'branch.fix.remote': 'https://github.com/mara/personalharness.git',
+      'branch.fix.pushremote': 'https://github.com/mara/personalharness.git',
+      'branch.fix.merge': 'refs/heads/fix',
+    }
+
+    it('is that pull request, with what it lacks counted against its branch', async () => {
+      const others = fork({ number: 40, headRepositoryOwner: { login: 'someone' } })
+      const { lookups, run } = checkedOut([others, fork()], { settings: address, unpushed: 2 })
+      expect(await lookups.forCheckout('/p')).toMatchObject({
+        available: true,
+        branch: 'fix',
+        repository: 'Leonxlnx/personalharness',
+        upstream: 'mara:fix',
+        ahead: 2,
+        pullRequest: { number: 41, headRefName: 'fix' },
+      })
+      expect(run.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(['--head', 'fix']))
+    })
+
+    it('finds it from a branch gh named after its owner, and beside a remote of its own', async () => {
+      const main = fork({ headRefName: 'main' })
+      const named = checkedOut([main], {
+        branch: 'mara/main',
+        settings: {
+          'branch.mara/main.remote': address['branch.fix.remote'],
+          'branch.mara/main.merge': 'refs/heads/main',
+        },
+      })
+      expect(await named.lookups.forCheckout('/p')).toMatchObject({
+        upstream: 'mara:main',
+        pullRequest: { number: 41 },
+      })
+      const remote = checkedOut([fork()], {
+        upstream: 'mara/fix',
+        settings: {
+          'remote.mara.url': 'git@github.com:mara/personalharness.git',
+          'branch.fix.remote': 'mara',
+          'branch.fix.merge': 'refs/heads/fix',
+        },
+      })
+      expect(await remote.lookups.forCheckout('/p')).toMatchObject({
+        upstream: 'mara/fix',
+        ahead: 1,
+        pullRequest: { number: 41 },
+      })
+    })
+
+    it('reads one only its author can push to by its number', async () => {
+      const { lookups, run } = checkedOut(fork(), {
+        settings: {
+          'branch.fix.remote': 'origin',
+          'branch.fix.pushremote': 'origin',
+          'branch.fix.merge': 'refs/pull/41/head',
+        },
+        unpushed: 1,
+      })
+      expect(await lookups.forCheckout('/p')).toMatchObject({
+        upstream: 'pull request #41',
+        ahead: 1,
+        pullRequest: { number: 41 },
+      })
+      expect(run.mock.calls[0]?.[0].slice(0, 3)).toEqual(['pr', 'view', '41'])
+    })
+
+    it('says nothing about commits it cannot count, and keeps where it goes without GitHub', async () => {
+      const behind = checkedOut([fork()], { settings: address, unpushed: null })
+      const known = await behind.lookups.forCheckout('/p')
+      expect(known.upstream).toBe('mara:fix')
+      expect(known).not.toHaveProperty('ahead')
+      const broken = checkedOut('nonsense', { settings: address })
+      expect(await broken.lookups.forCheckout('/p')).toMatchObject({
+        available: false,
+        reason: 'failed',
+        upstream: 'mara:fix',
+      })
+    })
   })
 
   it('never looks up the default branch', async () => {
