@@ -190,7 +190,10 @@ export class Streamer {
     const item = this.#open.get(kind)
     if (!item) return undefined
     this.#open.delete(kind)
-    return { type: 'item.completed', item: { ...item, status: 'completed' } }
+    // How long it thought, for a chat read back later: the protocol says it nowhere.
+    const thought =
+      kind === 'reasoning' ? { durationMs: Math.max(0, Date.now() - item.createdAt) } : {}
+    return { type: 'item.completed', item: { ...item, status: 'completed', ...thought } }
   }
 
   #toolCall(update: SessionUpdate): DomainEvent[] {

@@ -51,7 +51,7 @@ export type ClaudeQueryRuntime = Pick<
   | 'setMcpServers'
   | 'supportedCommands'
 > &
-  Partial<Pick<Query, 'reconnectMcpServer' | 'stopTask'>> &
+  Partial<Pick<Query, 'reconnectMcpServer' | 'setMaxThinkingTokens' | 'stopTask'>> &
   ClaudeSettingsReader &
   ClaudeMcpAuthControls &
   AsyncIterable<SDKMessage>

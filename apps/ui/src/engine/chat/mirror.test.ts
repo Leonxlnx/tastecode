@@ -158,11 +158,68 @@ describe('streamed text', () => {
     expect(chat.history().items).toEqual([{ id: 'm1', kind: 'text', text: 'kept' }])
   })
 
-  it('has no text for thinking', () => {
-    const chat = run([started(), begin({ id: 'r1', type: 'reasoning' })])
+  it('tells what is thought a few times a second, not per piece', () => {
+    let clock = 5000
+    const chat = mirror(() => clock)
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'r1', type: 'reasoning' }), 2)
     chat.drain()
-    chat.delta('r1', 't1', 'a thought', 9)
-    expect(chat.drain().events).toEqual([])
+    let told = 0
+    // Just under two seconds of thinking, drained every 25 ms as the window is told.
+    for (let index = 0; index < 78; index += 1) {
+      chat.delta('r1', 't1', `word${index} `, 10 + index)
+      clock += 25
+      told += chat.drain().events.length
+    }
+    expect(told).toBeGreaterThan(3)
+    expect(told).toBeLessThanOrEqual(8)
+    // Fallen silent, the rest is still owed, and comes once its time is up.
+    expect(chat.pending).toBe(true)
+    clock += 250
+    expect(chat.drain().events).toEqual([
+      {
+        item: {
+          id: 'r1',
+          kind: 'thinking',
+          live: true,
+          text: Array.from({ length: 78 }, (_, index) => `word${index}`).join(' '),
+        },
+      },
+    ])
+    expect(chat.pending).toBe(false)
+  })
+
+  it('keeps what was thought with its time, live and from the log', () => {
+    const events = [
+      started(),
+      begin({ id: 'r1', type: 'reasoning' }),
+      delta('r1', 'First the '),
+      delta('r1', 'store.'),
+      end({ id: 'r1', type: 'reasoning', durationMs: 12_000 }),
+    ]
+    const thought = { id: 'r1', kind: 'thinking', ms: 12_000, text: 'First the store.' }
+    expect(run(events).history().items).toEqual([thought])
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items).toEqual([thought])
+  })
+
+  it('keeps what was thought when the turn is stopped in the middle of it', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'r1', type: 'reasoning' }),
+      delta('r1', 'Half a tho'),
+      completed('t1', 'interrupted'),
+    ])
+    expect(chat.history().items[0]).toEqual({ id: 'r1', kind: 'thinking', text: 'Half a tho' })
+  })
+
+  it('bounds a very long think and says there was more', () => {
+    const chat = run([started(), begin({ id: 'r1', type: 'reasoning' })])
+    for (let index = 0; index < 60; index += 1) chat.delta('r1', 't1', 'x'.repeat(1000), 10 + index)
+    const [row] = chat.history().items
+    expect(row).toMatchObject({ kind: 'thinking', cut: true })
+    expect(row?.kind === 'thinking' && row.text?.length).toBe(20_000)
   })
 
   it('keeps the end of a long output, and goes on telling it, a few times a second', () => {

@@ -1996,6 +1996,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
+          this.#askForThoughts(query)
           return query
         })(),
         this.#startupTimeoutMs,
@@ -2060,6 +2061,23 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     options.env = withClaudeTodoTools(withLoopbackOutsideProxy(options.env ?? {}))
     return options
+  }
+
+  /**
+   * Asks for a summary of what Claude thinks: without it, newer models stream a think's start
+   * and end and no words. Only what is shown changes, never whether or how long Claude thinks:
+   * `null` is the session's own budget, and thinking stays off for someone who turned it off
+   * (the SDK's `thinking` option would turn it on). Not waited for, and a Claude Code that
+   * doesn't know the request goes on as before.
+   */
+  #askForThoughts(query: ClaudeQueryRuntime): void {
+    void query
+      .setMaxThinkingTokens?.(null, 'summarized')
+      .catch((error: unknown) =>
+        this.#log(
+          `Claude Code does not summarize its thinking: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
   }
 
   /** The runtime can still decline Ultracode, for example after dynamic workflows were turned off. */
@@ -2837,6 +2855,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           ...(block.type === 'message' ? { role: 'assistant' as const } : {}),
           text: block.text,
           createdAt: block.createdAt,
+          // How long it thought, for a chat read back later.
+          ...(block.type === 'reasoning' ? { durationMs: Date.now() - block.createdAt } : {}),
         },
       })
     }

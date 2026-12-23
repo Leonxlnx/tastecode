@@ -753,6 +753,21 @@ export const SessionDiffSchema = z.object({
 })
 export type SessionDiff = z.infer<typeof SessionDiffSchema>
 
+/**
+ * What the user has looked at of one changed file of a chat (paths from the checkout's top,
+ * `/` between folders). `id` names the file's content now: git's blob id of its bytes, or a
+ * word of its own where there are none to name.
+ */
+export const SeenChangeSchema = z.object({
+  path: z.string().min(1),
+  id: z.string().min(1),
+  /** `again`: looked at, and changed since. */
+  state: z.enum(['new', 'seen', 'again']),
+  /** `thread.changesSince` can say what is new since it was looked at. */
+  since: z.boolean().optional(),
+})
+export type SeenChange = z.infer<typeof SeenChangeSchema>
+
 export const UsageHistoryRangeSchema = z.enum(['7d', '30d', '90d', '365d', 'all'])
 export type UsageHistoryRange = z.infer<typeof UsageHistoryRangeSchema>
 
@@ -2504,6 +2519,32 @@ export const methods = {
   'thread.undoReview': {
     params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({ diff: SessionDiffSchema }),
+  },
+  /** What the user has looked at of these changed files, in the chat's checkout as it is now. */
+  'thread.seenChanges': {
+    params: z.object({ threadId: z.string(), paths: z.array(z.string().min(1)).max(5000) }),
+    result: z.object({ files: z.array(SeenChangeSchema) }),
+  },
+  /**
+   * Notes what the user looked at (`seen`: the content by the id it was shown with; one that
+   * changed since stays as it was), or that a file is new to them again (`unseen`). With the
+   * `undo` a mark answered, what that mark replaced is put back instead; where it isn't kept any
+   * more (it is for a short time), `unseen` counts.
+   */
+  'thread.markChanges': {
+    params: z.object({
+      threadId: z.string(),
+      seen: z.array(z.object({ path: z.string().min(1), id: z.string().min(1) })).max(5000),
+      unseen: z.array(z.string().min(1)).max(5000),
+      undo: z.string().min(1).optional(),
+    }),
+    /** The named files as they stand now; `undo` takes the mark back. */
+    result: z.object({ files: z.array(SeenChangeSchema), undo: z.string().optional() }),
+  },
+  /** What is new in one file since it was looked at, as hunks; null when that can't be told. */
+  'thread.changesSince': {
+    params: z.object({ threadId: z.string(), path: z.string().min(1) }),
+    result: z.object({ patch: z.string().nullable() }),
   },
   /** Persistent token totals, with money only when the provider reports it. */
   'usage.summary': {

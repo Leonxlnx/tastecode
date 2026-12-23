@@ -567,7 +567,8 @@ export function createChatService(deps: {
     const { events, reset } = chat.mirror.drain()
     if (reset) sendHistory(chat)
     else if (events.length > 0) emit({ type: 'chat.events', chat: chat.ui, events })
-    // A long output is told in steps (mirror.ts): the rest follows, also when nothing more comes.
+    // A long output and a think are told in steps (mirror.ts): the rest follows, also when
+    // nothing more comes.
     if (chat.mirror.pending) schedule(chat)
   }
 
@@ -1992,6 +1993,9 @@ export function createChatService(deps: {
       case 'chat.reviewHunk':
       case 'chat.reviewFile':
       case 'chat.undoReview':
+      case 'chat.seen':
+      case 'chat.markSeen':
+      case 'chat.since':
         return review.handle(message)
     }
   }

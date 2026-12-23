@@ -9,7 +9,8 @@
  * - A permission ask is a request of its own there, tied to no item; here it's the tool's own
  *   row, asking. The request takes the row of the step it's about when there is one, and a
  *   row of its own otherwise, which the step then takes over when it starts.
- * - Thinking has text there and none here.
+ * - Thinking streams its text there; here its row is told a few times a second at most
+ *   (thoughts.ts), and the line over the chat box takes its newest heading.
  *
  * Pure: no server, no timers, no page. What it gives out (`history`, `drain`) are copies; its
  * own items are changed in place (a text grows as it streams), so they're never handed over.
@@ -61,6 +62,7 @@ import {
   type TurnRow,
   type UserRow,
 } from './items'
+import { keptThought, THOUGHT_MAX, THOUGHT_MS, thoughtAbout } from './thoughts'
 import {
   allowedBy,
   ALWAYS,
@@ -117,7 +119,7 @@ export const OUTPUT_MS = 250
 /** One of the server's items, and the row it's drawn as. */
 type Dev = {
   row: string
-  /** As last heard; a tool's text grows here as its output streams. */
+  /** As last heard; a tool's text grows here as its output streams, a think's as it thinks. */
   item: Item
   /** When this window first heard of it. */
   seen: number
@@ -125,7 +127,7 @@ type Dev = {
   watched?: boolean
   /** Its output is past what's kept: more of it changes nothing. */
   full?: boolean
-  /** When a long output's row was last told. */
+  /** When a long output's or a think's row was last told. */
   told?: number
   /** Its change is in the turn's files already. */
   counted?: boolean
@@ -230,7 +232,7 @@ export class ChatMirror {
   private readonly moves = new Set<string>()
   /** Rows still being written or run, with the server's item behind each. */
   private readonly open = new Map<string, string | undefined>()
-  /** Tools whose output grew since their row was last told. */
+  /** Tools and thinks whose text grew since their row was last told. */
   private readonly dirty = new Set<string>()
   private out: ChatEvent[] = []
   private resetOwed = false
@@ -359,8 +361,11 @@ export class ChatMirror {
       const grown = (dev.item.text ?? '') + text
       dev.item.text = dev.item.type === 'command' ? keptOutput(grown) : grown
       if (!dev.full) this.dirty.add(itemId)
+    } else if (row?.kind === 'thinking' && !dev.full) {
+      dev.item.text = (dev.item.text ?? '') + text
+      dev.full = dev.item.text.length > THOUGHT_MAX
+      this.dirty.add(itemId)
     }
-    // Thinking has no text here.
   }
 
   /** Whether an event at this place in the log is new, noting the place. */
@@ -606,15 +611,44 @@ export class ChatMirror {
     const row = was?.row ?? item.id
     const seen = was?.seen ?? this.now()
     const watched = was ? was.watched === true : !this.quiet
-    this.devs.set(item.id, { row, item: { ...item, text: undefined }, seen, watched })
     const live = item.status === 'started'
+    // What streamed stays when the event itself carries no text; a finished think's words are
+    // in its row alone.
+    const text = item.text || was?.item.text
+    this.devs.set(item.id, {
+      row,
+      item: { ...item, text: live ? text : undefined },
+      seen,
+      watched,
+      told: this.now(),
+    })
+    this.dirty.delete(item.id)
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
     if (live && !was) this.movesOn()
     if (this.turn?.id === item.turnId && item.status !== 'failed') delete this.turn.lastFailed
     // How long it thought: what the agent says, else what this window watched (not a log's).
     const ms = live ? 0 : (item.durationMs ?? (was?.watched ? this.now() - seen : 0))
-    this.put({ id: row, kind: 'thinking', ...(live ? { live } : {}), ...(ms > 0 ? { ms } : {}) })
+    this.put({
+      id: row,
+      kind: 'thinking',
+      ...(live ? { live } : {}),
+      ...(ms > 0 ? { ms } : {}),
+      ...keptThought(text),
+    })
+    this.aboutNow(row, live, text)
+  }
+
+  /** The line over the chat box says what a think is about, while it thinks and no step runs:
+      the newest heading of what it wrote, when it writes any. */
+  private aboutNow(row: string, live: boolean, text: string | undefined): void {
+    if (!live) this.doing.ended(row)
+    else {
+      const about = text ? thoughtAbout(text) : ''
+      if (!about) return
+      this.doing.thinks(row, about)
+    }
+    this.tellDoing()
   }
 
   /** A command, a change, a tool call. */
@@ -715,14 +749,21 @@ export class ChatMirror {
     return full ? { full } : {}
   }
 
-  /** Tools whose output streamed since they were last told: told again, once each. `soon`: a
-      long output told less than OUTPUT_MS ago waits for a later call. */
+  /** Tools and thinks whose text streamed since they were last told: told again, once each.
+      `soon`: a long output told less than OUTPUT_MS ago, or a think told less than THOUGHT_MS
+      ago, waits for a later call. */
   private rebuildDirty(soon = false): void {
     if (this.dirty.size === 0) return
     for (const id of this.dirty) {
       const dev = this.devs.get(id)
-      if (dev) {
-        const now = this.now()
+      const shown = dev && this.rowAt(dev.row)
+      const now = this.now()
+      if (dev && shown?.kind === 'thinking') {
+        if (soon && now - (dev.told ?? 0) < THOUGHT_MS) continue
+        dev.told = now
+        this.put({ ...shown, ...keptThought(dev.item.text) })
+        this.aboutNow(dev.row, shown.live === true, dev.item.text)
+      } else if (dev) {
         if (soon && dev.told !== undefined && now - dev.told < OUTPUT_MS) continue
         const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
         // A command keeps its end, which goes on changing; anything else keeps its start.

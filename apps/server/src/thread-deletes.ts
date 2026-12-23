@@ -22,6 +22,7 @@ export const THREAD_ROW_TABLES = [
   'restore_undos',
   'withdrawn_prompts',
   'design_runs',
+  'seen_changes',
 ] as const
 
 /**

@@ -2321,6 +2321,21 @@ export function startServer(
         return { diff: await orchestrator.undoReview(p.threadId, p.undo) }
       }
 
+      case 'thread.seenChanges': {
+        const p = parseParams(method, params)
+        return { files: await orchestrator.seenChanges(p.threadId, p.paths) }
+      }
+
+      case 'thread.markChanges': {
+        const p = parseParams(method, params)
+        return orchestrator.markChanges(p.threadId, p.seen, p.unseen, p.undo)
+      }
+
+      case 'thread.changesSince': {
+        const p = parseParams(method, params)
+        return { patch: await orchestrator.changesSince(p.threadId, p.path) }
+      }
+
       case 'usage.summary': {
         const p = parseParams(method, params)
         const thread = 'threadId' in p ? store.thread(p.threadId) : undefined

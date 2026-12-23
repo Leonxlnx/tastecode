@@ -1,8 +1,10 @@
 import {
   createContext,
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -27,6 +29,7 @@ import {
   SearchIcon,
   SideChatIcon,
   TerminalIcon,
+  ThoughtIcon,
   ToolIcon,
   WarningIcon,
 } from '../icons'
@@ -35,7 +38,10 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
+import { DiffLine, useDiffInk } from './DiffLine'
 import { PictureChip } from './Lightbox'
+import { Markdown } from './Markdown'
+import { useThoughtsShown } from './thoughts'
 import { refill } from './refill'
 import { RunOut } from './RunOut'
 import { StepSays, StepTime } from './StepSays'
@@ -112,24 +118,23 @@ function linesOf(hunks: ChatHunk[]): Line[] {
 
 const FIRST_LINES = 60
 
-export function Patch({ hunks }: { hunks: ChatHunk[] }) {
+/** A file's changes, as the agent's step made them. `file`: its name, for its colours. Drawn
+    again only when they change: a chat at work draws the steps around it many times a second. */
+export const Patch = memo(function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
   const [all, setAll] = useState(false)
-  const lines = linesOf(hunks)
-  const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const lines = useMemo(() => linesOf(hunks), [hunks])
+  const shown = useMemo(() => (all ? lines : lines.slice(0, FIRST_LINES)), [lines, all])
+  const { box, at } = useDiffInk(file, shown)
   return (
-    <div className="yl-diff yl-th__diff">
+    <div className="yl-diff yl-th__diff" ref={box}>
       {shown.map((line, i) => (
-        <div
+        <DiffLine
           key={i}
-          className="yl-diff__line"
-          data-kind={line.kind === 'same' ? undefined : line.kind}
-        >
-          <span className="yl-diff__n">{line.n ?? ''}</span>
-          <span className="yl-diff__sign">
-            {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-          </span>
-          <span className="yl-diff__text">{line.text || ' '}</span>
-        </div>
+          kind={line.kind === 'same' ? undefined : line.kind}
+          number={<span className="yl-diff__n">{line.n ?? ''}</span>}
+          text={line.text}
+          {...at(i)}
+        />
       ))}
       {lines.length > shown.length && (
         <button className="yl-more yl-hov" onClick={() => setAll(true)}>
@@ -138,7 +143,7 @@ export function Patch({ hunks }: { hunks: ChatHunk[] }) {
       )}
     </div>
   )
-}
+})
 
 function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
   return (
@@ -160,7 +165,8 @@ export const Folds = createContext<{
 /** Whether the fold around has been opened once: until then only what Find reads is in it. */
 const FoldSeen = createContext(true)
 
-/** The long part of a fold that Find doesn't look through (a step's output, a file's changes). */
+/** The long part of a fold that Find doesn't look through (a step's output, a file's changes,
+    what the agent thought). */
 function OnceOpened({ children }: { children: ReactNode }) {
   return useContext(FoldSeen) ? children : null
 }
@@ -414,7 +420,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {asking && item.hunks && item.hunks.length > 0 && (
               <p className="yl-tl__will">Will be written once you allow it</p>
             )}
-            {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
+            {item.hunks && item.hunks.length > 0 && (
+              <Patch hunks={item.hunks} file={item.file?.path ?? item.detail ?? ''} />
+            )}
             {lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
             ) : item.tool === 'run' && item.output && !asking ? (
@@ -461,6 +469,41 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** What the agent thought before its next step: how long, and what, once opened. Also while it
+    still thinks; it never opens by itself. */
+function ThoughtRow({ item }: { item: Of<'thinking'> }) {
+  const [opened, setOpened] = useOpen(item.id)
+  return (
+    <div className="yl-tl" data-state={item.live ? 'running' : 'done'}>
+      <div className="yl-tl__paper">
+        <button
+          className="yl-tl__row yl-hov"
+          aria-expanded={opened}
+          onClick={() => setOpened(!opened)}
+        >
+          <span className="yl-tl__icon">
+            {item.live ? <RunningIcon kind="chase" /> : <ThoughtIcon size={14} />}
+          </span>
+          <span className="yl-tl__words">
+            <span className="yl-tl__title">
+              {item.live ? 'Thinking' : item.ms ? `Thought for ${took(item.ms)}` : 'Thought'}
+            </span>
+          </span>
+          <ChevronIcon className="yl-tl__chev" size={14} />
+        </button>
+        <Fold id={item.id} open={opened}>
+          <OnceOpened>
+            <div className="yl-tl__thought">
+              <Markdown text={item.text ?? ''} live={item.live === true} />
+              {item.cut && <p className="yl-tl__cut">… and more</p>}
+            </div>
+          </OnceOpened>
+        </Fold>
+      </div>
     </div>
   )
 }
@@ -523,7 +566,16 @@ export function Steps({
         : unfinished
   const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
-  if (tops.length === 0) return null
+  // Its steps in order, and what it thought between them where that can be read. A thought folds
+  // away with the step after it.
+  const thoughts = useThoughtsShown()
+  const top = new Set(tops)
+  let before = 0
+  const rows = items.flatMap((item): { item: (typeof items)[number]; at: number }[] => {
+    if (item.kind === 'thinking') return thoughts && item.text ? [{ item, at: before }] : []
+    return top.has(item) ? [{ item, at: before++ }] : []
+  })
+  if (rows.length === 0) return null
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -539,9 +591,13 @@ export function Steps({
           <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
         </button>
       </StepFold>
-      {tops.map((tool, i) => (
-        <StepFold key={tool.id} id={fold} open={!folds || opened || i >= count}>
-          <ToolRow chat={chat} item={tool} kids={kidsOf(tool.id)} />
+      {rows.map(({ item, at }) => (
+        <StepFold key={item.id} id={fold} open={!folds || opened || at >= count}>
+          {item.kind === 'thinking' ? (
+            <ThoughtRow item={item} />
+          ) : (
+            <ToolRow chat={chat} item={item} kids={kidsOf(item.id)} />
+          )}
         </StepFold>
       ))}
     </div>
@@ -1354,7 +1410,7 @@ function FileRow({
       {menu}
       <Fold id={id} open={open}>
         <OnceOpened>
-          <Patch hunks={hunks} />
+          <Patch hunks={hunks} file={file.path} />
         </OnceOpened>
       </Fold>
     </>

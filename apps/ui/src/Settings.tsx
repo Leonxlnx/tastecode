@@ -28,6 +28,7 @@ import {
   type NotifyLevel,
   type WhileWorking,
 } from './chat/store'
+import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
 import { Avatar } from './Avatar'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import {
@@ -562,6 +563,7 @@ function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
+  const thoughts = useThoughtsShown()
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
@@ -627,6 +629,12 @@ function General() {
             detail="A - at a line’s start turns into a bullet, and ⇧↵ starts the next one."
             on={bullets}
             onChange={setBullets}
+          />
+          <Toggle
+            label="Show thinking"
+            detail="What an agent thought between its steps, to open and read."
+            on={thoughts}
+            onChange={setThoughtsShown}
           />
         </div>
       </div>
@@ -728,55 +736,8 @@ function Agents() {
 }
 
 // TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
-// ApiConnection.tsx, pr/Review.tsx) still use these two of his earlier helpers.
-/** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-export function Segments<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T
-  /** `disabled`: shown but not choosable (a window with nothing in it). */
-  options: { id: T; label: string; disabled?: boolean }[]
-  onChange: (value: T) => void
-  label: string
-}) {
-  const row = useRef<HTMLDivElement>(null)
-  const pill = useRef<HTMLSpanElement>(null)
-  const placed = useRef(false)
-  useLayoutEffect(() => {
-    const on = row.current?.querySelector<HTMLElement>(`[data-id='${value}']`)
-    if (!on || !pill.current) return
-    pill.current.style.translate = `${on.offsetLeft}px 0`
-    pill.current.style.width = `${on.getBoundingClientRect().width}px`
-    if (!placed.current) {
-      placed.current = true
-      pill.current.dataset['instant'] = ''
-      void pill.current.offsetWidth
-      delete pill.current.dataset['instant']
-    }
-  })
-  return (
-    <div className="yl-seg yl-seg--small" ref={row} role="radiogroup" aria-label={label}>
-      <span className="yl-seg__pill" ref={pill} aria-hidden />
-      {options.map((one) => (
-        <button
-          key={one.id}
-          type="button"
-          className="yl-seg__tab"
-          data-id={one.id}
-          role="radio"
-          aria-checked={value === one.id}
-          disabled={one.disabled}
-          onClick={() => onChange(one.id)}
-        >
-          {one.label}
-        </button>
-      ))}
-    </div>
-  )
-}
+// ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
+export { Segments } from './Segments'
 
 /** A form's field: its label over it, on the soft grey. */
 export function Field({

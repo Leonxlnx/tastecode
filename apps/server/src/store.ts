@@ -76,6 +76,7 @@ import { BackgroundCheckpoints, type Written } from './background-checkpoints.js
 import { orderedTurnId } from './provider-history-order.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
+import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
 import { SupersededEvents, type SupersededCounts } from './superseded-events.js'
 import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
@@ -698,6 +699,8 @@ CREATE TABLE IF NOT EXISTS diff_decisions (
   PRIMARY KEY (thread_id, target_id)
 );
 
+${SEEN_CHANGES_TABLE}
+
 CREATE TABLE IF NOT EXISTS design_runs (
   thread_id TEXT PRIMARY KEY,
   payload   TEXT NOT NULL
@@ -1179,6 +1182,7 @@ export class Store {
   #ephemeralThreads = new Set<string>()
   /** Sub-agent runs: what each chat started, and where its result stands. */
   readonly subagents: SubagentRunTable
+  readonly seenChanges: SeenChangeTable
   /** Groups of runs: one prompt given to several chats at once (run-groups.ts). */
   readonly runGroups: RunGroupTable
   /** What deleted chats left behind, removed in bounded batches. */
@@ -1518,6 +1522,7 @@ export class Store {
     )
     this.#migrate()
     this.subagents = new SubagentRunTable(this.#db)
+    this.seenChanges = new SeenChangeTable(this.#db)
     this.runGroups = new RunGroupTable(this.#db)
     let warned = false
     for (const statement of [

@@ -96,6 +96,9 @@ const isAside = (row: Row) =>
   row.kind === 'item' && (row.item.kind === 'notice' || row.item.kind === 'wrap')
 const onlyThought = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking')
+/** A run of nothing but thinking without words: Steps draws no row for it. */
+const drawsNothing = (row: Row) =>
+  row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking' && !step.text)
 
 /** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
     said to a message of yours sent meanwhile. */
@@ -224,7 +227,7 @@ function earlierOf(rows: ChatRowOf[], start: number, sight = sightOf(rows, start
   const from = rows.slice(at, to) as Row[]
   const out = stays(from)
   const kept = from.filter((one) => out.includes(one) || underWay(one))
-  const shown = from.filter((one) => !kept.includes(one) && !onlyThought(one))
+  const shown = from.filter((one) => !kept.includes(one) && !drawsNothing(one))
   const steps = stepsIn(shown)
   if (steps === 0 || !shown.some(isAnswer)) return undefined
   const row: EarlierRow = {
@@ -288,10 +291,9 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const first = from > start ? replyAt(rows, from, to) : -1
   const reply = first < 0 ? [] : [rows[first] as Row]
   const kept = stays(inner.filter((one) => !reply.includes(one)))
-  // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
-  // only thought has nothing to open.
+  // A turn that only thought, and didn't say what, has nothing to open.
   const shown = inner.filter(
-    (one) => !reply.includes(one) && !kept.includes(one) && !onlyThought(one),
+    (one) => !reply.includes(one) && !kept.includes(one) && !drawsNothing(one),
   )
   const row: WorkRow = {
     kind: 'work',

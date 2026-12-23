@@ -31,6 +31,8 @@ export const HUNK_WORDS = {
   putBack: 'Put back',
   dismiss: 'Dismiss',
   waits: 'Waits until the agent is done',
+  seen: 'Mark seen',
+  unseen: 'Mark as new',
   reviewed: (kept: number, all: number) => `${kept} of ${all} kept`,
   undid: (what: string, file: string) => `Undid ${what} in ${file}`,
   undidFile: (file: string) => `Undid the changes to ${file}`,
@@ -308,8 +310,29 @@ export function HunkNotes({
   )
 }
 
+/** Whether you looked at a file, and what changes that (seen.ts). */
+export type FileSeen = { on: boolean; toggle: () => void }
+
 /** The whole file's actions, over its diff, with how many hunks are kept. */
-export function FileActions({ review }: { review: FileReview }) {
+export function FileActions({
+  review,
+  seen,
+}: {
+  review: FileReview | undefined
+  seen?: FileSeen | undefined
+}) {
+  const seenButton = seen && (
+    <button type="button" className="yl-set__btn" onClick={seen.toggle}>
+      {seen.on ? HUNK_WORDS.unseen : HUNK_WORDS.seen}
+    </button>
+  )
+  if (!review)
+    return (
+      <div className="f-hunk-file">
+        <span className="yl-side__gap" />
+        {seenButton}
+      </div>
+    )
   const { file, waits, busy } = review
   const hunks = file.hunks.length
   const kept = file.hunks.filter((hunk) => hunk.decision === 'accept').length
@@ -320,6 +343,7 @@ export function FileActions({ review }: { review: FileReview }) {
         {fileKept ? HUNK_WORDS.kept : hunks > 1 ? HUNK_WORDS.reviewed(kept, hunks) : ''}
       </span>
       <span className="yl-side__gap" />
+      {seenButton}
       {!fileKept && (
         <button
           type="button"

@@ -117,6 +117,7 @@ import {
 } from './navigator'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
+import { useThoughtsShown } from './thoughts'
 import { VisualAnswer } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
@@ -589,12 +590,19 @@ export function ChatView({
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
   const [sawWorking, setSawWorking] = useState<string | null>(null)
   if (working && sawWorking !== id) setSawWorking(id)
+  // What the agent thought leaves the rows with its setting: a turn that only thought has
+  // nothing to open then.
+  const thoughts = useThoughtsShown()
   const {
     rows: every,
     patches,
     said,
     starts,
-  } = chatRowsOf(data.items.filter((item) => !(item.kind === 'user' && item.queued)))
+  } = chatRowsOf(
+    data.items.filter((item) =>
+      item.kind === 'user' ? !item.queued : thoughts || item.kind !== 'thinking',
+    ),
+  )
   const column = useRef<HTMLDivElement>(null)
   const newest = starts.at(-1) ?? 0
   const sight = useSight(id, sightOf(every, newest), data.loaded, column)

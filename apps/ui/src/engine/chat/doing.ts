@@ -12,6 +12,9 @@
  * read side by side are one thing it does, not three names in turn. A step that starts after one of
  * them has ended, or after it wrote or thought again, is its next move and has its own name.
  *
+ * A think that has a heading is named by it, but only while nothing else is: a step that runs
+ * beside it says more.
+ *
  * It also knows when what runs is past its own time limit: a command that hangs read as work for
  * as long as it hung.
  */
@@ -21,6 +24,7 @@ type Running = {
   words: string
   helper?: boolean
   wait?: boolean
+  thought?: boolean
   behind?: boolean
   /** Since when it is past its time limit; none: it has none. */
   overdue?: number
@@ -52,9 +56,14 @@ export class Doing {
     this.running.set(row, { words, wait: true })
   }
 
+  /** The agent thinks, about this by the newest heading of what it wrote. */
+  thinks(row: string, words: string): void {
+    this.running.set(row, { ...this.running.get(row), words, thought: true })
+  }
+
   ended(row: string): void {
     const was = this.running.get(row)
-    if (was && !was.wait && !was.behind) this.leadDone = true
+    if (was && !was.wait && !was.thought && !was.behind) this.leadDone = true
     this.running.delete(row)
   }
 
@@ -80,20 +89,21 @@ export class Doing {
   get overdue(): number {
     let last = 0
     for (const one of this.running.values()) {
-      if (one.behind) continue
+      if (one.behind || one.thought) continue
       if (one.overdue === undefined) return 0
       last = Math.max(last, one.overdue)
     }
     return last
   }
 
-  /** The line's words, or none: the agent thinks or writes. */
+  /** The line's words, or none: the agent writes, or thinks and doesn't say about what. */
   get words(): string {
-    const all = [...this.running.values()]
-    const last = all.findLast((one) => one.wait) ?? all.findLast((one) => !one.behind)
+    const all = [...this.running.values()].filter((one) => !one.behind || one.wait)
+    const last =
+      all.findLast((one) => one.wait) ?? all.findLast((one) => !one.thought) ?? all.at(-1)
     if (!last) return ''
+    if (last.wait || last.thought) return last.words
     const helpers = all.filter((one) => one.helper).length
-    if (last.wait) return last.words
     return last.helper && helpers > 1 ? runningHelpers(helpers) : this.lead || last.words
   }
 }

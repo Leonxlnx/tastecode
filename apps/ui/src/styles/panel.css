@@ -1157,6 +1157,13 @@
   gap: 1px;
 }
 
+/* Which changes are listed, over the list. */
+.yl-chgs__scope {
+  display: flex;
+  flex: none;
+  padding: 0 14px 10px;
+}
+
 .yl-plus {
   color: var(--yl-add);
 }
@@ -1171,6 +1178,11 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* A file you looked at steps back, where it's still listed. */
+.yl-chg[data-seen] .yl-chg__name {
+  color: var(--nd-text-3);
 }
 
 .yl-chg__name[data-status='deleted'] {
@@ -1286,6 +1298,19 @@
 
 .yl-diff__line[data-kind='del'] .yl-diff__sign {
   color: var(--yl-del);
+}
+
+/* The words that changed inside a line, a step deeper in the line's own tint. */
+.yl-diff__word {
+  border-radius: 3px;
+}
+
+.yl-diff__line[data-kind='add'] .yl-diff__word {
+  background: rgb(var(--yl-add-rgb) / 20%);
+}
+
+.yl-diff__line[data-kind='del'] .yl-diff__word {
+  background: rgb(var(--yl-del-rgb) / 18%);
 }
 
 .yl-diff__line[data-kind='hunk'] {

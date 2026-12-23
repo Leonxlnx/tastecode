@@ -202,13 +202,8 @@ export function historyItems(
         ]
       }
       if (block.type === 'thinking' || block.type === 'redacted_thinking') {
-        return [
-          {
-            ...itemBase,
-            type: 'reasoning',
-            text: string(block.thinking) ?? 'Thinking is not available in this saved conversation.',
-          },
-        ]
+        // Claude Code saves most thinking without its words: there is nothing to read then.
+        return [{ ...itemBase, type: 'reasoning', text: string(block.thinking) ?? '' }]
       }
       if (block.type === 'tool_use' || block.type === 'server_tool_use') {
         const item = toolItem(block, { ...itemBase, status: 'started' })

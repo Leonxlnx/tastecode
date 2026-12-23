@@ -321,6 +321,17 @@ class ClaudeCliQuery implements ClaudeQueryRuntime, ClaudeUsageQueryRuntime {
     await this.#request({ subtype: 'set_permission_mode', mode })
   }
 
+  async setMaxThinkingTokens(
+    budget: number | null,
+    display?: 'summarized' | 'omitted' | 'highlights' | null,
+  ): Promise<void> {
+    await this.#request({
+      subtype: 'set_max_thinking_tokens',
+      max_thinking_tokens: budget,
+      ...(display === undefined ? {} : { thinking_display: display }),
+    })
+  }
+
   async supportedModels(): Promise<ModelInfo[]> {
     return (await this.#initialization).models
   }

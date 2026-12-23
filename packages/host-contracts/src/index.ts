@@ -623,7 +623,16 @@ export type ChatItem =
       queued?: boolean
     }
   | ({ id: string; kind: 'text'; text: string; live?: boolean } & ChatTextExtras)
-  | { id: string; kind: 'thinking'; live?: boolean; ms?: number }
+  /** `text`: what it wrote while it thought (a summary, for most agents), when it says any;
+      `cut`: there was more than is kept. */
+  | {
+      id: string
+      kind: 'thinking'
+      live?: boolean
+      ms?: number
+      text?: string
+      cut?: boolean
+    }
   | {
       id: string
       kind: 'tool'

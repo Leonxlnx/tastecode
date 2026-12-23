@@ -277,6 +277,69 @@ describe('the line over the chat box while a step runs', () => {
     expect(doingAfter([started, step(run), end, next])).toBe('')
   })
 
+  it('says what a think is about, by its newest heading, until it ends', () => {
+    let clock = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => clock })
+    const think = { id: 'r1', type: 'reasoning' as const }
+    const doing = () => {
+      clock += 1000
+      chat.drain()
+      return chat.info.doing
+    }
+    let seq = 0
+    chat.apply(started, ++seq)
+    chat.apply(step(think), ++seq)
+    chat.delta('r1', 't1', 'The person wants a **small** change.\n', ++seq)
+    expect(doing()).toBe('')
+    chat.delta('r1', 't1', '**Reading the sto', ++seq)
+    // Half a heading is none yet.
+    expect(doing()).toBe('')
+    chat.delta('r1', 't1', 're**\n\nIt keeps its rows.\n\n', ++seq)
+    expect(doing()).toBe('Reading the store')
+    chat.delta('r1', 't1', '**Planning the fix**\n', ++seq)
+    expect(doing()).toBe('Planning the fix')
+    // A step that runs meanwhile names itself; the think does not take the line back from it.
+    chat.apply(step({ id: 'c1', type: 'command', command: 'npm test' }), ++seq)
+    chat.delta('r1', 't1', '\n**Checking the tests**\n', ++seq)
+    expect(doing()).toBe('Running npm test')
+    chat.apply(step({ id: 'c1', type: 'command', command: 'npm test' }, false), ++seq)
+    chat.delta('r1', 't1', 'They pass.\n', ++seq)
+    expect(doing()).toBe('Checking the tests')
+    chat.apply(step(think, false), ++seq)
+    expect(doing()).toBe('')
+  })
+
+  it('names a think by its heading only while nothing that runs has a name', () => {
+    let clock = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => clock })
+    const think = { id: 'r1', type: 'reasoning' as const }
+    const run = { id: 'c1', type: 'command' as const, command: 'npm test', timeoutMs: 120_000 }
+    const doing = () => {
+      clock += 1000
+      return chat.history().info
+    }
+    for (const event of [started, step(think), step(run)]) chat.apply(event)
+    // Its first heading comes while the command runs already.
+    chat.delta('r1', 't1', '**Reading the store**\n')
+    expect(doing()).toMatchObject({ doing: 'Running npm test', overdue: 151_000 })
+    chat.apply(step(run, false))
+    expect(doing()).toMatchObject({ doing: 'Reading the store', overdue: 0 })
+    // The agent writes: what it thought about is behind it.
+    chat.apply(step({ id: 'm', type: 'message', role: 'assistant' }))
+    expect(doing().doing).toBe('')
+  })
+
+  it('leaves no heading behind of a think that ended while the window was away', () => {
+    const think = { id: 'r1', type: 'reasoning' as const }
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+    chat.apply(started, 1)
+    chat.apply(step(think), 2)
+    chat.delta('r1', 't1', '**Reading the store**\n', 3)
+    expect(chat.history().info.doing).toBe('Reading the store')
+    chat.replay([{ seq: 4, event: step(think, false) }])
+    expect(chat.history().info.doing).toBe('')
+  })
+
   it('reads its words from the row', () => {
     expect(doingOf({ tool: 'other', title: 'Ask user question' })).toBe('Ask user question')
     expect(doingOf({ tool: 'read', title: 'Read', detail: 'C:\\a\\b\\notes.md' })).toBe(
