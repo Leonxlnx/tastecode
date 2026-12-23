@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
-import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { applyDesktopPath, applyTerminalLocale } from '@harness/proc/desktop-path'
 import { systemProgram } from '@harness/proc/locate'
 import {
   ownedShell,
@@ -695,5 +695,6 @@ export function terminalEnvironment(
     TERM_PROGRAM: PRODUCT_NAME,
   }
   applyDesktopPath(env)
+  applyTerminalLocale(env)
   return env
 }

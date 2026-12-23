@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty, spawn as Spawn } from 'node-pty'
 import { PRODUCT_NAME } from '@harness/contracts/product'
+import { applyTerminalLocale } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import { programFolders, systemProgram } from '@harness/proc/locate'
 import { ownedShell, processTable, type Processes } from '@harness/proc/terminal-processes'
@@ -72,12 +73,14 @@ export class TerminalShells {
   }
 
   #start({ cwd, cols, rows }: TerminalPlace): IPty {
+    const env: NodeJS.ProcessEnv = { ...process.env, TERM_PROGRAM: PRODUCT_NAME }
+    applyTerminalLocale(env)
     return this.#spawn(this.shell, isWindows ? ['-NoLogo'] : ['-l'], {
       name: 'xterm-256color',
       cols,
       rows,
       cwd: cwd || homedir(),
-      env: { ...process.env, TERM_PROGRAM: PRODUCT_NAME },
+      env,
     })
   }
 }
