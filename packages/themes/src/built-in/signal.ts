@@ -1,11 +1,17 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'signal.glsl',
+  leads: false,
   sliders: {
     lines: { label: 'Number of lines', min: 8, max: 30, step: 1, value: 18 },
     speed: { label: 'Movement', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
+}
+
+const BANDS = {
+  dark: bands(['#ff6a2b', '#e04a26', '#b8392c', '#8a3230', '#5f2f30', '#fff1e2']),
+  light: bands(['#f2601c', '#dd4a1e', '#b84430', '#8f4a44', '#6b5254', '#3a1608']),
 }
 
 export const SIGNAL: BuiltInSource = {
@@ -13,11 +19,18 @@ export const SIGNAL: BuiltInSource = {
     name: 'Signal',
     look: 'both',
     corners: 0.6,
+    grain: 0.75,
     dark: {
       base: '#0d0c0c',
       text: '#ededed',
       accent: '#ff6a2b',
-      colors: { sidebar: '#170f0b', selected: '#2f1c12', bubble: '#33190d', tray: '#17120f' },
+      colors: {
+        ...BANDS.dark,
+        sidebar: '#170f0b',
+        selected: '#2f1c12',
+        bubble: '#33190d',
+        tray: '#17120f',
+      },
       wallpaper: { ...WALLPAPER, still: '#0d0c0c', shade: 45 },
     },
     light: {
@@ -25,6 +38,7 @@ export const SIGNAL: BuiltInSource = {
       text: '#17181a',
       accent: '#cf4308',
       colors: {
+        ...BANDS.light,
         sidebar: '#e2e4e7',
         card: '#ffffff',
         prompt: '#ffffff',

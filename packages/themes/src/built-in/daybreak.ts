@@ -1,4 +1,4 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'sea.glsl',
@@ -6,6 +6,11 @@ const WALLPAPER = {
     light: { label: 'Sun glow', min: 0, max: 1, step: 0.05, value: 0.7 },
     tide: { label: 'Waves', min: 0, max: 1, step: 0.05, value: 0.5 },
   },
+}
+
+const BANDS = {
+  dark: bands(['#ffb98a', '#ee8f84', '#b27a9c', '#6f7fb0', '#3f7fa8', '#fff0e0']),
+  light: bands(['#f08a50', '#e06a62', '#a8709c', '#6484c0', '#3a94c0', '#12222f']),
 }
 
 export const DAYBREAK: BuiltInSource = {
@@ -17,7 +22,13 @@ export const DAYBREAK: BuiltInSource = {
       base: '#0f1e2e',
       text: '#dde9f3',
       accent: '#ffb98a',
-      colors: { sidebar: '#081522', selected: '#1c3a55', bubble: '#1f425f', tray: '#152738' },
+      colors: {
+        ...BANDS.dark,
+        sidebar: '#081522',
+        selected: '#1c3a55',
+        bubble: '#1f425f',
+        tray: '#152738',
+      },
       wallpaper: { ...WALLPAPER, still: '#0f1e2e', shade: 34 },
     },
     light: {
@@ -25,6 +36,7 @@ export const DAYBREAK: BuiltInSource = {
       text: '#12222f',
       accent: '#b24a18',
       colors: {
+        ...BANDS.light,
         sidebar: '#cfe4f3',
         card: '#ffffff',
         prompt: '#ffffff',

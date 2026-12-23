@@ -55,6 +55,13 @@ export const COLOURS = {
   'text-soft': ['body', 'Secondary text.'],
   'text-faint': ['body', 'Hints, times and labels.'],
   'text-off': ['off', 'Things that cannot be used now, and the numbers beside lines of code.'],
+  // The chats' bands on New chat, from the one at the prompt bar outwards.
+  'band-1': ['free', 'The band at the prompt bar.'],
+  'band-2': ['free', 'The next one out.'],
+  'band-3': ['free', 'The one in the middle.'],
+  'band-4': ['free', 'The fourth.'],
+  'band-5': ['free', 'The outermost band.'],
+  'band-light': ['free', 'The brightest light on them; on a light look the ink of their words.'],
   // What is pressed.
   'accent-hover': ['free', 'The accent under the pointer.'],
   'on-accent': ['label', 'Words on the accent.'],

@@ -1,4 +1,4 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'cloud.glsl',
@@ -8,16 +8,23 @@ const WALLPAPER = {
   },
 }
 
+const BANDS = {
+  dark: bands(['#ffc46b', '#ff8f7a', '#d56aa0', '#8f5fc4', '#5a58c8', '#fff3d6']),
+  light: bands(['#ff8a5c', '#f0628a', '#b05acc', '#6a5ae0', '#3f62d8', '#1b1c46']),
+}
+
 export const PIXEL: BuiltInSource = {
   source: {
     name: 'Pixel',
     look: 'both',
     corners: 0,
+    grain: 2,
     dark: {
       base: '#131230',
       text: '#f1ebdd',
       accent: '#ffc46b',
       colors: {
+        ...BANDS.dark,
         sidebar: '#0b0a20',
         selected: '#2b2960',
         bubble: '#322f70',
@@ -30,6 +37,7 @@ export const PIXEL: BuiltInSource = {
       text: '#1b1c46',
       accent: '#3f45c9',
       colors: {
+        ...BANDS.light,
         sidebar: '#ccd8fb',
         card: '#ffffff',
         prompt: '#ffffff',

@@ -1,7 +1,8 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'line.glsl',
+  leads: false,
   sliders: {
     weight: { label: 'Line width', min: 1, max: 12, step: 1, value: 4 },
     bend: { label: 'Bend', min: 0, max: 400, step: 10, value: 220 },
@@ -85,6 +86,11 @@ const LIGHT = {
   frame: '#6a6a6a',
 }
 
+const BANDS = {
+  dark: bands(['#ffd60a', '#e8e8e8', '#bdbdbd', '#969696', '#747474', '#ffffff']),
+  light: bands(['#0033c7', '#3a3a3a', '#565656', '#707070', '#8a8a8a', '#000000']),
+}
+
 export const CONTRAST: BuiltInSource = {
   source: {
     name: 'High contrast',
@@ -94,14 +100,14 @@ export const CONTRAST: BuiltInSource = {
       base: '#000000',
       text: '#ffffff',
       accent: '#ffd60a',
-      colors: DARK,
+      colors: { ...BANDS.dark, ...DARK },
       wallpaper: { ...WALLPAPER, still: '#000000', shade: 0 },
     },
     light: {
       base: '#ffffff',
       text: '#000000',
       accent: '#0033c7',
-      colors: LIGHT,
+      colors: { ...BANDS.light, ...LIGHT },
       wallpaper: { ...WALLPAPER, still: '#ffffff', shade: 0 },
     },
   },

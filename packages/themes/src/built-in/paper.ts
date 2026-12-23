@@ -1,11 +1,17 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'window.glsl',
+  leads: false,
   sliders: {
     slats: { label: 'Number of slats', min: 6, max: 20, step: 1, value: 12 },
     breeze: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
+}
+
+const BANDS = {
+  dark: bands(['#ff8069', '#dfa05a', '#9aa868', '#6f9a94', '#7486a8', '#fff4ec']),
+  light: bands(['#e2452c', '#d98a1f', '#7f9a3a', '#2f8f86', '#4a68b0', '#2a1c1a']),
 }
 
 export const PAPER: BuiltInSource = {
@@ -13,11 +19,18 @@ export const PAPER: BuiltInSource = {
     name: 'Paper',
     look: 'both',
     corners: 0.8,
+    grain: 0.5,
     dark: {
       base: '#1d2026',
       text: '#e7e8ec',
       accent: '#ff8069',
-      colors: { sidebar: '#14161b', selected: '#3a2b2e', bubble: '#46302f', tray: '#23262d' },
+      colors: {
+        ...BANDS.dark,
+        sidebar: '#14161b',
+        selected: '#3a2b2e',
+        bubble: '#46302f',
+        tray: '#23262d',
+      },
       wallpaper: { ...WALLPAPER, still: '#1d2026', shade: 30 },
     },
     light: {
@@ -25,6 +38,7 @@ export const PAPER: BuiltInSource = {
       text: '#1d1f2a',
       accent: '#cc3418',
       colors: {
+        ...BANDS.light,
         sidebar: '#e6e9f5',
         card: '#ffffff',
         prompt: '#ffffff',

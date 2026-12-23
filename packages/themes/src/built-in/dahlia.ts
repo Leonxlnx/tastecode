@@ -1,4 +1,4 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'dahlia.glsl',
@@ -6,6 +6,11 @@ const WALLPAPER = {
     bloom: { label: 'Bloom', min: 0, max: 1, step: 0.05, value: 0.6 },
     breath: { label: 'Movement', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
+}
+
+const BANDS = {
+  dark: bands(['#ff9ec4', '#ee6aa6', '#c24690', '#8f3a80', '#633a70', '#fff0f6']),
+  light: bands(['#e83e86', '#cf2f7c', '#a83484', '#7c3f8e', '#5f4a90', '#3c0f28']),
 }
 
 export const DAHLIA: BuiltInSource = {
@@ -17,7 +22,13 @@ export const DAHLIA: BuiltInSource = {
       base: '#1c0f1a',
       text: '#f4e6ee',
       accent: '#ff9ec4',
-      colors: { sidebar: '#130812', selected: '#46203a', bubble: '#4f2340', tray: '#271524' },
+      colors: {
+        ...BANDS.dark,
+        sidebar: '#130812',
+        selected: '#46203a',
+        bubble: '#4f2340',
+        tray: '#271524',
+      },
       wallpaper: { ...WALLPAPER, still: '#1c0f1a', shade: 34 },
     },
     light: {
@@ -25,6 +36,7 @@ export const DAHLIA: BuiltInSource = {
       text: '#2c1322',
       accent: '#b3195c',
       colors: {
+        ...BANDS.light,
         sidebar: '#f9dbe7',
         card: '#ffffff',
         prompt: '#ffffff',

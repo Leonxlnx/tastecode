@@ -61,8 +61,10 @@ export const ThemeWallpaperSchema = z.discriminatedUnion('kind', [
     picture: FileNameSchema.optional(),
     /** The colour that stands in while nothing is drawn, and for good once the program is stopped. */
     still: z.string().max(40),
-    /** 0-100: how much of the page's own colour lies over it behind the text. */
+    /** 0-100: how much of the page's own colour lies over it on the side the text is on. */
     shade: z.number().min(0).max(100),
+    /** `false`: on New chat the chats' bands stand in its place, and it waits behind the list. */
+    leads: z.boolean().optional(),
     sliders: z.array(ThemeSliderSchema).max(THEME_LIMITS.sliders),
   }),
   z.object({
@@ -70,6 +72,7 @@ export const ThemeWallpaperSchema = z.discriminatedUnion('kind', [
     picture: FileNameSchema,
     still: z.string().max(40),
     shade: z.number().min(0).max(100),
+    leads: z.boolean().optional(),
   }),
   z.object({ kind: z.literal('colour'), still: z.string().max(40) }),
 ])
@@ -107,6 +110,8 @@ export const ThemeSchema = z.object({
   }),
   /** Corner size against the app's own: 1 as it is, 0 square, 2 twice as round. */
   corners: z.number().min(0).max(2).optional(),
+  /** Size of the cells the bands of New chat are drawn in, against the app's own. */
+  grain: z.number().min(0.5).max(3).optional(),
   /** The wallpaper programs its looks name, by file name. */
   programs: z.record(FileNameSchema, z.string().max(THEME_LIMITS.programBytes)),
   pictures: z.array(ThemePictureSchema).max(THEME_LIMITS.pictures),

@@ -74,12 +74,13 @@ const TOP = [
   'colors',
   'fonts',
   'corners',
+  'grain',
   'wallpaper',
   'dark',
   'light',
 ] as const
 const BLOCK = ['base', 'text', 'accent', 'colors', 'wallpaper'] as const
-const WALLPAPER = ['program', 'picture', 'color', 'still', 'shade', 'sliders'] as const
+const WALLPAPER = ['program', 'picture', 'color', 'still', 'shade', 'leads', 'sliders'] as const
 
 /** More problems than this are not told, and not looked for. */
 const PROBLEMS = 100
@@ -238,7 +239,7 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
       looks = looks.filter((one) => one !== look)
     }
 
-  // ── fonts and corners ──
+  // ── fonts, corners and grain ──
   const fonts = top['fonts']
   if (isRow(fonts)) {
     unknown(fonts, ['interface', 'code'], 'fonts.')
@@ -256,6 +257,10 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
   if (typeof corners === 'number' && corners >= 0 && corners <= 2) theme.corners = corners
   else if (corners !== undefined)
     wrong('corners', `${said(corners)} is not a number from 0 (square) to 2 (twice as round).`)
+  const grain = top['grain']
+  if (typeof grain === 'number' && grain >= 0.5 && grain <= 3) theme.grain = grain
+  else if (grain !== undefined)
+    wrong('grain', `${said(grain)} is not a number from 0.5 (fine) to 3 (large cells).`)
 
   // ── a look ──
   const pictures = new Map((files.pictures ?? []).map((one) => [one.name, one]))
@@ -355,6 +360,11 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
       shade = value['shade']
     else if (value['shade'] !== undefined)
       wrong(`${key}.shade`, 'It has to be a number from 0 to 100.')
+    const { leads } = value
+    if (leads !== undefined && typeof leads !== 'boolean')
+      wrong(`${key}.leads`, 'It has to be true or false.')
+    // Only what the writer asked for is kept: a wallpaper leads by itself.
+    const place = leads === false ? { leads } : {}
     const own = picture(value['picture'], `${key}.picture`)
 
     if (value['program'] !== undefined) {
@@ -386,13 +396,14 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
             ...(own ? { picture: own } : {}),
             still,
             shade,
+            ...place,
             sliders: listed,
           }
         }
       }
     } else if (value['sliders'] !== undefined)
       wrong(`${key}.sliders`, 'Sliders belong to a program, and this wallpaper has none.')
-    if (own) return { kind: 'picture', picture: own, still, shade }
+    if (own) return { kind: 'picture', picture: own, still, shade, ...place }
     if (['program', 'picture', 'color', 'still'].every((name) => value[name] === undefined))
       wrong(key, 'It needs a "program", a "picture" or a "color".')
     return { kind: 'colour', still }

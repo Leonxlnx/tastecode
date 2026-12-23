@@ -135,6 +135,18 @@ const CODE = {
 } as const
 const APART = 44
 
+/**
+ * The bands of New chat start at the accent's hue and go on around the wheel by so much, from each
+ * to the next, away from its yellow and green: a warm accent goes on through red to violet, a cool
+ * one through blue. Each stands back a little more than the one before it.
+ */
+const BAND_TURN = 17
+const BANDS = {
+  dark: { least: 0.58, most: 0.76, down: 0.032 },
+  light: { least: 0.5, most: 0.68, down: 0.012 },
+} as const
+const BAND_NAMES = ['band-1', 'band-2', 'band-3', 'band-4', 'band-5'] as const
+
 const SOLID_SURFACES = [
   'sidebar',
   'card',
@@ -457,6 +469,27 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
   const onTerminal = (name: ColourName, derived: Rgb) =>
     word(name, derived, [terminal], kindOf(name) === 'terminal' ? BODY : QUIET)
 
+  // ── the bands ──
+  const [near, ...further] = BAND_NAMES.map((name, i) => {
+    const { least: low, most: high, down } = BANDS[look]
+    const l = clamp(accented.l, low, high) - i * down
+    // Without a colour to start from they are steps of the page's own grey.
+    const c = coloured ? clamp(accented.c, 0.07, 0.2) * (1 - 0.09 * i) : Math.max(page.c, 0.012)
+    const way = accented.h > 110 && accented.h < 290 ? 1 : -1
+    const h = coloured
+      ? (accented.h + way * BAND_TURN * i + 360) % 360
+      : page.c > 0.004
+        ? page.h
+        : 265
+    return alpha(own(name, fromLch({ l, c, h })), 1)
+  }) as [Rgb, Rgb, Rgb, Rgb, Rgb]
+  const shone = toLch(near)
+  const bandLight = fromLch({
+    l: dark ? 0.965 : 0.28,
+    c: Math.min(shone.c, dark ? 0.03 : 0.07),
+    h: shone.h,
+  })
+
   const edge = own('edge', step(steps.edge))
   const out = {
     ...surfaces,
@@ -492,6 +525,12 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     focus: word('focus', accent, reading, QUIET),
     selection: own('selection', selectionDerived()),
     attention: word('attention', accent, reading, QUIET),
+    'band-1': near,
+    'band-2': further[0]!,
+    'band-3': further[1]!,
+    'band-4': further[2]!,
+    'band-5': further[3]!,
+    'band-light': alpha(own('band-light', bandLight), 1),
     warning: word('warning', meaning('warning'), [...reading, surfaces.code], BODY),
     error: word('error', meaning('error'), [...reading, surfaces.code], BODY),
     added: added.mark,

@@ -427,8 +427,8 @@ void main() {
   vec3 yl_c = paint(yl_uv, yl_uv * size, time);
   bool yl_bad = any(isnan(yl_c)) || any(isinf(yl_c));
   yl_c = yl_bad ? base : clamp(yl_c, 0.0, 1.0);
-  float yl_far = length((yl_uv - vec2(0.5, 0.48)) / vec2(0.44, 0.64));
-  float yl_calm = mix(mix(1.0, 0.88, min(yl_far * 2.0, 1.0)), 0.35, clamp(yl_far * 2.0 - 1.0, 0.0, 1.0));
+  float yl_far = length((yl_uv - vec2(0.24, 0.42)) / vec2(0.5, 0.72));
+  float yl_calm = mix(mix(1.0, 0.88, min(yl_far * 2.0, 1.0)), 0.2, clamp(yl_far * 2.0 - 1.0, 0.0, 1.0));
   yl_c = mix(yl_c, base, yl_calm * yl_shade);
   yl_out = vec4(yl_c + (hash(gl_FragCoord.xy) - 0.5) * 0.98 / 255.0, 1.0);
 }

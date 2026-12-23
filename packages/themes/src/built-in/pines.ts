@@ -1,4 +1,4 @@
-import type { BuiltInSource } from './source.js'
+import { bands, type BuiltInSource } from './source.js'
 
 const WALLPAPER = {
   program: 'crowns.glsl',
@@ -6,6 +6,11 @@ const WALLPAPER = {
     mist: { label: 'Fog', min: 0, max: 1, step: 0.05, value: 0.5 },
     wind: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
+}
+
+const BANDS = {
+  dark: bands(['#b6d35c', '#7cba62', '#4a9c6c', '#3a7f72', '#35667a', '#f4ffd8']),
+  light: bands(['#4f9a2e', '#2c8a50', '#1f7a62', '#26707a', '#3a6488', '#12301e']),
 }
 
 export const PINES: BuiltInSource = {
@@ -17,7 +22,13 @@ export const PINES: BuiltInSource = {
       base: '#0d1a14',
       text: '#dfeae1',
       accent: '#c8e07a',
-      colors: { sidebar: '#07120d', selected: '#223619', bubble: '#26401f', tray: '#12221a' },
+      colors: {
+        ...BANDS.dark,
+        sidebar: '#07120d',
+        selected: '#223619',
+        bubble: '#26401f',
+        tray: '#12221a',
+      },
       wallpaper: { ...WALLPAPER, still: '#0d1a14', shade: 34 },
     },
     light: {
@@ -25,6 +36,7 @@ export const PINES: BuiltInSource = {
       text: '#14231b',
       accent: '#1f6b45',
       colors: {
+        ...BANDS.light,
         sidebar: '#d5e8da',
         card: '#ffffff',
         prompt: '#ffffff',
