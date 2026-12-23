@@ -2566,9 +2566,14 @@
 }
 
 .yl-side__failed {
+  flex: none;
+  max-height: 240px;
   margin: 0;
+  overflow-y: auto;
   color: var(--nd-text-3);
   font: 400 12.5px / 18px var(--font-ui);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .yl-task__row {

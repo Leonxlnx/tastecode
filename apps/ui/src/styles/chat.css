@@ -1775,7 +1775,11 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-turn__error {
   min-width: 0;
+  max-height: 240px;
+  overflow-y: auto;
   color: var(--nd-text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -1806,6 +1810,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-turn[data-state='failed'] > svg {
+  flex: none;
   color: var(--yl-warn);
 }
 
@@ -1898,6 +1903,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0;
   color: var(--nd-text-3);
   font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
   text-align: center;
   text-wrap: pretty;
 }

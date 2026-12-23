@@ -61,3 +61,16 @@ describe('a one-line code block', () => {
     )
   })
 })
+
+describe('what an error says', () => {
+  it('stays in its card, in its own lines, with its mark whole', () => {
+    for (const text of [rule(chat, '.yl-turn__error'), rule(panel, '.yl-side__failed')]) {
+      expect(text).toMatch(/overflow-wrap:\s*anywhere/)
+      expect(text).toMatch(/white-space:\s*pre-line/)
+      expect(text).toMatch(/max-height:/)
+      expect(text).toMatch(/overflow-y:\s*auto/)
+    }
+    expect(rule(chat, '.yl-note')).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(rule(chat, ".yl-turn[data-state='failed'] > svg")).toMatch(/flex:\s*none/)
+  })
+})
