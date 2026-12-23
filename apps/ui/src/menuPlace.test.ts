@@ -25,6 +25,26 @@ describe('placeSheet', () => {
     })
   })
 
+  it('opens above rather than cut below where the whole sheet fits there', () => {
+    // A row low in the sidebar: 171 px of the list would show below, with nothing to say
+    // that there is more.
+    const at = { top: 440, bottom: 466 }
+    expect(placeSheet(at, 120, 300, 60, VIEW, true)).toEqual({
+      left: 120,
+      bottom: VIEW - 440 + 6,
+      side: 'above',
+    })
+    // A list with a search field stays where typing makes it shorter.
+    expect(placeSheet(at, 120, 300, 60, VIEW)).toEqual({
+      left: 120,
+      top: 472,
+      side: 'below',
+      cap: VIEW - EDGE - 472 - 60,
+    })
+    // Neither side holds all of it: below, as before.
+    expect(placeSheet({ top: 260, bottom: 286 }, 120, 500, 60, VIEW, true).side).toBe('below')
+  })
+
   it('caps the list below when only the list does not fit', () => {
     const place = placeSheet({ top: 400, bottom: 426 }, 0, 400, 60, VIEW)
     expect(place).toEqual({ left: 0, top: 432, side: 'below', cap: VIEW - EDGE - 432 - 60 })

@@ -209,7 +209,7 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
+    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight, !search))
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it

@@ -171,4 +171,19 @@ describe('the menu of a row', () => {
     expect(onClose.mock.calls).toEqual([[true]])
     expect(others).not.toHaveBeenCalled()
   })
+
+  it('shows all its rows above the pointer where they are cut off below it', () => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains('yl-mp__view') ? 240 : 300
+      })
+    try {
+      openRow({ x: 40, y: innerHeight - 250 })
+      expect(host.querySelector<HTMLElement>('.yl-cm')?.dataset['side']).toBe('above')
+      expect(host.querySelector<HTMLElement>('.yl-mp__view')?.style.maxHeight).toBe('')
+    } finally {
+      height.mockRestore()
+    }
+  })
 })
