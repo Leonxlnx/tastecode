@@ -4,6 +4,7 @@ const WALLPAPER = {
   program: 'dahlia.glsl',
   sliders: {
     bloom: { label: 'Bloom', min: 0, max: 1, step: 0.05, value: 0.6 },
+    dots: { label: 'Dot size', min: 2, max: 8, step: 1, value: 4 },
     breath: { label: 'Movement', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
 }
@@ -47,63 +48,40 @@ export const DAHLIA: BuiltInSource = {
       wallpaper: { ...WALLPAPER, still: '#fff8fb', shade: 34 },
     },
   },
-  program: `// One dahlia, large and close, coming out of the dark: rings of petals, each lying on the next.
+  program: `// One dahlia, large and close, printed in four tones: rings of petals, each lying on the next.
 vec3 paint(vec2 uv, vec2 px, float t) {
-  vec2 p = px / size.y;
-  float right = size.x / size.y;
-  vec2 q = p - vec2(right - 0.24, 0.30);
+  float cell = floor(dots);
+  vec2 at = floor(px / cell);
+  vec2 p = (at + 0.5) * cell / size.y;
+  vec2 q = p - vec2(size.x / size.y - 0.22, 0.36);
   float r = length(q);
-  float turn = atan(q.y, q.x) + 0.10 * sin(t * breath * 0.05);
-  vec3 deep = dark ? vec3(0.20, 0.03, 0.13) : vec3(0.70, 0.13, 0.38);
-  vec3 body = dark ? vec3(0.72, 0.12, 0.40) : vec3(0.95, 0.46, 0.66);
-  vec3 tip = dark ? vec3(1.0, 0.72, 0.80) : vec3(1.0, 0.86, 0.91);
-  vec2 sun = normalize(vec2(-0.45, 0.90));
-  float many = 17.0;
-  float slice = 3.14159 / many;
-  float most = mix(0.62, 0.86, bloom);
-  // What a shadow takes away: by day it stays pink, never grey.
-  vec3 dim = dark ? vec3(0.62) : vec3(0.13, 0.34, 0.24);
-  vec3 colour = base;
-  float flower = 0.0;
-  for (int i = 0; i < 15; i++) {
+  float turn = atan(q.y, q.x) + 0.05 * sin(t * breath * 0.06);
+  float most = mix(0.66, 0.96, bloom);
+  float slice = 3.14159 / 11.0;
+  float level = 0.0;
+  for (int i = 0; i < 7; i++) {
     float n = float(i);
-    float in_ = n / 14.0;
-    float open = 1.0 + 0.020 * breath * sin(t * 0.35 - n * 0.55);
-    float reach = most * pow(1.0 - in_ * 0.955, 1.25) * open;
+    float reach = most * pow(1.0 - n / 7.4, 1.12) * (1.0 + 0.014 * breath * sin(t * 0.30 - n * 0.8));
+    float u = r / reach;
+    if (u > 1.0) continue;
     // Every ring stands in the gaps of the one before it.
-    float a = turn + slice * mod(n, 2.0) + 0.025 * sin(n * 1.7);
-    float id = floor(a / (2.0 * slice));
-    float side = a - (id + 0.5) * 2.0 * slice;
-    float own = hash(vec2(mod(id, many), n));
-    float long_ = reach * (0.965 + 0.07 * own);
-    float u = r / long_;
-    if (u > 1.25) continue;
-    // Round shoulders and a small point: how wide the petal is, as a part of its slice.
-    float shape = 1.03 * pow(clamp(1.0 - pow(clamp(u, 0.0, 1.0), 5.5), 0.0, 1.0), 0.62);
-    float v = clamp(side / (slice * max(shape, 0.001)), -1.0, 1.0);
-    float edge = (abs(side) - slice * shape) * r;
-    vec2 out_ = vec2(edge, r - long_);
-    float past = length(max(out_, 0.0)) + min(max(out_.x, out_.y), 0.0);
-    float soft = 0.0011;
-    // The petals under it are in its shadow, which is shorter under a short one; the page is not.
-    colour *= 1.0 - dim * flower * smoothstep(min(0.045, 0.24 * long_), 0.0, past);
-    float inside = smoothstep(soft, -soft, past);
-    if (inside <= 0.0) continue;
-    flower = max(flower, inside);
-    vec2 way = q / max(r, 0.001);
-    float lit = 0.62 + 0.38 * dot(way, sun);
-    float cup = 1.0 - 0.34 * v * v - 0.16 * smoothstep(0.10, 0.0, abs(v)) + 0.20 * v * dot(vec2(-way.y, way.x), sun);
-    float rise = smoothstep(0.30, 1.0, u);
-    vec3 petal = mix(deep, body, smoothstep(0.42, 0.88, u));
-    petal = mix(petal, tip, rise * rise * rise * (dark ? 0.62 : 0.86) + 0.10 * own * rise);
-    petal *= 1.0 - (dark ? vec3(1.0) : dim * 1.5) * (1.0 - cup * mix(0.55, 1.12, lit));
-    petal *= 0.96 + 0.06 * noise(vec2(v * 9.0, u * 3.0 + n));
-    colour = mix(colour, petal, inside);
+    float a = turn + slice * mod(n, 2.0);
+    float side = abs(a - (floor(a / (2.0 * slice)) + 0.5) * 2.0 * slice) / slice;
+    // Round shoulders and a small point.
+    float wide = pow(1.0 - pow(u, 4.5), 0.55);
+    if (side > wide) continue;
+    float v = side / max(wide, 0.001);
+    // It comes out of the dark between the petals over it, and is brightest at its tip.
+    level = 0.06 + 0.86 * smoothstep(0.40, 0.98, u) * (1.0 - 0.46 * v * v);
+    level *= 0.80 + 0.20 * dot(q / max(r, 0.001), vec2(-0.45, 0.89));
   }
-  // It leaves the dark slowly: the petals furthest out and away from the light stay in it.
-  float away = smoothstep(0.30, 1.0, r / most) * (dark ? 0.86 : 0.70);
-  away = max(away, (dark ? 0.55 : 0.30) * smoothstep(0.35, -0.55, dot(q, sun) / most));
-  return mix(colour, base, clamp(away, 0.0, 1.0));
+  // It leaves the ground slowly, and stays quiet where the bands end over it.
+  level *= mix(0.42, 1.0, smoothstep(0.62, 0.92, uv.x)) * (1.0 - 0.55 * smoothstep(0.45, 1.0, r / most));
+  float tone = dither(at, clamp(level, 0.0, 1.0), 3.0) * 3.0;
+  vec3 low = dark ? vec3(0.27, 0.07, 0.19) : vec3(0.97, 0.80, 0.88);
+  vec3 mid = dark ? vec3(0.55, 0.13, 0.35) : vec3(0.93, 0.56, 0.73);
+  vec3 high = dark ? vec3(0.93, 0.42, 0.62) : vec3(0.82, 0.24, 0.50);
+  return tone < 0.5 ? base : tone < 1.5 ? low : tone < 2.5 ? mid : high;
 }
 `,
 }

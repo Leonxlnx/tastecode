@@ -41,4 +41,4 @@ export {
   themeId,
   type ThemeFiles,
 } from './schema.js'
-export { SYNTAX_BANDS, SYNTAX_SEEDS, SYNTAX_THEME, syntaxSource } from './syntax.js'
+export { SYNTAX_BANDS, SYNTAX_CODE, SYNTAX_SEEDS, SYNTAX_THEME, syntaxSource } from './syntax.js'

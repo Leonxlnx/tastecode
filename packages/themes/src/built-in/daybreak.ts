@@ -40,7 +40,7 @@ export const DAYBREAK: BuiltInSource = {
         sidebar: '#cfe4f3',
         card: '#ffffff',
         prompt: '#ffffff',
-        selected: '#ffcaab',
+        selected: '#aed0ea',
         bubble: '#ffddc5',
         tray: '#dfecf6',
       },
@@ -49,7 +49,8 @@ export const DAYBREAK: BuiltInSource = {
   },
   program: `// The sea as the sun comes up: one light on the horizon, and its path on the water under it.
 const float LINE = 0.300;
-const float SUN = 0.79;
+// Clear of the bands of New chat, which stand over the picture from its left.
+const float SUN = 0.935;
 
 vec3 sky(float x, float up, float t) {
   vec3 high = dark ? base * vec3(0.72, 0.78, 0.86) : mix(base, vec3(0.50, 0.75, 0.97), 0.62);

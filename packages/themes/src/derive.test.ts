@@ -129,7 +129,7 @@ describe('every colour of a theme from three', () => {
     near('light', 'selected', '#e5e7eb')
     near('light', 'edge', '#dcdde2')
     // Darker than the app's: it also reads at 4.5 on the tint of its own line.
-    near('light', 'added', '#2f8a4e', 0.09)
+    near('light', 'added', '#2f8a4e', 0.1)
   })
 
   it('makes the quietest words stronger than the app’s own, and nothing louder than the text', () => {

@@ -3,7 +3,7 @@ import { bands, type BuiltInSource } from './source.js'
 const WALLPAPER = {
   program: 'cloud.glsl',
   sliders: {
-    dots: { label: 'Dot size', min: 2, max: 8, step: 1, value: 4 },
+    dots: { label: 'Dot size', min: 2, max: 8, step: 1, value: 6 },
     wind: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
 }
@@ -18,7 +18,8 @@ export const PIXEL: BuiltInSource = {
     name: 'Pixel',
     look: 'both',
     corners: 0,
-    grain: 2,
+    // The bands' cells are the cloud's dots: the page is drawn with one size of square.
+    grain: 1.5,
     dark: {
       base: '#131230',
       text: '#f1ebdd',
@@ -41,7 +42,7 @@ export const PIXEL: BuiltInSource = {
         sidebar: '#ccd8fb',
         card: '#ffffff',
         prompt: '#ffffff',
-        selected: '#ffbeb3',
+        selected: '#adbff4',
         bubble: '#ffd0c5',
         tray: '#d9e2fd',
       },

@@ -277,4 +277,5 @@ it('lists the app’s own look as a theme like any other', () => {
   const read_ = readTheme({ id: 'copy', file: 'copy.json', source: SYNTAX_THEME.source }, 'v')
   expect(read_.problems).toEqual([])
   expect(read_.sides).toEqual(SYNTAX_THEME.sides)
+  expect(read_.problems).toEqual([])
 })

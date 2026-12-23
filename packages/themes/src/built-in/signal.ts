@@ -42,7 +42,7 @@ export const SIGNAL: BuiltInSource = {
         sidebar: '#e2e4e7',
         card: '#ffffff',
         prompt: '#ffffff',
-        selected: '#f3cdb9',
+        selected: '#cdd1d8',
         bubble: '#fbdfd0',
         tray: '#e6e7ea',
       },
