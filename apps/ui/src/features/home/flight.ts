@@ -1,8 +1,8 @@
 /**
- * New chat's leaving, when a chat opens from it: the bands go cell by cell, in the order they are
- * drawn with, from the chat box outwards, and the chat's title goes from its band to the top of the
- * chat. Both live outside the page's own tree, so the chat opens at once and nothing waits for
- * them. (The chat box's own way there is Composer.tsx's.)
+ * New chat's leaving, when a chat opens from it: its band goes up with its title and becomes the
+ * top of the chat, and the others go cell by cell, in the order they are drawn with, from the chat
+ * box outwards. All of it lives outside the page's own tree, so the chat opens at once and nothing
+ * waits for it. (The chat box's own way there is Composer.tsx's.)
  */
 import { reducedMotion } from '../../pages/motion'
 import { ORDER } from './paint'
@@ -138,9 +138,49 @@ function lettersOf(title: HTMLElement): number {
   return all.getBoundingClientRect().width
 }
 
+/** A band's level part on a layer over the page, as it stands there, for its way up. */
+function bandOf(title: HTMLElement, zoom: number): HTMLElement | null {
+  const words = title.closest<HTMLElement>('.f-home__words')
+  const page = title.closest<HTMLElement>('.f-home')
+  const slot = title.closest<HTMLElement>('[data-slot]')?.dataset['slot']
+  const shape = page?.querySelectorAll<HTMLElement>('.f-home__shape')[Number(slot)]
+  if (!words || !page || !shape) return null
+  const [from, whole] = [words.getBoundingClientRect(), page.getBoundingClientRect()]
+  const copy = document.createElement('div')
+  copy.className = 'f-home-carry'
+  copy.setAttribute('aria-hidden', 'true')
+  Object.assign(copy.style, {
+    left: `${whole.left / zoom}px`,
+    top: `${from.top / zoom}px`,
+    width: `${whole.width / zoom}px`,
+    height: `${from.height / zoom}px`,
+    background: shape.style.background,
+  })
+  return copy
+}
+
+/** How much of the chat's head is left of the band when it is there, and how long that is seen. */
+const STRIP = 6
+
+/** The band goes up under its title and closes to a line at the foot of the chat's head. */
+function carryBand(band: HTMLElement, head: DOMRect, zoom: number) {
+  const { top, height } = band.getBoundingClientRect()
+  const y = (head.bottom - top) / zoom - STRIP
+  const flat = `translateY(${y}px) scaleY(${(STRIP * zoom) / Math.max(1, height)})`
+  return band.animate(
+    [
+      { transform: 'none', opacity: 1 },
+      { transform: flat, opacity: 1, offset: 0.72 },
+      { transform: flat, opacity: 0 },
+    ],
+    { duration: FLIGHT_MS / 0.72, easing: EASE, fill: 'both' },
+  )
+}
+
 /**
- * Carries a band's title to the top of the chat that opens. Call it before the chat opens. One copy
- * goes there, and there the chat's own title takes its place: at no moment are there two of them.
+ * Carries a band and its title to the top of the chat that opens. Call it before the chat opens. One
+ * copy of the title goes there, and there the chat's own takes its place: at no moment are there two
+ * of them.
  */
 export function flyTitle(title: HTMLElement) {
   const root = title.closest('.nd')
@@ -153,11 +193,13 @@ export function flyTitle(title: HTMLElement) {
   const size = parseFloat(fontSize)
   const line = parseFloat(lineHeight) || size * 1.14
   const copy = copyOf(title, text, start, zoom)
-  root.append(copy)
+  const band = bandOf(title, zoom)
+  root.append(...(band ? [band, copy] : [copy]))
   title.style.opacity = '0'
   // Whatever happens, the band has its title again: the page may stay where it is.
   const land = () => {
     copy.remove()
+    band?.remove()
     title.style.opacity = ''
   }
 
@@ -178,17 +220,26 @@ export function flyTitle(title: HTMLElement) {
     const x = (end.left - start.left) / zoom
     // The first line's middle lands on the middle of the chat's title.
     const y = (end.top + end.height / 2 - start.top) / zoom - (line * scale) / 2
+    const head = target.closest('.yl-thread__head')?.getBoundingClientRect()
+    const carried = band && head ? carryBand(band, head, zoom) : null
     const flight = copy.animate(
       [{ transform: 'none' }, { transform: `translate(${x}px, ${y}px) scale(${wide}, ${scale})` }],
       { duration: FLIGHT_MS, easing: EASE, fill: 'both' },
     )
+    // It leaves its band before it is there, and is read on the chat's own ground by then.
+    copy.animate(
+      [{ color: copy.style.color }, { color: getComputedStyle(target).color, offset: 0.5 }, {}],
+      { duration: FLIGHT_MS, fill: 'both' },
+    )
     target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: FLIGHT_MS })
-    // What stands beside the title, and the chat itself, come up as the bands go: nothing is read
-    // through them.
+    // What stands beside the title comes up as the band closes; the chat itself is there from the
+    // first moment, and has its full strength as the last cells of the bands go.
     for (const beside of target.parentElement?.children ?? []) if (beside !== target) comeUp(beside)
     const talk = target.closest('.nd-body')?.querySelector('.yl-thread__scroll')
-    if (talk) comeUp(talk)
-    void flight.finished.then(land, land)
+    talk?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: LEAVE_MS })
+    const seen = () => copy.remove()
+    void flight.finished.then(carried ? seen : land, land)
+    if (carried) void carried.finished.then(land, land)
     setTimeout(land, FLIGHT_MS * 3)
   }
   requestAnimationFrame(look)

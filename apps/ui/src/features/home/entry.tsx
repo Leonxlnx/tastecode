@@ -1,17 +1,8 @@
 /** What New chat's two looks share of a chat: its state, what it said, its name for a screen reader. */
-import type { ReactNode } from 'react'
 import { FailedIcon, WaitingIcon } from '../../icons'
 import type { HomeEntry } from './data'
-import type { Reason } from './order'
-import {
-  ASK_WORDS,
-  cutTo,
-  REASON_WORDS,
-  TITLE_WEIGHT,
-  widthOf,
-  type Face,
-  type StartId,
-} from './words'
+import type { HomeChat, Reason } from './order'
+import { ASK_WORDS, cutTo, REASON_WORDS, TITLE_WEIGHT, widthOf, type Face } from './words'
 
 /** An agent at work: three cells of the bands' own light, one after the other. */
 const Busy = () => (
@@ -59,17 +50,35 @@ export const markWidth = (reason: Reason, face: Face, gap = GAP) =>
       (SIGN_GAP + gap) * face.size +
       widthOf(REASON_WORDS[reason], { ...face, weight: TITLE_WEIGHT })
 
-/** The room left for the words on a line of small print that begins with the facts. */
-function roomAfter(entry: HomeEntry, room: Room): Room {
-  if (entry.kind === 'start') return room
-  const { size } = room
+/** The column of the times, in em: they end on one edge, and the projects before them on another.
+    styles/features/home.css has the same. */
+const AGE = 2.6
+
+/** How wide a chat's project and time are together, with the space before them. */
+export function factsWidth(entry: HomeEntry, face: Face): number {
+  if (entry.kind === 'start') return 0
   const { folder } = entry.chat
-  const facts =
-    markWidth(entry.reason, room) +
-    (folder ? Math.min(FOLDER * size, widthOf(folder, room)) + GAP * size : 0) +
-    widthOf(entry.age, room) +
-    GAP * size
-  return { ...room, width: room.width - facts - SLACK }
+  const { size } = face
+  return (
+    (folder ? Math.min(FOLDER * size, widthOf(folder, face)) : 0) + (AGE + 2 * GAP) * size + SLACK
+  )
+}
+
+/** What a chat asks to do: the words before the command or the file, and what ends the sentence. */
+export function askOf({ ask, line, request }: HomeChat) {
+  if (ask !== 'approval' || !line) return null
+  // Only a command that is all there is to the ask is put as a question: the others say more.
+  return request
+    ? { before: ASK_WORDS.run, code: line, after: '?' }
+    : { before: ASK_WORDS.approval, code: line, after: '' }
+}
+
+/** How wide that is in letters of this size: the commands' face has one width for all of them. */
+export function askWidth(chat: HomeChat, face: Face, brief = false): number {
+  const ask = askOf(chat)
+  if (!ask) return 0
+  const before = brief ? 0 : widthOf(ask.before, face) + 0.4 * face.size
+  return before + ask.code.length * 0.6 * 0.92 * face.size + 0.9 * face.size + 18
 }
 
 /** What it waits for, in words, with the command or file itself as code; else what was said last,
@@ -85,11 +94,13 @@ export function Said({
 }) {
   if (entry.kind === 'start') return <>{entry.line}</>
   const { ask, line } = entry.chat
-  if (ask === 'approval' && line)
+  const wanted = askOf(entry.chat)
+  if (wanted)
     return (
       <>
-        {!brief && <span>{ASK_WORDS.approval} </span>}
-        <code>{line}</code>
+        {!brief && <span>{wanted.before} </span>}
+        <code>{wanted.code}</code>
+        {!brief && wanted.after && <span>{wanted.after}</span>}
       </>
     )
   const text = ask === 'plan' && line ? `${ASK_WORDS.plan} ${line}` : line
@@ -108,50 +119,60 @@ export function Facts({ entry }: { entry: HomeEntry }) {
   )
 }
 
-/** The small print, in one order everywhere: its state, its project, its time, then the words.
-    `said`: whether the words are on this line; a large band has them on the next one. */
+/**
+ * The small print of a band, in one order everywhere. On the left its state and what was said, on
+ * one line or two; its project and its time in two columns that end where the chat box does, so no
+ * band says the same thing in another place.
+ */
 export function SmallLine({
   entry,
-  said = true,
+  lines = 1,
   brief = false,
+  facts,
   room,
 }: {
   entry: HomeEntry
-  said?: boolean
+  lines?: 1 | 2
   brief?: boolean
+  /** How wide the two columns are, the same on every band. */
+  facts: number
   /** That of the whole line. */
   room: Room
 }) {
+  const reason = entry.kind === 'chat' ? entry.reason : 'latest'
+  // The mark, and the words after it.
+  const left = room.width - facts - markWidth(reason, room)
+  // The end of a first line may stay empty by as much as the word that did not fit on it.
+  const width = lines === 2 ? left + room.width - facts - 5 * room.size : left
+  const code = entry.kind === 'chat' && askOf(entry.chat) !== null
+  const said = <Said entry={entry} brief={brief} room={{ ...room, width }} />
   return (
     <>
-      {entry.kind === 'chat' && <Mark reason={entry.reason} />}
-      <Facts entry={entry} />
-      {said && lineOf(entry) && (
-        <span className="f-home__line">
-          <Said entry={entry} brief={brief} room={roomAfter(entry, room)} />
+      <span
+        className="f-home__line"
+        data-lines={lines}
+        style={facts ? { maxWidth: room.width - facts } : undefined}
+      >
+        {code ? (
+          <>
+            <Mark reason={reason} />
+            {said}
+          </>
+        ) : (
+          <span>
+            <Mark reason={reason} />
+            {said}
+          </span>
+        )}
+      </span>
+      {facts > 0 && (
+        <span className="f-home__where">
+          <Facts entry={entry} />
         </span>
       )}
     </>
   )
 }
-
-/** Drawn for these titles, all four alike: one line as heavy as the letters beside it, in a box as
-    high as a capital. */
-const SIGNS: Record<StartId, ReactNode> = {
-  folder: <path d="M2 17V4.6h5.7l2.1 2.7H18V17z" />,
-  clone: <path d="M10 2v10.6M5.3 8.4 10 13l4.7-4.6M2 17.6h16" />,
-  import: <path d="M2 3.4h16v10.4H9.4L5.6 17.6v-3.8H2z" />,
-  project: <path d="M10 2.4v15.2M2.4 10h15.2" />,
-}
-
-/** A way to begin has its sign before its name; a chat never has one, so the two are told apart. */
-export const StartMark = ({ id }: { id: StartId }) => (
-  <span className="f-home__sign" aria-hidden>
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.5">
-      {SIGNS[id]}
-    </svg>
-  </span>
-)
 
 /** Everything on it but its line, in the order it matters. */
 export const nameOf = (entry: HomeEntry) =>
@@ -164,5 +185,7 @@ export const nameOf = (entry: HomeEntry) =>
 export function lineOf(entry: HomeEntry): string | undefined {
   if (entry.kind === 'start') return entry.line
   const { ask, line } = entry.chat
-  return ask && ask !== 'question' && line ? `${ASK_WORDS[ask]} ${line}` : line
+  const wanted = askOf(entry.chat)
+  if (wanted) return `${wanted.before} ${wanted.code}${wanted.after}`
+  return ask === 'plan' && line ? `${ASK_WORDS.plan} ${line}` : line
 }

@@ -1,4 +1,4 @@
-/** The answer to a chat that waits, given right on its band: Allow and Deny. */
+/** The answer to a chat that waits, given right on its band: Allow or Deny. */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { answerWaiting } from '../../chat/store'
 import { ANSWER_WORDS } from './words'
@@ -17,7 +17,18 @@ const SENT_MS = 6000
  * stops, and no key on the band itself answers: allowing is always its own button. Give it the
  * request's id as its key, so that every ask is answered by its own.
  */
-export function Answer({ chat, ask, style }: { chat: string; ask: string; style: CSSProperties }) {
+export function Answer({
+  chat,
+  ask,
+  under = false,
+  style,
+}: {
+  chat: string
+  ask: string
+  /** They stand under what is asked, not at the end of its line. */
+  under?: boolean
+  style: CSSProperties
+}) {
   const since = useRef(Infinity)
   const timer = useRef(0)
   const [sent, setSent] = useState(false)
@@ -32,15 +43,12 @@ export function Answer({ chat, ask, style }: { chat: string; ask: string; style:
     answerWaiting(chat, ask, allow)
   }
   return (
-    <div className="f-home__acts" style={style} data-sent={sent || undefined}>
-      <button
-        type="button"
-        className="f-home__act"
-        aria-disabled={sent || undefined}
-        onClick={() => answer(false)}
-      >
-        {ANSWER_WORDS.deny}
-      </button>
+    <div
+      className="f-home__acts"
+      style={style}
+      data-under={under || undefined}
+      data-sent={sent || undefined}
+    >
       <button
         type="button"
         className="f-home__act"
@@ -50,13 +58,21 @@ export function Answer({ chat, ask, style }: { chat: string; ask: string; style:
       >
         {ANSWER_WORDS.allow}
       </button>
+      <button
+        type="button"
+        className="f-home__act"
+        aria-disabled={sent || undefined}
+        onClick={() => answer(false)}
+      >
+        {ANSWER_WORDS.deny}
+      </button>
     </div>
   )
 }
 
 /** Where the ask cannot be answered on the band: the band opens its chat, and says so. */
-export const OpenIt = ({ style }: { style: CSSProperties }) => (
-  <span className="f-home__acts" style={style} aria-hidden>
+export const OpenIt = ({ under = false, style }: { under?: boolean; style: CSSProperties }) => (
+  <span className="f-home__acts" style={style} data-under={under || undefined} aria-hidden>
     <span className="f-home__act" data-fill="">
       {ANSWER_WORDS.open}
     </span>

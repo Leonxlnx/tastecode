@@ -10,6 +10,7 @@
  * and cuts it with the band's own path, so the cells and the edges are sharp on every screen and a
  * whole page of them is a few hundred kilobytes.
  */
+import { besideOf } from './layout'
 import { STEPS, type Rgb } from './palette'
 
 export interface PaintBand {
@@ -26,6 +27,9 @@ export interface PaintBand {
   cell: number
   /** A wallpaper leads on the page: the band comes apart into it, cell by cell. */
   open?: boolean
+  /** The bend it turns around, where that is no circle (layout.ts, Bend). */
+  hole?: number
+  squeeze?: number
 }
 
 export interface BandPicture {
@@ -123,6 +127,8 @@ const UNEVEN = 0.045
 const SPREAD = 4
 /** The size of its patches, in cells. */
 const PATCH = 13
+/** From here on along an open band no cell is cut by its edge: each is there or it is not. */
+const WHOLE_FROM = 0.34
 
 /** Where an open band begins to come apart, and over how much of its way it is gone. */
 const OPEN_FROM = 0.02
@@ -133,6 +139,11 @@ const OPEN_EDGE = 0.4
 /** How much of an open band is left at a place along it (`p`) and across it (`v`), 1 to 0. */
 export const remains = (p: number, v: number) =>
   1 - smooth((p - OPEN_FROM - OPEN_EDGE * across(v) ** 3) / OPEN_OVER)
+
+/** Fewer cells than this are left out, and as few holes are closed: a band comes apart in a pattern,
+    and never in crumbs. */
+const CRUMBS = 0.14
+const whole = (left: number) => (left < CRUMBS ? 0 : left > 1 - CRUMBS ? 1 : left)
 
 /** How much of an open band the light that runs brings back where it passes: it goes out where the
     band's last cells are, so none of it stands alone on the wallpaper. */
@@ -150,10 +161,26 @@ interface Cells {
   order: Float32Array
 }
 
+/** The radius of the edge that goes through a place, in a bend that is no circle. */
+function radiusAt(dx: number, dy: number, hole: number, squeeze: number): number {
+  if (dy <= 0) return dx <= hole ? dx : hole + (dx - hole) / squeeze
+  let low = Math.hypot(dx, dy)
+  let high = Math.hypot(dx / squeeze, dy) + hole
+  for (let i = 0; i < 12; i++) {
+    const radius = (low + high) / 2
+    const across = dx / besideOf({ hole, squeeze }, radius)
+    const up = dy / radius
+    if (across * across + up * up > 1) low = radius
+    else high = radius
+  }
+  return (low + high) / 2
+}
+
 function cellsOf(band: PaintBand): Cells {
-  const { inner, outer, below, cell } = band
-  const columns = Math.ceil(outer / cell)
-  const over = columns
+  const { inner, outer, below, cell, open = false, hole = 0, squeeze = 1 } = band
+  const round = squeeze >= 1
+  const columns = Math.ceil(besideOf({ hole, squeeze }, outer) / cell)
+  const over = Math.ceil(outer / cell)
   const rows = over + Math.ceil(below / cell)
   const most = columns * rows
   const at = new Uint32Array(most)
@@ -163,18 +190,22 @@ function cellsOf(band: PaintBand): Cells {
   let count = 0
   // A cell the edge runs through belongs to both of its bands: each is cut by its own path.
   const slack = cell / Math.max(1, outer - inner)
+  /** Nearer to an edge than this a cell is cut by it. */
+  const cutOff = 0.5 * slack
   for (let row = 0; row < rows; row++) {
     const dy = (over - row - 0.5) * cell
     for (let column = 0; column < columns; column++) {
       const dx = (column + 0.5) * cell
-      const v = ((dy <= 0 ? dx : Math.hypot(dx, dy)) - inner) / (outer - inner)
+      const radius = round ? (dy <= 0 ? dx : Math.hypot(dx, dy)) : radiusAt(dx, dy, hole, squeeze)
+      const v = (radius - inner) / (outer - inner)
       if (v < -slack) continue
       if (v > 1 + slack) break
       // The grid is the same for every band: it is counted from the bend's centre.
       const down = row - over
       const uneven = drift(column / PATCH, down / PATCH)
       at[count] = row * columns + column
-      const p = wayOf(dx, dy)
+      const p = wayOf(round ? dx : (dx * radius) / besideOf({ hole, squeeze }, radius), dy)
+      if (open && p > WHOLE_FROM && (v < cutOff || v > 1 - cutOff)) continue
       way[count] = p - LOOSE * (1 - smooth(p / 0.4)) * chance(column, down)
       side[count] = v <= 0 || v >= 1 ? v : Math.min(1, Math.max(0, v + UNEVEN * uneven))
       order[count] = ORDER[((down & 7) << 3) | (column & 7)]!
@@ -196,13 +227,13 @@ function light(cells: Cells, band: PaintBand, colour: Uint32Array, head: number 
     const p = way[i]!
     const v = side[i]!
     let reach = along(p) * across(v) * peak
-    let left = open ? remains(p, v) : 1
+    let left = open ? whole(remains(p, v)) : 1
     if (head !== null) {
       // At rest it is a little darker than the others, so the light that runs is seen on it.
       reach *= 0.8
       const run = running(p, head) * (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 0.55)
       reach += (STEPS - 1 - reach) * run * RUN_SHARE
-      if (open) left = Math.max(left, run * wakes(p))
+      if (open) left = whole(Math.max(left, run * wakes(p)))
     }
     // The cells whose turn comes first stay longest: they are the brighter ones.
     if (left < 1 && 1 - order[i]! >= left) continue

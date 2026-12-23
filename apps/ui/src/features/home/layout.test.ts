@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   AIRY,
   bandPath,
+  besideOf,
+  fitAsk,
   fitSaying,
   fitTitle,
   homeLayout,
@@ -15,6 +17,7 @@ import {
   quietLayout,
   ringPath,
   roomFor,
+  stairOf,
   trackingOf,
   widthAt,
   wordsHeight,
@@ -57,8 +60,11 @@ describe('New chat’s layout', () => {
       expect(bands[0]!.inner).toBe(gap + 16)
       expect(bands.at(-1)!.top).toBeGreaterThanOrEqual(gap - 1)
       expect(layout.box + gap * 2).toBeLessThanOrEqual(width)
-      // The last band ends `gap` from the page's edge, or goes on past it: never short of it.
-      expect(cx + bands.at(-1)!.outer).toBeGreaterThanOrEqual(width - gap - 1)
+      // The last band ends `gap` from the page's edge, or closer to it: never short of it, and in
+      // sight, but on a page too narrow for any of it.
+      const end = cx + besideOf(layout, bands.at(-1)!.outer)
+      expect(end).toBeGreaterThanOrEqual(width - gap - 1)
+      if (cx < width) expect(end).toBeLessThanOrEqual(width - 19)
     })
     for (const [width, height] of [
       [1672, 1082],
@@ -77,7 +83,6 @@ describe('New chat’s layout', () => {
   it('has bands that touch, one around the other, around one centre', () => {
     everywhere(({ bands, cy }) => {
       bands.forEach((band, i) => {
-        // As wide beside the box as it is high over it: a quarter of a circle in every window.
         expect(band.height).toBeCloseTo(band.outer - band.inner, 5)
         expect(band.top).toBeCloseTo(cy - band.outer, 5)
         if (i) expect(band.inner).toBe(bands[i - 1]!.outer)
@@ -85,10 +90,53 @@ describe('New chat’s layout', () => {
     })
   })
 
-  it('shows the outer bands as far as a narrow page goes, and squeezes none', () => {
-    const { bands, cx } = at(652, 648)
-    expect(cx).toBeLessThan(652)
-    expect(cx + bands.at(-1)!.outer).toBeGreaterThan(652)
+  it('is a quarter of a circle where there is room for one, and stands closer where there is not', () => {
+    expect(at(1672, 1082).squeeze).toBe(1)
+    const layout = at(652, 648)
+    const { bands, cx, hole = 0, squeeze = 1 } = layout
+    expect(squeeze).toBeLessThan(1)
+    expect(squeeze).toBeGreaterThan(0.3)
+    // Every one of them turns in sight, and all by the same measure; the box's corner stays round.
+    expect(besideOf(layout, hole)).toBe(hole)
+    for (const { inner, outer } of bands)
+      expect(besideOf(layout, outer) - besideOf(layout, inner)).toBeCloseTo(
+        (outer - inner) * squeeze,
+        5,
+      )
+    expect(cx + besideOf(layout, bands.at(-1)!.outer)).toBeCloseTo(652 - 20, 0)
+  })
+
+  it('has edges cut on whole cells for a theme that is made of them', () => {
+    const layout = at(1672, 1082, 9, { step: 6 })
+    const { cx, cy, bands } = layout
+    expect(cx % 6).toBe(0)
+    expect((1082 - cy) % 6).toBe(0)
+    const path = bandPath(layout, bands[1]!, 1382)
+    expect(path).not.toContain('A')
+    const numbers = [...path.matchAll(/[HV]([\d.]+)/g)].map(([, at_]) => Number(at_))
+    const across = [...path.matchAll(/H([\d.]+)/g)].map(([, at_]) => Number(at_))
+    expect(numbers.length).toBeGreaterThan(100)
+    expect(across.filter((x) => x > 0).every((x) => (x - cx) % 6 === 0)).toBe(true)
+    // The next band out begins on the very same steps.
+    const steps = stairOf(layout, bands[1]!.outer, 6)
+    expect(steps).toEqual(stairOf(layout, bands[2]!.inner, 6))
+    steps.slice(1).forEach((x, i) => expect(x).toBeLessThanOrEqual(steps[i]!))
+  })
+
+  it('shares a band between a name, what is asked and the answers, where all three have room', () => {
+    const [first, second, third] = at(1672, 1082).bands
+    expect(fitAsk(first!)).toMatchObject({ title: 48, ask: 26 })
+    expect(fitAsk(second!)!.title).toBeGreaterThanOrEqual(35)
+    expect(fitAsk(third!)).toBeNull()
+    everywhere(({ bands }) => {
+      for (const band of bands) {
+        const fit = fitAsk(band)
+        if (!fit) continue
+        expect(fit.height).toBeLessThanOrEqual(band.height * 0.86)
+        expect(fit.ask).toBeGreaterThan(band.meta)
+        expect(fit.title).toBeGreaterThan(fit.ask * 1.6)
+      }
+    })
   })
 
   it('runs straight off a page with no room beside the box, words and all', () => {
@@ -182,6 +230,7 @@ describe('New chat’s layout', () => {
     const layout = at(1672, 1082)
     const band = layout.bands[1]!
     const ring = ringPath(layout, band, 1382, 5)
+    expect(layout.squeeze).toBe(1)
     expect(ring).toContain(`A${band.outer - 5} ${band.outer - 5} `)
     expect(ring).toContain(`A${band.inner + 5} ${band.inner + 5} `)
     expect(ring.startsWith(`M5 ${band.top + 5}H`)).toBe(true)

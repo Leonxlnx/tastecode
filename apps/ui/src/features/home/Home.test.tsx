@@ -119,7 +119,7 @@ beforeAll(() => {
 })
 
 /** The page as NewDesign.tsx draws it: the chat box, then the chats. */
-function Page({ on = true }: { on?: boolean }) {
+function Page({ on = true, covered = false }: { on?: boolean; covered?: boolean }) {
   return (
     <div className="nd">
       <div className="nd-body" data-on="">
@@ -131,6 +131,7 @@ function Page({ on = true }: { on?: boolean }) {
         </form>
         <Home
           on={on}
+          covered={covered}
           hasTab={(id) => tabs.includes(id)}
           onOpen={(id, another) => void opened.push([id, another])}
         />
@@ -209,49 +210,54 @@ describe('New chat with chats', () => {
       null,
     ])
     expect(items()[0]!.querySelector('code')?.textContent).toBe('pnpm test')
-    expect(items()[0]!.querySelector('.f-home__say')?.textContent).toBe('Asks for pnpm test')
+    expect(items()[0]!.querySelector('.f-home__ask')?.textContent).toBe('Asks for pnpm test')
     expect(page.querySelector('h1')?.textContent).toBe('New chat')
   })
 
-  it('has one order for its small print everywhere: state, project, time, then the words', async () => {
+  it('has one order for its small print: state and words, then project and time apart', async () => {
     size = { width: 1032, height: 748, field: 66 }
     const asks = (id: string, text: string) =>
       chat(id, {
         state: 'waiting',
         waiting: [{ id, kind: 'approval', text, since: NOW }],
       })
-    state.chats = [asks('a', 'pnpm test'), asks('b', 'pnpm lint'), chat('c'), chat('d'), chat('e')]
+    const said = 'I read the store and the save path.'
+    state.chats = [asks('a', 'pnpm test'), chat('c', { said }), chat('d'), chat('e'), chat('f')]
     await show()
-    // A window of little height shows four of them.
+    // A window of little height shows four of them. What a chat asks comes right after its name.
     expect(items().map((one) => one.querySelector('.f-home__words')!.textContent)).toEqual([
-      'Chat aNeeds youwebsite2hAsks for pnpm test',
-      'Chat bNeeds youwebsite2hAsks for pnpm lint',
-      'Chat cwebsite2h',
+      'Chat aAsks for pnpm testNeeds youwebsite2h',
+      `Chat c${said}website2h`,
       'Chat dwebsite2h',
+      'Chat ewebsite2h',
     ])
+    const where = [...page.querySelectorAll('.f-home__where')].map((one) => one.textContent)
+    expect(where).toEqual(Array(4).fill('website2h'))
     // Quiet has project and time in two columns, and the words under them.
     await act(async () => setHomeLook('quiet'))
     expect(items()[0]!.textContent).toBe('Chat awebsite2hNeeds youAsks for pnpm testOpen')
-    expect(items()[1]!.textContent).toBe('Chat bNeeds youwebsite2h')
+    expect(items()[1]!.textContent).toBe('Chat cwebsite2h')
   })
 
-  it('has the largest title when a chat waits, and a smaller one when nothing is new', async () => {
-    const title = () =>
-      parseFloat(items()[0]!.querySelector<HTMLElement>('.f-home__title')!.style.fontSize)
+  it('says with its first name whether there is something new, and shares it with an ask', async () => {
+    const words = (what: string) => items()[0]!.querySelector<HTMLElement>(`.f-home__${what}`)
+    const large = (what: string) => parseFloat(words(what)!.style.fontSize)
     const others = [chat('b'), chat('c'), chat('d'), chat('e')]
-    const sizes = []
-    for (const first of [
-      chat('a', { state: 'waiting' }),
-      chat('a', { unread: true }),
-      chat('a', { updated: NOW }),
-    ]) {
-      await change({ chats: [first, ...others] })
-      if (!sizes.length) await show()
-      sizes.push(title())
-    }
-    expect(sizes[0]).toBe(72)
-    expect(sizes[1]).toBeLessThan(sizes[0]!)
-    expect(sizes[2]).toBeLessThan(sizes[1]!)
+    const first = (more: Partial<ChatSummary>) => change({ chats: [chat('a', more), ...others] })
+    await first({ unread: true })
+    await show()
+    const news = large('title')
+    await first({ updated: NOW })
+    expect(large('title')).toBeLessThan(news)
+    expect(words('ask')).toBeNull()
+    await first({
+      state: 'waiting',
+      waiting: [{ id: 'q', kind: 'question', text: 'Which of the two?', since: NOW }],
+    })
+    // Both are read from across the room, and the name still first.
+    expect(large('ask')).toBeGreaterThanOrEqual(24)
+    expect(large('title')).toBeGreaterThan(large('ask') * 1.6)
+    expect(large('title')).toBeLessThan(news)
   })
 
   it('ends a long name after a whole word, and has all of it in its hint', async () => {
@@ -442,6 +448,7 @@ describe('a chat that waits', () => {
       waiting: [{ id: ask, kind: 'approval', text: 'pnpm test', since: NOW, ...more }],
     })
   const buttons = () => [...page.querySelectorAll<HTMLButtonElement>('button.f-home__act')]
+  const [ALLOW, DENY] = [0, 1]
   const later = (ms: number) => {
     const now = performance.now() + ms
     vi.spyOn(performance, 'now').mockReturnValue(now)
@@ -451,18 +458,18 @@ describe('a chat that waits', () => {
   it('is answered on its band when all it asks for stands there', async () => {
     state.chats = [asks('a', 'ask-1', { whole: true }), chat('b'), chat('c')]
     await show()
-    expect(buttons().map((one) => one.textContent)).toEqual(['Deny', 'Allow'])
+    expect(buttons().map((one) => one.textContent)).toEqual(['Allow', 'Deny'])
     // Not in the button that opens the chat, and not among the arrow keys' stops.
     expect(items()[0]!.querySelector('button')).toBeNull()
     expect(items()).toHaveLength(3)
     // Nobody has read it yet: the pointer was on its way to something else.
-    await act(async () => buttons()[1]!.click())
+    await act(async () => buttons()[ALLOW]!.click())
     expect(state.answered).toEqual([])
     later(READ_MS + 1)
-    await act(async () => buttons()[1]!.click())
+    await act(async () => buttons()[ALLOW]!.click())
     expect(state.answered).toEqual([['a', 'ask-1', true]])
     // Once.
-    await act(async () => buttons()[0]!.click())
+    await act(async () => buttons()[DENY]!.click())
     expect(state.answered).toHaveLength(1)
     expect(opened).toEqual([])
   })
@@ -472,10 +479,10 @@ describe('a chat that waits', () => {
     await show()
     later(READ_MS + 1)
     await change({ chats: [asks('a', 'ask-2', { whole: true }), state.chats[1], state.chats[2]] })
-    await act(async () => buttons()[1]!.click())
+    await act(async () => buttons()[ALLOW]!.click())
     expect(state.answered).toEqual([])
     later(READ_MS + 1)
-    await act(async () => buttons()[1]!.click())
+    await act(async () => buttons()[ALLOW]!.click())
     expect(state.answered).toEqual([['a', 'ask-2', true]])
   })
 
@@ -484,12 +491,12 @@ describe('a chat that waits', () => {
       const text = 'pnpm test --filter sidebar'
       const [entry] = entriesOf([homeChat(asks('a', 'ask-1', { ...whole, text }), new Map())], NOW)
       const chats = entry as Extract<HomeEntry, { kind: 'chat' }>
-      return answering(chats, { meta: 15, say: true, width })
+      return answering(chats, { family: 'sans-serif', size: 15 }, width)
     }
     expect(at(600)).toEqual({ acts: 2, brief: false })
     expect(at(450)).toEqual({ acts: 2, brief: true })
     // Something of it is not seen: it is read in the chat, and still the command has the room.
-    expect(at(400)).toEqual({ acts: 1, brief: true })
+    expect(at(360)).toEqual({ acts: 1, brief: true })
     expect(at(600, {})).toEqual({ acts: 1, brief: false })
   })
 
@@ -513,8 +520,8 @@ describe('a chat that waits', () => {
     await show()
     later(READ_MS + 1)
     await act(async () => {
-      buttons()[1]!.focus()
-      buttons()[1]!.click()
+      buttons()[ALLOW]!.focus()
+      buttons()[ALLOW]!.click()
     })
     await change({ chats: [chat('a', { state: 'running' }), state.chats[1], state.chats[2]] })
     expect(buttons()).toHaveLength(0)
@@ -627,8 +634,9 @@ describe('New chat’s states', () => {
     state.chats = [chat('a')]
     await show()
     expect(names()).toEqual(['Chat a, website, 2h', 'Open a folder', 'Clone a repository'])
-    // A way to begin has a sign before its name, a chat never has.
-    expect(items().map((one) => !!one.querySelector('.f-home__sign'))).toEqual([false, true, true])
+    // They stand back beside a chat.
+    const tones = [...page.querySelectorAll<HTMLElement>('.f-home__shape')]
+    expect(tones.map((one) => one.dataset['tone'])).toEqual(['rest', 'start', 'start'])
     await change({ chats: [chat('a'), chat('b'), chat('c')] })
     expect(items()).toHaveLength(3)
     expect(names()).not.toContain('Open a folder')
@@ -644,6 +652,15 @@ describe('New chat’s states', () => {
     await change({ known: true, chats: ['a', 'b', 'c', 'd', 'e'].map((id) => chat(id)) })
     expect(items()).toHaveLength(5)
     expect(page.querySelector<HTMLElement>('.f-home__shape')!.style.clipPath).toBe(before)
+  })
+
+  it('cannot be reached while something covers it', async () => {
+    state.chats = [chat('a'), chat('b'), chat('c')]
+    await show()
+    await act(async () => root.render(<Page covered />))
+    expect(page.querySelector('.f-home')!.hasAttribute('inert')).toBe(true)
+    await act(async () => root.render(<Page />))
+    expect(page.querySelector('.f-home')!.hasAttribute('inert')).toBe(false)
   })
 
   it('leaves the box alone where there is no room', async () => {
@@ -722,7 +739,7 @@ describe('New chat’s states', () => {
     expect(page.querySelector('.f-home')!.hasAttribute('data-busy')).toBe(false)
   })
 
-  it('is Quiet with an arc for each chat, or with a wallpaper and a card on it', async () => {
+  it('is Quiet with an arc for each chat, or with a wallpaper beside the list', async () => {
     state.chats = [chat('a'), chat('b'), chat('c')]
     await show()
     const wallpaper = () => page.querySelector('.nd-body > div[data-wallpaper]')
@@ -730,17 +747,18 @@ describe('New chat’s states', () => {
     await act(async () => setHomeLook('quiet'))
     expect(wallpaper()).toBeNull()
     expect(page.querySelectorAll('.f-home__shape')).toHaveLength(3)
-    expect(page.querySelector('.f-home__quiet')!.hasAttribute('data-card')).toBe(false)
+    const beside = () => page.querySelector('.f-home')!.hasAttribute('data-wallpaper')
+    expect(beside()).toBe(false)
     expect(names()[0]).toBe('Chat a, website, 2h')
     await act(async () => setBackdrop({ source: 'gradient' }))
     expect(wallpaper()).toBeTruthy()
     expect(page.querySelector('.f-home__shape')).toBeNull()
-    expect(page.querySelector('.f-home__quiet')!.hasAttribute('data-card')).toBe(true)
+    expect(beside()).toBe(true)
     expect(items()).toHaveLength(3)
-    // A pattern of no strength draws nothing, so there is nothing to have a card for.
+    // A pattern of no strength draws nothing, so there is nothing to make room for.
     await act(async () => setBackdrop({ source: 'pattern', amount: 0 }))
     expect(wallpaper()).toBeNull()
-    expect(page.querySelector('.f-home__quiet')!.hasAttribute('data-card')).toBe(false)
+    expect(beside()).toBe(false)
     expect(localStorage.getItem('yolren.home')).toBe('quiet')
   })
 })
