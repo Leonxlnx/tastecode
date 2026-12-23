@@ -271,6 +271,9 @@ export type HostMessage =
       id: string
       path: string
       kind: 'text' | 'image' | 'binary' | 'missing'
+      /** With `missing`, for a file that is there but could not be read: another program holds
+          it, this user may not read it, or the disk gave an error. */
+      why?: 'locked' | 'denied' | 'failed'
       size: number
       text?: string
       truncated?: boolean

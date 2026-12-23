@@ -162,32 +162,44 @@ export async function listAllFiles(
     : { files }
 }
 
-const looksBinary = (buffer: Buffer) => buffer.subarray(0, 8000).includes(0)
+const BINARY_LOOK = 8000
+const looksBinary = (buffer: Buffer) => buffer.subarray(0, BINARY_LOOK).includes(0)
 
-export async function readForView(path: string) {
-  let size = 0
-  let mtime = 0
+async function firstBytes(path: string, most: number): Promise<Buffer> {
+  const handle = await open(path, 'r')
   try {
-    const info = await stat(path)
-    size = info.size
-    mtime = info.mtimeMs
-  } catch {
-    return { kind: 'missing' as const, size: 0 }
+    const room = Buffer.alloc(most)
+    return room.subarray(0, (await handle.read(room, 0, most, 0)).bytesRead)
+  } finally {
+    await handle.close()
   }
+}
+
+/** Why a file could not be read: it may well be there, open in another program for instance. */
+function unread(error: unknown) {
+  const code = (error as { code?: string }).code ?? ''
+  const why = ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(code)
+    ? undefined
+    : ['EBUSY', 'ETXTBSY'].includes(code)
+      ? ('locked' as const)
+      : ['EACCES', 'EPERM'].includes(code)
+        ? ('denied' as const)
+        : ('failed' as const)
+  return { kind: 'missing' as const, size: 0, ...(why ? { why } : {}) }
+}
+
+export const readForView = (path: string) => readView(path).catch(unread)
+
+async function readView(path: string) {
+  const { size, mtimeMs: mtime } = await stat(path)
   const mime = IMAGES[extname(path).toLowerCase()]
   if (mime && size <= IMAGE_CAP) {
     return { kind: 'image' as const, size, data: new Uint8Array(await readFile(path)), mime }
   }
-  const handle = await open(path, 'r')
-  try {
-    const room = Buffer.alloc(Math.min(size, TEXT_CAP))
-    const buffer = room.subarray(0, (await handle.read(room, 0, room.length, 0)).bytesRead)
-    if (looksBinary(buffer)) return { kind: 'binary' as const, size }
-    const truncated = size > TEXT_CAP
-    return { kind: 'text' as const, size, ...decodeText(buffer, truncated), truncated, mtime }
-  } finally {
-    await handle.close()
-  }
+  const buffer = await firstBytes(path, Math.min(size, TEXT_CAP))
+  if (looksBinary(buffer)) return { kind: 'binary' as const, size }
+  const truncated = size > TEXT_CAP
+  return { kind: 'text' as const, size, ...decodeText(buffer, truncated), truncated, mtime }
 }
 
 type Done = { ok: boolean; error?: string; mtime?: number }

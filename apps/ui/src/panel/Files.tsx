@@ -178,13 +178,29 @@ const parentOf = dirName
 const baseOf = baseName
 const inside = isInside
 
+const UNREAD = {
+  gone: 'It may have moved.',
+  locked: 'Another program has it open.',
+  denied: "You don't have permission to open it.",
+  failed: 'The disk gave an error.',
+} as const
+
+/** Why a file can't have the name that was typed. */
+function nameProblem(name: string, error: string | undefined) {
+  if (error === 'exists') return `“${name}” is already here.`
+  if (error !== 'name') return null
+  const sign = /[<>:"|?*]/.exec(name)?.[0]
+  return sign ? `A name can’t have a ${sign} in it.` : 'Windows can’t use this name.'
+}
+
 /** The files open in a viewer now, in any pane. */
 const viewed = new Set<{ path: string }>()
 
 /** What was typed in a file and not saved, unless the file says the same by now. */
 function unsavedOver(path: string, view: FileView) {
   const draft = fileDraft(path)
-  if (!draft || view.kind === 'binary' || view.kind === 'image' || view.truncated) return undefined
+  if (!draft || view.kind === 'binary' || view.kind === 'image') return undefined
+  if (view.truncated || view.why) return undefined
   if (view.text !== draft.text) return draft
   forgetFileDraft(path)
   return undefined
@@ -1078,6 +1094,7 @@ export function FilesPane({ active, paneId }: PaneProps) {
               active={active && viewing}
               onBack={back}
               onFolder={toFolder}
+              onRetry={() => void show(file.path)}
             />
           </div>
         )}
@@ -1240,6 +1257,7 @@ function Viewer({
   active,
   onBack,
   onFolder,
+  onRetry,
 }: {
   ref: Ref<ViewerHandle>
   root: string
@@ -1252,6 +1270,8 @@ function Viewer({
   onBack: () => void
   /** A folder of the breadcrumb, clicked: the tree, at that folder. */
   onFolder: (dir: string) => void
+  /** The file couldn't be read: read it again. */
+  onRetry: () => void
 }) {
   const relative = relativeTo(path, root)
   const at = relative.lastIndexOf('/')
@@ -1560,7 +1580,9 @@ function Viewer({
         ) : (
           <Empty
             title={view.kind === 'binary' ? 'A binary file' : "Can't read this file"}
-            detail={view.kind === 'binary' ? 'There are no lines to show.' : 'It may have moved.'}
+            detail={
+              view.kind === 'binary' ? 'There are no lines to show.' : UNREAD[view.why ?? 'gone']
+            }
             {...(view.kind === 'binary'
               ? {
                   action: {
@@ -1569,7 +1591,9 @@ function Viewer({
                     onClick: () => openElsewhere('reveal'),
                   },
                 }
-              : {})}
+              : view.why
+                ? { action: { label: 'Try again', icon: <RefreshIcon />, onClick: onRetry } }
+                : {})}
           />
         )}
       </div>
