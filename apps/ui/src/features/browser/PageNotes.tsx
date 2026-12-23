@@ -13,7 +13,7 @@
  * and the field's place come from.
  * Styles: styles/features/browser.css (.f-browser-notes).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { PencilIcon } from '../../icons'
 import '../../styles/features/browser.css'
 import {
@@ -122,6 +122,8 @@ export async function pagePicture(
 
 export type NotesState = {
   notes: PageNote[]
+  /** The note being written, once it says something: it goes along when the mode ends. */
+  writing?: PageNote | undefined
   /** What the bar says. */
   status: 'empty' | 'some' | 'full' | 'unreadable'
 }
@@ -176,7 +178,7 @@ export function NotesBar({
           </span>
           {on && (
             <button className="yl-textbtn f-browser-agent__stop" onClick={onDone}>
-              {round.notes.length > 0 ? 'Add to chat' : 'Done'}
+              {round.notes.length > 0 || round.writing ? 'Add to chat' : 'Done'}
             </button>
           )}
         </div>
@@ -234,9 +236,25 @@ export function PageNotes({
     ]
     told.current = onNotes
   })
+  const draft = useMemo<PageNote | undefined>(
+    () =>
+      writing && noteReady(writing.words)
+        ? {
+            number: writing.number,
+            words: noteWords(writing.words),
+            target: writing.target,
+            url: writing.url,
+            title: writing.title,
+            page: writing.page,
+            ...(writing.picture ? { picture: writing.picture } : {}),
+          }
+        : undefined,
+    [writing],
+  )
   useEffect(() => {
     told.current({
       notes,
+      writing: draft,
       status: unreadable
         ? 'unreadable'
         : notes.length >= MOST_NOTES
@@ -245,7 +263,7 @@ export function PageNotes({
             ? 'empty'
             : 'some',
     })
-  }, [notes, unreadable])
+  }, [notes, draft, unreadable])
 
   useEffect(() => {
     let stopped = false
@@ -403,17 +421,8 @@ export function PageNotes({
   }
 
   const add = () => {
-    if (!writing || writing.taking || !noteReady(writing.words)) return
-    const note: PageNote = {
-      number: writing.number,
-      words: noteWords(writing.words),
-      target: writing.target,
-      url: writing.url,
-      title: writing.title,
-      page: writing.page,
-      ...(writing.picture ? { picture: writing.picture } : {}),
-    }
-    setNotes((was) => [...was, note])
+    if (!draft || writing?.taking) return
+    setNotes((was) => [...was, draft])
     closeField()
   }
 

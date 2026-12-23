@@ -367,14 +367,17 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
   const [notesOn, setNotesOn] = useState(false)
   const [round, setRound] = useState<NotesState>({ notes: [], status: 'empty' })
   const [said, setSaid] = useState<string | null>(null)
-  // The newest of these for a page event heard in an effect (a navigation ends the round).
+  // The newest of these for a page event heard in an effect (another address ends the round).
+  const here = useRef(url)
   const notesNow = useRef<{ on: boolean; notes: PageNote[]; chat: string | null }>({
     on: false,
     notes: [],
     chat: null,
   })
   useLayoutEffect(() => {
-    notesNow.current = { on: notesOn, notes: round.notes, chat: boxChat }
+    const notes = round.writing ? [...round.notes, round.writing] : round.notes
+    notesNow.current = { on: notesOn, notes, chat: boxChat }
+    here.current = url
   })
   /** Ends the mode; its notes go into the chat box, where the user sends them. */
   const endNotes = () => {
@@ -711,8 +714,9 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
         repeat.current = null
         setRefusedLink(null)
         setUnsaved(null)
-        // Notes were about the page that went.
-        endNotes()
+        // Notes were about the page that went. The same page loaded again keeps them, and the
+        // one being written: a dev server reloads it under an agent's edits.
+        if (!sameUrl(to, here.current)) endNotes()
         setTitle(undefined)
         setIcon(undefined)
         restarting.current = false

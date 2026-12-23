@@ -143,8 +143,8 @@ async function openPage() {
   return el
 }
 
-/** Clicks the page, writes a note and presses Enter. */
-async function note(words: string) {
+/** Clicks the page and writes a note, without adding it. */
+async function write(words: string) {
   await act(async () => {
     layer()!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 40, clientY: 250 }))
   })
@@ -153,10 +153,22 @@ async function note(words: string) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, words)
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  return field
+}
+
+/** Clicks the page, writes a note and presses Enter. */
+async function note(words: string) {
+  const field = await write(words)
   await act(async () => {
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   })
 }
+
+/** The words of everything handed to the chat box. */
+const handedWords = () =>
+  box.handed.flatMap(({ parts }) =>
+    parts.filter((part) => 'text' in part).map((part) => (part as { text: string }).text),
+  )
 
 describe('notes on the page', () => {
   it('collects three notes and puts them into the box of the chat on screen, sending nothing', async () => {
@@ -222,6 +234,45 @@ describe('notes on the page', () => {
     )
     expect(layer()).toBeNull()
     expect(box.handed).toHaveLength(1)
+  })
+
+  it('takes the note still being written along when the round ends', async () => {
+    await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await write('  ')
+    const done = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.f-browser-agent__stop')].find((one) =>
+        layer()?.isConnected ? /^(Done|Add to chat)$/.test(one.textContent ?? '') : false,
+      )!
+    expect(done().textContent).toBe('Done')
+    await act(async () =>
+      host
+        .querySelector('.f-browser-notes__field textarea')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    await write('Make this blue')
+    expect(done().textContent).toBe('Add to chat')
+    await act(async () => done().click())
+    expect(layer()).toBeNull()
+    expect(handedWords()).toEqual(['Note 2: Make this blue '])
+  })
+
+  it('goes on when the same page is loaded again, with the note being written', async () => {
+    const el = await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await note('Before')
+    const field = await write('Half a no')
+    await act(async () =>
+      el.dispatchEvent(
+        Object.assign(new Event('did-navigate'), {
+          url: 'http://127.0.0.1:5137/shop',
+          isMainFrame: true,
+        }),
+      ),
+    )
+    expect(box.handed).toEqual([])
+    expect(field.isConnected).toBe(true)
+    expect(field.value).toBe('Half a no')
   })
 
   it('Escape in the note field closes the field, not the mode', async () => {
@@ -359,9 +410,6 @@ describe('note numbers', () => {
     await act(async () => button('Notes on the page')!.click())
     await note('Second round')
     await act(async () => button('Stop taking notes')!.click())
-    const words = box.handed.flatMap(({ parts }) =>
-      parts.filter((part) => 'text' in part).map((part) => (part as { text: string }).text),
-    )
-    expect(words).toEqual(['Note 1: First round ', 'Note 2: Second round '])
+    expect(handedWords()).toEqual(['Note 1: First round ', 'Note 2: Second round '])
   })
 })
