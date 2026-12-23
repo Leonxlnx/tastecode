@@ -518,3 +518,34 @@ describe('a message handed back to a box out of sight', () => {
     expect(field.contains(getSelection()!.anchorNode)).toBe(true)
   })
 })
+
+describe('messages sent one right after another', () => {
+  it('reach the chat in that order, also when the first has a picture to read', async () => {
+    await draw()
+    const photo = png()
+    let read = (_bytes: ArrayBuffer) => {}
+    photo.arrayBuffer = () => new Promise((resolve) => (read = resolve))
+    await paste([photo])
+    await press('Enter')
+    await type('and make it blue')
+    await press('Enter')
+    expect(messages()).toHaveLength(0)
+    read(new ArrayBuffer(4))
+    await wait(20)
+    expect(messages().map((one) => Object.keys(one.parts[0]!)[0])).toEqual(['image', 'text'])
+  })
+})
+
+describe('a file that can’t be read any more', () => {
+  it('keeps the message from going, and its words come back', async () => {
+    await draw()
+    await type('make it like this')
+    const photo = png('shot.png')
+    photo.arrayBuffer = () => Promise.reject(new Error('NotReadableError'))
+    await paste([photo])
+    await press('Enter')
+    expect(said()).toEqual([])
+    expect(field.textContent).toContain('make it like this')
+    expect(note()).toBe('That message wasn’t sent: “shot.png” can’t be read any more.')
+  })
+})

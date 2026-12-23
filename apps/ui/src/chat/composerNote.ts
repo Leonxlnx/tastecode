@@ -68,3 +68,6 @@ export const noModel = (name: string) => `No model here is called “${name}”.
 /** Said when /effort names no level the model has, or none at all. New. */
 export const noLevel = (levels: readonly string[]) =>
   `Pick one of these levels: ${levels.join(', ')}.`
+/** Said when a file of the message was moved or deleted before it was sent. New. */
+export const notReadable = (names: readonly string[]) =>
+  `That message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more.`

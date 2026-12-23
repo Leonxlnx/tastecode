@@ -34,11 +34,22 @@ async function thumbOf(file: File): Promise<string | undefined> {
   }
 }
 
+/** What the box holds as a message's parts, its files read. `unread` takes the names of those
+    that can't be read any more (moved or deleted since they were attached), left out of it. */
 export async function outgoing(
   parts: Part[],
   attachments: ReadonlyMap<number, Attachment>,
+  unread: string[] = [],
 ): Promise<ChatPart[]> {
   const out: ChatPart[] = []
+  const read = async <T>(name: string, content: Promise<T>) => {
+    try {
+      return await content
+    } catch {
+      unread.push(name)
+      return undefined
+    }
+  }
   // Words run on into the words before them: a mentioned file is words too.
   const say = (text: string) => {
     const last = out.at(-1)
@@ -59,7 +70,9 @@ export async function outgoing(
       continue
     }
     if (item.kind === 'image') {
-      const data = base64(new Uint8Array(await item.file.arrayBuffer()))
+      const bytes = await read(item.name, item.file.arrayBuffer())
+      if (!bytes) continue
+      const data = base64(new Uint8Array(bytes))
       const thumb = await thumbOf(item.file)
       out.push({
         image: { name: item.name, mime: item.file.type, data, ...(thumb ? { thumb } : {}) },
@@ -68,9 +81,10 @@ export async function outgoing(
     }
     const path = pathOf(item.file)
     if (path) out.push({ file: { name: item.name, path } })
-    else if (item.file.size <= TEXT_MAX)
-      out.push({ file: { name: item.name, text: await item.file.text() } })
-    else out.push({ file: { name: item.name } })
+    else if (item.file.size <= TEXT_MAX) {
+      const text = await read(item.name, item.file.text())
+      if (text !== undefined) out.push({ file: { name: item.name, text } })
+    } else out.push({ file: { name: item.name } })
   }
   return out
 }

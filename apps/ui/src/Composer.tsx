@@ -89,6 +89,7 @@ import {
   goneFolderNote,
   noLevel,
   noModel,
+  notReadable,
 } from './chat/composerNote'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
@@ -187,6 +188,10 @@ const carriesFiles = (types: readonly string[]) => types.includes('Files')
 /** A picture with no file on disk: a bitmap a program put on the clipboard. */
 const drawnOnly = (file: File) => file.type.startsWith('image/') && !pathOf(file)
 
+const letGo = (files: ReadonlyMap<number, Attachment>) => {
+  for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
+}
+
 /** Whether there's anything to send: words or an attachment. */
 const saysSomething = (parts: readonly Part[]) =>
   parts.some((part) => 'attachment' in part || part.text.trim() !== '')
@@ -195,6 +200,9 @@ const saysSomething = (parts: readonly Part[]) =>
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
+
+/** The chats' messages whose files are still being read: the next one goes after them. */
+const reading = new Map<string, Promise<void>>()
 
 const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
 
@@ -929,7 +937,11 @@ export function Composer({
     if (follows && (own === 'clear' || own === 'fork')) {
       const opened = onCommand?.(own)
       if (opened !== undefined) {
-        void outgoing(rest, clearBox()).then((parts) => handToBox(opened, parts))
+        const files = clearBox()
+        void outgoing(rest, files).then((parts) => {
+          letGo(files)
+          handToBox(opened, parts)
+        })
         return
       }
       if (own === 'fork') return stay(CANT_FORK)
@@ -972,8 +984,16 @@ export function Composer({
     const from = form.current?.getBoundingClientRect()
     const files = clearBox()
     box.focus()
-    void outgoing(sending, files).then((message) => {
-      for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
+    const unread: string[] = []
+    const before = chat ? reading.get(chat.id) : undefined
+    const going = outgoing(sending, files, unread).then(async (message) => {
+      await before?.catch(() => undefined)
+      letGo(files)
+      // A file it needs is gone: the rest comes back to the box, and why is said over it.
+      if (unread.length > 0) {
+        handToBox(chat?.id ?? null, message)
+        return stay(notReadable(unread))
+      }
       const id = sendMessage(
         chat?.id ?? null,
         extras.outgoing(message),
@@ -998,6 +1018,11 @@ export function Composer({
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
+    })
+    if (!chat) return
+    reading.set(chat.id, going)
+    void going.finally(() => {
+      if (reading.get(chat.id) === going) reading.delete(chat.id)
     })
   }
 
