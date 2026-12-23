@@ -1490,7 +1490,7 @@
                 >Honest rows for what does not exist
                 <span
                   class="ui ui-part"
-                  title="Agent names and logos in the picker, Settings and the usage menu; chat rows have no agent mark."
+                  title="Agent names and logos in the picker, Settings and the usage menu; a chat's row shows its agent's mark only while the agent works."
                   >new UI: partial, gap 52</span
                 >
                 <span class="d"
@@ -1926,7 +1926,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. In a chat with no folder $ lists those skills too, asked without a project path (skills.list takes none), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
+                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. In a chat with no folder $ lists those skills too, asked without a project path (skills.list takes none), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); each New chat tab keeps a draft of its own, not one per project, and what a closed tab still held comes back in the next New chat tab (#2752, #3332).'
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2418,7 +2418,7 @@
                 >Code blocks and tables with their own header row
                 <span
                   class="ui ui-part"
-                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions. A ```mermaid block is drawn as its diagram once it is complete, in the app's inks, dark and light (its source while it streams, and quietly when it does not parse; Source / Diagram and Copy in its corner; a wide one scrolls in its card); the characters &lt; &gt; &amp; and quotes in a flowchart label are drawn as written; a mindmap's centre label stays whole and readable and a pie's slices are told apart in dark; Mermaid loads only when the first diagram is drawn, with securityLevel strict and a second clean of its SVG (chat/Mermaid.tsx, chat/mermaid-engine.ts)."
+                  title="Code blocks always show the language and Copy; Wrap and Download come under the pointer or with the keys, and a Wrap that is on stays (#2713, #3329); a block of one line has no header; a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions. A ```mermaid block is drawn as its diagram once it is complete, in the app's inks, dark and light (its source while it streams, and quietly when it does not parse; Source / Diagram and Copy in its corner; a wide one scrolls in its card); the characters &lt; &gt; &amp; and quotes in a flowchart label are drawn as written; a mindmap's centre label stays whole and readable and a pie's slices are told apart in dark; Mermaid loads only when the first diagram is drawn, with securityLevel strict and a second clean of its SVG (chat/Mermaid.tsx, chat/mermaid-engine.ts)."
                   >new UI: partial, gap 25</span
                 >
                 <span class="d"
@@ -3215,19 +3215,21 @@
                   fails to load affects only that provider's imported chats; local and native chats
                   keep opening and sending. Local and native chats also open from the store at once
                   while the first provider history scan after a server start is still running; what
-                  the scan changes arrives in the background and open chats reload it. Turns and
-                  imported-chat reads wait only for their own provider's first history scan, and a
-                  chat started since the launch does not wait for it until a scan has linked it to
-                  its saved session. A native chat whose provider copy is gone (archived and deleted
-                  in the CLI) still opens with its own transcript. An OpenCode reply saved as failed
-                  imports as a failed turn with its error, also in OpenCode 1.x's format (#2854). A
-                  chat read from another app reads like a chat of the app's own: pictures pasted
-                  there are pictures, documents are named, Codex forks and edited chats show the
-                  conversation they go on from, older Codex sessions get a turn per prompt without
-                  the withdrawn ones, Cursor's turns stand once and in their place, and OpenCode
-                  prompts show as typed. One that runs on in its own app is read again only after a
-                  rest of four times the last read, a minute at most. All files of one Codex session
-                  read as one chat, and a chat whose file is gone still opens (#3330).</span
+                  the scan changes arrives in the background and open chats reload it. A turn waits
+                  only for its own provider's first history scan, and a chat started since the
+                  launch does not wait for it until a scan has linked it to its saved session. An
+                  imported chat that has saved turns is shown with them after 250 ms at most, and
+                  newer turns follow; one without saved turns waits for the scan of its provider. A
+                  native chat whose provider copy is gone (archived and deleted in the CLI) still
+                  opens with its own transcript. An OpenCode reply saved as failed imports as a
+                  failed turn with its error, also in OpenCode 1.x's format (#2854). A chat read
+                  from another app reads like a chat of the app's own: pictures pasted there are
+                  pictures, documents are named, Codex forks and edited chats show the conversation
+                  they go on from, older Codex sessions get a turn per prompt without the withdrawn
+                  ones, Cursor's turns stand once and in their place, and OpenCode prompts show as
+                  typed. One that runs on in its own app is read again only after a rest of four
+                  times the last read, a minute at most. All files of one Codex session read as one
+                  chat, and a chat whose file is gone still opens (#3330).</span
                 ></span
               ></label
             >
@@ -3807,17 +3809,16 @@
                 >Subagents on other providers only with the user's word
                 <span
                   class="ui ui-yes"
-                  title="Settings › Agents › Sub-agents and the welcome sheet set whether sub-agents may run on other agents (#2723); the server’s rule applies."
+                  title="Settings › Agents › Sub-agents sets whether sub-agents may run on other agents (#2723); the first start does not ask; the server’s rule applies."
                   >new UI</span
                 >
                 <span class="d"
                   >the server refuses a subagent on a provider other than the chat's own unless
-                  Settings › Models › Sub-agents allows other providers, or the user's newest prompt
-                  names that provider or one of its models; onboarding asks once (unanswered counts
-                  as off, so "Only when I ask" shows as the choice in effect, and nothing is stored
-                  until the user picks); ask-mode chats still ask before every start; only words the
-                  user typed count, and only for that turn: logs, quotes, pasted files, web
-                  addresses and file names do not</span
+                  Settings › Agents › Sub-agents allows other providers (off until the user turns it
+                  on), or the user's newest prompt names that provider or one of its models;
+                  ask-mode chats still ask before every start; only words the user typed count, and
+                  only for that turn: logs, quotes, pasted files, web addresses and file names do
+                  not</span
                 ></span
               ></label
             >
@@ -4156,7 +4157,7 @@
                 >Spinner for running sessions, unread markers, elapsed status labels
                 <span
                   class="ui ui-part"
-                  title="Running, unread and waiting marks; no agent mark on the row."
+                  title="Running, unread and waiting marks; the agent's mark stands on the row only while the agent works."
                   >new UI: partial, gap 52</span
                 >
                 <span class="d"
@@ -4177,9 +4178,9 @@
               ><input type="checkbox" /><span
                 >Canonical provider or agent identity in Classic and Inbox session rows
                 <span
-                  class="ui ui-gap"
-                  title="No agent mark in his chat rows (ChatList.tsx, grep); the GAP-LIST had not checked it."
-                  >UI removed, gap 52</span
+                  class="ui ui-part"
+                  title="A chat's row shows its agent's mark only while the agent works (ChatList.tsx, WorkingMark.tsx; #3300, #3329); at rest nothing on the row names the agent, and a screen reader hears only Running."
+                  >new UI: partial, gap 52</span
                 >
                 <span class="d"
                   >same mark, included in accessible names and bounded beside touch actions; Inbox
@@ -4937,7 +4938,7 @@
                 >Picture behind New chat
                 <span
                   class="ui ui-new"
-                  title="feat/background-image (#3086 adds its host messages). The classic Window background › Image, back where the animated background sits; not behind the whole window, and no Transparent or Effect."
+                  title="feat/background-image (#3086 adds its host messages). The classic Window background › Image, back where the animated background sits; not behind the whole window, and no Transparent; an effect (Grain, Dither or Drift) can lie over it since #3329."
                   >new UI</span
                 >
                 <span class="d"
@@ -4965,9 +4966,9 @@
                   >New chat asks "What are we building?" as a heading over its chat box, centred, in
                   the interface's sans at 24 px regular; the chat box stays where it stood and room
                   is kept for the box's note, so nothing moves when a note comes or goes. Not shown
-                  while the first-run sheet is up or where the page is too low for it; arrives with
-                  a short rise the first time New chat shows in a window (none with reduced
-                  motion)</span
+                  where the page is too low for it, and the four steps of the first start cover it
+                  with the whole window; arrives with a short rise the first time New chat shows in
+                  a window (none with reduced motion)</span
                 ></span
               ></label
             >
@@ -4982,10 +4983,11 @@
                 <span class="d"
                   >every way that opens New chat (the sidebar's New chat, a new tab, a project's new
                   chat, a chat's own New chat, the palette) puts the focus in its chat box, except
-                  while the first-run sheet is up, which keeps it; the sheet's Done puts it in the
-                  box; Settings closing (Escape, Done, its tab or key) gives it back to what opened
-                  Settings while that can still take it, else to the shown page's chat box, never
-                  away from a field the user is typing in, and without scrolling</span
+                  while the four steps of the first start are up, which keep it; finishing or
+                  skipping them puts it in the box; Settings closing (Escape, Done, its tab or key)
+                  gives it back to what opened Settings while that can still take it, else to the
+                  shown page's chat box, never away from a field the user is typing in, and without
+                  scrolling</span
                 ></span
               ></label
             >
@@ -5048,7 +5050,7 @@
                 >Twelve compact sections with flat selection states
                 <span
                   class="ui ui-part"
-                  title="Thirteen sections: General, Appearance (the animated or picture background), Agents, Import chats (desktop), Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Browser (with the Browser's own profile), Keyboard shortcuts, About; no Profile, Keybinds or Data page of its own (checked in a developer-edition build of 8af9892e2, 18 Dec). Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
+                  title="Fourteen sections: General, Appearance (the background: Gradient, Pattern, Picture or Off), Agents, Import chats (desktop), Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Schedules, Browser (with the Browser's own profile), Keyboard shortcuts, About; no Profile, Keybinds or Data page of its own (read from the code of 97319e149; all but Schedules seen in a developer-edition build of 8af9892e2, 18 Dec). Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -5782,16 +5784,19 @@
                   >server or adapter</span
                 >
                 <span class="d"
-                  >the server answers the first project list before its background work: provider
-                  prewarm with the registry PATH read, the provider history scan and worktree
-                  recovery start after the first projects.list, or 1.5 s after listening; provider,
-                  account, model, usage and inventory reads start one event-loop turn later, so
-                  store reads sent in the same batch answer first; timed history refreshes and CLI
-                  version re-reads (held up to 2 minutes) and uncached limit reads (up to 10 s) wait
-                  for a 2 s pause in streaming, while user requests never wait; the server listens
-                  and serves the window first, then agents, saved chats and clean-ups follow one
-                  after the other; old rows and those of deleted chats go in a thread of their own;
-                  the server log names work that held it for more than 250 ms</span
+                  >the server listens and serves the window first; its background work (schedules,
+                  provider prewarm with the registry PATH read, worktree recovery, the provider
+                  history scan, then the clean-ups) starts once the window has its project list, no
+                  request came for 400 ms and no chat is being opened, 10 s after the list at most,
+                  and runs one job after the other; when nobody asks for the project list, it starts
+                  after 60 s in the desktop app and after 1.5 s on a server without a window of its
+                  own; a message sent or an imported chat opened starts the history scan at once;
+                  provider, account, model, usage and inventory reads start one event-loop turn
+                  later, so store reads sent in the same batch answer first; timed history refreshes
+                  and CLI version re-reads (held up to 2 minutes) and uncached limit reads (up to 10
+                  s) wait for a 2 s pause in streaming, while user requests never wait; old rows and
+                  those of deleted chats go in a thread of their own; the server log names work that
+                  held it for more than 250 ms</span
                 ></span
               ></label
             >
@@ -5981,20 +5986,22 @@
                   of their own, in memory and empty at every start, that never holds the user's
                   sign-ins, site data, extensions or permissions (every permission refused, every
                   download dropped, the same request guard); a page in the user's session is never
-                  the agent's: while the Browser shows one, every command but open and navigate is
-                  refused and the agent never learns its address, title or text; an agent's open
-                  starts its own empty page in the agent's session, whose address the desktop shell
-                  loads after checking that session; the user's own navigation goes back to the
-                  user's session, but Enter on an agent page's address as shown, or typed in any
-                  spelling of it, loads it again in the agent's session, never with the user's
-                  sign-ins; the desktop shell refuses every agent read or action on a tab in the
-                  user's session (#2855); while the Browser shows a page in the agent's session, its
-                  address field starts with a quiet Agent, not part of the address, with a tooltip
-                  that the page runs in the agent's own browser session without the user's sign-ins,
-                  also in the field's name for screen readers; a page in the user's session shows
-                  nothing; while an agent's empty first page starts, the address field stays empty
-                  until its address arrives, never showing about:blank; a page's message boxes are
-                  answered at once, and the agent reads their words in its next answer</span
+                  the agent's, and the agent never learns its address, title or text; while such a
+                  page is in front, the agent's commands go to its own tab, and only when no tab
+                  holds a page of the agent's is every command but open and navigate refused; an
+                  agent's open starts its own empty page in the agent's session, whose address the
+                  desktop shell loads after checking that session; the user's own navigation goes
+                  back to the user's session, but Enter on an agent page's address as shown, or
+                  typed in any spelling of it, loads it again in the agent's session, never with the
+                  user's sign-ins; the desktop shell refuses every agent read or action on a tab in
+                  the user's session (#2855); while the Browser shows a page in the agent's session,
+                  its address field starts with a quiet Agent, not part of the address, with a
+                  tooltip that the page runs in the agent's own browser session without the user's
+                  sign-ins, also in the field's name for screen readers; a page in the user's
+                  session shows nothing; while an agent's empty first page starts, the address field
+                  stays empty until its address arrives, never showing about:blank; a page's message
+                  boxes are answered at once, and the agent reads their words in its next
+                  answer</span
                 ></span
               ></label
             >
@@ -6238,7 +6245,7 @@
                 >Vendor sign-in and setup live in Settings, never a launch gate
                 <span
                   class="ui ui-yes"
-                  title="Sign-in in Settings › Agents; with no agent signed in, a first run shows the welcome sheet over New chat until Done, and the page scrolls to it (#2723, #2749)."
+                  title="Sign-in in Settings › Agents (#2723) and in Your agents, the second of the first start's four steps; the steps cover the window whether an agent is signed in or not, and each can be skipped (#3157)."
                   >new UI</span
                 ></span
               ></label
@@ -6255,8 +6262,8 @@
                   agents card and in its style: the product has a new look, chats, projects and
                   accounts are all here, with What’s new (the release notes Help links to) and
                   Close; Close puts it away for good (<code>yolren.upgrade.newLook.1</code>); fresh
-                  installs never see it, and it waits while the welcome sheet is up or may still
-                  come up</span
+                  installs never see it, and it waits while the first start's four steps are up or
+                  may still come up</span
                 ></span
               ></label
             >
@@ -6586,10 +6593,11 @@
                 >Unsent chat box text kept per chat, also over a restart
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >each chat and New chat, the words only (no attachments), up to 100 chats; 0.5.1's
-                  saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once and left
-                  as they were (<code>features/drafts/kept.ts</code>, #2752); while the app runs, a
-                  box that leaves its page comes back with its attachments too (#2789)</span
+                  >each chat and each New chat tab, the words only (no attachments), up to 100 of
+                  them; what a closed New chat tab still held comes back in the next one (#3332);
+                  0.5.1's saved drafts (<code>harness.composerDrafts.v1</code>) are taken over once
+                  and left as they were (<code>features/drafts/kept.ts</code>, #2752); while the app
+                  runs, a box that leaves its page comes back with its attachments too (#2789)</span
                 ></span
               ></label
             >
