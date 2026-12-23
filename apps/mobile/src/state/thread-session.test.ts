@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item, QueuedTurn } from '@harness/contracts'
 import type { Connection } from '../link/connection'
-import { IndeterminateError } from '../link/errors'
+import { IndeterminateError, ServerError } from '../link/errors'
 import type { HistoryEntry } from './thread-model'
 import { ThreadSession, ThreadSessions } from './thread-session'
 
@@ -747,6 +747,10 @@ describe('a prompt whose answer was lost', () => {
     starting?: string[] | undefined
     events: HistoryEntry[]
     running: boolean
+    /** Set once so much was written that it sends its newest page: what else that says. */
+    page?: { opening?: HistoryEntry[] }
+    /** The items on older pages. */
+    older?: string[]
   }
 
   /** The user's prompt as the computer keeps it once its turn began. */
@@ -780,10 +784,16 @@ describe('a prompt whose answer was lost', () => {
         throw new IndeterminateError('dropped')
       }
       if (fake.link.phase !== 'open') throw new Error('not reachable')
-      const { queue: items, starting, events, running } = computer
+      const { queue: items, starting, events, running, page, older } = computer
       if (method === 'thread.queue') {
         return { items, canSteer: false, ...(starting ? { starting } : {}) }
       }
+      if (method === 'thread.item') {
+        if (older?.includes(String(params['itemId']))) return { item: {} }
+        throw new ServerError('This step is no longer in the chat.', undefined)
+      }
+      if (page && params['afterSeq'] !== undefined) return { events: [], running, reset: true }
+      if (page) return { events, running, page: { olderCursor: 'older', snapshotSeq: 9, ...page } }
       const after = Number(params['afterSeq'] ?? 0)
       return { events: events.filter(({ seq }) => seq > after), running }
     })
@@ -830,6 +840,25 @@ describe('a prompt whose answer was lost', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     expect(chat.outcome).toHaveBeenCalledWith(undefined)
     expect(chat.texts()).toEqual(['the prompt'])
+    chat.session.dispose()
+  })
+
+  it.each([
+    ['answers the turn that the newest page begins in', undefined, ['the prompt', 'much later']],
+    ['is on an older page', undefined, ['much later']],
+    ['is on no page', 'dropped', ['much later']],
+  ])('is looked for behind a page that ends at a size: it %s', async (where, outcome, texts) => {
+    const chat = await lossy({ starting: [] })
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    const id = chat.sentId()
+    chat.computer.events = [{ seq: 9, event: reply('late', 'much later') }]
+    chat.computer.page = where.startsWith('answers') ? { opening: [recorded(id)] } : {}
+    chat.computer.older = where === 'is on an older page' ? [id] : []
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith(outcome)
+    expect(chat.texts()).toEqual(texts)
     chat.session.dispose()
   })
 

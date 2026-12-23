@@ -7,7 +7,7 @@ import type {
   ResultOf,
 } from '@harness/contracts'
 import type { Connection } from '../link/connection'
-import { IndeterminateError } from '../link/errors'
+import { IndeterminateError, ServerError } from '../link/errors'
 import { Store } from '../store'
 import {
   isWholeOf,
@@ -473,7 +473,23 @@ export class ThreadSession {
     // An older computer does not name starting prompts, but it says that a turn is starting.
     const { running, activeTurnId } = this.#model.view()
     if (!queue.starting && running && activeTurnId === undefined) return 'starting'
-    return 'gone'
+    return this.state.get().olderCursor === undefined ? 'gone' : this.#findOlder(id)
+  }
+
+  /**
+   * A page ends at a size, so one read after the prompt was sent can begin behind it. An older
+   * computer cannot be asked for an item, but its pages hold whole turns.
+   */
+  async #findOlder(id: string): Promise<Fate> {
+    try {
+      await this.connection.request('thread.item', { threadId: this.threadId, itemId: id })
+    } catch (error) {
+      return error instanceof ServerError ? 'gone' : 'unknown'
+    }
+    // Its place is on that older page, not at the end.
+    this.#model.removeLocalMessage(id)
+    this.#patch({ view: this.#model.view() })
+    return 'started'
   }
 
   /** Waits a moment, or until the transcript has the prompt. */
