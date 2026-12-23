@@ -4540,15 +4540,14 @@ export class Orchestrator {
       ? { id: clientSubmissionId, text, attachments, createdAt: submittedAt }
       : undefined
     const queue = this.#queueEntries(threadId)
-    if (
+    const underWay =
       this.#activeTurns.has(threadId) ||
       this.#acceptedTurnStarts.has(threadId) ||
       this.#startingTurns.has(threadId) ||
       this.#drainingQueues.has(threadId) ||
       // The agent is still ending a turn the user stopped and cannot take a prompt yet.
-      this.#settlingStops.has(threadId) ||
-      queue.length > 0
-    ) {
+      this.#settlingStops.has(threadId)
+    if (underWay || queue.length > 0) {
       const queuedTurn: QueuedTurnEntry = {
         id: clientSubmissionId ?? crypto.randomUUID(),
         text,
@@ -4562,7 +4561,9 @@ export class Orchestrator {
       // Where it came from is what this server saw on this request, never the id it carries.
       const entry: QueuedTurnEntry =
         origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn
-      if (first) {
+      // Nothing sends what waits here, though its agent is attached: an access mode change
+      // since the restart attached it, or does so while this prompt comes in.
+      if (first || (ahead && !underWay)) {
         // In the database too: the next start reads the order from there.
         for (const _waiting of queue) this.#store.moveQueuedTurn(threadId, queuedTurn.id, 'up')
         queue.unshift(entry)
