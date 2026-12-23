@@ -505,6 +505,23 @@ describe('Settings › Import chats', () => {
     expect(agents()).toHaveLength(2)
   })
 
+  it('says so too when an earlier answer had only named the sources, never that there are none', async () => {
+    fake.imports = {
+      known: true,
+      scanning: false,
+      sources: [{ id: 'codex', name: 'Codex', agent: 'codex', state: 'scanning' }],
+      chats: [],
+      folders: [],
+      failed: 'The server is busy.',
+    }
+    await draw()
+    expect(text()).toContain('The server is busy.')
+    expect(text()).not.toContain('No chats found')
+    const scans = fake.scans
+    await click(button('Try again'))
+    expect(fake.scans).toBe(scans + 1)
+  })
+
   it('says none are left once everything found was brought in', async () => {
     fake.imports = { ...SCANNED, chats: SCANNED.chats.map((one) => ({ ...one, imported: true })) }
     await draw()

@@ -502,7 +502,7 @@ export function NewDesign() {
   // the chat hidden the right panel lies over it, and it looked as if nothing had happened.
   const show = (change: (was: Pages) => Pages) => {
     if (panel.open && panel.wide && change(pages).on === pages.on) setWide(false)
-    setPages((was) => inView(change(was)))
+    setPages((was) => inView(change(was), cramped))
   }
 
   const go = (page: string) => {

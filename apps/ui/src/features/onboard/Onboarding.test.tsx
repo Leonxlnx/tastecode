@@ -319,6 +319,25 @@ describe('the earlier chats step', () => {
     expect(button('Not now')).toBeDefined()
   })
 
+  it('does not take a search that failed after its first answer for one that found nothing', () => {
+    // The first answer named a source still listing, then a read failed.
+    fake.imports = {
+      ...fake.imports,
+      known: true,
+      scanning: false,
+      sources: [{ id: 'codex', name: 'Codex', agent: 'codex', state: 'scanning' }],
+      failed: 'The server is busy.',
+    }
+    draw()
+    expect(host.textContent).toContain('Step 1 of 4')
+    act(() => state.goToStep('chats'))
+    draw()
+    expect(host.textContent).not.toContain('No chats from other agents')
+    expect(button('Continue')).toBeUndefined()
+    expect(host.querySelector('.picker')).not.toBeNull()
+    expect(fake.answered).toBe(0)
+  })
+
   it("hosts the picker: its Bring in is the step's main action, and nothing starts by itself", () => {
     fake.imports = {
       ...fake.imports,

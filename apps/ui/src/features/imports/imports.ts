@@ -47,6 +47,11 @@ export const stopImport = () => host.send({ type: 'imports.stop' })
 export const stillLooking = (imports: Pick<ImportsState, 'known' | 'scanning' | 'failed'>) =>
   imports.scanning || (!imports.known && !imports.failed)
 
+/** Whether a source hasn't said yet what it has. A read that fails ends the search under way
+    (`scanning`), not the listing of a source that was still at it. */
+export const stillListing = (imports: Pick<ImportsState, 'scanning' | 'sources'>) =>
+  imports.scanning || imports.sources.some((source) => source.state === 'scanning')
+
 /** A source's chats in one folder. */
 export type SourceCount = { source: ImportSource; count: number }
 
@@ -110,6 +115,11 @@ export function offerOf(imports: Pick<ImportsState, 'chats' | 'folders' | 'sourc
   const all = list.flatMap((folder) => folder.chats)
   return { folders: list, sources: counted(all, sources), total: all.length, archived }
 }
+
+/** Whether the search is done and there is nothing to bring in. One that failed isn't done,
+    whatever an earlier answer listed. */
+export const foundNone = (imports: ImportsState) =>
+  imports.known && !imports.failed && !stillListing(imports) && offerOf(imports).total === 0
 
 /** "12 Claude Code and 3 Codex", "12 Claude Code, 3 Codex and 1 OpenCode". */
 export function countsOf(sources: readonly SourceCount[]): string {

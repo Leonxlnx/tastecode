@@ -171,6 +171,33 @@ describe('the imports half of the engine', () => {
     expect(t.timers).toEqual([])
   })
 
+  it('keeps a source as still listing when the read after the first answer fails', async () => {
+    let reads = 0
+    const t = setup(() => {
+      reads += 1
+      if (reads === 2) throw new Error('The server is busy.')
+      const source = { id: 'codex', name: 'Codex', provider: 'codex' }
+      const state = reads === 1 ? 'scanning' : 'ready'
+      return { sources: [{ ...source, state }], chats: [], folders: [] }
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    expect(t.last()).toMatchObject({ known: true, scanning: true })
+    t.timers.shift()!.run()
+    await settle()
+    // No search under way, but not one that found nothing either: the window can tell.
+    expect(t.last()).toMatchObject({
+      known: true,
+      scanning: false,
+      failed: 'The server is busy.',
+      sources: [{ id: 'codex', state: 'scanning' }],
+    })
+    t.timers.shift()!.run()
+    await settle()
+    expect(t.last()).toMatchObject({ scanning: false, sources: [{ state: 'ready' }] })
+    expect(t.last().failed).toBeUndefined()
+  })
+
   it('starts an import, follows its progress, names what failed and reads the list again', async () => {
     let imported = false
     const t = setup((method) => {

@@ -48,18 +48,23 @@ vi.stubGlobal(
     disconnect() {}
   },
 )
-// happy-dom has no Web Animations.
+// happy-dom has no Web Animations: one that is over at once.
 const proto = Element.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
-proto['animate'] ??= () => ({
-  finished: Promise.resolve(),
-  cancel: () => {},
-  finish: () => {},
-  addEventListener: () => {},
-  onfinish: null,
-})
+proto['animate'] ??= () => {
+  const animation = {
+    finished: Promise.resolve(),
+    cancel: () => {},
+    finish: () => {},
+    addEventListener: () => {},
+    onfinish: null as (() => void) | null,
+  }
+  setTimeout(() => animation.onfinish?.())
+  return animation
+}
 
 const { ChatView } = await import('./ChatView')
+const { Question } = await import('./items')
 
 const tell = (message: unknown) => act(async () => heard.forEach((listener) => listener(message)))
 const settle = () => act(async () => new Promise((done) => setTimeout(done, 40)))
@@ -194,6 +199,51 @@ describe('Escape while the agent works', () => {
     await press('Escape')
     expect(stops()).toBe(0)
   })
+
+  it('leaves the agent alone when a field elsewhere lets go of the focus on Escape', async () => {
+    // As the Browser's address field in the right panel does: by the time the window hears the
+    // key, the focus is nowhere.
+    const field = document.createElement('input')
+    field.addEventListener('keydown', () => field.blur())
+    document.querySelector('.yl-panel')!.append(field)
+    field.focus()
+    await press('Escape')
+    expect(document.activeElement).toBe(document.body)
+    expect(stops()).toBe(0)
+  })
+
+  it('closes Find first after a click into the text; the next one stops the agent', async () => {
+    const text = document.createElement('button')
+    for (const click of [
+      // Into plain text, then on something in it that takes the focus (a step's row).
+      () => (document.activeElement as HTMLElement).blur(),
+      () => {
+        document.querySelector('.yl-thread__col')!.append(text)
+        text.focus()
+      },
+    ]) {
+      sent.length = 0
+      document.getElementById('box')!.focus()
+      await find()
+      expect(document.activeElement?.className).toBe('yl-find__field')
+      click()
+      await press('Escape')
+      await settle()
+      expect(document.querySelector('.yl-find')).toBeNull()
+      expect(stops()).toBe(0)
+      await press('Escape')
+      expect(stops()).toBe(1)
+    }
+    text.remove()
+  })
+
+  it('still stops the agent from the chat box with Find open', async () => {
+    await find()
+    document.getElementById('box')!.focus()
+    await press('Escape')
+    expect(stops()).toBe(1)
+    expect(document.querySelector('.yl-find')).not.toBeNull()
+  })
 })
 
 describe('an answered card that held the focus', () => {
@@ -227,6 +277,27 @@ describe('an answered card that held the focus', () => {
     await tell({ type: 'chat.events', chat: 'c1', events: [{ item: step('running') }] })
     await settle()
     expect(document.activeElement?.id).toBe('row')
+  })
+
+  // The same card in the right panel: the side chat has a box of its own, a helper's view none.
+  it.each([
+    [
+      'the side chat’s own box',
+      '<div class="yl-side"><div></div><textarea class="yl-side__field" id="side"></textarea></div>',
+    ],
+    ['nothing in a helper’s view', '<div><div></div></div>'],
+  ])('outside the chat it hands the focus to %s, never to the chat’s box', async (_, html) => {
+    const panel = document.querySelector('.yl-panel')!
+    panel.innerHTML = html
+    const side = createRoot(panel.querySelector('div > div')!)
+    const draw = (state: string) =>
+      act(async () => side.render(<Question chat="s1" item={question(state) as never} />))
+    await draw('open')
+    await act(async () => panel.querySelector('button')!.focus())
+    await draw('answered')
+    await settle()
+    expect(document.activeElement).toBe(document.getElementById('side') ?? document.body)
+    await act(async () => side.unmount())
   })
 })
 
