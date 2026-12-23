@@ -1103,11 +1103,17 @@ html[data-render='soft'] .yl-thread__scroll {
   font-variant-numeric: tabular-nums;
 }
 
+/* A cell's words stay whole wherever Markdown is drawn: with the text's `overflow-wrap: anywhere`
+   a column could be squeezed down to one letter, so a wide one beside it broke its words
+   ("somethin" / "g"), and in an answer that arrives row by row every row above grew a line taller
+   at once. A column is never narrower than its longest word, and what is too wide scrolls in the
+   table's own box. */
 .yl-md :is(th, td) {
   padding: 6px 24px 6px 0;
   border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .yl-md :is(th, td):last-child {
