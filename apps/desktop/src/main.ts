@@ -36,6 +36,7 @@ import {
   attachmentPreviewFromUrl,
   pickedAttachment,
 } from './attachment-preview.js'
+import { keepFilesOnThisComputer } from './app-requests.js'
 import { shouldHideWindowOnClose } from './background-lifecycle.js'
 import {
   createAppUpdateController,
@@ -1349,6 +1350,10 @@ if (ownsSingleInstance) {
     powerMonitor.on('resume', () => appUpdater?.resume())
     if (!startOwnedServer()) return
     configureAttachmentPreviews()
+    keepFilesOnThisComputer(
+      session.defaultSession,
+      devServer ?? rendererFileUrl(rendererIndexPath()),
+    )
     configureRendererPermissions()
     void sweepStaleCaptures()
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
