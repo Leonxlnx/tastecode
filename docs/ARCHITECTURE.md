@@ -376,7 +376,9 @@ app is gone, so the app writes down which version it was installing
 try again unasked. Starting the app while it is still quitting opens it again afterwards.
 
 On Windows a ready update does not end the search: the hourly check fetches a newer one beside it,
-and the older one stays installable until the newer one is whole and verified. Someone who leaves
+and the older one stays installable until the newer one is whole and verified. A quit or Update
+stops that fetch, but not the last step, in which electron-updater copies the newer installer into
+the folder of the older one: stopped there, it would delete both. Someone who leaves
 the app open over several releases restarts once. On macOS the first ready update stays, because
 Squirrel.Mac already holds it and what a second one does to it has not been tried on a Mac.
 

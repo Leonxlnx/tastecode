@@ -21,7 +21,7 @@ export type UpdateClient = Pick<
    */
   besideReady?: {
     newer: (version: string, than: string) => boolean
-    /** Stops fetching the newer one, before it takes the ready one's place. */
+    /** Stops fetching the newer one. One already being put in the ready one's place goes on. */
     cancel: () => void
   }
 }
@@ -185,8 +185,9 @@ export function createAppUpdateController(
     failures = 0
     publish(next)
   }
-  /** The ready update may be installed next: nothing takes its place now. One whose place is
-      being taken already is no longer there, and the newer one goes on. */
+  /** The ready update may be installed next: no newer one is fetched any more. One that is being
+      put in its place by now goes on, and whichever is there as the installer starts is installed.
+      Where the ready one is gone, the newer one is what is left to wait for. */
   const holdReady = () => {
     if (!beside || beside.cancelled || updater?.installProblem?.() !== undefined) return
     beside.cancelled = true
@@ -328,7 +329,7 @@ export function createAppUpdateController(
       }
       attempt += beside ? 0 : 1
       if (beside?.version) {
-        // The newer one is taking its place: from here on it is the update being fetched.
+        // The newer one comes in its place: from here on it is the update being fetched.
         updater.autoInstallOnAppQuit = beside.installsOnQuit && !quitWithAgents
         const { version } = beside
         beside = undefined
