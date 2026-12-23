@@ -186,6 +186,35 @@ describe('the Runs pane', () => {
     expect(said()).toEqual(['Kept run 1.'])
   })
 
+  it('drops the error of a lost Keep once the server says it was cut off', async () => {
+    listed.slowKeep = true
+    const earlier = 'Taste Code closed during Keep. The folder was put back as it was.'
+    const now = 'Taste Code closed during Keep, before the folder was changed; nothing was kept.'
+    const show = async (over: Partial<ParallelGroup>) => {
+      listed.groups = [group([run(1), run(2)], over)]
+      await act(async () => root.render(<RunsPane active />))
+    }
+    const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
+    const keepFails = async (error: string) => {
+      await act(async () => buttons('Keep')[0]!.click())
+      await act(async () => buttons('Keep this one?')[0]!.click())
+      await act(async () => listed.keepEnds!(error))
+    }
+    // The note of an earlier Keep says nothing of why this one was refused.
+    await show({ keepNote: earlier })
+    await keepFails('The folder changed meanwhile.')
+    expect(said()).toEqual([earlier, 'The folder changed meanwhile.'])
+    await keepFails('Connection to the server was lost.')
+    expect(said()).toEqual([earlier, 'Connection to the server was lost.'])
+    await show({})
+    expect(said()).toEqual(['Connection to the server was lost.'])
+    await show({ keepNote: now })
+    expect(said()).toEqual([now])
+    // The next one is refused beside the note that is there by now.
+    await keepFails('The folder changed meanwhile.')
+    expect(said()).toEqual([now, 'The folder changed meanwhile.'])
+  })
+
   it('does not say there are no runs before they were read', async () => {
     listed.groups = []
     listed.unread = true
