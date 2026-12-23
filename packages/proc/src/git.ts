@@ -204,16 +204,17 @@ function elsewhere(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !own.test(name)))
 }
 
-/** Commands that change nothing, whatever follows them. */
+/** Commands that change nothing, whatever follows them. Not `ls-remote`: it asks another computer,
+    which may take its time. */
 const READS = new Set([
   'cat-file',
+  'check-attr',
   'check-ignore',
   'check-ref-format',
   'diff',
   'for-each-ref',
   'log',
   'ls-files',
-  'ls-remote',
   'ls-tree',
   'merge-base',
   'rev-list',
