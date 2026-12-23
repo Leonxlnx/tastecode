@@ -30,10 +30,25 @@ const DETAIL_MAX = 300
 // Wall-clock time in a time zone
 // ---------------------------------------------------------------------------
 
-/** The time zone of the computer the server runs on. */
-export function localTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone
+/** How long an answer about the computer's time zone is used before it is asked again. */
+const TIME_ZONE_KEPT_MS = 60_000
+
+/**
+ * `ask`, answered from memory for a minute. Its first answer reads the runtime's language
+ * data from disk, which took seconds on a computer busy starting up. A clock that went back,
+ * or that a sleep moved on, asks again.
+ */
+export function keptTimeZone(ask: () => string, now: () => number = Date.now): () => string {
+  let kept: { zone: string; at: number } | undefined
+  return () => {
+    const at = now()
+    if (!kept || at < kept.at || at - kept.at >= TIME_ZONE_KEPT_MS) kept = { zone: ask(), at }
+    return kept.zone
+  }
 }
+
+/** The time zone of the computer the server runs on. */
+export const localTimeZone = keptTimeZone(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
 
 type WallParts = {
   year: number
@@ -353,7 +368,8 @@ export class ScheduleBook {
   start(firstCheckDelayMs = FIRST_CHECK_DELAY_MS): void {
     if (this.#started || this.#disposed) return
     this.#started = true
-    this.#wait(firstCheckDelayMs)
+    // With nothing waiting there is nothing to look for, and no time zone to ask.
+    if (this.#earliest() !== undefined) this.#wait(firstCheckDelayMs)
   }
 
   /** Stop for good: no run starts after this, and nothing is written. */
@@ -442,6 +458,7 @@ export class ScheduleBook {
   /** Start or skip every run that is due. Resolves once their chats started. */
   async check(): Promise<void> {
     if (this.#disposed) return
+    if (this.#earliest() === undefined) return
     const now = this.#host.now()
     const zone = this.#host.timeZone()
     const due: { id: string; dueAt: number }[] = []
@@ -581,17 +598,10 @@ export class ScheduleBook {
     }
     for (const value of book.entries) {
       const parsed = StoredEntrySchema.safeParse(value)
-      if (parsed.success) {
-        const entry = parsed.data
-        const sooner =
-          entry.schedule.paused || entry.dueAt === undefined
-            ? undefined
-            : soonerDue(entry, this.#host.now(), this.#host.timeZone())
-        this.#entries.set(
-          entry.schedule.id,
-          sooner === undefined ? entry : { ...entry, dueAt: sooner },
-        )
-      } else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
+      // A time the clock or the zone has moved since is put right by the first check: asking
+      // for the zone here would hold up the start.
+      if (parsed.success) this.#entries.set(parsed.data.schedule.id, parsed.data)
+      else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
     }
   }
 
@@ -602,13 +612,19 @@ export class ScheduleBook {
     this.#arm()
   }
 
-  #arm(): void {
-    if (!this.#started || this.#disposed) return
+  /** The first time any schedule is due; undefined when none is waiting. */
+  #earliest(): number | undefined {
     let earliest: number | undefined
     for (const entry of this.#entries.values()) {
       if (entry.schedule.paused || entry.dueAt === undefined) continue
       if (earliest === undefined || entry.dueAt < earliest) earliest = entry.dueAt
     }
+    return earliest
+  }
+
+  #arm(): void {
+    if (!this.#started || this.#disposed) return
+    const earliest = this.#earliest()
     if (earliest === undefined) {
       this.#clearTimer()
       return

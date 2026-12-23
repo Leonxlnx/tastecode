@@ -10,7 +10,8 @@ import type {
 } from '@harness/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodexHistorySource } from '@harness/adapter-codex'
-import { ChatImportService, importedThreadId, openCodeChatReader } from './chat-import.js'
+import { createOpenCodeHistorySource } from '@harness/adapter-opencode/history'
+import { ChatImportService, importedThreadId, type ChatImportReader } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
 import { ProjectFolders, ProviderHistory, savedFolder } from './provider-history.js'
 import { Store } from './store.js'
@@ -36,6 +37,24 @@ function folder(name: string): string {
   const created = path.join(root, name)
   mkdirSync(created, { recursive: true })
   return created
+}
+
+/** OpenCode keeps its session, so an imported chat resumes it rather than carrying a copy. */
+function openCodeChatReader(options: { root?: string } = {}): ChatImportReader {
+  const source = createOpenCodeHistorySource(options)
+  return {
+    id: 'opencode',
+    name: 'OpenCode',
+    provider: 'opencode',
+    present: () => source.present(),
+    list: async () =>
+      (await source.list()).map((session) => ({
+        ...session,
+        provider: 'opencode',
+        resumes: true,
+      })),
+    read: (chat) => source.read(chat),
+  }
 }
 
 /** The temporary folder is inside the home folder on Windows and outside it on macOS. */

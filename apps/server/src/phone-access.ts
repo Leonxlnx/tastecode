@@ -251,7 +251,7 @@ export class PhoneAccess {
   #keys: PhoneKeyStore
   #port: number
   #host: string
-  #serverName: string
+  #serverName: string | undefined
   #interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]>
   #onConnection: (socket: PhoneLinkSocket) => void
   #onChanged: (status: PhoneAccessStatus) => void
@@ -290,9 +290,14 @@ export class PhoneAccess {
     this.#onChanged = options.onChanged
     this.#port = options.port ?? DEFAULT_PHONE_PORT
     this.#host = options.host ?? '0.0.0.0'
-    this.#serverName = options.serverName ?? computerName()
+    this.#serverName = options.serverName
     this.#interfaces = options.networkInterfaces ?? os.networkInterfaces
     this.#state = readState(this.#store.phoneAccessState())
+  }
+
+  /** Asked for when first shown or sent: the system took 1.7 s to answer on a busy start. */
+  #name(): string {
+    return (this.#serverName ??= computerName())
   }
 
   status(): PhoneAccessStatus {
@@ -302,7 +307,7 @@ export class PhoneAccess {
         enabled: false,
         listening: false,
         port: this.#port,
-        serverName: this.#serverName,
+        serverName: this.#name(),
         addresses: [],
         devices: this.#state.devices.map((device) => this.#publicDevice(device)),
       }
@@ -312,7 +317,7 @@ export class PhoneAccess {
       enabled: this.#state.enabled,
       listening: this.#listening,
       port: this.#port,
-      serverName: this.#serverName,
+      serverName: this.#name(),
       addresses: this.#listening ? phoneAddresses(this.#interfaces()) : [],
       devices: this.#state.devices.map((device) => this.#publicDevice(device)),
       ...(this.#pairing ? { pairingExpiresAt: this.#pairing.expiresAt } : {}),
@@ -357,7 +362,7 @@ export class PhoneAccess {
     this.#pairingTimer.unref()
     const payload: PhonePairingPayload = {
       v: PHONE_LINK_VERSION,
-      name: this.#serverName,
+      name: this.#name(),
       key: this.#key().publicKey.toString('base64url'),
       port: this.#port,
       hosts: addresses.map((address) => address.host).slice(0, 16),
@@ -630,7 +635,7 @@ export class PhoneAccess {
     const known = this.#state.devices.find((device) => device.publicKey === publicKey)
     if (known) {
       this.#updateDevice(known.id, { name, lastSeenAt: now })
-      return { v, ok: true, deviceId: known.id, serverName: this.#serverName }
+      return { v, ok: true, deviceId: known.id, serverName: this.#name() }
     }
     if (hello.pair === undefined) return { v, ok: false, error: 'not_paired' }
     const pairing = this.#pairing
@@ -649,7 +654,7 @@ export class PhoneAccess {
     // One code pairs one phone.
     this.#pairing = undefined
     clearTimeout(this.#pairingTimer)
-    return { v, ok: true, deviceId: device.id, serverName: this.#serverName }
+    return { v, ok: true, deviceId: device.id, serverName: this.#name() }
   }
 
   #updateDevice(id: string, patch: Partial<StoredDevice>): void {
