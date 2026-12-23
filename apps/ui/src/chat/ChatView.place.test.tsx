@@ -242,6 +242,64 @@ describe('Find while an answer streams', () => {
   })
 })
 
+describe('Find in a turn with thousands of steps', () => {
+  const frames = async (enough: () => boolean) => {
+    for (let n = 0; n < 50 && !enough(); n++) {
+      await act(async () => void vi.advanceTimersToNextFrame())
+      await wait(0)
+    }
+  }
+  const rows = () => page.querySelectorAll('.yl-tl').length
+  const steps = Array.from({ length: 400 }, (_, n) => ran(`r${n}`, `step ${n}`))
+
+  it('reads the rows once as they come in, and lets them go a few at a time', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    })
+    // happy-dom keeps an observer's callback by a weak reference: in a page this large it is
+    // collected while it is in use, and Find hears of no change any more.
+    vi.stubGlobal(
+      'WeakRef',
+      class {
+        constructor(readonly held: object) {}
+        deref() {
+          return this.held
+        }
+      },
+    )
+    await history([asked('u1', 'Go'), ...steps, said('m1', 'Done.'), ended(1)])
+    await draw()
+    // The page's own class for text, wherever it keeps what a text says.
+    let texts = Object.getPrototypeOf(document.createTextNode('')) as Text
+    while (!Object.hasOwn(texts, 'nodeValue')) texts = Object.getPrototypeOf(texts) as Text
+    const read = vi.spyOn(texts, 'nodeValue', 'get')
+    await act(async () => $('[aria-label="Find in chat"]')!.click())
+    const field = $('.yl-find__field') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        field,
+        'step 7',
+      )
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await frames(() => rows() === steps.length)
+    expect(rows()).toBe(steps.length)
+    // 7 and 70 to 79.
+    await frames(() => count()?.endsWith('/11') === true)
+    expect(count()).toMatch(/\/11$/)
+    const times = read.mock.contexts.filter((text) => (text as Text).data === 'step 39').length
+    read.mockRestore()
+    expect(times).toBeGreaterThan(0)
+    expect(times).toBeLessThanOrEqual(2)
+
+    await act(async () => $('.yl-find [aria-label="Close"]')!.click())
+    expect(rows()).toBeGreaterThan(100)
+    // The match it stood on had the work opened: that has its first and last rows still.
+    await frames(() => rows() === 40)
+    expect(rows()).toBe(40)
+  })
+})
+
 describe('a hit of the palette', () => {
   const turns = [
     asked('u1', 'login'),
