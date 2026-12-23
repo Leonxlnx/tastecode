@@ -704,6 +704,37 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
   })
 })
 
+describe('a wish for another provider', { timeout: 30_000 }, () => {
+  it('holds for its turn and what is passed on into it, not for a turn that starts so', async () => {
+    const h = harness({ otherProviders: false })
+    await h.orchestrator.listModels('opencode')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const session = h.sessions[0]!
+    session.capabilities = { ...CAPABILITIES, steer: true }
+    const start = () =>
+      callTool(h.started[0]!.options, 'start_agent', { provider: 'opencode', task: 'Review a.ts' })
+    const say = async (id: string, text: string) => {
+      await h.orchestrator.submitTurn(parent.id, text, [], {}, id)
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+    }
+
+    await say('local:1', 'Ask OpenCode to review a.ts.')
+    const failed = 'The check "lint" failed on pull request #12.'
+    await h.orchestrator.submitTurn(parent.id, failed, [], {}, `${PASSED_ON_PREFIX}2`)
+    await h.orchestrator.steerQueuedTurn(parent.id, `${PASSED_ON_PREFIX}2`)
+    await expect(start()).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
+
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    await say(`${PASSED_ON_PREFIX}3`, failed)
+    expect((await start()).error).toContain('only allowed when the user')
+  })
+})
+
 describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
   it('sends the prompt to the child and runs its finished row again', async () => {
     const h = harness()
