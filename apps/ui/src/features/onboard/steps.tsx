@@ -33,7 +33,7 @@ import { addFolder, chooseProject, useWorkspace } from '../../workspace'
 import { plainProblem } from '../../settings/problem'
 import logo from '../../assets/logo.png'
 import { installAgent, listAgent, useSetup } from '../agentset/store'
-import { offerOf, useImports } from '../imports/imports'
+import { offerOf, stillLooking, useImports } from '../imports/imports'
 import { ImportPicker, type PickerActions } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
 import { firstStartRoster, markOf } from './roster'
@@ -512,7 +512,7 @@ function useChatsView(moves: StepMoves): StepView {
     .map((choice) => choice.id)
   const [actions, setActions] = useState<PickerActions | null>(null)
   const offer = offerOf(imports)
-  const looking = !imports.known || imports.scanning
+  const looking = stillLooking(imports)
   const title = 'Bring your chats along'
   const aside = <ReadyGroup />
   const leave = () => {
@@ -534,7 +534,7 @@ function useChatsView(moves: StepMoves): StepView {
     }
   // Once the picker is up it stays up: when the chats are in, the offer is empty, but the picker
   // shows its done state in place (swapping it out here remounted the whole step's content).
-  if (offer.total === 0 && !actions && imports.job?.state !== 'running')
+  if (imports.known && offer.total === 0 && !actions && imports.job?.state !== 'running')
     return {
       title,
       aside,

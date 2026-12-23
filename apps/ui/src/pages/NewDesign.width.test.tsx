@@ -34,6 +34,7 @@ const { NewDesign } = await import('./NewDesign')
 
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel() {} })
 
 let root: Root
 let host: HTMLElement
@@ -107,6 +108,52 @@ describe('a chat page out of sight', () => {
     await act(async () => root.render(<NewDesign />))
     expect(host.querySelector('.nd')!.hasAttribute('data-wide')).toBe(true)
     expect(page('a')!.hasAttribute('data-panel-open')).toBe(false)
+  })
+})
+
+describe('a window with no room for a chat beside the panel', () => {
+  const was = window.innerWidth
+  const size = (width: number) =>
+    act(async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      window.dispatchEvent(new Event('resize'))
+    })
+  afterEach(() => size(was))
+  const shell = () => host.querySelector('.nd')!
+  const open = async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [{ page: 'chat:a', panel: { open: true, tabs: [], pane: null, wide: false } }],
+        on: 0,
+      }),
+    )
+    await size(1280)
+    await act(async () => root.render(<NewDesign />))
+  }
+
+  it('lets the panel cover the chat, and gives it back once there is room', async () => {
+    await open()
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+    // 900 px at 125 %.
+    await size(720)
+    expect(shell().getAttribute('data-chat')).toBe('hidden')
+    expect(shell().hasAttribute('data-wide')).toBe(true)
+    // Never kept as the user's own Hide chat.
+    expect(localStorage.getItem('yolren.tabs')).not.toContain('"wide":true')
+    // The smallest window at 100 % holds both, as before.
+    await size(900)
+    expect(shell().hasAttribute('data-chat')).toBe(false)
+    expect(shell().hasAttribute('data-wide')).toBe(false)
+    expect(shell().getAttribute('data-panel')).toBe('open')
+  })
+
+  it('puts the panel away when the chat is asked for', async () => {
+    await open()
+    await size(720)
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="Show chat"]')!.click())
+    expect(shell().getAttribute('data-panel')).toBe('closed')
+    expect(shell().hasAttribute('data-chat')).toBe(false)
   })
 })
 

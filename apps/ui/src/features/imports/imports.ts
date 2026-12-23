@@ -43,6 +43,10 @@ export const scanImports = () => host.send({ type: 'imports.scan' })
 export const startImport = (chats: string[]) => host.send({ type: 'imports.start', chats })
 export const stopImport = () => host.send({ type: 'imports.stop' })
 
+/** The search is under way. One that failed isn't: it says why, and Try again asks anew. */
+export const stillLooking = (imports: Pick<ImportsState, 'known' | 'scanning' | 'failed'>) =>
+  imports.scanning || (!imports.known && !imports.failed)
+
 /** A source's chats in one folder. */
 export type SourceCount = { source: ImportSource; count: number }
 

@@ -36,6 +36,7 @@ function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
   if (field.checkVisibility({ visibilityProperty: true })) {
     field.focus({ preventScroll: true })
     caretAt(endOf(field))
+    field.scrollTop = field.scrollHeight
   }
 }
 

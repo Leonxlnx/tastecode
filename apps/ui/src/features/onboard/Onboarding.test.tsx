@@ -14,6 +14,7 @@ const fake = vi.hoisted(() => ({
     chats: [] as unknown[],
     folders: [] as unknown[],
     job: undefined as unknown,
+    failed: undefined as string | undefined,
   },
   answered: 0,
   started: [] as string[][],
@@ -153,6 +154,7 @@ beforeEach(() => {
     chats: [],
     folders: [],
     job: undefined,
+    failed: undefined,
   }
   done = 0
   host = document.createElement('div')
@@ -304,6 +306,16 @@ describe('the earlier chats step', () => {
     draw()
     expect(host.textContent).toContain('Looking…')
     expect(host.textContent).not.toMatch(/\d+ chats?/)
+    expect(button('Not now')).toBeDefined()
+  })
+
+  it('hands a search that failed to the picker, which says so, instead of looking on', () => {
+    fake.imports = { ...fake.imports, known: false, failed: 'The server is busy.' }
+    state.goToStep('chats')
+    draw()
+    expect(host.textContent).not.toContain('Looking…')
+    expect(host.textContent).not.toContain('No chats from other agents')
+    expect(host.querySelector('.picker')).not.toBeNull()
     expect(button('Not now')).toBeDefined()
   })
 
