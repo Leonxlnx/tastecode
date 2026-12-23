@@ -41,7 +41,7 @@ import {
   RunningIcon,
 } from '../icons'
 import { PullRequestIcon } from '../pages/NavIcons'
-import { shipSummary, SHIP_WORDS, type ShipResult } from '../features/commit/ship'
+import { goalOf, shipSummary, SHIP_WORDS, type ShipResult } from '../features/commit/ship'
 import '../styles/features/commit.css'
 import { Tip } from '../Tip'
 import { ShipForm } from './Ship'
@@ -476,7 +476,7 @@ export function CommitBox({
         <PullRequestForm
           key="pr"
           branch={create.branch}
-          base={create.base}
+          into={goalOf(state, create.base)}
           from={pullRequestFrom(last)}
           busy={busy === 'pr'}
           blocked={running}
@@ -715,7 +715,7 @@ function Busyable({ busy, children }: { busy: boolean; children: ReactNode }) {
 /** A pull request from the pushed branch: a title, what it's about, draft or not. */
 function PullRequestForm({
   branch,
-  base,
+  into,
   from,
   busy,
   blocked,
@@ -723,7 +723,7 @@ function PullRequestForm({
   onCancel,
 }: {
   branch: string
-  base: string | undefined
+  into: string | undefined
   from: { title: string; body: string }
   busy: boolean
   blocked: boolean
@@ -761,10 +761,10 @@ function PullRequestForm({
       <div className="f-commit-route">
         <PullRequestIcon size={14} />
         <code>{branch}</code>
-        {base && (
+        {into && (
           <>
             <span>{COMMIT_WORDS.into}</span>
-            <code>{base}</code>
+            <code>{into}</code>
           </>
         )}
       </div>

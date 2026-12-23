@@ -101,6 +101,11 @@ export function onDefaultBranch(
   return branch
 }
 
+/** Where a pull request goes, in words: the branch, and the repository too when the folder's own
+    is a fork of it. */
+export const goalOf = (state: Pick<RepoState, 'into'> | null, base: string | undefined) =>
+  state?.into ? [state.into.repo, state.into.base].filter(Boolean).join(':') : base
+
 /** A branch name from a chat's title: lower case, words joined by dashes, at most 48 letters,
     nothing git refuses in a name. An empty title gives `ship`. */
 export function branchFrom(title: string | undefined): string {

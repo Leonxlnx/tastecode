@@ -240,6 +240,12 @@ describe('Transport', () => {
       1,
       (to) => to.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
     ],
+    [
+      'a pull request checked out',
+      1,
+      (to) =>
+        to.request('pullRequests.checkout', { path: '/repo', repository: 'owner/app', number: 7 }),
+    ],
     ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
     ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
     [

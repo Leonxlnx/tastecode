@@ -1,4 +1,5 @@
 import { GitError, runGit } from '@harness/proc/git'
+import { linkOf, linkSettings, parseSettings } from './branch-link.js'
 import { ownershipRefusal } from './git-ownership.js'
 
 const HEADS = 'refs/heads/'
@@ -124,13 +125,14 @@ export async function pushCheckout(
   const branch = branchOf(head)
   if (!branch) throw new Error('Check out a branch before pushing.')
 
-  const [tracking, remotes] = await Promise.all([
+  const [tracking, remotes, settings] = await Promise.all([
     git(cwd, [
       'for-each-ref',
       '--format=%(refname)%00%(push:remotename)%00%(upstream:remotename)',
       ref,
     ]),
     git(cwd, ['remote']),
+    git(cwd, linkSettings(branch)),
   ])
   const fields = tracking.stdout
     .split(/\r?\n/)
@@ -138,6 +140,25 @@ export async function pushCheckout(
     ?.split('\u0000')
   // HEAD names a branch with no commit yet.
   if (!fields) throw new Error('Commit something before pushing.')
+
+  const link = linkOf(parseSettings(settings.stdout), branch)
+  if (link.pull !== undefined) {
+    throw new Error(
+      `Only the author of pull request #${link.pull} can push to its branch. Start a new branch to push this work.`,
+    )
+  }
+  if (link.address !== undefined && link.branch !== undefined) {
+    // A fork's pull request, checked out here: its commits belong on the fork's branch, and the
+    // branch's settings, which gh wrote, already say so.
+    const name = link.repository ?? withoutCredentials(link.address)
+    const pushed = await git(
+      cwd,
+      ['push', '--end-of-options', link.address, `${ref}:${HEADS}${link.branch}`],
+      { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
+    )
+    if (pushed.code !== 0) throw pushFailure(pushed, name)
+    return { branch, remote: name }
+  }
 
   const names = remotes.stdout
     .split(/\r?\n/)
@@ -159,15 +180,16 @@ export async function pushCheckout(
     ['push', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
     { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
   )
-  if (pushed.code !== 0) {
-    if (/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)) {
-      throw new Error(
+  if (pushed.code !== 0) throw pushFailure(pushed, remote)
+  return { branch, remote }
+}
+
+function pushFailure(pushed: GitCommandResult, remote: string): Error {
+  return /\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)
+    ? new Error(
         `${remote} has commits this branch does not have. Pull them first, then push again.`,
       )
-    }
-    throw gitError(pushed, 'Git could not push the branch.')
-  }
-  return { branch, remote }
+    : gitError(pushed, 'Git could not push the branch.')
 }
 
 /**

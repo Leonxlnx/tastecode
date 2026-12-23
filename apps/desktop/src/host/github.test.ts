@@ -10,9 +10,20 @@ const tools = vi.hoisted(() => ({
   stopTool: vi.fn(),
 }))
 
-vi.mock('./tools', () => tools)
+/** What git says of a folder's remotes, by folder: `name` to address. */
+const remotes = vi.hoisted(() => new Map<string, { [name: string]: string }>())
 
-const { pullRequestDetail } = await import('./github')
+vi.mock('./tools', () => tools)
+vi.mock('@harness/proc/git', async (actual) => ({
+  ...(await actual<typeof import('@harness/proc/git')>()),
+  runGit: async (_args: string[], { cwd }: { cwd: string }) => ({
+    stdout: Object.entries(remotes.get(cwd) ?? {})
+      .map(([name, url]) => `remote.${name}.url\n${url}\u0000`)
+      .join(''),
+  }),
+}))
+
+const { listPullRequests, pullRequestDetail } = await import('./github')
 
 const GH: Tool = { file: 'gh', env: {}, shim: false }
 
@@ -24,10 +35,28 @@ const run = (name: string, conclusion: string | null, status = 'COMPLETED') => (
   detailsUrl: `https://github.com/o/r/actions/runs/1/job/${name}`,
 })
 
+/** A pull request as the searches and the detail have it, for the list's row. */
+const found = (number: number, over: object = {}) => ({
+  number,
+  title: `Change ${number}`,
+  url: `https://github.com/o/r/pull/${number}`,
+  state: 'OPEN',
+  isDraft: false,
+  updatedAt: `2026-12-13T00:00:${String(number).padStart(2, '0')}Z`,
+  additions: 3,
+  deletions: 1,
+  headRefName: 'fix',
+  baseRefName: 'main',
+  reviewDecision: 'APPROVED',
+  author: { login: 'mara' },
+  repository: { nameWithOwner: 'o/r' },
+  ...over,
+})
+
 /** The pull request GitHub's GraphQL API answers, with these check contexts on its last commit. */
-function answer(contexts: object[]): Ran {
+function answer(contexts: object[], all: { state?: string; total?: number } = {}): Ran {
   const pullRequest = {
-    url: 'https://github.com/o/r/pull/7',
+    ...found(7),
     body: '',
     createdAt: '2026-12-13T00:00:00Z',
     changedFiles: 1,
@@ -38,11 +67,22 @@ function answer(contexts: object[]): Ran {
     files: { nodes: [] },
     latestReviews: { nodes: [] },
     reviewRequests: { nodes: [] },
-    last: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: contexts } } } }] },
+    last: {
+      nodes: [
+        {
+          commit: {
+            statusCheckRollup: {
+              state: all.state ?? 'SUCCESS',
+              contexts: { totalCount: all.total ?? contexts.length, nodes: contexts },
+            },
+          },
+        },
+      ],
+    },
   }
   return {
     code: 0,
-    stdout: JSON.stringify({ data: { repository: { pullRequest } } }),
+    stdout: JSON.stringify({ data: { viewer: { login: 'mara' }, repository: { pullRequest } } }),
     stderr: '',
   }
 }
@@ -51,6 +91,195 @@ beforeEach(() => {
   tools.locate.mockReset()
   tools.runTool.mockReset()
   tools.locate.mockResolvedValue(GH)
+  remotes.clear()
+})
+
+describe('the list of pull requests', () => {
+  /** GitHub's searches by what they ask for; a missing one fails. */
+  const searches = (answers: { [asked: string]: object[] | undefined }) =>
+    tools.runTool.mockImplementation(async (_tool, args) => {
+      if (args[1] === 'user') return { code: 0, stdout: 'you\n', stderr: '' }
+      const q = args.find((arg) => arg.startsWith('q='))!
+      const nodes = Object.entries(answers).find(([asked]) => q.includes(asked))?.[1]
+      return nodes
+        ? { code: 0, stdout: JSON.stringify({ data: { search: { nodes } } }), stderr: '' }
+        : { code: 1, stdout: '', stderr: 'gh: HTTP 502' }
+    })
+
+  it('still has one you reviewed, which GitHub no longer asks you to review', async () => {
+    searches({
+      'is:open author:@me': [found(1, { author: { login: 'you' } })],
+      'review-requested:@me': [found(2)],
+      'reviewed-by:@me': [found(2), found(3)],
+      'is:closed author:@me': [],
+    })
+    const list = await listPullRequests([])
+    expect(list.prs.map(({ number, mine, reviewing }) => ({ number, mine, reviewing }))).toEqual([
+      { number: 3, mine: false, reviewing: false },
+      { number: 2, mine: false, reviewing: true },
+      { number: 1, mine: true, reviewing: false },
+    ])
+  })
+
+  it('is there when only that search fails', async () => {
+    searches({
+      'is:open author:@me': [found(1)],
+      'review-requested:@me': [],
+      'is:closed author:@me': [],
+    })
+    expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
+  })
+
+  it('has the rest when GitHub keeps some back, as an organization with its own sign-in does', async () => {
+    // gh prints what it got and exits with 1 when any part of a query was refused (2.83.2).
+    const partly = (nodes: (object | null)[]): Ran => ({
+      code: 1,
+      stdout: JSON.stringify({
+        data: { search: { nodes } },
+        errors: [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML.' }],
+      }),
+      stderr: 'gh: Resource protected by organization SAML.',
+    })
+    tools.runTool.mockImplementation(async (_tool, args) =>
+      args[1] === 'user'
+        ? { code: 0, stdout: 'you\n', stderr: '' }
+        : partly(args.some((arg) => arg.includes('is:open author:@me')) ? [null, found(1)] : []),
+    )
+    expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
+  })
+
+  it('says why when GitHub refused all of it', async () => {
+    tools.runTool.mockImplementation(async (_tool, args) =>
+      args[1] === 'user'
+        ? { code: 0, stdout: 'you\n', stderr: '' }
+        : {
+            code: 1,
+            stdout: JSON.stringify({
+              data: null,
+              errors: [{ message: 'API rate limit exceeded' }],
+            }),
+            stderr: 'gh: API rate limit exceeded',
+          },
+    )
+    expect(await listPullRequests([])).toMatchObject({
+      state: 'failed',
+      error: 'API rate limit exceeded',
+    })
+  })
+
+  describe('says where each is opened here', () => {
+    /** The folder each of these comes with, in a list of all of them. */
+    const placed = async (nodes: object[], parents: { [fork: string]: string } = {}) => {
+      const asked: string[] = []
+      tools.runTool.mockImplementation(async (_tool, args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'you\n', stderr: '' }
+        const query = args.find((arg) => arg.startsWith('query='))!
+        if (query.includes('parent')) {
+          const value = (key: string) =>
+            args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1)
+          const data: { [alias: string]: object | null } = {}
+          for (let at = 0; value(`o${at}`) !== undefined; at += 1) {
+            const repo = `${value(`o${at}`)}/${value(`n${at}`)}`
+            asked.push(repo)
+            data[`r${at}`] = {
+              parent: parents[repo] ? { nameWithOwner: parents[repo] } : null,
+            }
+          }
+          return { code: 0, stdout: JSON.stringify({ data }), stderr: '' }
+        }
+        const all = args.some((arg) => arg.includes('is:open author:@me')) ? nodes : []
+        return { code: 0, stdout: JSON.stringify({ data: { search: { nodes: all } } }), stderr: '' }
+      })
+      const { prs } = await listPullRequests([...remotes.keys()])
+      return { asked, folders: prs.map((pr) => pr.folder) }
+    }
+    const org = (over: object = {}) =>
+      found(1, {
+        url: 'https://github.com/Org/Project/pull/1',
+        repository: { nameWithOwner: 'Org/Project' },
+        ...over,
+      })
+
+    it('by its repository, as origin before any other remote', async () => {
+      remotes.set('fork', {
+        origin: 'https://github.com/you/project.git',
+        upstream: 'git@github.com:org/project.git',
+      })
+      expect((await placed([org()])).folders).toEqual(['fork'])
+      remotes.set('own', { origin: 'https://github.com/org/project' })
+      expect(await placed([org()])).toEqual({ asked: [], folders: ['own'] })
+    })
+
+    it('by the fork it comes from', async () => {
+      remotes.set('fork', { origin: 'https://github.com/you/project-one.git' })
+      const mine = org({ headRepository: { nameWithOwner: 'You/Project-One' } })
+      expect(await placed([mine])).toEqual({ asked: [], folders: ['fork'] })
+    })
+
+    it('by a fork of its repository, asked of GitHub once', async () => {
+      remotes.set('other', { origin: 'https://github.com/you/other.git' })
+      remotes.set('fork', { origin: 'https://github.com/you/project-two.git' })
+      const parents = { 'you/project-two': 'Org/Project' }
+      const theirs = org({ headRepository: { nameWithOwner: 'mara/project' } })
+      expect(await placed([theirs], parents)).toEqual({
+        asked: ['you/other', 'you/project-two'],
+        folders: ['fork'],
+      })
+      expect(await placed([theirs], parents)).toEqual({ asked: [], folders: ['fork'] })
+    })
+
+    it('not at all when no folder has to do with it', async () => {
+      remotes.set('elsewhere', { origin: 'https://gitlab.com/org/project.git' })
+      expect(await placed([org()])).toEqual({ asked: [], folders: [undefined] })
+    })
+  })
+})
+
+describe('one pull request', () => {
+  it('comes with its row, so its page needs no list that has it', async () => {
+    tools.runTool.mockResolvedValue(answer([run('build', 'FAILURE')], { state: 'FAILURE' }))
+    const { row } = await pullRequestDetail('o/r', 7)
+    expect(row).toEqual({
+      url: 'https://github.com/o/r/pull/7',
+      number: 7,
+      title: 'Change 7',
+      repo: 'o/r',
+      author: 'mara',
+      state: 'open',
+      updated: Date.parse('2026-12-13T00:00:07Z'),
+      branch: 'fix',
+      base: 'main',
+      added: 3,
+      removed: 1,
+      review: 'approved',
+      checks: 'failing',
+      mine: true,
+      reviewing: false,
+    })
+  })
+
+  it('is there without the part GitHub keeps back', async () => {
+    tools.runTool.mockResolvedValue({
+      ...answer([run('build', 'SUCCESS')]),
+      code: 1,
+      stderr: 'gh: Your token has not been granted the required scopes',
+    })
+    expect(await pullRequestDetail('o/r', 7)).toMatchObject({
+      row: { number: 7 },
+      detail: { rollup: 'passing' },
+    })
+  })
+
+  it('says why when GitHub gives nothing of it', async () => {
+    tools.runTool.mockResolvedValue({
+      code: 1,
+      stdout: JSON.stringify({ data: { viewer: { login: 'mara' }, repository: null } }),
+      stderr: "gh: Could not resolve to a Repository with the name 'o/r'.",
+    })
+    expect(await pullRequestDetail('o/r', 7)).toEqual({
+      error: "Could not resolve to a Repository with the name 'o/r'.",
+    })
+  })
 })
 
 describe('pull request detail checks', () => {
@@ -65,6 +294,17 @@ describe('pull request detail checks', () => {
       { name: 'build', state: 'passing' },
     ])
     expect(detail?.checks[0]?.url).toBe('https://github.com/o/r/actions/runs/1/job/test')
+  })
+
+  it('says what all checks come to when there are more than one answer holds', async () => {
+    const first = Array.from({ length: 100 }, (_, at) => run(`matrix-${at}`, 'SUCCESS'))
+    tools.runTool.mockResolvedValue(answer(first, { state: 'FAILURE', total: 140 }))
+    const { detail } = await pullRequestDetail('o/r', 7)
+    expect(detail?.checks).toHaveLength(100)
+    expect(detail?.checksTotal).toBe(140)
+    expect(detail?.rollup).toBe('failing')
+    const asked = tools.runTool.mock.calls[0]![1].find((arg) => arg.startsWith('query='))
+    expect(asked).toMatch(/statusCheckRollup \{ state contexts\(first: 100\) \{ totalCount/)
   })
 
   it('reads every finished conclusion the way the server summary folds it', async () => {

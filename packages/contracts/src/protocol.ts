@@ -1877,6 +1877,19 @@ export const methods = {
     result: PullRequestCreateResultSchema,
   },
   /**
+   * Put a pull request's branch into a project folder (`gh pr checkout`), from
+   * a fork too. Refused while a chat works in that folder. `branch` is the
+   * local branch gh made or switched to. Older servers answer `unknown method`.
+   */
+  'pullRequests.checkout': {
+    params: z.object({
+      path: z.string().min(1),
+      repository: GitHubRepositoryNameSchema,
+      number: z.number().int().positive(),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Load a repository file or upload embedded as an image. The
    * renderer has no GitHub session, so the server fetches the bytes through
    * the authenticated CLI and private repositories render like public ones.

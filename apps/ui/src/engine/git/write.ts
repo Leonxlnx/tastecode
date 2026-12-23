@@ -103,7 +103,9 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   const github = checkout.reason ? GITHUB[checkout.reason] : undefined
   if (!checkout.branch || (checkout.reason && NO_BRANCH.has(checkout.reason)))
     return github ? { github } : {}
-  const { branch, upstream, ahead = 0, repository, defaultBranch } = checkout
+  const { branch, upstream, ahead = 0, repository, defaultBranch, target } = checkout
+  // A fork's pull requests go where it was forked from.
+  const base = target ? target.defaultBranch : defaultBranch
   const pr = checkout.available && checkout.pullRequest ? checkout.pullRequest : undefined
   // A branch never pushed is published to origin, which only a GitHub checkout is known to
   // have; another host needs its first push from a terminal.
@@ -126,7 +128,8 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   return {
     branch,
     ...(push ? { push } : {}),
-    ...(canCreate ? { create: { branch, ...(defaultBranch ? { base: defaultBranch } : {}) } } : {}),
+    ...(canCreate ? { create: { branch, ...(base ? { base } : {}) } } : {}),
+    ...(target ? { into: { repo: target.repository, ...(base ? { base } : {}) } } : {}),
     ...(pr ? { pr: pullRequestOf(pr) } : {}),
     ...(github ? { github } : {}),
     ...(defaultBranch ? { defaultBranch } : {}),

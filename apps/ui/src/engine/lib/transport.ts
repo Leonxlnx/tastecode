@@ -167,6 +167,7 @@ function checkoutsWaitedFor(method: MethodName, params: unknown): number {
       return isolate === true || baseRef !== undefined ? 1 : 0
     }
     case 'workspace.switchBranch':
+    case 'pullRequests.checkout':
     case 'thread.discardWorktree':
     case 'runGroups.removeCheckout':
       return 1

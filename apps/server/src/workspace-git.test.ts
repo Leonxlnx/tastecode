@@ -209,6 +209,42 @@ describe('pushing a checkout', () => {
     expect(git(work, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/started-from-main')
   })
 
+  it("pushes a fork's pull request to the branch it came from, as gh left it set", async () => {
+    const { root, work, remote } = await checkout()
+    const fork = path.join(root, 'fork.git')
+    git(root, 'init', '-q', '--bare', '-b', 'main', fork)
+    // gh names the branch owner/main when the fork's is called like the default branch.
+    git(work, 'switch', '-q', '-c', 'mara/main')
+    for (const [key, value] of [
+      ['remote', fork],
+      ['pushRemote', fork],
+      ['merge', 'refs/heads/main'],
+    ] as const)
+      git(work, 'config', `branch.mara/main.${key}`, value)
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'for mara')
+
+    expect(await pushCheckout(work)).toEqual({ branch: 'mara/main', remote: fork })
+
+    expect(git(fork, 'rev-parse', 'refs/heads/main')).toBe(git(work, 'rev-parse', 'HEAD'))
+    // Nothing of it on origin, and the next pull still comes from the fork.
+    expect(git(remote, 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/main')
+    expect(git(work, 'config', 'branch.mara/main.remote')).toBe(fork)
+  })
+
+  it("refuses a pull request's branch only its author can push to", async () => {
+    const { work, remote } = await checkout()
+    git(work, 'switch', '-q', '-c', 'fix.a+b')
+    git(work, 'config', 'branch.fix.a+b.remote', 'origin')
+    git(work, 'config', 'branch.fix.a+b.pushRemote', 'origin')
+    git(work, 'config', 'branch.fix.a+b.merge', 'refs/pull/12/head')
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'work')
+
+    await expect(pushCheckout(work)).rejects.toThrow(
+      'Only the author of pull request #12 can push to its branch. Start a new branch to push this work.',
+    )
+    expect(git(remote, 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/main')
+  })
+
   it('never forces over commits the checkout does not have', async () => {
     const { root, work, remote } = await checkout()
     const other = path.join(root, 'other')

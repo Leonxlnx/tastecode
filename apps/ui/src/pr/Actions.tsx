@@ -11,8 +11,9 @@
  * nothing here (the page says it). More holds the rest: draft or ready, update the branch,
  * run the checks again, merge by itself, close.
  *
- * Everything is TasteCode's server's (engine/prs): read when the page opens and again after
- * each change; a merge, an auto-merge and a review are bound to the head commit read here.
+ * Everything is TasteCode's server's (engine/prs): read each time the page is and again after
+ * each change; a merge is bound to the head commit there was when its question was asked, an
+ * auto-merge and a review to the one read here.
  * What happened is said in the page's own notice; why something didn't is a line under the
  * card. Shown only with the engine, and only once the server has answered.
  */
@@ -26,6 +27,11 @@ import { ChevronIcon, DotsIcon, PullRequestIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
 
 type Known = { key: string; state?: PrState; error?: string }
+
+/** Its base holds it back (a review or check it requires, or commits it lacks): there is
+    something for Merge when ready to wait for. Waiting solves no conflicts. */
+const waits = (state: PrState) =>
+  (state.merge === 'blocked' || state.merge === 'behind') && state.mergeable !== 'conflicts'
 
 /** What the line says and offers, for where the pull request stands. */
 type Line = {
@@ -107,21 +113,30 @@ function lineOf(state: PrState, method: PrMergeMethod, repo: string): Line {
 
 export function PrActions({
   pr,
+  reads,
   onSay,
   onChanged,
+  onRefused,
 }: {
   pr: PullRequest
+  /** Counts the page's reads: with each, what can be done is read again. */
+  reads: number
   /** The page's notice: what happened. */
   onSay: (text: string) => void
   /** Something changed on GitHub: the page reads its list again. */
   onChanged?: (() => void) | undefined
+  /** GitHub refused: it isn't as the page shows it. */
+  onRefused?: (() => void) | undefined
 }) {
   const key = `${pr.repo}#${pr.number}`
   const [known, setKnown] = useState<Known | null>(null)
-  const [fresh, setFresh] = useState(0)
+  const [asks, setAsks] = useState(0)
+  /** The next read goes past the server's short cache. */
+  const fresh = useRef(false)
   const [method, setMethod] = useState<PrMergeMethod | null>(null)
-  // The merge's question, in place: asked, or being done.
-  const [ask, setAsk] = useState<'ask' | 'busy' | null>(null)
+  // The merge's question, in place: asked, or being done. `head`: what it was asked about, so
+  // commits that come while it is up are never merged unseen.
+  const [ask, setAsk] = useState<{ head: string; busy: boolean } | null>(null)
   const [doing, setDoing] = useState<string | null>(null)
   const [error, setError] = useState<{ key: string; text: string } | null>(null)
   const [menu, setMenu] = useState<{ which: 'method' | 'more'; fromKeys: boolean } | null>(null)
@@ -131,13 +146,21 @@ export function PrActions({
   useEffect(() => {
     if (!real()) return
     let live = true
-    void readPr(pr.repo, pr.number, fresh > 0).then((answer) => {
-      if (live) setKnown({ key, ...answer })
+    const past = fresh.current
+    fresh.current = false
+    void readPr(pr.repo, pr.number, past).then((answer) => {
+      // An answer missed takes nothing away: what was read last still stands, and GitHub
+      // refuses what no longer does.
+      if (live) setKnown((was) => (!answer.state && was?.state ? was : { key, ...answer }))
     })
     return () => {
       live = false
     }
-  }, [key, pr.repo, pr.number, pr.updated, fresh])
+  }, [key, pr.repo, pr.number, reads, asks])
+  const again = () => {
+    fresh.current = true
+    setAsks((n) => n + 1)
+  }
 
   const mine = known?.key === key ? known : null
   if (!real() || !mine) return null
@@ -149,7 +172,14 @@ export function PrActions({
         <h3 className="yl-prd__heading">Merge</h3>
         <p className="f-git-pr-error" role="alert">
           {mine.error}
-          <button className="yl-set__btn" onClick={() => setFresh((at) => at + 1)}>
+          <button
+            className="yl-set__btn"
+            onClick={() => {
+              again()
+              // Details and Review had no answer either: the page reads again, and they with it.
+              onChanged?.()
+            }}
+          >
             Try again
           </button>
         </p>
@@ -161,26 +191,28 @@ export function PrActions({
   const chosen: PrMergeMethod =
     method && state.methods.includes(method) ? method : (state.methods[0] ?? 'merge')
   const line = lineOf(state, chosen, pr.repo)
-  const busy = doing !== null || ask === 'busy'
+  const busy = doing !== null || ask?.busy === true
 
   const run = async (action: PrAction, what: string) => {
     setDoing(what)
     setError(null)
     const done = await actOnPr(pr.repo, pr.number, action)
     setDoing(null)
+    // Refused too: it has commits, conflicts or a state this page doesn't know of, and asked
+    // about the old ones again it would be refused again.
+    again()
     if (!done.ok) {
       setError({ key, text: done.error ?? 'That didn’t work.' })
-      return false
+      onRefused?.()
+      return
     }
     if (done.message) onSay(done.message)
-    setFresh((at) => at + 1)
     onChanged?.()
-    return true
   }
 
-  const merge = async () => {
-    setAsk('busy')
-    await run({ type: 'merge', method: chosen, head: state.head }, 'merge')
+  const merge = async (head: string) => {
+    setAsk({ head, busy: true })
+    await run({ type: 'merge', method: chosen, head }, 'merge')
     setAsk(null)
   }
 
@@ -198,13 +230,16 @@ export function PrActions({
               { id: 'update', label: 'Update branch', icon: <BranchIcon /> },
             ]
           : []),
-        ...(state.failing > 0
+        // GitHub lets only those with write access start checks.
+        ...(state.canPush && state.failing > 0
           ? [{ id: 'rerun-failed', label: 'Run failed checks again', icon: <RefreshIcon /> }]
           : []),
-        ...(state.checks > 0
+        ...(state.canPush && state.checks > 0
           ? [{ id: 'rerun', label: 'Run all checks again', icon: <RefreshIcon /> }]
           : []),
-        ...(state.canPush && !state.draft
+        // Only while its base holds it back: GitHub merges a pull request that lacks nothing at
+        // once, and that is Merge's to ask about.
+        ...(state.canPush && !state.draft && (state.autoMerge || waits(state))
           ? [
               {
                 id: 'auto',
@@ -315,7 +350,7 @@ export function PrActions({
                   data-ink=""
                   disabled={busy}
                   aria-expanded={ask !== null}
-                  onClick={() => setAsk('ask')}
+                  onClick={() => setAsk({ head: state.head, busy: false })}
                 >
                   Merge
                 </button>
@@ -341,22 +376,18 @@ export function PrActions({
                   {state.deletesBranch ? ` ${state.branch} is deleted after.` : ''}
                 </p>
                 <div className="yl-cm__confirm-actions">
-                  <button
-                    className="yl-cm__btn"
-                    disabled={ask === 'busy'}
-                    onClick={() => setAsk(null)}
-                  >
+                  <button className="yl-cm__btn" disabled={busy} onClick={() => setAsk(null)}>
                     Cancel
                   </button>
                   <button
                     className="yl-cm__btn yl-cm__btn--ink"
-                    disabled={ask === 'busy'}
-                    aria-label={ask === 'busy' ? 'Merging…' : undefined}
-                    data-busy={ask === 'busy' ? '' : undefined}
-                    onClick={() => void merge()}
+                    disabled={busy}
+                    aria-label={ask?.busy ? 'Merging…' : undefined}
+                    data-busy={ask?.busy ? '' : undefined}
+                    onClick={() => ask && void merge(ask.head)}
                   >
                     <span className="yl-cm__btn-text">Merge</span>
-                    {ask === 'busy' && <RunningIcon kind="chase" />}
+                    {ask?.busy && <RunningIcon kind="chase" />}
                   </button>
                 </div>
               </div>

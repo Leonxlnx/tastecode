@@ -144,6 +144,28 @@ describe('stateOf: what the branch can do next', () => {
     expect(stateOf(checkout({ ahead: 1 })).create).toBeUndefined()
     expect(stateOf(checkout({ branch: 'main', upstream: 'origin/main' })).create).toBeUndefined()
     expect(stateOf(checkout({ upstream: 'fork/feature' })).create).toBeUndefined()
+    // A fork's checked out branch belongs to a pull request that is there.
+    expect(stateOf(checkout({ upstream: 'mara:feature' })).create).toBeUndefined()
+  })
+
+  it('opens a fork’s where it was forked from', () => {
+    const fork = checkout({ target: { repository: 'org/app', defaultBranch: 'next' } })
+    expect(stateOf(fork)).toMatchObject({
+      defaultBranch: 'main',
+      create: { branch: 'feature', base: 'next' },
+      into: { repo: 'org/app', base: 'next' },
+    })
+    // Its default branch isn't known: never the fork's own in its place.
+    const unsure = stateOf(checkout({ target: { repository: 'org/app' } }))
+    expect(unsure.create).toEqual({ branch: 'feature' })
+    expect(unsure.into).toEqual({ repo: 'org/app' })
+  })
+
+  it('pushes to a checked out pull request’s own branch', () => {
+    expect(stateOf(checkout({ upstream: 'mara:feature', ahead: 2 })).push).toEqual({
+      ahead: 2,
+      upstream: 'mara:feature',
+    })
   })
 
   it('without gh, or signed out, pushes but opens no pull request', () => {

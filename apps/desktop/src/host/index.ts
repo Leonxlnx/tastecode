@@ -38,7 +38,6 @@ import {
 import { simulatorInputs } from './sim-input'
 import { addServer, createSkill, listServers, listSkills, removeServer } from './connect'
 import {
-  checkoutPullRequest,
   githubStatus,
   listPullRequests,
   pullRequestDetail,
@@ -398,15 +397,8 @@ function serve(port: MessagePortMain): void {
         const folders = Array.isArray(message.folders)
           ? message.folders.filter((one): one is string => typeof one === 'string' && isFolder(one))
           : []
-        void listPullRequests(folders).then((list) => send({ type: 'prs.list', ...list }))
-        break
-      }
-      case 'prs.checkout': {
-        const { id, cwd, repo, number } = message
-        if (typeof cwd !== 'string' || !isFolder(cwd)) break
-        void checkoutPullRequest(cwd, String(repo), Number(number)).then((error) =>
-          send({ type: 'prs.done', id, ok: !error, ...(error ? { error } : {}) }),
-        )
+        const { id } = message
+        void listPullRequests(folders).then((list) => send({ type: 'prs.list', id, ...list }))
         break
       }
       case 'prs.detail': {
