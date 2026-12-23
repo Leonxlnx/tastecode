@@ -27,8 +27,8 @@ export const PAPER: BuiltInSource = {
       colors: {
         ...BANDS.dark,
         sidebar: '#14161b',
-        selected: '#3a2b2e',
-        bubble: '#46302f',
+        selected: '#40292f',
+        bubble: '#4f2e33',
         tray: '#23262d',
       },
       wallpaper: { ...WALLPAPER, still: '#1d2026', shade: 30 },
@@ -98,10 +98,14 @@ vec3 paint(vec2 uv, vec2 px, float t) {
 
   float fall = smoothstep(1.0, 0.36, reach) * smoothstep(0.26, 0.62, uv.x + 0.22 * uv.y);
   float pass = 0.94 + 0.06 * sin(t * 0.13);
-  // The shadow is the sky's blue, the light the sun's; by night it is a street lamp that comes in.
-  vec3 cool = dark ? base * vec3(0.70, 0.72, 0.78) : mix(base, vec3(0.62, 0.68, 0.87), 0.40);
-  vec3 warm = dark ? mix(base, vec3(1.0, 0.66, 0.52), 0.34) : mix(base, vec3(1.0, 0.955, 0.915), 0.85);
-  return mix(base, mix(cool, warm, sun * pass), fall);
+  // By day the wall is white and the shadow the sky's blue; by night the last red of the sun comes
+  // in. Where one turns into the other the light is a little warmer.
+  vec3 cool = dark ? base * vec3(0.68, 0.70, 0.82) : mix(base, vec3(0.50, 0.60, 0.92), 0.34);
+  vec3 lit = dark ? mix(base, mix(vec3(0.98, 0.40, 0.36), vec3(0.62, 0.25, 0.50), reach), 0.46) : vec3(1.0);
+  float rim = 4.0 * sun * (1.0 - sun);
+  vec3 wall = mix(cool, lit, sun * pass);
+  wall = mix(wall, dark ? vec3(0.98, 0.52, 0.40) : vec3(1.0, 0.74, 0.70), rim * (dark ? 0.10 : 0.26));
+  return mix(base, wall, fall);
 }
 `,
 }
