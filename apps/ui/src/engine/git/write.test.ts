@@ -425,6 +425,21 @@ describe('the repo.* messages against the server', () => {
     })
   })
 
+  it('names the repository the form showed for a fork’s pull request', async () => {
+    const { ask, calls } = engine({
+      'pullRequests.create': () => ({
+        repository: 'org/app',
+        number: 12,
+        url: 'https://github.com/org/app/pull/12',
+      }),
+    })
+    const input = { title: 'Add the thing', body: 'Why', draft: false, base: 'next' }
+    await ask({ type: 'repo.pr', id: 'o1', path: 'E:/work/app', ...input, repo: 'org/app' })
+    expect(calls('pullRequests.create')).toEqual([
+      { projectPath: 'E:/work/app', ...input, repository: 'org/app' },
+    ])
+  })
+
   it('drafts a message with the background model', async () => {
     const { ask } = engine({
       'backgroundModel.generateCommitMessage': () => ({ message: 'fix: keep the thing' }),

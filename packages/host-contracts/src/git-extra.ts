@@ -63,7 +63,9 @@ export type RepoClientMessage =
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
   | { type: 'repo.push'; id: string; path: string; inChat?: string }
-  /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
+  /** Opens a pull request from the pushed branch. `repo`: where the form said it goes when that
+      isn't the folder's own repository (`into`); it is never opened anywhere else. Answered by
+      `repo.opened`. */
   | {
       type: 'repo.pr'
       id: string
@@ -73,6 +75,7 @@ export type RepoClientMessage =
       body: string
       draft: boolean
       base?: string
+      repo?: string
     }
 
 /** Engine → window. `error`: what didn't happen, in words to show. */

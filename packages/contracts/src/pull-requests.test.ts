@@ -269,6 +269,8 @@ describe('checkout pull-request contracts', () => {
     expect(create.params.parse(params)).toEqual(params)
     const { base: _base, ...withoutBase } = params
     expect(create.params.parse(withoutBase).base).toBeUndefined()
+    const named = { ...params, repository: 'owner/app' }
+    expect(create.params.parse(named)).toEqual(named)
     for (const change of [
       { title: '' },
       { title: '   ' },
@@ -277,6 +279,7 @@ describe('checkout pull-request contracts', () => {
       { base: '' },
       { base: '--force' },
       { base: 'two words' },
+      { repository: '--force' },
       { draft: undefined },
     ])
       expect(create.params.safeParse({ ...params, ...change }).success).toBe(false)

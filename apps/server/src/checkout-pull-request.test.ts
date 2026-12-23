@@ -665,7 +665,7 @@ describe('a checkout whose origin is a fork', () => {
 
   it('opens new ones in the original, from the fork, into its default branch', async () => {
     const { lookups, run } = github()
-    expect(await lookups.create('/p', request)).toMatchObject({
+    expect(await lookups.create('/p', { ...request, repository: 'Org/Project' })).toMatchObject({
       repository: 'org/project',
       number: 71,
     })
@@ -677,6 +677,27 @@ describe('a checkout whose origin is a fork', () => {
         '--base=develop',
       ]),
     )
+  })
+
+  it('opens none anywhere the user was not told of', async () => {
+    const opened = (run: GhRunner) =>
+      vi.mocked(run).mock.calls.some(([args]) => args[1] === 'create')
+    // The form was drawn before GitHub said that it is a fork: it named no other repository.
+    const fork = github()
+    await expect(fork.lookups.create('/p', { ...request, base: 'main' })).rejects.toThrow(
+      'This pull request would go to org/project, not to Leonxlnx/personalharness. Nothing was opened.',
+    )
+    expect(opened(fork.run)).toBe(false)
+    // What the form shows next has it.
+    expect(await fork.lookups.forCheckout('/p', true)).toMatchObject({
+      target: { repository: 'org/project', defaultBranch: 'develop' },
+    })
+    // Nor the other way round.
+    const own = github({ fork: () => NO_FORK })
+    await expect(
+      own.lookups.create('/p', { ...request, repository: 'org/project' }),
+    ).rejects.toThrow('would go to Leonxlnx/personalharness, not to org/project')
+    expect(opened(own.run)).toBe(false)
   })
 
   it('opens none while GitHub does not say whether it is one', async () => {
@@ -699,6 +720,25 @@ describe('a checkout whose origin is a fork', () => {
         target: { repository: 'org/project' },
       }),
     )
+  })
+
+  it('has that in a fresh read there, which Ship asks for as its form opens', async () => {
+    const { lookups } = github({}, { branch: 'main' })
+    expect(await lookups.forCheckout('/p', true)).toMatchObject({
+      target: { repository: 'org/project', defaultBranch: 'develop' },
+    })
+    const silent = github(
+      {
+        fork: () => {
+          throw new Error('HTTP 502')
+        },
+      },
+      { branch: 'main' },
+    )
+    expect(await silent.lookups.forCheckout('/p', true)).toMatchObject({
+      available: true,
+      branch: 'main',
+    })
   })
 
   it('looks again after an action on the pull request in the original', async () => {

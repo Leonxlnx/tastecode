@@ -408,6 +408,11 @@ export const PullRequestCreateSchema = z.object({
   body: z.string().max(1_000_000),
   /** Target branch. Absent means the repository's default branch. */
   base: BranchNameSchema.optional(),
+  /**
+   * The repository the user was told it opens in. Absent means the checkout's
+   * own. When it would go elsewhere (`target` above), nothing is opened.
+   */
+  repository: GitHubRepositoryNameSchema.optional(),
   draft: z.boolean(),
 })
 export type PullRequestCreate = z.infer<typeof PullRequestCreateSchema>

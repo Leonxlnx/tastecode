@@ -309,6 +309,7 @@ export function CommitBox({
         ...place,
         ...input,
         ...(create.base ? { base: create.base } : {}),
+        ...(state?.into ? { repo: state.into.repo } : {}),
       }),
       'repo.opened',
     )
@@ -546,6 +547,10 @@ export function CommitBox({
                     setError(null)
                     setDone(null)
                     setShipping(true)
+                    // The form says where the pull request goes: the server finds that out now
+                    // if it hasn't yet.
+                    fresh.current = true
+                    setReads((n) => n + 1)
                   }}
                 >
                   {SHIP_WORDS.ship}
