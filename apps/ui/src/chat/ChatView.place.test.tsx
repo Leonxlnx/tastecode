@@ -59,12 +59,16 @@ const ran = (id: string, detail: string, full?: string): ChatItem => ({
   state: 'done',
   ...(full ? { full } : {}),
 })
-const ended = (n: number): ChatItem => ({
+const ended = (n: number, files = 0): ChatItem => ({
   id: `turn:t${n}`,
   kind: 'turn',
   state: 'done',
   ms: 1000,
-  files: [],
+  files: Array.from({ length: files }, (_, at) => ({
+    path: `src/file-${at}.ts`,
+    added: 1,
+    removed: 0,
+  })),
 })
 
 let root: Root | null = null
@@ -240,6 +244,123 @@ describe('Find while an answer streams', () => {
   })
 })
 
+describe('Find in a turn with thousands of steps', () => {
+  const frames = async (enough: () => boolean) => {
+    for (let n = 0; n < 50 && !enough(); n++) {
+      await act(async () => void vi.advanceTimersToNextFrame())
+      await wait(0)
+    }
+  }
+  const rows = () => page.querySelectorAll('.yl-tl').length
+  const steps = Array.from({ length: 400 }, (_, n) => ran(`r${n}`, `step ${n}`))
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    })
+    // happy-dom keeps an observer's callback by a weak reference: in a page this large it is
+    // collected while it is in use, and Find hears of no change any more.
+    vi.stubGlobal(
+      'WeakRef',
+      class {
+        constructor(readonly held: object) {}
+        deref() {
+          return this.held
+        }
+      },
+    )
+  })
+
+  it.each([
+    ['m1', 'The zebra I meant', '2/3'],
+    // There from the start, with rows still to come in above it.
+    ['m2', 'Done, zebra.', '3/3'],
+  ])('goes to the message a hit of the palette names (%s)', async (item, words, place) => {
+    await history([
+      asked('u1', 'Go'),
+      ran('r-first', 'zebra in the first step'),
+      ...steps.slice(0, 100),
+      said('m1', 'The zebra I meant'),
+      ...steps.slice(100, 200),
+      said('m2', 'Done, zebra.'),
+      ended(1),
+    ])
+    await draw()
+    await act(async () => askFind('c1', 'zebra', item, 't1'))
+    // Frames that take long: more time than it waits for a message that doesn't have the words.
+    for (let n = 0; n < 12; n++) {
+      await act(async () => void vi.advanceTimersToNextFrame())
+      await wait(120)
+    }
+    expect(current()?.startContainer.nodeValue).toBe(words)
+    expect(count()).toBe(place)
+  })
+
+  it('goes to the first match of the turn where a hit names a message that is not drawn', async () => {
+    await history([
+      asked('u1', 'Go'),
+      ...steps,
+      ran('r-last', 'the only zebra'),
+      said('m1', 'Done.'),
+      ended(1),
+    ])
+    await draw()
+    await act(async () => askFind('c1', 'zebra', 'gone', 't1'))
+    await frames(() => count() === '1/1')
+    await wait(400)
+    expect(current()?.startContainer.nodeValue).toBe('the only zebra')
+  })
+
+  it('reads the rows once as they come in, and lets them go a few at a time', async () => {
+    await history([asked('u1', 'Go'), ...steps, said('m1', 'Done.'), ended(1)])
+    await draw()
+    // The page's own class for text, wherever it keeps what a text says.
+    let texts = Object.getPrototypeOf(document.createTextNode('')) as Text
+    while (!Object.hasOwn(texts, 'nodeValue')) texts = Object.getPrototypeOf(texts) as Text
+    const read = vi.spyOn(texts, 'nodeValue', 'get')
+    await act(async () => $('[aria-label="Find in chat"]')!.click())
+    const field = $('.yl-find__field') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        field,
+        'step 7',
+      )
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await frames(() => rows() === steps.length)
+    expect(rows()).toBe(steps.length)
+    // 7 and 70 to 79.
+    await frames(() => count()?.endsWith('/11') === true)
+    expect(count()).toMatch(/\/11$/)
+    const times = read.mock.contexts.filter((text) => (text as Text).data === 'step 39').length
+    read.mockRestore()
+    expect(times).toBeGreaterThan(0)
+    expect(times).toBeLessThanOrEqual(2)
+
+    await act(async () => $('.yl-find [aria-label="Close"]')!.click())
+    expect(rows()).toBeGreaterThan(100)
+    // The match it stood on had the work opened: that has its first and last rows still.
+    await frames(() => rows() === 40)
+    expect(rows()).toBe(40)
+  })
+})
+
+describe('Find in the files a turn changed', () => {
+  it('finds one that is behind Show all, and shows them all once it stands on it', async () => {
+    await history([asked('u1', 'Go'), ran('r1', 'rename'), said('m1', 'Done.'), ended(1, 40)])
+    await draw()
+    expect(page.querySelectorAll('.yl-files__row')).toHaveLength(10)
+    await find('file-3')
+    // 3 and 30 to 39; the one it stands on is in sight already.
+    expect(count()).toBe('1/11')
+    expect(isOpen('files:turn:t1')).toBe(false)
+    await find('file-30')
+    expect(count()).toBe('1/1')
+    expect(isOpen('files:turn:t1')).toBe(true)
+    expect($('.yl-files .yl-more')).toBeNull()
+  })
+})
+
 describe('a hit of the palette', () => {
   const turns = [
     asked('u1', 'login'),
@@ -257,6 +378,30 @@ describe('a hit of the palette', () => {
     await wait(400)
     expect(count()).toBe('3/3')
     expect(current()?.startContainer.nodeValue).toBe('login two')
+  })
+
+  it('marks the place in a chat that comes up with it, not only in the one on the screen', async () => {
+    await history(turns)
+    await act(async () => askFind('c1', 'login', '', 't2'))
+    await draw()
+    await wait(400)
+    expect(count()).toBe('3/3')
+    expect(current()?.startContainer.nodeValue).toBe('login two')
+  })
+
+  it('stays on the match of its message when its turn has one before it', async () => {
+    await history([
+      asked('u1', 'Go'),
+      said('m1', 'A zebra on the way.'),
+      ran('r1', 'ls'),
+      said('m2', 'The zebra I meant.'),
+      ended(1),
+    ])
+    await draw()
+    await act(async () => askFind('c1', 'zebra', 'm2', 't1'))
+    await wait(400)
+    expect(current()?.startContainer.nodeValue).toBe('The zebra I meant.')
+    expect(count()).toBe('2/2')
   })
 
   it('waits for the turn when it is one of the earlier ones', async () => {
@@ -278,7 +423,7 @@ describe('a waiting message that is taken out', () => {
     asked('u1', 'Go'),
     ran('r1', 'pnpm test …', 'pnpm test\npnpm lint'),
     said('m1', 'Done.'),
-    ended(1),
+    ended(1, 40),
   ]
 
   it('leaves what is open open, and the view where it is', async () => {
@@ -287,10 +432,14 @@ describe('a waiting message that is taken out', () => {
     await act(async () => $('.yl-work__head')!.click())
     const step = $('[data-fold="r1"]')!.closest('.yl-tl')!
     await act(async () => step.querySelector<HTMLElement>('.yl-tl__row')!.click())
-    expect([isOpen('work:turn:t1'), isOpen('r1')]).toEqual([true, true])
+    await act(async () => $('.yl-files .yl-more')!.click())
+    const files = () => page.querySelectorAll('.yl-files__row').length
+    expect([isOpen('work:turn:t1'), isOpen('r1'), files()]).toEqual([true, true, 40])
     follower.toEnd.mockClear()
     await history(rows)
     expect([isOpen('work:turn:t1'), isOpen('r1')]).toEqual([true, true])
+    expect(files()).toBe(40)
+    expect($('.yl-files .yl-more')).toBeNull()
     expect(follower.toEnd).not.toHaveBeenCalledWith(true)
   })
 

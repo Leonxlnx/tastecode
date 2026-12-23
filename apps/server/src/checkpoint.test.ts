@@ -432,8 +432,108 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
     expect(treeOf(snapshot.commit)).toBe(fullSnapshotTree())
     expect(commands).toContain('status')
     expect(commands).not.toEqual(expect.arrayContaining(FULL_PATH))
-    // Two HEAD reads, the status, the index mark check and the protecting ref.
-    expect(commands).toHaveLength(5)
+    // HEAD, the status, the index mark check and the protecting ref.
+    expect(commands).toHaveLength(4)
+  })
+
+  describe('that has changes', () => {
+    /** HEAD and the status, the index steps, the tree, the commit and its ref. */
+    const WHOLE = 8
+    /** HEAD, the status and the ref. */
+    const CONFIRMED = 3
+    const take = () => gitCommands(() => takeSnapshot(repo, { retainIn: 'turns' }))
+
+    it('takes few git runs, and only confirms the last one while nothing changed', async () => {
+      write('tracked.txt', 'changed\n')
+      write('new.txt', 'new\n')
+      const first = await take()
+      expect(first.commands).toHaveLength(WHOLE)
+      expect(treeOf(first.result.commit)).toBe(fullSnapshotTree())
+
+      const again = await take()
+      expect(again.commands.sort()).toEqual(['rev-parse', 'status', 'update-ref'])
+      expect(again.commands).toHaveLength(CONFIRMED)
+      expect(again.result).toEqual(first.result)
+    })
+
+    it.each([
+      ['a changed file written again', () => write('tracked.txt', 'differs\n')],
+      ['an untracked file written again', () => write('new.txt', 'NEW\n')],
+      [
+        'a same-size edit that kept the time of the file',
+        () => {
+          const { atime, mtime } = statSync(path.join(repo, 'new.txt'))
+          write('new.txt', 'NEW\n')
+          utimesSync(path.join(repo, 'new.txt'), atime, mtime)
+        },
+      ],
+      ['another file', () => write('more.txt', 'more\n')],
+      ['a file gone', () => rmSync(path.join(repo, 'new.txt'))],
+      ['a change committed', () => void git('commit', '-q', '-am', 'second')],
+      [
+        'an edit hidden from status by a mark',
+        () => {
+          git('update-index', '--assume-unchanged', 'steady.txt')
+          write('steady.txt', 'kept out of git status\n')
+        },
+      ],
+      [
+        'a force-added ignored file written again',
+        () => {
+          git('add', '-f', 'local.txt')
+          write('local.txt', 'written again\n')
+        },
+      ],
+    ])('takes a whole one again after %s', async (_, change) => {
+      write('steady.txt', 'steady\n')
+      write('.gitignore', 'local.txt\n')
+      git('add', '.')
+      git('commit', '-q', '-m', 'more files')
+      write('tracked.txt', 'changed\n')
+      write('new.txt', 'new\n')
+      write('local.txt', 'ignored\n')
+      await take()
+      change()
+
+      const { result: snapshot, commands } = await take()
+
+      expect(commands).toEqual(expect.arrayContaining(FULL_PATH))
+      // The marked file is recorded as it is on the disk, which git would leave out here.
+      git('update-index', '--no-assume-unchanged', 'steady.txt')
+      expect(treeOf(snapshot.commit)).toBe(fullSnapshotTree())
+    })
+
+    it('takes a whole one again when a file changed under the last one, and was put back', async () => {
+      write('tracked.txt', 'changed\n')
+      write('steady.txt', 'steady\n')
+      git('add', 'steady.txt')
+      git('commit', '-q', '-m', 'more files')
+      // After git listed what changed, before the files are read.
+      const mkdtemp = vi.mocked(fsPromises.mkdtemp)
+      mkdtemp.mockImplementationOnce(async (prefix) => {
+        write('steady.txt', 'for a moment\n')
+        return mkdtempSync(prefix as string)
+      })
+      const first = await take()
+      expect(git('show', `${first.result.commit}:steady.txt`)).toBe('for a moment\n')
+      write('steady.txt', 'steady\n')
+
+      const { result: snapshot } = await take()
+      expect(git('show', `${snapshot.commit}:steady.txt`)).toBe('steady\n')
+    })
+
+    it('takes a whole one again when the repository lost the last one', async () => {
+      write('tracked.txt', 'changed\n')
+      const { result: lost } = await take()
+      for (const ref of ['snapshots', 'checkpoints/turns'])
+        git('update-ref', '-d', `refs/harness/${ref}/${lost.commit}`)
+      const { commit } = lost
+      rmSync(path.join(repo, '.git', 'objects', commit.slice(0, 2), commit.slice(2)), {
+        force: true,
+      })
+      const { result: snapshot } = await take()
+      expect(git('show', `${snapshot.commit}:tracked.txt`)).toBe('changed\n')
+    })
   })
 
   it('records HEAD beside ignored files, which no snapshot holds', async () => {
@@ -508,7 +608,7 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
   })
 
   it.each([
-    ['a clean checkout', () => undefined, 5],
+    ['a clean checkout', () => undefined, 4],
     ['a changed checkout', () => write('tracked.txt', 'changed\n'), undefined],
   ])(
     'keeps the checkpoint of %s with the run that protects its snapshot',

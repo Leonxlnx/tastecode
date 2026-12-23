@@ -3,8 +3,9 @@
  * to review it, who it's assigned to, its labels, its milestone and the branch it goes into,
  * each a row of the page's own kind that opens a menu to change it. Reviewers, assignees and
  * labels are switches in their menu (each flip goes to GitHub at once, the menu left open);
- * the milestone and the branch are one pick each. What can be picked is read from GitHub the
- * first time a menu opens (`pr.options`), and kept for the page's life.
+ * the milestone and the branch are one pick each. What can be picked is read from GitHub each
+ * time a menu opens (`pr.options`, which the server answers from a short cache); the last
+ * complete answer shows until that one comes.
  *
  * Shown only with the engine, only for a pull request that's open, and only once the server
  * has said who and what it has. Without write access it reads, and changes nothing.
@@ -28,8 +29,34 @@ const ROWS: { id: Field; label: string; search: string }[] = [
   { id: 'base', label: 'Into', search: 'Find a branch' },
 ]
 
-/** Options kept per repository for the page's life. */
+/** The last complete answer for each repository: what a menu shows while it is read again. */
 const kept = new Map<string, PrOptions>()
+
+/** The list of `PrOptions` each row picks from. */
+const LISTS = {
+  reviewers: 'reviewers',
+  assignees: 'assignees',
+  labels: 'labels',
+  milestone: 'milestones',
+  base: 'bases',
+} as const satisfies Record<Field, keyof PrOptions>
+
+/** The new answer, with the last known list where GitHub kept one back. */
+function withKnown(next: PrOptions, known: PrOptions | null): PrOptions {
+  if (!known) return next
+  const lists = { ...next }
+  for (const list of next.missing) lists[list] = known[list]
+  return lists
+}
+
+/** GitHub kept a row's list back and none is known: said under the card. */
+const UNREAD: Record<Field, string> = {
+  reviewers: 'GitHub didn’t say who can review.',
+  assignees: 'GitHub didn’t say who can be assigned.',
+  labels: 'GitHub didn’t give its labels.',
+  milestone: 'GitHub didn’t give its milestones.',
+  base: 'GitHub didn’t give its branches.',
+}
 
 function shown(details: PrDetails, field: Field): string {
   if (field === 'base') return details.base
@@ -39,75 +66,102 @@ function shown(details: PrDetails, field: Field): string {
 
 export function PrDetailsSection({
   pr,
+  reads,
   onSay,
   onChanged,
 }: {
   pr: PullRequest
+  /** Counts the page's reads: with each, this is read again. */
+  reads: number
   onSay: (text: string) => void
   onChanged?: (() => void) | undefined
 }) {
   const [details, setDetails] = useState<PrDetails | null>(null)
   const [canChange, setCanChange] = useState(false)
-  const [fresh, setFresh] = useState(0)
+  const [asks, setAsks] = useState(0)
+  /** The next read goes past the server's short cache. */
+  const fresh = useRef(false)
   const [options, setOptions] = useState<PrOptions | null>(() => kept.get(pr.repo) ?? null)
   const [open, setOpen] = useState<{ field: Field; fromKeys: boolean } | null>(null)
   const [busy, setBusy] = useState<Field | null>(null)
   const [error, setError] = useState<string | null>(null)
   const anchors = useRef(new Map<Field, HTMLButtonElement | null>())
   const anchor = useRef<HTMLButtonElement | null>(null)
+  /** Changes on their way: until the last one's answer, what was picked here is newer. */
+  const changing = useRef(0)
 
   useEffect(() => {
     if (!real()) return
     let live = true
-    void readPr(pr.repo, pr.number, fresh > 0).then((answer) => {
-      if (!live || !answer.state?.details) return
+    const past = fresh.current
+    fresh.current = false
+    void readPr(pr.repo, pr.number, past).then((answer) => {
+      if (!live || changing.current > 0 || !answer.state?.details) return
       setDetails(answer.state.details)
       setCanChange(answer.state.canPush && answer.state.state === 'open')
     })
     return () => {
       live = false
     }
-  }, [pr.repo, pr.number, pr.updated, fresh])
+  }, [pr.repo, pr.number, reads, asks])
 
   if (!real() || !details || pr.state === 'merged' || pr.state === 'closed') return null
 
   const openMenu = (field: Field, fromKeys: boolean) => {
     anchor.current = anchors.current.get(field) ?? null
-    setOpen((was) => (was?.field === field ? null : { field, fromKeys }))
-    if (!options)
-      void readPrOptions(pr.repo).then((answer) => {
-        if (answer.options) {
-          kept.set(pr.repo, answer.options)
-          setOptions(answer.options)
-        } else setError(answer.error ?? 'GitHub didn’t answer.')
-      })
+    setOpen(open?.field === field ? null : { field, fromKeys })
+    if (open?.field === field) return
+    setError(null)
+    void readPrOptions(pr.repo).then(({ options: next, error: why }) => {
+      const known = kept.get(pr.repo) ?? null
+      if (next?.missing.length === 0) kept.set(pr.repo, next)
+      if (next) setOptions(withKnown(next, known))
+      // What was known still shows: a failed read is only worth a word where nothing does.
+      if (known) return
+      if (!next) setError(why ?? 'GitHub didn’t answer.')
+      else if (next.missing.includes(LISTS[field])) setError(UNREAD[field])
+    })
   }
 
-  const change = async (field: Field, run: () => ReturnType<typeof actOnPr>) => {
+  const change = async (field: Field, run: () => ReturnType<typeof actOnPr>, undo?: () => void) => {
     setBusy(field)
     setError(null)
+    changing.current += 1
     const done = await run()
-    setBusy(null)
-    if (!done.ok) return setError(done.error ?? 'That didn’t work.')
-    if (done.message) onSay(done.message)
-    setFresh((at) => at + 1)
-    onChanged?.()
+    changing.current -= 1
+    if (changing.current === 0) setBusy(null)
+    if (done.ok) {
+      if (done.message) onSay(done.message)
+      onChanged?.()
+    } else {
+      undo?.()
+      setError(done.error ?? 'That didn’t work.')
+    }
+    fresh.current = true
+    setAsks((n) => n + 1)
   }
 
   const flip = (field: 'reviewers' | 'assignees' | 'labels', name: string) => {
-    const on = details[field].includes(name)
+    const on = !details[field].includes(name)
+    // On top of what the row shows by then: another pick may have come or gone meanwhile.
+    const put = (there: boolean) =>
+      setDetails((was) => {
+        if (!was) return was
+        const others = was[field].filter((one) => one !== name)
+        return { ...was, [field]: there ? [...others, name] : others }
+      })
     // Shown at once; GitHub's answer reads it again.
-    setDetails({
-      ...details,
-      [field]: on ? details[field].filter((one) => one !== name) : [...details[field], name],
-    })
-    void change(field, () =>
-      actOnPr(pr.repo, pr.number, {
-        type: 'details',
-        field,
-        add: on ? [] : [name],
-        remove: on ? [name] : [],
-      }),
+    put(on)
+    void change(
+      field,
+      () =>
+        actOnPr(pr.repo, pr.number, {
+          type: 'details',
+          field,
+          add: on ? [name] : [],
+          remove: on ? [] : [name],
+        }),
+      () => put(!on),
     )
   }
 
@@ -129,14 +183,20 @@ export function PrDetailsSection({
               icon: <TaskOpenIcon />,
             })),
           ]
-        : [...new Set([...details[field], ...((options?.[field] ?? []) as string[])])].map(
-            (name) => ({
-              id: name,
-              label: name,
-              icon: field === 'labels' ? <ListIcon /> : <Avatar who={name} size={16} />,
-              on: details[field].includes(name),
-            }),
-          )
+        : [
+            ...new Set([
+              ...details[field],
+              // GitHub takes no review from the author, who is among those it lists.
+              ...(options?.[field] ?? []).filter(
+                (name) => field !== 'reviewers' || name.toLowerCase() !== pr.author.toLowerCase(),
+              ),
+            ]),
+          ].map((name) => ({
+            id: name,
+            label: name,
+            icon: field === 'labels' ? <ListIcon /> : <Avatar who={name} size={16} />,
+            on: details[field].includes(name),
+          }))
 
   return (
     <section className="yl-prd__section f-git-pr">

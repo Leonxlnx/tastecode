@@ -4,8 +4,6 @@ import { Markdown } from './chat/Markdown'
 import { openLink, sendMessage } from './chat/store'
 import { newSetup } from './chat/outgoing'
 import {
-  checkoutPullRequest,
-  keptDetail,
   listPullRequests,
   pullRequestDetail,
   useGitHubAccount,
@@ -14,7 +12,9 @@ import {
 } from './connect'
 import { Avatar } from './Avatar'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
-import { findAsked, useAskedPullRequest } from './features/commit/ask'
+import { useAskedPullRequest, type AskedPullRequest } from './features/commit/ask'
+import { useReadAgain } from './features/commit/status'
+import { checkOutPr } from './features/git/prs'
 import { GitHubSignIn } from './GitHubSignIn'
 import {
   ActivityIcon,
@@ -39,8 +39,12 @@ import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
 import { PrActions } from './pr/Actions'
+import { checksOf, unread } from './pr/checks'
 import { PrDetailsSection } from './pr/Details'
+import { forget, isOpen, joined, remember, withKnown } from './pr/known'
+import { listAgainIn, retryIn } from './pr/pace'
 import { PrReview } from './pr/Review'
+import { useDetail } from './pr/useDetail'
 import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
@@ -83,8 +87,6 @@ function loadView(): View {
   }
 }
 
-const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
-
 type Group = { key: string; name?: string; prs: PullRequest[] }
 
 function grouped(prs: PullRequest[], organize: Organize): Group[] {
@@ -107,15 +109,26 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
       name: 'Needs your review',
       prs: latest.filter((pr) => isOpen(pr) && pr.reviewing),
     },
-    { key: 'yours', name: 'Yours', prs: latest.filter((pr) => isOpen(pr) && !pr.reviewing) },
+    {
+      key: 'yours',
+      name: 'Yours',
+      prs: latest.filter((pr) => isOpen(pr) && !pr.reviewing && pr.mine),
+    },
+    {
+      key: 'reviewed',
+      name: 'Reviewed by you',
+      prs: latest.filter((pr) => isOpen(pr) && !pr.reviewing && !pr.mine),
+    },
     { key: 'closed', name: 'Merged and closed', prs: latest.filter((pr) => !isOpen(pr)) },
   ].filter((group) => group.prs.length)
 }
 
 const STALE_MS = 60_000
+const UNREAD = 'Pull requests couldn’t be read'
 const FIRST_FILES = 8
 const FIRST_CHECKS = 6
-let cache: { answer: Answer; at: number } | null = null
+/** The last list GitHub gave, whose it is, and the folders it was matched with. */
+let cache: { answer: Answer; at: number; account: number; folders: string } | null = null
 
 function ago(at: number, now: number) {
   const minutes = Math.max(0, Math.round((now - at) / 60_000))
@@ -323,7 +336,16 @@ function StatusRow({
   )
 }
 
-function Checks({ checks, url }: { checks: PullRequestCheck[]; url: string }) {
+function Checks({
+  checks,
+  more,
+  url,
+}: {
+  checks: PullRequestCheck[]
+  /** How many more GitHub has. */
+  more: number
+  url: string
+}) {
   const [all, setAll] = useState(false)
   const shown = all ? checks : checks.slice(0, FIRST_CHECKS)
   return (
@@ -357,9 +379,9 @@ function Checks({ checks, url }: { checks: PullRequestCheck[]; url: string }) {
           Show all {checks.length}
         </button>
       )}
-      {checks.length === 0 && (
+      {(checks.length === 0 || (more > 0 && (all || checks.length <= FIRST_CHECKS))) && (
         <button className="yl-prd__more yl-hov" onClick={() => openLink(`${url}/checks`)}>
-          See them on GitHub
+          {checks.length === 0 ? 'See them on GitHub' : `${more} more on GitHub`}
         </button>
       )}
     </>
@@ -426,8 +448,138 @@ function FileRows({ detail, url }: { detail: PullRequestDetail; url: string }) {
   )
 }
 
+/** The head of a pull request's page: back to the list, its place there, and GitHub's page. */
+function PageNav({
+  url,
+  place,
+  onBack,
+  onStep,
+}: {
+  url: string
+  /** Where it is in the list; null when the list doesn't have it. */
+  place: { at: number; of: number } | null
+  onBack: () => void
+  onStep: (by: 1 | -1) => void
+}) {
+  return (
+    <div className="yl-prd__nav">
+      <button className="yl-prd__back yl-hov yl-tipped" onClick={onBack}>
+        <ArrowIcon />
+        Pull requests
+        <Tip label="Back" keys="esc" />
+      </button>
+      <span className="yl-prd__place">{place && `${place.at + 1} of ${place.of}`}</span>
+      <button
+        className="yl-tool yl-prd__step"
+        aria-label="Previous pull request"
+        disabled={!place || place.at <= 0}
+        onClick={() => onStep(-1)}
+      >
+        <ChevronIcon className="yl-prd__up" />
+        <Tip label="Previous" keys="K" />
+      </button>
+      <button
+        className="yl-tool yl-prd__step"
+        aria-label="Next pull request"
+        disabled={!place || place.at >= place.of - 1}
+        onClick={() => onStep(1)}
+      >
+        <ChevronIcon />
+        <Tip label="Next" keys="J" />
+      </button>
+      <button
+        className="yl-tool yl-prd__step"
+        aria-label="Open on GitHub"
+        onClick={() => openLink(url)}
+      >
+        <ExternalIcon />
+        <Tip label="Open on GitHub" end />
+      </button>
+    </div>
+  )
+}
+
+/** Why there is nothing more to show, and the way to it on GitHub. */
+function Unread({ error, url }: { error: string; url: string }) {
+  return (
+    <p className="yl-prd__error">
+      {error}{' '}
+      <button className="yl-prd__link" onClick={() => openLink(url)}>
+        Open on GitHub
+      </button>
+    </p>
+  )
+}
+
+function Reading() {
+  return (
+    <div className="yl-prd__loading">
+      <Ghost lines={[46, 38, 52]} />
+      <Ghost lines={[92, 84, 88, 60]} />
+    </div>
+  )
+}
+
+/** The page of one asked for from Changes, until GitHub has answered: what the one asking
+    knows of it, and nothing made up. It needn't be in the list, which holds only yours and
+    those that concern you, and is behind on one just opened. */
+function Opening({
+  asked,
+  active,
+  onBack,
+  onRow,
+}: {
+  asked: AskedPullRequest
+  /** The page is up: tried again by itself. */
+  active: boolean
+  onBack: () => void
+  onRow: (row: PullRequest) => void
+}) {
+  const [failed, setFailed] = useState<{ error: string; times: number } | null>(null)
+  const [asks, setAsks] = useState(0)
+  const tell = useRef(onRow)
+  useEffect(() => {
+    tell.current = onRow
+  })
+  useEffect(() => {
+    let live = true
+    void pullRequestDetail(asked).then(({ row, error }) => {
+      if (!live) return
+      if (row) return tell.current(row)
+      setFailed((was) => ({
+        error: error ?? 'GitHub didn’t answer.',
+        times: (was?.times ?? 0) + 1,
+      }))
+    })
+    return () => {
+      live = false
+    }
+  }, [asked, asks])
+  useReadAgain(active && failed ? retryIn(failed.times) : null, failed?.times ?? 0, () =>
+    setAsks((n) => n + 1),
+  )
+  return (
+    <article className="yl-prd">
+      <PageNav url={asked.url} place={null} onBack={onBack} onStep={() => {}} />
+      <div className="yl-prd__sheet">
+        <div className="yl-prd__card">
+          <div className="yl-prd__kicker">
+            <span className="yl-prd__repo">
+              {asked.repo}
+              <span>#{asked.number}</span>
+            </span>
+          </div>
+          <h2 className="yl-prd__title">{asked.title}</h2>
+        </div>
+      </div>
+      {failed ? <Unread error={failed.error} url={asked.url} /> : <Reading />}
+    </article>
+  )
+}
+
 function Detail({
   pr,
+  active,
   now,
   busy,
   place,
@@ -436,61 +588,53 @@ function Detail({
   onChat,
   onCheckout,
   onSay,
+  onRow,
   onChanged,
 }: {
   pr: PullRequest
+  /** The page is up: read again by itself. */
+  active: boolean
   now: number
   busy: boolean
-  place: { at: number; of: number }
+  place: { at: number; of: number } | null
   onBack: () => void
   onStep: (by: 1 | -1) => void
   onChat: (review: boolean) => void
   onCheckout: () => void
   onSay: (text: string) => void
+  /** The pull request as GitHub has it now. */
+  onRow: (row: PullRequest) => void
   /** Changed on GitHub from here (TasteCode's merge and review): read the list again. */
-  onChanged?: () => void
+  onChanged: () => void
 }) {
-  const [detail, setDetail] = useState<PullRequestDetail | null>(() => keptDetail(pr))
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let live = true
-    void pullRequestDetail(pr).then((answer) => {
-      if (!live) return
-      if (answer.detail) {
-        setDetail(answer.detail)
-        setError(null)
-      } else setError(answer.error ?? 'GitHub didn’t answer.')
-    })
-    return () => {
-      live = false
-    }
-  }, [pr])
+  const { detail, error, reads, again } = useDetail(pr, active, onRow)
+  const acted = () => {
+    again()
+    onChanged()
+  }
 
   const open = isOpen(pr)
-  const failing = detail?.checks.filter((check) => check.state === 'failing').length ?? 0
-  const pending = detail?.checks.filter((check) => check.state === 'pending').length ?? 0
-  const passing = detail?.checks.filter((check) => check.state === 'passing').length ?? 0
-  const ran = detail?.checks.filter((check) => check.state !== 'skipped').length ?? 0
 
   const checksRow = () => {
-    if (!detail) return null
-    if (detail.checks.length === 0 && pr.checks === '') return null
-    const [mark, high, title] =
-      failing > 0
-        ? [<FailedIcon key="m" size={14} />, true, `${plural(failing, 'check')} failing`]
-        : pending > 0
-          ? [<RunningIcon key="m" kind="chase" />, false, 'Checks are running']
-          : [<CheckDiscIcon key="m" size={14} />, false, 'All checks passed']
-    const detailLine =
-      pending > 0 && failing === 0
-        ? `${passing} of ${ran} done`
-        : failing > 0
-          ? `${passing} passed, ${failing} failed`
-          : plural(passing, 'check')
+    const checks = detail && checksOf(detail)
+    if (!checks) return null
+    const failing = checks.state === 'failing'
+    const mark = failing ? (
+      <FailedIcon size={14} />
+    ) : checks.state === 'pending' ? (
+      <RunningIcon kind="chase" />
+    ) : (
+      <CheckDiscIcon size={14} />
+    )
     return (
-      <StatusRow mark={mark} high={high} title={title} detail={detailLine} start={failing > 0}>
-        <Checks checks={detail.checks} url={pr.url} />
+      <StatusRow
+        mark={mark}
+        high={failing}
+        title={checks.title}
+        detail={checks.about}
+        start={failing}
+      >
+        <Checks checks={detail.checks} more={unread(detail)} url={pr.url} />
       </StatusRow>
     )
   }
@@ -552,42 +696,7 @@ function Detail({
 
   return (
     <article className="yl-prd">
-      <div className="yl-prd__nav">
-        <button className="yl-prd__back yl-hov yl-tipped" onClick={onBack}>
-          <ArrowIcon />
-          Pull requests
-          <Tip label="Back" keys="esc" />
-        </button>
-        <span className="yl-prd__place">
-          {place.at + 1} of {place.of}
-        </span>
-        <button
-          className="yl-tool yl-prd__step"
-          aria-label="Previous pull request"
-          disabled={place.at <= 0}
-          onClick={() => onStep(-1)}
-        >
-          <ChevronIcon className="yl-prd__up" />
-          <Tip label="Previous" keys="K" />
-        </button>
-        <button
-          className="yl-tool yl-prd__step"
-          aria-label="Next pull request"
-          disabled={place.at >= place.of - 1}
-          onClick={() => onStep(1)}
-        >
-          <ChevronIcon />
-          <Tip label="Next" keys="J" />
-        </button>
-        <button
-          className="yl-tool yl-prd__step"
-          aria-label="Open on GitHub"
-          onClick={() => openLink(pr.url)}
-        >
-          <ExternalIcon />
-          <Tip label="Open on GitHub" end />
-        </button>
-      </div>
+      <PageNav url={pr.url} place={place} onBack={onBack} onStep={onStep} />
 
       <div className="yl-prd__sheet">
         <div className="yl-prd__card">
@@ -694,17 +803,9 @@ function Detail({
       </div>
 
       {error && !detail ? (
-        <p className="yl-prd__error">
-          {error}{' '}
-          <button className="yl-prd__link" onClick={() => openLink(pr.url)}>
-            Open on GitHub
-          </button>
-        </p>
+        <Unread error={error} url={pr.url} />
       ) : !detail ? (
-        <div className="yl-prd__loading">
-          <Ghost lines={[46, 38, 52]} />
-          <Ghost lines={[92, 84, 88, 60]} />
-        </div>
+        <Reading />
       ) : (
         <div className="yl-prd__more-in">
           {(checksRow() || reviewsRow() || mergeRow()) && (
@@ -718,7 +819,14 @@ function Detail({
             </section>
           )}
 
-          <PrActions key={`merge:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrActions
+            key={`merge:${pr.url}`}
+            pr={pr}
+            reads={reads}
+            onSay={onSay}
+            onChanged={acted}
+            onRefused={again}
+          />
 
           <section className="yl-prd__section">
             <h3 className="yl-prd__heading">Description</h3>
@@ -741,9 +849,22 @@ function Detail({
             </section>
           )}
 
-          <PrDetailsSection key={`details:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrDetailsSection
+            key={`details:${pr.url}`}
+            pr={pr}
+            reads={reads}
+            onSay={onSay}
+            onChanged={acted}
+          />
 
-          <PrReview key={`review:${pr.url}`} pr={pr} onSay={onSay} onChanged={onChanged} />
+          <PrReview
+            key={`review:${pr.url}`}
+            pr={pr}
+            reads={reads}
+            onSay={onSay}
+            onChanged={acted}
+            onRefused={again}
+          />
         </div>
       )}
     </article>
@@ -767,22 +888,34 @@ function Reviewers({ detail }: { detail: PullRequestDetail }) {
 }
 
 export function PullRequests({
+  active,
   onChat,
   onSettings,
 }: {
+  /** This page is in front. Behind another it stays mounted, and asks GitHub nothing. */
+  active: boolean
   onChat: (chat: string) => void
   onSettings: () => void
 }) {
   const workspace = useWorkspace()
   const prefs = useGitHubPrefs()
   const account = useGitHubAccount()
-  const [answer, setAnswer] = useState<Answer | null>(cache?.answer ?? null)
-  const [loading, setLoading] = useState(!cache)
+  /** The last list GitHub gave this account. */
+  const [answer, setAnswer] = useState<Answer | null>(() =>
+    cache?.account === account ? cache.answer : null,
+  )
+  /** Why the last read gave none. */
+  const [trouble, setTrouble] = useState<Answer | null>(null)
+  const [loading, setLoading] = useState(answer === null)
+  /** How many reads have been answered: the wait for the next counts from the last. */
+  const [reads, setReads] = useState(0)
   const [view, setView] = useState(loadView)
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState<string | null>(null)
   const [byKeys, setByKeys] = useState(false)
-  const [picked, setPicked] = useState<string | null>(null)
+  /** The page in the pane: a pull request as last read, whether or not the list still has it,
+      or one asked for that is being read. It stays there after Back, while it slides away. */
+  const [page, setPage] = useState<PullRequest | AskedPullRequest | null>(null)
   const [opened, setOpened] = useState(false)
   const [menu, setMenu] = useState(false)
   const [menuKeys, setMenuKeys] = useState(false)
@@ -793,41 +926,95 @@ export function PullRequests({
   const search = useRef<HTMLInputElement>(null)
   const organize = useRef<HTMLButtonElement>(null)
   const pane = useRef<HTMLDivElement>(null)
-  const firstAccount = useRef(account)
+  const current = page && 'state' in page ? page : null
+  const asked = page && !('state' in page) ? page : null
 
   const folders = workspace.opened.map((one) => one.id)
+  const where = folders.join('\n')
 
-  const read = async () => {
+  const say = (text: string, high?: boolean) =>
+    setNotice({ text, ...(high ? { high } : {}), run: Date.now() })
+
+  const last = useRef(0)
+  /** `pressed`: the person asked for it, and hears each time that it didn't work. */
+  const read = async (pressed = false) => {
+    const run = ++last.current
     setLoading(true)
     const next = await listPullRequests(folders)
-    cache = { answer: next, at: Date.now() }
-    setAnswer(next)
+    // Another read was asked for since: that one counts.
+    if (run !== last.current) return
     setLoading(false)
     setNow(Date.now())
+    setReads((n) => n + 1)
+    if (next.state === 'ok') {
+      const list = { ...next, prs: withKnown(next.prs) }
+      cache = { answer: list, at: Date.now(), account, folders: where }
+      setAnswer(list)
+      setTrouble(null)
+      setPage((was) => (was && 'state' in was && list.prs.find((pr) => pr.url === was.url)) || was)
+      return
+    }
+    // What was read before stays: an answer missed is no reason to take away the page someone
+    // is writing on. It is still old, so the next look at the window asks again.
+    setTrouble(next)
+    if (answer && (pressed || !trouble))
+      say(`${UNREAD}: ${next.error || 'GitHub didn’t answer.'}`, true)
+  }
+  const readOld = () => {
+    if (cache?.account !== account || cache.folders !== where || Date.now() - cache.at > STALE_MS)
+      void read()
   }
 
+  const onFocus = useRef(() => {})
   useEffect(() => {
-    if (!cache || Date.now() - cache.at > STALE_MS) void read()
-    const onFocus = () => {
-      if (!cache || Date.now() - cache.at > STALE_MS) void read()
-    }
-    window.addEventListener('focus', onFocus)
+    onFocus.current = active ? readOld : () => {}
+  })
+  useEffect(() => {
+    const focus = () => onFocus.current()
+    window.addEventListener('focus', focus)
     const clock = setInterval(() => setNow(Date.now()), 30_000)
     return () => {
-      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('focus', focus)
       clearInterval(clock)
     }
   }, [])
 
+  // As the page comes to the front, and when another account or project does.
   useEffect(() => {
-    if (account === firstAccount.current) return
-    firstAccount.current = account
-    void read()
-  }, [account])
+    if (cache?.account !== account) {
+      forget()
+      setAnswer(null)
+    }
+    if (active) readOld()
+  }, [account, where, active])
+
+  // Again by itself while the list is what shows.
+  useReadAgain(
+    !active || opened || loading ? null : listAgainIn(answer?.prs ?? [], trouble !== null),
+    reads,
+    () => void read(),
+  )
+
+  /** A pull request as its page read it: later than the list, which takes it too. */
+  const learn = (row: PullRequest) => {
+    const known =
+      answer?.prs.find((pr) => pr.url === row.url) ??
+      (current?.url === row.url ? current : undefined)
+    const newest = known ? joined(known, row) : row
+    remember(newest)
+    setPage(newest)
+    const put = (list: Answer): Answer => ({
+      ...list,
+      prs: withKnown(list.prs.map((pr) => (pr.url === newest.url ? newest : pr))),
+    })
+    if (cache?.account === account) cache = { ...cache, answer: put(cache.answer) }
+    setAnswer((was) => was && put(was))
+  }
 
   useEffect(() => {
     if (!notice) return
-    const timer = setTimeout(() => setNotice(null), 3600)
+    // Why something didn't work takes longer to read than that it did.
+    const timer = setTimeout(() => setNotice(null), notice.high ? 9000 : 3600)
     return () => clearTimeout(timer)
   }, [notice])
 
@@ -858,38 +1045,46 @@ export function PullRequests({
   const unfolded = (group: Group) => searching || !group.name || !view.folded.includes(group.key)
   const reachable = groups.flatMap((group) => (unfolded(group) ? group.prs : []))
   const everything = groups.flatMap((group) => group.prs)
-  const current = prs.find((pr) => pr.url === picked) ?? null
+  const at = everything.findIndex((pr) => pr.url === page?.url)
+  const place = at < 0 ? null : { at, of: everything.length }
   const label = ORGANIZE.find((one) => one.id === view.organize)!.label
 
-  const say = (text: string, high?: boolean) =>
-    setNotice({ text, ...(high ? { high } : {}), run: Date.now() })
-
-  const open = (pr: PullRequest) => {
-    setPicked(pr.url)
-    setCursor(pr.url)
+  const open = (next: PullRequest | AskedPullRequest) => {
+    setPage(next)
+    setCursor(next.url)
     setOpened(true)
     pane.current?.scrollTo({ top: 0 })
   }
 
-  // One opened from Changes (features/commit/ask.ts): read again until GitHub's list has it,
-  // then open it.
-  useAskedPullRequest((asked) => {
-    setLoading(true)
-    void findAsked(() => listPullRequests(folders), asked).then(({ list, row }) => {
-      cache = { answer: list, at: Date.now() }
-      setAnswer(list)
-      setLoading(false)
-      setNow(Date.now())
-      if (row) open(row)
-    })
-  })
+  // The keys work on the page from the moment it is up. The list it was opened from can't
+  // keep the focus (it is inert), and one page after another takes the last one's away.
+  useEffect(() => {
+    const into = pane.current
+    if (opened && into && !into.contains(document.activeElement))
+      into.focus({ preventScroll: true })
+  }, [opened, page?.url])
+
+  // One opened from Changes (features/commit/ask.ts).
+  useAskedPullRequest((one) =>
+    open(
+      answer?.prs.find(
+        (pr) => pr.number === one.number && pr.repo.toLowerCase() === one.repo.toLowerCase(),
+      ) ?? one,
+    ),
+  )
+
+  /** The folder a repository is opened in here, as far as anything says so. */
+  const folderOf = (repo: string, from?: string) =>
+    answer?.prs.find((pr) => pr.repo === repo && pr.folder)?.folder ??
+    folders.find((folder) => folder === from)
 
   /** Back to the list, the row it came from under the keys again. */
   const back = () => {
     setOpened(false)
+    readOld()
     requestAnimationFrame(() => {
-      const row = picked
-        ? list.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(picked)}"]`)
+      const row = page
+        ? list.current?.querySelector<HTMLElement>(`[data-url="${CSS.escape(page.url)}"]`)
         : null
       ;(row ?? search.current)?.focus({ preventScroll: true })
     })
@@ -909,9 +1104,8 @@ export function PullRequests({
   }
 
   const step = (by: 1 | -1) => {
-    const at = everything.findIndex((pr) => pr.url === picked)
-    const next = everything[at + by]
-    if (at >= 0 && next) open(next)
+    const next = place && everything[place.at + by]
+    if (next) open(next)
   }
 
   const chatAbout = (pr: PullRequest, review: boolean) => {
@@ -930,13 +1124,15 @@ export function PullRequests({
   const checkout = async (pr: PullRequest) => {
     if (!pr.folder || busy) return
     setBusy(pr.url)
-    const done = await checkoutPullRequest(pr.folder, pr.repo, pr.number)
+    const done = await checkOutPr(pr.folder, pr.repo, pr.number)
     setBusy(null)
-    if (done.ok) say(`${pr.branch} is checked out in ${folderName(pr.folder)}`)
+    if (done.ok) say(`${done.branch ?? pr.branch} is checked out in ${folderName(pr.folder)}`)
     else say(done.error ?? 'It couldn’t be checked out.', true)
   }
 
-  const state = answer?.state
+  // Said in the list's place where there is no list, or none can come before something is done;
+  // never in place of a page that is up.
+  const state = opened || (answer && trouble?.state === 'failed') ? undefined : trouble?.state
   const problem =
     state === 'no-gh'
       ? {
@@ -952,8 +1148,8 @@ export function PullRequests({
           }
         : state === 'failed'
           ? {
-              title: 'Pull requests couldn’t be read',
-              detail: answer?.error || 'GitHub didn’t answer.',
+              title: UNREAD,
+              detail: trouble?.error || 'GitHub didn’t answer.',
             }
           : null
 
@@ -995,7 +1191,7 @@ export function PullRequests({
                     className="yl-np__btn"
                     data-ink=""
                     disabled={loading}
-                    onClick={() => void read()}
+                    onClick={() => void read(true)}
                   >
                     {loading && <RunningIcon kind="chase" />}
                     {state === 'no-gh' ? 'Check again' : 'Try again'}
@@ -1023,7 +1219,7 @@ export function PullRequests({
                   aria-label="Refresh"
                   data-spinning={loading || undefined}
                   disabled={loading}
-                  onClick={() => void read()}
+                  onClick={() => void read(true)}
                 >
                   <RefreshIcon />
                   <Tip label="Refresh" end />
@@ -1148,22 +1344,34 @@ export function PullRequests({
             </div>
           </div>
 
-          <div className="yl-prs__pane" ref={pane} inert={!opened}>
+          <div className="yl-prs__pane" ref={pane} tabIndex={-1} inert={!opened}>
+            {asked && (
+              <div className="yl-prs__paper" key={`asked:${asked.url}`}>
+                <Opening
+                  asked={asked}
+                  active={active && opened}
+                  onBack={back}
+                  onRow={(row) => {
+                    const folder = folderOf(row.repo, asked.folder)
+                    learn(folder ? { ...row, folder } : row)
+                  }}
+                />
+              </div>
+            )}
             {current && (
               <div className="yl-prs__paper" key={current.url}>
                 <Detail
                   pr={current}
+                  active={active && opened}
                   now={now}
                   busy={busy === current.url}
-                  place={{
-                    at: Math.max(0, everything.indexOf(current)),
-                    of: Math.max(1, everything.length),
-                  }}
+                  place={place}
                   onBack={back}
                   onStep={step}
                   onChat={(review) => chatAbout(current, review)}
                   onCheckout={() => void checkout(current)}
                   onSay={say}
+                  onRow={learn}
                   onChanged={() => void read()}
                 />
               </div>

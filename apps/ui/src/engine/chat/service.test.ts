@@ -8,6 +8,7 @@ import {
   FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
   type DomainEvent,
+  type Item,
   type MethodName,
   type ResultOf,
 } from '../core/dev'
@@ -676,6 +677,21 @@ describe('chat.open', () => {
         event: {
           type: 'item.completed' as const,
           item: {
+            id: `u${n}`,
+            turnId: `t${n}`,
+            type: 'message' as const,
+            role: 'user' as const,
+            status: 'completed' as const,
+            text: `question ${n}`,
+            createdAt: n * 1000,
+          },
+        },
+      },
+      {
+        seq: seq + 2,
+        event: {
+          type: 'item.completed' as const,
+          item: {
             id: `m${n}`,
             turnId: `t${n}`,
             type: 'message' as const,
@@ -687,7 +703,7 @@ describe('chat.open', () => {
         },
       },
       {
-        seq: seq + 2,
+        seq: seq + 3,
         event: {
           type: 'turn.completed' as const,
           turnId: `t${n}`,
@@ -699,18 +715,18 @@ describe('chat.open', () => {
     const { service, of, asked } = engine({
       'thread.history': (params: { page?: { before?: string } }) =>
         params.page?.before === 'older-1'
-          ? { events: turn(1, 1), running: false, page: { olderCursor: null, snapshotSeq: 6 } }
+          ? { events: turn(1, 1), running: false, page: { olderCursor: null, snapshotSeq: 8 } }
           : {
-              events: turn(2, 4),
+              events: turn(2, 5),
               running: false,
-              page: { olderCursor: 'older-1', snapshotSeq: 6 },
+              page: { olderCursor: 'older-1', snapshotSeq: 8 },
             },
     })
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
     const first = of('chat.history')[0]
-    expect(first?.items.map((item) => item.id)).toEqual(['m2', 'turn:t2'])
+    expect(first?.items.map((item) => item.id)).toEqual(['u2', 'm2', 'turn:t2'])
     expect(first?.info.older).toBe(true)
     service.handle({ type: 'chat.older', chat: 'th-1' })
     await wait()
@@ -719,10 +735,17 @@ describe('chat.open', () => {
       page: { before: 'older-1', turnLimit: 30 },
     })
     const whole = of('chat.history')[1]
-    expect(whole?.items.map((item) => item.id)).toEqual(['m1', 'turn:t1', 'm2', 'turn:t2'])
+    expect(whole?.items.map((item) => item.id)).toEqual([
+      'u1',
+      'm1',
+      'turn:t1',
+      'u2',
+      'm2',
+      'turn:t2',
+    ])
     expect(whole?.info).toMatchObject({ older: false, turns: 2, worked: 1000 })
     // The rows that were there are the same objects: only the new ones are drawn.
-    expect(whole?.items[2]).toBe(first?.items[0])
+    expect(whole?.items[3]).toBe(first?.items[0])
   })
 
   it('reads a step whole when its row is opened, once', async () => {
@@ -876,6 +899,150 @@ describe('chat.open', () => {
     await wait()
     expect(asked('thread.history')).toHaveLength(2)
     expect(asked('thread.history').at(-1)).toEqual({ threadId: 'th-1', afterSeq: 1 })
+  })
+
+  describe('a chat whose newest page has nothing to read', () => {
+    // One turn, five pages back: its prompt (which every page of it brings along) and an answer.
+    const entry = (seq: number, item: Partial<Item>) => ({
+      seq,
+      event: {
+        type: 'item.completed' as const,
+        item: {
+          id: `i${seq}`,
+          turnId: 'import:t',
+          type: 'command' as const,
+          command: 'ls',
+          status: 'completed' as const,
+          text: '',
+          createdAt: 1000 + seq,
+          ...item,
+        },
+      },
+    })
+    const start = {
+      seq: 1,
+      event: {
+        type: 'turn.started' as const,
+        turn: { id: 'import:t', threadId: 'th-1', status: 'running' as const, createdAt: 1000 },
+      },
+    }
+    const ask = entry(2, { type: 'message', role: 'user', text: 'Rename it all' })
+    const pageAt = (n: number) => ({
+      events: [
+        start,
+        ...(n === 1 ? [ask] : []),
+        entry(n * 10, n === 2 ? { type: 'message', role: 'assistant', text: 'On it.' } : {}),
+      ],
+      running: false,
+      page: {
+        olderCursor: n > 1 ? `page-${n - 1}` : null,
+        snapshotSeq: 60,
+        ...(n > 1 ? { opening: [ask] } : {}),
+      },
+    })
+    type Asked = { page?: { before?: string } }
+    const numberOf = (params: Asked) => Number(params.page?.before?.slice(5) ?? 5)
+
+    it('is read back until your message and words of the agent are there, before it is shown', async () => {
+      const { service, of } = engine({
+        'thread.history': (params: Asked) => pageAt(numberOf(params)),
+      })
+      await wait()
+      service.handle({ type: 'chat.open', chat: 'th-1' })
+      await wait()
+      const shown = of('chat.history')
+      expect(shown).toHaveLength(1)
+      expect(shown[0]!.items.map((row) => row.id)).toEqual([
+        'i2',
+        'i20',
+        'i30',
+        'i40',
+        'i50',
+        'turn:import:t',
+      ])
+      // The rest comes when it is asked for.
+      expect(shown[0]!.info.older).toBe(true)
+      service.handle({ type: 'chat.older', chat: 'th-1' })
+      await wait()
+      expect(
+        of('chat.history')[1]!
+          .items.map((row) => row.id)
+          .slice(0, 3),
+      ).toEqual(['i2', 'i10', 'i20'])
+      expect(of('chat.history')[1]!.info.older).toBe(false)
+    })
+
+    it('is shown as far as it came when an older page takes too long or fails', async () => {
+      const slow = engine({
+        'thread.history': (params: Asked) => {
+          const n = numberOf(params)
+          return n === 5
+            ? pageAt(5)
+            : new Promise((resolve) => setTimeout(() => resolve(pageAt(n)), 4000))
+        },
+      })
+      await wait()
+      slow.service.handle({ type: 'chat.open', chat: 'th-1' })
+      await wait(9000)
+      expect(slow.of('chat.history')[0]!.items.map((row) => row.id)).toEqual([
+        'i2',
+        'i30',
+        'i40',
+        'i50',
+        'turn:import:t',
+      ])
+      const broken = engine({
+        'thread.history': (params: Asked) => {
+          const n = numberOf(params)
+          if (n < 5) throw new Error('The file is gone.')
+          return pageAt(n)
+        },
+      })
+      await wait()
+      broken.service.handle({ type: 'chat.open', chat: 'th-1' })
+      await wait()
+      expect(broken.of('chat.history')[0]).toMatchObject({ info: { older: true } })
+      expect(broken.of('chat.history')[0]!.items.map((row) => row.id)).toEqual([
+        'i2',
+        'i50',
+        'turn:import:t',
+      ])
+    })
+  })
+
+  it('says why a chat could not be read, and reads it again when it is opened again', async () => {
+    let broken = true
+    const { service, of, asked } = engine({
+      'thread.history': () => {
+        if (broken) throw new Error('The saved session file is damaged.')
+        return {
+          events: [
+            { seq: 1, event: started() },
+            { seq: 2, event: text('m1', 'Here') },
+          ],
+          running: false,
+          page: { olderCursor: null, snapshotSeq: 2 },
+        }
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')).toHaveLength(1)
+    expect(of('chat.history')[0]).toMatchObject({
+      items: [{ id: 'note:load' }],
+      failed: 'The saved session file is damaged.',
+    })
+    broken = false
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+    expect(
+      of('chat.history')
+        .at(-1)!
+        .items.map((row) => row.id),
+    ).toEqual(['m1', 'turn:t1'])
+    expect(of('chat.history').at(-1)).not.toHaveProperty('failed')
   })
 
   it('says a chat the server does not have is missing', async () => {
@@ -2189,7 +2356,7 @@ describe('a chat that could not be read', () => {
     await wait()
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()
-    expect(of('chat.history').at(-1)).toMatchObject({ failed: true })
+    expect(of('chat.history').at(-1)).toMatchObject({ failed: 'The database is locked.' })
     expect(
       of('chat.history')
         .at(-1)

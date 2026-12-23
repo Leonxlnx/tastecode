@@ -240,6 +240,12 @@ describe('Transport', () => {
       1,
       (to) => to.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
     ],
+    [
+      'a pull request checked out',
+      1,
+      (to) =>
+        to.request('pullRequests.checkout', { path: '/repo', repository: 'owner/app', number: 7 }),
+    ],
     ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
     ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
     [
@@ -368,6 +374,23 @@ describe('Transport', () => {
     expect(socket.readyState).toBe(3)
     expect(FakeSocket.instances.length).toBeGreaterThan(1)
     expect(lost).not.toHaveBeenCalled()
+    transport.close()
+  })
+
+  it.each([
+    ['external:codex:a1', false],
+    ['a1', true],
+  ])('waits for the first list of another app before it gives up on %s', async (threadId, lost) => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('thread.history', { threadId }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(givenUp).toHaveBeenCalledTimes(lost ? 1 : 0)
     transport.close()
   })
 

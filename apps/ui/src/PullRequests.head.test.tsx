@@ -58,7 +58,9 @@ const open = async (number: number) => {
 
 it('says what goes where in the same words when it is open, merged or closed', async () => {
   fake.prs = [pr(12, 'open', long), pr(13, 'merged', 'fix/header'), pr(14, 'closed', 'fix/foot')]
-  await act(async () => root.render(<PullRequests onChat={() => {}} onSettings={() => {}} />))
+  await act(async () =>
+    root.render(<PullRequests active onChat={() => {}} onSettings={() => {}} />),
+  )
   await wait()
   const words = (line: Element) =>
     [...line.querySelectorAll('.yl-prd__author, .yl-prd__quiet, .yl-prd__name')].map(

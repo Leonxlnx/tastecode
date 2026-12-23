@@ -23,7 +23,7 @@ export type ShipRun = ShipText & {
   /** While it runs: the step it is at, those behind it, and the plan it started with. */
   step?: ShipStep | null
   done?: ShipStep[]
-  plan?: { base?: string; into?: string }
+  plan?: { base?: string; into?: string; goal?: string }
 }
 
 export type Foot = {

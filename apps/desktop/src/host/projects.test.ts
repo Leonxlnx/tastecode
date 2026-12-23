@@ -8,6 +8,17 @@ vi.mock('@harness/proc/git', () => ({ runGit }))
 
 import { cloneProject, createProject } from './projects'
 
+describe('a name for a new project', () => {
+  it.each([
+    ['Träume & Co: neu', 'A name can’t have a : in it.'],
+    ['.hidden', 'A name can’t start with a dot or have slashes in it.'],
+    ['a/b', 'A name can’t start with a dot or have slashes in it.'],
+    ['a\\b', 'A name can’t start with a dot or have slashes in it.'],
+  ])('%s is refused with the reason', async (name, error) => {
+    expect(await createProject(tmpdir(), name, false)).toEqual({ error })
+  })
+})
+
 describe('a new project with git', () => {
   let parent: string
   beforeEach(() => {

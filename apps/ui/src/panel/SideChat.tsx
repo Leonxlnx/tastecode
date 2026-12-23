@@ -32,6 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
+import { Nothing } from '../chat/Nothing'
 import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
@@ -39,6 +40,7 @@ import { nowWord } from '../chat/words'
 import {
   deleteChat,
   folderOf,
+  isBlank,
   openChat,
   sendMessage,
   stopChat,
@@ -358,6 +360,8 @@ export function SideChatPane({
 
   const writing = last?.kind === 'text' && last.live
   const doing = data.info?.doing
+  // Nothing to show yet, and why: it is being read, it couldn't be, or it is empty.
+  const blank = isBlank(data) && (data.failed !== undefined || !working)
 
   return (
     <>
@@ -447,7 +451,8 @@ export function SideChatPane({
               </div>
             ) : (
               <div className="yl-side__rows">
-                {rows.map((row, i) => {
+                {blank && <Nothing chat={chat.id} data={data} />}
+                {(blank ? [] : rows).map((row, i) => {
                   const style = {
                     '--i': opened?.id === chat.id && i < opened.count ? Math.min(i, 8) : 0,
                   } as CSSProperties

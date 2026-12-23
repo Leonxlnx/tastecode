@@ -37,8 +37,11 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
+import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
+import { FEW, LongRows } from './LongRows'
 import { refill } from './refill'
+import { isUntimed } from './rows'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
@@ -178,13 +181,7 @@ function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
   )
 }
 
-export const Folds = createContext<{
-  opened: ReadonlySet<string>
-  set: (id: string, open: boolean) => void
-  /** Find in chat has words to look for: what a closed fold says is drawn too (FindBar.tsx
-      reads the page, and opens the folds around a match it stands on by their `data-fold`). */
-  searching?: boolean
-} | null>(null)
+export { Folds }
 
 /** Whether the fold around has been opened once: until then only what Find reads is in it. */
 const FoldSeen = createContext(true)
@@ -204,10 +201,10 @@ function useOpen(id: string): [boolean, (open: boolean) => void] {
 const promptFold = (item: string) => `prompt:${item}`
 export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
 /** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
-    long message's, a changed file's. */
+    long message's, all the files a turn changed, one of them. */
 export const isFoldOf = (fold: string, item: string) =>
   fold === item ||
-  ['steps', 'work', 'prompt'].some((kind) => fold === `${kind}:${item}`) ||
+  ['steps', 'work', 'prompt', 'files'].some((kind) => fold === `${kind}:${item}`) ||
   fold.startsWith(`file:${item}:`)
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -325,6 +322,8 @@ function ReadOut({ lines, cut }: { lines: ReadLine[]; cut: boolean }) {
     </div>
   )
 }
+
+const NO_TOOLS: Tool[] = []
 
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
@@ -454,9 +453,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </OnceOpened>
           {kids.length > 0 && (
             <div className="yl-tl__kids">
-              {kids.map((kid) => (
-                <ToolRow key={kid.id} chat={chat} item={kid} kids={[]} />
-              ))}
+              <LongRows count={kids.length}>
+                {(at) => (
+                  <ToolRow key={kids[at]!.id} chat={chat} item={kids[at]!} kids={NO_TOOLS} />
+                )}
+              </LongRows>
             </div>
           )}
         </Fold>
@@ -514,12 +515,15 @@ export function summary(tools: Tool[]) {
 }
 
 const LOOSE = 3
+/** Of a long run that is folded, the newest steps under its line are there (one may still be on
+    its way in); the others are made when it is opened. */
+const FOLDING = 8
 
 export function Steps({
   chat,
   items,
   live,
-  flat = false,
+  flat,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
@@ -530,10 +534,17 @@ export function Steps({
 }) {
   const fold = `steps:${items[0]?.id ?? ''}`
   const [opened, setOpened] = useOpen(fold)
+  const searching = useContext(Folds)?.searching
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
   const ids = new Set(tools.map((tool) => tool.id))
-  const tops = tools.filter((tool) => !tool.parent || !ids.has(tool.parent))
-  const kidsOf = (id: string) => tools.filter((tool) => tool.parent === id)
+  const tops: Tool[] = []
+  // A helper's steps by the step that started it, in one walk: a run can be thousands long.
+  const kids = new Map<string, Tool[]>()
+  for (const tool of tools) {
+    if (!tool.parent || !ids.has(tool.parent)) tops.push(tool)
+    else if (kids.has(tool.parent)) kids.get(tool.parent)!.push(tool)
+    else kids.set(tool.parent, [tool])
+  }
   const asking = tools.some((tool) => tool.state === 'asking')
   const unfinished = tops.findIndex((tool) => tool.state === 'running' || tool.state === 'asking')
   // The header counts what has ended: a step still running stays a row of its own, also once
@@ -548,6 +559,8 @@ export function Steps({
   const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
   if (tops.length === 0) return null
+  const from =
+    folds && !opened && !searching && tops.length > FEW ? Math.max(0, count - FOLDING) : 0
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -563,11 +576,16 @@ export function Steps({
           <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
         </button>
       </StepFold>
-      {tops.map((tool, i) => (
-        <StepFold key={tool.id} id={fold} open={!folds || opened || i >= count}>
-          <ToolRow chat={chat} item={tool} kids={kidsOf(tool.id)} />
-        </StepFold>
-      ))}
+      <LongRows count={tops.length - from} within="yl-steps">
+        {(at) => {
+          const tool = tops[from + at]!
+          return (
+            <StepFold key={tool.id} id={fold} open={!folds || opened || from + at >= count}>
+              <ToolRow chat={chat} item={tool} kids={kids.get(tool.id) ?? NO_TOOLS} />
+            </StepFold>
+          )
+        }}
+      </LongRows>
     </div>
   )
 }
@@ -590,6 +608,14 @@ const READING_MS = 250
 export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
   `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
 
+/** What the line over a turn's answer says: how long it worked or when it stopped, and what
+    it did where the app it ran in saved no times. */
+function headOf(end: Of<'turn'>, tools: Tool[]) {
+  const timed = !isUntimed(end)
+  if (end.state === 'stopped') return timed ? `Stopped after ${took(end.ms)}` : 'Stopped'
+  return timed ? workedFor(end) : summary(tools)
+}
+
 /**
  * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
  * the short texts the agent wrote on the way and its steps, in order, each step opening again.
@@ -600,11 +626,14 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
 export function Work({
   id,
   end,
+  tools,
   gather,
   children,
 }: {
   id: string
   end: Of<'turn'>
+  /** Its steps, for a line that can't say how long it worked. */
+  tools?: Tool[]
   gather: boolean
   children: ReactNode
 }) {
@@ -636,6 +665,8 @@ export function Work({
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
+  const head = headOf(end, tools ?? NO_TOOLS)
+  if (!head) return null
   return (
     <div className="yl-work" ref={root} data-open={open || undefined}>
       <button
@@ -649,7 +680,7 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
-        <span className="yl-tl__detail">{workedFor(end)}</span>
+        <span className="yl-tl__detail">{head}</span>
       </button>
       {has && (
         <Fold id={id} open={open}>
@@ -1281,7 +1312,7 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
         ))}
       </div>
       <div className="yl-q__tray">
-        <span className="yl-tl__q">{trayWords(item.questions, quick)}</span>
+        <span className="yl-tl__q">{trayWords(item.questions, quick, own)}</span>
         <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
           Skip
         </button>
@@ -1357,6 +1388,9 @@ function FileRow({
   )
 }
 
+/** The files a turn's card lists before Show all (with two more, it simply lists them). */
+const FIRST_FILES = 10
+
 export function Turn({
   chat,
   setup,
@@ -1373,7 +1407,7 @@ export function Turn({
   onSay,
   more,
   undo,
-  folded = false,
+  folded,
 }: {
   item: Of<'turn'>
   /** Its work is folded over its answer, whose line already says how long it worked. */
@@ -1425,6 +1459,23 @@ export function Turn({
   const folder = useContext(ChatFolder)
   const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
   const git = repo?.repo === true
+  // A turn that changed hundreds of files doesn't push its answer and your next message away.
+  const allId = `files:${item.id}`
+  const [allFiles, setAllFiles] = useOpen(allId)
+  const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
+  const fileRow = (at: number) => {
+    const file = item.files[at]!
+    return (
+      <FileRow
+        key={file.path}
+        id={`file:${item.id}:${file.path}`}
+        chat={chat}
+        turn={item.id}
+        file={file}
+        hunks={patches.get(file.path) ?? []}
+      />
+    )
+  }
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1437,16 +1488,17 @@ export function Turn({
               <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
               <Counts file={{ added, removed }} />
             </div>
-            {item.files.map((file) => (
-              <FileRow
-                key={file.path}
-                id={`file:${item.id}:${file.path}`}
-                chat={chat}
-                turn={item.id}
-                file={file}
-                hunks={patches.get(file.path) ?? []}
-              />
-            ))}
+            <LongRows count={first}>{fileRow}</LongRows>
+            {first < item.files.length && (
+              <Fold id={allId} open={allFiles}>
+                <LongRows count={item.files.length - first}>{(at) => fileRow(first + at)}</LongRows>
+              </Fold>
+            )}
+            {first < item.files.length && !allFiles && (
+              <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
+                Show all {item.files.length} files
+              </button>
+            )}
           </div>
           {last && (
             <div className="yl-files__tray">
@@ -1528,9 +1580,9 @@ export function Turn({
                 </button>
               )}
             </>
-          ) : item.state === 'stopped' ? (
+          ) : folded ? null : item.state === 'stopped' ? (
             `Stopped after ${took(item.ms)}`
-          ) : folded ? null : (
+          ) : (
             workedFor(item)
           )}
           {(said || onFork || more) && (

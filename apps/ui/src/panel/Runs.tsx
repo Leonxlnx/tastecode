@@ -102,7 +102,7 @@ export function canKeep(group: ParallelGroup, run: ParallelRun): boolean {
 export function RunsPane({ active }: PaneProps) {
   const cwd = useRunsFolder()
   const enabled = useParallelEnabled()
-  const { groups, error } = useRunGroups(enabled ? cwd : null, active)
+  const { groups, error, unread } = useRunGroups(enabled ? cwd : null, active)
   const asked = usePanelAsk('runs')
   useEffect(() => {
     if (asked && active) takeAsk(asked.id)
@@ -119,7 +119,7 @@ export function RunsPane({ active }: PaneProps) {
       <div className="yl-pane__body">
         {!enabled ? (
           <Empty title="Parallel runs are off" detail="This app's server has them turned off." />
-        ) : groups.length === 0 ? (
+        ) : unread ? null : groups.length === 0 ? (
           <Empty
             title="No parallel runs here"
             detail={
@@ -137,27 +137,36 @@ export function RunsPane({ active }: PaneProps) {
 
 function GroupBlock({ group }: { group: ParallelGroup }) {
   const [open, setOpen] = useState<number[]>([])
-  const [problem, setProblem] = useState<string | null>(null)
+  // Why the last Stop or Keep failed, and the note the group had when it was asked for.
+  const [problem, setProblem] = useState<{ why: string; note: string | undefined } | null>(null)
   const [asking, setAsking] = useState<number | null>(null)
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<'stop' | 'keep' | null>(null)
   const busy = groupBusy(group)
   const kept = group.kept ? group.runs.find((run) => run.chat === group.kept) : undefined
 
+  // From the click on: the server says so only with its next answer.
+  const keeping = !kept && (!!group.keeping || pending === 'keep')
+  // A Keep whose answer was lost with the connection went on, or was cut off, which a new note
+  // says: what came of it counts. The note of an earlier Keep says nothing of this one.
+  const answered = keeping || !!kept || (!!group.keepNote && group.keepNote !== problem?.note)
+  const failed = (why: string | undefined) => setProblem(why ? { why, note: group.keepNote } : null)
+
   const stop = () => {
-    setPending(true)
+    setPending('stop')
     void stopGroup(group.id).then((error) => {
-      setPending(false)
-      setProblem(error ?? null)
+      setPending(null)
+      failed(error)
     })
   }
   const keep = (run: ParallelRun) => {
     if (asking !== run.number) return setAsking(run.number)
     setAsking(null)
-    setPending(true)
+    setProblem(null)
+    setPending('keep')
     // The folder and branch the question named: the server refuses if they changed since.
     void keepRun(group.id, run.chat!, group.target).then((error) => {
-      setPending(false)
-      setProblem(error ?? null)
+      setPending(null)
+      failed(error)
     })
   }
 
@@ -168,7 +177,7 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
           {group.prompt}
         </span>
         {busy && (
-          <button className="yl-textbtn" disabled={pending} onClick={stop}>
+          <button className="yl-textbtn" disabled={!!pending} onClick={stop}>
             Stop all
           </button>
         )}
@@ -180,7 +189,7 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
             : `Kept run ${kept.number}.`}
         </p>
       )}
-      {group.keeping && (
+      {keeping && (
         <p className="yl-runs__said" role="status">
           Keeping…
         </p>
@@ -195,9 +204,9 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
           {group.keepNote}
         </p>
       )}
-      {problem && (
+      {problem && !answered && (
         <p className="yl-runs__said" role="alert" data-tone="bad">
-          {problem}
+          {problem.why}
         </p>
       )}
       <div className="yl-tasks">

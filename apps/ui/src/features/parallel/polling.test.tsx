@@ -35,8 +35,9 @@ const group = (id: string, state: 'working' | 'done', created = 1): ParallelGrou
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 const ids = () => shownGroups().groups.map((one) => `${one.id} ${one.runs[0]!.state}`)
 
-function Pane() {
-  useRunGroups('E:/shop', true)
+let seen: ReturnType<typeof useRunGroups>
+function Pane({ cwd = 'E:/shop' }: { cwd?: string | null }) {
+  seen = useRunGroups(cwd, true)
   return null
 }
 
@@ -71,6 +72,30 @@ describe('waiting for parallel runs', () => {
     // Nothing works any more, so nothing is asked.
     await wait(60_000)
     expect(asked).toHaveLength(3)
+  })
+
+  it('says the groups are not known until the first answer, for every folder', async () => {
+    await act(async () => root.render(<Pane cwd="E:/new" />))
+    expect(seen).toEqual({ cwd: 'E:/new', groups: [], unread: true })
+    await asked[1]!.answer([])
+    expect(seen).toEqual({ cwd: 'E:/new', groups: [] })
+    await act(async () => root.render(<Pane cwd="E:/other" />))
+    expect(seen).toEqual({ cwd: 'E:/other', groups: [], unread: true })
+    await asked[2]!.answer([], 'Not connected.')
+    expect(seen).toEqual({ cwd: 'E:/other', groups: [], error: 'Not connected.' })
+    // No folder: there is nothing to read.
+    await act(async () => root.render(<Pane cwd={null} />))
+    expect(seen.unread).toBeUndefined()
+  })
+
+  it('reads on while a run is being kept, until that is over', async () => {
+    const keeping: ParallelGroup = { ...group('g', 'done'), keeping: true }
+    await asked[0]!.answer([keeping])
+    await wait(POLL_MS)
+    expect(asked[1]!.message.groups).toEqual(['g'])
+    await asked[1]!.answer([{ ...group('g', 'done'), kept: 'th-g' }])
+    await wait(60_000)
+    expect(asked).toHaveLength(2)
   })
 
   it('tries again after a failed read, for all the groups', async () => {

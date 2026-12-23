@@ -248,6 +248,21 @@ describe('checkout pull-request contracts', () => {
     expect(create.result.safeParse({}).success).toBe(false)
   })
 
+  it('checks out a pull request of a GitHub repository into a folder', () => {
+    const checkout = methods['pullRequests.checkout']
+    const params = { path: 'D:\\project', repository: 'owner/app', number: 7 }
+    expect(checkout.params.parse(params)).toEqual(params)
+    for (const bad of [
+      { path: '' },
+      { repository: '../app' },
+      { repository: '--force' },
+      { number: 0 },
+      { number: 1.5 },
+    ])
+      expect(checkout.params.safeParse({ ...params, ...bad }).success).toBe(false)
+    expect(checkout.result.parse({ branch: 'fix' })).toEqual({ branch: 'fix' })
+  })
+
   it('creates a pull request with bounded text and a plain base branch', () => {
     const create = methods['pullRequests.create']
     const params = {
@@ -261,6 +276,8 @@ describe('checkout pull-request contracts', () => {
     expect(create.params.parse(params)).toEqual(params)
     const { base: _base, ...withoutBase } = params
     expect(create.params.parse(withoutBase).base).toBeUndefined()
+    const named = { ...params, repository: 'owner/app' }
+    expect(create.params.parse(named)).toEqual(named)
     for (const change of [
       { title: '' },
       { title: '   ' },
@@ -269,6 +286,7 @@ describe('checkout pull-request contracts', () => {
       { base: '' },
       { base: '--force' },
       { base: 'two words' },
+      { repository: '--force' },
       { draft: undefined },
     ])
       expect(create.params.safeParse({ ...params, ...change }).success).toBe(false)

@@ -103,12 +103,17 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   const github = checkout.reason ? GITHUB[checkout.reason] : undefined
   if (!checkout.branch || (checkout.reason && NO_BRANCH.has(checkout.reason)))
     return github ? { github } : {}
-  const { branch, upstream, ahead = 0, repository, defaultBranch } = checkout
+  const { branch, upstream, ahead = 0, repository, defaultBranch, target } = checkout
+  // A fork's pull requests go where it was forked from.
+  const base = target ? target.defaultBranch : defaultBranch
   const pr = checkout.available && checkout.pullRequest ? checkout.pullRequest : undefined
   // The server pushes a branch to one of its own name, whatever it tracks: a branch made from
   // origin/main tracks that one, and is on no remote yet under its own.
-  const [remote, ...tracked] = upstream?.includes('/') ? upstream.split('/') : []
-  const own = tracked.join('/') === branch
+  // A checked out pull request goes to that one's own branch ("mara:feature", "pull request #7":
+  // no branch of a remote is written so).
+  const pulled = upstream !== undefined && /[: ]/.test(upstream)
+  const [remote, ...tracked] = !pulled && upstream?.includes('/') ? upstream.split('/') : []
+  const own = pulled || tracked.join('/') === branch
   // A branch never pushed is published to origin, which only a GitHub checkout is known to
   // have; another host needs its first push from a terminal.
   const push =
@@ -131,7 +136,8 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   return {
     branch,
     ...(push ? { push } : {}),
-    ...(canCreate ? { create: { branch, ...(defaultBranch ? { base: defaultBranch } : {}) } } : {}),
+    ...(canCreate ? { create: { branch, ...(base ? { base } : {}) } } : {}),
+    ...(target ? { into: { repo: target.repository, ...(base ? { base } : {}) } } : {}),
     ...(pr ? { pr: pullRequestOf(pr) } : {}),
     ...(github ? { github } : {}),
     ...(defaultBranch ? { defaultBranch } : {}),
@@ -291,6 +297,7 @@ export function createRepoService(deps: {
         body: message.body,
         draft: message.draft,
         ...(message.base ? { base: message.base } : {}),
+        ...(message.repo ? { repository: message.repo } : {}),
       })
       answer({
         type: 'repo.opened',

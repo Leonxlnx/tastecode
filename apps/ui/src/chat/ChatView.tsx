@@ -43,6 +43,7 @@ import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
+import { FindLeaves, whenFindLeft } from './folds'
 import { followEnd, type Follower } from './follow'
 import {
   Folds,
@@ -66,6 +67,7 @@ import {
   folderOf,
   doneFind,
   forkChat,
+  isBlank,
   olderChat,
   rewindable,
   sendMessage,
@@ -83,6 +85,8 @@ import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { chatRowsOf, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
+import { LongRows } from './LongRows'
+import { Nothing } from './Nothing'
 import { useTurnWindow } from './window'
 import {
   doneJump,
@@ -303,7 +307,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       if (!(row instanceof HTMLElement)) return
       const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
       const room = box.clientHeight - row.offsetHeight
-      bring ||= top < box.scrollTop || top > box.scrollTop + room
+      if (top < box.scrollTop || top > box.scrollTop + room) bring = true
       if (bring) box.scrollTop = top - Math.max(0, room / 2)
     }
     place()
@@ -363,6 +367,17 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
 }
 
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
+
+const toolsOf = (rows: Row[]) =>
+  rows.flatMap((row) =>
+    row.kind === 'steps' ? row.items.filter((one) => one.kind === 'tool') : [],
+  )
+
+/** About how many steps' height a row inside a finished turn's work takes. */
+const heftOf = (row: Row) =>
+  row.kind === 'steps'
+    ? row.items.length
+    : 1 + Math.floor((row.item.kind === 'text' ? row.item.text.length : 0) / 200)
 
 /** One row inside a finished turn's work: its steps (each its own row) and its short texts. */
 function WorkRowView({ row, chat }: { row: Row; chat: string }) {
@@ -440,11 +455,12 @@ const ChatRow = memo(function ChatRow({
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
   if (row.kind === 'work')
     return (
-      <Work id={row.id} end={row.end} gather={gather}>
-        {row.rows.length > 0 &&
-          row.rows.map((one) => (
-            <WorkRowView key={one.kind === 'item' ? one.item.id : one.id} row={one} chat={id} />
-          ))}
+      <Work id={row.id} end={row.end} tools={toolsOf(row.rows)} gather={gather}>
+        {row.rows.length > 0 && (
+          <LongRows count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
+            {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={id} />}
+          </LongRows>
+        )}
       </Work>
     )
   const item = row.item
@@ -594,17 +610,24 @@ export function ChatView({
       )
   }
   const [searching, setSearching] = useState(false)
+  // Find has no words any more: what was drawn for it goes over some frames, then the folds.
+  const [leaving, setLeaving] = useState(false)
+  const follower = useRef<Follower | null>(null)
   const folds = {
     opened,
     searching,
-    set: (key: string, open: boolean) =>
+    set: (key: string, open: boolean) => {
+      // A finished turn's work is opened to be read from its start: the view stays at its line
+      // instead of following the end, which can be thousands of steps further down.
+      if (open && key.startsWith('work:') && !working) follower.current?.hold()
       setOpened((was) => {
         if (was.has(key) === open) return was
         const next = new Set(was)
         if (open) next.add(key)
         else next.delete(key)
         return next
-      }),
+      })
+    },
   }
 
   const [finding, setFinding] = useState(false)
@@ -616,8 +639,14 @@ export function ChatView({
   }
   const scroller = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!leaving) return
+    return whenFindLeft(column, () => {
+      setSearching(false)
+      setLeaving(false)
+    })
+  }, [leaving])
   const [away, setAway] = useState(false)
-  const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = scroller.current
     const inner = column.current
@@ -775,6 +804,13 @@ export function ChatView({
     const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
     const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
     return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
+  }
+  // Whether that message may still come: Find's rows are only just asked for, or those of its
+  // turn come in some with each frame (LongRows).
+  const comes = (hit: { item: string; turn?: string }) => {
+    const col = column.current
+    if (!col || (hit.item && itemEl(col, hit.item))) return false
+    return !searching || leaving || Boolean((boxOf(hit) ?? col).querySelector('[data-filling]'))
   }
   // Puts one of your messages at the view's top, drawing its turn first if it isn't drawn.
   const land = (item: string, turn: number) => {
@@ -1038,7 +1074,7 @@ export function ChatView({
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
-        folded={item?.kind === 'turn' && folded}
+        folded={item?.kind === 'turn' && folded && item.state !== 'failed'}
         gather={row.kind === 'work' && row.end.id === lastTurn && sawWorking === id}
       />
     )
@@ -1139,7 +1175,11 @@ export function ChatView({
             whole={data.loaded && !more}
             live={working}
             boxOf={boxOf}
-            onSearch={setSearching}
+            comes={comes}
+            onSearch={(on) => {
+              if (on) setSearching(true)
+              setLeaving(!on)
+            }}
             onReveal={(keys) => {
               follower.current?.hold()
               for (const key of keys) folds.set(key, true)
@@ -1168,18 +1208,22 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            <FilesRoot value={summary ? chatFolder(summary) : null}>
-              {rested ? (
-                <div aria-hidden data-space="rest" style={{ height: rest }} />
-              ) : (
-                <>
-                  {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-                  {drawnTurns}
-                  {nowAfter === undefined && nowLine}
-                  <Restored chat={id} working={working} lastUser={lastUser} />
-                </>
-              )}
-            </FilesRoot>
+            <FindLeaves value={leaving}>
+              <FilesRoot value={summary ? chatFolder(summary) : null}>
+                {rested ? (
+                  <div aria-hidden data-space="rest" style={{ height: rest }} />
+                ) : (
+                  <>
+                    {span.above !== null && (
+                      <div data-space="above" style={{ height: span.above }} />
+                    )}
+                    {isBlank(data) && !nowLine ? <Nothing chat={id} data={data} /> : drawnTurns}
+                    {nowAfter === undefined && nowLine}
+                    <Restored chat={id} working={working} lastUser={lastUser} />
+                  </>
+                )}
+              </FilesRoot>
+            </FindLeaves>
           </Folds>
         </div>
       </div>

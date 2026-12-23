@@ -78,6 +78,30 @@ describe('ship: commit, push and open a pull request', () => {
     expect(shipSummary(result)).toBe('Shipped: pull request #7 is open.')
   })
 
+  it('sends a fork’s pull request where the form said, whatever a later read says', async () => {
+    const PLAN = { message: 'fix', draft: false }
+    const told = engine(happy)
+    const result = await ship({ ...PLAN, into: { repo: 'org/app', base: 'next' } }, PLACE, told.ask)
+    expect(told.sent.at(-1)).toMatchObject({ type: 'repo.pr', repo: 'org/app', base: 'next' })
+    expect(result.base).toBe('next')
+    // The form didn't know of it: it names no other repository, and the server opens nothing.
+    const refused = 'This pull request would go to org/app, not to owner/app.'
+    const late = engine({
+      ...happy,
+      'repo.read': () =>
+        pushedState({
+          create: { branch: 'fix-login', base: 'next' },
+          into: { repo: 'org/app', base: 'next' },
+        }),
+      'repo.pr': () => ({ error: refused }),
+    })
+    expect(await ship(PLAN, PLACE, late.ask)).toMatchObject({
+      done: ['commit', 'push'],
+      failed: { step: 'pr', error: refused },
+    })
+    expect(late.sent.at(-1)).not.toHaveProperty('repo')
+  })
+
   it('on a branch of its own it starts no branch', async () => {
     const { ask, types } = engine(happy)
     const result = await ship({ message: 'feat: x', draft: false }, PLACE, ask)

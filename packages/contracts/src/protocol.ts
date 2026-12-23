@@ -1804,6 +1804,19 @@ export const methods = {
     result: PullRequestCreateResultSchema,
   },
   /**
+   * Put a pull request's branch into a project folder (`gh pr checkout`), from
+   * a fork too. Refused while a chat works in that folder. `branch` is the
+   * local branch gh made or switched to. Older servers answer `unknown method`.
+   */
+  'pullRequests.checkout': {
+    params: z.object({
+      path: z.string().min(1),
+      repository: GitHubRepositoryNameSchema,
+      number: z.number().int().positive(),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Load a repository file or upload embedded as an image. The
    * renderer has no GitHub session, so the server fetches the bytes through
    * the authenticated CLI and private repositories render like public ones.
@@ -2857,6 +2870,12 @@ export const methods = {
        * turn that runs it carries `plan` on its `turn.started`.
        */
       plan: z.boolean().optional(),
+      /**
+       * It carries on the work that was cut off. Where queued prompts wait for the user (after
+       * a Stop, at a plan limit, since a restart), it goes before them, and they follow it in
+       * their order. Anywhere else it takes its turn, as any prompt does.
+       */
+      ahead: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),

@@ -6563,6 +6563,27 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('go out after a prompt sent ahead of them, which a running turn does not let past', async () => {
+      const { orchestrator, thread, session, store } = await stoppedWithQueue()
+      const ahead = (text: string) =>
+        orchestrator.submitTurn(thread.id, text, [], {}, undefined, 'desktop', true)
+
+      await ahead('Continue.')
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'Continue.']))
+      // The user holds nothing back any more: it waits its turn, as any other.
+      await ahead('later')
+      expect(orchestrator.queue(thread.id).items.map((item) => item.text)).toEqual([
+        'sent by accident',
+        'later',
+      ])
+      // As the next start reads them.
+      expect(store.queuedTurns(thread.id).map((item) => item.text)).toEqual([
+        'sent by accident',
+        'later',
+      ])
+      await orchestrator.disposeAll()
+    })
+
     describe('tell clients whether they are held', () => {
       it('held after the Stop, and no longer once the user sends again', async () => {
         const { orchestrator, thread, session, queueHelds } = await stoppedWithQueue()
@@ -9219,6 +9240,139 @@ describe('queued turns', () => {
       }
     })
 
+    it('sends a prompt that continues the cut turn before them, and they follow it in order', async () => {
+      const { orchestrator, sessions, thread, close } = await restartedWithTwo()
+      try {
+        await orchestrator.submitTurn(
+          thread.id,
+          'Continue where you left off.',
+          [],
+          {},
+          'submission-continue',
+          'desktop',
+          true,
+        )
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['Continue where you left off.']))
+        // Its turn has started once the prompt has left the queue.
+        await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toHaveLength(2))
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        await vi.waitFor(() =>
+          expect(sessions[0]?.sent).toEqual(['Continue where you left off.', 'First.']),
+        )
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-second',
+        ])
+      } finally {
+        await close()
+      }
+    })
+
+    // Changing the access mode attaches the agent and sends nothing of what waits.
+    it.each(['has attached', 'still attaches'] as const)(
+      'sends it before them too when a changed access mode %s the agent',
+      async (when) => {
+        const { orchestrator, sessions, thread, store, resumeBarriers, resumedIds, close } =
+          await restartedWithTwo()
+        let attach: () => void = () => {}
+        resumeBarriers.push(new Promise<void>((resolve) => (attach = resolve)))
+        try {
+          const changing = orchestrator.setThreadApproval(thread.id, 'full')
+          await vi.waitFor(() => expect(resumedIds).toHaveLength(1))
+          if (when === 'has attached') {
+            attach()
+            await changing
+          }
+          const sending = orchestrator.submitTurn(
+            thread.id,
+            'Continue where you left off.',
+            [],
+            {},
+            'submission-continue',
+            'desktop',
+            true,
+          )
+          attach()
+          await changing
+          await sending
+          await vi.waitFor(() =>
+            expect(sessions[0]?.sent).toEqual(['Continue where you left off.']),
+          )
+          await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toHaveLength(2))
+          expect(store.queuedTurns(thread.id).map(({ id }) => id)).toEqual([
+            'submission-first',
+            'submission-second',
+          ])
+          // The queue goes again: one more takes its turn behind it, as anywhere else.
+          await orchestrator.submitTurn(
+            thread.id,
+            'Again.',
+            [],
+            {},
+            'submission-again',
+            'desktop',
+            true,
+          )
+          expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+            'submission-first',
+            'submission-second',
+            'submission-again',
+          ])
+          sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+          await vi.waitFor(() =>
+            expect(sessions[0]?.sent).toEqual(['Continue where you left off.', 'First.']),
+          )
+        } finally {
+          attach()
+          await close()
+        }
+      },
+    )
+
+    it('still waits for the user once a changed access mode attached the agent', async () => {
+      const { orchestrator, sessions, thread, queueHelds, close } = await restartedWithTwo()
+      try {
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        await orchestrator.setThreadApproval(thread.id, 'full')
+        // What the window says of them: they wait until the user sends again.
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        expect(queueHelds.at(-1)).toEqual({ threadId: thread.id, held: true })
+        // Nor does the end of that agent send them.
+        sessions[0]!.emitDisconnected()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(sessions.flatMap((session) => session.sent)).toEqual([])
+        expect(orchestrator.queue(thread.id).items).toHaveLength(2)
+        await orchestrator.submitTurn(thread.id, 'Next.')
+        await vi.waitFor(() => expect(sessions.at(-1)?.sent).toEqual(['First.']))
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+      } finally {
+        await close()
+      }
+    })
+
+    it('goes out in order behind a prompt sent while the access mode changes', async () => {
+      const { orchestrator, sessions, thread, resumeBarriers, resumedIds, close } =
+        await restartedWithTwo()
+      let attach: () => void = () => {}
+      resumeBarriers.push(new Promise<void>((resolve) => (attach = resolve)))
+      try {
+        const changing = orchestrator.setThreadApproval(thread.id, 'full')
+        await vi.waitFor(() => expect(resumedIds).toHaveLength(1))
+        const sending = orchestrator.submitTurn(thread.id, 'Next.', [], {}, 'submission-next')
+        attach()
+        await changing
+        await sending
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['First.']))
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-second',
+          'submission-next',
+        ])
+      } finally {
+        attach()
+        await close()
+      }
+    })
+
     it('sends the first one with "Send next now", and the rest after it in order', async () => {
       const { orchestrator, sessions, thread, close } = await restartedWithTwo()
       try {
@@ -10985,6 +11139,32 @@ describe('rolling a session back', () => {
     await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
     expect(existsSync(path.join(repo, 'added.txt'))).toBe(false)
+    await orchestrator.disposeAll()
+  })
+
+  it('has the next restore point ready when a turn that wrote files ends', async () => {
+    const { orchestrator, sessions } = harness()
+    // Reports its own diff, so nothing else would read the folder at the turn's end.
+    const thread = await orchestrator.startThread('codex', repo)
+    sessions[0]!.turnIds.push('turn-1', 'turn-2')
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit(fileEdit('file.txt', 'turn-1'))
+    const snapshots = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/snapshots/'], {
+        cwd: repo,
+        windowsHide: true,
+      })
+        .toString()
+        .split('\n')
+        .filter(Boolean).length
+    expect(snapshots()).toBe(1)
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    await vi.waitFor(() => expect(snapshots()).toBe(2), { timeout: 60_000, interval: 200 })
+    // Nothing changed since, so the next message's restore point is that one.
+    await orchestrator.sendTurn(thread.id, 'go on')
+    expect(snapshots()).toBe(2)
     await orchestrator.disposeAll()
   })
 

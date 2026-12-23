@@ -123,6 +123,9 @@ type Dev = {
   counted?: boolean
 }
 
+/** How the server names a turn it read from a chat another app saved (provider-history.ts). */
+const readElsewhere = (turn: string) => turn.startsWith('import:')
+
 type TurnDiff = Extract<DomainEvent, { type: 'diff.updated' }>
 
 /** The files of a turn's whole change, also where the log gave only a part of it. */
@@ -377,6 +380,7 @@ export class ChatMirror {
     this.endedOnStop = undefined
     switch (event.type) {
       case 'turn.started': {
+        this.endUnended(event.turn.id)
         const startedAt = event.turn.createdAt
         const plan = event.turn.plan
         this.turn = {
@@ -743,6 +747,7 @@ export class ChatMirror {
       ...(tokens > 0 ? { tokens } : {}),
       files,
       ...(state === 'failed' && why ? { error: why } : {}),
+      ...(readElsewhere(id) ? { elsewhere: true } : {}),
     })
     this.turn = undefined
     this.tell({
@@ -752,6 +757,16 @@ export class ChatMirror {
       worked: this.info.worked + ms,
       files: mergeFiles(this.info.files, files),
     })
+  }
+
+  /**
+   * A saved chat says nothing of the end of a turn its app was closed on. The rows of one saved
+   * turn stand together, so it is over where another turn (`next`) begins, or its page ends.
+   */
+  private endUnended(next?: string): void {
+    const turn = this.turn
+    if (!turn || turn.id === next || !readElsewhere(turn.id)) return
+    this.endTurn(turn.id, 'interrupted', turn.lastAt)
   }
 
   /** What a turn left open is closed: nothing is written, thought or run any more. */
@@ -1295,7 +1310,7 @@ export class ChatMirror {
           this.devs.set(item, dev)
         }
       }
-    }
+    } else older.endUnended()
     for (const id of this.above) if (older.at.has(id)) this.drop(id)
     this.above = older.above
     this.inside = older.inside
@@ -1450,9 +1465,10 @@ export class ChatMirror {
       this.turn.failedBeforeStop = [...(this.turn.lastFailed ?? [])]
   }
 
-  /** Nothing is under way after all (the server says so), though the log ends mid-turn. */
+  /** Nothing is under way after all (the server says so), though the log ends mid-turn. It
+      worked until its last step, not until now: the log can be days old. */
   stopped(): void {
-    if (this.turn) this.endTurn(this.turn.id, 'interrupted', undefined)
+    if (this.turn) this.endTurn(this.turn.id, 'interrupted', this.turn.lastAt)
   }
 
   /** Whether the server has said a row's item (a message of yours it took). */
@@ -1489,6 +1505,14 @@ export class ChatMirror {
     return this.items.filter(
       (item): item is UserRow =>
         item.kind === 'user' && (this.sent.has(item.id) || (queued && this.waiting.has(item.id))),
+    )
+  }
+
+  /** Whether there is something to read: a message of yours, and words of the agent. */
+  get readable(): boolean {
+    return (
+      this.items.some((item) => item.kind === 'user') &&
+      this.items.some((item) => item.kind === 'text' && item.text.trim() !== '')
     )
   }
 

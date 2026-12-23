@@ -14,6 +14,7 @@ import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { footOf, setFoot, type ShipRun } from '../features/commit/foot'
 import {
   branchProblem,
+  goalOf,
   onDefaultBranch,
   ship,
   SHIP_WORDS,
@@ -61,6 +62,7 @@ export function ShipForm({
   const { plan, name, message, draft, drafting = false, draftError, step = null, done = [] } = run
   const base = plan ? plan.base : onDefaultBranch(branch, state)
   const into = plan ? plan.into : state?.defaultBranch
+  const goal = plan ? plan.goal : goalOf(state, state?.defaultBranch)
   const change = (some: Partial<ShipRun>) => {
     const now = footOf(path).ship
     if (now) setFoot(path, { ship: { ...now, ...some } })
@@ -98,9 +100,21 @@ export function ShipForm({
   const submit = async () => {
     if (!ready) return
     const text = message
-    change({ plan: { ...(base ? { base } : {}), ...(into ? { into } : {}) }, done: [] })
+    change({
+      plan: {
+        ...(base ? { base } : {}),
+        ...(into ? { into } : {}),
+        ...(goal ? { goal } : {}),
+      },
+      done: [],
+    })
     const result = await ship(
-      { ...(base ? { branch: name.trim() } : {}), message: text, draft },
+      {
+        ...(base ? { branch: name.trim() } : {}),
+        message: text,
+        draft,
+        ...(state?.into ? { into: state.into } : {}),
+      },
       place,
       request,
       (now) => change({ step: now, done: steps.slice(0, steps.indexOf(now)) }),
@@ -146,10 +160,10 @@ export function ShipForm({
         ) : (
           <code>{branch}</code>
         )}
-        {into && (
+        {goal && (
           <>
             <span>into</span>
-            <code>{into}</code>
+            <code>{goal}</code>
           </>
         )}
       </div>

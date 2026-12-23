@@ -159,6 +159,9 @@ export const TRANSPORT_LIMITS = {
   checkoutTimeoutMs: 11 * 60_000,
   /** A little over the hour it gives a push that goes on. */
   pushTimeoutMs: 61 * 60_000,
+  /** The first read of a chat from another app waits until that app's chats are listed: minutes
+      where there are many. */
+  importedReadTimeoutMs: 11 * 60_000,
   /** The most runs a group holds, each with a checkout of its own (RUN_GROUP_MAX_RUNS). */
   groupCheckouts: 8,
 } as const
@@ -171,6 +174,7 @@ function checkoutsWaitedFor(method: MethodName, params: unknown): number {
       return isolate === true || baseRef !== undefined ? 1 : 0
     }
     case 'workspace.switchBranch':
+    case 'pullRequests.checkout':
     case 'thread.discardWorktree':
     case 'runGroups.removeCheckout':
       return 1
@@ -190,7 +194,14 @@ function timeoutOf(method: MethodName, params: unknown): number {
   const work =
     checkoutsWaitedFor(method, params) * TRANSPORT_LIMITS.checkoutTimeoutMs +
     (SLOW_REQUEST_MS[method] ?? 0)
-  return Math.max(TRANSPORT_LIMITS.requestTimeoutMs, work)
+  const imported =
+    method === 'thread.history' &&
+    (params as ParamsOf<'thread.history'>).threadId.startsWith('external:')
+  return Math.max(
+    TRANSPORT_LIMITS.requestTimeoutMs,
+    imported ? TRANSPORT_LIMITS.importedReadTimeoutMs : 0,
+    work,
+  )
 }
 
 /**
