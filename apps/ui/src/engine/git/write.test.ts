@@ -139,6 +139,22 @@ describe('stateOf: what the branch can do next', () => {
     })
   })
 
+  it('publishes a branch that tracks another one under its own name', () => {
+    // `git checkout -b fix origin/main` leaves it tracking main; the push goes to origin/fix.
+    const made = { branch: 'fix/login', upstream: 'origin/main', ahead: 1 }
+    expect(stateOf(checkout(made)).push).toEqual({ ahead: 0, remote: 'origin' })
+    expect(stateOf(checkout({ ...made, upstream: 'fork/login' })).push).toEqual({
+      ahead: 0,
+      remote: 'fork',
+    })
+    expect(stateOf(checkout({ ...made, upstream: 'origin/fix/login' })).push).toEqual({
+      ahead: 1,
+      upstream: 'origin/fix/login',
+    })
+    // Made from a local branch, it is on no remote at all.
+    expect(stateOf(checkout({ ...made, upstream: 'main' })).push).toEqual({ ahead: 0 })
+  })
+
   it('opens a pull request only from a pushed, up-to-date branch that isn’t the default', () => {
     expect(stateOf(checkout()).create).toEqual({ branch: 'feature', base: 'main' })
     expect(stateOf(checkout({ ahead: 1 })).create).toBeUndefined()

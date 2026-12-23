@@ -226,6 +226,10 @@ describe('the commit box at the foot of Changes', () => {
     await draw(changes([]))
     await settle()
     expect(button('Publish')?.getAttribute('aria-label')).toBe('Publish feature to origin')
+    engine.answers['repo.read'] = state({ branch: 'feature', push: { ahead: 0, remote: 'fork' } })
+    await act(async () => void window.dispatchEvent(new Event('focus')))
+    await settle()
+    expect(button('Publish')?.getAttribute('aria-label')).toBe('Publish feature to fork')
   })
 
   it('opens a pull request from the last commit’s message, then on its page', async () => {

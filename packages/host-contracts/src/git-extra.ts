@@ -30,8 +30,8 @@ export type RepoState = {
       outside git. */
   branch?: string
   /** Commits its upstream doesn't have (`upstream` set), or a branch never pushed that can
-      be published to origin (`ahead` 0, no `upstream`). */
-  push?: { ahead: number; upstream?: string }
+      be published (`ahead` 0, no `upstream`): to `remote`, else to origin. */
+  push?: { ahead: number; upstream?: string; remote?: string }
   /** The pushed, up-to-date branch can open a pull request into `base` (absent: the
       repository's default branch). */
   create?: { branch: string; base?: string }

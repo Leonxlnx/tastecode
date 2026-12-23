@@ -105,15 +105,20 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
     return github ? { github } : {}
   const { branch, upstream, ahead = 0, repository, defaultBranch } = checkout
   const pr = checkout.available && checkout.pullRequest ? checkout.pullRequest : undefined
+  // The server pushes a branch to one of its own name, whatever it tracks: a branch made from
+  // origin/main tracks that one, and is on no remote yet under its own.
+  const [remote, ...tracked] = upstream?.includes('/') ? upstream.split('/') : []
+  const own = tracked.join('/') === branch
   // A branch never pushed is published to origin, which only a GitHub checkout is known to
   // have; another host needs its first push from a terminal.
-  const push = upstream
-    ? ahead > 0
-      ? { ahead, upstream }
-      : undefined
-    : repository
-      ? { ahead: 0 }
-      : undefined
+  const push =
+    own && upstream
+      ? ahead > 0
+        ? { ahead, upstream }
+        : undefined
+      : repository || remote
+        ? { ahead: 0, ...(remote ? { remote } : {}) }
+        : undefined
   // gh finds the head by name on origin, so only a branch pushed there under its own name
   // and fully up to date can open one.
   const canCreate =

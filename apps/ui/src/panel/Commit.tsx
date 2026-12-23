@@ -65,7 +65,7 @@ export const COMMIT_WORDS = {
   publish: 'Publish',
   pushHint: (ahead: number, upstream: string) =>
     `Push ${ahead} ${ahead === 1 ? 'commit' : 'commits'} to ${upstream}`,
-  publishHint: (branch: string) => `Publish ${branch} to origin`,
+  publishHint: (branch: string, remote = 'origin') => `Publish ${branch} to ${remote}`,
   pushed: (branch: string, remote: string) => `Pushed ${branch} to ${remote}`,
   createPr: 'Create PR',
   into: 'into',
@@ -413,7 +413,7 @@ export function CommitBox({
               aria-label={
                 push.upstream
                   ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
-                  : COMMIT_WORDS.publishHint(branch ?? '')
+                  : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
               }
               onClick={() => void pushIt()}
             >
@@ -425,7 +425,7 @@ export function CommitBox({
                 label={
                   push.upstream
                     ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
-                    : COMMIT_WORDS.publishHint(branch ?? '')
+                    : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
                 }
                 above
                 end
