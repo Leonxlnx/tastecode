@@ -26,38 +26,73 @@ afterEach(async () => {
 })
 
 describe('a question answered from the keyboard', () => {
-  it('picks question by question, sends once all have an answer, and skips', async () => {
-    const options = (...labels: string[]) => labels.map((label) => ({ label }))
-    const item = {
-      id: 'q1',
-      kind: 'question',
-      state: 'open',
-      questions: [
-        { question: 'Which kinds?', options: options('News', 'Shop'), multi: true },
-        { question: 'Which colour?', options: options('Red', 'Blue'), multi: false },
-      ],
-    } as unknown as Extract<ChatItem, { kind: 'question' }>
+  const options = (...labels: string[]) => labels.map((label) => ({ label }))
+  const KINDS = {
+    question: 'Which kinds?',
+    options: options('News', 'Shop', 'Blog'),
+    multi: true,
+  }
+  const COLOUR = {
+    question: 'Which colour?',
+    options: options('Red', 'Blue', 'Green'),
+    multi: false,
+  }
+  async function open(...questions: object[]) {
+    const item = { id: 'q1', kind: 'question', state: 'open', questions } as unknown as Extract<
+      ChatItem,
+      { kind: 'question' }
+    >
     const keys: { current: QuestionKeys | null } = { current: null }
     const box = document.createElement('div')
     document.body.append(box)
     root = createRoot(box)
     await act(() => root!.render(<Question chat="c1" item={item} keys={keys} />))
-    const answers = () => sent.mock.calls.filter(([m]) => m.type === 'chat.answer')
-    await act(() => keys.current!.pick(1))
-    await act(() => keys.current!.send())
-    expect(answers()).toHaveLength(0)
+    return {
+      /** Presses, one after the other: digits, or a key by its name. */
+      async press(...presses: (number | 'send' | 'skip')[]) {
+        for (const one of presses)
+          await act(() =>
+            typeof one === 'number' ? keys.current!.pick(one - 1) : keys.current![one](),
+          )
+      },
+      /** The question the digits go to. */
+      on: () => box.querySelector('[aria-current]')?.getAttribute('aria-label'),
+      answers: () => sent.mock.calls.flatMap(([m]) => (m.type === 'chat.answer' ? [m] : [])),
+    }
+  }
+
+  it('picks question by question, sends once all have an answer, and skips', async () => {
+    const { press, on, answers } = await open(COLOUR, KINDS)
+    expect(on()).toBe('Which colour?')
     // A key past the options picks nothing.
-    await act(() => keys.current!.pick(5))
-    await act(() => keys.current!.pick(1))
-    await act(() => keys.current!.send())
-    expect(answers().at(-1)?.[0]).toMatchObject({
+    await press(2, 'send', 5)
+    expect(answers()).toHaveLength(0)
+    expect(on()).toBe('Which kinds?')
+    await press(2, 'send')
+    expect(answers().at(-1)).toMatchObject({
       chat: 'c1',
       item: 'q1',
       allow: true,
       answers: { 'Which kinds?': 'Shop', 'Which colour?': 'Blue' },
     })
-    await act(() => keys.current!.skip())
-    expect(answers().at(-1)?.[0]).toMatchObject({ item: 'q1', allow: false })
+    await press('skip')
+    expect(answers().at(-1)).toMatchObject({ item: 'q1', allow: false })
+  })
+
+  it('stays on a question that takes several answers until it is told to go on', async () => {
+    const { press, on, answers } = await open(KINDS, COLOUR)
+    // Three ticks, one of them taken back.
+    await press(1, 2, 3, 2)
+    expect(on()).toBe('Which kinds?')
+    await press('send')
+    expect(answers()).toHaveLength(0)
+    expect(on()).toBe('Which colour?')
+    await press(1, 3)
+    expect(on()).toBe('Which colour?')
+    await press('send')
+    expect(answers().map((one) => one.answers)).toEqual([
+      { 'Which kinds?': 'News, Blog', 'Which colour?': 'Green' },
+    ])
   })
 })
 

@@ -1239,8 +1239,10 @@ place is ours (`settings/place.ts`).
 - `chat/items.tsx`: `Question` takes `keys` (a ref `Waiting.tsx`, ours, answers it through from
   the keyboard); `ToolRow` ends in `ServedPage` (`chat/ServedPage.tsx`, ours) where the command
   serves a page on this computer. `styles/chat.css`: `.yl-tl__page` and the two rules that put it
-  beside the row, since a button can't stand inside the row's own. Why: requests are answered
-  without the mouse, and a dev server's address is one click away.
+  beside the row, since a button can't stand inside the row's own. Of several questions answered
+  from the keyboard, the one the digits go to stands out (`aria-current`, one rule in
+  `styles/chat.css`), and one that takes several answers keeps them until A. Why: requests are
+  answered without the mouse, and a dev server's address is one click away.
 - `Composer.tsx`: `canSteer` and the words of `chat/whileWorking.ts` (ours) in the empty box and
   in the send button's title while the agent works; saved prompts among the commands of the
   slash menu (`features/prompts/prompts.ts`, ours), put into the box instead of sent. The box and

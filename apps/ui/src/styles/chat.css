@@ -1534,6 +1534,11 @@ html[data-render='soft'] .yl-thread__scroll {
   text-wrap: pretty;
 }
 
+/* Answered from the keyboard: of several questions, the one the digits go to stands out. */
+.yl-q__card[data-keys] .yl-q__one:not([aria-current]) .yl-q__ask {
+  color: var(--nd-text-3);
+}
+
 .yl-q__opt {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
