@@ -259,6 +259,16 @@ describe('git that hangs at its start', () => {
     for (const child of started) expect(child.exitCode ?? child.signalCode).not.toBeNull()
   })
 
+  it('stops both starts when it is called off', async () => {
+    const { start, started } = standIn(HANGS, HANGS)
+    const off = new AbortController()
+    const answer = outputOf(start, { cwd: root, signal: off.signal }, ['status'], 200)
+    await vi.waitFor(() => expect(started).toHaveLength(2), 20_000)
+    off.abort()
+    await expect(answer).rejects.toMatchObject({ timedOut: false, code: null })
+    for (const child of started) expect(child.exitCode ?? child.signalCode).not.toBeNull()
+  })
+
   it('tells the commands that only read from the ones that write', () => {
     for (const args of [
       ['-c', 'a=b', 'status', '--porcelain'],
