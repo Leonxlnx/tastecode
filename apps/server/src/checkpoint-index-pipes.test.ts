@@ -57,23 +57,6 @@ it('closes inherited pipes when an exited Git misses the probe deadline', async 
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it('asks a second git when the first hangs at its start', async () => {
-  vi.useFakeTimers()
-  const hanging = exitedGit()
-  const probe = indexTrustsWorkingTree(folder, 25)
-  await hanging.started
-  const next = exitedGit()
-  await vi.advanceTimersByTimeAsync(25)
-  await next.started
-  expect(hanging.child.stdout.destroyed).toBe(true)
-  next.child.stdout.end('H tracked\0')
-  next.child.stderr.end()
-  next.child.stdin.end()
-  next.child.emit('close', 0, null)
-  expect(await probe).toBe(true)
-  expect(vi.getTimerCount()).toBe(0)
-})
-
 it('releases the deadline after an early pipe error without waiting for close', async () => {
   vi.useFakeTimers()
   const { child, started } = exitedGit()
@@ -101,5 +84,59 @@ it.each([
   child.stdin.end()
   child.emit('close', 0, null)
   expect(await probe).toBe(trusted)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('asks a second Git when the first hangs at its start', async () => {
+  vi.useFakeTimers()
+  const hung = exitedGit()
+  const unref = vi.fn()
+  Object.assign(hung.child, { exitCode: null, signalCode: null, unref })
+  const second = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 100)
+  await hung.started
+  await vi.advanceTimersByTimeAsync(50)
+  expect(childProcess.spawn).toHaveBeenCalledTimes(2)
+  await second.started
+  second.child.stdout.end('H tracked\0')
+  second.child.stderr.end()
+  await vi.advanceTimersByTimeAsync(0)
+  second.child.emit('close', 0, null)
+  expect(await probe).toBe(true)
+  // The first is not waited for; it goes when it ends or its time is up.
+  expect(unref).toHaveBeenCalledOnce()
+  hung.child.emit('exit', null, 'SIGTERM')
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('asks a second Git when the first never ran', async () => {
+  vi.useFakeTimers()
+  const lost = exitedGit()
+  const second = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 100)
+  await lost.started
+  // Windows had no room to start it.
+  lost.child.emit('close', 0xc0000142, null)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(childProcess.spawn).toHaveBeenCalledTimes(2)
+  await second.started
+  second.child.emit('close', 0, null)
+  expect(await probe).toBe(true)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('gives the second Git the whole limit too, then stops both', async () => {
+  vi.useFakeTimers()
+  const first = exitedGit()
+  const second = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 100)
+  await first.started
+  await vi.advanceTimersByTimeAsync(50)
+  await second.started
+  await vi.advanceTimersByTimeAsync(99)
+  expect(second.child.stdout.destroyed).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(await probe).toBe(false)
+  expect([first, second].map(({ child }) => child.stdout.destroyed)).toEqual([true, true])
   expect(vi.getTimerCount()).toBe(0)
 })
