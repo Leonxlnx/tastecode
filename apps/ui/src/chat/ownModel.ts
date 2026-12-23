@@ -9,9 +9,9 @@
  */
 import type { AgentId } from '@yolren/contracts'
 import { agentsNow, logoFor } from '../agents'
+import { knownAs } from '../engine/agents/known-as'
 import { PROVIDER_DEFAULT } from '../engine/agents/words'
 import { parseSourceId, sameSource } from '../engine/core/sources'
-import { sessionSourcePresentation } from '../engine/lib/provider-presentation'
 import { modelById, modelKey, parseModelKey, type Entry } from '../models'
 import { runs } from './outgoing'
 
@@ -31,12 +31,7 @@ export function ownModelKey(agent: AgentId, model: string): string | null {
 export function notInBuild(agent: AgentId, offered: readonly string[] | undefined) {
   const ref = parseSourceId(agent)
   if (!offered || !ref || offered.includes(ref.provider)) return undefined
-  try {
-    return sessionSourcePresentation(ref.provider, ref.agent).label
-  } catch {
-    // A provider this window has no name for: its id.
-    return ref.agent ?? ref.provider
-  }
+  return knownAs(agent).name
 }
 
 /** A chat box's model by its key: as `modelById` has it, except that a key whose agent is
