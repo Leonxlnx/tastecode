@@ -64,6 +64,8 @@ const TIMEOUT_MS = 20_000
 const AGAIN_MS = 5_000
 /** How long the read that wasn't needed may go on by itself before it is stopped. */
 const NOT_NEEDED_MS = 10_000
+/** Windows' code for a program it had no room to start (STATUS_DLL_INIT_FAILED). */
+const NEVER_RAN = 0xc0000142
 const STDOUT_LIMIT = 64 * 1024 * 1024
 /** The end of stderr holds git's reason; the thousands of warnings before it are dropped. */
 const STDERR_KEPT = 1024 * 1024
@@ -398,6 +400,9 @@ export async function outputOf(
         if (settle()) reject(new GitError(error.message, error.code ?? null))
       })
       child.once('close', (code, signal) => {
+        // It never ran: the other start has the answer, the one under way or the one to come.
+        if (code === NEVER_RAN && run.size + run.said === 0 && (others().length > 0 || again))
+          return void runs.splice(runs.indexOf(run), 1)
         if (!settle()) return
         for (const other of others()) leaveRunning(other.child, NOT_NEEDED_MS)
         if (code === 0) return resolve({ stdout: Buffer.concat(stdout), stderr: words(run) })
@@ -424,11 +429,13 @@ export async function outputOf(
     if (options.userAction || !onlyReads(args)) return
     again = setTimeout(
       () => {
+        again = undefined
         if (runs.some((run) => run.size + run.said > 0)) return
         try {
           launch()
-        } catch {
-          // The first one may still answer.
+        } catch (error) {
+          // The first one may still answer, unless it never ran.
+          if (runs.length === 0 && settle()) reject(error)
         }
       },
       Math.min(againMs, timeoutMs / 2),

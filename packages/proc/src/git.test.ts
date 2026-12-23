@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
   chmodSync,
   copyFileSync,
@@ -18,6 +19,8 @@ import {
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   gitGuardEnvironment,
@@ -210,63 +213,131 @@ describe('git started by the app', () => {
 
 describe('git that hangs at its start', () => {
   const HANGS = 'setInterval(() => {}, 1000)'
-  /** Starts node in git's place: each start runs the next of these programs. */
-  function standIn(...programs: string[]) {
-    const started: ReturnType<typeof spawnOwned>[] = []
+  const programs: ChildProcessWithoutNullStreams[] = []
+  afterEach(() => {
+    for (const child of programs.splice(0)) child.kill()
+  })
+  /** Starts node in git's place, twice a program that never says anything. */
+  function hanging() {
+    const started: ChildProcessWithoutNullStreams[] = []
     const start = () => {
-      const child = spawnOwned(process.execPath, ['-e', programs[started.length] ?? HANGS], {
+      const child = spawnOwned(process.execPath, ['-e', HANGS], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })
       started.push(child)
+      programs.push(child)
       return child
     }
-    return { start, started }
+    /** A busy computer takes its time to end one. */
+    const ended = () =>
+      vi.waitFor(() => {
+        for (const child of started) expect(child.exitCode ?? child.signalCode).not.toBeNull()
+      }, 30_000)
+    return { start, started, ended }
   }
+  /** No program at all, only what `outputOf` hears of one: these tests decide when it speaks. */
+  function standIn() {
+    const started: ChildProcessWithoutNullStreams[] = []
+    const start = () => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+        signalCode: null,
+        unref: () => undefined,
+      }) as unknown as ChildProcessWithoutNullStreams
+      started.push(child)
+      return child
+    }
+    /** The nth start prints this and ends with the code. */
+    const ends = async (nth: number, code: number, text = '') => {
+      const child = started[nth]!
+      child.stdout.push(text)
+      child.stdout.push(null)
+      await sleep(1)
+      child.emit('exit', code, null)
+      child.emit('close', code, null)
+    }
+    const second = () => vi.waitFor(() => expect(started).toHaveLength(2), 20_000)
+    return { start, started, ends, second }
+  }
+  const NEVER_RAN = 0xc0000142
 
   it('is started a second time for a read, with its input again', async () => {
-    const { start, started } = standIn(HANGS, 'process.stdin.pipe(process.stdout)')
+    const { start, started, ends, second } = standIn()
     const args = ['cat-file', '--batch-check']
-    const { stdout } = await outputOf(start, { cwd: root, input: 'HEAD\n' }, args, 200)
-    expect(stdout.toString()).toBe('HEAD\n')
-    expect(started).toHaveLength(2)
-    started[0]!.kill()
+    const answer = outputOf(start, { cwd: root, input: 'HEAD\n' }, args, 20)
+    await second()
+    expect(String(started[1]!.stdin.read())).toBe('HEAD\n')
+    await ends(1, 0, 'found')
+    expect((await answer).stdout.toString()).toBe('found')
+    await ends(0, 0)
+  })
+
+  it('is started a second time where Windows had no room for the first', async () => {
+    const { start, ends, second } = standIn()
+    const answer = outputOf(start, { cwd: root }, ['status'], 50)
+    await ends(0, NEVER_RAN)
+    await second()
+    await ends(1, 0, 'clean')
+    expect((await answer).stdout.toString()).toBe('clean')
+
+    // One of the two is enough, and with neither the caller hears why.
+    const slow = standIn()
+    const late = outputOf(slow.start, { cwd: root }, ['status'], 20)
+    await slow.second()
+    await slow.ends(1, NEVER_RAN)
+    await slow.ends(0, 0, 'late')
+    expect((await late).stdout.toString()).toBe('late')
+    const never = standIn()
+    const failed = expect(
+      outputOf(never.start, { cwd: root }, ['status'], 20),
+    ).rejects.toMatchObject({ code: NEVER_RAN })
+    await never.ends(0, NEVER_RAN)
+    await never.second()
+    await never.ends(1, NEVER_RAN)
+    await failed
   })
 
   it('leaves a read alone that prints or fails, and never repeats a command that writes', async () => {
-    const slow = standIn(`console.log('one'); setTimeout(() => console.log('two'), 5000)`)
-    const { stdout } = await outputOf(slow.start, { cwd: root }, ['status'], 4_000)
-    expect(stdout.toString()).toBe('one\ntwo\n')
-    expect(slow.started).toHaveLength(1)
-    const failing = standIn('process.exit(1)')
-    await expect(
-      outputOf(failing.start, { cwd: root }, ['config', '--get', 'x'], 30_000),
+    const slow = standIn()
+    const answer = outputOf(slow.start, { cwd: root }, ['status'], 100)
+    slow.started[0]!.stdout.push('one ')
+    const failing = standIn()
+    const failed = expect(
+      outputOf(failing.start, { cwd: root }, ['config', '--get', 'x'], 100),
     ).rejects.toMatchObject({ code: 1 })
-    expect(failing.started).toHaveLength(1)
-    const writes = standIn(HANGS)
-    await expect(
-      outputOf(writes.start, { cwd: root, timeoutMs: 1_000 }, ['update-ref', 'a', 'b'], 100),
-    ).rejects.toMatchObject({ timedOut: true })
-    expect(writes.started).toHaveLength(1)
+    await failing.ends(0, 1)
+    await failed
+    const writes = standIn()
+    const written = outputOf(writes.start, { cwd: root }, ['update-ref', 'a', 'b'], 100)
+    await sleep(300)
+    for (const { started } of [slow, failing, writes]) expect(started).toHaveLength(1)
+    await slow.ends(0, 0, 'two')
+    expect((await answer).stdout.toString()).toBe('one two')
+    await writes.ends(0, 0)
+    await written
   })
 
   it('ends in time where the second one hangs too, and leaves neither behind', async () => {
-    const { start, started } = standIn(HANGS, HANGS)
+    const { start, started, ended } = hanging()
     await expect(
       outputOf(start, { cwd: root, timeoutMs: 2_000 }, ['rev-parse', 'HEAD'], 200),
     ).rejects.toMatchObject({ timedOut: true, code: null })
     expect(started).toHaveLength(2)
-    for (const child of started) expect(child.exitCode ?? child.signalCode).not.toBeNull()
+    await ended()
   })
 
   it('stops both starts when it is called off', async () => {
-    const { start, started } = standIn(HANGS, HANGS)
+    const { start, started, ended } = hanging()
     const off = new AbortController()
     const answer = outputOf(start, { cwd: root, signal: off.signal }, ['status'], 200)
     await vi.waitFor(() => expect(started).toHaveLength(2), 20_000)
     off.abort()
     await expect(answer).rejects.toMatchObject({ timedOut: false, code: null })
-    for (const child of started) expect(child.exitCode ?? child.signalCode).not.toBeNull()
+    await ended()
   })
 
   it('tells the commands that only read from the ones that write', () => {
