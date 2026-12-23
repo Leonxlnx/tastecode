@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { pressThrough } from './pressThrough'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -91,6 +92,7 @@ export async function crossfade(
   }
   const transition = document.startViewTransition(change)
   transition.ready.catch(() => {})
+  pressThrough(transition)
   const mine = { changed: transition.updateCallbackDone.catch(() => {}) }
   fading = mine
   const done = () => {
@@ -119,6 +121,7 @@ function paint(smooth: boolean) {
     // A transition the browser skips (a second switch while one runs, a window that isn't
     // drawn) still swaps the look, but rejects `ready` with an AbortError: nothing to do then.
     transition.ready.catch(() => {})
+    pressThrough(transition)
     void transition.finished.then(done, done)
     return
   }
