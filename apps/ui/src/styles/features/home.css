@@ -309,7 +309,8 @@
 }
 
 /* The band's light, brighter. One band at a time has it: with the keys in use the one with the
-   focus, not also the one the pointer was left on. */
+   focus, not also the one the pointer was left on. It comes once its own light is drawn, all of it
+   at once: its ground alone would put out the light that is there. */
 .f-home__lit {
   position: absolute;
   inset: 0;
@@ -317,9 +318,13 @@
   transition: opacity 260ms ease;
 }
 
-.f-home:not([data-keys]) .f-home__list > li:hover .f-home__lit,
-.f-home__list > li:has(:focus-visible) .f-home__lit,
-.f-home__chat[data-menu] > .f-home__lit {
+.f-home__lit > .f-home__light {
+  transition: none;
+}
+
+.f-home:not([data-keys]) .f-home__list > li:hover .f-home__lit:has(> [data-drawn]),
+.f-home__list > li:has(:focus-visible) .f-home__lit:has(> [data-drawn]),
+.f-home__chat[data-menu] > .f-home__lit:has(> [data-drawn]) {
   opacity: 1;
   transition-duration: 120ms;
 }
