@@ -9,6 +9,7 @@ import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
 import {
   FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
+  UNTIL_PROMPT_PREFIX,
   type ApprovalMode,
   type Capabilities,
   type DomainEvent,
@@ -944,9 +945,14 @@ describe('a wish for another provider', { timeout: 30_000 }, () => {
     await h.orchestrator.steerQueuedTurn(parent.id, `${PASSED_ON_PREFIX}2`)
     await expect(start()).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
 
-    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
-    await say(`${PASSED_ON_PREFIX}3`, failed)
-    expect((await start()).error).toContain('only allowed when the user')
+    // Nor does it hold for a round that `/until` starts by itself.
+    for (const prefix of [PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX]) {
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+      await say(`local:${prefix}`, 'Ask OpenCode to review a.ts.')
+      session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+      await say(`${prefix}3`, failed)
+      expect((await start()).error).toContain('only allowed when the user')
+    }
   })
 })
 
