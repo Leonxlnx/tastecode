@@ -98,3 +98,77 @@ describe('a menu of folders', () => {
     expect(onPick).not.toHaveBeenCalled()
   })
 })
+
+describe('the menu of a row', () => {
+  const onClose = vi.fn<(returnFocus: boolean) => void>()
+  /** Opened with the right button (at the pointer), or with the row's own button. */
+  function openRow(point: { x: number; y: number } | null) {
+    onClose.mockClear()
+    const row = createRef<HTMLDivElement>()
+    const more = createRef<HTMLButtonElement>()
+    act(() =>
+      root.render(
+        <>
+          <div ref={row}>
+            <button data-pin>Pin</button>
+            <button ref={more} data-more>
+              <i>…</i>
+            </button>
+          </div>
+          <ChoiceMenu
+            open
+            fromKeys={false}
+            anchor={point ? row : more}
+            point={point}
+            label="Chat"
+            width={184}
+            choices={[{ id: 'mute', label: 'Mute', icon: null }]}
+            value=""
+            onPick={onPick}
+            onClose={onClose}
+          />
+        </>,
+      ),
+    )
+  }
+  const pressOn = (selector: string) =>
+    act(() => {
+      host
+        .querySelector(selector)!
+        .dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }))
+    })
+
+  it('closes when another button of that row is pressed', () => {
+    openRow({ x: 40, y: 40 })
+    pressOn('[data-pin]')
+    expect(onClose.mock.calls).toEqual([[false]])
+  })
+
+  it('leaves a press on the button it hangs from to that button, which closes it', () => {
+    openRow(null)
+    pressOn('[data-more] i')
+    expect(onClose).not.toHaveBeenCalled()
+    pressOn('[data-pin]')
+    expect(onClose.mock.calls).toEqual([[false]])
+  })
+
+  it('closes on Escape also when the focus is not in it, and nothing else gets that key', () => {
+    openRow({ x: 40, y: 40 })
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    const others = vi.fn()
+    window.addEventListener('keydown', others)
+    const key = (init: KeyboardEventInit) =>
+      act(() => {
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+        )
+      })
+    key({ key: 'Escape', isComposing: true })
+    expect(onClose).not.toHaveBeenCalled()
+    others.mockClear()
+    key({ key: 'Escape' })
+    window.removeEventListener('keydown', others)
+    expect(onClose.mock.calls).toEqual([[true]])
+    expect(others).not.toHaveBeenCalled()
+  })
+})
