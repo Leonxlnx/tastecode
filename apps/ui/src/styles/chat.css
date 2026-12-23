@@ -197,8 +197,11 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 /* What the mask did there at the foot, painted once: the answer ends softly over the box, never cut
-   through a line. A picture behind the chat has nothing to fade to. */
-html[data-render='soft'] .nd-body:not(:has(> .yl-backdrop)) .yl-thread__dock::before {
+   through a line. A picture behind the chat has nothing to fade to, and neither have the bands of New
+   chat while they go. */
+html[data-render='soft']
+  .nd-body:not(:has(> :is(.yl-backdrop, .f-home-leave)))
+  .yl-thread__dock::before {
   content: '';
   position: absolute;
   z-index: 1;

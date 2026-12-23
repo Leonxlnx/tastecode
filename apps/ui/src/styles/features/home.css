@@ -704,8 +704,10 @@ button.f-home__act[data-fill]:hover {
   --home-title: var(--font-display);
 }
 
+/* Over the names as well: they stay on their bands and go with them, cell by cell. */
 .f-home-leave__film {
   position: absolute;
+  z-index: 5;
   top: 0;
   left: 0;
   image-rendering: pixelated;

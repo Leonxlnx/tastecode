@@ -167,13 +167,14 @@ function carryBand(band: HTMLElement, head: DOMRect, zoom: number) {
   const { top, height } = band.getBoundingClientRect()
   const y = (head.bottom - top) / zoom - STRIP
   const flat = `translateY(${y}px) scaleY(${(STRIP * zoom) / Math.max(1, height)})`
+  // As fast as its title at every moment, which stands on it until it is nearly there.
   return band.animate(
     [
-      { transform: 'none', opacity: 1 },
+      { transform: 'none', opacity: 1, easing: EASE },
       { transform: flat, opacity: 1, offset: 0.72 },
       { transform: flat, opacity: 0 },
     ],
-    { duration: FLIGHT_MS / 0.72, easing: EASE, fill: 'both' },
+    { duration: FLIGHT_MS / 0.72, fill: 'both' },
   )
 }
 
