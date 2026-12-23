@@ -256,6 +256,8 @@ export function NewDesign() {
   // or zoomed window) it covers the chat, as Hide chat does, and gives it back when there is room.
   const kept = pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT
   const [cramped, setCramped] = useState(false)
+  // A theme is edited: its editor takes room at the window's right edge (`--yl-side`).
+  const editing = useEditing()
   const panel: PanelState = {
     ...kept,
     width: panelWidth,
@@ -328,12 +330,13 @@ export function NewDesign() {
   useLayoutEffect(() => {
     const look = () =>
       setCramped(
-        window.innerWidth - (railOpen ? railWidth() : 0) - PANEL_WIDTH.min < LEAST_CHAT_WIDTH,
+        window.innerWidth - (railOpen ? railWidth() : 0) - cssPx('--yl-side', 0) - PANEL_WIDTH.min <
+          LEAST_CHAT_WIDTH,
       )
     look()
     window.addEventListener('resize', look)
     return () => window.removeEventListener('resize', look)
-  }, [railOpen])
+  }, [railOpen, editing])
 
   const setRail = (open: boolean) => {
     window.clearTimeout(peekTimer.current)
@@ -634,7 +637,6 @@ export function NewDesign() {
   })
   // A theme that is edited (features/themes/ThemeEditor.tsx) stands beside the page it is seen on: New
   // chat, which has its wallpaper. From there the person goes wherever they want to look.
-  const editing = useEditing()
   const wasEditing = useRef(editing)
   useEffect(() => {
     if (editing === wasEditing.current) return
@@ -674,7 +676,10 @@ export function NewDesign() {
     // Over the chat, where there is no room beside it: as wide as all that is left of the window.
     const over = open && cramped
     if (over && slide) {
-      const rest = window.innerWidth - (rail.current?.getBoundingClientRect().width ?? 0)
+      const rest =
+        window.innerWidth -
+        (rail.current?.getBoundingClientRect().width ?? 0) -
+        cssPx('--yl-side', 0)
       slide.style.width = `${rest - (railOpen ? 0 : cssPx('--nd-card-inset', 8))}px`
     }
     const full = slide?.getBoundingClientRect().width ?? 0
