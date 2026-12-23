@@ -1882,7 +1882,7 @@ describe('unavailable provider history', () => {
     try {
       // The first list read starts the background work, the history service with it.
       client.send(JSON.stringify({ id: 'list', method: 'projects.list', params: {} }))
-      await vi.waitFor(() => expect(state.historyHooks).toBeDefined())
+      await backgroundWork(() => expect(state.historyHooks).toBeDefined())
       const before = messages.filter((message) => message.channel === 'projects.changed').length
 
       state.historyHooks!.changed(['external:codex:found'])
