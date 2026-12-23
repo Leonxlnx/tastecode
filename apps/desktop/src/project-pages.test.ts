@@ -101,6 +101,22 @@ describe('a chat’s own pages in the Browser', () => {
     expect((await get(address)).status).toBe(404)
   })
 
+  it('answers nothing while its tab shows the web, and again once that tab goes back', async () => {
+    const address = (await pages.address(path.join(root, 'other.html'), root))!
+    const grant = new URL(address).host
+    pages.suspend(grant)
+    const gone = await get(address)
+    expect(gone.status).toBe(404)
+    // Said in words: the Browser shows this as the page, never an empty window.
+    expect(gone.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(await gone.text()).toContain('Open it from the chat again')
+    pages.resume(grant)
+    expect((await get(address)).status).toBe(200)
+    pages.revoke(grant)
+    pages.resume(grant)
+    expect((await get(address)).status).toBe(404)
+  })
+
   it.skipIf(!canSymlink)('serves no link inside the folder that points outside it', async () => {
     await symlink(path.join(base, 'secret.txt'), path.join(root, 'site', 'leak.html'))
     const address = (await pages.address(path.join(root, 'site', 'index.html'), root))!

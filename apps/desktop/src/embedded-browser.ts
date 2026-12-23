@@ -498,14 +498,24 @@ export function guardBrowserContents(
       return
     }
     if (isPageUrl(url)) shown.add(new URL(url).host)
-    else {
-      // The tab moved on to the web: the chat pages it showed answer nothing any more.
-      for (const grant of shown) projectPages.revoke(grant)
-      shown.clear()
-    }
+    else suspendShown()
   })
-  // The chat pages this tab showed answer nothing once it closes (project-pages.ts).
+  // The chat pages this tab showed (project-pages.ts). On the web they answer nothing, so no web
+  // page can load one; only the tab's own way back (Back, reload) opens one again, from before
+  // its request is made. A way back that ends elsewhere closes it again.
   const shown = new Set<string>()
+  const suspendShown = () => {
+    for (const grant of shown) projectPages.suspend(grant)
+  }
+  contents.on('did-start-navigation', ({ url, isMainFrame }) => {
+    if (!isMainFrame || !isPageUrl(url)) return
+    const grant = new URL(url).host
+    if (shown.has(grant)) projectPages.resume(grant)
+  })
+  contents.on('did-stop-loading', () => {
+    if (shown.size && !isPageUrl(contents.getURL())) suspendShown()
+  })
+  // And nothing at all once it closes.
   contents.on('destroyed', () => {
     for (const grant of shown) projectPages.revoke(grant)
   })

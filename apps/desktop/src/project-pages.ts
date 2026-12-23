@@ -79,6 +79,11 @@ const PAGE_HEADERS = {
 /** A part of a path no page is ever given: a dot-file or dot-folder (.env, .git, .ssh). */
 const hidden = (part: string) => part.startsWith('.')
 
+/** What the Browser shows for an address with no page behind it, instead of an empty window. */
+const NOT_HERE =
+  '<!doctype html><title>Page not found</title><body style="font:14px system-ui;margin:2rem">' +
+  "This page isn't open any more, or its file is gone. Open it from the chat again."
+
 /** How long a page's address waits for its first load before it is dropped. */
 const UNUSED_MS = 120_000
 
@@ -102,11 +107,13 @@ export function tooWide(root: string, home: string): boolean {
 
 /**
  * The grants: one per page opened, for that page's OWN folder only (not the chat's whole
- * folder), dropped when the tab that showed it closes (`revoke`).
+ * folder), dropped when the tab that showed it closes (`revoke`). While that tab shows the web it
+ * answers nothing (`suspend`), until the tab itself goes back to it (`resume`).
  */
 export class ProjectPages {
   private readonly roots = new Map<string, string>()
   private readonly served = new Set<string>()
+  private readonly suspended = new Set<string>()
 
   constructor(private readonly home: () => string = os.homedir) {}
 
@@ -141,6 +148,16 @@ export class ProjectPages {
   revoke(grant: string): void {
     this.roots.delete(grant)
     this.served.delete(grant)
+    this.suspended.delete(grant)
+  }
+
+  /** The tab that showed a grant's page is on the web now: nothing until it goes back there. */
+  suspend(grant: string): void {
+    this.suspended.add(grant)
+  }
+
+  resume(grant: string): void {
+    this.suspended.delete(grant)
   }
 
   /** What the scheme answers: a plain, not hidden file inside the grant's folder, or 404. */
@@ -152,7 +169,11 @@ export class ProjectPages {
   }): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
-    const missing = () => new Response(null, { status: 404, headers: PAGE_HEADERS })
+    const missing = () =>
+      new Response(request.method === 'HEAD' ? null : NOT_HERE, {
+        status: 404,
+        headers: { ...PAGE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' },
+      })
     let url: URL
     try {
       url = new URL(request.url)
@@ -160,7 +181,7 @@ export class ProjectPages {
       return missing()
     }
     const root = url.protocol === `${PAGE_SCHEME}:` ? this.roots.get(url.hostname) : undefined
-    if (!root) return missing()
+    if (!root || this.suspended.has(url.hostname)) return missing()
     // A request another page made (a web page embedding the address) carries its referrer; the
     // grant's own page sends none (no-referrer), and the app's own load sends none.
     const from = request.referrer || request.headers?.get('referer') || ''

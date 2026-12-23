@@ -378,7 +378,10 @@ describe('embedded browser guest', () => {
     const subresource = vi.fn()
     beforeRequest({ resourceType: 'image', url: 'https://example.com/image.png' }, subresource)
     expect(subresource).toHaveBeenCalledWith({ cancel: false })
-    expect(guestListeners.has('did-start-navigation')).toBe(false)
+    // Stopping a load there can crash Chromium: it is only heard, for the chat's own pages.
+    expect(() =>
+      guestListeners.get('did-start-navigation')?.({ url: 'http://example.invalid/' }),
+    ).not.toThrow()
   })
 
   describe('an address the page may not go to', () => {
@@ -670,11 +673,30 @@ describe('embedded browser guest', () => {
 
     pageTab.listeners.get('did-navigate')?.({}, page)
     expect(pageTab.guest.loadURL).not.toHaveBeenCalled()
-    // The tab moving on to the web drops the page's grant.
+    // The tab moving on to the web: the page answers nothing, until this tab goes back to it.
+    const suspend = vi.spyOn(projectPages, 'suspend')
+    const resume = vi.spyOn(projectPages, 'resume')
     const revoke = vi.spyOn(projectPages, 'revoke')
     pageTab.listeners.get('did-navigate')?.({}, 'https://example.com/')
-    expect(revoke).toHaveBeenCalledWith(grant)
-    revoke.mockRestore()
+    expect(suspend.mock.calls).toEqual([[grant]])
+    const starts = (tab: ReturnType<typeof attach>, url: string, isMainFrame = true) =>
+      tab.listeners.get('did-start-navigation')?.({ url, isMainFrame })
+    starts(pageTab, page, false)
+    starts(pageTab, other)
+    starts(webTab, page)
+    expect(resume).not.toHaveBeenCalled()
+    starts(pageTab, page)
+    expect(resume.mock.calls).toEqual([[grant]])
+    // Back there it stays open; a way back that was stopped on the web closes it again.
+    pageTab.listeners.get('did-stop-loading')?.()
+    expect(suspend).toHaveBeenCalledTimes(1)
+    pageTab.guest.getURL.mockReturnValue('https://example.com/')
+    pageTab.listeners.get('did-stop-loading')?.()
+    expect(suspend).toHaveBeenCalledTimes(2)
+    expect(revoke).not.toHaveBeenCalled()
+    pageTab.listeners.get('destroyed')?.()
+    expect(revoke.mock.calls).toEqual([[grant]])
+    for (const spy of [suspend, resume, revoke]) spy.mockRestore()
     agentTab.listeners.get('did-navigate')?.({}, page)
     expect(agentTab.guest.loadURL).toHaveBeenCalledWith('about:blank')
 
