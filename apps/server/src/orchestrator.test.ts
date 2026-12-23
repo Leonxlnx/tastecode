@@ -9734,7 +9734,7 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     let reopened: Store | undefined
     let closed = false
     try {
-      const group = await groups.start(
+      const begun = await groups.start(
         {
           projectPath: repo,
           prompt: 'Keep the cart.',
@@ -9754,6 +9754,8 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
           },
         },
       )
+      await groups.whenStarted(begun.id)
+      const group = (await groups.get(begun.id))!
       const checkouts = group.runs.map((run) => run.checkout!)
       expect(sessions.map((session) => session.sent)).toEqual([
         ['Keep the cart.'],

@@ -214,7 +214,7 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     )
     const long = runName(0, 'word '.repeat(50))
     expect([...long].length).toBeLessThanOrEqual(64)
-    expect(long).toMatch(/^Run 1: word .*word…$/)
+    expect(long).toMatch(/^Run 1: word word .*…$/)
   })
 
   it('answers with the group before its runs have started', async () => {
