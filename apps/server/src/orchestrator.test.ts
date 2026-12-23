@@ -5383,7 +5383,7 @@ describe('MCP inventory', () => {
         remove: true,
         reload: false,
         startOAuth: true,
-        cancelOAuth: false,
+        cancelOAuth: true,
         hideInherited: false,
         signOut: true,
         reconnect: true,
