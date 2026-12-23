@@ -219,6 +219,19 @@ describe('a page in the Browser that closes itself', () => {
   })
 })
 
+describe('Escape in the address field', () => {
+  it('puts the page’s address back and is spent there, so it stops no agent', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/page')
+    await act(async () => field().focus())
+    const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => void field().dispatchEvent(key))
+    expect(field().value).toBe('127.0.0.1:4703/page')
+    expect(document.activeElement).not.toBe(field())
+    expect(key.defaultPrevented).toBe(true)
+  })
+})
+
 describe('Enter in the address field of an agent’s page', () => {
   const AGENTS = 'https://shop.test/cart?ref=agent'
 

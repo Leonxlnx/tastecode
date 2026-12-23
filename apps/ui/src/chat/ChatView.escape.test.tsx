@@ -48,16 +48,20 @@ vi.stubGlobal(
     disconnect() {}
   },
 )
-// happy-dom has no Web Animations.
+// happy-dom has no Web Animations: one that is over at once.
 const proto = Element.prototype as unknown as Record<string, unknown>
 proto['getAnimations'] ??= () => []
-proto['animate'] ??= () => ({
-  finished: Promise.resolve(),
-  cancel: () => {},
-  finish: () => {},
-  addEventListener: () => {},
-  onfinish: null,
-})
+proto['animate'] ??= () => {
+  const animation = {
+    finished: Promise.resolve(),
+    cancel: () => {},
+    finish: () => {},
+    addEventListener: () => {},
+    onfinish: null as (() => void) | null,
+  }
+  setTimeout(() => animation.onfinish?.())
+  return animation
+}
 
 const { ChatView } = await import('./ChatView')
 
@@ -195,6 +199,51 @@ describe('Escape while the agent works', () => {
     expect(stops()).toBe(0)
   })
 })
+
+  it('leaves the agent alone when a field elsewhere lets go of the focus on Escape', async () => {
+    // As the Browser's address field in the right panel does: by the time the window hears the
+    // key, the focus is nowhere.
+    const field = document.createElement('input')
+    field.addEventListener('keydown', () => field.blur())
+    document.querySelector('.yl-panel')!.append(field)
+    field.focus()
+    await press('Escape')
+    expect(document.activeElement).toBe(document.body)
+    expect(stops()).toBe(0)
+  })
+
+  it('closes Find first after a click into the text; the next one stops the agent', async () => {
+    const text = document.createElement('button')
+    for (const click of [
+      // Into plain text, then on something in it that takes the focus (a step's row).
+      () => (document.activeElement as HTMLElement).blur(),
+      () => {
+        document.querySelector('.yl-thread__col')!.append(text)
+        text.focus()
+      },
+    ]) {
+      sent.length = 0
+      document.getElementById('box')!.focus()
+      await find()
+      expect(document.activeElement?.className).toBe('yl-find__field')
+      click()
+      await press('Escape')
+      await settle()
+      expect(document.querySelector('.yl-find')).toBeNull()
+      expect(stops()).toBe(0)
+      await press('Escape')
+      expect(stops()).toBe(1)
+    }
+    text.remove()
+  })
+
+  it('still stops the agent from the chat box with Find open', async () => {
+    await find()
+    document.getElementById('box')!.focus()
+    await press('Escape')
+    expect(stops()).toBe(1)
+    expect(document.querySelector('.yl-find')).not.toBeNull()
+  })
 
 describe('an answered card that held the focus', () => {
   it('hands it to the chat box: Allow on a step, an answer to a question', async () => {

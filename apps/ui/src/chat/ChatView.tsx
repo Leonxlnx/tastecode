@@ -41,6 +41,7 @@ import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
+import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
 import {
@@ -280,17 +281,6 @@ const KEEPS_ROWS =
   'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
 const px = (value: string) => parseFloat(value) || 0
 
-/** What is up over the chat and takes Escape itself: a menu, the effort slider, a sheet, a
-    recording under way in the box. */
-const TAKES_ESCAPE =
-  '.yl-dd:not([data-warm]), .nd-menu, .nd-effort, dialog[open], [aria-modal], .yl-page[data-on] .f-composer-voice[data-state]'
-/** Whether this key is an Escape nobody else used: the one that stops the agent. One that drops
-    a half-typed word of an input method doesn't. */
-const freeEscape = (e: KeyboardEvent) =>
-  e.key === 'Escape' &&
-  !e.defaultPrevented &&
-  !e.isComposing &&
-  !document.querySelector(TAKES_ESCAPE)
 /** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
 const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
 
@@ -736,21 +726,17 @@ export function ChatView({
     return () => document.removeEventListener('keydown', onKey)
   }, [])
   // Escape stops the agent from inside the chat (the thread's own onKeyDown) and with the focus
-  // nowhere, as a click into the text leaves it. On the window: what else hears Escape on the
-  // page has had it by then.
+  // nowhere, as a click into the text leaves it. With Find open that key closes Find (FindBar).
   useEffect(() => {
-    if (!working) return
+    if (!working || finding) return
     const onKey = (e: KeyboardEvent) => {
-      const focus = document.activeElement
-      if ((focus && focus !== document.body) || !freeEscape(e)) return
-      const box = scroller.current
-      if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      if (!looseEscape(e, scroller.current)) return
       e.preventDefault()
       stopChat(id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [id, working])
+  }, [id, working, finding])
 
   // Where the view's top is for a step: below the fade at the column's top, where the chat's
   // first message sits when it's scrolled to the top.
@@ -1086,6 +1072,8 @@ export function ChatView({
               className="yl-thread__chip yl-hov"
               aria-label={`Folder: ${folderOf(summary.cwd)}`}
               onClick={() => revealEntry(summary.cwd)}
+        // Pressed in the text (a step just clicked) with Find open, it closes Find first.
+        if (finding && scroller.current?.contains(e.target as Node)) return
             >
               <FolderIcon size={14} />
               <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
