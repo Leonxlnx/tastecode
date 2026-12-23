@@ -229,6 +229,14 @@ const folded = (beside: Beside): Keyframe => ({
   opacity: 0,
 })
 
+/** Scrolls the field's own text, never the page, down to a chip that was put in by script below
+    what is seen of it: only typing makes the browser do that. */
+export function showIn(field: HTMLElement, chip: HTMLElement) {
+  if (!field.contains(chip)) return
+  const below = chip.getBoundingClientRect().bottom + 4 - field.getBoundingClientRect().bottom
+  if (below > 0) field.scrollTop += below
+}
+
 export function growIn(chip: HTMLElement, beside: Beside = { before: 0, after: 0 }, delay = 0) {
   if (reducedMotion()) return
   chip.dataset['moving'] = ''
@@ -248,8 +256,8 @@ export function growIn(chip: HTMLElement, beside: Beside = { before: 0, after: 0
       fill: 'backwards',
     },
   )
-  motion.finished.then(
-    () => delete chip.dataset['moving'],
+  return motion.finished.then(
+    () => void delete chip.dataset['moving'],
     () => undefined,
   )
 }

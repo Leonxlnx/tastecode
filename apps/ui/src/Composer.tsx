@@ -117,6 +117,7 @@ import {
   endOf,
   foldOut,
   growIn,
+  showIn,
   lineBefore,
   partsOf,
   replaceBefore,
@@ -756,15 +757,19 @@ export function Composer({
     })
     const last = run.lastChild!
     range.insertNode(run)
+    // The last chip is brought into view, again as each one has grown to its size and may have
+    // pushed it a line down.
+    const show = () => showIn(box, set.at(-1)!.chip)
     set.forEach(({ chip, gap }, i) => {
       const beside = { before: i === 0 && lead ? widthOf(lead) : 0, after: gap ? widthOf(gap) : 0 }
-      growIn(chip, beside, i * 60)
+      void growIn(chip, beside, i * 60)?.then(show)
     })
     box.focus({ preventScroll: true })
     const onward = document.createRange()
     onward.setStartAfter(last)
     onward.collapse(true)
     caretAt(onward)
+    show()
     sync()
   }
 
