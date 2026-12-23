@@ -1,8 +1,9 @@
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { IPty, spawn as Spawn } from 'node-pty'
+import { spawn, type IPty, type spawn as Spawn } from 'node-pty'
+import type { Processes } from '@harness/proc/terminal-processes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TerminalShells } from './terminals'
+import { TerminalEnds, TerminalShells } from './terminals'
 
 const term = {} as IPty
 const size = { cols: 80, rows: 24 }
@@ -51,4 +52,92 @@ describe('opening a terminal', () => {
     })
     expect(spawn).toHaveBeenCalledTimes(2)
   })
+})
+
+/** A shell (pid 500) with a program (group 501) in front, and what each signal ends. */
+function machine(ends: { hangup?: boolean; terminate?: boolean }) {
+  let shell = true
+  let front = true
+  const signals: string[] = []
+  const row = (pid: number, parent: number) => ({
+    pid,
+    parent,
+    group: pid,
+    foreground: 501,
+    session: '500',
+    leader: pid === 500,
+    zombie: false,
+  })
+  const rows = () => [
+    ...(shell ? [row(500, process.pid)] : []),
+    ...(front ? [row(501, 500)] : []),
+    { ...row(777, 1), session: '777' },
+  ]
+  const processes: Processes = {
+    inspect: (pids) => rows().filter((one) => pids.includes(one.pid)),
+    list: async () => rows(),
+    signal: (group, signal) => {
+      signals.push(`${signal} ${group}`)
+      if (signal === 'SIGKILL' || ends.terminate) front = false
+    },
+  }
+  const term = {
+    pid: 500,
+    kill: (signal?: string) => {
+      signals.push(`${signal ?? 'SIGHUP'} shell`)
+      shell = false
+      if (ends.hangup) front = false
+    },
+  } as IPty
+  return { processes, term, signals }
+}
+
+describe('ending a terminal off Windows', () => {
+  it('hangs up, and that is all for a program that ends with it', async () => {
+    const { processes, term, signals } = machine({ hangup: true })
+    await new TerminalEnds(processes, 'linux').end(term)
+    expect(signals).toEqual(['SIGHUP shell'])
+  })
+
+  it('asks a program that ignores the hangup to end', async () => {
+    const { processes, term, signals } = machine({ terminate: true })
+    await new TerminalEnds(processes, 'linux').end(term)
+    expect(signals).toEqual(['SIGHUP shell', 'SIGTERM 501'])
+  }, 20_000)
+
+  it('ends what is still ending within the time a quit has', async () => {
+    const { processes, term, signals } = machine({})
+    const ends = new TerminalEnds(processes, 'linux')
+    void ends.end(term)
+    const began = performance.now()
+    await ends.quit()
+    expect(signals).toEqual(['SIGHUP shell', 'SIGTERM 501', 'SIGKILL 501'])
+    // Far less than the seven seconds of a closed pane.
+    expect(performance.now() - began).toBeLessThan(5_000)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'ends a real program that ignores the hangup',
+    async () => {
+      const term = spawn('/bin/sh', ['-c', "trap '' HUP; echo up; sleep 60"], {
+        cols: 80,
+        rows: 24,
+        cwd: tmpdir(),
+      })
+      const exited = new Promise<void>((resolve) => term.onExit(() => resolve()))
+      await new Promise<void>((resolve) => {
+        const heard = term.onData((data) => {
+          if (!data.includes('up')) return
+          heard.dispose()
+          resolve()
+        })
+      })
+      const ends = new TerminalEnds()
+      void ends.end(term)
+      await ends.quit()
+      await exited
+      expect(() => process.kill(term.pid, 0)).toThrow()
+    },
+    20_000,
+  )
 })

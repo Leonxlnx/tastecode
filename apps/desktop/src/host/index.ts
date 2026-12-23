@@ -48,16 +48,15 @@ import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
 import { hostBackground } from './background'
 import { claudeSeat } from './seat'
-import { isFolder, TerminalShells } from './terminals'
+import { isFolder, TerminalEnds, TerminalShells } from './terminals'
 import { openInBrowser } from './tools'
-import { killTree } from '@harness/proc/kill'
 
 enableCompileCache()
 
-const isWindows = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
 
 const shells = new TerminalShells(spawn)
+const ends = new TerminalEnds()
 
 const FLUSH_MS = 4
 
@@ -66,42 +65,16 @@ function display(path: string) {
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
 }
 
-/**
- * Ends a terminal. On Windows with its whole process tree: ConPTY ends the processes on its
- * console, but not what they started detached (a dev server, a browser).
- */
-function endTerminal(term: IPty): Promise<void> {
-  const kill = () => {
-    try {
-      term.kill()
-    } catch {
-      // Already gone.
-    }
-    return true
-  }
-  if (!isWindows) {
-    kill()
-    return Promise.resolve()
-  }
-  // taskkill walks the tree from the shell, so the shell stays until it has; the pty is
-  // closed only if that fails.
-  const target = { pid: term.pid, exitCode: null as number | null, signalCode: null, kill }
-  term.onExit(({ exitCode }) => {
-    target.exitCode = exitCode
-  })
-  return killTree(target).catch(() => {
-    kill()
-  })
-}
-
 /** Each window's clean-up, run when its port closes or the app quits. */
-const sessions = new Set<() => Promise<unknown>>()
-/** How long quitting waits for terminal trees to end (main gives the host 2 s). */
+const sessions = new Set<() => void>()
+/** How long quitting waits for terminals to end (main gives the host 2 s). */
 const SHUTDOWN_MS = 1_500
 
 /** The app is quitting: every window's terminals and helpers end, then the host. */
 function shutdown(): void {
-  const ended = Promise.all([...sessions].map((close) => close()))
+  for (const close of sessions) close()
+  // Also those closed a moment ago, which still end.
+  const ended = ends.quit()
   const late = new Promise((done) => setTimeout(done, SHUTDOWN_MS))
   void Promise.race([ended, late]).finally(() => process.exit(0))
 }
@@ -178,7 +151,7 @@ function serve(port: MessagePortMain): void {
         break
       case 'pty.close': {
         const term = terminals.get(message.id)
-        if (term) void endTerminal(term)
+        if (term) void ends.end(term)
         break
       }
       case 'git.read': {
@@ -459,13 +432,12 @@ function serve(port: MessagePortMain): void {
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()
-    const ending = [...terminals.values()].map(endTerminal)
+    for (const term of terminals.values()) void ends.end(term)
     terminals.clear()
     pending.clear()
-    return Promise.all(ending)
   }
   sessions.add(close)
-  port.on('close', () => void close())
+  port.on('close', close)
 
   port.start()
   ready()

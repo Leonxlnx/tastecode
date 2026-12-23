@@ -1,10 +1,12 @@
-/** The Terminal panel's shells: which program they run and where they open. */
+/** The Terminal panel's shells: which program they run, where they open and how they end. */
 import { lstatSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty, spawn as Spawn } from 'node-pty'
 import { PRODUCT_NAME } from '@harness/contracts/product'
+import { killTree } from '@harness/proc/kill'
 import { programFolders, systemProgram } from '@harness/proc/locate'
+import { ownedShell, processTable, type Processes } from '@harness/proc/terminal-processes'
 
 const isWindows = process.platform === 'win32'
 
@@ -76,6 +78,142 @@ export class TerminalShells {
       rows,
       cwd: cwd || homedir(),
       env: { ...process.env, TERM_PROGRAM: PRODUCT_NAME },
+    })
+  }
+}
+
+/** How long each step of ending a terminal may take off Windows, from its start. */
+const CLOSE_STEPS = { hangup: 3_000, terminate: 3_000, kill: 1_000 }
+/** Quitting: when each step ends at the latest, all within the time main gives this process. */
+const QUIT_STEPS = { hangup: 200, terminate: 1_000, kill: 1_300 }
+const POLL_MS = 100
+type CloseStep = keyof typeof CLOSE_STEPS
+
+function kill(term: IPty, signal?: string): void {
+  try {
+    term.kill(signal)
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
+ * Windows: a terminal ends with its whole process tree. ConPTY ends the processes on its
+ * console, but not what they started detached (a dev server, a browser).
+ */
+async function endTree(term: IPty): Promise<void> {
+  // taskkill walks the tree from the shell, so the shell stays until it has; the pty is
+  // closed only if that fails.
+  const target = {
+    pid: term.pid,
+    exitCode: null as number | null,
+    signalCode: null,
+    kill: () => {
+      kill(term)
+      return true
+    },
+  }
+  term.onExit(({ exitCode }) => {
+    target.exitCode = exitCode
+  })
+  await killTree(target).catch(() => kill(term))
+}
+
+/**
+ * Ends terminals. Elsewhere than on Windows a closed terminal only hangs up on its shell, and
+ * a server that reads that as "reload" (gunicorn, nginx) or ignores it would run on with its
+ * port and no window: what the shell ran in front is asked to end, then ended, as the
+ * server's own terminals do (apps/server/src/terminal.ts). What runs in the background is
+ * left alone, as a terminal app leaves it.
+ */
+export class TerminalEnds {
+  readonly #processes: Processes
+  readonly #platform: NodeJS.Platform
+  readonly #ending = new Set<Promise<void>>()
+  /** Wakes every wait, so that a quit shortens it at once. */
+  readonly #waits = new Set<() => void>()
+  #quitAt: number | undefined
+
+  constructor(processes: Processes = processTable, platform: NodeJS.Platform = process.platform) {
+    this.#processes = processes
+    this.#platform = platform
+  }
+
+  /** Settles once the terminal has ended, or could not be ended. */
+  end(term: IPty): Promise<void> {
+    const ending = (this.#platform === 'win32' ? endTree(term) : this.#hangUp(term)).catch(
+      (error: unknown) => console.error('[host] a terminal did not end', error),
+    )
+    this.#ending.add(ending)
+    void ending.then(() => this.#ending.delete(ending))
+    return ending
+  }
+
+  /** The app quits: what still ends does so in short steps. Settles once all of it has. */
+  async quit(): Promise<void> {
+    this.#quitAt ??= performance.now()
+    for (const wake of this.#waits) wake()
+    await Promise.all(this.#ending)
+  }
+
+  async #hangUp(term: IPty): Promise<void> {
+    const { pid } = term
+    // Read before the hangup: once the shell is gone nothing says what it ran in front.
+    const shell = ownedShell(this.#processes.inspect([pid]), pid)
+    kill(term)
+    if (!shell || shell.foreground <= 1) return
+    const { foreground, session } = shell
+    /** Whether the shell or what it ran in front is still there; undefined: not known. */
+    const left = async () => {
+      const rows = (await this.#processes.list())?.filter((row) => !row.zombie)
+      return (
+        rows && {
+          shell: ownedShell(rows, pid) !== undefined,
+          // A number given to other processes meanwhile is of another session (not on macOS,
+          // where ps prints 0 for all of them).
+          front: rows.some((row) => row.group === foreground && row.session === session),
+        }
+      )
+    }
+    const after = async (step: CloseStep) => {
+      const since = performance.now()
+      for (;;) {
+        const now = await left()
+        if (now && !now.shell && !now.front) return undefined
+        const time = this.#endOf(step, since) - performance.now()
+        // What cannot be read is not signalled blindly.
+        if (time <= 0) return now
+        await this.#pause(Math.min(time, POLL_MS))
+      }
+    }
+    for (const [step, signal] of [
+      ['hangup', 'SIGTERM'],
+      ['terminate', 'SIGKILL'],
+    ] as const) {
+      const still = await after(step)
+      if (!still) return
+      if (still.front) this.#processes.signal(foreground, signal)
+      // A shell that ignored the hangup keeps its terminal open: nothing gentler is left.
+      if (still.shell && foreground !== pid) kill(term, 'SIGKILL')
+    }
+    if (await after('kill')) console.error(`[host] process group ${foreground} did not end`)
+  }
+
+  /** When a step that began at `since` ends at the latest. */
+  #endOf(step: CloseStep, since: number): number {
+    const end = since + CLOSE_STEPS[step]
+    return this.#quitAt === undefined ? end : Math.min(end, this.#quitAt + QUIT_STEPS[step])
+  }
+
+  #pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        this.#waits.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      this.#waits.add(done)
     })
   }
 }
