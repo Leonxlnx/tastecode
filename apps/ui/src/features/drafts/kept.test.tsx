@@ -1,14 +1,30 @@
 // @vitest-environment happy-dom
-import { act, useRef, useState } from 'react'
+import { act, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { partsOf, type Part } from '../../message'
-import { keepDraft, keptDraft, takeClassicDrafts, useKeptDraft } from './kept'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { attachmentOf, chipFor, partsOf, type Attachment, type Part } from '../../message'
+import { keepPath, pathOf } from '../answers/paths'
+import { holdsDraft, keepDraft, keptDraft, takeClassicDrafts, useKeptDraft } from './kept'
+import type { Shelf } from './shelf'
+
+/** What is on the shelf, which outlives a box as the disk does a window. */
+const onShelf = vi.hoisted(() => new Map<string, unknown>())
+vi.mock('./shelf', () => ({
+  shelf: (): Shelf<unknown> => ({
+    get: async (key) => onShelf.get(key),
+    put: async (key, value) => !!onShelf.set(key, value),
+    drop: async (key) => void onShelf.delete(key),
+    keys: async () => [...onShelf.keys()],
+  }),
+}))
 
 // React's act() outside a test renderer.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  onShelf.clear()
+})
 
 describe('a chat box’s kept draft', () => {
   it('is kept per chat, New chat’s apart, and forgotten once empty', () => {
@@ -76,12 +92,22 @@ describe('useKeptDraft in a box', () => {
   let box: HTMLDivElement | null = null
   /** The box's parts setter, for typing. */
   let set: ((parts: Part[]) => void) | null = null
+  /** The files its chips stand for. */
+  let files: Map<number, Attachment>
+
+  function useBox(field: RefObject<HTMLElement | null>, chat: string | null) {
+    const [parts, setParts] = useState<Part[]>([])
+    const all = useRef(new Map<number, Attachment>())
+    set = setParts
+    useKeptDraft(field, chat, parts, setParts, all, useRef(new Set<number>()))
+    useLayoutEffect(() => {
+      files = all.current
+    }, [])
+  }
 
   function Box({ chat }: { chat: string | null }) {
     const field = useRef<HTMLDivElement>(null)
-    const [parts, setParts] = useState<Part[]>([])
-    set = setParts
-    useKeptDraft(field, chat, parts, setParts)
+    useBox(field, chat)
     return (
       <div
         ref={(node) => {
@@ -170,13 +196,121 @@ describe('useKeptDraft in a box', () => {
 
   function Filled({ chat, text }: { chat: string; text: string }) {
     const field = useRef<HTMLDivElement>(null)
-    const [parts, setParts] = useState<Part[]>([])
+    useBox(field, chat)
     const fill = (node: HTMLDivElement | null) => {
       field.current = node
       box = node
       if (node && node.textContent === '') node.textContent = text
     }
-    useKeptDraft(field, chat, parts, setParts)
     return <div ref={fill} contentEditable />
   }
+
+  /** Puts words and files in the box, as they stand there. */
+  async function put(...held: (string | File)[]) {
+    await act(async () => {
+      box!.replaceChildren(
+        ...held.map((one) => {
+          if (typeof one === 'string') return one
+          const item = attachmentOf(one)
+          files.set(item.id, item)
+          return chipFor(item)
+        }),
+      )
+      set!(partsOf(box!))
+    })
+  }
+  const png = (name: string) => new File([name], name, { type: 'image/png' })
+  /** The box as it reads, a chip as its file's name in brackets. */
+  const reads = () =>
+    partsOf(box!)
+      .map((part) => ('text' in part ? part.text : `[${files.get(part.attachment)?.name}]`))
+      .join('')
+
+  // Walk through 0.6.9, W069-8: a restart gave the words back and not the picture beside them.
+  it('has its files and pictures again, each where it stood', async () => {
+    await show('c1')
+    await put('like ', png('a.png'), png('b.png'), ' but\n', new File(['x'], 'n.txt'), ' blue')
+    await show('c2')
+    expect(reads()).toBe('')
+    await show('c1')
+    expect(reads()).toBe('like [a.png][b.png] but\n[n.txt] blue')
+    const texts = [...files.values()].map((item) => ('file' in item ? item.file.text() : ''))
+    expect((await Promise.all(texts)).toSorted()).toEqual(['a.png', 'b.png', 'x'])
+  })
+
+  it('has a picture again that was all there was', async () => {
+    await show('c1')
+    await put(png('a.png'))
+    expect(holdsDraft('c1')).toBe(true)
+    await show('c2')
+    await show('c1')
+    expect(reads()).toBe('[a.png]')
+  })
+
+  it('puts a file in its place also when you type before it is back', async () => {
+    await show('c1')
+    await put('like ', png('a.png'), ' but blue')
+    await show('c2')
+    // Not awaited: the shelf hasn't answered yet.
+    act(() => root!.render(<Box key="c1" chat="c1" />))
+    box!.prepend('just ')
+    act(() => set!(partsOf(box!)))
+    expect(reads()).toBe('just like  but blue')
+    await act(async () => {})
+    expect(reads()).toBe('just like [a.png] but blue')
+  })
+
+  it('keeps a file of the disk that goes by its path as that path, a picture whole', async () => {
+    const film = new File(['a long film'], 'film.mp4', { type: 'video/mp4' })
+    const photo = png('photo.png')
+    keepPath(film, 'C:/films/film.mp4')
+    keepPath(photo, 'C:/photos/photo.png')
+    await show('c1')
+    await put('cut ', film, ' to ', photo)
+    const sizes = [...onShelf.values()].map((one) => (one as { file: File }).file.size)
+    expect(sizes).toEqual([0, 'photo.png'.length])
+    await show('c2')
+    await show('c1')
+    expect(reads()).toBe('cut [film.mp4] to [photo.png]')
+    const again = [...files.values()].map((item) => [
+      item.name,
+      item.size,
+      'file' in item && pathOf(item.file),
+    ])
+    expect(again.toSorted()).toEqual([
+      ['film.mp4', '11 B', 'C:/films/film.mp4'],
+      ['photo.png', '9 B', 'C:/photos/photo.png'],
+    ])
+  })
+
+  it('lets go of the files of a message that went', async () => {
+    await show('c1')
+    await put('like ', png('a.png'))
+    await show('c2')
+    await put('this ', png('b.png'))
+    expect(onShelf.size).toBe(2)
+    await put()
+    expect(onShelf.size).toBe(1)
+    await show('c1')
+    expect(reads()).toBe('like [a.png]')
+  })
+
+  it('keeps its files when words are kept for it while it isn’t drawn', async () => {
+    await show('c1')
+    await put('like ', png('a.png'))
+    await show('c2')
+    keepDraft('c1', `${keptDraft('c1')}\n\nand this`)
+    await show('c1')
+    expect(reads()).toBe('like [a.png]\n\nand this')
+  })
+
+  it('gives its words back though a file is no longer there', async () => {
+    await show('c1')
+    await put('like ', png('a.png'), ' this')
+    await show('c2')
+    onShelf.clear()
+    await show('c1')
+    expect(reads()).toBe('like  this')
+    expect(localStorage.getItem('yolren.drafts')).not.toContain('files')
+  })
 })

@@ -41,6 +41,16 @@ vi.mock('./features/parallel/parallel', async (original) => ({
     return '2 runs started.'
   },
 }))
+/** What is kept on the disk beside the window's storage: happy-dom has none. */
+const onShelf = vi.hoisted(() => new Map<string, unknown>())
+vi.mock('./features/drafts/shelf', () => ({
+  shelf: () => ({
+    get: async (key: string) => onShelf.get(key),
+    put: async (key: string, value: unknown) => !!onShelf.set(key, value),
+    drop: async (key: string) => void onShelf.delete(key),
+    keys: async () => [...onShelf.keys()],
+  }),
+}))
 vi.mock('./running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./Tip', () => ({ Tip: () => null }))
 
@@ -538,6 +548,29 @@ describe('a paste', () => {
     await draw()
     await paste([new File(['x'], 'notes.txt', { type: 'text/plain' })], 'notes.txt')
     expect(chips()).toHaveLength(1)
+  })
+})
+
+describe('a picture in a message that isn’t sent', () => {
+  // Walk through 0.6.9, W069-8: the words came back, the picture beside them did not.
+  it('is in the box again after a restart, and goes with the message', async () => {
+    await draw()
+    await type('make it like this')
+    await paste([png('sketch.png')])
+    await act(async () => root.unmount())
+    // What the window held goes with it.
+    boxes.clear()
+    root = createRoot(shell)
+    await draw()
+    expect(chips().map((chip) => chip.title)).toEqual(['sketch.png · 4 B'])
+    await press('Enter')
+    await wait(20)
+    expect(messages().at(-1)!.parts).toMatchObject([
+      { text: 'make it like this ' },
+      { image: { name: 'sketch.png' } },
+      { text: ' ' },
+    ])
+    expect(onShelf.size).toBe(0)
   })
 })
 
