@@ -24,6 +24,7 @@ export type LostWork = { name: string; reported?: boolean }
 
 type LedgerDeps = {
   read: () => string | undefined
+  /** Keeps what cannot be written yet: an agent's session reports its work through here. */
   write: (value: string) => void
   /** Whether the chat still exists; a deleted one's work is dropped. */
   exists: (threadId: string) => boolean
@@ -239,7 +240,7 @@ export class BackgroundLedger {
     }
     const value = JSON.stringify(saved)
     if (value === (this.#saved ?? '{}')) return
-    this.#saved = value
     this.#deps.write(value)
+    this.#saved = value
   }
 }

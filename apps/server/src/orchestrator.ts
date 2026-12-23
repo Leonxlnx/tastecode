@@ -230,6 +230,7 @@ import {
 import { StepTimes } from './step-times.js'
 import { isDiskFull, isStorageFailure } from './sqlite.js'
 import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
+import { LatestWrite } from './latest-write.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -715,6 +716,7 @@ export class Orchestrator {
    * can no longer expect, across runtime replacements and restarts.
    */
   #background: BackgroundLedger
+  #backgroundWrite: LatestWrite<string>
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -1099,9 +1101,14 @@ export class Orchestrator {
     },
   ) {
     this.#store = store
+    this.#backgroundWrite = new LatestWrite({
+      name: 'the background work of the chats',
+      write: (value) => store.setBackgroundWorkSnapshot(value),
+      onLog: (message) => handlers.onLog(message),
+    })
     this.#background = new BackgroundLedger({
       read: () => store.backgroundWorkSnapshot(),
-      write: (value) => store.setBackgroundWorkSnapshot(value),
+      write: (value) => this.#backgroundWrite.write(value),
       exists: (threadId) => store.thread(threadId) !== undefined,
       changed: (threadId) => this.#chatRowChanged(threadId),
       log: (line) => handlers.onLog(line),
@@ -8050,6 +8057,7 @@ export class Orchestrator {
       ...providerStops,
     ])
     this.#unsavedEvents.close()
+    this.#backgroundWrite.close()
     this.#recordedDeltas.flushAll()
     this.#threads.clear()
     this.#runtimeThreadIdsByProject.clear()

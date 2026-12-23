@@ -813,6 +813,59 @@ describe('a full disk', { timeout: 30_000 }, () => {
     }
   })
 
+  it('never ends a session over its background work, and keeps that once there is space', async () => {
+    const { store, sessions, orchestrator, logs } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      const write = vi.spyOn(store, 'setBackgroundWorkSnapshot').mockImplementation(() => {
+        throw full()
+      })
+      // The adapter ends its session over a listener that throws.
+      expect(() => session.showTasks([{ id: 'b1', description: 'pnpm dev' }])).not.toThrow()
+      expect(orchestrator.background(id)).toMatchObject({ commands: 1 })
+      expect(() => session.showTasks([{ id: 'b2', description: 'pnpm test' }])).not.toThrow()
+      expect(store.backgroundWorkSnapshot()).toBeUndefined()
+      expect(logs.filter((line) => line.includes('background work'))).toHaveLength(1)
+
+      write.mockRestore()
+      await vi.waitFor(
+        () =>
+          expect(JSON.parse(store.backgroundWorkSnapshot() ?? '{}')).toEqual({
+            [id]: { running: [{ name: 'pnpm test' }] },
+          }),
+        10_000,
+      )
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('lets go of a session that ended, and tells the next one what was lost', async () => {
+    const { store, sessions, orchestrator } = harness()
+    try {
+      const { id } = await orchestrator.startThread('codex', '/repo')
+      await orchestrator.submitTurn(id, 'Build it.')
+      const session = sessions[0]!
+      session.showTasks([{ id: 'b1', description: 'pnpm test' }])
+      vi.spyOn(store, 'setBackgroundWorkSnapshot').mockImplementation(() => {
+        throw full()
+      })
+      expect(() => session.emitBackgroundTasksLost(['pnpm test'])).not.toThrow()
+      expect(() => session.emitDisconnected()).not.toThrow()
+      expect(orchestrator.isTurnRunning(id)).toBe(false)
+      expect(orchestrator.background(id)).toBeUndefined()
+
+      await orchestrator.submitTurn(id, 'Go on.')
+      expect(sessions[1]!.sent).toEqual([`${lostTasksNotice(['pnpm test'])}Go on.`])
+      expect(orchestrator.lostBackground(id)).toBeUndefined()
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   it('sends a waiting prompt once it can be taken off the queue again', async () => {
     const { store, sessions, orchestrator } = harness()
     try {
