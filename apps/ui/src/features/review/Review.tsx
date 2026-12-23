@@ -102,7 +102,7 @@ function pickedIn(lines: readonly DiffLine[], one: number, other: number): Picke
 
 /** Where the picked lines stand in the diff as it is now; null once they are changed or gone. Of
     equal ones, those with the same lines around them, then the nearest: another number and none
-    of those around them make it another line, which only reads the same (a lone bracket). */
+    of those still near them make it another line, which only reads the same (a lone bracket). */
 function placeOf(lines: readonly DiffLine[], { quoted, before, after }: Picked) {
   const first = quoted[0]
   if (!first) return null
@@ -119,8 +119,15 @@ function placeOf(lines: readonly DiffLine[], { quoted, before, after }: Picked) 
     if (!best || around > best.around || (around === best.around && far < best.far))
       best = { start, around, far }
   }
-  if (!best || (best.far > 0 && best.around === 0 && before.length + after.length > 0)) return null
-  return { from: own[best.start]!.at, to: own[best.start + quoted.length - 1]!.at }
+  if (!best) return null
+  const { start, far } = best
+  const end = start + quoted.length
+  // A line that came in between moves the others along: they count wherever near it they are.
+  const near = [...own.slice(Math.max(0, start - NEAR), start), ...own.slice(end, end + NEAR)]
+  const known = [...before, ...after]
+  if (far > 0 && known.length > 0 && !near.some(({ line }) => known.includes(line.text)))
+    return null
+  return { from: own[start]!.at, to: own[end - 1]!.at }
 }
 
 /** `again`: the box was open before (another chat, its file folded), not opened just now.
