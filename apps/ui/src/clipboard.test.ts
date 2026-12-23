@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { copyText } from './clipboard'
+import { copyPng, copyText } from './clipboard'
 
-type Shell = { harness?: { writeClipboardText?: (text: string) => Promise<void> } }
+type Shell = {
+  harness?: {
+    writeClipboardText?: (text: string) => Promise<void>
+    writeClipboardImage?: (png: Uint8Array) => Promise<void>
+  }
+}
 
 afterEach(() => {
   delete (window as Window & Shell).harness
@@ -37,5 +42,31 @@ describe('copyText', () => {
   it('rejects when there is no clipboard at all', async () => {
     vi.stubGlobal('navigator', {})
     await expect(copyText('x')).rejects.toThrow('No clipboard')
+  })
+})
+
+describe('copyPng', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
+
+  it('writes a Simulator screenshot through the desktop shell, not the refused browser clipboard', async () => {
+    const bridge = vi.fn().mockResolvedValue(undefined)
+    const browser = vi.fn().mockRejectedValue(new Error('Write permission denied'))
+    ;(window as Window & Shell).harness = { writeClipboardImage: bridge }
+    vi.stubGlobal('navigator', { clipboard: { write: browser } })
+    await expect(copyPng(png)).resolves.toBeUndefined()
+    expect(bridge).toHaveBeenCalledExactlyOnceWith(png)
+    expect(browser).not.toHaveBeenCalled()
+  })
+
+  it('uses the browser clipboard when there is no shell', async () => {
+    const browser = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { write: browser } })
+    await copyPng(png)
+    expect(browser).toHaveBeenCalledOnce()
+  })
+
+  it('rejects when there is no clipboard at all, so nothing says copied', async () => {
+    vi.stubGlobal('navigator', {})
+    await expect(copyPng(png)).rejects.toThrow('No clipboard')
   })
 })

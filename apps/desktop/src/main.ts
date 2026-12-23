@@ -64,6 +64,7 @@ import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
+import { clipboardPng } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
@@ -1806,6 +1807,15 @@ ipcMain.on('harness:hapticFeedback', (event, pattern: unknown) => {
 ipcMain.handle('harness:writeClipboardText', (event, value: unknown) => {
   requireOwnRenderer(event.sender)
   clipboard.writeText(clipboardText(value))
+})
+
+// The page cannot write a picture itself (no clipboard-write permission): the Simulator's
+// screenshot comes here as PNG bytes.
+ipcMain.handle('harness:writeClipboardImage', (event, value: unknown) => {
+  requireOwnRenderer(event.sender)
+  const image = nativeImage.createFromBuffer(Buffer.from(clipboardPng(value)))
+  if (image.isEmpty()) throw new Error('Invalid clipboard image')
+  clipboard.writeImage(image)
 })
 
 ipcMain.handle('harness:capturePreview', (event, value: unknown) =>

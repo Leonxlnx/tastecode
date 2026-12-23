@@ -115,3 +115,22 @@ describe('preload computer use', () => {
     expect(typeof api.onStopComputerUse).toBe('function')
   })
 })
+
+describe('preload clipboard image', () => {
+  beforeEach(() => {
+    invoke.mockClear()
+  })
+
+  it('hands main a PNG for the clipboard', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
+    await api.writeClipboardImage(png)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('harness:writeClipboardImage', png)
+  })
+
+  it('sends main nothing that is not a PNG', () => {
+    expect(() => api.writeClipboardImage(new Uint8Array([0xff, 0xd8, 0xff]))).toThrow(
+      'Invalid clipboard image',
+    )
+    expect(invoke).not.toHaveBeenCalled()
+  })
+})
