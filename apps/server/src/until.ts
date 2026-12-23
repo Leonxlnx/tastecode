@@ -49,8 +49,9 @@ export interface UntilHost {
   /** Puts a line of the app's own into the chat. */
   say(threadId: string, text: string): void
   changed(threadId: string, until: ThreadUntil | null): void
-  /** What runs, for the next start of the app (`endedByRestart`). */
+  /** What runs, for the next start of the app (`endedByRestart`). A full disk is not thrown. */
   keep(runs: Array<{ threadId: string; command: string }>): void
+  log(message: string): void
   now(): number
 }
 
@@ -89,7 +90,7 @@ export class UntilRuns {
     this.#runs.set(threadId, run)
     this.#keep()
     this.#host.changed(threadId, this.view(threadId))
-    void this.#next(threadId, run)
+    this.#go(threadId, run)
     return this.view(threadId)!
   }
 
@@ -121,7 +122,7 @@ export class UntilRuns {
   turnEnded(threadId: string, well: boolean): void {
     const run = this.#runs.get(threadId)
     if (!run) return
-    if (well) void this.#next(threadId, run)
+    if (well) this.#go(threadId, run)
     else this.pause(threadId)
   }
 
@@ -132,6 +133,17 @@ export class UntilRuns {
     run.check?.abort()
     run.check = undefined
     this.#phase(threadId, run, 'paused')
+  }
+
+  /** Nobody waits for what `#next` does, so what it cannot do is logged here. */
+  #go(threadId: string, run: Run): void {
+    const next = this.#next(threadId, run)
+    const { check } = run
+    next.catch((error: unknown) => {
+      this.#host.log(`Could not go on with “${run.command}”: ${textOf(error)}`)
+      // It waits for the chat's next turn, rather than seem to check for good.
+      if (this.#runs.get(threadId) === run && check && run.check === check) this.pause(threadId)
+    })
   }
 
   /** Runs the command if the chat is at rest, and sends its agent on while it fails. */
