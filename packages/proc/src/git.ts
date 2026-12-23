@@ -61,9 +61,9 @@ const TIMEOUT_MS = 20_000
  * long is started a second time, and the first of the two to end is the answer. Neither is
  * stopped for being slow: on a busy computer that would cost more starts than it saves.
  */
-const AGAIN_MS = 5_000
+export const AGAIN_MS = 5_000
 /** How long the read that wasn't needed may go on by itself before it is stopped. */
-const NOT_NEEDED_MS = 10_000
+export const NOT_NEEDED_MS = 10_000
 /** Windows' code for a program it had no room to start (STATUS_DLL_INIT_FAILED). */
 const NEVER_RAN = 0xc0000142
 const STDOUT_LIMIT = 64 * 1024 * 1024
@@ -226,16 +226,12 @@ export function onlyReads(args: readonly string[]): boolean {
   return READS.has(command)
 }
 
-/** Start git for a caller that reads its output as it comes; everyone else uses `runGit`. */
-export async function startGit(
-  args: readonly string[],
-  options: GitOptions,
-): Promise<ChildProcessWithoutNullStreams> {
-  return (await prepareGit(args, options))()
-}
-
-/** Everything a git command needs, found and guarded; each call starts it. */
-async function prepareGit(
+/**
+ * Everything a git command needs, found and guarded; each call starts it. For a caller that reads
+ * the output as it comes, and sees to the time limit and the second try itself
+ * (checkpoint-index.ts); everyone else uses `runGit`.
+ */
+export async function prepareGit(
   args: readonly string[],
   options: GitOptions,
 ): Promise<() => ChildProcessWithoutNullStreams> {

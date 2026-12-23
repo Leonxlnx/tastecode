@@ -86,3 +86,41 @@ it.each([
   expect(await probe).toBe(trusted)
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it('asks a second Git when the first hangs at its start', async () => {
+  vi.useFakeTimers()
+  const hung = exitedGit()
+  const unref = vi.fn()
+  Object.assign(hung.child, { exitCode: null, signalCode: null, unref })
+  const second = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 100)
+  await hung.started
+  await vi.advanceTimersByTimeAsync(50)
+  expect(childProcess.spawn).toHaveBeenCalledTimes(2)
+  await second.started
+  second.child.stdout.end('H tracked\0')
+  second.child.stderr.end()
+  await vi.advanceTimersByTimeAsync(0)
+  second.child.emit('close', 0, null)
+  expect(await probe).toBe(true)
+  // The first is not waited for; it goes when it ends or its time is up.
+  expect(unref).toHaveBeenCalledOnce()
+  hung.child.emit('exit', null, 'SIGTERM')
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('asks a second Git when the first never ran', async () => {
+  vi.useFakeTimers()
+  const lost = exitedGit()
+  const second = exitedGit()
+  const probe = indexTrustsWorkingTree(folder, 100)
+  await lost.started
+  // Windows had no room to start it.
+  lost.child.emit('close', 0xc0000142, null)
+  await vi.advanceTimersByTimeAsync(50)
+  expect(childProcess.spawn).toHaveBeenCalledTimes(2)
+  await second.started
+  second.child.emit('close', 0, null)
+  expect(await probe).toBe(true)
+  expect(vi.getTimerCount()).toBe(0)
+})

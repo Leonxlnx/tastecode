@@ -87,7 +87,7 @@ describe('every program the app starts', () => {
     expect(all.length).toBeGreaterThan(300)
     expect(
       all.filter(({ file }) => file !== 'packages/proc/src/git.ts').flatMap(gitByName),
-      'start git with runGit or startGit from @harness/proc/git',
+      'start git with runGit or prepareGit from @harness/proc/git',
     ).toEqual([])
     expect(
       all.flatMap(programsByName),
