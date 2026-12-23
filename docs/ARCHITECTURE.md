@@ -720,6 +720,9 @@ attributes, or programs named `git`, so a command the app runs for itself trusts
 - A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
   `reset --hard`), because a conditional include can name other settings there.
 - A timeout ends git's whole process tree before the caller hears of it.
+- Git now and then hangs before its first line (one start in several thousand on Windows). A
+  read that has printed nothing after five seconds is started a second time within the same
+  limit, and the first of the two to end is the answer. Commands that write are never repeated.
 
 Commit, push and switching a branch are the user's own actions (`userAction`): there the
 repository's hooks, filters and settings apply as in a terminal. Agents and terminals keep their
