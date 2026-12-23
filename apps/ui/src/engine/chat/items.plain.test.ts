@@ -42,6 +42,45 @@ describe('rows in plain words', () => {
   })
 })
 
+describe('a step no reader knew', () => {
+  const unknown = (text?: string) =>
+    toolRow(
+      'e',
+      {
+        id: 'e',
+        turnId: 't',
+        type: 'unknown',
+        status: 'completed',
+        createdAt: 0,
+        ...(text === undefined ? {} : { text }),
+      },
+      CWD,
+    )
+
+  it("reads as one plain line by what it calls itself, never as the agent's own record", () => {
+    const record = { type: 'container_upload', file_id: 'file_011CNha8iCJcU1wXNR6q4V8w' }
+    const row = unknown(JSON.stringify(record, null, 2))
+    expect(row).toMatchObject({ kind: 'tool', tool: 'other', title: 'Container upload' })
+    expect(JSON.stringify(row)).not.toContain('file_')
+    expect(row.output).toBeUndefined()
+    expect(unknown('{"type":"Extension","kind":"browser.open","id":"x"}')).toMatchObject({
+      title: 'Extension',
+      detail: 'Browser open',
+    })
+    // Shortened on its way here, and one with no name at all.
+    expect(unknown('{"id":"1","type":"SomethingNew","data":"AAAA').title).toBe('Something new')
+    expect(unknown('[1,2]')).toMatchObject({ title: 'Event' })
+    expect(unknown('[1,2]').output).toBeUndefined()
+  })
+
+  it('keeps plain words: a line on the row, more of them inside', () => {
+    expect(unknown('Compacted')).toMatchObject({ title: 'Event', detail: 'Compacted' })
+    expect(unknown('Compacted').output).toBeUndefined()
+    expect(unknown('one\ntwo')).toMatchObject({ detail: 'one …', output: 'one\ntwo' })
+    expect(unknown()).toMatchObject({ title: 'Event' })
+  })
+})
+
 describe('a web search row of any agent', () => {
   it('names the query and opens to what was found (the text the ACP adapter writes for Grok)', () => {
     const row = toolRow(

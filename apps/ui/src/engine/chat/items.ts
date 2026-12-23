@@ -211,7 +211,7 @@ export function askedTool(
     "List issues". */
 function plain(name: string): string {
   const last = name.startsWith('mcp__') ? (name.split('__').pop() ?? name) : name
-  const words = last.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+  const words = last.replace(/[._-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
 }
 
@@ -451,9 +451,34 @@ function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
     kind: 'tool',
     tool: 'other',
     name: item.type,
-    title: TOOL.event,
+    ...unnamed(item.text?.trim() ?? ''),
     state: stateOf(item),
-    ...clip(item.text),
+  }
+}
+
+/** A step no reader knew, in one plain line. It comes as the agent's own record of it: what
+    that calls itself is its title, the record itself (names of fields, ids) is nobody's words. */
+function unnamed(text: string): Pick<ToolRow, 'title' | 'detail' | 'output' | 'cut'> {
+  if (/^[[{]/.test(text)) {
+    let record: Record<string, unknown> = {}
+    try {
+      const read: unknown = JSON.parse(text)
+      if (read && !Array.isArray(read)) record = read as Record<string, unknown>
+    } catch {
+      // Cut short on its way here: its type stands near its start.
+      record = { type: /"type"\s*:\s*"([^"\\]+)"/.exec(text)?.[1] }
+    }
+    const [title, detail] = [record['type'], record['kind'], record['name']]
+      .map(str)
+      .filter((word) => /^[\w. -]{1,60}$/.test(word))
+      .map(plain)
+    return { title: title ?? TOOL.event, ...(detail && detail !== title ? { detail } : {}) }
+  }
+  const line = oneLine(text, 120)
+  return {
+    title: TOOL.event,
+    ...(line ? { detail: line } : {}),
+    ...(line === text ? {} : clip(text)),
   }
 }
 
