@@ -722,6 +722,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'continued_changes', definition: 'TEXT' },
   { table: 'threads', column: 'handover_pending', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
+  // The checkpoint a restore put back: what its Undo compares the files with.
+  { table: 'restore_undos', column: 'restored_commit', definition: 'TEXT' },
 ]
 
 type SqliteInteger = number | bigint
@@ -882,7 +884,7 @@ type RestoreUndoRow = {
   events_json: string
   checkpoints_json: string
 }
-type SnapshotCommitRow = { snapshot_commit: string }
+type SnapshotCommitRow = { snapshot_commit: string; restored_commit: string | null }
 type MaxSequenceRow = { seq: SqliteInteger | null }
 type MinTimestampRow = { at: SqliteInteger | null }
 type ReplaySnapshotRow = { seq: SqliteInteger; payload: string }
@@ -4770,8 +4772,11 @@ export class Store {
     ).map((row) => row.session_id)
   }
 
-  /** Save and remove the conversation tail so a restore remains reversible. */
-  saveRestoreUndo(threadId: string, seq: number, commit: string): string {
+  /**
+   * Save and remove the conversation tail so a restore remains reversible.
+   * `restored`: the checkpoint's own commit, which the files hold now.
+   */
+  saveRestoreUndo(threadId: string, seq: number, commit: string, restored?: string): string {
     const token = randomUUID()
     const events = sqliteRows<
       EventRow & { event_key: string | null; active: SqliteInteger | null }
@@ -4796,10 +4801,19 @@ export class Store {
       this.#db
         .prepare(
           `INSERT INTO restore_undos
-             (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+             (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
+              restored_commit)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(token, threadId, seq, commit, JSON.stringify(events), JSON.stringify(checkpoints))
+        .run(
+          token,
+          threadId,
+          seq,
+          commit,
+          JSON.stringify(events),
+          JSON.stringify(checkpoints),
+          restored ?? null,
+        )
       this.#truncateAfter(threadId, seq)
       this.#db
         .prepare(
@@ -4815,16 +4829,21 @@ export class Store {
     }
   }
 
-  restoreUndo(threadId: string, token: string): { commit: string } | undefined {
+  /** What a restore replaced, and `restored`, the commit it put back (an older row does not say). */
+  restoreUndo(threadId: string, token: string): { commit: string; restored?: string } | undefined {
     const row = sqliteRow<SnapshotCommitRow>(
       this.#db.prepare(
-        `SELECT snapshot_commit FROM restore_undos WHERE thread_id = ? AND token = ?`,
+        `SELECT snapshot_commit, restored_commit FROM restore_undos
+         WHERE thread_id = ? AND token = ?`,
       ),
       threadId,
       token,
     )
     if (!row) return undefined
-    return { commit: row.snapshot_commit }
+    return {
+      commit: row.snapshot_commit,
+      ...(row.restored_commit ? { restored: row.restored_commit } : {}),
+    }
   }
 
   /** Put back the exact event/checkpoint rows removed by the latest restore. */

@@ -36,6 +36,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   changedSince,
+  changedSinceRestore,
   restoreSnapshot,
   takeSnapshot,
   retainCheckpoint,
@@ -4613,7 +4614,12 @@ export class Orchestrator {
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
-        const undo = this.#store.saveRestoreUndo(threadId, checkpoint.seq, replaced.commit)
+        const undo = this.#store.saveRestoreUndo(
+          threadId,
+          checkpoint.seq,
+          replaced.commit,
+          checkpoint.commit,
+        )
         return { undo }
       } catch (error) {
         await restoreSnapshot(repoPath, replaced.commit)
@@ -4622,7 +4628,11 @@ export class Orchestrator {
     })
   }
 
-  /** Reverse the latest restore, including both files and conversation. */
+  /**
+   * Reverse the latest restore, including both files and conversation. Refused with nothing
+   * written when a file was edited since: undoing the restore would write over it, and the
+   * edit has no other copy.
+   */
   async undoRestore(threadId: string, token: string): Promise<void> {
     return this.#withRestoreLock(threadId, async () => {
       const stored = this.#store.thread(threadId)
@@ -4630,6 +4640,15 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
+      const edited = undo.restored
+        ? await changedSinceRestore(repoPath, undo.restored, undo.commit)
+        : []
+      if (edited.length > 0) {
+        const more = edited.length > 3 ? ` and ${edited.length - 3} more` : ''
+        throw new Error(
+          `${edited.slice(0, 3).join(', ')}${more} changed since the restore, so nothing was undone.`,
+        )
+      }
       const replaced = await this.#restoreSnapshotWithRecovery(threadId, repoPath, undo.commit)
       try {
         this.#store.applyRestoreUndo(threadId, token)

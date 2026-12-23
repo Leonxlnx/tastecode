@@ -10767,6 +10767,37 @@ describe('rolling a session back', () => {
     )
   })
 
+  it('leaves edits made since a restore alone instead of undoing it over them', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'a task')
+    writeFileSync(path.join(repo, 'file.txt'), 'the agent changed this\n')
+    writeFileSync(path.join(repo, 'made.txt'), 'the agent made this\n')
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    const first = orchestrator.checkpoints(thread.id)[0]!
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+
+    // By hand, or by another chat; the ignored one in the place of a file the agent made.
+    writeFileSync(path.join(repo, 'file.txt'), 'edited after the restore\n')
+    writeFileSync(path.join(repo, '.git', 'info', 'exclude'), 'made.txt\n')
+    writeFileSync(path.join(repo, 'made.txt'), 'made by hand\n')
+    await expect(orchestrator.undoRestore(thread.id, undo)).rejects.toThrow(
+      'file.txt, made.txt changed since the restore, so nothing was undone.',
+    )
+    expect(read('file.txt')).toBe('edited after the restore\n')
+    expect(read('made.txt')).toBe('made by hand\n')
+    expect(store.history(thread.id)).toEqual([])
+
+    // As the restore left them again: the Undo still works.
+    writeFileSync(path.join(repo, 'file.txt'), 'original\n')
+    rmSync(path.join(repo, 'made.txt'))
+    await orchestrator.undoRestore(thread.id, undo)
+    expect(read('file.txt')).toBe('the agent changed this\n')
+    expect(read('made.txt')).toBe('the agent made this\n')
+    await orchestrator.disposeAll()
+  })
+
   it('names what changed since a checkpoint', async () => {
     const { orchestrator } = harness()
 

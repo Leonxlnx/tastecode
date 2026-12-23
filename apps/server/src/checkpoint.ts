@@ -588,6 +588,42 @@ export async function changedSince(repoPath: string, commit: string): Promise<st
   return out.split('\0').filter(Boolean)
 }
 
+/**
+ * What was edited in the folder since a restore, which undoing the restore would write
+ * over. `restored` is the state the restore put back and `undone` the one its Undo
+ * brings back. A file either of them holds counts although Git ignores it now.
+ */
+export async function changedSinceRestore(
+  repoPath: string,
+  restored: string,
+  undone: string,
+): Promise<string[]> {
+  assertCommit(restored)
+  assertCommit(undone)
+  const root = canonicalCheckoutRoot(repoPath)
+  const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  let now = await takeSnapshot(repoPath)
+  const ignored = new Set([
+    ...(await ignoredSinceCheckpoint(root, restored, now.commit, scope)),
+    ...(await ignoredSinceCheckpoint(root, undone, now.commit, scope)),
+  ])
+  if (ignored.size > 0) now = await takeSnapshot(repoPath, { ignoredFiles: [...ignored] })
+  const out = await git(root, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    // A restore leaves submodules as they are, and so does its Undo.
+    '--ignore-submodules=all',
+    restored,
+    now.commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (out === undefined) throw new Error('could not read what changed since the restore')
+  return out.split('\0').filter(Boolean)
+}
+
 const protectedSnapshots = new Map<string, { repoPath: string; commit: string }>()
 const SNAPSHOT_CACHE_LIMIT = 64
 
