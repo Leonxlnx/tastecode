@@ -59,12 +59,16 @@ const ran = (id: string, detail: string, full?: string): ChatItem => ({
   state: 'done',
   ...(full ? { full } : {}),
 })
-const ended = (n: number): ChatItem => ({
+const ended = (n: number, files = 0): ChatItem => ({
   id: `turn:t${n}`,
   kind: 'turn',
   state: 'done',
   ms: 1000,
-  files: [],
+  files: Array.from({ length: files }, (_, at) => ({
+    path: `src/file-${at}.ts`,
+    added: 1,
+    removed: 0,
+  })),
 })
 
 let root: Root | null = null
@@ -351,6 +355,22 @@ describe('Find in a turn with thousands of steps', () => {
   })
 })
 
+describe('Find in the files a turn changed', () => {
+  it('finds one that is behind Show all, and shows them all once it stands on it', async () => {
+    await history([asked('u1', 'Go'), ran('r1', 'rename'), said('m1', 'Done.'), ended(1, 40)])
+    await draw()
+    expect(page.querySelectorAll('.yl-files__row')).toHaveLength(10)
+    await find('file-3')
+    // 3 and 30 to 39; the one it stands on is in sight already.
+    expect(count()).toBe('1/11')
+    expect(isOpen('files:turn:t1')).toBe(false)
+    await find('file-30')
+    expect(count()).toBe('1/1')
+    expect(isOpen('files:turn:t1')).toBe(true)
+    expect($('.yl-files .yl-more')).toBeNull()
+  })
+})
+
 describe('a hit of the palette', () => {
   const turns = [
     asked('u1', 'login'),
@@ -404,7 +424,7 @@ describe('a waiting message that is taken out', () => {
     asked('u1', 'Go'),
     ran('r1', 'pnpm test …', 'pnpm test\npnpm lint'),
     said('m1', 'Done.'),
-    ended(1),
+    ended(1, 40),
   ]
 
   it('leaves what is open open, and the view where it is', async () => {
@@ -413,10 +433,14 @@ describe('a waiting message that is taken out', () => {
     await act(async () => $('.yl-work__head')!.click())
     const step = $('[data-fold="r1"]')!.closest('.yl-tl')!
     await act(async () => step.querySelector<HTMLElement>('.yl-tl__row')!.click())
-    expect([isOpen('work:turn:t1'), isOpen('r1')]).toEqual([true, true])
+    await act(async () => $('.yl-files .yl-more')!.click())
+    const files = () => page.querySelectorAll('.yl-files__row').length
+    expect([isOpen('work:turn:t1'), isOpen('r1'), files()]).toEqual([true, true, 40])
     follower.toEnd.mockClear()
     await history(rows)
     expect([isOpen('work:turn:t1'), isOpen('r1')]).toEqual([true, true])
+    expect(files()).toBe(40)
+    expect($('.yl-files .yl-more')).toBeNull()
     expect(follower.toEnd).not.toHaveBeenCalledWith(true)
   })
 
