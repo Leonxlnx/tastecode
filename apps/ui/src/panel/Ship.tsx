@@ -103,7 +103,12 @@ export function ShipForm({
       done: [],
     })
     const result = await ship(
-      { ...(base ? { branch: name.trim() } : {}), message: text, draft },
+      {
+        ...(base ? { branch: name.trim() } : {}),
+        message: text,
+        draft,
+        ...(state?.into ? { into: state.into } : {}),
+      },
       place,
       request,
       (now) => change({ step: now, done: steps.slice(0, steps.indexOf(now)) }),

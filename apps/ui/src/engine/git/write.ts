@@ -294,6 +294,7 @@ export function createRepoService(deps: {
         body: message.body,
         draft: message.draft,
         ...(message.base ? { base: message.base } : {}),
+        ...(message.repo ? { repository: message.repo } : {}),
       })
       answer({
         type: 'repo.opened',

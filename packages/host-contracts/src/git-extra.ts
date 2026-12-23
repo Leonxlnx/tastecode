@@ -66,7 +66,9 @@ export type RepoClientMessage =
   /** Stops the commit or the push that runs in the folder. Not answered itself: what it
       stops answers, with an error. */
   | { type: 'repo.stop'; path: string; inChat?: string }
-  /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
+  /** Opens a pull request from the pushed branch. `repo`: where the form said it goes when that
+      isn't the folder's own repository (`into`); it is never opened anywhere else. Answered by
+      `repo.opened`. */
   | {
       type: 'repo.pr'
       id: string
@@ -76,6 +78,7 @@ export type RepoClientMessage =
       body: string
       draft: boolean
       base?: string
+      repo?: string
     }
 
 /** Engine → window. `error`: what didn't happen, in words to show. */

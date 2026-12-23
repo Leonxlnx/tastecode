@@ -179,7 +179,8 @@ export function CommitBox({
   useEffect(() => {
     if (!active || !host.engine) return
     let live = true
-    const again = readFresh.delete(path)
+    // A Ship form that is up already, from before a restart, says where it goes too.
+    const again = readFresh.delete(path) || (state === null && ship !== null)
     void ask(
       (id) => ({ type: 'repo.read', id, ...place, ...(again ? { fresh: true } : {}) }),
       'repo.state',
@@ -325,6 +326,7 @@ export function CommitBox({
         ...place,
         ...input,
         ...(create.base ? { base: create.base } : {}),
+        ...(state?.into ? { repo: state.into.repo } : {}),
       }),
       'repo.opened',
     )
@@ -555,7 +557,7 @@ export function CommitBox({
                   className="f-commit-btn yl-hov yl-tipped"
                   aria-label={SHIP_WORDS.shipHint}
                   disabled={busy !== null || running}
-                  onClick={() =>
+                  onClick={() => {
                     setFoot(path, {
                       error: null,
                       done: null,
@@ -565,7 +567,11 @@ export function CommitBox({
                         draft: false,
                       },
                     })
-                  }
+                    // The form says where the pull request goes: the server finds that out now
+                    // if it hasn't yet.
+                    readFresh.add(path)
+                    setReads((n) => n + 1)
+                  }}
                 >
                   {SHIP_WORDS.ship}
                   <Tip label={SHIP_WORDS.shipHint} above end />

@@ -618,6 +618,9 @@ export class PullRequestService {
     try {
       return await this.#act(repository, number, action)
     } catch (cause) {
+      // Refused, it is not as it was read (new commits, say): asked about that again, it would
+      // be refused again.
+      this.#forgetDetail(targetKey(repository, number))
       throw refusal(cause)
     }
   }
@@ -1544,8 +1547,7 @@ export class PullRequestService {
       }
     }
 
-    this.#detailCache.delete(target)
-    this.#detailInFlight.delete(target)
+    this.#forgetDetail(target)
 
     const comparisonChanged =
       action.type === 'update_branch' ||
@@ -1556,6 +1558,12 @@ export class PullRequestService {
       this.#reviewThreadsCache.delete(target)
       this.#reviewThreadsInFlight.delete(target)
     }
+  }
+
+  /** The next read asks GitHub, and one already running is not taken for it. */
+  #forgetDetail(target: string): void {
+    this.#detailCache.delete(target)
+    this.#detailInFlight.delete(target)
   }
 
   // Files keys carry both OIDs, so pages of the comparison still in force stay valid.

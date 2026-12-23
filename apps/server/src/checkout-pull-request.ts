@@ -165,9 +165,10 @@ export class CheckoutPullRequests {
 
     const { branch, repository, defaultBranch, link } = git
     // The default branch never has a pull request of its own. Where a new branch's would go is
-    // asked meanwhile, so that Ship can say it; nobody waits for that here.
+    // asked meanwhile; only a fresh read waits for it, which Ship's form asks for to say it.
     if (branch === defaultBranch && !link) {
-      void this.#target(repository).catch(() => {})
+      const asked = this.#target(repository).catch(() => undefined)
+      if (refresh) await asked
       return { available: true, ...known, ...into(), fetchedAt: this.#now() }
     }
 
@@ -239,9 +240,11 @@ export class CheckoutPullRequests {
   /**
    * Open a pull request from the checkout's pushed branch into `base`, else
    * the repository's default branch. A fork's goes to the repository it was
-   * forked from: one inside the fork reaches nobody. gh gets the title as one line and the
-   * body on stdin; the lookup for that branch is dropped either way, so the
-   * next read shows the new pull request or the one that already existed.
+   * forked from: one inside the fork reaches nobody. That one is someone
+   * else's, so the request has to name it: a form that did not know of it
+   * opens nothing. gh gets the title as one line and the body on stdin; the
+   * lookup for that branch is dropped either way, so the next read shows the
+   * new pull request or the one that already existed.
    */
   async create(checkout: string, request: PullRequestCreate): Promise<PullRequestCreateResult> {
     const git = await this.#withDefault(checkout, await readCheckoutGit(checkout, this.#git))
@@ -262,6 +265,12 @@ export class CheckoutPullRequests {
       // Not knowing is no reason to guess: the wrong one is opened in public.
       const target = await this.#target(repository)
       const into = target?.repository ?? repository
+      const told = request.repository ?? repository
+      if (into.toLowerCase() !== told.toLowerCase()) {
+        throw new Error(
+          `This pull request would go to ${into}, not to ${told}. Nothing was opened. Create it if you want it there.`,
+        )
+      }
       // Without --base, gh reads a merge-base setting from whatever repository
       // the server happens to run in.
       const base =

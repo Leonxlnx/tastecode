@@ -1347,6 +1347,60 @@ describe('PullRequestService', () => {
     expect(views).toBe(2)
   })
 
+  it('reads a pull request again after a refused action, not the answer it had before', async () => {
+    let head = 'head-a'
+    let views = 0
+    let hold: Promise<void> | undefined
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'user') return JSON.stringify({ login: 'Blueemi' })
+      if (args[1] === 'merge') throw new Error('the head of pull request #7 does not match head-a')
+      if (args[1] === 'view') {
+        views += 1
+        const value = JSON.stringify({
+          ...authored,
+          comments: [],
+          createdAt: authored.updatedAt,
+          headRefOid: head,
+          baseRefOid: 'base',
+        })
+        await hold
+        return value
+      }
+      return '{}'
+    })
+    const service = new PullRequestService({ run, installed: async () => true, now: () => 100 })
+    const read = async (refresh = false) =>
+      (await service.detail('Blueemi/harness', 7, [], refresh)).headRefOid
+    const merge = () =>
+      expect(
+        service.action('Blueemi/harness', 7, {
+          type: 'merge',
+          method: 'squash',
+          expectedHeadOid: 'head-a',
+          deleteBranch: false,
+        }),
+      ).rejects.toThrow('Review the latest commits before merging')
+
+    expect(await read()).toBe('head-a')
+    head = 'head-b'
+    await merge()
+    // The page asks twice at once: past the cache, and as each of its own reads does.
+    expect(await Promise.all([read(true), read()])).toEqual(['head-b', 'head-b'])
+    expect(views).toBe(2)
+
+    // One that was on its way when it was refused has the old commit too.
+    let finish!: () => void
+    hold = new Promise((resolve) => (finish = resolve))
+    const late = expect(read(true)).rejects.toThrow('changed while loading')
+    await vi.waitFor(() => expect(views).toBe(3))
+    head = 'head-c'
+    await merge()
+    const now = read()
+    finish()
+    await late
+    expect(await now).toBe('head-c')
+  })
+
   it('keeps detail honest about pending reviews, teams, long threads, and failed reads', async () => {
     let threadsFail = true
     let repositoryFails = false

@@ -530,12 +530,15 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     engine.answers['repo.push'] = () => ({ branch: 'feature', remote: 'origin' })
     engine.answers['repo.pr'] = () => ({ pr: PR })
   }
+  /** The branch as it is read before Ship pushed it, and after. */
+  const until = (before: RepoState, after = pushed) => {
+    engine.answers['repo.read'] = () =>
+      engine.sent.some((one) => one.type === 'repo.push') ? after() : { state: before }
+  }
 
   it('on a branch of its own: commits, pushes and opens the pull request from the message', async () => {
     happy()
-    let reads = 0
-    engine.answers['repo.read'] = () =>
-      ++reads > 1 ? pushed() : { state: { branch: 'feature', defaultBranch: 'main' } }
+    until({ branch: 'feature', defaultBranch: 'main' })
     const asked: unknown[] = []
     const stop = onPullRequestAsk(() => asked.push(true))
     await draw(changes())
@@ -577,9 +580,7 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     chats.current = 'th-1'
     chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'idle', title: 'Fix the login bug' }
     engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
-    let reads = 0
-    engine.answers['repo.read'] = () =>
-      ++reads > 1 ? pushed() : { state: { branch: 'main', defaultBranch: 'main' } }
+    until({ branch: 'main', defaultBranch: 'main' })
     engine.answers['repo.draft'] = () => ({ message: 'fix: keep the login' })
     await draw({ ...changes(), branch: 'main' })
     await settle()
@@ -616,6 +617,75 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     expect($('.f-commit-done')?.textContent).toBe('Shipped: pull request #12 is open.Show')
   })
 
+  describe('from a fork, whose pull requests go to somebody else’s repository', () => {
+    const into = { repo: 'org/app', base: 'next' }
+    const route = () => $('.f-commit-route')!.textContent
+    const opens = () => engine.sent.filter((one) => one.type === 'repo.pr')
+    const go = async () => {
+      await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+      await settle()
+      await settle()
+    }
+    /** GitHub says where they go only to a fresh read: the first answer doesn't have it. */
+    const fork = () => {
+      happy()
+      engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+      const main: RepoState = { branch: 'main', defaultBranch: 'main' }
+      const after = state({ branch: 'fix', create: { branch: 'fix', base: 'next' }, into })
+      engine.answers['repo.read'] = (m) =>
+        engine.sent.some((one) => one.type === 'repo.push')
+          ? after()
+          : { state: 'fresh' in m && m.fresh ? { ...main, into } : main }
+      // As the server does (checkout-pull-request.ts).
+      engine.answers['repo.pr'] = (m) =>
+        'repo' in m && m.repo === 'org/app'
+          ? { pr: { ...PR, repo: 'org/app' } }
+          : { error: 'This pull request would go to org/app, not to you/app.' }
+    }
+    const begin = async () => {
+      await draw({ ...changes(), branch: 'main' })
+      await settle()
+      await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+      await click(button('Ship'))
+      await type($<HTMLInputElement>('.f-ship-branch')!, 'fix')
+    }
+
+    it('names it the first time the form opens, and opens the pull request there', async () => {
+      fork()
+      await begin()
+      await settle()
+      expect(route()).toBe('intoorg/app:next')
+      await go()
+      expect(opens()).toMatchObject([{ repo: 'org/app', base: 'next' }])
+      expect($('.f-commit-done')?.textContent).toBe('Shipped: pull request #12 is open.Show')
+    })
+
+    it('opens nothing there while the form does not name it, and offers it then', async () => {
+      fork()
+      const answer = engine.answers['repo.read']!
+      // GitHub takes its time.
+      engine.answers['repo.read'] = (m) =>
+        'fresh' in m && m.fresh && !engine.sent.some((one) => one.type === 'repo.push')
+          ? new Promise(() => {})
+          : answer(m)
+      await begin()
+      expect(route()).toBe('intomain')
+      await go()
+      expect(opens()).toHaveLength(1)
+      expect(opens()[0]).not.toHaveProperty('repo')
+      expect($('[role=alert]')?.textContent).toBe(
+        'Committed and pushed, but the pull request couldn’t be opened.' +
+          'This pull request would go to org/app, not to you/app.',
+      )
+      await click(button('Create PR'))
+      expect(route()).toBe('fixintoorg/app:next')
+      await click($('.f-commit-form button[aria-label="Create"]'))
+      await settle()
+      expect(opens()[1]).toMatchObject({ repo: 'org/app', base: 'next', title: 'Fix' })
+      expect($('.f-commit-done')?.textContent).toBe('Opened pull request #12Show')
+    })
+  })
+
   it('starts a branch first when nobody can tell the default branch', async () => {
     // A repository made by init + remote add + push -u whose default is dev: no origin HEAD,
     // and the remote did not answer either.
@@ -623,8 +693,7 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     chats.current = 'th-1'
     chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'idle', title: 'Fix the login bug' }
     engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
-    let reads = 0
-    engine.answers['repo.read'] = () => (++reads > 1 ? pushed() : { state: { branch: 'dev' } })
+    until({ branch: 'dev' })
     await draw({ ...changes(), branch: 'dev' })
     await settle()
     await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'fix: keep the login')
