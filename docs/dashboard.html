@@ -293,29 +293,32 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-21 dev 1c8c9672d; two fixes of 21 December landed after f031b02c4 (a chat list
-          that arrives keeps the chats that did not change, and the chat reads its column height
-          only when earlier turns go in); the evening of 19 December and the night to 20 December
-          landed 25 pull requests after #3264: long chats that open and scroll without long frames,
-          a message whose chat could not start kept in that chat and over a restart, a change of
-          agent that waits for the running turn, 100 % zoom on a fresh profile, Cursor and CLI
-          sign-ins that end, formulas decided by whether they read as mathematics, Grok web-search
-          rows and a faster Undo; 26 drafts of that night wait on Leon (25 stacked in preview/1220,
-          #3308 against main); the fix rounds of 19 December landed 47 pull requests after #3210:
-          Office files opened marked as downloaded, a limit reset that asks first, Background tasks
-          with Stop, folders in replies as links, charts drawn once, the chat's follow of a
-          streaming answer, narrow widths, first-start words and tests made deterministic; the night
-          to 19 December (run 7) landed seventeen pull requests: formulas in replies, "Reply before
-          working", the app's tools named by what they do, a folder dropped on the sidebar as a
-          project and fixes to steps, menus, imports, limits and Files; the 38 further drafts of
-          that night merged through #3209 after Leon's yes on 19 December, and #3208 after them;
-          phone pairing, the smoother follow of a streaming answer and three more drafts wait
-          (#3057, #3066, #3119, #3065, #3103, #3104); run 6 landed Leon's items 2 to 8 and 100 pull
-          requests from 05b8a72ca to 34d762802, the build of 18 December for Leon's machine, and
-          this docs commit makes dev one commit newer than 1c8c9672d, on dev since 3317d2ad6 the
-          luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December,
-          about 00:30) · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f ·
-          main dd8f4264</span
+          >2026-12-23 dev 97319e149; four packages of corrections landed on 23 December (#3332 to
+          #3335: long and imported chats, the start and updates, nothing typed gets lost, pull
+          requests), after the preview line of 20 December (#3329), chats of a very large history
+          (#3330) and the full code audit (#3331) on 22 December, none of it released; two fixes of
+          21 December landed after f031b02c4 (a chat list that arrives keeps the chats that did not
+          change, and the chat reads its column height only when earlier turns go in); the evening
+          of 19 December and the night to 20 December landed 25 pull requests after #3264: long
+          chats that open and scroll without long frames, a message whose chat could not start kept
+          in that chat and over a restart, a change of agent that waits for the running turn, 100 %
+          zoom on a fresh profile, Cursor and CLI sign-ins that end, formulas decided by whether
+          they read as mathematics, Grok web-search rows and a faster Undo; the 25 drafts of that
+          night came into dev with #3329, #3308 against main is still a draft; the fix rounds of 19
+          December landed 47 pull requests after #3210: Office files opened marked as downloaded, a
+          limit reset that asks first, Background tasks with Stop, folders in replies as links,
+          charts drawn once, the chat's follow of a streaming answer, narrow widths, first-start
+          words and tests made deterministic; the night to 19 December (run 7) landed seventeen pull
+          requests: formulas in replies, "Reply before working", the app's tools named by what they
+          do, a folder dropped on the sidebar as a project and fixes to steps, menus, imports,
+          limits and Files; the 38 further drafts of that night merged through #3209 after Leon's
+          yes on 19 December, and #3208 after them; phone pairing, the smoother follow of a
+          streaming answer and three more drafts wait (#3057, #3066, #3119, #3065, #3103, #3104);
+          run 6 landed Leon's items 2 to 8 and 100 pull requests from 05b8a72ca to 34d762802, the
+          build of 18 December for Leon's machine, and these docs make dev newer than 97319e149 by
+          their own commits, on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61)
+          · the launch is delayed (Leon, 15 December, about 00:30) · parallel runs #2806, #2808,
+          #2809 in dev with #3329 · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -330,9 +333,10 @@
           accounts, models and limits run on TasteCode's server for every provider through a
           renderer-side engine (<code>apps/ui/src/engine</code>); terminal, files, git, GitHub and
           pull requests, projects and the iOS Simulator run on his desktop host
-          (<code>apps/desktop/src/host</code>). Light theme only for now. The visible product name
-          lives in one constant, <code>PRODUCT_NAME</code> in <code>apps/ui/src/product.ts</code>
-          ("TasteCode"), because a rename is coming. The landing branch was
+          (<code>apps/desktop/src/host</code>). It has a System, a Light and a Dark look, System by
+          default. The visible product name ("Syntax") lives in one file, <code>product.json</code>;
+          the interface reads it as <code>PRODUCT_NAME</code> from
+          <code>apps/ui/src/product.ts</code>. The landing branch was
           <code>feat/luneri-ui-base</code> at 26f261e61; PR
           <a href="https://github.com/Leonxlnx/tastecode/pull/2712">#2712</a> carried
           <code>feat/luneri-ui</code> to dev, where its merge is 3317d2ad6. Edits to his files and
@@ -1614,6 +1618,77 @@
           >).
         </p>
         <p class="sub">
+          23 December, dev 97319e149: four packages of corrections landed after
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3331">#3331</a>. They correct faults;
+          no look or layout was redesigned.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3332">#3332</a> (118 commits):
+          imported and very long chats open page by page, a page is bounded by its size, and long
+          output is read only when its row is opened. The app starts git in one place that takes no
+          program from an opened project, and making or removing a checkout has ten minutes. Closing
+          New project ends a clone. /model and /effort say what is wrong. What a sub-agent of
+          OpenCode asks for can be answered, on OpenCode 2.x too, and a chat closed while it starts
+          leaves no Antigravity or ACP agent behind.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3333">#3333</a> (36 commits): the
+          server listens and serves the window first, and agents, saved chats and clean-ups follow.
+          On a copy of a 4.7 GB database it listens after 1.3 to 2.4 s, before 55 to 89 s, and the
+          slowest answer in five minutes took 206 ms (built server and a test client, not a packaged
+          window). A delete of a chat is answered at once. An update installs at the end of the quit
+          and the app comes back; one that failed says why, with Retry. After repeated crashes only
+          the open chat is put away, and a log of crashes says why. --version and --help answer
+          without a window. <a href="https://github.com/Leonxlnx/tastecode/pull/3334">#3334</a> (184
+          commits from seven branches): nothing typed gets lost when a send fails, a tab closes or
+          the app restarts. Escape closes what is open first and stops the agent only from the chat.
+          The agent has a Browser tab of its own. Files keep their letters and line endings. A
+          commit or a push has the time it needs and can be stopped. Parallel runs, a full disk,
+          schedules, terminals, settings and long names were corrected too.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3335">#3335</a> (59 commits): a chat
+          read from another app reads like the app's own. Turns with thousands of steps open, scroll
+          and search without a pause. A pull request counts as merged only once GitHub says so, a
+          fork's opens where the form says, and Check out runs through the server and never in a
+          folder a chat works in (one new method, pullRequests.checkout). Continue goes before the
+          messages that wait. Menus and the palette close on the first Escape.
+        </p>
+        <p class="sub">
+          How the four were checked: every branch was read by a fresh reviewer and what was found
+          was repaired with a test; the hosted CI (format, lint, types, tests, build) was green on
+          Windows and macOS on the exact head of each package: runs 51235429929 on 2a7e52e7e,
+          51286248744 on 8356bd138, 51360644569 on 03b013d1d and 51402112369 on 0f5229718. Not
+          checked: dev 97319e149 itself was not started as an app; earlier states of the three
+          branches of <a href="https://github.com/Leonxlnx/tastecode/pull/3335">#3335</a> were, in a
+          packaged test build. No build was started on a real Mac, so the macOS update, terminal and
+          window rules are tested in code only. The phone app is not part of the CI: its type check
+          and 61 tests ran on one computer, and its Swift change was not compiled. Agents and GitHub
+          in the tests are stand-ins. Nothing of this is released: 0.6.0 is not published, and
+          v0.5.1 stays the public release.
+        </p>
+        <p class="sub">
+          22 December, dev 6a1836a1a: three landings before the four packages.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3329">#3329</a> brought the preview
+          line of 20 December, so installed builds and new work share one branch: the 22 look drafts
+          of that night, from <a href="https://github.com/Leonxlnx/tastecode/pull/3275">#3275</a> to
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3316">#3316</a> and parallel runs (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/2806"
+            >#2806</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/2808">#2808</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2809">#2809</a>). With it came the
+          gradient wallpaper, now the default background, the first start redrawn over the whole
+          window, the chat's new look (one Worked for line per finished turn, short step rows, the
+          working line in the transcript), Settings and the update as rows at the sidebar's foot,
+          the v1 list of agents for the developer edition (Claude Code, Codex, Grok, Cursor,
+          OpenCode and Antigravity,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3287">#3287</a>), an update channel
+          for developer builds and the fix of a memory leak in open chats; hosted CI run 50897467398
+          was green on a7ee09f3c. That merge kept an older copy of the feature inventory without the
+          lines of 20 and 21 December; they are back.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3330">#3330</a>: all files of one
+          Codex session are read as one chat, replaced rows are deleted, and a chat whose file is
+          gone still opens; reading the affected chat again takes 2.5 s and 271 MB, before 24 s and
+          3.9 GB, on a copy of a 4.7 GB database (CI run 50935806158 on 690755913).
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3331">#3331</a>: the corrections of a
+          full code audit to turns, accounts and the chat (CI run 51086454982 on f757755d3; not
+          tried in the running app).
+        </p>
+        <p class="sub">
           21 December, dev 1c8c9672d: two fixes landed after f031b02c4, neither changes what anyone
           sees. A chat list that arrives keeps every chat that did not change, and when nothing
           changed the window is not told, so one message in a list of 2,000 chats no longer
@@ -1701,9 +1776,8 @@
           to 5.4 s and has its two missing tests (<a
             href="https://github.com/Leonxlnx/tastecode/pull/3314"
             >#3314</a
-          >). Open drafts that wait on Leon, not merged: the night's look drafts and parallel runs,
-          stacked in preview/1220 (<a href="https://github.com/Leonxlnx/tastecode/pull/3275"
-            >#3275</a
+          >). The night's look drafts and parallel runs, stacked in preview/1220, came into dev on
+          22 December with #3329 (<a href="https://github.com/Leonxlnx/tastecode/pull/3275">#3275</a
           >, <a href="https://github.com/Leonxlnx/tastecode/pull/3277">#3277</a>,
           <a href="https://github.com/Leonxlnx/tastecode/pull/3279">#3279</a>,
           <a href="https://github.com/Leonxlnx/tastecode/pull/3281">#3281</a>,
@@ -1727,8 +1801,8 @@
           <a href="https://github.com/Leonxlnx/tastecode/pull/3316">#3316</a>,
           <a href="https://github.com/Leonxlnx/tastecode/pull/2806">#2806</a>,
           <a href="https://github.com/Leonxlnx/tastecode/pull/2808">#2808</a>,
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2809">#2809</a>), and the fix that
-          undoes the clicked copy of repeated lines, against main (<a
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2809">#2809</a>). Still an open draft,
+          against main: the fix that undoes the clicked copy of repeated lines (<a
             href="https://github.com/Leonxlnx/tastecode/pull/3308"
             >#3308</a
           >).
@@ -3205,37 +3279,84 @@
             </ul>
           </div>
 
-          <div class="lane l-todo">
-            <header>Still open from December 10 <span class="count">9</span></header>
+          <div class="lane l-done">
+            <header>Merged on December 22 and 23, not released <span class="count">7</span></header>
             <ul>
               <li>
-                <i class="tick"></i>
+                <i class="tick">✓</i>
                 <span
-                  >Parallel runs, after the launch
+                  >The preview line of December 20
                   <span class="d"
-                    >drafts #2806 (contracts, so Leon approves), #2808 (server, inert unless
-                    TASTECODE_PARALLEL_RUNS=1) and #2809 (/parallel in the window), each containing
-                    the one before; the six parallel-run choices in its report</span
+                    >#3329: gradient wallpaper, first start, chat look, the update row, the
+                    developer edition's agents and update channel, parallel runs (#2806, #2808,
+                    #2809)</span
                   >
                 </span>
               </li>
               <li>
-                <i class="tick"></i>
+                <i class="tick">✓</i>
                 <span
-                  >Mention project files with @, after the launch
-                  <span class="d">QA round 6: @ in the chat box lists only MCP servers</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Dark theme
+                  >Chats of a very large history
                   <span class="d"
-                    >row 71; #2755 and #2758 closed: Luneri builds dark mode from scratch
-                    later</span
+                    >#3330: one Codex session is one chat, replaced rows go, much less memory</span
                   >
                 </span>
               </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Corrections of the full code audit
+                  <span class="d"
+                    >#3331: turns, Stop and the queue, accounts and usage, reading a chat</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Long chats, git and agents that ask
+                  <span class="d"
+                    >#3332: pages bounded by size, one place that starts git, OpenCode 2.x, clone
+                    and checkouts</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A calm start, updates and crashes
+                  <span class="d"
+                    >#3333: the window is served first, updates install at the end of the quit, a
+                    log of crashes</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Corrections across the app
+                  <span class="d"
+                    >#3334: the chat box, files, the Browser, runs, schedules, settings, visible
+                    faults</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Chats of other apps, pull requests, menus
+                  <span class="d"
+                    >#3335: they read like the app's own, merged only once GitHub says so, Continue
+                    goes first</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>Still open from December 10 <span class="count">6</span></header>
+            <ul>
               <li>
                 <i class="tick"></i>
                 <span
@@ -3270,7 +3391,7 @@
                     chats and prompts with files can still show a turn twice. Fixed in the night to
                     December 14: the Ctrl K tool-call hit (#2917), old account labels (#2936), the
                     sign-in note over the last line (#2893), the overlapping chat box controls
-                    (#2892)</span
+                    (#2892). Fixed on December 23: a Cursor turn shown twice (#3332)</span
                   >
                 </span>
               </li>
@@ -3364,11 +3485,11 @@
                 <span
                   >Release
                   <span class="d"
-                    >launch Tuesday 2026-12-15 from dev, while the release tools accept only main;
-                    the version number (0.5.1 now); Windows signing; Linux; the feedback key on each
-                    build machine; a real Claude Code turn; the release notes and checklist (merged
-                    as drafts in #2802 and #2803, brought up to date on December 12) are his to
-                    edit</span
+                    >the launch from dev (delayed, no date), while the release tools accept only
+                    main; the version number (0.6.0 on dev now); Windows signing; Linux; the
+                    feedback key on each build machine; a real Claude Code turn; the release notes
+                    and checklist (merged as drafts in #2802 and #2803, brought up to date on
+                    December 12) are his to edit</span
                   >
                 </span>
               </li>
@@ -4777,12 +4898,8 @@
         </p>
         <div class="hero">
           <div class="kpi">
-            <b>5</b>
-            <span>providers in v0.5 release builds</span>
-            <small
-              >Claude Code, Codex, Grok, Cursor, Antigravity; the v0.1.1 beta has the first
-              three</small
-            >
+            <b>4</b> <span>providers in release builds</span>
+            <small>Claude Code, Codex, Grok, Cursor, as v0.5.0 and v0.5.1 have them</small>
           </div>
           <div class="kpi">
             <b>Ready</b>
@@ -4792,7 +4909,7 @@
           <div class="kpi">
             <b>1</b>
             <span>workstream running</span>
-            <small>v0.5.0 from dev</small>
+            <small>v0.6.0 from dev, not published</small>
           </div>
           <div class="kpi">
             <b>5</b>
@@ -5427,19 +5544,20 @@
       <section id="parked">
         <h2>Dev builds only</h2>
         <p class="sub">
-          In the code on dev but not on main, and left out of release builds. A dev build (pnpm dev
-          and other unpackaged runs, or a local package from pnpm run dist or dist:dir) offers the
-          providers below; a release build offers only Claude Code, Codex, Grok and Cursor. Cursor
-          and Antigravity left this list with v0.5 (#2007); Antigravity left release builds again on
-          2026-11-03 and is offered by dev builds only. Phone access is separate: it needs
+          In the code, and left out of release builds, which offer only Claude Code, Codex, Grok and
+          Cursor. A packaged developer build (a local package from pnpm run dist or dist:dir) adds
+          OpenCode and Antigravity, the list for v1 (#3287). Pi and the ACP agents show only where
+          no edition is set, as under pnpm dev and in other unpackaged runs; in both packaged builds
+          their old chats stay readable. Cursor left this list with v0.5 (#2007); Antigravity did
+          too and left release builds again on 2026-11-03. Phone access is separate: it needs
           HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's interface lists every
           provider the server offers; pairing a phone from Settings › Phone came with #2754 (#2717)
           and shows only when the server has phone access.
         </p>
         <div class="parked">
-          <span>OpenCode adapter, also for a user's own API key</span>
-          <span>Pi over RPC</span>
-          <span>ACP agent library, 12 agents</span>
+          <span>OpenCode adapter, also for a user's own API key</span> <span>Antigravity</span>
+          <span>Pi over RPC (pnpm dev only)</span>
+          <span>ACP agent library, 12 agents (pnpm dev only)</span>
           <span>GLM and Z.ai coding plans through OpenCode</span>
           <span>Phone access and the iPhone app</span>
         </div>
