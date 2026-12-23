@@ -102,15 +102,16 @@ export function along(p: number): number {
 /** How much of the light is left across a band, 0 at its inner edge to 1 at its outer one. */
 export const across = (v: number) => (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 1.1)
 
-/** Where the light that runs along a working band is, from before the bend to past the floor. */
-export const RUN_FROM = -0.2
-export const RUN_TO = 2
+/** How far the light of a working band reaches before and behind its brightest place, and how
+    strong it is there. */
+const RUN_AHEAD = 0.36
+const RUN_BEHIND = 0.5
+const RUN_SHARE = 0.55
+/** Where that light is, from just before a band's first cells to past the floor. */
+const RUN_FROM = START - RUN_AHEAD
+const RUN_TO = 2
 /** Where it stands while the agent works: in the bend, where it is seen best. */
 export const RUN_STILL = 0.62
-/** How far it reaches before and behind its brightest place, and how strong it is there. */
-export const RUN_AHEAD = 0.36
-export const RUN_BEHIND = 0.5
-const RUN_SHARE = 0.55
 
 /** Where it is after a share of its way: it `comes` to rest where it stands, and later goes on from
     there. Its tail leaves the band too. */
