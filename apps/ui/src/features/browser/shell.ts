@@ -128,7 +128,7 @@ export const browserProfileAvailable = () => typeof browserShell().browserExtens
 const MAX_SHOWN = 20
 let downloads: readonly BrowserDownload[] = []
 const listeners = new Set<() => void>()
-let unsubscribe: (() => void) | undefined
+let hearing = false
 
 function heard(download: BrowserDownload) {
   const rest = downloads.filter((one) => one.id !== download.id)
@@ -142,14 +142,14 @@ function heard(download: BrowserDownload) {
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
-  unsubscribe ??= browserShell().onBrowserDownload?.(heard)
-  return () => {
-    listeners.delete(listener)
-    if (listeners.size === 0) {
-      unsubscribe?.()
-      unsubscribe = undefined
-    }
+  // Heard from the first Browser on, for the window's life: a download goes on after its page
+  // is closed, and the shell says only once that it ended.
+  const hear = browserShell().onBrowserDownload
+  if (!hearing && hear) {
+    hearing = true
+    hear(heard)
   }
+  return () => void listeners.delete(listener)
 }
 
 /** This window's downloads from Browser pages. */

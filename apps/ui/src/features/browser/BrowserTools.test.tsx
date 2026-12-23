@@ -13,7 +13,7 @@ import {
   ZoomLevel,
   type PageView,
 } from './BrowserTools'
-import type { BrowserDownload, BrowserKey } from './shell'
+import { dismissDownload, type BrowserDownload, type BrowserKey } from './shell'
 
 // The panel's Tool button, without the rest of the panel module (which starts the window's
 // demo engine and leaves its timers running after the test).
@@ -271,6 +271,19 @@ describe('downloads', () => {
     expect(downloadStatus(download({ state: 'completed', received: 2048 }))).toBe('Done · 2 KB')
     expect(downloadStatus(download({ state: 'cancelled' }))).toBe('Cancelled')
     expect(downloadStatus(download({ state: 'interrupted' }))).toBe('Failed')
+  })
+
+  it('hears a download end while no Browser is open', () => {
+    act(() => root.render(<Downloads />))
+    act(() => shell.downloads.forEach((hear) => hear(download({ id: 'long', received: 5 }))))
+    expect(host.textContent).toContain('report.pdf')
+    act(() => root.render(null))
+    expect(shell.downloads.size).toBe(1)
+    shell.downloads.forEach((hear) => hear(download({ id: 'long', state: 'completed' })))
+    act(() => root.render(<Downloads />))
+    expect(host.querySelector('li')!.textContent).toContain('Done')
+    act(() => dismissDownload('long'))
+    expect(host.textContent).toBe('')
   })
 
   it('lists what the shell reports, with Cancel while running and Show after', () => {
