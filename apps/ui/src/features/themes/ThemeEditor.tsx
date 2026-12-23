@@ -5,7 +5,14 @@
  */
 import type { Theme, ThemeSide } from '@harness/contracts'
 import { builtInThemes, paintOf, parseColour, hex, type ColourName } from '@harness/themes'
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { FileIcon, MoreIcon, PencilIcon, PhotoIcon, TrashIcon } from '../../icons'
 import { ChevronIcon, CloseIcon } from '../../pages/NavIcons'
@@ -111,6 +118,19 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
     if (name) name.select()
     else panel.current?.focus({ preventScroll: true })
   }, [])
+
+  // Its keys go to what has the focus. A button that was pressed and can do no more (the last
+  // Undo, Save) loses it, and one that is gone (the question's) has lost it: the panel takes it.
+  const inside = useRef(false)
+  useLayoutEffect(() => {
+    const el = panel.current
+    const focus = document.activeElement
+    if (!el) return
+    const lost =
+      focus === document.body ? inside.current : el.contains(focus) && focus!.matches(':disabled')
+    if (lost) el.focus({ preventScroll: true })
+    inside.current = el.contains(document.activeElement)
+  })
 
   const close = () => {
     if (view.dirty) setLeaving(true)
