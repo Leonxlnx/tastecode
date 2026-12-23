@@ -132,11 +132,13 @@ export async function listAllFiles(
 ): Promise<{ files: string[]; truncated?: boolean }> {
   const repo = (await gitOutput(['rev-parse', '--is-inside-work-tree'], path)).trim()
   if (repo === 'true') {
-    const out = await gitOutput(
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      path,
-    )
-    const files = [...new Set(out.split('\0').filter(Boolean))]
+    // In one call git names the new files first, and a large folder nobody ignores would push the
+    // project's own files out of the list.
+    const lists = await Promise.all([
+      gitOutput(['ls-files', '--cached', '-z'], path),
+      gitOutput(['ls-files', '--others', '--exclude-standard', '-z'], path),
+    ])
+    const files = [...new Set(lists.flatMap((out) => out.split('\0')).filter(Boolean))]
     return files.length > FILES_CAP
       ? { files: files.slice(0, FILES_CAP), truncated: true }
       : { files }

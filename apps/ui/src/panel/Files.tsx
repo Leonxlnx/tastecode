@@ -72,6 +72,7 @@ import {
   QuickOpen,
   readFiles,
   useFiles,
+  useFilesCut,
 } from './QuickOpen'
 import {
   fileDraft,
@@ -1712,9 +1713,12 @@ function Filtered({
   onOpen: (relative: string) => void
 }) {
   const files = useFiles(root)
+  const cut = useFilesCut(root)
   if (!files) return <Skeleton rows={4} />
   const found = filesFor(files, root, typed)
-  if (!found.length) return <p className="yl-tree__note yl-filter__none">No file matches.</p>
+  const only = 'Only the first 20,000 files are searched.'
+  if (!found.length)
+    return <p className="yl-tree__note yl-filter__none">No file matches.{cut ? ` ${only}` : ''}</p>
   return (
     <div className="yl-tree yl-filter__list" role="list">
       {found.map((one) => {
@@ -1746,6 +1750,7 @@ function Filtered({
           </button>
         )
       })}
+      {cut && <p className="yl-tree__note">{only}</p>}
     </div>
   )
 }

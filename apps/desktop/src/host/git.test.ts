@@ -285,6 +285,11 @@ describe('a repository that arrives with its own config', () => {
     expect((await readChanges(repo)).files).toContainEqual({ ...noted, added: 2 })
   }, 60_000)
 
+  it('lists the project’s own files before new ones', async () => {
+    writeFileSync(path.join(repo, '0-new.txt'), 'new\n')
+    expect((await listAllFiles(repo)).files).toEqual(['.gitattributes', 'a.txt', '0-new.txt'])
+  }, 60_000)
+
   it('names only real branches, as git switch takes them', async () => {
     plain('branch', 'release')
     plain('tag', 'release')
