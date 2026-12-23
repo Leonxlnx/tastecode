@@ -6,8 +6,9 @@
  * change request from its author. Approve and Request changes only while it's open.
  *
  * A comment and a change request need words; an approval may go without. Ctrl Enter (⌘↩)
- * sends. The review is bound to the head commit there was when you began it (engine/prs), so it
- * never lands on commits you haven't seen: the page reads itself again meanwhile. What happened
+ * sends. An approval or change request is bound to the head commit there was when you began it
+ * (engine/prs), so it never lands on commits you haven't seen: the page reads itself again
+ * meanwhile. Once the page has newer ones, it says so first and sends nothing. What happened
  * is said in the page's notice and the field empties; why not is a line under the card, the
  * words kept. They are also kept when you leave the page, until they are sent.
  */
@@ -92,8 +93,17 @@ export function PrReview({
     setDraft(now)
   }
 
+  /** Commits came since it was begun: sent again, it is about those. */
+  const moveTo = (newer: string) => {
+    write({ head: newer })
+    setError('New commits came in since you began. Have a look, then send it again.')
+  }
+  // A comment is about the pull request, whatever its commits.
+  const bound = kind !== 'comment'
+
   const send = async () => {
     if (!ready) return
+    if (bound && head !== state.head) return moveTo(state.head)
     setBusy(true)
     setError(null)
     const done = await actOnPr(pr.repo, pr.number, {
@@ -103,15 +113,11 @@ export function PrReview({
       head,
     })
     if (!done.ok) {
-      // A branch pushed over no longer has the commit it began on: sent again, the review is
-      // about the one there is now.
+      // A branch pushed over no longer has the commit it began on.
       const now = (await readPr(pr.repo, pr.number, true)).state ?? state
       setBusy(false)
-      setError(done.error ?? 'That didn’t work.')
-      if (head !== now.head) {
-        write({ head: now.head })
-        setError('New commits came in since you began. Have a look, then send it again.')
-      }
+      if (bound && head !== now.head) moveTo(now.head)
+      else setError(done.error ?? 'That didn’t work.')
       onRefused?.()
       return
     }

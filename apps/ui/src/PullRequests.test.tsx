@@ -223,6 +223,22 @@ describe('a pull request’s page, once the list no longer has it', () => {
     await key('Escape')
     expect(up()).toBe(false)
   })
+
+  it('reads one you step past and back to, though its answer came in between', async () => {
+    const first = fakePr({ number: 1, body: 'What it does.' })
+    fakePr({ number: 2 })
+    await draw()
+    // It changed since the list was read.
+    pushTo(first)
+    github.hold = 'prs.detail'
+    await openRow(first)
+    await key('j')
+    letGo()
+    await settle(1)
+    await key('k')
+    expect(title()).toBe('Change 1')
+    expect($('.yl-prs__pane')?.textContent).toContain('What it does.')
+  })
 })
 
 describe('a list that couldn’t be read again', () => {
@@ -447,18 +463,71 @@ describe('a page left open', () => {
     expect(pr.state).toBe('merged')
   })
 
-  it('reviews the commit there was when the review was begun', async () => {
+  /** The verb at the end of a review, not the kind of review by the same name. */
+  const approve = () =>
+    click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+
+  it('reviews the commit it showed, not one it has not read yet', async () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
     await openRow(pr)
     await click(button('Approve'))
     const seen = pr.head
     pushTo(pr)
-    await settle(STILL_MS)
-    const send = () =>
-      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
-    await send()
+    await approve()
     expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: seen }])
+  })
+
+  it('says that commits came in since a review was begun before it sends it', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Approve'))
+    await type('Good.')
+    pushTo(pr)
+    await settle(STILL_MS)
+    await approve()
+    expect(pr.reviews).toEqual([])
+    expect(words()).toContain('New commits came in')
+    expect(field()).toBe('Good.')
+    await approve()
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
+  })
+
+  it('says so too about a review kept from an earlier visit', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Approve'))
+    await type('Half a thought')
+    await key('Escape')
+    pushTo(pr)
+    await settle(5 * MINUTE)
+    await openRow(pr)
+    expect(field()).toBe('Half a thought')
+    await approve()
+    expect(pr.reviews).toEqual([])
+    expect(words()).toContain('New commits came in')
+    await approve()
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
+  })
+
+  it('sends a comment whatever came in: it is about no commit', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await type('When does this ship?')
+    pushTo(pr)
+    await settle(STILL_MS)
+    github.refusing = true
+    const send = () =>
+      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Comment')[1])
+    await send()
+    expect(words()).toContain('network is unreachable')
+    expect(words()).not.toContain('New commits came in')
+    github.refusing = false
+    await send()
+    expect(pr.comments).toEqual(['When does this ship?'])
   })
 
   it('can still send a review once its commit is pushed away', async () => {
