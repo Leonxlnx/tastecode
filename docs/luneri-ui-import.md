@@ -82,9 +82,11 @@ An imported chat reads like one made here: your message, one line for the work, 
   helper's steps, files) go through `LongRows` (`chat/LongRows.tsx`, ours), which has only the rows
   near the view in the page. The files card lists 10 files and "Show all 140 files" from 13 on.
   `Folds` moved to `chat/folds.ts`.
-- `chat/ChatView.tsx`: `Work` gets its rows through `LongRows`; a column with no rows shows `Nothing`
+- `chat/ChatView.tsx`: `Work` gets its rows through `LongRows`, and opening it at rest keeps the view
+  at its line instead of following the end; a column with no rows shows `Nothing`
   (`chat/Nothing.tsx`, ours): the chat is being read, why it couldn't be read with Retry, or that it
   has no messages.
+- `panel/SideChat.tsx`: a side chat that couldn't be read shows `Nothing` too.
 - `packages/host-contracts/src/index.ts`: `elsewhere` on a turn, `failed` on `chat.history`.
 
 ### `apps/ui/src`: a chat list that says nothing new (perf, 2026-12-20)

@@ -103,3 +103,26 @@ describe('the side chat’s model', () => {
     expect(shownModel()).toBe('Opus')
   })
 })
+
+it('says why a side chat could not be read', async () => {
+  const chat = { id: 's1', title: 'Aside', cwd: '', agent: 'codex', created: 0, updated: 0 }
+  await tell({
+    type: 'chat.list',
+    chats: [{ ...chat, state: 'idle', unread: false, kind: 'side' }],
+  })
+  localStorage.setItem(
+    'yolren.sidechat.out',
+    JSON.stringify({ thread: 's1', draft: '', at: Date.now() }),
+  )
+  await act(async () => root.render(<SideChatPane active close={() => {}} windowed />))
+  await tell({
+    type: 'chat.history',
+    chat: 's1',
+    items: [],
+    info: { setup: {}, tasks: [] },
+    failed: 'The saved session file is damaged.',
+  })
+  expect(host.querySelector('.yl-side__rows')!.textContent).toContain(
+    'The saved session file is damaged.',
+  )
+})

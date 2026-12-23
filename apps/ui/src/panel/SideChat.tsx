@@ -32,6 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
+import { Nothing } from '../chat/Nothing'
 import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
@@ -413,6 +414,7 @@ export function SideChatPane({
               </div>
             ) : (
               <div className="yl-side__rows">
+                {data.failed !== undefined && <Nothing chat={chat.id} data={data} />}
                 {rows.map((row, i) => {
                   const style = {
                     '--i': opened?.id === chat.id && i < opened.count ? Math.min(i, 8) : 0,
