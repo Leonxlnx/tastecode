@@ -41,6 +41,7 @@ beforeEach(async () => {
         scroller={{ current: scroller }}
         whole
         live={false}
+        comes={() => false}
         boxOf={() => null}
         onSearch={() => {}}
         onReveal={() => {}}
