@@ -73,6 +73,31 @@ const press = (init: KeyboardEventInit) =>
       .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
   })
 
+describe('a menu in a modal dialog', () => {
+  it('hangs in the dialog, whose outside is out of reach, and in the window otherwise', () => {
+    const anchor = createRef<HTMLButtonElement>()
+    const menu = (
+      <>
+        <button ref={anchor}>From when</button>
+        <ChoiceMenu
+          open
+          anchor={anchor}
+          label="From when"
+          width={240}
+          choices={[{ id: 'week', label: 'Last 7 days', icon: null }]}
+          value="week"
+          onPick={onPick}
+          onClose={() => {}}
+        />
+      </>
+    )
+    act(() => root.render(<dialog open>{menu}</dialog>))
+    expect(host.querySelector('.yl-cm')?.parentElement?.localName).toBe('dialog')
+    act(() => root.render(<section>{menu}</section>))
+    expect(host.querySelector('.yl-cm')?.parentElement).toBe(host)
+  })
+})
+
 describe('a menu of folders', () => {
   it('opens on the chosen folder and brings its row into view', () => {
     open(FOLDERS[1]!)
