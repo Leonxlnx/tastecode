@@ -295,7 +295,7 @@ const sizeOf = (item: ChatItem | undefined) => {
 
 /** How long nothing has come from the agent, once that is long. `overdue`: what runs is past its
     own time limit since then. */
-function Stuck({ since, overdue = false }: { since: number; overdue?: boolean }) {
+function Stuck({ since, overdue }: { since: number; overdue?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   const late = now - since >= STUCK_MS
   useEffect(() => {

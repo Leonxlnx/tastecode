@@ -622,10 +622,15 @@ export function Steps({
   const thoughts = useThoughtsShown()
   const top = new Set(tops)
   let before = 0
-  const rows = items.flatMap((item): { item: (typeof items)[number]; at: number }[] => {
-    if (item.kind === 'thinking') return thoughts && item.text ? [{ item, at: before }] : []
-    return top.has(item) ? [{ item, at: before++ }] : []
-  })
+  const rows: { item: (typeof items)[number]; at: number }[] = []
+  for (const item of items) {
+    if (item.kind === 'thinking') {
+      if (thoughts && item.text) rows.push({ item, at: before })
+    } else if (top.has(item)) {
+      rows.push({ item, at: before })
+      before += 1
+    }
+  }
   if (rows.length === 0) return null
   const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
   const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
@@ -1323,6 +1328,33 @@ export function Question({
   /** The question picked in last: the digits stay on it while it takes several answers. */
   const [last, setLast] = useState<string | null>(null)
   const done = item.state !== 'open'
+  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
+  const send = (from: Record<string, string[]>) =>
+    answerAsk(chat, item.id, true, { answers: answers(from) })
+  const quick = item.questions.length === 1 && !item.questions[0]!.multi
+  const complete = answeredAll(item.questions, picked, own)
+  // The question the digits go to: the first without an answer. One that takes several answers
+  // keeps them until A, or its second tick would land in the next question.
+  const held = item.questions.find((one) => one.question === last)
+  const current =
+    held && (held.multi || complete)
+      ? held
+      : (item.questions.find((one) => !answeredAll([one], picked, own)) ?? item.questions.at(-1))
+  const pick = (question: string, label: string, multi: boolean) => {
+    setLast(question)
+    setOwn(afterPick(question, multi, own))
+    const was = picked[question] ?? []
+    const next = {
+      ...picked,
+      [question]: multi
+        ? was.includes(label)
+          ? was.filter((one) => one !== label)
+          : [...was, label]
+        : [label],
+    }
+    setPicked(next)
+    if (quick) send(next)
+  }
   useImperativeHandle(keys, () => ({
     pick: (nth) => {
       const option = done ? undefined : current?.options[nth]
@@ -1402,33 +1434,6 @@ export function Question({
         )}
       </section>
     )
-  }
-  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
-  const send = (from: Record<string, string[]>) =>
-    answerAsk(chat, item.id, true, { answers: answers(from) })
-  const quick = item.questions.length === 1 && !item.questions[0]!.multi
-  const complete = answeredAll(item.questions, picked, own)
-  // The question the digits go to: the first without an answer. One that takes several answers
-  // keeps them until A, or its second tick would land in the next question.
-  const held = item.questions.find((one) => one.question === last)
-  const current =
-    held && (held.multi || complete)
-      ? held
-      : (item.questions.find((one) => !answeredAll([one], picked, own)) ?? item.questions.at(-1))
-  const pick = (question: string, label: string, multi: boolean) => {
-    setLast(question)
-    setOwn(afterPick(question, multi, own))
-    const was = picked[question] ?? []
-    const next = {
-      ...picked,
-      [question]: multi
-        ? was.includes(label)
-          ? was.filter((one) => one !== label)
-          : [...was, label]
-        : [label],
-    }
-    setPicked(next)
-    if (quick) send(next)
   }
   return (
     <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
