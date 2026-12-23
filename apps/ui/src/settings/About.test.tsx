@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateState } from '../shell'
+import type { InstallState } from '../updates'
 import { About } from './About'
 
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
@@ -10,6 +11,7 @@ vi.mock('../chat/store', () => ({ openLink: vi.fn() }))
 vi.mock('../host', () => ({ host: { engine: undefined } }))
 const signals = vi.hoisted(() => ({
   update: { status: 'current', currentVersion: '1.2.3' } as UpdateState,
+  install: { phase: 'idle' } as InstallState,
   check: vi.fn(async () => undefined),
   requestInstall: vi.fn(async () => {}),
 }))
@@ -20,7 +22,7 @@ vi.mock('../signals', () => ({
     requestInstall: signals.requestInstall,
   },
   useUpdate: () => signals.update,
-  useInstall: () => ({ phase: 'idle' }),
+  useInstall: () => signals.install,
 }))
 // Settings' heading and switch only: the whole Settings module would start the window's engine.
 vi.mock('../Settings', () => ({
@@ -65,6 +67,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   signals.update = { status: 'current', currentVersion: '1.2.3' }
+  signals.install = { phase: 'idle' }
   act(() => root.unmount())
   host.remove()
   delete (globalThis as { harness?: unknown }).harness
@@ -185,6 +188,25 @@ describe("Settings › About's updates", () => {
     expect(line.title).toBe('GitHub answered the update check with HTTP 502.')
     await act(async () => button.click())
     expect(signals.check).toHaveBeenCalledOnce()
+  })
+
+  it('speaks of one chat when one runs, and of several when they do', () => {
+    const said = (install: InstallState) => {
+      signals.install = install
+      draw({ status: 'ready', currentVersion: '1.2.3', version: '1.3.0' })
+      return host.querySelector('.yl-set__account')!.textContent
+    }
+    const one = said({ phase: 'confirming', running: 1 })
+    expect(one).toContain('1 chat still running')
+    expect(one).toContain('Restarting stops it.')
+    expect(one).toContain('When it finishes')
+    const several = said({ phase: 'confirming', running: 2 })
+    expect(several).toContain('Restarting stops them.')
+    expect(several).toContain('When they finish')
+    expect(said({ phase: 'waiting', running: 1 })).toContain('by itself once the chat ends.')
+    expect(said({ phase: 'waiting', running: 2 })).toContain('by itself once they end.')
+    expect(said({ phase: 'stopping', running: 1 })).toContain('Stopping the chat…')
+    expect(said({ phase: 'stopping', running: 2 })).toContain('Stopping chats…')
   })
 
   it('says that a version did not install the last time', () => {

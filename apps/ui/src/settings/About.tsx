@@ -121,6 +121,7 @@ export function About() {
   const stopping = ready && install.phase === 'stopping'
   const restarting = ready && (install.phase === 'checking' || install.phase === 'installing')
   const running = 'running' in install ? install.running : 0
+  const one = running === 1
   const lookingNow = checking || nativeChecking
 
   const check = async () => {
@@ -170,7 +171,9 @@ export function About() {
 
   // The row's own button: the one thing to do now (the question has its own, below).
   const verb = stopping
-    ? 'Stopping chats…'
+    ? one
+      ? 'Stopping the chat…'
+      : 'Stopping chats…'
     : restarting
       ? 'Restarting…'
       : ready
@@ -236,7 +239,7 @@ export function About() {
                 <div className="yl-set__detail">
                   {asking ? (
                     <div className="yl-set__ask">
-                      <span>Restarting stops them.</span>
+                      <span>{one ? 'Restarting stops it.' : 'Restarting stops them.'}</span>
                       <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
                         Not now
                       </button>
@@ -244,7 +247,7 @@ export function About() {
                         className="yl-set__btn"
                         onClick={() => updates.installWhenChatsFinish()}
                       >
-                        When they finish
+                        {one ? 'When it finishes' : 'When they finish'}
                       </button>
                       <button
                         className="yl-set__btn"
@@ -273,7 +276,11 @@ export function About() {
                     </div>
                   ) : (
                     <div className="yl-set__ask">
-                      <span>It installs by itself once they end.</span>
+                      <span>
+                        {one
+                          ? 'It installs by itself once the chat ends.'
+                          : 'It installs by itself once they end.'}
+                      </span>
                       <button className="yl-set__btn" onClick={() => updates.cancelInstall()}>
                         Install later
                       </button>
