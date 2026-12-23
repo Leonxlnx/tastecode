@@ -8,6 +8,7 @@ import {
   type BrowserDownloadMessage,
 } from './browser-download-message.js'
 import { agentActAnswer } from './agent-browser-answer.js'
+import { isBrowserPageNoticeMessage, type BrowserPageNotice } from './browser-page-notice.js'
 import { isBrowserPageStateMessage, type BrowserPageState } from './browser-page-state.js'
 import {
   isBrowserShortcutMessage,
@@ -44,6 +45,8 @@ const startupBenchmarkEnabled = Number.isFinite(startupStartedAt) && startupStar
 const edition = editionFromArguments(process.argv)
 // Asked once, before the page connects. Not an argument: command lines are readable by other processes.
 const ownServerToken: unknown = ipcRenderer.sendSync('harness:ownServerToken')
+// After repeated crashes the page starts without the chat it had open (crash-guard.ts).
+const crashedRepeatedly = ipcRenderer.sendSync('harness:crashedRepeatedly') === true
 // Settles once that server listens (or a start attempt failed); the page's first socket waits for it.
 const ownServerListening: Promise<void> | undefined = isOwnServerToken(ownServerToken)
   ? Promise.resolve(ipcRenderer.invoke('harness:ownServerListening')).then(
@@ -209,9 +212,23 @@ const api = {
     ipcRenderer.on('harness:browserPageState', handler)
     return () => ipcRenderer.removeListener('harness:browserPageState', handler)
   },
+  /** What the Browser's rules did with a page of this window (browser-page-notice.ts). */
+  onBrowserPageNotice: (
+    listener: (guestId: number, notice: BrowserPageNotice, url: string) => void,
+  ): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isBrowserPageNoticeMessage(message))
+        listener(message.guestId, message.notice, message.url)
+    }
+    ipcRenderer.on('harness:browserPageNotice', handler)
+    return () => ipcRenderer.removeListener('harness:browserPageNotice', handler)
+  },
   /** Loads an in-app Browser page of this window again in a new process (crashed or not answering). */
   restartBrowserPage: (guestId: number): Promise<boolean> =>
     ipcRenderer.invoke('harness:restartBrowserPage', guestId),
+  /** Lets the user leave a page that has unsaved changes (see embedded-browser.ts). */
+  leaveBrowserPage: (guestId: number): Promise<boolean> =>
+    ipcRenderer.invoke('harness:leaveBrowserPage', guestId),
   /** Downloads from in-app Browser pages: each goes to the Downloads folder, and how it goes. */
   onBrowserDownload: (listener: (download: BrowserDownloadMessage) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, message: unknown) => {
@@ -287,6 +304,16 @@ const api = {
           ),
       }
     : {}),
+  /** The app kept crashing: this page does not open its last chat by itself. */
+  ...(crashedRepeatedly ? { crashedRepeatedly } : {}),
+  /** The server kept crashing with this page up: it leaves the chat it has in front. */
+  onCrashedRepeatedly: (listener: () => void): (() => void) => {
+    const handler = () => {
+      if (ipcRenderer.sendSync('harness:crashedRepeatedly') === true) listener()
+    }
+    ipcRenderer.on('harness:serverCrashedAgain', handler)
+    return () => ipcRenderer.removeListener('harness:serverCrashedAgain', handler)
+  },
   isDesktop: true,
 }
 

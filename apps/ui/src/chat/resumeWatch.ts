@@ -6,7 +6,7 @@
 import type { ChatSetup } from '@yolren/contracts'
 import { agentsNow, refreshAgents } from '../agents'
 import { armedNow, CONTINUE, fireDue, type Armed, type Look } from './resume'
-import { chatNow, sendMessage } from './store'
+import { chatNow, openChat, sendMessage } from './store'
 
 /** How often an armed chat is looked at (the designer's card ticks every 5 s while armed). */
 const EVERY_MS = 5_000
@@ -21,7 +21,9 @@ export function lookAt(chat: string, entry: Armed, now: number, started: number)
     chatAgent: info?.setup.agent,
     chatAccount: info?.account,
     busy: summary?.state === 'running',
-    newer: newer(data, entry),
+    // One that is gone has nothing left to continue.
+    newer: !!data?.missing || newer(data, entry),
+    unread: !data?.loaded || !!data.failed,
   }
 }
 
@@ -44,6 +46,7 @@ export function startResumes() {
     void fireDue({
       look: (chat, entry) => lookAt(chat, entry, Date.now(), at),
       send: (chat: string, setup: ChatSetup) => sendMessage(chat, [{ text: CONTINUE }], setup),
+      read: openChat,
       refresh: refreshAgents,
     }).finally(() => {
       running = false

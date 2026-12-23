@@ -63,6 +63,10 @@ function keptItem(item: Other, turn: number) {
 const works = new WeakMap<ChatItem, WorkRow>()
 
 const isAnswer = (row: Row) => row.kind === 'item' && row.item.kind === 'text' && !row.item.plan
+const isPlan = (row: Row) =>
+  row.kind === 'item' && row.item.kind === 'text' && Boolean(row.item.plan)
+const hasWords = (row: Row) =>
+  row.kind === 'item' && row.item.kind === 'text' && row.item.text.trim() !== ''
 /** What folds into a finished turn's work: its steps, the texts it wrote on the way (a plan
     stays out: it has its own card to build from) and a question it asked and got answered.
     What doesn't fold stays in sight under the work's line. */
@@ -71,15 +75,20 @@ const folds = (row: Row) =>
   isAnswer(row) ||
   (row.kind === 'item' && row.item.kind === 'question' && row.item.state !== 'open')
 
+/** Whether another app's saved chat had no times for the turn. */
+export const isUntimed = (end: TurnEnd) => end.elsewhere === true && end.ms <= 0
+
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
  * empty one: its line still stands over the answer). What must stay in sight (a plan, a
  * notice, a question still open) is not folded: it follows the work's line, in its order,
- * over the answer. Only the
- * turn's tail moves (its answer), and a turn already folded is handed back as the same row
- * when its rows are the same objects (items are never changed in place): a settled turn costs
- * a comparison per row while an answer streams under it, no new arrays.
+ * over the answer. A turn whose last words had more steps after them (it was cut off, or it
+ * tidied up last) keeps those words in sight the same way: they are all the answer there is.
+ * Where the line would have nothing to say (no times and no steps), every text stays in sight.
+ * Only the turn's tail moves (its answer), and a turn already folded is handed back as the
+ * same row when its rows are the same objects (items are never changed in place): a settled
+ * turn costs a comparison per row while an answer streams under it, no new arrays.
  */
 function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: number) {
   let from = start
@@ -97,12 +106,19 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
     return
   }
   const inner = rows.slice(from, to) as Row[]
-  const kept = inner.filter((one) => !folds(one))
-  // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
-  // only thought has nothing to open.
-  const shown = inner.filter(
-    (one) => folds(one) && (one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool')),
+  const answered = (rows.slice(to) as Row[]).some(hasWords) || inner.some(isPlan)
+  const words = answered ? undefined : inner.findLast(hasWords)
+  // Thinking alone draws no step (Steps shows tools): a turn that only thought has nothing to
+  // open.
+  const drawn = inner.filter(
+    (one) => one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool'),
   )
+  const wordless =
+    isUntimed(end) && end.state !== 'stopped' && drawn.every((one) => one.kind !== 'steps')
+  const stays = (one: Row) => wordless || one === words || !folds(one)
+  const kept = drawn.filter(stays)
+  // What the work opens to.
+  const shown = drawn.filter((one) => !stays(one))
   const row: WorkRow = {
     kind: 'work',
     id: `work:${end.id}`,
@@ -124,6 +140,10 @@ const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
 export function rowsOf(list: ChatItem[]) {
   return rowsWith(list, false) as Omit<ReturnType<typeof rowsWith>, 'rows'> & { rows: Row[] }
 }
+
+/** A turn whose work is folded: one that ended well, and one read from another app's saved chat
+    however it ended (nobody here watched it, and it can be thousands of steps). */
+const foldsWork = (end: TurnEnd) => end.state === 'done' || end.elsewhere === true
 
 /** rowsOf for a chat's own column: each turn that ended well has its work folded into one
     row over its answer (a side chat and a helper's panel keep every row). */
@@ -160,8 +180,7 @@ function rowsWith(list: ChatItem[], fold: boolean) {
     endRun()
     if (turn !== started) starts.push(rows.length)
     started = turn
-    if (fold && item.kind === 'turn' && item.state === 'done')
-      foldWork(rows, starts[turn]!, item, turn)
+    if (fold && item.kind === 'turn' && foldsWork(item)) foldWork(rows, starts[turn]!, item, turn)
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())
     if (item.kind === 'turn') {

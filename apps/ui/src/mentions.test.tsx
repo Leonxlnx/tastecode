@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 const sent = vi.hoisted(() => [] as { type: string; [key: string]: unknown }[])
-const listed = vi.hoisted(() => ({ files: [] as string[], asked: 0 }))
+const listed = vi.hoisted(() => ({ files: [] as string[], asked: 0, truncated: false }))
 
 vi.mock('./host', async (original) => ({
   ...(await original<typeof import('./host')>()),
@@ -30,7 +30,7 @@ vi.mock('./host', async (original) => ({
   },
   listAllFiles: async () => {
     listed.asked += 1
-    return { files: listed.files, truncated: false }
+    return { files: listed.files, truncated: listed.truncated }
   },
 }))
 vi.mock('./running', () => ({ drawRunning: () => () => {} }))
@@ -199,6 +199,7 @@ describe('the @ sheet in the chat box', () => {
     sent.length = 0
     listed.files = ['README.md', 'src/app.ts', 'src/lib/apply.ts', 'docs/My Notes.md']
     listed.asked = 0
+    listed.truncated = false
     localStorage.clear()
     shell = document.createElement('div')
     shell.className = 'nd'
@@ -313,6 +314,25 @@ describe('the @ sheet in the chat box', () => {
     await key('Enter')
     await flush()
     expect(sentWords()).toEqual(['ping @zzqx'])
+  })
+
+  it('says that only the first files are searched where the list is cut', async () => {
+    listed.truncated = true
+    await draw('E:/large')
+    await type('look at @app')
+    expect(rows()).toEqual(['app.tssrc', 'apply.tssrc/lib'])
+    expect(document.querySelector('.yl-mention .yl-qo__more')?.textContent).toBe(
+      'The first 20,000 files',
+    )
+    await type('look at @missing')
+    expect(rows()).toEqual([])
+    const sheet = document.querySelector('.yl-mention:not([data-closing])')!
+    expect(sheet.textContent).toContain('No file matches.')
+    expect(sheet.querySelector('.yl-qo__more')).not.toBeNull()
+    // Nothing to pick: Enter sends it as typed.
+    await key('ArrowDown')
+    await key('Enter')
+    expect(sentWords()).toEqual(['look at @missing'])
   })
 
   it('does not open for an e-mail address', async () => {

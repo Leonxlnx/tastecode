@@ -19,6 +19,7 @@ import {
   parseProjectsListResult,
 } from './transport-validation.js'
 import { parseProvidersListResult } from './transport-startup-validation.js'
+import { RUN_GROUP_MAX_RUNS } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const RequestFrameSchema = z.object({ id: z.string() })
@@ -225,6 +226,171 @@ describe('Transport', () => {
     const socket = FakeSocket.instances.at(-1)!
     socket.open()
     expect(userFrames(socket)).toHaveLength(0)
+    transport.close()
+  })
+
+  const start = { provider: 'codex', workspacePath: '/repo' } as const
+  const group = { projectPath: '/repo', prompt: 'Go' }
+  const run = { groupId: 'group', threadId: 'thread' }
+  const checkouts: Array<[string, number, (transport: Transport) => Promise<unknown>]> = [
+    ['a private chat', 1, (to) => to.request('thread.start', { ...start, isolate: true })],
+    ['a chat on a branch', 1, (to) => to.request('thread.start', { ...start, baseRef: 'next' })],
+    [
+      'a switch of branches',
+      1,
+      (to) => to.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
+    ],
+    [
+      'a pull request checked out',
+      1,
+      (to) =>
+        to.request('pullRequests.checkout', { path: '/repo', repository: 'owner/app', number: 7 }),
+    ],
+    ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
+    ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
+    [
+      'a commit, with its hooks',
+      1,
+      (to) =>
+        to.request('workspace.commit', {
+          projectPath: '/repo',
+          message: 'x',
+          includeUntracked: true,
+        }),
+    ],
+    [
+      'three runs, made one after another',
+      3,
+      (to) => {
+        const runs = Array.from({ length: 3 }, () => ({ provider: 'codex' }) as const)
+        return to.request('runGroups.start', { ...group, runs })
+      },
+    ],
+    [
+      'a Keep, which removes every run',
+      RUN_GROUP_MAX_RUNS,
+      (to) => to.request('runGroups.keep', run),
+    ],
+  ]
+  it.each(checkouts)(
+    'waits for git to write or delete whole checkouts: %s',
+    async (_name, count, request) => {
+      const transport = new Transport('ws://127.0.0.1:4311')
+      transport.connect()
+      const socket = FakeSocket.instances.at(-1)!
+      socket.open()
+      // The server is there and answers everything else: only the checkouts take their time.
+      const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+      socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+      const givenUp = vi.fn()
+      void request(transport).catch(givenUp)
+
+      // The server gives git ten minutes for each.
+      await vi.advanceTimersByTimeAsync(count * 10 * 60_000)
+      expect(givenUp).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(count * TRANSPORT_LIMITS.checkoutTimeoutMs)
+      expect(givenUp).toHaveBeenCalledTimes(1)
+      transport.close()
+    },
+  )
+
+  it('waits longer for a push than the server lets one go on', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('workspace.push', { projectPath: '/repo' }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
+    transport.close()
+  })
+
+  it('waits as long as the server for hooks, pushes, runs and devices', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const givenUp = vi.fn()
+    const git = { projectPath: '/repo' }
+    for (const request of [
+      transport.request('workspace.commit', { ...git, message: 'Go', includeUntracked: true }),
+      transport.request('workspace.push', git),
+      transport.request('runGroups.keep', { groupId: 'group', threadId: 'run' }),
+      transport.request('runGroups.removeCheckout', { groupId: 'group', threadId: 'run' }),
+      transport.request('simulator.configure', { enabled: true }),
+      transport.request('simulator.open', { threadId: 'thread', deviceId: 'device' }),
+    ])
+      void request.catch(givenUp)
+    const alive = setInterval(() => socket.onmessage?.({ data: '{}' }), 4_000)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
+    clearInterval(alive)
+    transport.close()
+  })
+
+  it('keeps a live socket and its other requests when one request gets no answer', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    const lost = vi.fn()
+    transport.onLostAnswer(lost)
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const unanswered = transport
+      .request('thread.rename', { threadId: 'thread', title: 'Saved?' })
+      .catch((error: unknown) => error)
+    const other = vi.fn()
+    void transport.request('workspace.push', { projectPath: '/repo' }).catch(other)
+    // An agent streams meanwhile.
+    const alive = setInterval(() => socket.onmessage?.({ data: '{}' }), 4_000)
+
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs + 1_000)
+    expect(await unanswered).toBeInstanceOf(IndeterminateRequestError)
+    expect(FakeSocket.instances).toHaveLength(1)
+    expect(socket.readyState).toBe(1)
+    expect(other).not.toHaveBeenCalled()
+    // What the request may have done is read again, as after a reconnect.
+    expect(lost).toHaveBeenCalledTimes(1)
+    clearInterval(alive)
+    transport.close()
+  })
+
+  it('replaces a socket that has gone silent when a request on it expires', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    const lost = vi.fn()
+    transport.onLostAnswer(lost)
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    void transport
+      .request('thread.rename', { threadId: 'thread', title: 'Saved?' })
+      .catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.requestTimeoutMs + HEALTH_CHECK_TIMEOUT_MS)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(socket.readyState).toBe(3)
+    expect(FakeSocket.instances.length).toBeGreaterThan(1)
+    expect(lost).not.toHaveBeenCalled()
+    transport.close()
+  })
+
+  it.each([
+    ['external:codex:a1', false],
+    ['a1', true],
+  ])('waits for the first list of another app before it gives up on %s', async (threadId, lost) => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('thread.history', { threadId }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(givenUp).toHaveBeenCalledTimes(lost ? 1 : 0)
     transport.close()
   })
 

@@ -12,6 +12,17 @@ const listed = vi.hoisted(() => ({
   stopped: [] as string[],
   kept: [] as Array<[string, string, unknown?]>,
   tabs: [] as string[],
+  /** Chats the chat list does not have any more. */
+  gone: [] as string[],
+  unread: false,
+  /** Ends the Keep that was asked for, with its error if it failed. */
+  keepEnds: undefined as ((error?: string) => void) | undefined,
+  slowKeep: false,
+}))
+
+vi.mock('../chat/store', async (original) => ({
+  ...(await original<typeof import('../chat/store')>()),
+  useSummary: (id: string | null) => (id && !listed.gone.includes(id) ? { id } : null),
 }))
 
 vi.mock('../features/parallel/parallel', () => ({ useParallelEnabled: () => true }))
@@ -22,14 +33,19 @@ vi.mock('../icons', async (original) => ({
 }))
 vi.mock('../features/parallel/store', async (original) => ({
   ...(await original<typeof import('../features/parallel/store')>()),
-  useRunGroups: () => ({ cwd: 'E:/shop', groups: listed.groups }),
+  useRunGroups: () => ({
+    cwd: 'E:/shop',
+    groups: listed.groups,
+    ...(listed.unread ? { unread: true } : {}),
+  }),
   stopGroup: async (group: string) => {
     listed.stopped.push(group)
     return undefined
   },
   keepRun: async (group: string, chat: string, into?: unknown) => {
     listed.kept.push(into ? [group, chat, into] : [group, chat])
-    return undefined
+    if (!listed.slowKeep) return undefined
+    return new Promise<string | undefined>((resolve) => (listed.keepEnds = resolve))
   },
 }))
 vi.mock('../tabAsk', () => ({
@@ -71,6 +87,9 @@ beforeEach(() => {
   listed.stopped = []
   listed.kept = []
   listed.tabs = []
+  listed.gone = []
+  listed.unread = false
+  listed.slowKeep = false
 })
 
 afterEach(async () => {
@@ -126,6 +145,15 @@ describe('the Runs pane', () => {
     expect(listed.stopped).toEqual(['g1'])
   })
 
+  it('offers Open only for a run whose chat is still there', async () => {
+    listed.groups = [group([run(1), run(2, { checkoutRemoved: true })], { kept: 'th-1' })]
+    listed.gone = ['th-2']
+    await act(async () => root.render(<RunsPane active />))
+    expect(buttons('Open').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Open Run 1',
+    ])
+  })
+
   it('opens a run in a tab and keeps one only on the second click', async () => {
     listed.groups = [group([run(1, { state: 'stopped' }), run(2), run(3, { state: 'failed' })])]
     await act(async () => root.render(<RunsPane active />))
@@ -137,6 +165,64 @@ describe('the Runs pane', () => {
     expect(listed.kept).toEqual([])
     await act(async () => buttons('Keep this one?')[0]!.click())
     expect(listed.kept).toEqual([['g1', 'th-2']])
+  })
+
+  it('says it is keeping a run from the click on, and no old error beside the success', async () => {
+    listed.slowKeep = true
+    listed.groups = [group([run(1), run(2)])]
+    await act(async () => root.render(<RunsPane active />))
+    await act(async () => buttons('Keep')[0]!.click())
+    await act(async () => buttons('Keep this one?')[0]!.click())
+    const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
+    expect(said()).toEqual(['Keeping…'])
+    // The connection went while the server went on: the groups read since say it was kept.
+    await act(async () => listed.keepEnds!('Connection to the server was lost.'))
+    expect(said()).toEqual(['Connection to the server was lost.'])
+    listed.groups = [group([run(1), run(2)], { keeping: true })]
+    await act(async () => root.render(<RunsPane active />))
+    expect(said()).toEqual(['Keeping…'])
+    listed.groups = [group([run(1), run(2)], { kept: 'th-1' })]
+    await act(async () => root.render(<RunsPane active />))
+    expect(said()).toEqual(['Kept run 1.'])
+  })
+
+  it('drops the error of a lost Keep once the server says it was cut off', async () => {
+    listed.slowKeep = true
+    const earlier = 'Taste Code closed during Keep. The folder was put back as it was.'
+    const now = 'Taste Code closed during Keep, before the folder was changed; nothing was kept.'
+    const show = async (over: Partial<ParallelGroup>) => {
+      listed.groups = [group([run(1), run(2)], over)]
+      await act(async () => root.render(<RunsPane active />))
+    }
+    const said = () => [...host.querySelectorAll('.yl-runs__said')].map((one) => one.textContent)
+    const keepFails = async (error: string) => {
+      await act(async () => buttons('Keep')[0]!.click())
+      await act(async () => buttons('Keep this one?')[0]!.click())
+      await act(async () => listed.keepEnds!(error))
+    }
+    // The note of an earlier Keep says nothing of why this one was refused.
+    await show({ keepNote: earlier })
+    await keepFails('The folder changed meanwhile.')
+    expect(said()).toEqual([earlier, 'The folder changed meanwhile.'])
+    await keepFails('Connection to the server was lost.')
+    expect(said()).toEqual([earlier, 'Connection to the server was lost.'])
+    await show({})
+    expect(said()).toEqual(['Connection to the server was lost.'])
+    await show({ keepNote: now })
+    expect(said()).toEqual([now])
+    // The next one is refused beside the note that is there by now.
+    await keepFails('The folder changed meanwhile.')
+    expect(said()).toEqual([now, 'The folder changed meanwhile.'])
+  })
+
+  it('does not say there are no runs before they were read', async () => {
+    listed.groups = []
+    listed.unread = true
+    await act(async () => root.render(<RunsPane active />))
+    expect(host.querySelector('.yl-pane__body')?.textContent).toBe('')
+    listed.unread = false
+    await act(async () => root.render(<RunsPane active={true} key="read" />))
+    expect(host.querySelector('.yl-pane__body')?.textContent).toContain('No parallel runs here')
   })
 
   it('says where the changes go and what happens to the others before keeping', async () => {

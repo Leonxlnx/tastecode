@@ -430,11 +430,96 @@ describe('Settings › Import chats', () => {
     expect([...fake.started.at(-1)!].sort()).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })
 
+  // The card stayed on "Bringing in" with a Stop that did nothing until the page was left.
+  it('goes back to choosing when the server refuses, with the reason under the card', async () => {
+    await draw()
+    await click(agent('Codex'))
+    await click(button('Bring in 1 chat'))
+    expect(button('Stop')).toBeTruthy()
+    await act(async () => setImports({ ...SCANNED }))
+    expect(button('Stop')).toBeTruthy()
+    await act(async () =>
+      setImports({ ...SCANNED, failed: 'None of the chosen chats can be imported.' }),
+    )
+    expect(text()).toContain('None of the chosen chats can be imported.')
+    expect(button('Stop')).toBeUndefined()
+    // The choice still stands, to send again.
+    expect(bringWords()).toBe('Bring in 1 chat')
+    await click(button('Bring in 1 chat'))
+    expect(fake.started).toHaveLength(2)
+    expect(button('Stop')).toBeTruthy()
+  })
+
+  it('ends on what came in when the import was cut off, also one started before the list', async () => {
+    const job = { done: 2, total: 5, imported: 2, failed: 0, projects: [] }
+    fake.imports = { ...SCANNED, job: { ...job, state: 'running' } }
+    await draw()
+    expect(button('Stop')).toBeTruthy()
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        scanning: true,
+        job: { ...job, state: 'finished', stopped: true },
+        failed: 'The import was interrupted.',
+      }),
+    )
+    expect(text()).toContain('Stopped. 2 chats are in your chat list')
+    expect(text()).toContain('The import was interrupted.')
+    // Not while the list is still being read: what is left isn't known yet.
+    expect(button('Bring in the rest').hasAttribute('disabled')).toBe(true)
+    await act(async () =>
+      setImports({ ...SCANNED, job: { ...job, state: 'finished', stopped: true } }),
+    )
+    // Which chats that run had isn't known here: they are chosen again.
+    await click(button('Bring in the rest'))
+    expect(fake.started).toEqual([])
+    expect(agents()).toHaveLength(2)
+    expect(bringWords()).toBe('Bring in')
+  })
+
   it('says none were found, not none are left, when nothing was ever brought in', async () => {
     fake.imports = { ...SCANNED, chats: [] }
     await draw()
     expect(text()).toContain('No chats found on this computer.')
     expect(text()).not.toContain('left to bring in')
+  })
+
+  it('says why the search failed instead of turning on, and Try again asks anew', async () => {
+    fake.imports = {
+      known: false,
+      scanning: false,
+      sources: [],
+      chats: [],
+      folders: [],
+      failed: 'The server is busy.',
+    }
+    await draw()
+    expect(text()).toContain('The server is busy.')
+    expect(text()).not.toContain('Looking for chats')
+    expect(text()).not.toContain('No chats found')
+    const scans = fake.scans
+    await click(button('Try again'))
+    expect(fake.scans).toBe(scans + 1)
+    // The preset waits for a list that was read.
+    await act(async () => setImports(SCANNED))
+    expect(agents()).toHaveLength(2)
+  })
+
+  it('says so too when an earlier answer had only named the sources, never that there are none', async () => {
+    fake.imports = {
+      known: true,
+      scanning: false,
+      sources: [{ id: 'codex', name: 'Codex', agent: 'codex', state: 'scanning' }],
+      chats: [],
+      folders: [],
+      failed: 'The server is busy.',
+    }
+    await draw()
+    expect(text()).toContain('The server is busy.')
+    expect(text()).not.toContain('No chats found')
+    const scans = fake.scans
+    await click(button('Try again'))
+    expect(fake.scans).toBe(scans + 1)
   })
 
   it('says none are left once everything found was brought in', async () => {

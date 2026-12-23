@@ -142,6 +142,62 @@ describe('the imports half of the engine', () => {
     expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.scan', 'chatImport.scan'])
   })
 
+  it('says a list that could not be read is no search any more, and asks again by itself', async () => {
+    let broken = true
+    const t = setup(() => {
+      if (broken) throw new Error('The server is busy.')
+      return { sources: [], chats: [chat('a', '/w')], folders: [folder('/w')] }
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    expect(t.last()).toMatchObject({
+      known: false,
+      scanning: false,
+      failed: 'The server is busy.',
+    })
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS])
+    // Try again: looking until the answer is in.
+    t.imports.handle({ type: 'imports.scan' })
+    await Promise.resolve()
+    expect(t.last()).toMatchObject({ known: false, scanning: true })
+    expect(t.last().failed).toBeUndefined()
+    await settle()
+    expect(t.last().failed).toBe('The server is busy.')
+    broken = false
+    t.timers.shift()!.run()
+    await settle()
+    expect(t.last()).toMatchObject({ known: true, scanning: false })
+    expect(t.last().failed).toBeUndefined()
+    expect(t.timers).toEqual([])
+  })
+
+  it('keeps a source as still listing when the read after the first answer fails', async () => {
+    let reads = 0
+    const t = setup(() => {
+      reads += 1
+      if (reads === 2) throw new Error('The server is busy.')
+      const source = { id: 'codex', name: 'Codex', provider: 'codex' }
+      const state = reads === 1 ? 'scanning' : 'ready'
+      return { sources: [{ ...source, state }], chats: [], folders: [] }
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    expect(t.last()).toMatchObject({ known: true, scanning: true })
+    t.timers.shift()!.run()
+    await settle()
+    // No search under way, but not one that found nothing either: the window can tell.
+    expect(t.last()).toMatchObject({
+      known: true,
+      scanning: false,
+      failed: 'The server is busy.',
+      sources: [{ id: 'codex', state: 'scanning' }],
+    })
+    t.timers.shift()!.run()
+    await settle()
+    expect(t.last()).toMatchObject({ scanning: false, sources: [{ state: 'ready' }] })
+    expect(t.last().failed).toBeUndefined()
+  })
+
   it('starts an import, follows its progress, names what failed and reads the list again', async () => {
     let imported = false
     const t = setup((method) => {
@@ -190,6 +246,69 @@ describe('the imports half of the engine', () => {
     })
     expect(t.last().chats[0]?.imported).toBe(true)
     expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.start', 'chatImport.scan'])
+  })
+
+  // Its job lives in the server's memory: after a restart the window waited for it for good.
+  it('ends an import the server knows nothing of any more, and takes a new one', async () => {
+    let job: object | undefined
+    const started = { state: 'running', done: 3, total: 9, imported: 3, failed: 0, projects: [] }
+    const t = setup((method) => {
+      if (method === 'chatImport.start') return (job = started)
+      return { sources: [], chats: [], folders: [], ...(job ? { job } : {}) }
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    t.imports.handle({ type: 'imports.scan' })
+    await settle()
+    expect(t.last().job).toMatchObject({ state: 'running' })
+    job = undefined
+    t.imports.handle({ type: 'imports.scan' })
+    await settle()
+    expect(t.last().job).toMatchObject({ state: 'finished', stopped: true, imported: 3 })
+    expect(t.last().failed).toBe('The import was interrupted.')
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    expect(t.methods().filter((method) => method === 'chatImport.start')).toHaveLength(2)
+    expect(t.last().job).toMatchObject({ state: 'running' })
+    expect(t.last().failed).toBeUndefined()
+  })
+
+  it('leaves an import alone that started while the list was being read', async () => {
+    let answer: (() => void) | undefined
+    const none = { sources: [], chats: [], folders: [] }
+    const t = setup((method) =>
+      method === 'chatImport.start'
+        ? { state: 'running', done: 0, total: 1, imported: 0, failed: 0, projects: [] }
+        : new Promise((resolve) => (answer = () => resolve(none))),
+    )
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    answer?.()
+    await settle()
+    expect(t.last().job).toMatchObject({ state: 'running' })
+    expect(t.last().failed).toBeUndefined()
+  })
+
+  it('forgets the last import’s result as the next one is asked for', async () => {
+    let answers = 0
+    const t = setup((method) => {
+      if (method === 'chatImport.scan') return { sources: [], chats: [], folders: [] }
+      if (answers++) throw new Error('None of the chosen chats can be imported.')
+      return { state: 'finished', done: 1, total: 1, imported: 1, failed: 0, projects: [] }
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    expect(t.last().job).toMatchObject({ state: 'finished' })
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    expect(t.last().job).toBeUndefined()
+    expect(t.last().failed).toBe('None of the chosen chats can be imported.')
   })
 
   it('says why an import did not start', async () => {

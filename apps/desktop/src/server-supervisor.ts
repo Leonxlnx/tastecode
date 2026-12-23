@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import path from 'node:path'
 
 /**
  * The packaged app owns its core server. In development tools/scripts/dev.js
@@ -33,6 +34,12 @@ export const SERVER_SHUTDOWN_TIMEOUT_MS = 3_000
 /** How long a forced stop may wait for the server's process tree to end. */
 export const SERVER_TREE_STOP_BUDGET_MS = 5_000
 const MAX_LOG_LINE = 64 * 1024
+/** How many of the server's last stderr lines are kept to say why it stopped. */
+const KEPT_STDERR_LINES = 80
+/** An error said this shortly before a running server stopped is why it stopped. */
+const LAST_WORDS_MS = 5_000
+/** What the server still says as it dies arrives after its end; this long is waited for it. */
+const STDERR_DRAIN_MS = 500
 /** The server stops every chat's computer use; mirrored in apps/server/src/desktop-message.ts. */
 export const COMPUTER_USE_STOP_MESSAGE = 'harness:stopComputerUse'
 /**
@@ -43,6 +50,28 @@ export const COMPUTER_USE_STOP_MESSAGE = 'harness:stopComputerUse'
 export const COMPUTER_USE_INDICATOR_MESSAGE = 'harness:computerUseIndicator'
 /** This process's answer; mirrored in apps/server/src/desktop-message.ts. */
 export const COMPUTER_USE_SHOWN_MESSAGE = 'harness:computerUseShown'
+/**
+ * The server is about to delete a folder and wants the terminals in it ended; mirrored in
+ * apps/server/src/desktop-terminals.ts. Answered with TERMINALS_ENDED_MESSAGE.
+ */
+export const END_TERMINALS_MESSAGE = 'harness:endTerminals'
+/** This process's answer; mirrored in apps/server/src/desktop-message.ts. */
+export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
+
+/** The server's request, or undefined for anything else: exactly its fields. */
+export function endTerminalsRequest(value: unknown): { seq: number; folder: string } | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  if (
+    Reflect.ownKeys(value).length !== 3 ||
+    !('type' in value && 'seq' in value && 'folder' in value) ||
+    value.type !== END_TERMINALS_MESSAGE ||
+    !Number.isSafeInteger(value.seq) ||
+    typeof value.folder !== 'string' ||
+    !path.isAbsolute(value.folder)
+  )
+    return undefined
+  return { seq: value.seq as number, folder: value.folder }
+}
 
 /** The server's notice, or undefined for anything else: exactly its fields. */
 export function computerUseNotice(value: unknown): { seq: number; using: boolean } | undefined {
@@ -67,7 +96,21 @@ export function computerUseNotice(value: unknown): { seq: number; using: boolean
  * program holds the server's port, so starting again cannot help until it lets go.
  */
 export type ServerStartFailure =
-  { kind: 'port-taken'; port: number } | { kind: 'failed'; reason: string }
+  | { kind: 'port-taken'; port: number }
+  | { kind: 'failed'; reason: string }
+  /** It starts, but stops again each time; nothing starts it any more until Retry. */
+  | { kind: 'stopping'; reason: string }
+
+/** How a server that nobody stopped came to its end, for the crash log. */
+export type ServerExit = {
+  code: number | null
+  signal: NodeJS.Signals | null
+  /** It had said it listens. */
+  ready: boolean
+  ranForMs: number
+  /** Its last stderr lines as it wrote them; what may be kept of them is up to the reader. */
+  stderr: readonly string[]
+}
 
 /**
  * The port the server's own line says is taken; mirrors the EADDRINUSE line in
@@ -92,11 +135,28 @@ export function reasonLine(line: string): boolean {
   )
 }
 
+/** Whether a line of a running server tells of an error, not of something it got over. */
+const TELLS_ERROR = /(?:^|[\s[(])(?:[A-Z][\w$]*)?(?:Error|Exception)\b|FATAL ERROR/
+
+/** V8's own words for a full memory say nothing to a person. */
+function plainReason(line: string): string {
+  return /heap out of memory|heap limit|Zone Allocation failed/i.test(line)
+    ? 'it ran out of memory'
+    : line
+}
+
 type SupervisorCallbacks = {
   onLog: (line: string) => void
   /**
-   * A launch attempt ended before its server said it listens (never for a server that ran
-   * and stopped later). After a taken port nothing is started again until `retryNow()`.
+   * The server came to its end by itself (never through `stop()`), with whether it had said
+   * that it listens. At once; `onExited` follows when its last output is here.
+   */
+  onCrashed?: ((ready: boolean) => void) | undefined
+  onExited?: ((exit: ServerExit) => void) | undefined
+  /**
+   * A launch attempt ended before its server said it listens, or the restarts ended because a
+   * server that starts keeps stopping (never for one that ran and stopped once). After a taken
+   * port, and after the restarts ended, nothing is started again until `retryNow()`.
    */
   onStartFailed?: ((failure: ServerStartFailure) => void) | undefined
   /** Called once when the supervisor gives up, for a user-facing surface. */
@@ -108,6 +168,8 @@ type SupervisorCallbacks = {
    * key, and return whether the pill is shown now. Also called with false when the server ends.
    */
   onComputerUse?: ((using: boolean) => boolean) | undefined
+  /** Ends the interface's terminals in a folder; settles once they are gone. */
+  onEndTerminals?: ((folder: string) => Promise<void>) | undefined
 }
 
 type CommandSupervisorOptions = {
@@ -191,6 +253,8 @@ export class ServerSupervisor {
   /** What the current attempt's server last wrote on stderr, and a port it said was taken. */
   #lastError: string | undefined
   #takenPort: number | undefined
+  /** The last error a server said, across attempts: the reason once the restarts end. */
+  #lastWords: { text: string; at: number } | undefined
 
   constructor(options: SupervisorOptions) {
     this.#options = options
@@ -221,6 +285,7 @@ export class ServerSupervisor {
     if (this.#stopped || this.#child || !this.#gaveUp) return false
     this.#gaveUp = false
     this.#failures = 0
+    this.#lastWords = undefined
     this.start()
     return true
   }
@@ -280,6 +345,10 @@ export class ServerSupervisor {
             }),
           )
     this.#child = child
+    const startedAt = this.#startedAt
+    const stderr: string[] = []
+    let ended: (() => void) | undefined
+    let reported = false
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     // Pipes split writes anywhere, so ready markers must be matched on whole lines.
@@ -289,6 +358,15 @@ export class ServerSupervisor {
       const emit = (line: string) => {
         if (!line.trim()) return
         this.#options.onLog(line)
+        if (errors) {
+          stderr.push(line)
+          if (stderr.length > KEPT_STDERR_LINES) stderr.shift()
+          if (reasonLine(line) && TELLS_ERROR.test(line))
+            this.#lastWords = {
+              text: plainReason(line.trim().replace(/^\[server\]\s*/, '')).slice(0, MAX_REASON),
+              at: Date.now(),
+            }
+        }
         if (this.#child === child && !this.#ready) {
           this.#takenPort ??= takenPortIn(line)
           if (errors && reasonLine(line))
@@ -316,14 +394,35 @@ export class ServerSupervisor {
       stream.on('end', () => {
         emit(pending)
         pending = ''
+        if (errors) ended?.()
       })
+    }
+    // Told once, when the server's last words are here or after a moment without them.
+    const report = (code: number | null, signal: NodeJS.Signals | null, ready: boolean) => {
+      if (reported || !this.#options.onExited) return
+      reported = true
+      const ranForMs = Date.now() - startedAt
+      ended = () => {
+        ended = undefined
+        clearTimeout(drain)
+        try {
+          this.#options.onExited?.({ code, signal, ready, ranForMs, stderr: [...stderr] })
+        } catch (error) {
+          this.#options.onLog(`crash could not be recorded: ${String(error)}`)
+        }
+      }
+      const drain = setTimeout(() => ended?.(), STDERR_DRAIN_MS)
     }
     forward(child.stdout)
     forward(child.stderr, true)
     child.onMessage?.((value) => this.#serverMessage(child, value))
     child.onError((error) => {
       this.#options.onLog(`server failed to start: ${String(error)}`)
-      if (this.#child === child) this.#lastError ??= String(error).slice(0, MAX_REASON)
+      if (this.#child === child) {
+        this.#lastError ??= String(error).slice(0, MAX_REASON)
+        stderr.push(String(error))
+        if (!this.#stopped) report(null, null, this.#ready)
+      }
       this.#onExit(child)
     })
     child.onExit((code, signal) => {
@@ -332,6 +431,7 @@ export class ServerSupervisor {
         this.#lastError ??= signal
           ? `it was stopped (${signal})`
           : `it exited with code ${code ?? 'null'}`
+        if (!this.#stopped) report(code, signal, this.#ready)
       }
       this.#onExit(child)
     })
@@ -400,6 +500,8 @@ export class ServerSupervisor {
    */
   #serverMessage(child: SupervisedServerProcess, value: unknown): void {
     if (this.#child !== child) return
+    const ending = endTerminalsRequest(value)
+    if (ending) return this.#endTerminals(child, ending)
     const notice = computerUseNotice(value)
     if (!notice) return
     let shown = false
@@ -414,6 +516,19 @@ export class ServerSupervisor {
     } catch (error) {
       this.#options.onLog(`could not answer the server about the pill: ${String(error)}`)
     }
+  }
+
+  #endTerminals(child: SupervisedServerProcess, request: { seq: number; folder: string }): void {
+    void Promise.resolve(this.#options.onEndTerminals?.(request.folder))
+      .catch((error: unknown) => {
+        this.#options.onLog(`terminals did not end: ${String(error)}`)
+      })
+      .then(() => {
+        if (this.#child === child) child.post?.({ type: TERMINALS_ENDED_MESSAGE, seq: request.seq })
+      })
+      .catch(() => {
+        // The channel closed meanwhile: the server stops waiting by itself.
+      })
   }
 
   #reportStartFailure(failure: ServerStartFailure): void {
@@ -441,6 +556,11 @@ export class ServerSupervisor {
     // This attempt is over: its waiters go and find out what holds the port.
     this.#releaseReadyWaiters()
     if (this.#stopped) return
+    try {
+      this.#options.onCrashed?.(!startFailed)
+    } catch (error) {
+      this.#options.onLog(`crash could not be noted: ${String(error)}`)
+    }
     if (startFailed && this.#takenPort !== undefined) {
       // Starting again cannot free a port another program holds: wait for Retry.
       this.#options.onLog(`port ${this.#takenPort} is taken; not restarting until Retry`)
@@ -450,12 +570,25 @@ export class ServerSupervisor {
       return
     }
     if (startFailed)
-      this.#reportStartFailure({ kind: 'failed', reason: this.#lastError ?? 'it stopped' })
-    const healthy = Date.now() - this.#startedAt >= HEALTHY_RUN_MS
+      this.#reportStartFailure({
+        kind: 'failed',
+        reason: plainReason(this.#lastError ?? 'it stopped'),
+      })
+    const now = Date.now()
+    const healthy = now - this.#startedAt >= HEALTHY_RUN_MS
+    // An error a long run got over is not why it stopped, nor why the next ones do.
+    if (healthy && this.#lastWords && now - this.#lastWords.at > LAST_WORDS_MS)
+      this.#lastWords = undefined
     this.#failures = healthy ? 1 : this.#failures + 1
     if (this.#failures > MAX_CONSECUTIVE_FAILURES) {
       this.#options.onLog('server keeps dying; giving up on restarts')
       this.#gaveUp = true
+      // One that never became ready has just said why itself.
+      if (!startFailed)
+        this.#reportStartFailure({
+          kind: 'stopping',
+          reason: this.#lastWords?.text ?? this.#lastError ?? 'it stopped',
+        })
       this.#options.onGaveUp?.()
       return
     }

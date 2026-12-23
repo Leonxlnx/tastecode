@@ -21,6 +21,7 @@ import {
   dayName,
   lastText,
   pauseSchedule,
+  readSchedules,
   removeSchedule,
   runSchedule,
   runTime,
@@ -37,9 +38,10 @@ import { PlusIcon, RunningIcon } from '../icons'
 import { ModelPicker } from '../ModelPicker'
 import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
-import { PERMISSIONS } from '../places'
+import { folderName, PERMISSIONS } from '../places'
 import { Field, Heading, Segments } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
+import { useEscapeCloses } from './escape'
 import '../styles/features/schedules.css'
 
 const KINDS: { id: ScheduleWhen['kind']; label: string }[] = [
@@ -73,16 +75,28 @@ export function Schedules() {
     setAdding(false)
     setEditing(null)
   }, [])
+  const formOpen = adding || editing !== null
+  useEscapeCloses(formOpen, closeForm)
   if (!schedules.known) {
+    const unread = schedules.failed?.action === 'read' ? schedules.failed.error : undefined
     return (
       <>
         <Heading title="Schedules" />
         <div className="yl-set__sheet">
           <div className="yl-set__card">
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for schedules…
-            </p>
+            {unread ? (
+              <div className="yl-set__ask">
+                <span>Your schedules could not be read. {unread}</span>
+                <button className="yl-set__btn" onClick={readSchedules}>
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <p className="yl-set__loading">
+                <RunningIcon kind="chase" />
+                Looking for schedules…
+              </p>
+            )}
           </div>
         </div>
       </>
@@ -98,7 +112,6 @@ export function Schedules() {
       </>
     )
   }
-  const formOpen = adding || editing !== null
   const failedHere =
     schedules.failed && !schedules.failed.id && schedules.failed.action !== 'save'
       ? schedules.failed.error
@@ -201,6 +214,7 @@ function ScheduleRow({
 }) {
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState(false)
+  useEscapeCloses(asking, () => setAsking(false))
   useNow()
   const { opened } = useWorkspace()
   const project = allProjects(opened).find((one) => one.id === schedule.cwd)
@@ -372,8 +386,12 @@ function ScheduleForm({
     // newSetup puts the default agent in place of one that can't run now; a schedule must
     // never be moved to another agent behind the person's back, so such a model is sent as
     // it is and the save says that no agent is set up to run it.
-    const setup =
-      picked && !runs(model)
+    const same = editing && model === modelKey(editing.agent, editing.model)
+    const setup = same
+      ? // Not picked again: its model as it is, listed or not. The effort, tier and account it
+        // runs with aren't shown here; the engine keeps them.
+        { agent: editing.agent, model: editing.model, effort: '', mode }
+      : picked && !runs(model)
         ? { agent: picked.agent, model: picked.model, effort: '', mode }
         : { ...newSetup(model), mode }
     saveSchedule({
@@ -412,7 +430,11 @@ function ScheduleForm({
       <label className="yl-np__field">
         <span className="yl-np__label">Project</span>
         <select className="yl-np__input" value={cwd} onChange={(e) => setCwd(e.target.value)}>
-          {projects.length === 0 && <option value="">Open a project first</option>}
+          {projects.length === 0 && cwd === '' && <option value="">Open a project first</option>}
+          {/* Without its own row the list would show another project than the one saved. */}
+          {cwd !== '' && !projects.some((one) => one.id === cwd) && (
+            <option value={cwd}>{folderName(cwd)} (removed)</option>
+          )}
           {projects.map((one) => (
             <option key={one.id} value={one.id}>
               {one.name}

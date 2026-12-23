@@ -1,4 +1,5 @@
 import { ChildProcess } from 'node:child_process'
+import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -9,6 +10,7 @@ import {
   restartDelayMs,
   ServerSupervisor,
   takenPortIn,
+  type ServerExit,
   type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
@@ -317,6 +319,38 @@ describe('ServerSupervisor', () => {
     sup.stop()
   })
 
+  it("ends the terminals in a folder at the server's request, and answers once they are gone", async () => {
+    const child = new FakeChild()
+    const posted: unknown[] = []
+    const listeners: Array<(value: unknown) => void> = []
+    let ended!: () => void
+    const onEndTerminals = vi.fn(() => new Promise<void>((resolve) => (ended = resolve)))
+    const sup = new ServerSupervisor({
+      launch: () => ({
+        ...supervised(child),
+        onMessage: (listener) => listeners.push(listener),
+        post: (message) => posted.push(message),
+      }),
+      onLog: vi.fn(),
+      onEndTerminals,
+    })
+    sup.start()
+    const folder = path.resolve('trees', 'a')
+    const fromServer = (value: unknown) => {
+      for (const listener of listeners) listener(value)
+    }
+    fromServer({ type: 'harness:endTerminals', seq: 1, folder: 'trees' })
+    fromServer({ type: 'harness:endTerminals', seq: 1, folder, extra: 1 })
+    expect(onEndTerminals).not.toHaveBeenCalled()
+    fromServer({ type: 'harness:endTerminals', seq: 3, folder })
+    expect(onEndTerminals).toHaveBeenCalledExactlyOnceWith(folder)
+    await Promise.resolve()
+    expect(posted).toEqual([])
+    ended()
+    await vi.waitFor(() => expect(posted).toEqual([{ type: 'harness:terminalsEnded', seq: 3 }]))
+    sup.stop()
+  })
+
   describe("the server's computer-use notice (no page involved)", () => {
     function launch(onComputerUse: (using: boolean) => boolean) {
       const child = new FakeChild()
@@ -621,5 +655,101 @@ describe('ServerSupervisor start failures', () => {
     expect(children).toHaveLength(2)
     void sup.stop()
     children[1]!.emit('exit', 0, null)
+  })
+
+  it('says why once a server that starts keeps stopping, and starts it again on Retry', async () => {
+    const { sup, children, failures, onGaveUp } = failingSupervisor()
+    sup.start()
+    for (let run = 0; run <= MAX_CONSECUTIVE_FAILURES; run++) {
+      const child = children[run]!
+      child.stdout.write(`${READY}\n`)
+      child.stderr.write('RangeError: Invalid array length\n    at loadChat (store.js:1:2)\n')
+      await vi.advanceTimersByTimeAsync(0)
+      child.emit('exit', 1, null)
+      if (run < MAX_CONSECUTIVE_FAILURES) await vi.advanceTimersByTimeAsync(15_000)
+    }
+    expect(onGaveUp).toHaveBeenCalledOnce()
+    // One report, at the end: the restarts before it were still worth waiting for.
+    expect(failures).toEqual([{ kind: 'stopping', reason: 'RangeError: Invalid array length' }])
+    const started = children.length
+    expect(sup.retryNow()).toBe(true)
+    expect(children).toHaveLength(started + 1)
+    void sup.stop()
+    children.at(-1)!.emit('exit', 0, null)
+  })
+
+  it('puts a full memory in plain words', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    await failWith(
+      children[0]!,
+      'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
+    )
+    expect(failures).toEqual([{ kind: 'failed', reason: 'it ran out of memory' }])
+    void sup.stop()
+  })
+})
+
+describe('ServerSupervisor crashes', () => {
+  function crashing() {
+    const children: FakeChild[] = []
+    const onCrashed = vi.fn()
+    const onExited = vi.fn<(exit: ServerExit) => void>()
+    const sup = new ServerSupervisor({
+      command: 'node',
+      args: ['server.js'],
+      env: {},
+      onLog: vi.fn(),
+      onCrashed,
+      onExited,
+      isReadyLine: (line) => line === 'ready',
+      spawnFn: () => {
+        const child = new FakeChild()
+        children.push(child)
+        return child
+      },
+    })
+    return { sup, children, onCrashed, onExited }
+  }
+
+  it('hands on how a running server ended, with what it still wrote after its end', async () => {
+    const { sup, children, onCrashed, onExited } = crashing()
+    sup.start()
+    const child = children[0]!
+    child.stdout.write('ready\n')
+    child.stderr.write('[server] first\n')
+    await vi.advanceTimersByTimeAsync(2_000)
+    child.emit('exit', 134, null)
+    expect(onCrashed).toHaveBeenCalledExactlyOnceWith(true)
+    expect(onExited).not.toHaveBeenCalled()
+    // The pipe is read a moment later than the process ends.
+    child.stderr.write('FATAL ERROR: heap out of memory\n')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(onExited).toHaveBeenCalledExactlyOnceWith({
+      code: 134,
+      signal: null,
+      ready: true,
+      ranForMs: 2_000,
+      stderr: ['[server] first', 'FATAL ERROR: heap out of memory'],
+    })
+    void sup.stop()
+  })
+
+  it('counts a failed launch once, and a deliberate stop not at all', async () => {
+    const { sup, children, onCrashed, onExited } = crashing()
+    sup.start()
+    children[0]!.emit('error', new Error('spawn failed'))
+    children[0]!.emit('exit', 1, null)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(onCrashed).toHaveBeenCalledExactlyOnceWith(false)
+    expect(onExited).toHaveBeenCalledOnce()
+    expect(onExited.mock.calls[0]![0]).toMatchObject({ stderr: ['Error: spawn failed'] })
+
+    expect(children).toHaveLength(2)
+    void sup.stop()
+    children[1]!.emit('exit', 0, null)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(onCrashed).toHaveBeenCalledOnce()
+    expect(onExited).toHaveBeenCalledOnce()
   })
 })

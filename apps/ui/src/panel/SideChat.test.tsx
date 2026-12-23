@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** The host the window's stores listen to: what it hears is handed to it here. */
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+const sent = vi.hoisted(() => [] as { type: string; chat?: string }[])
 
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
@@ -16,7 +17,7 @@ vi.mock('../host', async (original) => ({
     available: true,
     engine: false,
     demo: false,
-    send: () => {},
+    send: (message: { type: string; chat?: string }) => sent.push(message),
     on: (listener: (message: unknown) => void) => {
       heard.add(listener)
       return () => heard.delete(listener)
@@ -70,6 +71,61 @@ afterEach(async () => {
   host.remove()
 })
 
+const field = () => host.querySelector<HTMLTextAreaElement>('.yl-side__field')!
+const why = () => host.querySelector('[role="status"].yl-side__failed')?.textContent ?? ''
+async function ask(words: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      field(),
+      words,
+    )
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () =>
+    field().dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    ),
+  )
+}
+const asked = () => sent.findLast((one) => one.type === 'chat.send')!.chat!
+
+describe('a question that could not be sent', () => {
+  beforeEach(async () => {
+    sent.length = 0
+    await tell(roster(true, true))
+    await act(async () => root.render(<SideChatPane active close={() => {}} />))
+  })
+
+  it('is in the box again when the side chat did not start, and says why', async () => {
+    await ask('what does this do?')
+    expect(field().value).toBe('')
+    const chat = asked()
+    const parts = [{ text: 'what does this do?' }]
+    await tell({ type: 'chat.draft', chat, parts, why: 'Not sent.', gone: true, kind: 'side' })
+    await tell({ type: 'chat.history', chat, items: [], info: null, missing: true })
+    expect(field().value).toBe('what does this do?')
+    expect(why()).toBe('Not sent.')
+    await ask('and this?')
+    expect(why()).toBe('')
+  })
+
+  it('goes after what was typed since, and out again when it was taken after all', async () => {
+    await ask('first')
+    const chat = asked()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        field(),
+        'typed',
+      )
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await tell({ type: 'chat.draft', chat, parts: [{ text: 'first' }], why: 'Lost.', item: 'i1' })
+    expect(field().value).toBe('typed\n\nfirst')
+    await tell({ type: 'chat.draftSent', chat, item: 'i1' })
+    expect(field().value).toBe('typed')
+  })
+})
+
 const shownModel = () => host.querySelector('.yl-side__model')?.textContent
 
 describe('the side chat’s model', () => {
@@ -102,4 +158,33 @@ describe('the side chat’s model', () => {
     expect(modelById('').name).toBe('GPT')
     expect(shownModel()).toBe('Opus')
   })
+})
+
+it('says that a side chat is being read, why it could not be, and that it is empty', async () => {
+  const chat = { id: 's1', title: 'Aside', cwd: '', agent: 'codex', created: 0, updated: 0 }
+  const list = (state: 'idle' | 'running') =>
+    tell({ type: 'chat.list', chats: [{ ...chat, state, unread: false, kind: 'side' }] })
+  await list('idle')
+  localStorage.setItem(
+    'yolren.sidechat.out',
+    JSON.stringify({ thread: 's1', draft: '', at: Date.now() }),
+  )
+  await act(async () => root.render(<SideChatPane active close={() => {}} windowed />))
+  const said = () => host.querySelector('.yl-side__rows')!.textContent
+  expect(said()).toBe('Reading this chat…')
+  // An agent at work says so itself.
+  await list('running')
+  expect(said()).not.toContain('Reading')
+  await list('idle')
+  await tell({
+    type: 'chat.history',
+    chat: 's1',
+    items: [{ id: 'note:load', kind: 'notice', text: 'This chat could not be read' }],
+    info: { setup: {}, tasks: [] },
+    failed: 'The saved session file is damaged.',
+  })
+  // Once, with a way to try again.
+  expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Retry')
+  await tell({ type: 'chat.history', chat: 's1', items: [], info: { setup: {}, tasks: [] } })
+  expect(said()).toBe('No messages in this chat')
 })

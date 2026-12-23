@@ -12,6 +12,8 @@ export const OpenCodeV2EventSchema = z.object({
   created: z.number().optional(),
   type: z.string(),
   data: OpenCodeDataSchema,
+  /** The folder it happened in; only a form without a session is found through it. */
+  location: z.object({ directory: z.string() }).optional().catch(undefined),
 })
 export type OpenCodeV2Event = z.infer<typeof OpenCodeV2EventSchema>
 
@@ -206,7 +208,7 @@ export class OpenCodeEventMapper {
       status: 'started',
       ...(kind === 'command' ? { command } : {}),
       ...(kind === 'file_change' && path ? { path } : {}),
-      ...(kind === 'tool_call' ? { text: current.name } : {}),
+      ...(kind === 'tool_call' ? { text: callText(current.name, input) } : {}),
       createdAt: Date.now(),
     }
     const events: DomainEvent[] = []
@@ -216,13 +218,19 @@ export class OpenCodeEventMapper {
     }
     if (status !== 'started' && !this.#completed.has(id)) {
       this.#completed.add(id)
-      const output = contentText(data.content) || string(record(data.error).message)
+      const error = string(record(data.error).message)
+      const output =
+        kind === 'command'
+          ? [contentText(data.content), error].filter(Boolean).join('\n')
+          : contentText(data.content) || error
       events.push({
         type: 'item.completed',
         item: {
           ...item,
           status,
-          ...(kind === 'tool_call' && output ? { text: output } : {}),
+          ...(kind === 'command' && output ? { text: output } : {}),
+          ...(kind === 'tool_call' ? { text: callText(current.name, input, output) } : {}),
+          ...(kind === 'command' ? exitCode(data.metadata) : {}),
         },
       })
     }
@@ -304,7 +312,8 @@ export class OpenCodeEventMapper {
     const state = part.state
     const kind = toolKind(part.tool)
     const input = state.input
-    const command = string(input.command) || string(input.cmd) || stateTitle(state) || part.tool
+    const named = string(input.command) || string(input.cmd) || stateTitle(state)
+    const command = named || part.tool
     const path = string(input.filePath) || string(input.path)
     const item: Item = {
       id,
@@ -313,13 +322,23 @@ export class OpenCodeEventMapper {
       status: 'started',
       ...(kind === 'command' ? { command } : {}),
       ...(kind === 'file_change' && path ? { path } : {}),
-      ...(kind === 'tool_call' ? { text: stateTitle(state) || part.tool } : {}),
+      ...(kind === 'tool_call' ? { text: callText(part.tool, input) } : {}),
       createdAt: 'time' in state ? state.time.start : Date.now(),
     }
     const events: DomainEvent[] = []
-    if (!this.#open.has(id)) {
-      this.#open.set(id, item)
-      events.push({ type: 'item.started', item })
+    const opened = this.#open.get(id)
+    // A call is announced before its input is written, so its row is told again once it is
+    // known what runs: a request to approve the command finds its row by those words.
+    const nowKnown =
+      opened !== undefined &&
+      ((kind === 'command' && named !== '' && opened.command === part.tool) ||
+        (kind === 'file_change' && path !== '' && !opened.path) ||
+        (kind === 'tool_call' && opened.text === part.tool && item.text !== part.tool)) &&
+      state.status === 'running'
+    if (!opened || nowKnown) {
+      const started = opened ? { ...item, createdAt: opened.createdAt } : item
+      this.#open.set(id, started)
+      events.push({ type: 'item.started', item: started })
     }
     if ((state.status === 'completed' || state.status === 'error') && !this.#completed.has(id)) {
       this.#completed.add(id)
@@ -330,9 +349,14 @@ export class OpenCodeEventMapper {
           status: state.status === 'error' ? 'failed' : 'completed',
           ...(kind === 'tool_call'
             ? {
-                text: state.status === 'error' ? state.error : `${state.title}\n${state.output}`,
+                text: callText(
+                  part.tool,
+                  input,
+                  state.status === 'error' ? state.error : state.output,
+                ),
               }
             : {}),
+          ...(kind === 'command' ? commandResult(state) : {}),
           ...('time' in state && state.time.end
             ? {
                 durationMs: state.time.end - state.time.start,
@@ -396,6 +420,30 @@ export function toolKind(name: string): Item['type'] {
   if (/^(bash|shell|command)$/i.test(name)) return 'command'
   if (/^(edit|write|patch|multiedit)$/i.test(name)) return 'file_change'
   return 'tool_call'
+}
+
+/** A call's row, as every adapter writes one and history.ts reads it back: name, input, answer. */
+export function callText(name: string, input: Record<string, unknown>, answer = ''): string {
+  const asked = Object.keys(input).length > 0 ? JSON.stringify(input) : ''
+  return [name, asked, answer].filter(Boolean).join('\n')
+}
+
+/** What a finished command printed and how it ended. */
+function commandResult(
+  state: Extract<ToolPart['state'], { status: 'completed' | 'error' }>,
+): Pick<Item, 'text' | 'exitCode'> {
+  // One that was cut off keeps what it had printed beside the reason.
+  const text =
+    state.status === 'completed'
+      ? state.output
+      : [string(record(state.metadata).output), state.error].filter(Boolean).join('\n')
+  return { ...(text ? { text } : {}), ...exitCode(state.metadata) }
+}
+
+/** The exit code OpenCode puts beside what a command printed, in both of its versions. */
+export function exitCode(metadata: unknown): Pick<Item, 'exitCode'> {
+  const code = z.number().int().safeParse(record(metadata).exit)
+  return code.success ? { exitCode: code.data } : {}
 }
 
 function stateTitle(state: ToolPart['state']): string {

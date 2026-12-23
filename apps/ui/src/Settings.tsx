@@ -219,6 +219,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             }}
             onKeyDown={(e) => {
               e.stopPropagation()
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Enter') endRename(e.currentTarget.value)
               else if (e.key === 'Escape') endRename(null)
             }}
@@ -393,6 +394,17 @@ function AgentSheet({ agent, now }: { agent: Agent; now: number }) {
           </span>
           Add account
         </button>
+      )}
+      {agent.addProblem && (
+        <p
+          className="yl-set__note yl-set__note--error"
+          role="alert"
+          title={isRawProblem(agent.addProblem) ? agent.addProblem : undefined}
+        >
+          {isRawProblem(agent.addProblem)
+            ? 'The account could not be added. Try again.'
+            : agent.addProblem}
+        </p>
       )}
     </div>
   )
@@ -1149,10 +1161,12 @@ export function Settings({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
       // A menu or a field of its own takes Escape first.
       if (document.querySelector('.yl-dd:not([data-warm])')) return
-      if ((e.target as HTMLElement | null)?.closest?.('input')) {
+      if (
+        (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')
+      ) {
         ;(e.target as HTMLElement).blur()
         return
       }

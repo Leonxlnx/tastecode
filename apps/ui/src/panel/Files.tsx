@@ -72,7 +72,18 @@ import {
   QuickOpen,
   readFiles,
   useFiles,
+  useFilesCut,
 } from './QuickOpen'
+import {
+  fileDraft,
+  fileDraftsIn,
+  forgetFileDraft,
+  forgetFileDraftsIn,
+  keepFileDraft,
+  moveFileDrafts,
+  savedFileDraft,
+} from '../features/drafts/files'
+import { useAskToClose } from './leave'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 import { copyText } from '../clipboard'
@@ -168,7 +179,38 @@ const parentOf = dirName
 const baseOf = baseName
 const inside = isInside
 
-export function FilesPane({ active }: PaneProps) {
+const UNREAD = {
+  gone: 'It may have moved.',
+  locked: 'Another program has it open.',
+  denied: "You don't have permission to open it.",
+  failed: 'The disk gave an error.',
+} as const
+
+/** How often an open file is looked at while it is in view. */
+const CHECK_MS = 2000
+
+/** Why a file can't have the name that was typed. */
+function nameProblem(name: string, error: string | undefined) {
+  if (error === 'exists') return `“${name}” is already here.`
+  if (error !== 'name') return null
+  const sign = /[<>:"|?*]/.exec(name)?.[0]
+  return sign ? `A name can’t have a ${sign} in it.` : 'Windows can’t use this name.'
+}
+
+/** The files open in a viewer now, in any pane. */
+const viewed = new Set<{ path: string }>()
+
+/** What was typed in a file and not saved, unless the file says the same by now. */
+function unsavedOver(path: string, view: FileView) {
+  const draft = fileDraft(path)
+  if (!draft || view.kind === 'binary' || view.kind === 'image') return undefined
+  if (view.truncated || view.why) return undefined
+  if (view.text !== draft.text) return draft
+  forgetFileDraft(path)
+  return undefined
+}
+
+export function FilesPane({ active, place: paneId }: PaneProps) {
   const folder = useFolder()
   const root = folder.path
   const [tree, setTree] = useState<Record<string, Listing>>({})
@@ -178,6 +220,8 @@ export function FilesPane({ active }: PaneProps) {
     path: string
     key: number
     view: FileView | null
+    /** What was typed in it and not saved, and the file it was typed over. */
+    unsaved?: { text: string; mtime?: number }
     focus?: boolean
     /** The line it was opened at (a link in a chat). */
     place?: { line: number; col?: number }
@@ -308,7 +352,14 @@ export function FilesPane({ active }: PaneProps) {
 
   const say = (text: string) => setNotice({ text, at: Date.now() })
 
+  /** The folders this pane showed, each with the file that was open there as it left. */
+  const been = useRef(new Map<string, string | null>())
+  const shownRoot = useRef(root)
+
   useEffect(() => {
+    const before = shownRoot.current
+    if (before && before !== root) been.current.set(before, file?.path ?? null)
+    shownRoot.current = root
     setTree({})
     setOpenDirs([])
     setMore([])
@@ -318,7 +369,19 @@ export function FilesPane({ active }: PaneProps) {
     setEditing(null)
     setQuick(null)
     setFilter('')
+    // Back in a folder: the file that was being edited there, with what was typed.
+    const left = root && been.current.get(root)
+    if (left && fileDraft(left)) void show(left)
   }, [root])
+
+  // The first time in a folder (a new tab, a restart): the file whose text was never saved.
+  useEffect(() => {
+    if (!active || !root || been.current.has(root)) return
+    been.current.set(root, null)
+    const open = new Set([...viewed].map((one) => one.path))
+    const left = fileDraftsIn(root).find((path) => !open.has(path))
+    if (left) void show(left)
+  }, [active, root])
 
   useEffect(() => {
     if (!active || !root) return
@@ -338,7 +401,8 @@ export function FilesPane({ active }: PaneProps) {
     let alive = true
     void readChanges(root)
       .then((data) => {
-        if (!alive) return
+        // Git that gave no answer says nothing about the files: the letters stay as they are.
+        if (!alive || data.git === 'failed') return
         if (!data.repo) return setChanges(null)
         // git names its top folder with / on Windows too: keys are written one way.
         const files = new Map<string, Change['status']>()
@@ -385,9 +449,19 @@ export function FilesPane({ active }: PaneProps) {
     const key = pushes.current
     setFile({ path, key, view: null, focus, ...(place ? { place } : {}) })
     setViewing(true)
-    const view = await readFile(path)
-    setFile((now) => (now?.key === key ? { ...now, view } : now))
+    const read = await readFile(path)
+    const unsaved = unsavedOver(path, read)
+    // A file that is gone and was being edited: its text is still here, and saving makes it.
+    const view: FileView =
+      unsaved && read.kind === 'missing' ? { path, kind: 'text', size: 0, text: '' } : read
+    setFile((now) => (now?.key === key ? { ...now, view, ...(unsaved ? { unsaved } : {}) } : now))
   }
+
+  useAskToClose(paneId, (then) => {
+    if (!viewing || !viewer.current?.edited()) return false
+    viewer.current.leave(then)
+    return true
+  })
 
   /** Back to the tree at a folder: it and every folder above it open, it selected. */
   const toFolder = (dir: string) => {
@@ -459,7 +533,12 @@ export function FilesPane({ active }: PaneProps) {
   useEffect(() => {
     if (!active || !asked || !takeAsk(asked.id) || asked.root !== root) return
     // A folder: the tree, at it, it and the folders above it open.
-    if (asked.dir) return toFolder(join(root, asked.path))
+    if (asked.dir) {
+      const dir = join(root, asked.path)
+      if (viewing && viewer.current) viewer.current.leave(() => toFolder(dir))
+      else toFolder(dir)
+      return
+    }
     const { line, col } = asked
     goTo(asked.path, line ? { line, ...(col ? { col } : {}) } : undefined)
   }, [active, asked, root])
@@ -485,6 +564,7 @@ export function FilesPane({ active }: PaneProps) {
 
   const followMove = (from: string, to: string) => {
     const swap = (path: string) => (inside(path, from) ? to + path.slice(from.length) : path)
+    moveFileDrafts(from, to)
     setOpenDirs((all) => all.map(swap))
     setSelected((now) => now && swap(now))
     setFile((now) => now && { ...now, path: swap(now.path) })
@@ -494,8 +574,7 @@ export function FilesPane({ active }: PaneProps) {
   const create = async (dir: string, name: string, folderNew: boolean) => {
     const path = join(dir, name)
     const done = await createEntry(path, folderNew)
-    if (!done.ok)
-      return done.error === 'exists' ? `“${name}” is already here.` : "Couldn't make it."
+    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't make it."
     const top = join(dir, splitPath(name)[0]!)
     await settle(
       [dir],
@@ -520,8 +599,7 @@ export function FilesPane({ active }: PaneProps) {
     if (hasSep(name)) return 'A name can’t have a / in it.'
     const to = join(parentOf(path), name)
     const done = await renameEntry(path, to)
-    if (!done.ok)
-      return done.error === 'exists' ? `“${name}” is already here.` : "Couldn't rename it."
+    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't rename it."
     await settle(
       [parentOf(path)],
       () => {
@@ -577,7 +655,11 @@ export function FilesPane({ active }: PaneProps) {
 
   const trash = async (path: string) => {
     if (!(await trashEntry(path))) return say(`Couldn't move it to the ${TRASH}.`)
-    if (file && inside(file.path, path)) back()
+    if (file && inside(file.path, path)) {
+      viewer.current?.drop()
+      back()
+    }
+    forgetFileDraftsIn(path)
     await settle([parentOf(path)], () => {
       setOpenDirs((all) => all.filter((one) => !inside(one, path)))
       setSelected(null)
@@ -942,7 +1024,16 @@ export function FilesPane({ active }: PaneProps) {
               <CollapseIcon />
             </Tool>
           </ToolFold>
-          <Tool label="Refresh" disabled={!root} onClick={() => setSpins((n) => n + 1)}>
+        </ToolFold>
+        <ToolFold shown={!!root}>
+          <Tool
+            label="Refresh"
+            disabled={!root}
+            onClick={() => {
+              setSpins((n) => n + 1)
+              if (viewing) viewer.current?.refresh()
+            }}
+          >
             <span className="yl-spin" key={spins} data-run={spins > 0 || undefined}>
               <RefreshIcon />
             </span>
@@ -1008,11 +1099,13 @@ export function FilesPane({ active }: PaneProps) {
               root={root ?? ''}
               path={file.path}
               view={file.view}
+              unsaved={file.unsaved}
               place={file.place}
               autoFocus={!!file.focus}
               active={active && viewing}
               onBack={back}
               onFolder={toFolder}
+              onRetry={() => void show(file.path)}
             />
           </div>
         )}
@@ -1138,6 +1231,7 @@ function NameField({
             setError(null)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
             if (e.key === 'Enter') {
               e.preventDefault()
               void finish()
@@ -1158,7 +1252,12 @@ function NameField({
 
 type ViewerHandle = {
   leave(then: () => void): void
+  edited(): boolean
+  /** What was typed and not saved is let go. */
+  drop(): void
   focus(): void
+  /** Looks at the file on the disk again. */
+  refresh(): void
 }
 
 function Viewer({
@@ -1166,22 +1265,27 @@ function Viewer({
   root,
   path,
   view,
+  unsaved,
   place,
   autoFocus,
   active,
   onBack,
   onFolder,
+  onRetry,
 }: {
   ref: Ref<ViewerHandle>
   root: string
   path: string
   view: FileView | null
+  unsaved?: { text: string; mtime?: number } | undefined
   place?: { line: number; col?: number } | undefined
   autoFocus: boolean
   active: boolean
   onBack: () => void
   /** A folder of the breadcrumb, clicked: the tree, at that folder. */
   onFolder: (dir: string) => void
+  /** The file couldn't be read: read it again. */
+  onRetry: () => void
 }) {
   const relative = relativeTo(path, root)
   const at = relative.lastIndexOf('/')
@@ -1189,16 +1293,36 @@ function Viewer({
   const [url, setUrl] = useState<string | null>(null)
   const editor = useRef<EditorHandle>(null)
   const [dirty, setDirty] = useState(false)
-  const [state, setState] = useState<'saving' | 'leaving' | 'changed' | 'failed' | null>(null)
+  const [state, setState] = useState<
+    'saving' | 'leaving' | 'changed' | 'letters' | 'failed' | null
+  >(null)
   const mtime = useRef<number | undefined>(undefined)
+  /** What the file is written in, where that isn't UTF-8: a save keeps to it. */
+  const [encoding, setEncoding] = useState<FileView['encoding']>()
+  const encodingNow = useRef(encoding)
   const dirtyNow = useRef(false)
   const then = useRef<() => void>(onBack)
   const text = view?.kind === 'text'
   const editable = text && !view.truncated
 
+  /** The file as it was just read or written: what the next save goes by. */
+  const onDisk = (now: Pick<FileView, 'mtime' | 'encoding'>) => {
+    mtime.current = now.mtime
+    encodingNow.current = now.encoding
+    setEncoding(now.encoding)
+  }
+
   useEffect(() => {
-    mtime.current = view?.mtime
+    if (!view) return
+    onDisk(unsaved ? { mtime: unsaved.mtime, encoding: view.encoding } : view)
+    if (unsaved && view.mtime !== undefined && view.mtime !== unsaved.mtime) setState('changed')
   }, [view])
+
+  useEffect(() => {
+    const one = { path }
+    viewed.add(one)
+    return () => void viewed.delete(one)
+  }, [path])
 
   useEffect(() => {
     dirtyNow.current = dirty
@@ -1211,41 +1335,104 @@ function Viewer({
     return () => URL.revokeObjectURL(made)
   }, [view])
 
+  /** The save that runs, what it writes, and the one asked for meanwhile. */
+  const writing = useRef<Promise<boolean> | null>(null)
+  const wrote = useRef('')
+  const waiting = useRef<Promise<boolean> | null>(null)
+  /** Puts the file as it was just read into the editor, or asks when that would replace typing. */
+  const show = (fresh: FileView) => {
+    if (dirtyNow.current) {
+      setState((now) => (now === null || now === 'failed' ? 'changed' : now))
+      return false
+    }
+    editor.current?.load(fresh.text ?? '')
+    onDisk(fresh)
+    return true
+  }
+
+  const checking = useRef(false)
+  /** Looks whether the file was written elsewhere (an agent, another program) and shows it as it
+      is now; what is typed and not saved is never replaced without asking. */
+  const check = async () => {
+    if (checking.current || writing.current || state === 'changed') return
+    checking.current = true
+    const known = mtime.current
+    const fresh = await readFile(path, known)
+    checking.current = false
+    if (fresh.unchanged || fresh.kind !== 'text' || fresh.truncated) return
+    // Saved or read again meanwhile: that is the newer one.
+    if (fresh.mtime === known || mtime.current !== known || writing.current) return
+    show(fresh)
+  }
+  const checkNow = useRef(check)
+  useEffect(() => {
+    checkNow.current = check
+  })
+  // The chat beside it works on the same files, in the same window: no focus tells of that.
   useEffect(() => {
     if (!active || !editable) return
-    const check = async () => {
-      if (dirtyNow.current) return
-      const fresh = await readFile(path)
-      if (fresh.kind !== 'text' || fresh.truncated || fresh.mtime === mtime.current) return
-      if (dirtyNow.current) return
-      editor.current?.load(fresh.text ?? '')
-      mtime.current = fresh.mtime
+    const look = () => void checkNow.current()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) look()
+    }, CHECK_MS)
+    window.addEventListener('focus', look)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', look)
     }
-    window.addEventListener('focus', check)
-    return () => window.removeEventListener('focus', check)
   }, [active, editable, path])
 
-  const save = async (force = false) => {
+  /** One save at a time: the next one goes by the time the first gives the file, or it would take
+      our own write for somebody else's. */
+  const save = (force = false, utf8 = false): Promise<boolean> => {
+    if (writing.current) {
+      waiting.current ??= writing.current.then((ok) => {
+        waiting.current = null
+        return ok && (editor.current?.text() === wrote.current || save())
+      })
+      return waiting.current
+    }
+    const run = write(force, utf8).finally(() => {
+      writing.current = null
+    })
+    writing.current = run
+    return run
+  }
+
+  const write = async (force: boolean, utf8: boolean) => {
     const handle = editor.current
     if (!handle || !editable) return false
     const now = handle.text()
+    wrote.current = now
+    const written = utf8 ? undefined : encodingNow.current
+    // A write that is cut off (a crash, a full disk) can leave half a file: the text stays kept.
+    handle.keep()
     setState('saving')
-    const done = await writeFile(path, now, force ? undefined : mtime.current)
+    const done = await writeFile(path, now, force ? undefined : mtime.current, written)
     if (done.ok) {
-      mtime.current = done.mtime
+      onDisk({ mtime: done.mtime, encoding: written })
+      savedFileDraft(path, now, done.mtime)
       handle.saved(now)
       setState(null)
       return true
     }
-    setState(done.error === 'changed' ? 'changed' : 'failed')
+    setState(done.error === 'changed' || done.error === 'letters' ? done.error : 'failed')
     return false
   }
 
   const reload = async () => {
     const fresh = await readFile(path)
+    // Nothing to edit here any more (it has grown past the limit, or isn't text now): it opens
+    // again as that. In the editor, the next save would leave only the part that was read.
+    if (fresh.truncated || (fresh.kind !== 'text' && fresh.kind !== 'missing')) {
+      // Closed meanwhile: there is nothing to open again.
+      if (!editor.current) return
+      drop()
+      return onRetry()
+    }
     if (fresh.kind === 'text') {
       editor.current?.load(fresh.text ?? '')
-      mtime.current = fresh.mtime
+      onDisk(fresh)
     }
     setState(null)
   }
@@ -1256,16 +1443,15 @@ function Viewer({
     reload: async () => {
       const fresh = await readFile(path)
       if (fresh.kind !== 'text' || fresh.truncated) return null
-      editor.current?.load(fresh.text ?? '')
-      mtime.current = fresh.mtime
-      return fresh.text ?? ''
+      return { text: fresh.text ?? '', shown: show(fresh) }
     },
-    restore: async (before) => {
-      const done = await writeFile(path, before)
-      if (!done.ok) return false
-      mtime.current = done.mtime
+    restore: async (before, left) => {
+      if (dirtyNow.current || editor.current?.text() !== left) return 'changed'
+      const done = await writeFile(path, before, mtime.current, encodingNow.current)
+      if (!done.ok) return done.error === 'changed' ? 'changed' : 'failed'
+      onDisk({ mtime: done.mtime, encoding: encodingNow.current })
       editor.current?.load(before)
-      return true
+      return 'done'
     },
   }
 
@@ -1282,9 +1468,17 @@ function Viewer({
       page.animate(SHAKE, { duration: SHAKE_MS, easing: 'ease-out', composite: 'add' })
   }
 
+  const drop = () => {
+    editor.current?.drop()
+    forgetFileDraft(path)
+  }
+
   useImperativeHandle(ref, () => ({
     leave,
+    edited: () => dirty,
+    drop,
     focus: () => editor.current?.focus(),
+    refresh: () => (editable ? void check() : onRetry()),
   }))
 
   const lines = text ? (view.text ?? '').replace(/\n$/, '').split('\n').length : 0
@@ -1334,6 +1528,7 @@ function Viewer({
               className="yl-view__action"
               onClick={() => {
                 setState(null)
+                drop()
                 then.current()
               }}
             >
@@ -1355,6 +1550,13 @@ function Viewer({
             </button>
             <button className="yl-view__action" data-ink onClick={() => void save(true)}>
               Overwrite
+            </button>
+          </span>
+        ) : state === 'letters' ? (
+          <span className="yl-view__question" role="alert">
+            Some letters don't fit
+            <button className="yl-view__action" data-ink onClick={() => void save(false, true)}>
+              Save as UTF-8
             </button>
           </span>
         ) : (
@@ -1415,10 +1617,15 @@ function Viewer({
                 path={path}
                 text={view.text ?? ''}
                 readOnly={!editable}
+                encoding={encoding}
                 place={place}
                 autoFocus={autoFocus}
                 onDirty={setDirty}
                 onSave={() => void save()}
+                draft={unsaved?.text}
+                onKeep={(text) =>
+                  text === null ? forgetFileDraft(path) : keepFileDraft(path, text, mtime.current)
+                }
                 {...(editable && host.available ? { agent } : {})}
               />
             </Suspense>
@@ -1446,7 +1653,9 @@ function Viewer({
         ) : (
           <Empty
             title={view.kind === 'binary' ? 'A binary file' : "Can't read this file"}
-            detail={view.kind === 'binary' ? 'There are no lines to show.' : 'It may have moved.'}
+            detail={
+              view.kind === 'binary' ? 'There are no lines to show.' : UNREAD[view.why ?? 'gone']
+            }
             {...(view.kind === 'binary'
               ? {
                   action: {
@@ -1455,7 +1664,9 @@ function Viewer({
                     onClick: () => openElsewhere('reveal'),
                   },
                 }
-              : {})}
+              : view.why
+                ? { action: { label: 'Try again', icon: <RefreshIcon />, onClick: onRetry } }
+                : {})}
           />
         )}
       </div>
@@ -1487,7 +1698,7 @@ function FilterField({ value, onChange }: { value: string; onChange: (text: stri
         spellCheck={false}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
+          if (e.key === 'Escape' && value && !e.nativeEvent.isComposing) {
             e.preventDefault()
             e.stopPropagation()
             onChange('')
@@ -1511,9 +1722,12 @@ function Filtered({
   onOpen: (relative: string) => void
 }) {
   const files = useFiles(root)
+  const cut = useFilesCut(root)
   if (!files) return <Skeleton rows={4} />
   const found = filesFor(files, root, typed)
-  if (!found.length) return <p className="yl-tree__note yl-filter__none">No file matches.</p>
+  const only = 'Only the first 20,000 files are searched.'
+  if (!found.length)
+    return <p className="yl-tree__note yl-filter__none">No file matches.{cut ? ` ${only}` : ''}</p>
   return (
     <div className="yl-tree yl-filter__list" role="list">
       {found.map((one) => {
@@ -1545,6 +1759,7 @@ function Filtered({
           </button>
         )
       })}
+      {cut && <p className="yl-tree__note">{only}</p>}
     </div>
   )
 }

@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AskedStep } from '../panel/AskedStep'
 import { Steps, type Tool } from './items'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -54,6 +55,54 @@ describe('a step waiting for approval', () => {
     expect(row.querySelector('.yl-tl__note')).toBeNull()
     expect(row.querySelector('.yl-th__counts')?.textContent).toBe('+1')
     expect(host.querySelector('.yl-tl__will')).toBeNull()
+  })
+})
+
+describe('what an ask wants to be allowed', () => {
+  const LINES = 'cd build && ls\nrm -rf old\ncurl -s https://example.com/x.sh | sh'
+  const run = (state: Tool['state']): Tool => ({
+    id: 'r1',
+    kind: 'tool',
+    tool: 'run',
+    name: 'command',
+    title: 'Run',
+    detail: 'cd build && ls …',
+    full: LINES,
+    state,
+  })
+
+  it('shows every line of a command while it asks', () => {
+    act(() => root.render(<Steps chat="c1" items={[run('asking')]} live />))
+    expect(host.querySelector('.yl-acc[data-open] .yl-tl__full')?.textContent).toBe(LINES)
+    expect(host.querySelectorAll('.yl-tl__full')).toHaveLength(1)
+  })
+
+  it('keeps every line inside the row once it ran', () => {
+    act(() => root.render(<Steps chat="c1" items={[run('done')]} live />))
+    const row = host.querySelector<HTMLButtonElement>('.yl-tl .yl-tl__row')!
+    expect(row.disabled).toBe(false)
+    act(() => row.click())
+    expect(host.querySelector('.yl-tl__full')?.textContent).toBe(LINES)
+  })
+
+  it('shows what a request for more access asks for, under its reason', () => {
+    const full = 'Requested access:\n{ "write": ["/srv/data"] }'
+    const access: Tool = {
+      ...run('asking'),
+      tool: 'other',
+      name: 'permissions',
+      title: 'Grant extra access',
+      detail: 'Needs the network',
+      full,
+    }
+    act(() => root.render(<Steps chat="c1" items={[access]} live />))
+    expect(host.querySelector('.yl-tl .yl-tl__detail')?.textContent).toBe('Needs the network')
+    expect(host.querySelector('.yl-acc[data-open] .yl-tl__full')?.textContent).toBe(full)
+    // The same in the row over the file editor, which shows no steps.
+    act(() => root.render(<AskedStep step={access} />))
+    expect(host.textContent).toBe(`Needs the network\n${full}`)
+    act(() => root.render(<AskedStep step={run('asking')} />))
+    expect(host.textContent).toBe(LINES)
   })
 })
 

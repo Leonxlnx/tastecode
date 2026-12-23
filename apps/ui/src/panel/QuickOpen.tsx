@@ -45,6 +45,12 @@ const watchFiles = (reader: () => void) => {
 export const useFiles = (root: string) =>
   useSyncExternalStore(watchFiles, () => (root ? (lastRead.get(root)?.files ?? null) : null))
 
+/** Whether that list is cut: a folder can hold more files than are listed. */
+export const useFilesCut = (root: string) =>
+  useSyncExternalStore(watchFiles, () => lastRead.get(root)?.truncated ?? false)
+
+export const FILES_CUT = 'The first 20,000 files'
+
 function recentFiles(root: string): string[] {
   try {
     const all = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '{}') as Record<string, string[]>
@@ -374,7 +380,7 @@ export function QuickOpen({
           <kbd className="yl-dd__key">esc</kbd>
           Close
         </span>
-        {truncated && <span className="yl-qo__more">The first 20,000 files</span>}
+        {truncated && <span className="yl-qo__more">{FILES_CUT}</span>}
       </div>
     </div>
   )

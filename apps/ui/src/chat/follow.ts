@@ -29,14 +29,23 @@ const WALK = 16
 /** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
     once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
     place when the column gets shorter above them.) */
-const followers = new Set<() => boolean>()
+const followers = new Map<HTMLElement, { glides: () => boolean; follows: () => boolean }>()
 /** Some view is still gliding to its end. */
-export const gliding = () => [...followers].some((glides) => glides())
+export const gliding = () => [...followers.values()].some((view) => view.glides())
+/** Whether the reader has scrolled up from the end of the view `el` is in, to where it is in
+    sight (or above that): what gets shorter there moves what they read. */
+export function readFrom(el: Element): boolean {
+  for (const [box, view] of followers)
+    if (box.contains(el))
+      return !view.follows() && el.getBoundingClientRect().top < box.getBoundingClientRect().bottom
+  return false
+}
 
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
-      scroll away from it does. */
+      scroll away from it does. What was opened there closed again, the view can be back at the
+      end without a scroll: then it follows it again. */
   hold: () => void
   stop: () => void
 }
@@ -58,6 +67,9 @@ export function followEnd(
   let sent = false
   // The column got shorter under the view: the scroll event the browser sends for it is ours.
   let clamped = false
+  // Not following since `hold`, and the frame it looks in whether the view is at the end again.
+  let held = false
+  let settling = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -100,6 +112,7 @@ export function followEnd(
   const toEnd = (anyway = false) => {
     if (anyway) {
       stuck = true
+      held = false
       sent = true
     }
     if (!stuck) return
@@ -128,7 +141,16 @@ export function followEnd(
     }
     const far = end() - box.scrollTop
     stuck = far < NEAR
-    if (!stuck) walks.held = false
+    if (stuck) held = false
+    else walks.held = false
+    onFar?.(far)
+  }
+  const settle = () => {
+    const far = end() - box.scrollTop
+    if (!held || far >= NEAR) return
+    held = false
+    stuck = true
+    at = put = Math.round(box.scrollTop)
     onFar?.(far)
   }
   const onGrew = (event: Event) => {
@@ -138,7 +160,20 @@ export function followEnd(
   // above it walking to its new height, the box getting shorter because the dock grew) is
   // followed in this same frame, so the newest line is never drawn under the chat box; new text
   // at the end is glided to.
+  let bottom = end()
   const watch = new ResizeObserver(() => {
+    const was = bottom
+    bottom = end()
+    if (held) {
+      onFar?.(bottom - box.scrollTop)
+      cancelAnimationFrame(settling)
+      // Only once it stands still for a frame: following a fold that still closes, the view
+      // would go down with the end and up again.
+      if (bottom < was)
+        settling = requestAnimationFrame(() => {
+          settling = requestAnimationFrame(settle)
+        })
+    }
     if (stuck && put > end() + 0.5) {
       clamped = true
       at = put = Math.round(box.scrollTop)
@@ -162,8 +197,7 @@ export function followEnd(
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
   })
-  const glides = () => stuck && frame !== 0
-  followers.add(glides)
+  followers.set(box, { glides: () => stuck && frame !== 0, follows: () => stuck })
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
@@ -173,18 +207,20 @@ export function followEnd(
     toEnd,
     hold: () => {
       stuck = false
+      held = true
       sent = false
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0
     },
     stop: () => {
-      followers.delete(glides)
+      followers.delete(box)
       walks.held = false
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)
       box.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(settling)
     },
   }
 }

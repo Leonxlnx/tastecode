@@ -23,6 +23,7 @@ export class CheckoutAccess {
   #exclusive = new Set<string>()
   /** For each owner's current or last turn: the other writers that shared its checkout. */
   #coWriters = new Map<string, Set<string>>()
+  #reads = new Map<string, Set<Promise<unknown>>>()
 
   beginTurn(directory: string, owner: string): void {
     const root = canonicalCheckoutRoot(directory)
@@ -77,6 +78,22 @@ export class CheckoutAccess {
     }
   }
 
+  /**
+   * The server itself reads the checkout's files for a moment, with nobody waiting for it.
+   * Windows replaces and removes no file while git has it open, so `exclusive` waits for it.
+   */
+  reading(directory: string, read: Promise<unknown>): void {
+    const root = canonicalCheckoutRoot(directory)
+    const reads = this.#reads.get(root) ?? new Set<Promise<unknown>>()
+    reads.add(read)
+    this.#reads.set(root, reads)
+    const over = () => {
+      reads.delete(read)
+      if (reads.size === 0 && this.#reads.get(root) === reads) this.#reads.delete(root)
+    }
+    void read.then(over, over)
+  }
+
   async exclusive<T>(directory: string, operation: () => Promise<T>): Promise<T> {
     const root = canonicalCheckoutRoot(directory)
     if (this.#exclusive.has(root))
@@ -87,6 +104,8 @@ export class CheckoutAccess {
       )
     this.#exclusive.add(root)
     try {
+      const reads = this.#reads.get(root)
+      if (reads) await Promise.allSettled(reads)
       return await operation()
     } finally {
       this.#exclusive.delete(root)

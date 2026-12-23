@@ -11,12 +11,25 @@ vi.mock('../chat/ChatView', () => ({
   ChatView: () => <textarea className="yl-chat__field" />,
 }))
 // The chat box stands in as its field alone: where the caret goes is under test.
-vi.mock('../Composer', () => ({ Composer: () => <textarea className="yl-chat__field" /> }))
+vi.mock('../Composer', () => ({
+  Composer: ({ draft }: { draft?: string }) => (
+    <textarea className="yl-chat__field" data-draft={draft} />
+  ),
+}))
 // One chat for the palette to offer.
 const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
 vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useChats: () => listed,
+}))
+// The folder picker: whether a folder was chosen in it.
+const folder = vi.hoisted(() => ({ chosen: false, asked: 0 }))
+vi.mock('../workspace', async (original) => ({
+  ...(await original<typeof import('../workspace')>()),
+  openFolder: async () => {
+    folder.asked += 1
+    return folder.chosen
+  },
 }))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
@@ -34,7 +47,11 @@ vi.mock('../Palette', () => ({
     return null
   },
 }))
-vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
+// The line at the sidebar's foot stands in as the notice it would show.
+vi.mock('../features/sidebar/ConnectionLine', async () => {
+  const { useNotice } = await import('../features/sidebar/store')
+  return { ConnectionLine: () => <p className="stub-line">{useNotice()?.text}</p> }
+})
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
 vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
@@ -196,6 +213,17 @@ describe('the strip’s +', () => {
     expect(onLabel()).toBe('New chat')
   })
 
+  it('gives each New chat box a place of its own for what is typed there', async () => {
+    await start()
+    await press('n')
+    const kept = [...host.querySelectorAll<HTMLElement>('.yl-chat__field')].map(
+      (box) => box.dataset['draft'],
+    )
+    expect(kept).toHaveLength(2)
+    expect(kept).not.toContain(undefined)
+    expect(new Set(kept).size).toBe(2)
+  })
+
   it('lists the new-chat key beside New tab’s in the palette', async () => {
     await start()
     await press('k')
@@ -258,6 +286,52 @@ describe('a chat picked in the palette', () => {
   })
 })
 
+describe('a page chosen while the chat is hidden behind the right panel', () => {
+  const hidden = () => host.querySelector('main')!.hasAttribute('inert')
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+
+  it('comes into view in the tab that is up', async () => {
+    await start()
+    await act(async () => button('Right panel').click())
+    await act(async () => button('Hide chat').click())
+    expect(hidden()).toBe(true)
+    await fromPalette('Fix the login loop')
+    expect(hidden()).toBe(false)
+    expect(button('Hide chat')).toBeTruthy()
+    // The panel itself stays open beside it.
+    expect(button('Right panel').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('comes into view in the tab that has it, however that tab was left', async () => {
+    const panel = { open: true, tabs: [], pane: null, wide: true }
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1', panel }, { page: 'new-chat' }], on: 1 }),
+    )
+    await start()
+    expect(hidden()).toBe(false)
+    await fromPalette('Fix the login loop')
+    expect(onLabel()).toBe('Fix the login loop')
+    expect(hidden()).toBe(false)
+  })
+})
+
+describe('Open folder in the palette', () => {
+  it('stays on the page when no folder is chosen, and goes to New chat when one is', async () => {
+    await start()
+    await fromPalette('Fix the login loop')
+    folder.asked = 0
+    folder.chosen = false
+    await fromPalette('Open folder…')
+    expect(folder.asked).toBe(1)
+    expect(onLabel()).toBe('Fix the login loop')
+    folder.chosen = true
+    await fromPalette('Open folder…')
+    expect(onLabel()).toBe('New chat')
+  })
+})
+
 describe('closing the tab in front with its key', () => {
   it('puts the caret in the chat box of the tab that comes to the front', async () => {
     await start()
@@ -284,6 +358,65 @@ describe('closing the tab in front with its key', () => {
     )
   })
 })
+
+describe('the close key with the panel’s Browser up', () => {
+  const panelBrowser = () => host.querySelector('.yl-panel .stub-browser')
+  const open = async () => {
+    await start()
+    await press('t')
+    await press('b', { shiftKey: true })
+    await vi.waitFor(() => expect(panelBrowser()).toBeTruthy())
+  }
+
+  it('closes it, not the chat’s tab, when what had the focus in it is gone', async () => {
+    await open()
+    const field = panelBrowser()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      field.blur()
+    })
+    expect(document.activeElement).toBe(document.body)
+    await press('w')
+    expect(panelBrowser()).toBeNull()
+    expect(labels()).toEqual(['New chat', 'New chat'])
+  })
+
+  it('closes the chat’s tab once the user is back in the chat', async () => {
+    await open()
+    await act(async () => {
+      panelBrowser()!.querySelector('input')!.focus()
+      ;(document.activeElement as HTMLElement).blur()
+      host
+        .querySelector('.yl-page[data-on]')!
+        .dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    })
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+  })
+
+  it.each([
+    ['the focus fell to the body', true],
+    ['the hidden tool still holds the focus', false],
+  ])('closes the tab switched to by key, not its panel’s tool, when %s', async (_name, blurred) => {
+    await open()
+    await press('Tab')
+    await press('b', { shiftKey: true })
+    const shown = () => host.querySelector('.yl-panel .yl-pane[data-on] .stub-browser')
+    await vi.waitFor(() => expect(shown()).toBeTruthy())
+    const field = shown()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      if (blurred) field.blur()
+    })
+    await press('Tab')
+    expect(document.querySelectorAll('.yl-panel .yl-ptab[data-on]')).toHaveLength(1)
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    // The tab left behind still has its tool: the key closed no tool.
+    expect(shown()).toBeTruthy()
+  })
+})
+
 describe('a Browser tab among the others', () => {
   it('takes its title from its page and saves its address', async () => {
     await start()
@@ -359,6 +492,57 @@ describe('a Browser tab among the others', () => {
     expect(stubs()).toHaveLength(1)
     expect(stubs()[0]!.dataset['start']).toBe('http://127.0.0.1:4941/b')
     expect(stubs()[0]!.dataset['session']).toBe('agent')
+  })
+})
+
+describe('the server stopping twice with the window up', () => {
+  const shell = window as unknown as { harness?: object }
+  let stopped: () => void = () => {}
+  beforeEach(() => {
+    shell.harness = {
+      onCrashedRepeatedly: (listener: () => void) => {
+        stopped = listener
+        return () => {}
+      },
+    }
+  })
+  afterEach(() => {
+    delete shell.harness
+  })
+  const box = () => host.querySelector<HTMLTextAreaElement>('.yl-page[data-on] .yl-chat__field')!
+  const notice = () => host.querySelector('.stub-line')!.textContent
+
+  it('changes nothing while no chat is in front', async () => {
+    await start()
+    const field = box()
+    field.value = 'half a message'
+    await act(async () => stopped())
+    // The same box, with what was typed and attached in it, and nothing to explain.
+    expect(box()).toBe(field)
+    expect(box().value).toBe('half a message')
+    expect(labels()).toEqual(['New chat'])
+    expect(notice()).toBe('')
+  })
+
+  it('puts New chat in front of the chat that was up, whose tab stays, and says so', async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1' }, { page: 'browser' }], on: 0 }),
+    )
+    await start()
+    await press('2')
+    await press('1')
+    expect(onLabel()).toBe('Fix the login loop')
+    await act(async () => stopped())
+    expect(onLabel()).toBe('New chat')
+    expect(labels()).toEqual(['Fix the login loop', 'New chat', 'Browser'])
+    expect(notice()).toContain('It’s still in the list.')
+    // The chat's view is gone, so nothing of it is read; the other tabs keep theirs.
+    expect(host.querySelectorAll('.yl-chat__field')).toHaveLength(1)
+    expect(stubs()).toHaveLength(1)
+    await press('1')
+    expect(onLabel()).toBe('Fix the login loop')
+    expect(box()).toBeTruthy()
   })
 })
 

@@ -20,7 +20,7 @@ export const CLAUDE_MCP_CAPABILITIES: McpCapabilities = {
   remove: true,
   reload: false,
   startOAuth: true,
-  cancelOAuth: false,
+  cancelOAuth: true,
   hideInherited: false,
   signOut: true,
   reconnect: true,

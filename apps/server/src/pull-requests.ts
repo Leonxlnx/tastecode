@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type {
   JsonValue,
   PullRequestAccount,
@@ -18,13 +16,14 @@ import type {
   PullRequestReviewer,
 } from '@harness/contracts'
 import { isInstalled, spawnCli } from '@harness/proc/cli'
+import { gitGuardEnvironment, runGit } from '@harness/proc/git'
 import { killTree } from '@harness/proc/kill'
 import { z } from 'zod'
 import { PullRequestImageService } from './pull-request-images.js'
-import { gitEnvironment } from './git-environment.js'
 
-const runFile = promisify(execFile)
 const DETAIL_TTL_MS = 15_000
+/** GitHub is still working out whether it can merge: seconds later it knows. */
+const DETAIL_UNSETTLED_TTL_MS = 3_000
 const FILES_TTL_MS = 60_000
 const ACCOUNT_TTL_MS = 60_000
 const PROJECTS_TTL_MS = 60_000
@@ -64,6 +63,8 @@ export function githubSetupCommand(
 }
 
 type GhRunOptions = {
+  /** The folder of the user's gh works in, for a command that changes one. */
+  cwd?: string
   stdin?: string
   timeoutMs?: number
   maxBytes?: number
@@ -71,6 +72,18 @@ type GhRunOptions = {
 }
 
 export type GhRunner = (args: string[], options?: GhRunOptions) => Promise<string>
+
+/** gh gave up. The message is the first thing it said; git's own reason can come further down. */
+export class GhError extends Error {
+  constructor(
+    message: string,
+    readonly stderr: string,
+    /** GitHub's own answer, for `gh api`. */
+    readonly stdout = '',
+  ) {
+    super(message)
+  }
+}
 
 type Cache<T> = {
   expiresAt: number
@@ -339,6 +352,11 @@ const RawFileSchema = z.object({
   blob_url: z.string().optional(),
 })
 const AccountSchema = z.object({ login: z.string().optional() })
+const MergeStateSchema = z.object({
+  id: z.string().min(1),
+  mergeStateStatus: z.string().nullable().optional(),
+})
+const StateSchema = z.object({ state: z.enum(['OPEN', 'CLOSED', 'MERGED']) })
 const CheckRunSchema = z.object({
   bucket: z.string().optional(),
   link: z.string().optional(),
@@ -365,6 +383,14 @@ const SEARCH_QUERY =
 // merge filters read it, so each search page reads its merge states by ID.
 const MERGE_STATE_QUERY =
   'query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{id mergeStateStatus}}}'
+
+const ENABLE_AUTO_MERGE_MUTATION =
+  'mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}'
+
+/** The merge states in which GitHub merges now: nothing the base requires is missing. */
+const MERGEABLE_NOW: ReadonlySet<string> = new Set(['CLEAN', 'HAS_HOOKS', 'UNSTABLE'])
+const NOTHING_TO_WAIT_FOR =
+  'It can be merged now: its base branch requires nothing more. Use Merge instead.'
 
 const REVIEW_THREADS_QUERY =
   'query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){nodes{id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide comments(first:100){totalCount nodes{id databaseId body createdAt updatedAt url author{login}}}}pageInfo{hasNextPage endCursor}}}}}'
@@ -507,7 +533,14 @@ export class PullRequestService {
         writeCache(
           this.#detailCache,
           key,
-          { value, expiresAt: now + DETAIL_TTL_MS },
+          {
+            value,
+            expiresAt:
+              now +
+              (value.state === 'OPEN' && value.mergeable === 'UNKNOWN'
+                ? DETAIL_UNSETTLED_TTL_MS
+                : DETAIL_TTL_MS),
+          },
           DETAIL_CACHE_LIMIT,
           now,
         )
@@ -582,8 +615,25 @@ export class PullRequestService {
     number: number,
     action: PullRequestAction,
   ): Promise<PullRequestActionResult> {
+    try {
+      return await this.#act(repository, number, action)
+    } catch (cause) {
+      // Refused, it is not as it was read (new commits, say): asked about that again, it would
+      // be refused again.
+      this.#forgetDetail(targetKey(repository, number))
+      throw refusal(cause)
+    }
+  }
+
+  async #act(
+    repository: string,
+    number: number,
+    action: PullRequestAction,
+  ): Promise<PullRequestActionResult> {
     const url = pullRequestUrl(repository, number)
     let message: string
+    /** The pull request is as the action asked now, so a cached list may show it. */
+    let applied = true
 
     switch (action.type) {
       case 'comment':
@@ -724,10 +774,25 @@ export class PullRequestService {
         message = 'Pull request reopened'
         break
 
-      case 'update_branch':
-        await this.#run(['pr', 'update-branch', url, ...(action.rebase ? ['--rebase'] : [])])
-        message = action.rebase ? 'Branch rebased' : 'Base branch merged into pull request'
+      case 'update_branch': {
+        const said = await this.#run([
+          'pr',
+          'update-branch',
+          url,
+          ...(action.rebase ? ['--rebase'] : []),
+        ]).catch((cause: unknown) => {
+          throw cause instanceof Error && /due to conflicts/i.test(cause.message)
+            ? new Error('Resolve its conflicts with the base branch first.')
+            : cause
+        })
+        // gh also succeeds when there is nothing to bring in.
+        message = /already up-to-date/i.test(said)
+          ? 'Its branch is up to date already'
+          : action.rebase
+            ? 'Branch rebased'
+            : 'Base branch merged into pull request'
         break
+      }
 
       case 'rerun_checks': {
         const rerun = await this.#rerunChecks(repository, url, action.failedOnly)
@@ -741,30 +806,37 @@ export class PullRequestService {
       }
 
       case 'merge':
-      case 'enable_auto_merge':
-        try {
-          await this.#run([
-            'pr',
-            'merge',
-            url,
-            ...(action.type === 'enable_auto_merge' ? ['--auto'] : []),
-            `--${action.method}`,
-            '--match-head-commit',
-            action.expectedHeadOid,
-            ...(action.type === 'merge' && action.deleteBranch ? ['--delete-branch'] : []),
-          ])
-        } catch (cause) {
-          if (
-            cause instanceof Error &&
-            /head.*(?:match|changed|modified|moved)|(?:commit|sha).*mismatch/i.test(cause.message)
-          ) {
-            throw new Error(
-              'The pull request head changed since you reviewed it. Review the latest commits before merging.',
-            )
-          }
-          throw cause
+        await this.#run([
+          'pr',
+          'merge',
+          url,
+          `--${action.method}`,
+          '--match-head-commit',
+          action.expectedHeadOid,
+          ...(action.deleteBranch ? ['--delete-branch'] : []),
+        ]).catch((cause: unknown) => {
+          throw mergeFailure(cause)
+        })
+        // gh also succeeds when the base has a merge queue, which may still refuse it.
+        switch (await this.#stateNow(url)) {
+          case 'MERGED':
+            message = 'Pull request merged'
+            break
+          case undefined:
+            applied = false
+            message = 'Sent to GitHub to merge'
+            break
+          default:
+            applied = false
+            message = 'Added to the merge queue'
         }
-        message = action.type === 'merge' ? 'Pull request merged' : 'Auto-merge enabled'
+        break
+
+      case 'enable_auto_merge':
+        await this.#enableAutoMerge(url, action).catch((cause: unknown) => {
+          throw mergeFailure(cause)
+        })
+        message = 'Auto-merge enabled'
         break
 
       case 'disable_auto_merge':
@@ -773,8 +845,47 @@ export class PullRequestService {
         break
     }
 
-    this.#invalidate(repository, number, action)
+    this.#invalidate(repository, number, action, applied)
     return { message }
+  }
+
+  /** Its state as GitHub has it now, or undefined when that could not be read. */
+  async #stateNow(url: string): Promise<PullRequestListItem['state'] | undefined> {
+    try {
+      const output = await this.#run(['pr', 'view', url, '--json', 'state'])
+      return parseJson(output, 'pull-request state', StateSchema).state
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * `gh pr merge --auto` drops `--auto` and merges at once when nothing the base requires is
+   * missing, also while other checks run or have failed. So this asks GitHub for the auto-merge
+   * itself, which never merges, and says so when there is nothing to wait for.
+   */
+  async #enableAutoMerge(
+    url: string,
+    action: Extract<PullRequestAction, { type: 'enable_auto_merge' }>,
+  ): Promise<void> {
+    const { id, mergeStateStatus } = parseJson(
+      await this.#run(['pr', 'view', url, '--json', 'id,mergeStateStatus']),
+      'pull-request merge state',
+      MergeStateSchema,
+    )
+    if (MERGEABLE_NOW.has(mergeStateStatus ?? '')) throw new Error(NOTHING_TO_WAIT_FOR)
+    await this.#run([
+      'api',
+      'graphql',
+      '-f',
+      `query=${ENABLE_AUTO_MERGE_MUTATION}`,
+      '-f',
+      `id=${id}`,
+      '-f',
+      `method=${action.method.toUpperCase()}`,
+      '-f',
+      `head=${action.expectedHeadOid}`,
+    ])
   }
 
   async #loadMetadataOptions(repository: string): Promise<PullRequestMetadataOptions> {
@@ -820,6 +931,8 @@ export class PullRequestService {
         (source) => source.truncated,
       ),
     }
+    // A list GitHub kept back once is asked for again, not missing for the next five minutes.
+    if (unavailable.length > 0) return value
     const now = this.#now()
     writeCache(
       this.#metadataOptionsCache,
@@ -1416,13 +1529,13 @@ export class PullRequestService {
     return failed ? { failure: failed.reason } : undefined
   }
 
-  #invalidate(repository: string, number: number, action: PullRequestAction): void {
+  #invalidate(repository: string, number: number, action: PullRequestAction, applied = true): void {
     const target = targetKey(repository, number)
-    this.#listActions.push({ seq: ++this.#listActionSeq, target, action })
+    if (applied) this.#listActions.push({ seq: ++this.#listActionSeq, target, action })
     // Only reads still in flight need them; a few dozen covers any burst of actions.
     if (this.#listActions.length > 64) this.#listActions.splice(0, this.#listActions.length - 64)
     const cachedList = this.#listCache
-    if (cachedList) {
+    if (cachedList && applied) {
       const items = cachedList.value.items.map((item) =>
         targetKey(item.repository, item.number) === target
           ? applyActionToListItem(item, action)
@@ -1434,8 +1547,7 @@ export class PullRequestService {
       }
     }
 
-    this.#detailCache.delete(target)
-    this.#detailInFlight.delete(target)
+    this.#forgetDetail(target)
 
     const comparisonChanged =
       action.type === 'update_branch' ||
@@ -1446,6 +1558,12 @@ export class PullRequestService {
       this.#reviewThreadsCache.delete(target)
       this.#reviewThreadsInFlight.delete(target)
     }
+  }
+
+  /** The next read asks GitHub, and one already running is not taken for it. */
+  #forgetDetail(target: string): void {
+    this.#detailCache.delete(target)
+    this.#detailInFlight.delete(target)
   }
 
   // Files keys carry both OIDs, so pages of the comparison still in force stay valid.
@@ -1502,6 +1620,65 @@ function actionChangesReviewThreads(action: PullRequestAction): boolean {
   )
 }
 
+/** Why GitHub did not merge, or did not take the auto-merge, in words the user can act on. */
+function mergeFailure(cause: unknown): Error {
+  const error = cause instanceof Error ? cause : new Error(String(cause))
+  const { message } = error
+  if (/head.*(?:match|changed|modified|moved)|(?:commit|sha).*mismatch/i.test(message)) {
+    return new Error(
+      'The pull request head changed since you reviewed it. Review the latest commits before merging.',
+    )
+  }
+  if (/is in (?:clean|unstable|has_hooks) status/i.test(message)) {
+    return new Error(NOTHING_TO_WAIT_FOR)
+  }
+  if (/auto.?merge is not allowed/i.test(message)) {
+    return new Error(
+      'This repository does not merge pull requests by itself. Turn on “Allow auto-merge” in its GitHub settings.',
+    )
+  }
+  return error
+}
+
+/** What GitHub's REST API adds to a refusal's headline. */
+const RefusalSchema = z.object({
+  errors: z.union([
+    z.string(),
+    z.array(z.union([z.string(), z.object({ message: z.string().optional() })])),
+  ]),
+})
+
+/**
+ * Why GitHub didn't do it, in words for the page. gh repeats only the headline of a refusal
+ * ("Validation Failed (HTTP 422)"); the reasons are in the answer it prints.
+ */
+function refusal(cause: unknown): Error {
+  if (!(cause instanceof GhError)) return cause instanceof Error ? cause : new Error(String(cause))
+  const reasons = reasonsIn(cause.stdout)
+  if (reasons.length > 0) return new Error(reasons.join(' '))
+  // Without gh's marks and the name of the call it made.
+  return new Error(
+    cause.message.replace(/^(?:gh: |X |GraphQL: )+/, '').replace(/ \([a-z][A-Za-z.]*\)$/, ''),
+  )
+}
+
+function reasonsIn(answer: string): string[] {
+  let errors: z.infer<typeof RefusalSchema>['errors']
+  try {
+    errors = RefusalSchema.parse(JSON.parse(answer)).errors
+  } catch {
+    return []
+  }
+  const said = (typeof errors === 'string' ? [errors] : errors).flatMap((one) => {
+    const text = (typeof one === 'string' ? one : (one.message ?? '')).trim()
+    return text
+      ? [`${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`]
+      : []
+  })
+  return [...new Set(said)]
+}
+
+/** Never `--silent`: that also keeps back why GitHub refused. */
 async function runApiMutation(
   run: GhRunner,
   method: ApiMutation['method'],
@@ -1509,11 +1686,11 @@ async function runApiMutation(
   input?: Record<string, JsonValue>,
 ): Promise<void> {
   if (input === undefined) {
-    await run(['api', '--silent', '--method', method, endpoint])
+    await run(['api', '--method', method, endpoint])
     return
   }
 
-  await run(['api', '--silent', '--method', method, endpoint, '--input', '-'], {
+  await run(['api', '--method', method, endpoint, '--input', '-'], {
     stdin: JSON.stringify(input),
   })
 }
@@ -1697,8 +1874,17 @@ export function comparePullRequestText(left: string, right: string): number {
 export function runGh(args: string[], options: GhRunOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     // Every target here is a github.com URL. An inherited GH_HOST would send the
-    // bare API and search calls to another host.
-    const child = spawnCli('gh', args, { env: { GH_HOST: 'github.com' } })
+    // bare API and search calls to another host. gh also runs git, in the
+    // folder the server was started in unless it is told one, and a folder of the
+    // user's gets git's messages in English: the reason is read from them.
+    const child = spawnCli('gh', args, {
+      env: {
+        ...gitGuardEnvironment(),
+        GH_HOST: 'github.com',
+        ...(options.cwd ? { LC_ALL: 'C' } : {}),
+      },
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+    })
     let stdout = ''
     const binary: Buffer[] = []
     let stderr = ''
@@ -1747,7 +1933,13 @@ export function runGh(args: string[], options: GhRunOptions = {}): Promise<strin
       if (code === 0)
         finish(options.encoding === 'base64' ? Buffer.concat(binary).toString('base64') : stdout)
       else
-        finish(new Error(firstUsefulLine(stderr) || firstUsefulLine(stdout) || 'GitHub CLI failed'))
+        finish(
+          new GhError(
+            firstUsefulLine(stderr) || firstUsefulLine(stdout) || 'GitHub CLI failed',
+            stderr,
+            options.encoding === 'base64' ? '' : stdout,
+          ),
+        )
     })
     child.stdin.end(options.stdin)
   })
@@ -1760,12 +1952,9 @@ export async function resolveProjectRepositories(
   await Promise.all(
     paths.map(async (projectPath) => {
       try {
-        const { stdout } = await runFile('git', ['config', '--get', 'remote.origin.url'], {
+        const { stdout } = await runGit(['config', '--get', 'remote.origin.url'], {
           cwd: projectPath,
-          env: gitEnvironment(),
-          windowsHide: true,
-          timeout: 5_000,
-          maxBuffer: 64 * 1024,
+          timeoutMs: 5_000,
         })
         const repository = githubRepositoryFromRemote(stdout.trim())
         if (repository && !matches.has(repository.toLowerCase())) {

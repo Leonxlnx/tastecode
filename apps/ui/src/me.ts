@@ -67,15 +67,17 @@ export function saveMe(change: { name?: string; picture?: string | null }) {
   if (host.available) host.send({ type: 'profile.save', profile: next })
 }
 
+export type StatsRead = { stats: ProfileStats | null; failed?: boolean }
+
 let kept: { stats: ProfileStats; at: number } | null = null
 
 export const keptStats = () => kept?.stats ?? null
 
-/** The server's totals over its chats; null where there's no server, or it couldn't answer. */
-export async function readStats(): Promise<ProfileStats | null> {
-  if (!host.engine) return null
+/** The server's totals over its chats, or `failed` when it couldn't answer and none were read
+    before; neither where there's no server. */
+export async function readStats(): Promise<StatsRead> {
+  if (!host.engine) return { stats: null }
   const { stats } = await request((id) => ({ type: 'profile.stats', id }), 'profile.stats')
-  if (!stats) return kept?.stats ?? null
-  kept = { stats, at: Date.now() }
-  return stats
+  if (stats) kept = { stats, at: Date.now() }
+  return kept ? { stats: kept.stats } : { stats: null, failed: true }
 }

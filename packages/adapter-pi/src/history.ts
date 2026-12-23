@@ -1,6 +1,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import type {
   DomainEvent,
   Item,
@@ -15,6 +16,9 @@ import type {
  * Read from Pi's session format 3.
  */
 type Entry = Record<string, unknown>
+
+/** How long reading a session takes the server for itself: a long one takes seconds. */
+const SLICE_MS = 10
 
 /**
  * How long a session may go without writing before its unfinished turn counts as
@@ -333,7 +337,15 @@ function contentText(value: unknown): string {
 }
 
 async function lines(file: string): Promise<Entry[]> {
-  return parseLines((await readFile(file, 'utf8')).split('\n'))
+  const entries: Entry[] = []
+  let until = performance.now() + SLICE_MS
+  for (const line of (await readFile(file, 'utf8')).split('\n')) {
+    entries.push(...parseLines([line]))
+    if (performance.now() < until) continue
+    await nextTurn()
+    until = performance.now() + SLICE_MS
+  }
+  return entries
 }
 
 function parseLines(values: string[]): Entry[] {

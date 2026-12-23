@@ -128,11 +128,14 @@ export type Look = {
   busy: boolean
   /** The chat has moved on past the stopped turn (another message or turn came after it). */
   newer?: boolean
+  /** The chat's log is not here yet (not opened since the start), so whether it moved on, and
+      where to, is not known. */
+  unread?: boolean
 }
 
-/** `send`: now, once. `wait`: not yet. `drop`: never (it is forgotten). `missed`: its time
+/** `send`: now, once. `read`: it is time, but the chat has to be read first. `wait`: not yet. `drop`: never (it is forgotten). `missed`: its time
     passed while the app was closed; it is forgotten and the card asks instead. */
-export type Decision = 'send' | 'wait' | 'drop' | 'missed'
+export type Decision = 'send' | 'read' | 'wait' | 'drop' | 'missed'
 
 const OUT = new Set(['held', 'spent'])
 
@@ -150,13 +153,14 @@ export function decide(entry: Armed, look: Look): Decision {
   if (look.busy) return 'wait'
   if (!account || account.signedIn !== true) return look.now >= due ? 'drop' : 'wait'
   if (account.standing === 'off') return 'drop'
-  if (account.standing === 'ready') return 'send'
+  const go = look.unread ? 'read' : 'send'
+  if (account.standing === 'ready') return go
   if (OUT.has(account.standing)) {
     const back = account.until ?? latestReset(account.limits)
     // The readings say it is full until later than it was armed for: the reset moved.
     if (back !== undefined && back > due) return 'drop'
   }
-  return look.now >= due ? 'send' : 'wait'
+  return look.now >= due ? go : 'wait'
 }
 
 const latestReset = (limits: readonly { percent: number; resetsAt?: number; kind: string }[]) =>
@@ -178,6 +182,8 @@ export type FireDeps = {
   look: (chat: string, entry: Armed) => Look
   /** Sends the armed turn's message in the chat, with this setup: on the chat's own account. */
   send: (chat: string, setup: ChatSetup) => void
+  /** Reads a chat that is not open here; the next look knows what is in it. */
+  read: (chat: string) => void
   /** Asks for fresh readings (once per arming, at its reset time). */
   refresh: () => void
 }
@@ -199,6 +205,10 @@ export async function fireDue(deps: FireDeps) {
     }
     const decision = decide(entry, look)
     if (decision === 'wait') continue
+    if (decision === 'read') {
+      deps.read(chat)
+      continue
+    }
     await alone(`yolren.resume:${chat}`, () => {
       const still = read()[chat]
       if (!still || still.turn !== entry.turn || still.at !== entry.at) return

@@ -1,8 +1,8 @@
 /**
  * A new chat's starting choices from the server's composer defaults (engine/agents/defaults.ts),
  * for a window that has chosen nothing yet: the first launch after an upgrade from 0.5.1, whose
- * own choices for a new chat lived in the classic client's storage. The model goes to the front
- * of the recent ones (models.ts: what a new box starts on), the effort and permissions into the
+ * own choices for a new chat lived in the classic client's storage. The model is kept as
+ * the chat box's last (models.ts: what a new box starts on), the effort and permissions into the
  * box's saved choices (chat/outgoing.ts), a fast service tier turns the picker's Fast switch on
  * (features/agentset/fast.tsx). Once anything is kept the window's own choices win, so this
  * happens at most once; a new chat's box that is already open takes them up as they arrive
@@ -12,7 +12,7 @@ import type { ChatMode } from '@yolren/contracts'
 import { loadChoices, saveChoices } from '../../chat/outgoing'
 import { onComposerDefaults, type ComposerDefaults } from '../../engine/agents/defaults'
 import { sourceId } from '../../engine/core/sources'
-import { modelKey, rememberModel } from '../../models'
+import { modelKey, rememberChatModel } from '../../models'
 import { setFast } from '../agentset/fast'
 
 /** What the defaults give a new chat's box: the picker's key for the model, its effort and
@@ -59,7 +59,7 @@ export function seededOf(defaults: ComposerDefaults): Seeded {
 export function seedChoices(defaults: ComposerDefaults): Seeded | null {
   if (!choseNothing()) return null
   const seeded = seededOf(defaults)
-  rememberModel(seeded.model)
+  rememberChatModel(seeded.model)
   const now = loadChoices()
   saveChoices({ effort: seeded.effort ?? now.effort, mode: seeded.mode, questions: now.questions })
   if (seeded.fast) setFast(true)

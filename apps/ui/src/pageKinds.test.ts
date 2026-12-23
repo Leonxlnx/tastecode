@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ChatSummary } from '@yolren/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { browserStateOf, drawableIcon, kindOf, PAGE_KINDS, shownOf } from './pageKinds'
 import {
@@ -21,7 +22,6 @@ describe('the kinds of top tab', () => {
     expect(kindOf('settings')?.id).toBe('settings')
     expect(kindOf('pull-requests')?.id).toBe('pull-requests')
     expect(kindOf('chat:')).toBeUndefined()
-    expect(kindOf(`chat:${'x'.repeat(65)}`)).toBeUndefined()
     expect(kindOf('nowhere')).toBeUndefined()
   })
 
@@ -60,6 +60,16 @@ describe('the kinds of top tab', () => {
     expect(shownOf('profile', undefined, []).label).toBe('Profile')
     expect(shownOf('chat:a', undefined, []).label).toBe('Chat')
     expect(shownOf('nowhere', undefined, []).label).toBe('New chat')
+  })
+
+  it('know a chat read from another app for a chat, by its name and in its place', () => {
+    for (const id of ['external:claude-code:0b1c-2', 'imported:t3:a.b/c', 'x'.repeat(200)]) {
+      const chat = { id, title: 'Fix the login test', state: 'idle' } as unknown as ChatSummary
+      expect(kindOf(`chat:${id}`)).toMatchObject({ id: 'chat', dataPage: 'chat', stays: true })
+      expect(shownOf(`chat:${id}`, undefined, [chat]).label).toBe('Fix the login test')
+      savePages(openTab(loadPages(), `chat:${id}`))
+      expect(loadPages().tabs.at(-1)!.page).toBe(`chat:${id}`)
+    }
   })
 
   it('drop a saved state that no kind reads back', () => {

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import {
   ScheduleSchema,
   type Schedule,
@@ -30,10 +31,25 @@ const DETAIL_MAX = 300
 // Wall-clock time in a time zone
 // ---------------------------------------------------------------------------
 
-/** The time zone of the computer the server runs on. */
-export function localTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone
+/** How long an answer about the computer's time zone is used before it is asked again. */
+const TIME_ZONE_KEPT_MS = 60_000
+
+/**
+ * `ask`, answered from memory for a minute. Its first answer reads the runtime's language
+ * data from disk, which took seconds on a computer busy starting up. A clock that went back,
+ * or that a sleep moved on, asks again.
+ */
+export function keptTimeZone(ask: () => string, now: () => number = Date.now): () => string {
+  let kept: { zone: string; at: number } | undefined
+  return () => {
+    const at = now()
+    if (!kept || at < kept.at || at - kept.at >= TIME_ZONE_KEPT_MS) kept = { zone: ask(), at }
+    return kept.zone
+  }
 }
+
+/** The time zone of the computer the server runs on. */
+export const localTimeZone = keptTimeZone(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
 
 type WallParts = {
   year: number
@@ -75,6 +91,8 @@ function wallParts(zone: string, instant: number): WallParts {
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /** How far the zone's wall clock is ahead of UTC at `instant`. */
 function zoneOffset(zone: string, instant: number): number {
   const wall = wallParts(zone, instant)
@@ -95,8 +113,12 @@ export function wallTimeInstant(
   minute: number,
 ): number {
   const wall = Date.UTC(date.year, date.month - 1, date.day, hour, minute)
-  const guess = wall - zoneOffset(zone, wall)
-  return wall - zoneOffset(zone, guess)
+  // The offsets on both sides of a change that night, whichever way the zone lies from UTC.
+  const offsets = [zoneOffset(zone, wall - DAY_MS), zoneOffset(zone, wall + DAY_MS)]
+  const shown = offsets
+    .map((offset) => wall - offset)
+    .filter((instant) => instant + zoneOffset(zone, instant) === wall)
+  return shown.length > 0 ? Math.max(...shown) : wall - Math.min(...offsets)
 }
 
 function parseTime(time: string) {
@@ -109,22 +131,41 @@ function parseDate(date: string) {
   return { year, month, day }
 }
 
-/** The first time the rule is due strictly after `after`; undefined when it never is again. */
 /**
  * A repeating schedule's next time worked out again, when the stored one lies later than it: the
  * clock went back (a wrong clock at boot, a manual change, a resumed VM) or the time zone changed
  * since it was stored, and the stored time would skip days. A one-time schedule keeps its time.
  */
 function soonerDue(
-  entry: { schedule: { rule: ScheduleRule }; dueAt?: number | undefined },
+  entry: Pick<Entry, 'schedule' | 'dueAt' | 'cameDueOn'>,
   now: number,
   zone: string,
 ): number | undefined {
   if (entry.schedule.rule.kind === 'once' || entry.dueAt === undefined) return undefined
-  const next = nextDueAfter(entry.schedule.rule, now, zone)
+  const next = nextDueOf(entry, now, zone)
   return next !== undefined && next < entry.dueAt ? next : undefined
 }
 
+/** The day an instant falls on in the zone. */
+function dayOf(instant: number, zone: string): string {
+  const { year, month, day } = wallParts(zone, instant)
+  return `${year}-${month}-${day}`
+}
+
+/** An entry's next time. The day it came due on last is over, also when the clock went back. */
+function nextDueOf(
+  entry: Pick<Entry, 'schedule' | 'cameDueOn'>,
+  now: number,
+  zone: string,
+): number | undefined {
+  const { rule } = entry.schedule
+  const next = nextDueAfter(rule, now, zone)
+  return next !== undefined && dayOf(next, zone) === entry.cameDueOn
+    ? nextDueAfter(rule, next, zone)
+    : next
+}
+
+/** The first time the rule is due strictly after `after`; undefined when it never is again. */
 export function nextDueAfter(rule: ScheduleRule, after: number, zone: string): number | undefined {
   const { hour, minute } = parseTime(rule.time)
   if (rule.kind === 'once') {
@@ -307,7 +348,8 @@ export async function startScheduledRun(
       schedule.prompt,
       [],
       { model: schedule.model, effort: schedule.effort, serviceTier: schedule.serviceTier },
-      crypto.randomUUID(),
+      // The form the window's own messages have: without it the message has no restore point.
+      `local:${crypto.randomUUID()}`,
       'unknown',
     )
   })
@@ -319,6 +361,9 @@ const StoredEntrySchema = z.object({
   schedule: ScheduleSchema,
   /** The pending due time; absent while paused and after a one-time schedule's turn. */
   dueAt: z.number().int().nonnegative().optional(),
+  /** The day (in the zone of then) it last came due by itself, so a clock or a time zone that
+      goes back does not start that day's run again. */
+  cameDueOn: z.string().optional(),
   /** The chat of the newest started run, so a run never overlaps the one before. */
   threadId: z.string().min(1).optional(),
 })
@@ -353,7 +398,8 @@ export class ScheduleBook {
   start(firstCheckDelayMs = FIRST_CHECK_DELAY_MS): void {
     if (this.#started || this.#disposed) return
     this.#started = true
-    this.#wait(firstCheckDelayMs)
+    // With nothing waiting there is nothing to look for, and no time zone to ask.
+    if (this.#earliest() !== undefined) this.#wait(firstCheckDelayMs)
   }
 
   /** Stop for good: no run starts after this, and nothing is written. */
@@ -381,11 +427,15 @@ export class ScheduleBook {
       )
     }
     const now = this.#host.now()
-    const dueAt = nextDueAfter(setup.rule, now, this.#host.timeZone())
-    if (dueAt === undefined) throw new ScheduleRefusedError('That time has already passed.')
     const earlier = request.id === undefined ? undefined : this.#entries.get(request.id)
     if (request.id !== undefined && !earlier)
       throw new ScheduleRefusedError('That schedule no longer exists.')
+    // With the same times, the day it already ran on stays over. Other times are another plan
+    // for that day.
+    const cameDueOn =
+      earlier && isDeepStrictEqual(earlier.schedule.rule, setup.rule)
+        ? earlier.cameDueOn
+        : undefined
     const schedule: Schedule = ScheduleSchema.parse({
       ...setup,
       id: earlier?.schedule.id ?? crypto.randomUUID(),
@@ -393,9 +443,12 @@ export class ScheduleBook {
       createdAt: earlier?.schedule.createdAt ?? now,
       ...(earlier?.schedule.lastRun ? { lastRun: earlier.schedule.lastRun } : {}),
     })
+    const dueAt = nextDueOf({ schedule, cameDueOn }, now, this.#host.timeZone())
+    if (dueAt === undefined) throw new ScheduleRefusedError('That time has already passed.')
     const entry: Entry = {
       schedule,
       ...(schedule.paused ? {} : { dueAt }),
+      ...(cameDueOn === undefined ? {} : { cameDueOn }),
       ...(earlier?.threadId ? { threadId: earlier.threadId } : {}),
     }
     this.#entries.set(schedule.id, entry)
@@ -408,9 +461,7 @@ export class ScheduleBook {
     const entry = this.#entry(id)
     const { dueAt: _dueAt, ...rest } = entry
     // Resuming does not catch up on the runs a pause skipped.
-    const dueAt = paused
-      ? undefined
-      : nextDueAfter(entry.schedule.rule, this.#host.now(), this.#host.timeZone())
+    const dueAt = paused ? undefined : nextDueOf(entry, this.#host.now(), this.#host.timeZone())
     const next: Entry = {
       ...rest,
       schedule: { ...entry.schedule, paused },
@@ -442,6 +493,7 @@ export class ScheduleBook {
   /** Start or skip every run that is due. Resolves once their chats started. */
   async check(): Promise<void> {
     if (this.#disposed) return
+    if (this.#earliest() === undefined) return
     const now = this.#host.now()
     const zone = this.#host.timeZone()
     const due: { id: string; dueAt: number }[] = []
@@ -459,7 +511,11 @@ export class ScheduleBook {
       const newest = newestDue(entry.schedule.rule, entry.dueAt, now, zone)
       const nextDue = nextDueAfter(entry.schedule.rule, now, zone)
       const { dueAt: _dueAt, ...rest } = entry
-      const advanced: Entry = { ...rest, ...(nextDue === undefined ? {} : { dueAt: nextDue }) }
+      const advanced: Entry = {
+        ...rest,
+        cameDueOn: dayOf(newest, zone),
+        ...(nextDue === undefined ? {} : { dueAt: nextDue }),
+      }
       this.#entries.set(entry.schedule.id, advanced)
       changed = true
       if (now - newest > this.#lateLimitMs) {
@@ -581,17 +637,10 @@ export class ScheduleBook {
     }
     for (const value of book.entries) {
       const parsed = StoredEntrySchema.safeParse(value)
-      if (parsed.success) {
-        const entry = parsed.data
-        const sooner =
-          entry.schedule.paused || entry.dueAt === undefined
-            ? undefined
-            : soonerDue(entry, this.#host.now(), this.#host.timeZone())
-        this.#entries.set(
-          entry.schedule.id,
-          sooner === undefined ? entry : { ...entry, dueAt: sooner },
-        )
-      } else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
+      // A time the clock or the zone has moved since is put right by the first check: asking
+      // for the zone here would hold up the start.
+      if (parsed.success) this.#entries.set(parsed.data.schedule.id, parsed.data)
+      else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
     }
   }
 
@@ -602,13 +651,19 @@ export class ScheduleBook {
     this.#arm()
   }
 
-  #arm(): void {
-    if (!this.#started || this.#disposed) return
+  /** The first time any schedule is due; undefined when none is waiting. */
+  #earliest(): number | undefined {
     let earliest: number | undefined
     for (const entry of this.#entries.values()) {
       if (entry.schedule.paused || entry.dueAt === undefined) continue
       if (earliest === undefined || entry.dueAt < earliest) earliest = entry.dueAt
     }
+    return earliest
+  }
+
+  #arm(): void {
+    if (!this.#started || this.#disposed) return
+    const earliest = this.#earliest()
     if (earliest === undefined) {
       this.#clearTimer()
       return

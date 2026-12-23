@@ -204,6 +204,12 @@ describe('detectProviders', () => {
     expect(asked).toContain('codex')
   })
 
+  it('offers Ask first for Grok, whose sessions ask over ACP', async () => {
+    const grok = find(await detectProviders(system({ isInstalled: async () => true })), 'grok')
+    expect(grok.capabilities).toMatchObject({ approvals: true })
+    expect(grok.capabilities?.askFirst).toBeUndefined()
+  })
+
   it('never claims to know whether someone is signed in', async () => {
     const providers = await detectProviders(system({ isInstalled: async () => true }))
 

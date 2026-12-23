@@ -7,8 +7,8 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
-import { gitGuardEnvironment, runGit } from './git'
-import { locate, runTool, startTool, stopTool } from './tools'
+import { runGit } from '@harness/proc/git'
+import { locate, runTool, startTool, stopTool, type Tool } from './tools'
 
 const fields = (value: unknown) =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
@@ -31,19 +31,48 @@ const avatarOf = (value: unknown) => {
   return url.startsWith(AVATARS) ? url : ''
 }
 
+/** What a row of the list shows, but for its checks. */
+const ROW = `number title url state isDraft updatedAt additions deletions
+        headRefName headRepository { nameWithOwner } baseRefName reviewDecision
+        author { login avatarUrl(size: 48) }
+        repository { nameWithOwner }`
+
+/**
+ * What a query got. gh fails the whole call when GitHub kept back any part of it (an
+ * organization that asks for its own sign-in, a scope the token lacks) and prints the rest all
+ * the same. Null: nothing came.
+ */
+function dataOf(done: { code: number | null; stdout: string }) {
+  if (done.code === null) return null
+  try {
+    const data: unknown = JSON.parse(done.stdout)
+    return fields(fields(data)['data'])
+  } catch {
+    return null
+  }
+}
+
 const QUERY = `query($q: String!, $n: Int!) {
   search(query: $q, type: ISSUE, first: $n) {
     nodes {
       ... on PullRequest {
-        number title url state isDraft updatedAt additions deletions
-        headRefName baseRefName reviewDecision
-        author { login avatarUrl(size: 48) }
-        repository { nameWithOwner }
+        ${ROW}
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
   }
 }`
+
+/** The checks of a pull request's last commit, from its `commits(last: 1)`. */
+const rollupOf = (commits: unknown) =>
+  fields(fields(fields(list(commits)[0])['commit'])['statusCheckRollup'])
+
+/** GitHub's own fold of every check, in a word. */
+function checksWord(state: unknown): PullRequest['checks'] {
+  if (state === 'SUCCESS') return 'passing'
+  if (state === 'FAILURE' || state === 'ERROR') return 'failing'
+  return state === 'PENDING' || state === 'EXPECTED' ? 'pending' : ''
+}
 
 function prOf(raw: unknown): PullRequest | null {
   const node = fields(raw)
@@ -52,13 +81,6 @@ function prOf(raw: unknown): PullRequest | null {
   if (!url.startsWith('https://') || !repo) return null
   const state = str(node['state'])
   const review = str(node['reviewDecision'])
-  const rollup = str(
-    fields(
-      fields(fields((fields(node['commits'])['nodes'] as unknown[] | undefined)?.[0])['commit'])[
-        'statusCheckRollup'
-      ],
-    )['state'],
-  )
   const avatar = avatarOf(fields(node['author'])['avatarUrl'])
   return {
     ...(avatar ? { avatar } : {}),
@@ -88,14 +110,7 @@ function prOf(raw: unknown): PullRequest | null {
           : review === 'REVIEW_REQUIRED'
             ? 'required'
             : '',
-    checks:
-      rollup === 'SUCCESS'
-        ? 'passing'
-        : rollup === 'FAILURE' || rollup === 'ERROR'
-          ? 'failing'
-          : rollup === 'PENDING' || rollup === 'EXPECTED'
-            ? 'pending'
-            : '',
+    checks: checksWord(rollupOf(node['commits'])['state']),
     mine: false,
     reviewing: false,
   }
@@ -106,16 +121,53 @@ function repoOf(remote: string) {
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null
 }
 
-async function repoOfFolder(folder: string) {
+/** A folder and the GitHub repositories its remotes point at. */
+type Place = { folder: string; origin: string; others: string[] }
+
+async function placeOf(folder: string): Promise<Place> {
+  const place: Place = { folder, origin: '', others: [] }
   try {
-    const { stdout } = await runGit(['config', '--get', 'remote.origin.url'], {
+    const { stdout } = await runGit(['config', '-z', '--get-regexp', '^remote[.].*[.]url$'], {
       cwd: folder,
-      timeout: 4000,
+      timeoutMs: 4000,
     })
-    return repoOf(stdout)
-  } catch {
-    return null
-  }
+    for (const entry of stdout.split('\u0000')) {
+      const end = entry.indexOf('\n')
+      const repo = repoOf(entry.slice(end + 1))
+      if (!repo) continue
+      if (entry.slice(0, end) === 'remote.origin.url') place.origin = repo
+      else place.others.push(repo)
+    }
+  } catch {}
+  return place
+}
+
+/** What each repository is a fork of ('' when it is none), once GitHub has said. */
+const parents = new Map<string, string>()
+
+async function readParents(gh: Tool, repos: string[]) {
+  const asked = [...new Set(repos)].filter((repo) => repo && !parents.has(repo)).slice(0, 40)
+  if (!asked.length) return
+  const params = asked.map((_, at) => `$o${at}: String!, $n${at}: String!`).join(', ')
+  const each = asked.map(
+    (_, at) => `r${at}: repository(owner: $o${at}, name: $n${at}) { parent { nameWithOwner } }`,
+  )
+  const names = asked.flatMap((repo, at) => {
+    const [owner = '', name = ''] = repo.split('/')
+    return ['-f', `o${at}=${owner}`, '-f', `n${at}=${name}`]
+  })
+  const done = await runTool(
+    gh,
+    ['api', 'graphql', '-f', `query=query(${params}) { ${each.join(' ')} }`, ...names],
+    { timeout: 15_000 },
+  )
+  const data = dataOf(done) ?? {}
+  for (const [at, repo] of asked.entries())
+    if (data[`r${at}`] !== undefined)
+      parents.set(
+        repo,
+        str(fields(fields(data[`r${at}`])['parent'])['nameWithOwner']).toLowerCase(),
+      )
 }
 
 const SIGNED_OUT = /auth login|not logged|401|Bad credentials/i
@@ -137,24 +189,36 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
     if (SIGNED_OUT.test(said)) return { state: 'signed-out', prs: [] }
     return { state: 'failed', prs: [], error: lastLine(said) }
   }
+  /** The repository each one's branch is in: the pull request's own, or a fork. */
+  const heads = new Map<string, string>()
   const search = async (q: string, n: number) => {
     const done = await runTool(
       gh,
       ['api', 'graphql', '-f', `query=${QUERY}`, '-f', `q=${q}`, '-F', `n=${n}`],
       { timeout: 25_000 },
     )
-    if (done.code !== 0) throw new Error(lastLine(done.stderr) || 'gh failed')
-    const nodes = list(fields(fields(JSON.parse(done.stdout))['data'])['search'])
-    return nodes.flatMap((node) => prOf(node) ?? [])
+    const answer = dataOf(done)?.['search']
+    if (!answer) throw new Error(lastLine(done.stderr) || 'gh failed')
+    return list(answer).flatMap((node) => {
+      const pr = prOf(node)
+      if (!pr) return []
+      const from = str(fields(fields(node)['headRepository'])['nameWithOwner']).toLowerCase()
+      if (from) heads.set(pr.url, from)
+      return pr
+    })
   }
   try {
-    const [mine, reviewing, closed, repos] = await Promise.all([
+    const [mine, reviewing, reviewed, closed, places] = await Promise.all([
       search('is:pr is:open author:@me archived:false sort:updated-desc', 50),
       search('is:pr is:open review-requested:@me archived:false sort:updated-desc', 50),
+      // GitHub takes a request away with the review: without these, one just approved would be
+      // nowhere. The rest is worth showing without them.
+      search(
+        'is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc',
+        30,
+      ).catch((): PullRequest[] => []),
       search('is:pr is:closed author:@me archived:false sort:updated-desc', 15),
-      Promise.all(
-        folders.slice(0, 40).map(async (folder) => [folder, await repoOfFolder(folder)] as const),
-      ),
+      Promise.all(folders.slice(0, 40).map(placeOf)),
     ])
     const byUrl = new Map<string, PullRequest>()
     for (const pr of [...mine, ...closed]) byUrl.set(pr.url, { ...pr, mine: true })
@@ -162,11 +226,27 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
       const was = byUrl.get(pr.url)
       byUrl.set(pr.url, { ...(was ?? pr), reviewing: true })
     }
-    const folderOf = new Map<string, string>()
-    for (const [folder, repo] of repos) if (repo && !folderOf.has(repo)) folderOf.set(repo, folder)
+    for (const pr of reviewed) if (!byUrl.has(pr.url)) byUrl.set(pr.url, pr)
+    // Where one is opened here, the closest first: a folder of its repository, one with that as
+    // another remote, the fork it comes from, or any fork of its repository.
+    const placeFor = (pr: PullRequest) => {
+      const repo = pr.repo.toLowerCase()
+      const from = heads.get(pr.url)
+      return (
+        places.find((place) => place.origin === repo) ??
+        places.find((place) => place.others.includes(repo)) ??
+        places.find((place) => from !== undefined && place.origin === from) ??
+        places.find((place) => place.origin !== '' && parents.get(place.origin) === repo)
+      )
+    }
+    if ([...byUrl.values()].some((pr) => !placeFor(pr)))
+      await readParents(
+        gh,
+        places.map((place) => place.origin),
+      )
     const prs = [...byUrl.values()]
       .map((pr) => {
-        const folder = folderOf.get(pr.repo.toLowerCase())
+        const folder = placeFor(pr)?.folder
         return folder ? { ...pr, folder } : pr
       })
       .sort((a, b) => b.updated - a.updated)
@@ -176,26 +256,12 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   }
 }
 
-export async function checkoutPullRequest(cwd: string, repo: string, number: number) {
-  const gh = await locate('gh')
-  if (!gh) return 'The GitHub CLI isn’t installed.'
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(number) || number <= 0)
-    return 'That isn’t a pull request.'
-  const done = await runTool(gh, ['pr', 'checkout', String(number), '--repo', repo], {
-    cwd,
-    timeout: 60_000,
-    // gh runs git in the folder: neither its fsmonitor nor its hooks run on the checkout.
-    env: gitGuardEnvironment(gh.env),
-  })
-  return done.code === 0
-    ? null
-    : lastLine(done.stderr || done.stdout) || 'gh couldn’t check it out.'
-}
-
 const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      url body createdAt changedFiles mergeable
+      ${ROW}
+      body createdAt changedFiles mergeable
       commitCount: commits { totalCount }
       comments { totalCount }
       labels(first: 12) { nodes { name } }
@@ -204,7 +270,7 @@ const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
       reviewRequests(first: 20) {
         nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 40) } ... on Team { name } } }
       }
-      last: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 60) { nodes {
+      last: commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl startedAt completedAt
           checkSuite { workflowRun { workflow { name } } } }
@@ -301,7 +367,7 @@ const FILE_KIND: Record<string, PullRequestDetail['files'][number]['kind']> = {
 export async function pullRequestDetail(
   repo: string,
   number: number,
-): Promise<{ detail?: PullRequestDetail; error?: string }> {
+): Promise<{ detail?: PullRequestDetail; row?: PullRequest; error?: string }> {
   const gh = await locate('gh')
   if (!gh) return { error: 'The GitHub CLI isn’t installed.' }
   const match = /^([\w.-]+)\/([\w.-]+)$/.exec(repo)
@@ -323,18 +389,16 @@ export async function pullRequestDetail(
     ],
     { timeout: 25_000 },
   )
-  if (done.code !== 0) return { error: lastLine(done.stderr) || 'GitHub didn’t answer.' }
-  let node: Record<string, unknown>
-  try {
-    node = fields(fields(fields(JSON.parse(done.stdout))['data'])['repository'])[
-      'pullRequest'
-    ] as Record<string, unknown>
-  } catch {
-    return { error: 'GitHub’s answer couldn’t be read.' }
-  }
-  node = fields(node)
+  const data = dataOf(done) ?? {}
+  const node = fields(fields(data['repository'])['pullRequest'])
   const url = str(node['url'])
-  if (!url.startsWith('https://')) return { error: 'GitHub didn’t find it.' }
+  if (!url.startsWith('https://'))
+    return {
+      error:
+        done.code === 0
+          ? 'GitHub didn’t find it.'
+          : lastLine(done.stderr) || 'GitHub didn’t answer.',
+    }
 
   const reviews: PullRequestDetail['reviews'] = []
   for (const raw of list(node['latestReviews'])) {
@@ -354,13 +418,25 @@ export async function pullRequestDetail(
     reviews.push({ who, state: 'requested', ...(avatar ? { avatar } : {}) })
   }
 
-  const rollup = fields(fields(fields(list(node['last'])[0])['commit'])['statusCheckRollup'])
-  const checks = list(rollup['contexts'])
+  const rollup = rollupOf(node['last'])
+  const contexts = list(rollup['contexts'])
+  const checks = contexts
     .flatMap((raw) => checkOf(raw) ?? [])
     .sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state])
 
+  const viewer = str(fields(data['viewer'])['login'])
+  const row = prOf({ ...node, commits: node['last'] })
   const mergeable = str(node['mergeable'])
   return {
+    ...(row
+      ? {
+          row: {
+            ...row,
+            mine: viewer !== '' && row.author === viewer,
+            reviewing: reviews.some((one) => one.who === viewer && one.state === 'requested'),
+          },
+        }
+      : {}),
     detail: {
       url,
       body: bodyOf(str(node['body'])),
@@ -386,6 +462,11 @@ export async function pullRequestDetail(
       mergeable:
         mergeable === 'MERGEABLE' ? 'yes' : mergeable === 'CONFLICTING' ? 'conflicts' : 'unknown',
       checks,
+      checksTotal: Math.max(
+        checks.length,
+        (Number(fields(rollup['contexts'])['totalCount']) || 0) - (contexts.length - checks.length),
+      ),
+      rollup: checksWord(rollup['state']),
       reviews,
     },
   }

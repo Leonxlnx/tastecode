@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
@@ -37,12 +38,17 @@ const state = vi.hoisted(() => ({
   failGrokHistory: false,
   failHistoryService: false,
   historyRewritten: false,
+  importedHistory: new Set<string>(),
+  /** What happened since; undefined for more than one answer holds. */
+  historyTail: [] as unknown[] | undefined,
   historyReads: [] as number[],
   historyRefresh: Promise.resolve() as Promise<void>,
   historyChanged: new Set<string>(),
   /** The hooks the server gave the history service. */
   historyHooks: undefined as { changed: (threadIds: string[]) => void } | undefined,
   prewarmed: 0,
+  /** How often the last of the jobs a start leaves for later ran. */
+  startWorkDone: 0,
   recovered: 0,
   historyScans: new Map<string, Promise<void>>(),
   historyCopies: new Set<string>(),
@@ -54,12 +60,17 @@ const state = vi.hoisted(() => ({
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
+  finishDeletes: undefined as Promise<void> | undefined,
   closeError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
   usageHistoryCalls: [] as unknown[][],
   earlierChanges: new Map<string, unknown>(),
+  /** Where the server is told its database is. */
+  location: ':memory:',
+  /** What the messages of a chat attached. */
+  attached: new Map<string, string[]>(),
   accountsRoot: '',
   accountsChanged: (_provider: string) => {},
   credentials: new Map<string, string>(),
@@ -83,7 +94,7 @@ const state = vi.hoisted(() => ({
 const temporary: string[] = []
 
 // Exercise the real listener without opening user data or starting providers.
-vi.mock('./data-location.js', () => ({ storeLocation: () => ':memory:' }))
+vi.mock('./data-location.js', () => ({ storeLocation: () => state.location }))
 vi.mock('./data-lease.js', () => ({ acquireDataLease: () => () => undefined }))
 // The phone link key belongs in the system keychain, never in a test run's.
 vi.mock('./credentials.js', () => ({
@@ -96,7 +107,10 @@ vi.mock('./credentials.js', () => ({
   hasCredential: (reference: string) => state.credentials.has(reference),
   removeCredential: (reference: string) => state.credentials.delete(reference),
 }))
-vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
+vi.mock('@harness/proc/desktop-path', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@harness/proc/desktop-path')>()),
+  applyDesktopPath: () => undefined,
+}))
 vi.mock('./store.js', () => ({
   Store: class {
     #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
@@ -186,8 +200,12 @@ vi.mock('./store.js', () => ({
         ),
       )
     }
-    providerHistoryChangedAfter() {
-      return false
+    hasImportedHistory(threadId: string) {
+      return state.importedHistory.has(threadId)
+    }
+    unindexedHistories() {
+      state.startWorkDone += 1
+      return []
     }
     historyRewrittenAfter() {
       return state.historyRewritten
@@ -211,6 +229,12 @@ vi.mock('./store.js', () => ({
     renameThread(threadId: string) {
       state.renamed.push(threadId)
     }
+    threadAttachments(threadId: string) {
+      return state.attached.get(threadId) ?? []
+    }
+    unnamedAttachments(files: string[]) {
+      return files
+    }
     beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
       state.threads.delete(threadId)
       this.#runFlags.delete(threadId)
@@ -219,6 +243,15 @@ vi.mock('./store.js', () => ({
     async finishThreadDeletes() {
       state.deletesFinished.push([...state.handled])
       if (state.finishDeletesError) throw state.finishDeletesError
+      await state.finishDeletes
+    }
+    async removeReplacedImports() {
+      return 0
+    }
+    async cleanUpSupersededEvents() {}
+    async removeQueuedTurnLog() {}
+    reclaimUnusedSpace() {
+      return false
     }
     close() {
       this.#runFlags.clear()
@@ -256,6 +289,9 @@ vi.mock('./orchestrator.js', () => ({
       return { available: true, enabled: false, controlling: [] }
     }
     async protectStoredCheckpoints() {}
+    checkpointRelease() {
+      return async () => {}
+    }
     refreshLifecycle() {}
     async recoverWorktrees() {
       state.recovered += 1
@@ -272,14 +308,21 @@ vi.mock('./orchestrator.js', () => ({
     async history() {
       return state.historyEvents
     }
+    async historyHas(_threadId: string, test: (entry: unknown) => boolean) {
+      return state.historyEvents.some(test)
+    }
+    async historyAfter(_threadId: string, afterSeq: number) {
+      state.historyReads.push(afterSeq)
+      return state.historyTail
+    }
     queue() {
       return { items: state.queuedTurns, canSteer: false }
     }
     startingPrompts() {
       return state.startingPrompts
     }
-    async historyForResponse(_threadId: string, afterSeq: number) {
-      state.historyReads.push(afterSeq)
+    async historyForResponse() {
+      state.historyReads.push(0)
       return { events: [] }
     }
     async restoreCheckpoint() {
@@ -521,15 +564,15 @@ vi.mock('./provider-history.js', () => ({
     }
   },
 }))
-vi.mock('@harness/adapter-codex', () => ({ createCodexHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-claude-code', () => ({ createClaudeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-codex/history', () => ({ createCodexHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-claude-code/history', () => ({ createClaudeHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-antigravity/history', () => ({
   createAntigravityHistorySource: () => ({}),
 }))
-vi.mock('@harness/adapter-grok', () => ({
+vi.mock('@harness/adapter-grok/history', () => ({
   createGrokHistorySource: () => {
     if (state.failGrokHistory) throw new Error('grok history failed')
     return {}
@@ -578,7 +621,9 @@ afterEach(async () => {
   state.invalidated.length = 0
   state.failGrokHistory = false
   state.failHistoryService = false
+  state.historyTail = []
   state.historyRewritten = false
+  state.importedHistory.clear()
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
@@ -586,6 +631,7 @@ afterEach(async () => {
   state.historyElsewhere.clear()
   state.turnRunning = true
   state.prewarmed = 0
+  state.startWorkDone = 0
   state.recovered = 0
   state.historyScans.clear()
   state.historyCopies.clear()
@@ -594,6 +640,7 @@ afterEach(async () => {
   state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
+  state.finishDeletes = undefined
   state.closeError = undefined
   state.accountCalls.length = 0
   state.accountList = []
@@ -623,6 +670,9 @@ async function listen(accessToken?: string, instanceToken?: string) {
   if (!address || typeof address === 'string') throw new Error('Missing listener address')
   return { listener, port: address.port }
 }
+
+/** Background work begins a moment after the first window has what it asked for. */
+const backgroundWork = (done: () => void) => vi.waitFor(done, { timeout: 10_000 })
 
 /** The renderer's first request; background startup work waits for its answer. */
 async function askForProjects(port: number) {
@@ -1441,6 +1491,24 @@ describe('git writes in a chat checkout', () => {
     expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
   })
 
+  it('checks a pull request out only while no chat works in the folder', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'harness-checkout-rpc-'))
+    temporary.push(root)
+    // A folder that is gone: nothing here starts gh.
+    const gone = path.join(root, 'gone')
+    const { port } = await listen()
+    expect(
+      await call(port, 'pullRequests.checkout', {
+        path: gone,
+        repository: 'owner/app',
+        number: 7,
+      }),
+    ).toMatchObject({
+      error: { code: 'internal', message: `${gone} is gone (moved or deleted).` },
+    })
+    expect(state.idleCheckouts).toEqual([gone])
+  })
+
   it('commits, branches and pushes a worktree chat in its checkout, never in the project folder', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'harness-workspace-git-own-'))
     temporary.push(root)
@@ -1524,6 +1592,7 @@ describe('server shutdown', () => {
       finishHistory = resolve
     })
     await askForProjects((await listen()).port)
+    await backgroundWork(() => expect(state.historySources).toHaveLength(1))
     const closed = running!.close()
     running = undefined
     await new Promise((resolve) => setImmediate(resolve))
@@ -1554,6 +1623,42 @@ describe('attached images', () => {
       client.terminate()
     }
   }
+
+  it('keeps a picture beside the database, and removes it with its chat', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-'))
+    state.location = path.join(directory, 'tastecode.db')
+    const client = async (port: number, method: string, params: unknown) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}`)
+      try {
+        await once(socket, 'message')
+        const reply = once(socket, 'message')
+        socket.send(JSON.stringify({ id: 'ask', method, params }))
+        const [message] = await reply
+        return JSON.parse(String(message)) as { result?: { path?: string } }
+      } finally {
+        socket.terminate()
+      }
+    }
+    try {
+      const { port } = await listen()
+      const data = Buffer.from('png bytes').toString('base64')
+      const saved = await client(port, 'attachments.saveImage', { mimeType: 'image/png', data })
+      const file = saved.result!.path!
+      expect(path.dirname(file)).toBe(path.join(directory, 'attachments'))
+      expect(existsSync(file)).toBe(true)
+
+      state.threads.set('t', { projectPath: '/project', provider: 'codex' })
+      state.attached.set('t', [file])
+      expect(await client(port, 'thread.delete', { threadId: 't' })).toMatchObject({ result: {} })
+      expect(existsSync(file)).toBe(false)
+    } finally {
+      state.location = ':memory:'
+      state.attached.clear()
+      await running?.close()
+      running = undefined
+      await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
 
   it('reads an image the chat attached and nothing else', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'attached-'))
@@ -1713,19 +1818,18 @@ describe('paged history requests', () => {
     expect(state.read).toEqual(['t'])
   })
 
-  it('leaves the read state alone for a reader that only peeks', async () => {
+  it('leaves a chat unread that was only read ahead, by the page, its end or whole', async () => {
     state.historyPage.mockResolvedValue({
       events: [turn],
       page: { olderCursor: null, snapshotSeq: 7 },
     })
     const { port } = await listen()
-    expect(
-      await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } }),
-    ).toMatchObject({ result: { events: [turn] } })
-    expect(await history(port, { threadId: 't', peek: true, afterSeq: 7 })).toMatchObject({
-      result: { running: true },
-    })
+    await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } })
+    await history(port, { threadId: 't', peek: true, afterSeq: 7 })
+    await history(port, { threadId: 't', peek: true })
     expect(state.read).toEqual([])
+    await history(port, { threadId: 't' })
+    expect(state.read).toEqual(['t'])
   })
 
   it('keeps a turn running outside TasteCode open, and refuses to send to it or stop it', async () => {
@@ -1875,7 +1979,7 @@ describe('unavailable provider history', () => {
     try {
       // The first list read starts the background work, the history service with it.
       client.send(JSON.stringify({ id: 'list', method: 'projects.list', params: {} }))
-      await vi.waitFor(() => expect(state.historyHooks).toBeDefined())
+      await backgroundWork(() => expect(state.historyHooks).toBeDefined())
       const before = messages.filter((message) => message.channel === 'projects.changed').length
 
       state.historyHooks!.changed(['external:codex:found'])
@@ -2075,7 +2179,7 @@ describe('chat history during the first provider scan', () => {
     state.historyScans.set('claude-code', new Promise<void>((resolve) => (finishClaude = resolve)))
     const { port } = await listen()
     await askForProjects(port)
-    await vi.waitFor(() => expect(state.historySources).toHaveLength(1))
+    await backgroundWork(() => expect(state.historySources).toHaveLength(1))
     const viewer = await connect(port)
     const ask = (id: string, method: string, params: unknown) =>
       viewer.client.send(JSON.stringify({ id, method, params }))
@@ -2101,10 +2205,9 @@ describe('chat history during the first provider scan', () => {
     state.historyPage.mockResolvedValue(opened)
     const { port } = await listen()
     await askForProjects(port)
+    await backgroundWork(() => expect(state.startWorkDone).toBe(1))
     const reader = await connect(port)
     try {
-      // Let the already-resolved scan settle.
-      await new Promise((resolve) => setTimeout(resolve, 0))
       reader.client.send(
         JSON.stringify({
           id: 'local',
@@ -2130,21 +2233,61 @@ describe('background startup work', () => {
     expect([state.prewarmed, state.recovered]).toEqual([0, 0])
 
     await askForProjects(port)
-    await vi.waitFor(() => expect(state.historySources).toHaveLength(1))
+    await backgroundWork(() => expect(state.startWorkDone).toBe(1))
+    expect(state.historySources).toHaveLength(1)
     expect([state.prewarmed, state.recovered]).toEqual([1, 1])
 
     // Later clients do not start it again.
     await askForProjects(port)
+    await new Promise((resolve) => setTimeout(resolve, 700))
     expect(state.historySources).toHaveLength(1)
-    expect([state.prewarmed, state.recovered]).toEqual([1, 1])
+    expect([state.prewarmed, state.recovered, state.startWorkDone]).toEqual([1, 1, 1])
+  })
+
+  it('waits for the chat the window opens, and so does looking for agents', async () => {
+    let opened: (page: unknown) => void = () => {}
+    state.historyPage.mockReturnValue(new Promise((resolve) => (opened = resolve)))
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const replied: unknown[] = []
+    client.on('message', (message) => {
+      const { id } = JSON.parse(String(message)) as { id?: string }
+      if (id !== undefined) replied.push(id)
+    })
+    const ask = (id: string, method: string, params: unknown) =>
+      client.send(JSON.stringify({ id, method, params }))
+    try {
+      await once(client, 'open')
+      ask('chat', 'thread.history', { threadId: 'local', page: {} })
+      ask('agents', 'auth.status', { provider: 'claude-code' })
+      ask('projects', 'projects.list', {})
+      await vi.waitFor(() => expect(replied).toEqual(['projects']))
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      expect(state.prewarmed).toBe(0)
+      expect(replied).toEqual(['projects'])
+
+      opened({ events: [], page: { olderCursor: null, snapshotSeq: 0 } })
+      await vi.waitFor(() => expect(replied).toEqual(['projects', 'chat', 'agents']))
+      await backgroundWork(() => expect(state.prewarmed).toBe(1))
+    } finally {
+      client.terminate()
+    }
   })
 
   it('starts shortly after listening when no client asks', async () => {
     await listen()
     await new Promise((resolve) => setTimeout(resolve, 1_000))
     expect(state.historySources).toEqual([])
-    await vi.waitFor(() => expect(state.historySources).toHaveLength(1), { timeout: 2_000 })
+    await backgroundWork(() => expect(state.startWorkDone).toBe(1))
+    expect(state.historySources).toHaveLength(1)
     expect([state.prewarmed, state.recovered]).toEqual([1, 1])
+  })
+
+  it('gives the window of the desktop that started it time to come', async () => {
+    await listen(undefined, 'token')
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    expect([state.prewarmed, state.historySources]).toEqual([0, []])
   })
 
   it('starts at once for an imported chat, which needs the scan', async () => {
@@ -2250,6 +2393,8 @@ describe('checkpoint restores across clients', () => {
 
   it('resets an incremental history read whose cursor saw removed events', async () => {
     state.historyRewritten = true
+    const page = { olderCursor: 'older', snapshotSeq: 100 }
+    state.historyPage.mockResolvedValue({ events: [], page })
     const { port } = await listen()
     const reader = await connect(port)
     try {
@@ -2261,8 +2406,8 @@ describe('checkpoint restores across clients', () => {
         }),
       )
       await vi.waitFor(() => expect(reader.messages).toHaveLength(2))
-      expect(reader.messages[1]).toMatchObject({ id: 'history', result: { reset: true } })
-      expect(state.historyReads).toEqual([0])
+      expect(reader.messages[1]).toMatchObject({ id: 'history', result: { reset: true, page } })
+      expect(state.historyReads).toEqual([])
     } finally {
       reader.client.terminate()
     }
@@ -2375,7 +2520,7 @@ describe('chat deletes', () => {
       'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
-    // The reply comes after the store was asked to finish removing the chat's rows.
+    // By the reply the store was asked to remove the chat's rows.
     expect(
       state.deletesFinished.some((handled) =>
         handled.includes('orchestrator.forgetDeletedThread(t)'),
@@ -2396,6 +2541,20 @@ describe('chat deletes', () => {
     const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
     expect(calls).toEqual(['orchestrator.close(t)'])
   })
+
+  it('answers a delete without waiting for the rows of the chat', async () => {
+    // The rows of a chat of some gigabytes go for minutes. A window that waits two minutes for
+    // its answer brings the chat back, says that the delete failed, and connects anew.
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.finishDeletes = new Promise(() => {})
+    const { port } = await listen()
+    expect(await request(port, 'thread.delete', { threadId: 't' })).toEqual({
+      id: 'delete',
+      result: {},
+    })
+    expect(state.deletesFinished.at(-1)).toContain('orchestrator.forgetDeletedThread(t)')
+  })
+
   it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
     // The chat is gone for every reader after the hide; the rows are under a durable
     // mark and go at the next delete or start. Reporting a failure would ask for a

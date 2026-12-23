@@ -129,20 +129,19 @@ export function agentOf(id: AgentId): Agent | undefined {
   return agentsNow().agents.find((agent) => agent.id === id || sameSource(agent.id, id))
 }
 
-/** One of an agent's models by what you typed (`/model`): its id, its name, or a part of its
-    name or id that only it has. Case doesn't matter. */
-export function findModel(agent: Agent, typed: string) {
+/** An agent's models that what you typed (`/model`) could mean: the one with that id or name,
+    else every one with it in its name or id. Case doesn't matter. */
+export function modelsNamed(agent: Agent, typed: string) {
   const text = typed.trim().toLowerCase()
-  if (!text) return undefined
+  if (!text) return []
   const models = agent.models ?? []
   const exact = models.find(
     (model) => model.id.toLowerCase() === text || model.name.toLowerCase() === text,
   )
-  if (exact) return exact
-  const partly = models.filter(
+  if (exact) return [exact]
+  return models.filter(
     (model) => model.name.toLowerCase().includes(text) || model.id.toLowerCase().includes(text),
   )
-  return partly.length === 1 ? partly[0] : undefined
 }
 
 /** The model a new chat starts on: the first usable agent's own default. */
@@ -208,14 +207,14 @@ function standIn(id: string, agentId: AgentId, agent: Agent | undefined): Entry 
 export function startModel({ agents, known, complete } = agentsNow()): string {
   if (!known) return ''
   if (!complete) {
-    const used = savedRecent()[0]
+    const used = lastChatModel()
     const early = used
       ? entriesOf(usable(agents, true, false)).find((m) => m.id === used)
       : undefined
     return early?.id ?? ''
   }
   const ready = usable(agents, true)
-  const last = loadRecent()[0] ?? ''
+  const last = lastChatModel() ?? defaultModel()
   const parsed = parseModelKey(last)
   const own = parsed
     ? ready.find((one) => one.id === parsed.agent || sameSource(one.id, parsed.agent))
@@ -278,7 +277,34 @@ export function pinModel(id: string, on: boolean) {
   return next
 }
 
+const CHAT_KEY = 'yolren.models.chat'
+
+/** The model the chat box last picked: what the next new chat starts on. The recent ones hold
+    every picker's, a side chat's and a schedule's too. Until one is kept for itself, the
+    newest of those; undefined: none picked yet. */
+export function lastChatModel(): string | undefined {
+  let kept: string | null = null
+  try {
+    kept = localStorage.getItem(CHAT_KEY)
+  } catch {}
+  if (kept === null) return savedRecent()[0]
+  return parseModelKey(kept) ? kept : undefined
+}
+
+/** Keeps the model the chat box picked, for the chats after it. */
+export function rememberChatModel(id: string) {
+  try {
+    localStorage.setItem(CHAT_KEY, id)
+  } catch {}
+  return rememberModel(id)
+}
+
+/** Puts a model any picker picked before the recent ones. The chat box's own stays as it was. */
 export function rememberModel(id: string) {
+  try {
+    if (localStorage.getItem(CHAT_KEY) === null)
+      localStorage.setItem(CHAT_KEY, lastChatModel() ?? '')
+  } catch {}
   const next = [id, ...loadRecent().filter((other) => other !== id && other)].slice(0, RECENT_MAX)
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next))

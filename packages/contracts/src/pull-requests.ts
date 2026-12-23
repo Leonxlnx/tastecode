@@ -363,7 +363,20 @@ export const CheckoutPullRequestResultSchema = z
     repository: GitHubRepositoryNameSchema.optional(),
     /** The repository's default branch, which never gets a pull request of its own. */
     defaultBranch: z.string().min(1).optional(),
-    /** The branch's upstream, such as "origin/feature"; absent before the first push. */
+    /**
+     * Where a pull request from here goes when `repository` is a fork: the
+     * repository it was forked from. Absent when it is none, or not yet known.
+     */
+    target: z
+      .object({
+        repository: GitHubRepositoryNameSchema,
+        defaultBranch: z.string().min(1).optional(),
+      })
+      .optional(),
+    /**
+     * The branch's upstream, such as "origin/feature", or "owner:feature" for a
+     * fork checked out by its address; absent before the first push.
+     */
     upstream: z.string().min(1).optional(),
     /** Commits on the branch that its upstream does not have yet. */
     ahead: z.number().int().nonnegative().optional(),
@@ -395,6 +408,11 @@ export const PullRequestCreateSchema = z.object({
   body: z.string().max(1_000_000),
   /** Target branch. Absent means the repository's default branch. */
   base: BranchNameSchema.optional(),
+  /**
+   * The repository the user was told it opens in. Absent means the checkout's
+   * own. When it would go elsewhere (`target` above), nothing is opened.
+   */
+  repository: GitHubRepositoryNameSchema.optional(),
   draft: z.boolean(),
 })
 export type PullRequestCreate = z.infer<typeof PullRequestCreateSchema>

@@ -196,9 +196,32 @@ export const ItemSchema = z.object({
   subagent: SubagentSchema.optional(),
   /** Present on `notice`: what happened, for the renderer to word and mark. */
   notice: NoticeSchema.optional(),
+  /**
+   * Set on a step that `thread.history` sends shortened: the named fields hold their first
+   * and last part, and these are their whole lengths in characters. `thread.item` reads the
+   * step whole. Never stored, and never set on a live event.
+   */
+  shortened: z
+    .object({
+      text: z.number().int().positive().optional(),
+      command: z.number().int().positive().optional(),
+      /** Of `subagent.description` and `subagent.summary`. */
+      description: z.number().int().positive().optional(),
+      summary: z.number().int().positive().optional(),
+    })
+    .optional(),
   createdAt: z.number(),
 })
 export type Item = z.infer<typeof ItemSchema>
+
+/** One file of a change, with how many lines went in and out. */
+export const ChangedFileSchema = z.object({
+  path: z.string(),
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative(),
+  created: z.literal(true).optional(),
+})
+export type ChangedFile = z.infer<typeof ChangedFileSchema>
 
 /**
  * How an engine runs a turn that plans before anything is built. `native`: the engine's own
@@ -381,7 +404,19 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
    * per-file items because "what did it do to my repo" is a different question
    * from "what did it do next", and the answer must not be assembled by hand.
    */
-  z.object({ type: z.literal('diff.updated'), turnId: z.string(), diff: z.string() }),
+  z.object({
+    type: z.literal('diff.updated'),
+    turnId: z.string(),
+    diff: z.string(),
+    /**
+     * Set when `thread.history` sends the diff shortened to its first and last part: the
+     * whole length in characters, and every file of the whole diff. `thread.turnDiff` reads
+     * it whole. Never stored, and never set on a live event.
+     */
+    shortened: z
+      .object({ diff: z.number().int().positive(), files: z.array(ChangedFileSchema) })
+      .optional(),
+  }),
   z.object({ type: z.literal('approval.requested'), request: ApprovalRequestSchema }),
   /** Resolved — by the user, or because the turn ended without an answer. */
   z.object({

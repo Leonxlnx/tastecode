@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { CleanUpThread } from './clean-up-thread.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 import {
@@ -20,6 +21,8 @@ const roots: string[] = []
 beforeEach(() => {
   // Deletes stamp when a chat left its session; every copy gets the same time.
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  // Without its thread (clean-up-thread.test.ts) every turn runs here, where a test can hold it.
+  vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -275,7 +278,7 @@ it('deletes chats in bounded batches to the end state of one transaction', async
   expect(after.left_provider_sessions).toHaveLength(2)
 })
 
-it('hides a deleted chat from every reader from the first transaction on', () => {
+it('hides a deleted chat from every reader from the first transaction on', async () => {
   const { root, seeded, location } = prepare()
   const reference = path.join(root, 'reference.db')
   copyFileSync(seeded, reference)
@@ -287,16 +290,22 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
     count(location, `SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`),
   ).toBeGreaterThan(0)
 
-  const read = (store: Store, archive: string) => {
+  const read = async (store: Store, archive: string) => {
     store.exportHistory(path.join(root, archive))
-    const gone = ['gone', 'gone-agent-1', 'imported'].map((id) => ({
+    const readChat = async (id: string) => ({
       thread: store.thread(id),
       history: store.history(id),
-      rows: store.historyRowsBefore(id, Number.MAX_SAFE_INTEGER, { limit: 50 }),
+      rows: store.historyRowsFrom(
+        'newest',
+        id,
+        { from: 0, before: Number.MAX_SAFE_INTEGER },
+        { rows: 50, characters: 1_000_000 },
+      ),
+      ranges: store.historyRanges(id),
       carry: store.historyCarryBefore(id, Number.MAX_SAFE_INTEGER),
       indexed: store.historyIndexed(id),
       keys: store.historyKeyFirstSeqs(id, [`i:${id}-turn-0-user`, `t:${id}-turn-0`]),
-      local: store.localHistory(id),
+      local: await store.localHistory(id),
       lastSeq: store.lastSeq(id),
       replay: store.replaySnapshotBase(id),
       tail: store.tailReplaySnapshotForResponse(id),
@@ -305,7 +314,7 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       diff: store.turnDiff(id, `${id}-turn-99`),
       decision: store.diffDecision(id, `${id}-target`),
       completed: store.threadHasCompletedTurn(id),
-      changed: store.providerHistoryChangedAfter(id, 0),
+      rewritten: store.historyRewrittenAfter(id, 1),
       queued: store.queuedTurns(id),
       settings: store.threadSettings(id),
       approval: store.threadApproval(id),
@@ -313,7 +322,8 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       design: store.designRun(id),
       runs: store.subagents.ofParent(id),
       run: store.subagents.forThread(id),
-    }))
+    })
+    const gone = await Promise.all(['gone', 'gone-agent-1', 'imported'].map(readChat))
     return {
       gone,
       threads: store.threads().map(({ id }) => id),
@@ -330,14 +340,14 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       archive: readFileSync(path.join(root, archive), 'utf8').split('\n').slice(1).sort(),
     }
   }
-  const expected = read(atOnce, 'at-once.jsonl')
+  const expected = await read(atOnce, 'at-once.jsonl')
   expect(expected.search.results.map(({ threadId }) => threadId)).toContain('keep')
-  expect(read(staged, 'staged.jsonl')).toEqual(expected)
+  expect(await read(staged, 'staged.jsonl')).toEqual(expected)
   staged.close()
 
   // The mark is durable: a restart before the rows are gone still hides them.
   staged = new Store(location)
-  expect(read(staged, 'restarted.jsonl')).toEqual(expected)
+  expect(await read(staged, 'restarted.jsonl')).toEqual(expected)
   // Restart recovery sees no open turn of a deleted chat either.
   expect(staged.recoverInterruptedThreads()).toEqual(atOnce.recoverInterruptedThreads())
   staged.close()
@@ -345,6 +355,48 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
   // About 0.3 s on a quiet machine, but it builds and reads three databases synchronously and
   // ran past 20 s on a hosted Windows runner whose disk was busy. Speed is not what it proves.
 }, 60_000)
+
+it('deletes no more in one turn than a slow disk lets it', async () => {
+  const { location } = prepare(10)
+  const store = new Store(location)
+  const reader = new DatabaseSync(location)
+  const rows = reader.prepare(`SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`)
+  const events = () => Number((rows.get() as { n: number }).n)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  // Every look at the clock finds that five more milliseconds went by. The rows of a chat were
+  // counted, not timed: a thousand large ones were one transaction.
+  let clock = 0
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+  const removed: number[] = []
+  let before = events()
+  expect(before).toBeGreaterThan(40)
+  await store.finishThreadDeletes(async () => {
+    const left = events()
+    removed.push(before - left)
+    before = left
+  })
+  now.mockRestore()
+  expect(events()).toBe(0)
+  reader.close()
+  store.close()
+  expect(Math.max(...removed)).toBeLessThanOrEqual(2)
+})
+
+it('lets a person who deletes a chat wait for no clean-up of a start', async () => {
+  const { location } = prepare()
+  const store = new Store(location)
+  store.beginThreadDelete('gone', { keepSessionOut: true })
+  // While another chat streams, a pause of a start lasts up to two minutes.
+  const slow = vi.fn(() => new Promise<void>(() => {}))
+  smallTurns(40)
+  const cleaning = store.finishThreadDeletes(slow)
+  await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1))
+  store.beginThreadDelete('imported', { keepSessionOut: true })
+  await Promise.all([cleaning, store.finishThreadDeletes()])
+  expect(slow).toHaveBeenCalledTimes(1)
+  store.close()
+  expect(count(location, 'SELECT count(*) AS n FROM thread_deletions')).toBe(0)
+})
 
 it('resumes a delete that a quit interrupted', async () => {
   const { root, seeded, location } = prepare()
@@ -354,7 +406,13 @@ it('resumes a delete that a quit interrupted', async () => {
   const rows = () =>
     count(
       location,
-      `SELECT ${['events', 'recovery_lifecycles', 'user_submission_items', 'history_keys']
+      `SELECT ${[
+        'events',
+        'recovery_lifecycles',
+        'user_submission_items',
+        'history_keys',
+        'history_runs',
+      ]
         .map((table) => `(SELECT count(*) FROM ${table} WHERE thread_id = 'gone')`)
         .join(' + ')} AS n`,
     )
@@ -663,6 +721,7 @@ it('opens and deletes as one transaction when the delete marks cannot be created
   await store.finishThreadDeletes()
   expect(store.searchSessions({ query: 'searchable' }).results.length).toBeGreaterThan(0)
   expect(store.historyStorage().threads).toBe(1)
+  expect(store.unnamedAttachments(['/data/attachments/a.png'])).toHaveLength(1)
   store.exportHistory(path.join(root, 'export.jsonl'))
   store.close()
   warn.mockRestore()

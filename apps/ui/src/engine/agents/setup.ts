@@ -142,8 +142,11 @@ export type SetupService = {
   /** The agents service's emit, with each `agents.state`'s models marked as hidden or not
       and given the service tiers they declare. */
   decorate(emit: Emit): Emit
-  /** Reads the agents' install states again, as Read limits again asks. */
+  /** Reads the agents' install states again, so a tool installed by hand since stops reading as
+      not installed in Add agents and the welcome sheet. */
   refresh(): void
+  /** Looks for newer versions again; `refresh`: past what the server holds. */
+  readUpdates(refresh: boolean): void
 }
 
 export const isSetupMessage = (message: { type: string }): message is AgentsSetupClientMessage =>
@@ -324,12 +327,29 @@ export function createSetupService(deps: {
     say()
   }
 
-  async function readHidden() {
-    try {
-      setHidden((await connection.request('models.hidden', {})).keys)
-    } catch {
+  /** The kept list was read: until then `hidden` is only empty, not what the server keeps. */
+  let hiddenKnown = false
+  let hiddenRead: Promise<void> = Promise.resolve()
+
+  function readHidden() {
+    hiddenRead = connection.request('models.hidden', {}).then(
+      ({ keys }) => {
+        hiddenKnown = true
+        setHidden(keys)
+      },
       // An older server keeps none: every model shows.
-    }
+      () => undefined,
+    )
+    return hiddenRead
+  }
+
+  /** Whether the kept list is known, read again when the last read of it failed. */
+  async function knowHidden(): Promise<boolean> {
+    if (hiddenKnown) return true
+    const read = hiddenRead
+    await read
+    if (!hiddenKnown) await (hiddenRead === read ? readHidden() : hiddenRead)
+    return hiddenKnown
   }
 
   function setHidden(keys: readonly string[]) {
@@ -436,6 +456,9 @@ export function createSetupService(deps: {
   }
 
   async function hide(keys: readonly string[], on: boolean) {
+    // The server keeps the list it's sent whole: one made before its own was read would show
+    // every model hidden before.
+    if (!(await knowHidden())) return
     const next = new Set(hidden)
     for (const key of keys) {
       if (on) {
@@ -569,10 +592,15 @@ export function createSetupService(deps: {
         if (!ref || ref.agent || ref.connectionId) return
         // Nothing typed takes the account back to the label it would have had (the server
         // needs one), which goes unshown, so it goes by its address again.
-        const position = (roster.accounts?.(ref.provider) ?? []).findIndex(
-          (account) => account.id === incoming.account,
+        const others = (roster.accounts?.(ref.provider) ?? []).filter(
+          (account) => account.id !== incoming.account,
         )
-        const label = incoming.name.trim() || blankLabel(incoming.account, position)
+        const label =
+          incoming.name.trim() ||
+          blankLabel(
+            incoming.account,
+            others.map((account) => account.label),
+          )
         void done(incoming.id, async () => {
           await connection.request('accounts.rename', {
             provider: ref.provider,
@@ -640,7 +668,10 @@ export function createSetupService(deps: {
     rosterKeys = keys
     say()
   })
-  connection.on('models.hidden', ({ keys }) => setHidden(keys))
+  connection.on('models.hidden', ({ keys }) => {
+    hiddenKnown = true
+    setHidden(keys)
+  })
   connection.on('accounts.changed', () => {
     if (watching) void readFound()
   })
@@ -655,13 +686,16 @@ export function createSetupService(deps: {
   subscribeInstalls(follow)
   void readHidden()
 
-  /** Read limits again (\gents.refresh\ with \
-ow\): the agents' install states are read
-      again too, so one installed by hand since stops reading as not installed in Add agents
-      and the welcome sheet while its sheet shows its version. */
   const refresh = () => {
     if (watching) void readStatuses().catch(() => undefined)
   }
 
-  return { handle, decorate, refresh }
+  return {
+    handle,
+    decorate,
+    refresh,
+    readUpdates: (fresh) => {
+      if (watching) void readUpdates(fresh)
+    },
+  }
 }

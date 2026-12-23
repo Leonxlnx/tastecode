@@ -12,8 +12,8 @@
  * Focus stays on the sheet and a highlight sits on the row you're on (by pointer or
  * keys), as in the lab's dropdown; the settings button lights itself. Keys: ↑ ↓ Home End
  * move, → opens a row and ← closes it (or goes back to the row that opened it), Enter
- * picks, Escape or Tab closes the menu. It also closes on a click elsewhere or the window
- * losing focus or resizing. Styles: desktop.css.
+ * picks ("Use this account" is a row too), Escape or Tab closes the menu. It also closes on
+ * a click elsewhere or the window losing focus or resizing. Styles: desktop.css.
  *
  * The usage is real: every signed-in account of every agent (agents.ts), the one each
  * agent is using first; with nobody signed in, one row that opens Settings to connect.
@@ -30,8 +30,18 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { chooseAccount, logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import {
+  chooseAccount,
+  logoFor,
+  readLimits,
+  resets,
+  shortNameOf,
+  tightest,
+  useAgents,
+  useNow,
+} from './agents'
 import { openLink } from './chat/store'
+import { accountUnread } from './engine/agents/limits'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { faceOf, shownName, useMe } from './me'
 import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './icons'
@@ -46,6 +56,8 @@ const HELP = HELP_LINKS.map((link) => link.label)
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
 const HIGH = 80
+/** Before an account's key: the row that puts new chats on it. */
+const USE = 'use:'
 /** "Ctrl /" is wider than "⌘/", so the Windows and Linux menu is a little wider to fit the row. */
 export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
 const WIDTH = menuWidth(MAC)
@@ -87,7 +99,7 @@ export function ProfileMenu({
         key: `${agent.id}:${account.id}`,
         agent,
         account,
-        name: signedIn.length > 1 ? nameOf(agent, account).replace(/@.*$/, '') : agent.name,
+        name: signedIn.length > 1 ? shortNameOf(agent, account) : agent.name,
       }))
   })
   const [shown, setShown] = useState(open)
@@ -164,8 +176,12 @@ export function ProfileMenu({
       .filter((row) => !row.closest('.yl-acc:not([data-open])'))
       .map((row) => row.dataset['row'] ?? '')
 
-  const toggle = (key: string, to?: boolean) =>
-    setExpanded((all) => ({ ...all, [key]: to ?? !all[key] }))
+  const toggle = (key: string, to = !expanded[key]) => {
+    setExpanded((all) => ({ ...all, [key]: to }))
+    // A row that opens shows its account's limits, so those not read yet are read now.
+    const row = to && !expanded[key] ? usage.find((one) => one.key === key) : undefined
+    if (row && accountUnread(row.agent, row.account)) readLimits(row.agent.id, row.account.id)
+  }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const keys = reachable()
@@ -183,8 +199,13 @@ export function ProfileMenu({
     else if (e.key === 'ArrowLeft' && active !== null && opens) toggle(active, false)
     else if (e.key === 'ArrowLeft' && owner) setActive(owner)
     else if ((e.key === 'Enter' || e.key === ' ') && active !== null) {
+      const use = usage.find((one) => active === `${USE}${one.key}`)
       if (opens) toggle(active)
-      else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
+      else if (use) {
+        // The row goes once its account is the one in use: back to the account.
+        chooseAccount(use.agent.id, use.account.id)
+        setActive(use.key)
+      } else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
         onSettings(
           active === 'shortcuts' ? 'shortcuts' : active === 'connect' ? 'agents' : undefined,
@@ -332,6 +353,7 @@ export function ProfileMenu({
           const peak = tightest(account)?.percent
           // An agent that reports no plan limits has nothing to open.
           const opens = agent.can?.limits !== false
+          const use = `${USE}${key}`
           return [
             row(
               key,
@@ -395,7 +417,16 @@ export function ProfileMenu({
                   ) : (
                     <button
                       type="button"
-                      className="yl-usage__use yl-np__btn"
+                      id={`${id}-${use}`}
+                      data-row={use}
+                      data-in={key}
+                      data-active={active === use ? '' : undefined}
+                      className="yl-usage__use yl-np__btn yl-hov"
+                      role="menuitem"
+                      tabIndex={-1}
+                      onPointerEnter={() => setActive(use)}
+                      // The keys stay with the menu: this button goes once it's pressed.
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => chooseAccount(agent.id, account.id)}
                     >
                       Use this account

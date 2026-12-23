@@ -693,6 +693,13 @@ export function Profile({
     if (!editing) setDraft(me.name)
   }
 
+  /** The totals could not be read, and how often they were asked for by hand since. */
+  const [unread, setUnread] = useState(false)
+  const [tries, setTries] = useState(0)
+  const readAgain = () => {
+    setUnread(false)
+    setTries((was) => was + 1)
+  }
   const latest = chats.reduce((most, chat) => Math.max(most, chat.updated), 0)
   const mark = `${chats.length}:${latest}`
 
@@ -701,7 +708,9 @@ export function Profile({
     const timer = setTimeout(
       () =>
         void readStats().then((next) => {
-          if (live) setStats(next)
+          if (!live) return
+          setStats(next.stats)
+          setUnread(next.failed === true)
         }),
       keptStats() ? REREAD_MS : 0,
     )
@@ -709,7 +718,7 @@ export function Profile({
       live = false
       clearTimeout(timer)
     }
-  }, [mark])
+  }, [mark, tries])
 
   useEffect(() => {
     const tick = setInterval(() => setToday(keyOf(new Date())), 60_000)
@@ -794,6 +803,7 @@ export function Profile({
                   onChange={(e) => setDraft(e.target.value)}
                   onBlur={commit}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
                     if (e.key === 'Enter') nameField.current?.blur()
                     else if (e.key === 'Escape') {
                       e.preventDefault()
@@ -808,11 +818,13 @@ export function Profile({
                     ? [
                         since,
                         plural(stats.chats, 'chat'),
-                        `${plural(year.active, 'day')} active this year`,
+                        `${plural(year.active, 'day')} active in the last year`,
                       ]
                         .filter(Boolean)
                         .join(' · ')
-                    : 'Reading your chats…'}
+                    : unread
+                      ? 'Your totals could not be read.'
+                      : 'Reading your chats…'}
                 </p>
               </div>
             </div>
@@ -842,6 +854,11 @@ export function Profile({
           <section className="yl-prof__section">
             <div className="yl-prof__heading">
               <h2>Totals</h2>
+              {unread && (
+                <button type="button" className="yl-set__btn" onClick={readAgain}>
+                  Try again
+                </button>
+              )}
             </div>
             <Totals stats={stats} />
           </section>

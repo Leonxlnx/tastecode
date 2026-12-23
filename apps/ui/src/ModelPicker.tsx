@@ -189,6 +189,7 @@ export function ModelPicker({
   fromKeys,
   anchor,
   value,
+  tiers = false,
   onSelect,
   onClose,
 }: {
@@ -196,6 +197,8 @@ export function ModelPicker({
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
   value: string
+  /** What it picks for sends the tier with its messages: only then is there a Fast switch. */
+  tiers?: boolean
   onSelect: (id: string) => void
   onClose: (returnFocus: boolean) => void
 }) {
@@ -283,7 +286,7 @@ export function ModelPicker({
             : []),
         ]),
       ]
-  if (fastTierOf(value)) rows.push({ key: 'fast', kind: 'fast' })
+  if (tiers && fastTierOf(value)) rows.push({ key: 'fast', kind: 'fast' })
   rows.push({ key: 'connect', kind: 'connect' })
 
   useEffect(() => {
@@ -689,7 +692,11 @@ export function ModelPicker({
     else if (row.kind === 'provider') toggle(row.provider.id)
     else if (row.kind === 'older') toggleOlder(row.provider.id)
     else if (row.kind === 'fast') toggleFast()
-    else onClose(returnFocus)
+    else {
+      // Settings takes the focus, so the box doesn't get it back.
+      onClose(false)
+      askSettings('agents')
+    }
   }
 
   const hover = (key: string) => {
@@ -697,6 +704,7 @@ export function ModelPicker({
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return
     const keys = rows.map((row) => row.key)
     const at = active === null ? -1 : keys.indexOf(active)
     const row = at < 0 ? null : rows[at]!
@@ -974,17 +982,14 @@ export function ModelPicker({
 
         <div className="yl-dd__tray">
           <span ref={trayLight} className="yl-dd__hl" aria-hidden />
-          <FastRow value={value} onEnter={() => hover('fast')} />
+          {tiers && <FastRow value={value} onEnter={() => hover('fast')} />}
           <div
             id={`${id}-connect`}
             data-row="connect"
             className="yl-dd__item"
             role="button"
             onPointerEnter={() => hover('connect')}
-            onClick={() => {
-              onClose(false)
-              askSettings('agents')
-            }}
+            onClick={() => pick({ key: 'connect', kind: 'connect' }, false)}
           >
             <span className="yl-dd__icon">
               <PlusIcon />

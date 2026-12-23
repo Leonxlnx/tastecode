@@ -1185,6 +1185,24 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  * Method table. Adding a method means adding it here first — this object is the
  * single source of truth that the server routes against and the client calls.
  */
+/**
+ * How the `clientSubmissionId` of a message starts whose words another agent wrote and the
+ * user sends on, such as what a check found. A provider named in it is no wish of the user's.
+ */
+export const PASSED_ON_PREFIX = 'local:passed-on:'
+
+/**
+ * How the `clientSubmissionId` of a message starts that answers a form an agent drew in the
+ * chat: `Label: answer` lines, whose labels are the agent's words and whose answers the user's.
+ */
+export const FORM_REPLY_PREFIX = 'local:form-reply:'
+
+/** How the line ends that says where the code stands which the editor sends with a request. */
+export const EDITOR_PLACE_END = ' (selected in the editor), currently:'
+
+/** What stands before the files a message lists at its end, with the text of those pasted in. */
+export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
+
 /** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */
@@ -1786,6 +1804,19 @@ export const methods = {
     result: PullRequestCreateResultSchema,
   },
   /**
+   * Put a pull request's branch into a project folder (`gh pr checkout`), from
+   * a fork too. Refused while a chat works in that folder. `branch` is the
+   * local branch gh made or switched to. Older servers answer `unknown method`.
+   */
+  'pullRequests.checkout': {
+    params: z.object({
+      path: z.string().min(1),
+      repository: GitHubRepositoryNameSchema,
+      number: z.number().int().positive(),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Load a repository file or upload embedded as an image. The
    * renderer has no GitHub session, so the server fetches the bytes through
    * the authenticated CLI and private repositories render like public ones.
@@ -2006,6 +2037,17 @@ export const methods = {
       branch: z.string().min(1),
       remote: z.string().min(1),
     }),
+  },
+  /**
+   * Stop the commit or push that runs in the checkout, with every hook it
+   * started; that request then fails. `stopped` is false when none runs.
+   */
+  'workspace.stopWrites': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+    }),
+    result: z.object({ stopped: z.boolean() }),
   },
   /** `accountId` asks as that account, whose plan may offer other models. Absent means default. */
   'models.list': {
@@ -2362,7 +2404,11 @@ export const methods = {
   /**
    * Everything that has happened in a thread, so reopening it shows the
    * conversation rather than an empty pane. `afterSeq` asks only for the tail,
-   * which is what a client that fell behind needs.
+   * which is what a client that fell behind needs. A tail too long for one answer, or
+   * one behind a rewrite, is answered with `reset` and the newest page instead.
+   *
+   * Pages and tails send long steps shortened (`Item.shortened`, `diff.updated`'s
+   * `shortened`); `thread.item` and `thread.turnDiff` read one whole.
    */
   'thread.history': {
     params: z
@@ -2374,7 +2420,7 @@ export const methods = {
          * it does. A server that does not know it marks the chat read as before.
          */
         peek: z.boolean().optional(),
-        /** Opt in to complete-turn pages. Omit before for the newest page. */
+        /** Opt in to pages of the newest turns. Omit before for the newest page. */
         page: z
           .object({
             before: z.string().min(1).max(512).optional(),
@@ -2395,8 +2441,10 @@ export const methods = {
       /** Effective access mode used when this task resumes. */
       approval: ApprovalModeSchema.optional(),
       /** Absent on servers without paging. Cursors are opaque and thread-scoped.
-       * Pages contain whole turn lifecycles and assistant/tool pairs; a single
-       * oversized turn may exceed the normal page size. A rewrite invalidates
+       * Pages end between turns where they can. They are bounded by size as well as by
+       * turns, so a turn of many steps spans several pages; a page that begins inside a
+       * turn repeats that turn's `turn.started` first. An item whose rows lie on both
+       * sides of a cut is on both pages, whole on the newer one. A rewrite invalidates
        * cursors and returns reset instead of silently mixing history revisions.
        */
       page: z
@@ -2404,9 +2452,24 @@ export const methods = {
           olderCursor: z.string().min(1).max(512).nullable(),
           /** Stable upper bound used to reconcile live events during paging. */
           snapshotSeq: z.number().int().nonnegative(),
+          /**
+           * Set when the page begins inside a turn: that turn's prompt, if it has one. Its own
+           * place is on an older page; until that one is loaded it stands above everything shown.
+           */
+          opening: z.array(z.object({ seq: z.number(), event: DomainEventSchema })).optional(),
         })
         .optional(),
     }),
+  },
+  /** One step of a chat whole, as `thread.history` sent it shortened. */
+  'thread.item': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({ item: ItemSchema }),
+  },
+  /** A turn's whole diff, as `thread.history` sent it shortened. */
+  'thread.turnDiff': {
+    params: z.object({ threadId: z.string().min(1), turnId: z.string().min(1) }),
+    result: z.object({ diff: z.string() }),
   },
   /**
    * The sub-agents TasteCode started for a chat, newest first, including those
@@ -2683,10 +2746,18 @@ export const methods = {
     params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({}),
   },
-  /** Whether a session's private checkout holds work nobody has committed. */
+  /**
+   * Whether a session's private checkout holds work nobody has committed.
+   * `unchecked`: git could not say (it took too long, or failed), so `uncommitted`
+   * is true for safety, not because something was found.
+   */
   'thread.unsavedWork': {
     params: z.object({ threadId: z.string() }),
-    result: z.object({ isolated: z.boolean(), uncommitted: z.boolean() }),
+    result: z.object({
+      isolated: z.boolean(),
+      uncommitted: z.boolean(),
+      unchecked: z.literal(true).optional(),
+    }),
   },
   /**
    * Remove a session's private checkout. Fails when it holds uncommitted work
@@ -2729,9 +2800,16 @@ export const methods = {
     }),
     result: z.object({ group: RunGroupSchema }),
   },
-  /** The stored groups, newest first, each run with its state and result read now. */
+  /**
+   * The stored groups, newest first, each run with its state and result read now. With
+   * `groupIds`, only those and the groups a run of which works now: what a client that
+   * knows the rest asks while it waits for the runs.
+   */
   'runGroups.list': {
-    params: z.object({ projectPath: z.string().min(1).optional() }),
+    params: z.object({
+      projectPath: z.string().min(1).optional(),
+      groupIds: z.array(z.string().min(1)).max(1_000).optional(),
+    }),
     result: z.object({ groups: z.array(RunGroupSchema) }),
   },
   /**
@@ -2792,6 +2870,12 @@ export const methods = {
        * turn that runs it carries `plan` on its `turn.started`.
        */
       plan: z.boolean().optional(),
+      /**
+       * It carries on the work that was cut off. Where queued prompts wait for the user (after
+       * a Stop, at a plan limit, since a restart), it goes before them, and they follow it in
+       * their order. Anywhere else it takes its turn, as any prompt does.
+       */
+      ahead: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),
@@ -3274,6 +3358,11 @@ export const channels = {
   }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
+  /**
+   * Chats cannot be saved because the server's disk is full. It keeps what they said and saves
+   * it once there is space; sent again at most every few minutes. Older clients ignore it.
+   */
+  'storage.full': z.object({}),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */

@@ -1,16 +1,25 @@
-import { captureCli, spawnCli } from '@harness/proc/cli'
-import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+import { GitError, runGit } from '@harness/proc/git'
+import { linkOf, linkSettings, parseSettings } from './branch-link.js'
 import { ownershipRefusal } from './git-ownership.js'
-import { gitEnvironment } from './git-environment.js'
 
 const HEADS = 'refs/heads/'
 const READ_TIMEOUT_MS = 10_000
-// Commit hooks (formatters, lint-staged) and a credential helper's first
-// sign-in can take far longer than a read.
-const WRITE_TIMEOUT_MS = 120_000
+// Hooks run linters, tests and builds, and a first push can be gigabytes. The window waits a
+// little longer than each of these (timeoutOf in its transport.ts), so it hears the answer.
+/** A whole commit, staging included. */
+const COMMIT_TIMEOUT_MS = 10 * 60_000
+/** A push without a word: neither progress nor output of its hook. */
+const PUSH_QUIET_MS = 10 * 60_000
+const PUSH_TIMEOUT_MS = 60 * 60_000
 const OUTPUT_LIMIT = 4 * 1024 * 1024
-const ERROR_LINES = 4
-const ERROR_LENGTH = 600
+const ERROR_LINES = 20
+const ERROR_LENGTH = 2000
+/** Files named in one message. */
+const NAMES_SHOWN = 5
 
 export type GitCommandResult = { code: number; stdout: string; stderr: string }
 
@@ -18,45 +27,75 @@ export type GitCommandResult = { code: number; stdout: string; stderr: string }
 export type GitCommand = (
   cwd: string,
   args: string[],
-  options?: { stdin?: string; timeoutMs?: number; env?: Record<string, string | undefined> },
+  options?: {
+    stdin?: string
+    timeoutMs?: number
+    /** Also ended after this long without output. */
+    quietMs?: number
+    signal?: AbortSignal | undefined
+    env?: Record<string, string | undefined>
+    /** The user asked for this command, so the repository's hooks and settings apply. */
+    userAction?: boolean
+  },
 ) => Promise<GitCommandResult>
 
-/**
- * The environment for one git command: the server's own, `env` on top, where an
- * entry set to undefined removes that variable (names compared without case,
- * as Windows does).
- */
-function commandEnvironment(env: Record<string, string | undefined> = {}) {
-  const unset = Object.keys(env)
-    .filter((name) => env[name] === undefined)
-    .map((name) => name.toUpperCase())
-  const full = gitEnvironment({ ...env, GIT_TERMINAL_PROMPT: '0' })
-  if (unset.length === 0) return { env: full, replaceEnv: false }
-  // spawnCli would merge the server's environment back in, so hand it the whole one.
-  applyDesktopPath(full)
-  for (const name of Object.keys(full)) if (unset.includes(name.toUpperCase())) delete full[name]
-  return { env: full, replaceEnv: true }
-}
-
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
+  const { signal } = options
   try {
-    // A credential prompt has no terminal to answer it; fail instead of waiting.
-    const child = spawnCli('git', args, { cwd, ...commandEnvironment(options.env) })
-    const captured = captureCli(child, options.timeoutMs ?? READ_TIMEOUT_MS, OUTPUT_LIMIT)
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(options.stdin)
-    const { code, stdout, stderr } = await captured
-    return { code: code ?? -1, stdout, stderr }
+    signal?.throwIfAborted()
+    const { stdout, stderr } = await runGit(args, {
+      cwd,
+      timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
+      maxBuffer: OUTPUT_LIMIT,
+      stopAtExit: true,
+      ...(options.quietMs === undefined ? {} : { quietMs: options.quietMs }),
+      ...(signal ? { signal } : {}),
+      ...(options.stdin === undefined ? {} : { input: options.stdin }),
+      ...(options.env ? { env: options.env } : {}),
+      ...(options.userAction ? { userAction: true } : {}),
+    })
+    return { code: 0, stdout, stderr }
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
+    if (error instanceof GitError && typeof error.code === 'number')
+      return { code: error.code, stdout: error.stdout, stderr: error.stderr }
     return {
       code: -1,
       stdout: '',
-      stderr: /could not start/i.test(message)
-        ? 'Git could not start. Check that it is installed.'
-        : 'Git did not finish in time.',
+      stderr: signal?.aborted
+        ? STOPPED
+        : error instanceof GitError && error.code === 'ENOENT'
+          ? 'Git could not start. Check that it is installed.'
+          : 'Git did not finish in time.',
     }
   }
+}
+
+const STOPPED = 'Stopped.'
+
+/** The commits and pushes that run now, by their checkout. */
+const running = new Map<string, Set<AbortController>>()
+
+/** A commit or a push the user can stop. */
+export async function stoppable<T>(
+  cwd: string,
+  write: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const control = new AbortController()
+  const here = running.get(cwd) ?? new Set()
+  running.set(cwd, here.add(control))
+  try {
+    return await write(control.signal)
+  } finally {
+    here.delete(control)
+    if (here.size === 0) running.delete(cwd)
+  }
+}
+
+/** Stops what `stoppable` runs in the checkout; false when nothing does. */
+export function stopWrites(cwd: string): boolean {
+  const here = running.get(cwd)
+  for (const control of here ?? []) control.abort()
+  return here !== undefined
 }
 
 /**
@@ -71,6 +110,7 @@ export async function commitCheckout(
   cwd: string,
   request: { message: string; includeUntracked: boolean },
   git: GitCommand = runGitCommand,
+  signal?: AbortSignal,
 ): Promise<{ commit: string; branch?: string }> {
   const prefix = await git(cwd, ['rev-parse', '--show-prefix'])
   if (prefix.code !== 0) throw notACheckout(cwd, prefix)
@@ -78,24 +118,23 @@ export async function commitCheckout(
   // commits without one.
   const scope = prefix.stdout.trim() ? ['--', '.'] : []
 
-  // Staging would mark a conflicted file resolved with its markers still in it.
-  const unmerged = await git(cwd, ['diff', '--name-only', '--diff-filter=U'])
-  if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
-  if (unmerged.stdout.trim()) throw new Error('Resolve the merge conflicts before committing.')
+  await refuseConflicts(cwd, git)
 
+  const until = Date.now() + COMMIT_TIMEOUT_MS
+  const write = () => ({ timeoutMs: Math.max(1, until - Date.now()), userAction: true, signal })
   const staged = await git(
     cwd,
     ['add', request.includeUntracked ? '--all' : '--update', ...scope],
-    {
-      timeoutMs: WRITE_TIMEOUT_MS,
-    },
+    write(),
   )
+  if (staged.code === -1) throw await cutOff(cwd, staged, git)
   if (staged.code !== 0) throw gitError(staged, 'Git could not stage the changes.')
 
   const committed = await git(cwd, ['commit', '--quiet', '--file=-', ...scope], {
     stdin: request.message,
-    timeoutMs: WRITE_TIMEOUT_MS,
+    ...write(),
   })
+  if (committed.code === -1) throw await cutOff(cwd, committed, git)
   if (committed.code !== 0) {
     if (/nothing (?:added )?to commit|no changes added to commit/i.test(output(committed))) {
       throw new Error('There is nothing to commit.')
@@ -115,6 +154,79 @@ export async function commitCheckout(
   return { commit, ...(branch ? { branch } : {}) }
 }
 
+/** A git that was ended in the middle of its work can leave the index locked. */
+async function cutOff(cwd: string, result: GitCommandResult, git: GitCommand): Promise<Error> {
+  const { code, stdout } = await git(cwd, ['rev-parse', '--git-path', 'index.lock'])
+  const lock = path.resolve(cwd, stdout.trim())
+  return new Error(
+    code === 0 && existsSync(lock)
+      ? `${result.stderr}\nGit left ${lock} behind. Delete that file if git says the index is locked.`
+      : result.stderr,
+  )
+}
+
+/** The lines git puts around the two sides of a conflict; longer ones for one inside another. */
+const CONFLICT_MARK = /^(?:<{7,}|\|{7,}|>{7,})(?: |\r?$)/m
+
+/**
+ * Staging tells git that a file's conflict is settled. That is for the app to say only where
+ * the file shows it: both sides had it, git wrote its marks into it, and they are gone. Of a
+ * binary file, or one that a side deleted, staging would silently pick the version that
+ * happens to lie there.
+ */
+async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
+  const unmerged = await git(cwd, ['ls-files', '--unmerged', '-z', '--', ':/'])
+  if (unmerged.code !== 0) throw gitError(unmerged, 'Git could not read the changes.')
+  /** Each file with the sides of it that are ordinary files. */
+  const sides = new Map<string, string[]>()
+  for (const entry of unmerged.stdout.split('\0')) {
+    const [, mode, stage, name] = /^(\d+) [0-9a-f]+ (\d)\t([^]+)$/.exec(entry) ?? []
+    if (!name || !mode || !stage) continue
+    const known = sides.get(name) ?? []
+    sides.set(name, mode.startsWith('100') ? [...known, stage] : known)
+  }
+  if (sides.size === 0) return
+
+  // Files a .gitattributes keeps whole get no marks either.
+  const attributes = await git(cwd, ['check-attr', '--stdin', '-z', 'merge'], {
+    stdin: [...sides.keys()].map((name) => `${name}\0`).join(''),
+  })
+  const whole = new Set<string>()
+  const fields = attributes.stdout.split('\0')
+  for (let at = 0; at + 2 < fields.length; at += 3)
+    if (fields[at + 2] === 'unset' || fields[at + 2] === 'binary') whole.add(fields[at]!)
+
+  const marked: string[] = []
+  const unclear: string[] = []
+  for (const [name, stages] of sides) {
+    const bytes = await readFile(path.join(cwd, name)).catch(() => undefined)
+    if (bytes && CONFLICT_MARK.test(bytes.toString('latin1'))) marked.push(name)
+    else if (
+      !bytes ||
+      bytes.subarray(0, 8000).includes(0) ||
+      !(stages.includes('2') && stages.includes('3')) ||
+      whole.has(name)
+    )
+      unclear.push(name)
+  }
+  const lines = [
+    ...(marked.length
+      ? [`Resolve the merge conflicts before committing: ${namesOf(marked)}.`]
+      : []),
+    ...(unclear.length
+      ? [
+          `Git can’t tell which version to keep of ${namesOf(unclear)}. Choose one in a terminal with git add or git rm, then commit again.`,
+        ]
+      : []),
+  ]
+  if (lines.length) throw new Error(lines.join('\n'))
+}
+
+const namesOf = (names: string[]) =>
+  names.length > NAMES_SHOWN
+    ? `${names.slice(0, NAMES_SHOWN).join(', ')} and ${names.length - NAMES_SHOWN} more`
+    : names.join(', ')
+
 /**
  * Push the checked-out branch to a branch of the same name and track it.
  *
@@ -126,6 +238,7 @@ export async function commitCheckout(
 export async function pushCheckout(
   cwd: string,
   git: GitCommand = runGitCommand,
+  signal?: AbortSignal,
 ): Promise<{ branch: string; remote: string }> {
   const head = await git(cwd, ['symbolic-ref', '--quiet', 'HEAD'])
   if (head.code === 128 || head.code === -1) throw notACheckout(cwd, head)
@@ -133,13 +246,14 @@ export async function pushCheckout(
   const branch = branchOf(head)
   if (!branch) throw new Error('Check out a branch before pushing.')
 
-  const [tracking, remotes] = await Promise.all([
+  const [tracking, remotes, settings] = await Promise.all([
     git(cwd, [
       'for-each-ref',
       '--format=%(refname)%00%(push:remotename)%00%(upstream:remotename)',
       ref,
     ]),
     git(cwd, ['remote']),
+    git(cwd, linkSettings(branch)),
   ])
   const fields = tracking.stdout
     .split(/\r?\n/)
@@ -147,6 +261,25 @@ export async function pushCheckout(
     ?.split('\u0000')
   // HEAD names a branch with no commit yet.
   if (!fields) throw new Error('Commit something before pushing.')
+
+  const link = linkOf(parseSettings(settings.stdout), branch)
+  if (link.pull !== undefined) {
+    throw new Error(
+      `Only the author of pull request #${link.pull} can push to its branch. Start a new branch to push this work.`,
+    )
+  }
+  if (link.address !== undefined && link.branch !== undefined) {
+    // A fork's pull request, checked out here: its commits belong on the fork's branch, and the
+    // branch's settings, which gh wrote, already say so.
+    const name = link.repository ?? withoutCredentials(link.address)
+    const pushed = await git(
+      cwd,
+      ['push', '--progress', '--end-of-options', link.address, `${ref}:${HEADS}${link.branch}`],
+      { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
+    )
+    if (pushed.code !== 0) throw pushFailure(pushed, name)
+    return { branch, remote: name }
+  }
 
   const names = remotes.stdout
     .split(/\r?\n/)
@@ -165,18 +298,19 @@ export async function pushCheckout(
 
   const pushed = await git(
     cwd,
-    ['push', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
-    { timeoutMs: WRITE_TIMEOUT_MS },
+    ['push', '--progress', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
+    { timeoutMs: PUSH_TIMEOUT_MS, quietMs: PUSH_QUIET_MS, userAction: true, signal },
   )
-  if (pushed.code !== 0) {
-    if (/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)) {
-      throw new Error(
+  if (pushed.code !== 0) throw pushFailure(pushed, remote)
+  return { branch, remote }
+}
+
+function pushFailure(pushed: GitCommandResult, remote: string): Error {
+  return /\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)
+    ? new Error(
         `${remote} has commits this branch does not have. Pull them first, then push again.`,
       )
-    }
-    throw gitError(pushed, 'Git could not push the branch.')
-  }
-  return { branch, remote }
+    : gitError(pushed, 'Git could not push the branch.')
 }
 
 /**
@@ -212,7 +346,7 @@ export async function createCheckoutBranch(
   ])
   if (existing.code === 0) throw new Error(`A branch named ${name} already exists.`)
 
-  const switched = await git(cwd, ['switch', '--quiet', '--create', name])
+  const switched = await git(cwd, ['switch', '--quiet', '--create', name], { userAction: true })
   if (switched.code !== 0) throw gitError(switched, `Git could not start the branch ${name}.`)
   return { branch: name }
 }
@@ -231,14 +365,32 @@ function output(result: GitCommandResult): string {
   return `${result.stderr}\n${result.stdout}`
 }
 
-/** Git's own explanation, without hints, and never a credential embedded in a remote URL. */
+/** What git says of its work on the way, which explains no failure. */
+const PROGRESS =
+  /^(?:remote: )?(?:(?:Enumerating|Counting|Compressing|Writing) objects:|Resolving deltas:|Delta compression using|Total \d+ \(delta )/
+
+/**
+ * Git's own explanation, without hints and progress, and never a credential embedded in a
+ * remote URL. The end of a long one: a hook's output comes in the order of its work, so the
+ * reason it failed stands last.
+ */
 export function gitError(result: GitCommandResult, fallback: string): Error {
-  const lines = output(result)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !/^hint:/i.test(line) && !/^To \S+$/.test(line))
-  const text = withoutCredentials(lines.slice(0, ERROR_LINES).join('\n'))
-  return new Error(text.slice(0, ERROR_LENGTH) || fallback)
+  const lines = withoutCredentials(stripVTControlCharacters(`${result.stdout}\n${result.stderr}`))
+    .split('\n')
+    // A line that was written over shows as it ended.
+    .map((line) => line.trimEnd().split('\r').at(-1)!.trim())
+    .filter(
+      (line) => line && !/^hint:/i.test(line) && !/^To \S+$/.test(line) && !PROGRESS.test(line),
+    )
+  const kept: string[] = []
+  let room = ERROR_LENGTH
+  for (const line of lines.slice(-ERROR_LINES).reverse()) {
+    if (kept.length > 0 && line.length > room) break
+    kept.unshift(line.slice(0, ERROR_LENGTH))
+    room -= line.length + 1
+  }
+  if (kept.length < lines.length) kept.unshift('…')
+  return new Error(kept.join('\n') || fallback)
 }
 
 function withoutCredentials(text: string): string {

@@ -27,6 +27,12 @@ const message = (text: string): DomainEvent => ({
   },
 })
 
+/** The kept replay of the chat as it was at `seq`. */
+const replayAt = (from: Store, threadId: string, seq: number) => {
+  const base = from.replaySnapshotBase(threadId)
+  return base?.seq === seq ? base.entries : undefined
+}
+
 const userMessage = (id: string): DomainEvent => ({
   type: 'item.completed',
   item: {
@@ -432,6 +438,80 @@ describe('composer defaults', () => {
   })
 })
 
+describe('files attached to messages', () => {
+  const sent = (id: string, attachments: string[]): DomainEvent => {
+    const event = userMessage(id)
+    if (event.type !== 'item.completed') throw new Error('a message was expected')
+    return { ...event, item: { ...event.item, attachments } }
+  }
+
+  it('lists what a chat attached, and tells what no chat names any more', async () => {
+    store.addProject('/repo')
+    for (const id of ['one', 'two'])
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    store.append('one', sent('a', ['/data/attachments/a.png', '/data/attachments/b.png']))
+    store.append('one', userMessage('plain'))
+    store.enqueueQueuedTurn({
+      id: 'q',
+      threadId: 'one',
+      text: 'later',
+      attachments: ['/data/attachments/c.png'],
+      options: {},
+      createdAt: 1,
+    })
+    store.append('two', sent('d', ['/data/attachments/b.png']))
+
+    const attached = store.threadAttachments('one')
+    expect(attached.map((file) => path.basename(file))).toEqual(['a.png', 'b.png', 'c.png'])
+    expect(store.unnamedAttachments(attached)).toEqual([])
+    expect(store.threadAttachments('none')).toEqual([])
+
+    store.beginThreadDelete('one')
+    await store.finishThreadDeletes()
+    expect(store.unnamedAttachments(attached)).toEqual([
+      '/data/attachments/a.png',
+      '/data/attachments/c.png',
+    ])
+  })
+
+  it('counts a deleted chat as naming no file before its rows are removed', async () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'codex', title: 'one' })
+    store.append('one', sent('a', ['/data/attachments/a.png']))
+    const attached = store.threadAttachments('one')
+    expect(store.unnamedAttachments(attached)).toEqual([])
+
+    // The server asks right after this call; the rows go in batches later.
+    store.beginThreadDelete('one')
+    expect(store.unnamedAttachments(attached)).toEqual(['/data/attachments/a.png'])
+    await store.finishThreadDeletes()
+    expect(store.unnamedAttachments(attached)).toEqual(['/data/attachments/a.png'])
+  })
+
+  it('keeps a file of a deleted chat that a live chat names too', () => {
+    store.addProject('/repo')
+    for (const id of ['one', 'sent', 'waiting'])
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    const files = ['a.png', 'b.png', 'c.png'].map((name) => `/data/attachments/${name}`)
+    store.append('one', sent('a', files))
+    store.append('sent', sent('b', [files[1]!]))
+    store.enqueueQueuedTurn({
+      id: 'q',
+      threadId: 'waiting',
+      text: 'later',
+      attachments: [files[2]!],
+      options: {},
+      createdAt: 1,
+    })
+
+    store.beginThreadDelete('one')
+    expect(store.unnamedAttachments(files)).toEqual([files[0]])
+    // The last chat that names a file takes it along.
+    store.beginThreadDelete('sent')
+    expect(store.unnamedAttachments(files)).toEqual([files[0], files[1]])
+  })
+})
+
 describe('durable queued turns', () => {
   const queued = (id: string, text = 'Repeat this.') => ({
     id,
@@ -547,7 +627,7 @@ describe('durable queued turns', () => {
     }
   })
 
-  it('keeps no unread queue mutation log and drains one an older build wrote', () => {
+  it('keeps no unread queue mutation log and drains one an older build wrote', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-queued-log-'))
     const file = path.join(dir, 'harness.db')
     const logRows = () => {
@@ -575,11 +655,14 @@ describe('durable queued turns', () => {
         `INSERT INTO queued_turn_events (thread_id, queue_id, at, mutation, payload)
          VALUES ('thread-1', 'submission-a', 1, 'enqueue', '{}')`,
       )
-      for (let index = 0; index < 3; index += 1) insert.run()
+      for (let index = 0; index < 30; index += 1) insert.run()
       raw.close()
 
+      // It can be long: opening the store leaves it to the clean-ups after a start.
       const restarted = new Store(file)
       expect(restarted.queuedTurns('thread-1').map(({ id }) => id)).toEqual(['submission-b'])
+      expect(logRows()).toBe(30)
+      await restarted.removeQueuedTurnLog()
       restarted.close()
       expect(logRows()).toBe(0)
     } finally {
@@ -1030,7 +1113,7 @@ describe('recovering interrupted turns', () => {
 })
 
 describe('a database written by a newer build', () => {
-  it('skips stored events this build cannot read instead of denying the log', () => {
+  it('skips stored events this build cannot read instead of denying the log', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-forward-events-'))
     const file = path.join(dir, 'harness.db')
     const seeded = new Store(file)
@@ -1070,7 +1153,7 @@ describe('a database written by a newer build', () => {
       expect(reopened.history('mixed').map(({ event }) => event)).toEqual([
         message('before the unknown rows'),
       ])
-      expect(reopened.localHistory('mixed')).toEqual(reopened.history('mixed'))
+      expect(await reopened.localHistory('mixed')).toEqual(reopened.history('mixed'))
       // The unreadable row is skipped; the readable open turn still recovers.
       expect(reopened.recoverInterruptedThreads()).toEqual(['good'])
       // The tombstoned rows stay stored for a build that can read them.
@@ -1323,6 +1406,44 @@ describe('a database written by a newer build', () => {
       expect(reopened.diffDecisions('weird', ['hunk:1', 'hunk:missing'])).toEqual(new Map())
     } finally {
       reopened.close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('looks for side chats, and for chats without a last activity, only where some can be', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-start-'))
+    const file = path.join(dir, 'harness.db')
+    const seeded = new Store(file)
+    seeded.addProject('/repo')
+    seeded.addThread({ id: 'chat', projectPath: '/repo', provider: 'codex', title: 'Chat' })
+    seeded.close()
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    new Store(file).close()
+    const statements = exec.mock.calls.map(([sql]) => sql)
+    exec.mockRestore()
+    const raw = new DatabaseSync(file)
+    const plan = (sql: string) =>
+      raw
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map(({ detail }) => String(detail))
+        .join()
+    try {
+      // Both read every chat at every start.
+      expect(statements.filter((sql) => sql.startsWith('UPDATE threads'))).toEqual([])
+      expect(plan('SELECT id FROM threads WHERE ephemeral = 1')).toContain('threads_ephemeral')
+
+      // A build from before the column: its chats count from when they were made.
+      raw.exec(`UPDATE threads SET created_at = 77; DROP INDEX threads_inactive;
+                ALTER TABLE threads DROP COLUMN last_active_at`)
+    } finally {
+      raw.close()
+    }
+    const migrated = new Store(file)
+    try {
+      expect(migrated.thread('chat')?.lastActiveAt).toBe(77)
+    } finally {
+      migrated.close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
@@ -1689,6 +1810,24 @@ describe('threads', () => {
 
     expect(() => store.deleteThread('isolated')).toThrow('discard the isolated session checkout')
     expect(store.thread('isolated')).toBeDefined()
+  })
+
+  it('offers an archived chat that worked in another chat’s checkout for cleanup', () => {
+    const add = (id: string, worktreeBranch?: string) => {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        worktreePath: '/trees/isolated',
+        ...(worktreeBranch ? { worktreeBranch } : {}),
+      })
+      store.closeThread(id)
+    }
+    add('owner', 'harness/isolated')
+    add('beside')
+
+    expect(store.historyCleanupCandidates(Date.now() + 1000)).toEqual(['beside'])
   })
 
   it('lists newest first', () => {
@@ -2142,22 +2281,22 @@ describe('events', () => {
       // Still the same replay object: no reread or parse of the saved row.
       expect(seeded.tailReplaySnapshotForResponse('t1')).toBeUndefined()
       expect(seeded.replaySnapshotBase('t1')?.entries).toBe(snapshot)
-      expect(seeded.replaySnapshotAt('t1', seq)).toBe(snapshot)
-      expect(seeded.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
+      expect(replayAt(seeded, 't1', seq)).toBe(snapshot)
+      expect(replayAt(seeded, 't1', seq + 1)).toBeUndefined()
       seeded.close()
 
       const reopened = new Store(file)
-      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
+      expect(replayAt(reopened, 't1', seq)).toEqual(snapshot)
       expect(reopened.tailReplaySnapshotForResponse('t1')).toBeUndefined()
       reopened.saveRestoreUndo('t1', seq, 'commit')
-      expect(reopened.replaySnapshotAt('t1', seq)).toBeUndefined()
+      expect(replayAt(reopened, 't1', seq)).toBeUndefined()
       reopened.close()
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
 
-  it('keeps a replay over the cache budget alone while its older pages are read', () => {
+  it('keeps a replay over the cache budget alone while it is read', () => {
     vi.useFakeTimers()
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-oversized-'))
     const file = path.join(dir, 'replay.db')
@@ -2179,93 +2318,29 @@ describe('events', () => {
       seeded.saveReplaySnapshot('big', seq, big)
 
       // The same parsed replay for every page: no reread of its saved row.
-      expect(seeded.replaySnapshotAt('big', seq)).toBe(big)
+      expect(replayAt(seeded, 'big', seq)).toBe(big)
       seeded.append('big', message('two'))
-      expect(seeded.replaySnapshotAt('big', seq)).toBe(big)
-      expect(seeded.replaySnapshotAt('big', seq + 1)).toBeUndefined()
+      expect(replayAt(seeded, 'big', seq)).toBe(big)
+      expect(replayAt(seeded, 'big', seq + 1)).toBeUndefined()
       // It is kept alone: the small replay now comes from its saved row.
-      const smallAgain = seeded.replaySnapshotAt('small', smallSeq)
+      const smallAgain = replayAt(seeded, 'small', smallSeq)
       expect(smallAgain).toEqual(small)
       expect(smallAgain).not.toBe(small)
       // Keeping another replay evicted it; the saved row still serves it, equal.
-      const reread = seeded.replaySnapshotAt('big', seq)
+      const reread = replayAt(seeded, 'big', seq)
       expect(reread).toEqual(big)
       expect(reread).not.toBe(big)
 
       // Unread for the idle time, it goes; read before that, it stays.
       vi.advanceTimersByTime(30_000)
-      expect(seeded.replaySnapshotAt('big', seq)).toBe(reread)
+      expect(replayAt(seeded, 'big', seq)).toBe(reread)
       vi.advanceTimersByTime(130_000)
-      const afterIdle = seeded.replaySnapshotAt('big', seq)
+      const afterIdle = replayAt(seeded, 'big', seq)
       expect(afterIdle).toEqual(big)
       expect(afterIdle).not.toBe(reread)
     } finally {
       seeded.close()
       vi.useRealTimers()
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-    }
-  })
-
-  it('leaves a saved replay of another sequence unread when asked for an older page', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-at-other-'))
-    const file = path.join(dir, 'replay.db')
-    let open: Store | undefined
-    const close = () => {
-      open?.close()
-      open = undefined
-    }
-    const reopen = () => {
-      close()
-      open = new Store(file)
-      return open
-    }
-    try {
-      const seeded = reopen()
-      seeded.addProject('/repo', 'Repo')
-      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'codex', title: 'T' })
-      seeded.addThread({ id: 't2', projectPath: '/repo', provider: 'codex', title: 'T2' })
-      const seq = seeded.append('t1', message('one'))
-      const snapshot = [{ seq, event: message('x'.repeat(4096)) }]
-      seeded.saveReplaySnapshot('t1', seq, snapshot)
-      const malformedSeq = seeded.append('t2', message('two'))
-      close()
-      const raw = new DatabaseSync(file)
-      raw
-        .prepare('INSERT INTO thread_replay_snapshots (thread_id, seq, payload) VALUES (?, ?, ?)')
-        .run('t2', malformedSeq, '{not json')
-      raw.close()
-
-      const reopened = reopen()
-      const probe = new DatabaseSync(':memory:')
-      const statement = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
-        get: (...args: unknown[]) => unknown
-      }
-      probe.close()
-      const get = vi.spyOn(statement, 'get')
-      let missed: unknown
-      let readRows: unknown[]
-      try {
-        missed = reopened.replaySnapshotAt('t1', seq - 1)
-        readRows = get.mock.results.map((result) => result.value)
-      } finally {
-        get.mockRestore()
-      }
-      expect(missed).toBeUndefined()
-      // No saved payload crossed into JavaScript for a sequence it cannot serve.
-      const payloadCharacters = readRows.flatMap((row) =>
-        typeof row === 'object' && row && 'payload' in row ? [String(row.payload).length] : [],
-      )
-      expect(payloadCharacters).toEqual([])
-      expect(reopened.replaySnapshotAt('t1', seq + 1)).toBeUndefined()
-      expect(reopened.replaySnapshotAt('missing', seq)).toBeUndefined()
-      expect(reopened.replaySnapshotAt('t2', malformedSeq)).toBeUndefined()
-      // The exact sequence still reads, and the base still takes any saved sequence.
-      expect(reopened.replaySnapshotAt('t1', seq)).toEqual(snapshot)
-      const again = reopen()
-      expect(again.replaySnapshotAt('t1', seq - 1)).toBeUndefined()
-      expect(again.replaySnapshotBase('t1')).toEqual({ seq, entries: snapshot })
-    } finally {
-      close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
@@ -2529,6 +2604,7 @@ describe('events', () => {
       turnId: 'turn-1',
       diff: 'first patch',
     })
+    store.addCheckpoint({ threadId: 't1', seq: firstSeq, commit: 'abc', label: 'Before the rest' })
     store.append('t1', { type: 'diff.updated', turnId: 'turn-1', diff: 'final patch' })
     store.append('t1', { type: 'diff.updated', turnId: 'turn-2', diff: 'other patch' })
 

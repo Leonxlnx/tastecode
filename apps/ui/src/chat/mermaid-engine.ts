@@ -7,7 +7,8 @@
  * Nothing in a diagram's text may run or reach out: Mermaid runs with securityLevel strict
  * (labels as plain SVG text, no links, no click handlers) and the diagram can't change that
  * or the look from inside (`secure` below); what it hands back is cleaned once more here
- * (`clean`) before it is put into the page as elements, never as HTML.
+ * (`clean`) before it is put into the page as elements, never as HTML. A diagram that names
+ * something to load isn't drawn at all (`loadsSomething`).
  */
 import type { MermaidConfig } from 'mermaid'
 
@@ -342,6 +343,67 @@ export function protectLabels(source: string): string {
     .join('\n')
 }
 
+/**
+ * A diagram's text as Mermaid reads it (preprocessDiagram, its own patterns as of 11.17.2): the
+ * settings in front, every `%%{…}%%` and then the lines of comment taken out, in that order.
+ */
+const asMermaidReads = (source: string) =>
+  source
+    .replace(/\r\n?/g, '\n')
+    .replace(/^([^\S\n\r]*)-{3}\s*[\n\r](.*?)[\n\r]\1-{3}\s*[\n\r]+/s, '')
+    .replace(
+      /%{2}\{\s*(?:(\w+)\s*:|(\w+))\s*(?:(\w+)|((?:(?!\}%{2}).|\r?\n)*))?\s*(?:\}%{2})?/gi,
+      '',
+    )
+    .replace(/^[^\S\n]*%%(?!\{)[^\n]+\n?/gm, '')
+
+/** A style's text with its escapes read (`u\72l(` is `url(`). */
+const unescaped = (css: string) =>
+  css.replace(/\\(?:([\da-f]{1,6})\s?|(.))/gi, (_, code: string | undefined, char: string) => {
+    const point = code === undefined ? 0 : parseInt(code, 16)
+    return code === undefined ? char : point <= 0x10ffff ? String.fromCodePoint(point) : ''
+  })
+
+function loadedByCss(css: string): boolean {
+  if (/@import\b/i.test(css)) return true
+  for (const [, address] of css.matchAll(/\b(?:url|image-set)\(([^)]*)/gi))
+    if (/[:/\\]/.test(address!)) return true
+  return false
+}
+
+/** Whether a line has `mark` behind words that match: once through each line, however long. */
+const inLine = (text: string, words: RegExp, mark: string) =>
+  text.split('\n').some((line) => {
+    const at = line.search(words)
+    return at >= 0 && line.includes(mark, at)
+  })
+
+/**
+ * Whether a diagram asks for something to be loaded: a picture in a node (`A@{ img: "…" }`),
+ * an icon on a participant (`properties A: {"icon": "…"}`), a `url(…)` or `@import` in a style.
+ * Mermaid loads these while it draws, in the page and before `clean` sees the drawing, and the
+ * packaged page's policy lets a `file://host/…` picture through, which contacts that host.
+ * Such a diagram stays its source. A name can be written around (escapes in the node's YAML or
+ * in a style, a directive Mermaid takes out of the middle of a word), so those count as well.
+ * Looked for in the text as written and as Mermaid reads it, with any white space in a line
+ * taken for a space, as its grammars do.
+ */
+export function loadsSomething(source: string): boolean {
+  if (/\S[ \t]*%%\{/.test(source) && /@\{|\b(?:properties|classDef|style)\b/i.test(source))
+    return true
+  return [source, asMermaidReads(source)].some((text) =>
+    loadsIn(text.replace(/\r\n?/g, '\n').replace(/[^\S\n]/g, ' ')),
+  )
+}
+
+function loadsIn(text: string): boolean {
+  if (loadedByCss(text) || loadedByCss(unescaped(text))) return true
+  if (inLine(text, /\b(?:classDef|style|linkStyle|Update\w*Style)\b/i, '\\')) return true
+  if (text.includes('@{') && (/\bimg\b/i.test(text) || /\\(?:[xu]|\n)/i.test(text))) return true
+  // A statement needs no line of its own behind what closes one (`end`, an `accDescr {…}`).
+  return inLine(text, /(?:^|[;}]|\bend\b|\bsequenceDiagram\b) *properties\b/i, '{')
+}
+
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 /** Entities left as literal text in the drawing's labels, back to the characters they name. */
@@ -434,6 +496,10 @@ export function drawDiagram(
   const key = keyOf(look, source)
   const before = keptDiagram(look, source)
   if (before) return Promise.resolve(before)
+  if (loadsSomething(source)) {
+    keep(key, 'failed')
+    return Promise.resolve('failed')
+  }
   const job = turn.then(async (): Promise<SVGSVGElement | 'failed'> => {
     const again = keptDiagram(look, source)
     if (again) return again

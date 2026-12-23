@@ -190,6 +190,34 @@ describe('Cursor history', () => {
     expect(prompts).toEqual(['Fix the footer', '<system-instructions> is a tag I want explained'])
   })
 
+  it('reads the files TasteCode named at the end of a prompt as its attachments', async () => {
+    chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
+      context,
+      query('Read this\n\nAttached files:\n- E:\\work\\plan.md\n- /work/notes.txt'),
+      reply('Done.'),
+      query('Attached files:\n- /work/only.txt'),
+      reply('Read.'),
+      query('Make a list:\n\nAttached files:\n- the first\n- the second'),
+    ])
+    const source = createCursorHistorySource({ root })
+    const [listed] = await source.list()
+    expect(listed?.title).toBe('Read this')
+    const prompts = (await source.read(listed!)).flatMap((event) =>
+      event.type === 'item.completed' && event.item.role === 'user'
+        ? [{ text: event.item.text, attachments: event.item.attachments }]
+        : [],
+    )
+    expect(prompts).toEqual([
+      { text: 'Read this', attachments: ['E:\\work\\plan.md', '/work/notes.txt'] },
+      { text: '', attachments: ['/work/only.txt'] },
+      // Written by the user: no list of paths.
+      {
+        text: 'Make a list:\n\nAttached files:\n- the first\n- the second',
+        attachments: undefined,
+      },
+    ])
+  })
+
   it('dates the first prompt at the chat start, even in a store written to for weeks', async () => {
     chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [
       { role: 'system', content: 'You are…' },
@@ -210,7 +238,7 @@ describe('Cursor history', () => {
     chat('00ac17b7-53f0-4a02-bdae-eb25c8ab52af', [context, query('Fix the footer')])
     const [listed] = await createCursorHistorySource({ root }).list()
     // Readers before 2026-12-09 keyed a store by `<size>:<mtime>:<wal size>:<wal mtime>`.
-    expect(listed?.revision).toMatch(/^r2:/)
+    expect(listed?.revision).toMatch(/^r3:/)
   })
 
   it('resolves a chat TasteCode ran through Cursor to its session', () => {

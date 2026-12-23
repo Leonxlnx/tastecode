@@ -16,6 +16,8 @@ export type NewChatChoice = {
 }
 
 const NEW_CHAT_KEY = 'new-chat'
+/** A little over the ten minutes the computer gives git to write a private checkout. */
+export const CHECKOUT_TIMEOUT_MS = 11 * 60_000
 
 export function readNewChatChoice(): Partial<NewChatChoice> {
   return preferences.read<Partial<NewChatChoice>>(NEW_CHAT_KEY) ?? {}
@@ -59,7 +61,8 @@ export async function startChat(
       ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
       ...(choice.isolate ? { isolate: true } : {}),
     },
-    START_TIMEOUT_MS,
+    // Given up earlier, the chat and its checkout would stay on the computer without the prompt.
+    choice.isolate ? CHECKOUT_TIMEOUT_MS : START_TIMEOUT_MS,
   )
   // The computer keeps the chat's setup from here on; this only seeds the next new chat.
   rememberNewChatChoice(choice)

@@ -44,6 +44,9 @@ export type AgentCan = {
   /** It can plan first (`ChatSetup.plan`). Unlike the flags above, only `true` offers it: the
       two-agent host never ran a plan turn. */
   plan?: boolean
+  /** Shows a question before it acts, in the modes that promise one. False: it has no way to
+      ask, so it runs commands without a question in every mode. */
+  ask?: boolean
 }
 
 export type AgentExtras = {
@@ -62,6 +65,8 @@ export type AgentExtras = {
   login?: 'browser' | 'cli'
   /** Why it can't be used now, in words to show as they are. */
   problem?: string
+  /** Why the last account to be added could not be, until the next try. */
+  addProblem?: string
 }
 
 /** What an account carries beyond the two-agent host's fields. */

@@ -1,10 +1,15 @@
-import { execFile, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { promisify } from 'node:util'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
-import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { applyDesktopPath, applyTerminalLocale } from '@harness/proc/desktop-path'
+import { systemProgram } from '@harness/proc/locate'
+import {
+  ownedShell,
+  processTable,
+  type Processes,
+  type ProcessRow,
+} from '@harness/proc/terminal-processes'
 import { PRODUCT_NAME } from '@harness/contracts'
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 10_000
@@ -32,35 +37,6 @@ export type TerminalStatus = {
   exitCode: number | null
 }
 type SpawnPty = typeof NodePtySpawn
-/**
- * One POSIX process as `ps` reports it: its parent, process group, its
- * terminal's foreground group, its session, whether it leads that session, and
- * whether it has exited and only waits to be reaped.
- */
-type ProcessRow = {
-  pid: number
-  parent: number
-  group: number
-  foreground: number
-  /**
-   * Only ever compared. Linux prints the session id; macOS prints 0 for every
-   * process, so there the session re-check of a job guards nothing.
-   */
-  session: string
-  leader: boolean
-  zombie: boolean
-}
-/** Reads and signals POSIX processes; injectable so tests need no real job. */
-type Processes = {
-  /**
-   * These processes, read synchronously: a close has to learn which job holds
-   * the terminal before node-pty hangs it up.
-   */
-  inspect(pids: number[]): ProcessRow[]
-  /** Every process, or undefined when they cannot be listed. */
-  list(): Promise<ProcessRow[] | undefined>
-  signal(group: number, signal: NodeJS.Signals): void
-}
 type CloseStep = keyof typeof CLOSE_STEPS
 /** The foreground process group of a closed shell, and that shell's session. */
 type Job = { group: number; session: string }
@@ -70,7 +46,6 @@ const JOB_LEFT = {
   foreign: 'its group now holds another session',
   unreadable: 'its processes could not be listed',
 } satisfies Record<Exclude<JobState, 'ended'>, string>
-const execFileAsync = promisify(execFile)
 
 const require = createRequire(import.meta.url)
 let loadedSpawn: SpawnPty | undefined
@@ -685,15 +660,6 @@ export class TerminalManager {
   }
 }
 
-/** The shell behind a PTY, only when this server forked it as a session leader. */
-function ownedShell(rows: ProcessRow[], pid: number): ProcessRow | undefined {
-  const shell = rows.find((row) => row.pid === pid)
-  // A stale or foreign pid must never become authority to signal a group.
-  return shell?.leader && shell.parent === globalThis.process.pid && shell.group === pid
-    ? shell
-    : undefined
-}
-
 async function settleAll(waiters: Iterable<Promise<void>>, message: string): Promise<void> {
   const results = await Promise.allSettled(waiters)
   const errors = results
@@ -702,74 +668,8 @@ async function settleAll(waiters: Iterable<Promise<void>>, message: string): Pro
   if (errors.length > 0) throw new AggregateError(errors, message)
 }
 
-// One -o per column: BSD ps on macOS takes everything after the first `=` as
-// that column's header, so `-o pid=,ppid=` would print one column.
-const PS_COLUMNS = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'sess=', 'stat='].flatMap((column) => [
-  '-o',
-  column,
-])
-
-/**
- * Windows has no process groups to escalate: closing a ConPTY makes node-pty
- * terminate every process attached to that console.
- */
-const processTable: Processes = {
-  inspect(pids) {
-    if (globalThis.process.platform === 'win32' || pids.length === 0) return []
-    const result = spawnSync('ps', [...PS_COLUMNS, '-p', pids.join(',')], {
-      encoding: 'utf8',
-      timeout: 1_000,
-    })
-    return result.error ? [] : processRows(result.stdout)
-  },
-  async list() {
-    try {
-      const { stdout } = await execFileAsync('ps', ['-A', ...PS_COLUMNS], {
-        encoding: 'utf8',
-        timeout: 1_000,
-        maxBuffer: 4 * 1024 * 1024,
-      })
-      return processRows(stdout)
-    } catch {
-      return undefined
-    }
-  },
-  signal(group, signal) {
-    try {
-      globalThis.process.kill(-group, signal)
-    } catch (error) {
-      if (errorCode(error) !== 'ESRCH') throw error
-    }
-  },
-}
-
-function processRows(stdout: string): ProcessRow[] {
-  return stdout.split('\n').flatMap((line) => {
-    const fields = line.trim().split(/\s+/)
-    if (fields.length !== 6) return []
-    const [pid, parent, group, foreground] = fields.slice(0, 4).map(Number)
-    const [session = '', state = ''] = fields.slice(4)
-    if (![pid, parent, group, foreground].every(Number.isInteger)) return []
-    return [
-      {
-        pid: pid!,
-        parent: parent!,
-        group: group!,
-        foreground: foreground!,
-        session,
-        leader: state.includes('s'),
-        zombie: state.startsWith('Z'),
-      },
-    ]
-  })
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function errorCode(error: unknown): unknown {
-  return typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
 }
 
 function isFolder(folder: string): boolean {
@@ -780,7 +680,8 @@ export function platformShell(
   platform: NodeJS.Platform = globalThis.process.platform,
   environment: NodeJS.ProcessEnv = globalThis.process.env,
 ): string {
-  if (platform === 'win32') return environment['ComSpec'] ?? environment['COMSPEC'] ?? 'cmd.exe'
+  if (platform === 'win32')
+    return environment['ComSpec'] ?? environment['COMSPEC'] ?? systemProgram('cmd')
   return environment['SHELL'] ?? '/bin/sh'
 }
 
@@ -794,5 +695,6 @@ export function terminalEnvironment(
     TERM_PROGRAM: PRODUCT_NAME,
   }
   applyDesktopPath(env)
+  applyTerminalLocale(env)
   return env
 }

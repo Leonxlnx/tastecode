@@ -7,9 +7,13 @@ export type DesktopMessage =
   | { type: 'stopComputerUse' }
   /** It shows (or cannot show) the computer-use pill for the server's notice `seq`. */
   | { type: 'computerUseShown'; seq: number; shown: boolean }
+  /** It ended the terminals of the server's request `seq` (desktop-terminals.ts). */
+  | { type: 'terminalsEnded'; seq: number }
 
 /** Mirrored in apps/desktop/src/server-supervisor.ts. */
 export const COMPUTER_USE_SHOWN_MESSAGE = 'harness:computerUseShown'
+/** Mirrored in apps/desktop/src/server-supervisor.ts. */
+export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
 
 const hasExactly = (value: object, keys: string[]) =>
   Reflect.ownKeys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key))
@@ -33,5 +37,12 @@ export function desktopMessage(value: unknown): DesktopMessage | undefined {
     typeof value.shown === 'boolean'
   )
     return { type: 'computerUseShown', seq: value.seq as number, shown: value.shown }
+  if (
+    value.type === TERMINALS_ENDED_MESSAGE &&
+    hasExactly(value, ['type', 'seq']) &&
+    'seq' in value &&
+    Number.isSafeInteger(value.seq)
+  )
+    return { type: 'terminalsEnded', seq: value.seq as number }
   return undefined
 }

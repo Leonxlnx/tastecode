@@ -31,7 +31,9 @@ afterEach(() => {
 
 describe('Pull requests that couldn’t be read', () => {
   it('has Try again inside the card, with the text', async () => {
-    await act(async () => root.render(<PullRequests onChat={() => {}} onSettings={() => {}} />))
+    await act(async () =>
+      root.render(<PullRequests active onChat={() => {}} onSettings={() => {}} />),
+    )
     await act(async () => {})
     const card = host.querySelector('.yl-prs__askcard')!
     expect(card.textContent).toContain('couldn’t be read')

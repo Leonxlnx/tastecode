@@ -28,6 +28,10 @@ class FakeHost implements HostChild {
   onExit(listener: (code: number) => void): void {
     this.exits.push(listener)
   }
+  answer: (message: unknown) => void = () => {}
+  onMessage(listener: (message: unknown) => void): void {
+    this.answer = listener
+  }
   exit(code: number): void {
     for (const listener of this.exits.splice(0)) listener(code)
   }
@@ -172,6 +176,75 @@ describe('LuneriHost restart', () => {
     vi.advanceTimersByTime(250)
     expect(hosts).toHaveLength(3)
     expect(onGaveUp).not.toHaveBeenCalled()
+  })
+})
+
+describe('LuneriHost that gave up', () => {
+  async function gaveUp() {
+    const made = setup()
+    const page = new FakePage(1)
+    made.supervisor.connect(page)
+    for (let exits = 0; exits <= 5; exits += 1) {
+      made.hosts.at(-1)!.exit(1)
+      await vi.advanceTimersByTimeAsync(3_000)
+    }
+    expect(made.hosts).toHaveLength(6)
+    return { ...made, page, ports: page.received.length }
+  }
+
+  it('starts again for every page once the person asks for it', async () => {
+    const { supervisor, hosts, page, ports } = await gaveUp()
+    supervisor.restart()
+    supervisor.restart()
+    expect(hosts).toHaveLength(7)
+    expect(page.received).toHaveLength(ports + 1)
+    expect(page.received.at(-1)).toHaveLength(1)
+    // It has its restarts back.
+    hosts.at(-1)!.exit(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(hosts).toHaveLength(8)
+  })
+
+  it('tells every page when it stays stopped, and starts for one that asks again', async () => {
+    const { supervisor, hosts, page, ports } = await gaveUp()
+    supervisor.leaveStopped()
+    expect(page.received).toHaveLength(ports + 1)
+    expect(page.received.at(-1)).toEqual([])
+    supervisor.connect(page)
+    expect(hosts).toHaveLength(7)
+    supervisor.leaveStopped()
+    expect(page.received).toHaveLength(ports + 2)
+  })
+})
+
+describe('LuneriHost terminals', () => {
+  it('ends the terminals of a folder and waits until they are gone', async () => {
+    const { supervisor, hosts } = setup()
+    supervisor.start()
+    const ended = vi.fn()
+    const waiting = supervisor.endTerminals('/trees/a').then(ended)
+    expect(hosts[0]!.messages.at(-1)!.message).toEqual({
+      type: 'endTerminals',
+      folder: '/trees/a',
+      seq: 1,
+    })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ended).not.toHaveBeenCalled()
+    hosts[0]!.answer({ type: 'answer', seq: 1, value: true })
+    await waiting
+  })
+
+  it('does not wait for a host that is gone or says nothing', async () => {
+    const { supervisor, hosts } = setup()
+    await supervisor.endTerminals('/trees/a')
+    supervisor.start()
+    const crashed = supervisor.endTerminals('/trees/a')
+    hosts[0]!.exit(1)
+    await crashed
+    await vi.advanceTimersByTimeAsync(250)
+    const silent = supervisor.endTerminals('/trees/a')
+    await vi.advanceTimersByTimeAsync(7_000)
+    await silent
   })
 })
 

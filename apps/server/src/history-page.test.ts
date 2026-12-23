@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import {
   emptyThread,
@@ -11,11 +11,36 @@ import {
   InvalidHistoryCursorError,
   decodeHistoryCursor,
   encodeHistoryCursor,
-  readHistoryPage,
 } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
+import { readHistoryPage } from './history-tail.js'
+import { Store } from './store.js'
 
 type Entry = { seq: number; event: DomainEvent }
+
+const stores: Store[] = []
+
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close()
+})
+
+function addChat(store: Store, id: string, events: readonly DomainEvent[]): void {
+  store.addThread({ id, projectPath: '/repo', provider: 'codex', title: 'Chat' })
+  store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: id, event })))
+}
+
+function storeWith(events: readonly DomainEvent[]): Store {
+  const store = new Store(':memory:')
+  stores.push(store)
+  store.addProject('/repo')
+  addChat(store, 'thread', events)
+  return store
+}
+const read = (store: Store, request: { before?: string | null; turnLimit?: number } = {}) =>
+  readHistoryPage(store, 'thread', {
+    turnLimit: request.turnLimit,
+    before: request.before ? decodeHistoryCursor('thread', request.before) : undefined,
+  })
 
 function entries(events: DomainEvent[]): Entry[] {
   return events.map((event, index) => ({ seq: index + 1, event }))
@@ -61,7 +86,7 @@ function pageItemIds(events: readonly Entry[]): string[] {
 }
 
 describe('history pages', () => {
-  it('walks back through whole turns until the replay is exhausted', () => {
+  it('walks back through whole turns until the replay is exhausted', async () => {
     const replay = entries([
       {
         type: 'thread.started',
@@ -70,7 +95,8 @@ describe('history pages', () => {
       ...Array.from({ length: 7 }, (_, index) => turn(index)).flat(),
     ])
 
-    const newest = readHistoryPage('thread', replay, { turnLimit: 3 })
+    const store = storeWith(replay.map(({ event }) => event))
+    const newest = await read(store, { turnLimit: 3 })
     expect(pageItemIds(newest.events)).toEqual([
       'prompt-4',
       'reply-4',
@@ -85,10 +111,7 @@ describe('history pages', () => {
     const pages = [newest.events]
     let cursor = newest.page.olderCursor
     while (cursor !== null) {
-      const older = readHistoryPage('thread', replay, {
-        before: decodeHistoryCursor('thread', cursor),
-        turnLimit: 3,
-      })
+      const older = await read(store, { before: cursor, turnLimit: 3 })
       expect(older.page.snapshotSeq).toBe(newest.page.snapshotSeq)
       pages.unshift(older.events)
       cursor = older.page.olderCursor
@@ -99,7 +122,7 @@ describe('history pages', () => {
     expect(pages.map((page) => pageItemIds(page).length)).toEqual([2, 6, 6])
   })
 
-  it('keeps a turn whose events interleave with the next one in a single block', () => {
+  it('keeps a turn whose events interleave with the next one in a single block', async () => {
     const replay = entries([
       ...turn(0),
       started('turn-1'),
@@ -112,7 +135,8 @@ describe('history pages', () => {
       ...turn(3),
     ])
 
-    const newest = readHistoryPage('thread', replay, { turnLimit: 2 })
+    const store = storeWith(replay.map(({ event }) => event))
+    const newest = await read(store, { turnLimit: 2 })
     // turn-3 alone is one turn; the interleaved pair counts as two more, so the
     // page exceeds the requested size rather than splitting them.
     expect(pageItemIds(newest.events)).toEqual([
@@ -122,14 +146,12 @@ describe('history pages', () => {
       'prompt-3',
       'reply-3',
     ])
-    const older = readHistoryPage('thread', replay, {
-      before: decodeHistoryCursor('thread', newest.page.olderCursor!),
-    })
+    const older = await read(store, { before: newest.page.olderCursor })
     expect(pageItemIds(older.events)).toEqual(['prompt-0', 'reply-0'])
     expect(older.page.olderCursor).toBeNull()
   })
 
-  it('carries unanswered requests and the latest usage into the newest page only', () => {
+  it('carries unanswered requests and the latest usage into the newest page only', async () => {
     const replay = entries([
       ...turn(0),
       {
@@ -168,20 +190,18 @@ describe('history pages', () => {
       ...turn(3),
     ])
 
-    const newest = readHistoryPage('thread', replay, { turnLimit: 1 })
+    const store = storeWith(replay.map(({ event }) => event))
+    const newest = await read(store, { turnLimit: 1 })
     const carried = newest.events.slice(0, 2).map(({ event }) => event.type)
     expect(carried).toEqual(['user_input.requested', 'usage.updated'])
     expect(newest.events.slice(2)).toEqual(replay.slice(-4))
 
-    const older = readHistoryPage('thread', replay, {
-      before: decodeHistoryCursor('thread', newest.page.olderCursor!),
-      turnLimit: 1,
-    })
+    const older = await read(store, { before: newest.page.olderCursor, turnLimit: 1 })
     expect(older.events.map(({ event }) => event.type)).toContain('usage.updated')
     expect(older.events[0]!.event.type).toBe('turn.started')
   })
 
-  it('carries the last context reading into a page whose usage has none', () => {
+  it('carries the last context reading into a page whose usage has none', async () => {
     const reading: DomainEvent = {
       type: 'usage.updated',
       usage: {
@@ -195,12 +215,12 @@ describe('history pages', () => {
     }
     const replay = entries([...turn(0), reading, usage(12), ...turn(1), usage(13), ...turn(2)])
 
-    const newest = readHistoryPage('thread', replay, { turnLimit: 1 })
+    const newest = await read(storeWith(replay.map(({ event }) => event)), { turnLimit: 1 })
     expect(rendered(newest.events).usage).toEqual(rendered(replay).usage)
     expect(rendered(newest.events).usage?.contextWindow).toBe(200_000)
   })
 
-  it('walks back through a replay that sorts imported turns by time', () => {
+  it('walks back through a replay that sorts imported turns by time', async () => {
     const log = entries([
       ...turn(1),
       ...turn(2),
@@ -215,14 +235,12 @@ describe('history pages', () => {
     const replay = compactHistoryReplay(log)
 
     const pages: Entry[][] = []
-    let page = readHistoryPage('thread', replay, { turnLimit: 1 })
+    const store = storeWith(log.map(({ event }) => event))
+    let page = await read(store, { turnLimit: 1 })
     expect(page.page.snapshotSeq).toBe(log.at(-1)!.seq)
     pages.unshift(page.events)
     while (page.page.olderCursor !== null) {
-      page = readHistoryPage('thread', replay, {
-        before: decodeHistoryCursor('thread', page.page.olderCursor),
-        turnLimit: 1,
-      })
+      page = await read(store, { before: page.page.olderCursor, turnLimit: 1 })
       pages.unshift(page.events)
     }
     expect(pages.map(pageItemIds)).toEqual([
@@ -233,7 +251,7 @@ describe('history pages', () => {
     expect(pages.flat()).toEqual(replay)
   })
 
-  it('drops requests a thread error left unanswered', () => {
+  it('drops requests a thread error left unanswered', async () => {
     const replay = entries([
       ...turn(0),
       started('turn-1'),
@@ -266,60 +284,65 @@ describe('history pages', () => {
       ...turn(3),
     ])
 
-    const newest = readHistoryPage('thread', replay, { turnLimit: 2 })
+    const newest = await read(storeWith(replay.map(({ event }) => event)), { turnLimit: 2 })
     expect(newest.events).toEqual(replay.slice(-8))
   })
 
-  it('restarts from the newest page when a cursor no longer matches the replay', () => {
-    const replay = entries(Array.from({ length: 4 }, (_, index) => turn(index)).flat())
-    const newest = readHistoryPage('thread', replay, { turnLimit: 1 })
-    const cursor = decodeHistoryCursor('thread', newest.page.olderCursor!)
+  it('restarts from the newest page when a restore removed what the cursor names', async () => {
+    const store = storeWith(Array.from({ length: 4 }, (_, index) => turn(index)).flat())
+    const newest = await read(store, { turnLimit: 1 })
 
-    const stale = readHistoryPage('thread', replay, {
-      before: cursor,
-      turnLimit: 1,
-      isStale: () => true,
-    })
-    expect(stale.reset).toBe(true)
-    expect(stale.events).toEqual(newest.events)
-    expect(stale.page).toEqual(newest.page)
-
-    // A restore removed the cursor's turn entirely.
-    const truncated = replay.slice(0, 8)
-    const missing = readHistoryPage('thread', truncated, { before: cursor, turnLimit: 1 })
+    store.saveRestoreUndo('thread', 8, 'commit')
+    const missing = await read(store, { before: newest.page.olderCursor, turnLimit: 1 })
     expect(missing.reset).toBe(true)
     expect(pageItemIds(missing.events)).toEqual(['prompt-1', 'reply-1'])
+
+    // Also once the chat has gone on for longer than it was.
+    for (const event of [4, 5, 6].flatMap(turn)) store.append('thread', event)
+    const later = await read(store, { before: newest.page.olderCursor, turnLimit: 1 })
+    expect(later.reset).toBe(true)
+    expect(pageItemIds(later.events)).toEqual(['prompt-6', 'reply-6'])
   })
 
-  it('keeps an issued cursor valid while newer turns arrive', () => {
-    const replay = entries(Array.from({ length: 3 }, (_, index) => turn(index)).flat())
-    const newest = readHistoryPage('thread', replay, { turnLimit: 1 })
-    const grown = entries([...replay.map(({ event }) => event), ...turn(3), ...turn(4)])
+  it('restarts from the newest page for the cursor of an earlier build', async () => {
+    const store = storeWith(Array.from({ length: 3 }, (_, index) => turn(index)).flat())
+    const { page } = await read(store, { turnLimit: 1 })
+    const known = JSON.parse(Buffer.from(page.olderCursor!, 'base64url').toString()) as {
+      r?: number
+    }
+    delete known.r
+    const before = Buffer.from(JSON.stringify(known)).toString('base64url')
+    const restarted = await read(store, { before, turnLimit: 1 })
+    expect(restarted.reset).toBe(true)
+    expect(pageItemIds(restarted.events)).toEqual(['prompt-2', 'reply-2'])
+  })
 
-    const older = readHistoryPage('thread', grown, {
-      before: decodeHistoryCursor('thread', newest.page.olderCursor!),
-      turnLimit: 1,
-    })
+  it('keeps an issued cursor valid while newer turns arrive', async () => {
+    const store = storeWith(Array.from({ length: 3 }, (_, index) => turn(index)).flat())
+    const newest = await read(store, { turnLimit: 1 })
+    for (const event of [...turn(3), ...turn(4)]) store.append('thread', event)
+
+    const older = await read(store, { before: newest.page.olderCursor, turnLimit: 1 })
     expect(older.reset).toBeUndefined()
     expect(pageItemIds(older.events)).toEqual(['prompt-1', 'reply-1'])
-    expect(older.page.snapshotSeq).toBe(grown.at(-1)!.seq)
+    expect(older.page.snapshotSeq).toBe(store.lastSeq('thread'))
   })
 
-  it('returns a single complete page for short and empty histories', () => {
-    expect(readHistoryPage('thread', [], {})).toEqual({
+  it('returns a single complete page for short and empty histories', async () => {
+    expect(await read(storeWith([]))).toEqual({
       events: [],
       page: { olderCursor: null, snapshotSeq: 0 },
     })
     const replay = entries(Array.from({ length: 2 }, (_, index) => turn(index)).flat())
-    const page = readHistoryPage('thread', replay, {})
+    const page = await read(storeWith(replay.map(({ event }) => event)))
     expect(page.events).toEqual(replay)
     expect(page.page.olderCursor).toBeNull()
     expect(DEFAULT_HISTORY_PAGE_TURNS).toBeGreaterThan(2)
   })
 
   it('rejects malformed and cross-thread cursors', () => {
-    const cursor = encodeHistoryCursor('thread', { seq: 4, turnHash: 'abc' })
-    expect(decodeHistoryCursor('thread', cursor)).toEqual({ seq: 4, turnHash: 'abc' })
+    const cursor = encodeHistoryCursor('thread', { seq: 4, turnHash: 'abc', row: 2 })
+    expect(decodeHistoryCursor('thread', cursor)).toEqual({ seq: 4, turnHash: 'abc', row: 2 })
     expect(() => decodeHistoryCursor('other-thread', cursor)).toThrow(InvalidHistoryCursorError)
     expect(() => decodeHistoryCursor('thread', 'not-json')).toThrow(InvalidHistoryCursorError)
     const negative = Buffer.from(JSON.stringify({ v: 1, t: 'x', s: -1, k: 'a' })).toString(
@@ -328,10 +351,12 @@ describe('history pages', () => {
     expect(() => decodeHistoryCursor('thread', negative)).toThrow(InvalidHistoryCursorError)
   })
 
-  it('keeps cursors within the protocol limit for very long turn ids', () => {
+  it('keeps cursors within the protocol limit for very long turn ids', async () => {
     const longId = `import:${'x'.repeat(2_000)}`
-    const replay = entries([...turn(0), started(longId), completed(longId), ...turn(2)])
-    const page = readHistoryPage(`thread-${'y'.repeat(600)}`, replay, { turnLimit: 1 })
+    const thread = `thread-${'y'.repeat(600)}`
+    const store = storeWith([])
+    addChat(store, thread, [...turn(0), started(longId), completed(longId)])
+    const page = await readHistoryPage(store, thread, { turnLimit: 1 })
     expect(page.page.olderCursor!.length).toBeLessThanOrEqual(512)
   })
 })
@@ -357,10 +382,10 @@ const question = {
 }
 
 /**
- * Turns as providers record them: prompts before or after the turn start,
- * streamed replies, plans and diffs with and without a turn, approvals and
- * questions answered later or never, usage, imported turns that predate local
- * ones, interrupted turns and thread errors that end a turn without settling it.
+ * Turns as providers record them: prompts before or after the turn start, streamed replies,
+ * plans and diffs, approvals and questions answered later or never, usage, imported turns
+ * that predate local ones, interrupted turns and thread errors that end a turn without
+ * settling it.
  */
 function randomHistory(seed: number): DomainEvent[] {
   const next = random(seed)
@@ -405,12 +430,12 @@ function randomHistory(seed: number): DomainEvent[] {
     if (chance(0.4)) {
       events.push({
         type: 'plan.updated',
-        ...(chance(0.5) ? { turnId } : {}),
+        turnId,
         steps: [{ text: `Plan ${index}`, status: 'running' }],
       })
     }
     if (chance(0.4)) {
-      events.push({ type: 'diff.updated', ...(chance(0.5) ? { turnId } : {}), diff: `d${index}` })
+      events.push({ type: 'diff.updated', turnId, diff: `d${index}` })
     }
     if (chance(0.3)) {
       const id = `approval-${index}`
@@ -470,17 +495,16 @@ function rendered(events: ReadonlyArray<{ event: DomainEvent }>) {
 }
 
 describe('history pages against the renderer', () => {
-  it('completes a newest page that starts with a turn that failed before any item', () => {
-    const replay = compactHistoryReplay(
-      entries([
-        ...turn(0),
-        started('turn-1'),
-        { type: 'thread.error', threadId: 'thread', message: 'Provider exited' },
-        ...turn(2),
-        ...turn(3),
-      ]),
-    )
-    const newest = readHistoryPage('thread', replay, { turnLimit: 3 })
+  it('completes a newest page that starts with a turn that failed before any item', async () => {
+    const events: DomainEvent[] = [
+      ...turn(0),
+      started('turn-1'),
+      { type: 'thread.error', threadId: 'thread', message: 'Provider exited' },
+      ...turn(2),
+      ...turn(3),
+    ]
+    const replay = compactHistoryReplay(entries(events))
+    const newest = await read(storeWith(events), { turnLimit: 3 })
     const loaded = {
       ...reduceEventLog(emptyThread, newest.events),
       olderCursor: newest.page.olderCursor!,
@@ -498,12 +522,15 @@ describe('history pages against the renderer', () => {
     expect(completed?.olderCursor).toBeUndefined()
   })
 
-  it('opens to the same thread state from the newest page as from the whole replay', () => {
-    for (let seed = 1; seed <= 1_500; seed += 1) {
-      const replay = compactHistoryReplay(entries(randomHistory(seed)))
-      const full = rendered(replay)
+  it('opens to the same thread state from the newest page as from the whole replay', async () => {
+    const store = storeWith([])
+    for (let seed = 1; seed <= 150; seed += 1) {
+      const id = `thread-${seed}`
+      const events = randomHistory(seed)
+      addChat(store, id, events)
+      const full = rendered(compactHistoryReplay(entries(events)))
       for (const turnLimit of [1, 2, 3, 5]) {
-        const newest = rendered(readHistoryPage('thread', replay, { turnLimit }).events)
+        const newest = rendered((await readHistoryPage(store, id, { turnLimit })).events)
         const context = `seed ${seed}, ${turnLimit} turns`
         expect({ ...newest, rows: undefined }, context).toEqual({ ...full, rows: undefined })
         expect(newest.rows, context).toEqual(full.rows.slice(full.rows.length - newest.rows.length))

@@ -737,6 +737,10 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
       row.expanded.toggle()
     }
     let opening = part == nil ? row.expanded : row.openRuns.contains(part!)
+    if opening, let part {
+      // Of a long step the row has only a part; the rest comes as a change of the row.
+      model.send(["type": "thread.openPart", "threadId": store.id, "row": key, "part": part])
+    }
     let layout = RowLayouts.make(
       row.row, ui: RowUI(expanded: row.expanded, openRuns: row.openRuns), width: width, style: style,
       images: imageSizes(), scale: scale)

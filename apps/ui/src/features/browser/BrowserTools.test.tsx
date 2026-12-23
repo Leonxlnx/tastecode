@@ -6,13 +6,14 @@ import {
   downloadStatus,
   Downloads,
   FindBar,
+  FullScreenNote,
   nextZoom,
   useBrowserKeys,
   useBrowserPageState,
   ZoomLevel,
   type PageView,
 } from './BrowserTools'
-import type { BrowserDownload, BrowserKey } from './shell'
+import { dismissDownload, type BrowserDownload, type BrowserKey } from './shell'
 
 // The panel's Tool button, without the rest of the panel module (which starts the window's
 // demo engine and leaves its timers running after the test).
@@ -107,6 +108,38 @@ describe('the page zoom', () => {
   })
 })
 
+describe('a page that fills the window', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('says how to leave it, for a few seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const page = document.createElement('div')
+    let full: Element | null = null
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full })
+    const said: (boolean | undefined)[] = []
+    HTMLElement.prototype.togglePopover = (on) => {
+      said.push(on as boolean)
+      return on === true
+    }
+    const change = (to: Element | null) => {
+      full = to
+      act(() => void document.dispatchEvent(new Event('fullscreenchange')))
+    }
+    act(() => root.render(<FullScreenNote view={{ current: page }} />))
+    expect(host.textContent).toBe('Press Esc to leave full screen')
+    // Something of the app's own in full screen is none of its business.
+    change(document.body)
+    expect(said).toEqual([false])
+    change(page)
+    expect(said).toEqual([false, true])
+    act(() => void vi.advanceTimersByTime(5_000))
+    expect(said).toEqual([false, true, false])
+    change(null)
+    expect(said.at(-1)).toBe(false)
+    Reflect.deleteProperty(document, 'fullscreenElement')
+  })
+})
+
 describe('keys pressed inside the page', () => {
   function Keys({ guest, onKey }: { guest: number | null; onKey: (key: BrowserKey) => void }) {
     useBrowserKeys(guest, onKey)
@@ -176,9 +209,19 @@ describe('find in page', () => {
     el.stopFindInPage = vi.fn()
     return el
   }
-  function Find({ el, onClose }: { el: PageView; onClose: () => void }) {
+  function Find({
+    el,
+    onClose,
+    open = true,
+    ask = 1,
+  }: {
+    el: PageView
+    onClose: () => void
+    open?: boolean
+    ask?: number
+  }) {
     const view = useRef<PageView | null>(el)
-    return <FindBar view={view} open ask={1} onClose={onClose} />
+    return <FindBar view={view} open={open} ask={ask} onClose={onClose} />
   }
   const type = (field: HTMLInputElement, value: string) => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -217,6 +260,32 @@ describe('find in page', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('searches again for the word left in the field when it is opened again', () => {
+    const el = page()
+    const show = (open: boolean, ask: number) =>
+      act(() => root.render(<Find el={el} onClose={vi.fn()} open={open} ask={ask} />))
+    show(true, 1)
+    const field = host.querySelector('input')!
+    const enter = (key: string) =>
+      act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    act(() => type(field, 'total'))
+    enter('Escape')
+    show(false, 1)
+    vi.mocked(el.findInPage).mockClear()
+    show(true, 2)
+    expect(field.value).toBe('total')
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: true })
+    enter('Enter')
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: false })
+    // Asked for once more while it is open: the search goes on.
+    show(true, 3)
+    expect(el.findInPage).toHaveBeenCalledTimes(2)
+    // An emptied field ends it; the next word starts another.
+    act(() => type(field, ''))
+    act(() => type(field, 'sum'))
+    expect(el.findInPage).toHaveBeenLastCalledWith('sum', { forward: true, findNext: true })
+  })
+
   it('says when nothing matches and clears the page when the field is emptied', () => {
     const el = page()
     act(() => root.render(<Find el={el} onClose={vi.fn()} />))
@@ -238,6 +307,19 @@ describe('downloads', () => {
     expect(downloadStatus(download({ state: 'completed', received: 2048 }))).toBe('Done · 2 KB')
     expect(downloadStatus(download({ state: 'cancelled' }))).toBe('Cancelled')
     expect(downloadStatus(download({ state: 'interrupted' }))).toBe('Failed')
+  })
+
+  it('hears a download end while no Browser is open', () => {
+    act(() => root.render(<Downloads />))
+    act(() => shell.downloads.forEach((hear) => hear(download({ id: 'long', received: 5 }))))
+    expect(host.textContent).toContain('report.pdf')
+    act(() => root.render(null))
+    expect(shell.downloads.size).toBe(1)
+    shell.downloads.forEach((hear) => hear(download({ id: 'long', state: 'completed' })))
+    act(() => root.render(<Downloads />))
+    expect(host.querySelector('li')!.textContent).toContain('Done')
+    act(() => dismissDownload('long'))
+    expect(host.textContent).toBe('')
   })
 
   it('lists what the shell reports, with Cancel while running and Show after', () => {

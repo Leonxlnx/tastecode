@@ -5,7 +5,6 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import type {
   ApprovalMode,
   DomainEvent,
@@ -20,6 +19,7 @@ import {
   isPrompt,
   object,
   promptText,
+  slashCommandOutput,
   slashCommandPrompt,
   string,
   type SavedRecord,
@@ -809,6 +809,9 @@ async function conversation(
       if (visible(row) && !row.isCompactSummary) result.push(row)
     }
   }
+  // Loaded by the first read, in the thread that reads: listing saved chats needs none of its
+  // megabyte, which held the server while a start loaded it.
+  const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk')
   await collect(rows.length)
   return result
 }
@@ -910,6 +913,9 @@ function eventsFor(rows: SavedRecord[], session: ProviderHistorySession): Domain
   return events.length === 1 ? [] : events
 }
 
+/** How long after its last row a turn that ended on the agent's words counts as over. */
+const SETTLED_MS = 30 * 60_000
+
 function historyProjection(session: ProviderHistorySession, emit: (event: DomainEvent) => void) {
   emit({
     type: 'thread.started',
@@ -931,8 +937,13 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
   let lastAt = session.createdAt
   let completed = false
   let failed = false
-  const finish = () => {
+  // The turn's last row is words of the agent, and nothing says why it stopped there: Claude
+  // Code did not always save that. It is over once another prompt follows or time went by;
+  // until then the agent may only be about to call a tool.
+  let answered = false
+  const finish = (followed = false) => {
     if (!turnId) return
+    completed ||= answered && (followed || Date.now() - lastAt > SETTLED_MS)
     for (const usage of usageByMessage.values()) if (usage) emit({ type: 'usage.updated', usage })
     usageByMessage.clear()
     emit({
@@ -953,7 +964,7 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
         if (!turnId) continue
         completed = false
       }
-      if (isPrompt(row)) finish()
+      if (isPrompt(row)) finish(true)
       if (!turnId) {
         turnId = `${session.id}:${String(row.uuid)}`
         completed = false
@@ -964,6 +975,9 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
         })
       }
       lastAt = at
+      answered = false
+      // A command Claude Code ran by itself is over with its output.
+      if (slashCommandOutput(row) !== undefined) completed = true
       const message = object(row.message)
       if (row.type === 'assistant') {
         const usage = object(message.usage)
@@ -982,6 +996,7 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
           message.stop_reason === 'end_turn' ||
           message.stop_reason === 'stop_sequence' ||
           message.stop_reason === 'max_tokens'
+        answered = !message.stop_reason && contentBlocks(row).at(-1)?.type === 'text'
         failed ||= row.isApiErrorMessage === true
       }
       for (const item of historyItems(row, turnId, at, tools)) {
@@ -1482,9 +1497,11 @@ export function createClaudeHistorySource(
           if (!info) continue
           try {
             // Reimport saved transcripts that previously exposed machine notifications
-            // or Stop markers, were listed without their access level, or showed a slash
-            // command as raw command tags beside the prompt it echoes.
-            const revision = `5:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+            // or Stop markers, were listed without their access level, showed a slash
+            // command as raw command tags beside the prompt it echoes, or showed the JSON of a
+            // document, what an editor said about its open file, the tags of a "!" command, or
+            // a finished turn as stopped.
+            const revision = `6:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
             const id = path.basename(locator).slice(0, -6)
             const index = byId.get(id)
             // A sessions index entry can name a session without its transcript changing.

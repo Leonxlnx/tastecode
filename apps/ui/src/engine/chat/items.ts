@@ -14,7 +14,7 @@ import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
-import { TOOL } from './words'
+import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
 export type TextRow = Extract<ChatItem, { kind: 'text' }>
@@ -74,6 +74,13 @@ export function oneLine(text: string, most = 240): string {
   const line = end < 0 ? clean : clean.slice(0, end)
   if (line.length > most) return `${line.slice(0, most)}…`
   return end < 0 ? line : `${line} …`
+}
+
+/** A command as a row carries it: its first line to show, and all of it when that isn't all. */
+export function commandWords(command: string | undefined): { detail?: string; full?: string } {
+  const whole = command?.trim() ?? ''
+  const detail = oneLine(whole)
+  return { ...(detail ? { detail } : {}), ...(whole !== detail ? { full: whole } : {}) }
 }
 
 /** An address without its scheme. */
@@ -192,26 +199,56 @@ function ownToolWords(
  * (items' convention, lib/tool-call-text.ts): the tool's id alone on the first line, its input
  * as a JSON line after it. Any provider whose ask is written so reads like the call's row.
  */
-export function askedTool(
-  text: string | undefined,
-): { name: string; args: Record<string, unknown> | undefined } | undefined {
+export function askedTool(text: string | undefined): AskedTool | undefined {
   const lines = (text ?? '').split('\n')
+  // The server's own mark for the card, none of the ask's words.
+  if (turnSiteOf(text)) lines.pop()
   const name = lines[0]?.trim() ?? ''
   if (!/^[\w.:-]+$/.test(name)) return undefined
+  const rest = lines.slice(1).join('\n').trim()
   for (let index = lines.length - 1; index > 0; index -= 1) {
     const line = lines[index]!.trim()
     if (!line.startsWith('{')) continue
     const { args } = parseToolCall(`${name}\n${line}`)
-    if (args && !Array.isArray(args)) return { name, args }
+    if (args && !Array.isArray(args)) return { name, args, rest }
+    // The input comes last: a cut one is not made up for by braces in the words before it.
+    if (line.startsWith('{"')) return { name, args: undefined, rest, cut: line }
   }
-  return { name, args: undefined }
+  return { name, args: undefined, rest }
+}
+
+export type AskedTool = {
+  name: string
+  args: Record<string, unknown> | undefined
+  /** All that stands under the name, as it came. */
+  rest: string
+  /** What there is of an input that did not come whole. */
+  cut?: string
+}
+
+/**
+ * What a call an ask is about was given, as far as its row's words don't already say it: one
+ * line per field, each value whole. A row names the tool and what it works on, cut to a line;
+ * nobody can allow what they can't see.
+ */
+export function askedWith(
+  args: Record<string, unknown> | undefined,
+  detail: string | undefined,
+  cwd: string,
+): { full?: string } {
+  const lines = Object.entries(args ?? {}).flatMap(([name, value]) => {
+    const said = typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
+    const known = [said, site(said), shown(said, cwd)].some((one) => one === (detail ?? ''))
+    return !said || known ? [] : [`${name}: ${said}`]
+  })
+  return lines.length > 0 ? { full: lines.join('\n') } : {}
 }
 
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
 function plain(name: string): string {
   const last = name.startsWith('mcp__') ? (name.split('__').pop() ?? name) : name
-  const words = last.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+  const words = last.replace(/[._-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
 }
 
@@ -393,16 +430,23 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
  * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  // The log gave the first and last part of a long text. One that still runs changes anyway.
+  const { text, summary, command } = item.shortened ?? {}
+  const part = (text ?? summary ?? command) !== undefined
+  const row = rowOfTool(id, item, cwd)
+  return part && item.status !== 'started' ? { ...row, more: true } : row
+}
+
+function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
-    const detail = oneLine(item.command ?? '')
     return {
       id,
       kind: 'tool',
       tool: 'run',
       name: 'shell',
       title: TOOL.run,
-      ...(detail ? { detail } : {}),
+      ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
       ...clip(item.text),
     }
@@ -444,23 +488,94 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
     kind: 'tool',
     tool: 'other',
     name: item.type,
-    title: TOOL.event,
+    ...unnamed(item.text?.trim() ?? ''),
     state: stateOf(item),
-    ...clip(item.text),
   }
 }
 
+/** A step no reader knew, in one plain line. It comes as the agent's own record of it: what
+    that calls itself is its title, the record itself (names of fields, ids) is nobody's words. */
+function unnamed(text: string): Pick<ToolRow, 'title' | 'detail' | 'output' | 'cut'> {
+  if (/^[[{]/.test(text)) {
+    let record: Record<string, unknown> = {}
+    try {
+      const read: unknown = JSON.parse(text)
+      if (read && !Array.isArray(read)) record = read as Record<string, unknown>
+    } catch {
+      // Cut short on its way here: its type stands near its start.
+      record = { type: /"type"\s*:\s*"([^"\\]+)"/.exec(text)?.[1] }
+    }
+    const [title, detail] = [record['type'], record['kind'], record['name']]
+      .map(str)
+      .filter((word) => /^[\w. -]{1,60}$/.test(word))
+      .map(plain)
+    return { title: title ?? TOOL.event, ...(detail && detail !== title ? { detail } : {}) }
+  }
+  const line = oneLine(text, 120)
+  return {
+    title: TOOL.event,
+    ...(line ? { detail: line } : {}),
+    ...(line === text ? {} : clip(text)),
+  }
+}
+
+/** What was attached: by its path, or as a data URL where the app the chat is from kept none. */
+function attached(path: string): ShownPart {
+  if (path.startsWith('data:'))
+    return path.startsWith('data:image/') ? { image: 'Image', thumb: path } : { file: 'File' }
+  return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) }
+}
+
+/** The names of a message's attachments in its words, one per part (none for words): what the
+    chat box calls each. */
+function namesOf(parts: readonly ShownPart[]): string[] {
+  let images = 0
+  return parts.map((part) =>
+    'text' in part ? '' : 'image' in part ? `[Image ${++images}]` : `[File: ${part.file}]`,
+  )
+}
+
 /**
- * A message of yours as the chat shows it, read from the server: what was attached with it,
- * then its words. The server keeps the words and the attachments apart, not where each
- * attachment sat in the text. In front (where the classic client showed them, above the
- * words), a picture pasted before the question reads after a relaunch as it did when it was
- * sent; one set after the words moves in front of them.
+ * What stands in a message's words for each of its parts that isn't words: the server and the
+ * agents take the words and the attachments apart, so "use the logo from [Image 1] in [Image 2]"
+ * would reach them with holes in it. Nothing stands there when everything attached comes before
+ * the words, or after them: then nothing is lost.
+ */
+export function marksOf(parts: readonly ShownPart[]): string[] {
+  const words = parts.map((part) => 'text' in part && part.text.trim() !== '')
+  const first = words.indexOf(true)
+  const last = words.lastIndexOf(true)
+  const files = parts.flatMap((part, at) => ('text' in part ? [] : [at]))
+  const among = files.some((at) => at > first) && files.some((at) => at < last)
+  return among ? namesOf(parts) : parts.map(() => '')
+}
+
+/** A message's words as they were sent, with what stands there for its attachments. */
+export function sentWords(parts: readonly ShownPart[]): string {
+  const marks = marksOf(parts)
+  return parts.map((part, at) => ('text' in part ? part.text : marks[at])).join('')
+}
+
+/**
+ * A message of yours as the chat shows it, read from the server, which keeps the words and the
+ * attachments apart. What the words name (`marksOf`) goes back to its place among them. Else
+ * what was attached comes first, then the words: in front (where the classic client showed
+ * them, above the words), a picture pasted before the question reads after a relaunch as it
+ * did when it was sent; one set after the words moves in front of them.
  */
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
-  const parts: ShownPart[] = (item.attachments ?? []).map((path) =>
-    IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) },
-  )
-  if (item.text) parts.push({ text: item.text })
+  const files = (item.attachments ?? []).map(attached)
+  const text = item.text ?? ''
+  const parts: ShownPart[] = []
+  let from = 0
+  for (const [index, name] of namesOf(files).entries()) {
+    const at = text.indexOf(name, from)
+    // One of them isn't named, or not in this order: the names are only words.
+    if (at < 0) return [...files, ...(text ? [{ text }] : [])]
+    if (at > from) parts.push({ text: text.slice(from, at) })
+    parts.push(files[index]!)
+    from = at + name.length
+  }
+  if (from < text.length) parts.push({ text: text.slice(from) })
   return parts.length ? parts : [{ text: '' }]
 }

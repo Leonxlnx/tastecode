@@ -15,7 +15,15 @@ import {
   placesOf,
   type SidebarSettings,
 } from './places'
-import { createChatService, NOT_ARCHIVED, NOT_DELETED_WORK, NOT_PINNED } from './service'
+import {
+  createChatService,
+  NOT_ARCHIVED,
+  DISK_FULL,
+  NOT_DELETED,
+  NOT_DELETED_UNCHECKED,
+  NOT_DELETED_WORK,
+  NOT_PINNED,
+} from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 type Session = Projects[number]['sessions'][number]
@@ -384,6 +392,15 @@ describe('chat.pin and chat.archive', () => {
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_ARCHIVED)
   })
 
+  it('says that chats cannot be saved on a full disk', async () => {
+    const e = engine()
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.transport.emit('storage.full', {})
+    await wait()
+    expect(e.of('engine.notice').map((one) => one.text)).toEqual([DISK_FULL])
+  })
+
   it('says why a chat was not deleted', async () => {
     const e = engine({
       'thread.unsavedWork': () => ({ isolated: true, uncommitted: true }),
@@ -394,6 +411,35 @@ describe('chat.pin and chat.archive', () => {
     await wait(200)
     expect(e.asked('thread.delete')).toEqual([])
     expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_DELETED_WORK)
+    expect(e.row('th-1')).toBeDefined()
+  })
+
+  it('does not speak of changes when nobody could look for them', async () => {
+    const e = engine({
+      'thread.unsavedWork': () => ({ isolated: true, uncommitted: true, unchecked: true }),
+    })
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.chat.handle({ type: 'chat.delete', chat: 'th-1' })
+    await wait(200)
+    expect(e.asked('thread.delete')).toEqual([])
+    expect(e.of('engine.notice').at(-1)?.text).toBe(NOT_DELETED_UNCHECKED)
+  })
+
+  it('names the server’s reason when it keeps the chat', async () => {
+    const reason = 'The chat “Tests” works in its checkout. Delete that chat first.'
+    const e = engine({
+      'thread.unsavedWork': () => ({ isolated: true, uncommitted: false }),
+      'thread.discardWorktree': () => {
+        throw new Error(reason)
+      },
+    })
+    e.chat.handle({ type: 'chat.watch' })
+    await wait()
+    e.chat.handle({ type: 'chat.delete', chat: 'th-1' })
+    await wait(200)
+    expect(e.asked('thread.delete')).toEqual([])
+    expect(e.of('engine.notice').at(-1)?.text).toBe(`${NOT_DELETED} ${reason}`)
     expect(e.row('th-1')).toBeDefined()
   })
 })

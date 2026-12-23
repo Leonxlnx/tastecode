@@ -132,9 +132,16 @@ export function createParallelService(deps: {
     }
   }
 
-  async function list(id: string, cwd: string | undefined) {
+  async function list({
+    id,
+    cwd,
+    groups: only,
+  }: Extract<ParallelClientMessage, { type: 'parallel.list' }>) {
     try {
-      const { groups } = await request('runGroups.list', cwd ? { projectPath: cwd } : {})
+      const { groups } = await request('runGroups.list', {
+        ...(cwd ? { projectPath: cwd } : {}),
+        ...(only ? { groupIds: only } : {}),
+      })
       emit({ type: 'parallel.groups', id, groups: groups.map(groupOf) })
     } catch (error) {
       emit({ type: 'parallel.groups', id, groups: [], error: said(error, PARALLEL_WORDS.list) })
@@ -187,7 +194,7 @@ export function createParallelService(deps: {
         case 'parallel.start':
           return void start(message)
         case 'parallel.list':
-          return void list(message.id, message.cwd)
+          return void list(message)
         case 'parallel.remove':
           return void remove(message)
         case 'parallel.stop':

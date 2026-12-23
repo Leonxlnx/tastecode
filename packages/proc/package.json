@@ -20,9 +20,25 @@
       "types": "./dist/cli.d.ts",
       "default": "./dist/cli.js"
     },
+    "./git": {
+      "types": "./dist/git.d.ts",
+      "default": "./dist/git.js"
+    },
+    "./locate": {
+      "types": "./dist/locate.d.ts",
+      "default": "./dist/locate.js"
+    },
     "./kill": {
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"
+    },
+    "./output": {
+      "types": "./dist/output.d.ts",
+      "default": "./dist/output.js"
+    },
+    "./terminal-processes": {
+      "types": "./dist/terminal-processes.d.ts",
+      "default": "./dist/terminal-processes.js"
     },
     "./mcp-stdio-bridge": {
       "types": "./dist/mcp-stdio-bridge.d.ts",

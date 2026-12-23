@@ -111,14 +111,7 @@ export class LocalDiagnostics {
     if (!this.#enabled) return
     try {
       mkdirSync(this.directory, { recursive: true, mode: 0o700 })
-      const entry = boundedEntry(`${new Date().toISOString()} [${scrub(source)}] ${scrub(text)}`)
-      const size = statSync(this.#logFile, { throwIfNoEntry: false })?.size ?? 0
-      if (size + Buffer.byteLength(entry) > MAX_LOG_BYTES) {
-        rmSync(this.#previousLogFile, { force: true })
-        if (size <= MAX_LOG_BYTES) renameSync(this.#logFile, this.#previousLogFile)
-        else rmSync(this.#logFile, { force: true })
-      }
-      appendFileSync(this.#logFile, entry, { encoding: 'utf8', mode: 0o600 })
+      appendLogEntry(this.#logFile, this.#previousLogFile, MAX_LOG_BYTES, source, text)
     } catch {
       // Diagnostics must never become a second app failure.
     }
@@ -132,6 +125,24 @@ export class LocalDiagnostics {
     )
     return result
   }
+}
+
+/** Appends one scrubbed entry now, and turns a full log over into the previous one. */
+export function appendLogEntry(
+  file: string,
+  previousFile: string,
+  maxBytes: number,
+  source: string,
+  text: string,
+): void {
+  const entry = boundedEntry(`${new Date().toISOString()} [${scrub(source)}] ${scrub(text)}`)
+  const size = statSync(file, { throwIfNoEntry: false })?.size ?? 0
+  if (size + Buffer.byteLength(entry) > maxBytes) {
+    rmSync(previousFile, { force: true })
+    if (size <= maxBytes) renameSync(file, previousFile)
+    else rmSync(file, { force: true })
+  }
+  appendFileSync(file, entry, { encoding: 'utf8', mode: 0o600 })
 }
 
 export function boundedEntry(value: string): string {

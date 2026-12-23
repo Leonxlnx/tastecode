@@ -2,6 +2,7 @@ import type {
   ApprovalDecision,
   ApprovalMode,
   DomainEvent,
+  Item,
   QueuedTurn,
   ResultOf,
 } from '@harness/contracts'
@@ -9,6 +10,7 @@ import type { Connection } from '../link/connection'
 import { IndeterminateError } from '../link/errors'
 import { Store } from '../store'
 import {
+  isWholeOf,
   LOCAL_PREFIX,
   modelFrom,
   ThreadModel,
@@ -33,7 +35,7 @@ export type ThreadScreenState = {
   elsewhere: boolean
 }
 
-/** Whole turns in the first page; older turns load when asked. */
+/** The turns of the first page, which also ends at a size; older ones load when asked. */
 const NEWEST_TURNS = 12
 const OLDER_TURNS = 20
 /** Streamed text reaches the screen at most this often. */
@@ -81,7 +83,13 @@ export class ThreadSession {
   /** Pushes were missed during a read, so another follows it. */
   #again = false
   /** Off for a chat only kept in memory: its reads do not count it as read. */
-  watched = true
+  #shown = true
+  /** The computer has more than is here, not read while no screen shows the chat: its new
+      rows, or the whole chat once live events went on top of what is here. */
+  #behind: 'tail' | 'whole' | undefined
+  /** The long steps opened here, whole: history sends only a part of them. */
+  #whole = new Map<string, Item>()
+  #readingWhole = new Set<string>()
 
   constructor(
     readonly threadId: string,
@@ -104,7 +112,7 @@ export class ThreadSession {
         if (threadId !== this.threadId) return
         this.#receive(event, seq)
         // The computer marks a chat unread when its turn ends, also one in front of the reader.
-        if (this.watched && (event.type === 'turn.completed' || event.type === 'thread.error')) {
+        if (this.#shown && (event.type === 'turn.completed' || event.type === 'thread.error')) {
           this.#markRead()
         }
       }),
@@ -112,7 +120,7 @@ export class ThreadSession {
         if (threadId === this.threadId) this.#listQueue(items, canSteer)
       }),
       connection.on('providerHistory.changed', ({ threadIds }) => {
-        if (threadIds.includes(this.threadId)) void this.#reload()
+        if (threadIds.includes(this.threadId)) this.#changed()
       }),
       connection.onOpen(() => void this.resync()),
       connection.onGap(() => void this.resync()),
@@ -168,6 +176,8 @@ export class ThreadSession {
     try {
       while (this.#again || this.#stale) {
         this.#again = false
+        if (this.#behind === 'whole') this.#stale = true
+        this.#behind = undefined
         void this.#readQueue()
         const answered = this.#stale ? await this.#readNewest() : await this.#readMissed()
         if (!answered) return false
@@ -194,7 +204,7 @@ export class ThreadSession {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         page: { turnLimit: NEWEST_TURNS },
-        ...(this.watched ? {} : { peek: true }),
+        ...(this.#shown ? {} : { peek: true }),
       })
       this.#adopt(result)
       return true
@@ -215,7 +225,7 @@ export class ThreadSession {
   }
 
   #adopt(result: ResultOf<'thread.history'>): void {
-    const model = modelFrom(result.events)
+    const model = modelFrom(result.events, result.page?.opening)
     const local = this.#model
       .view()
       .items.filter((item) => item.id.startsWith(LOCAL_PREFIX) && item.turnId === '')
@@ -232,6 +242,7 @@ export class ThreadSession {
         model.addLocalMessage(item.id, item.text ?? '', item.attachments ?? [])
       }
     }
+    this.#keepWhole()
     this.#patch({
       status: 'ready',
       error: undefined,
@@ -247,7 +258,7 @@ export class ThreadSession {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         afterSeq: this.#lastSeq,
-        ...(this.watched ? {} : { peek: true }),
+        ...(this.#shown ? {} : { peek: true }),
       })
       if (result.reset) {
         this.#stale = true
@@ -257,6 +268,7 @@ export class ThreadSession {
       const elsewhere = runsElsewhere(result)
       this.#model.setRunning(result.running || elsewhere)
       this.#applyWaiting()
+      this.#keepWhole()
       this.#patch({
         view: this.#model.view(),
         approval: result.approval ?? this.state.get().approval,
@@ -273,6 +285,26 @@ export class ThreadSession {
       this.#buffer = undefined
       return false
     }
+  }
+
+  /**
+   * Whether a screen shows the chat. Once one does again the chat is caught up: with what it
+   * missed or could not read meanwhile, and so the computer counts it as read.
+   */
+  setShown(shown: boolean): void {
+    const opened = shown && !this.#shown
+    this.#shown = shown
+    if (opened) void this.resync()
+  }
+
+  /**
+   * The computer has more of the chat, or another version of it: a chat that goes on in its
+   * agent's own app says so every few seconds, so only what is new is asked for, and only
+   * while the chat is on screen.
+   */
+  #changed(): void {
+    if (this.#shown) void this.resync()
+    else this.#behind ??= this.#buffer?.length ? 'whole' : 'tail'
   }
 
   async loadOlder(): Promise<void> {
@@ -295,7 +327,7 @@ export class ThreadSession {
         this.#patch({ loadingOlder: false })
         return
       }
-      model.prepend(modelFrom(result.events))
+      model.prepend(modelFrom(result.events, result.page?.opening))
       this.#patch({
         view: this.#model.view(),
         olderCursor: result.page?.olderCursor ?? undefined,
@@ -305,6 +337,37 @@ export class ThreadSession {
       this.#patch({ loadingOlder: false })
       // The list hears of it, so scrolling up asks again.
       throw error
+    }
+  }
+
+  /** Reads a step that was opened, where history sent only a part of it. */
+  async readWhole(itemId: string): Promise<void> {
+    if (this.#readingWhole.has(itemId) || !this.#model.item(itemId)?.shortened) return
+    this.#readingWhole.add(itemId)
+    try {
+      const { item } = await this.connection.request('thread.item', {
+        threadId: this.threadId,
+        itemId,
+      })
+      this.#whole.set(itemId, item)
+      this.#model.showWhole(item)
+      this.#patch({ view: this.#model.view() })
+    } finally {
+      this.#readingWhole.delete(itemId)
+    }
+  }
+
+  /** History that was read again brings only the parts of the steps that are open. */
+  #keepWhole(): void {
+    for (const [id, whole] of this.#whole) {
+      const item = this.#model.item(id)
+      if (!item?.shortened) continue
+      if (isWholeOf(whole, item)) this.#model.showWhole(whole)
+      else {
+        // It has more in it by now.
+        this.#whole.delete(id)
+        void this.readWhole(id).catch(() => undefined)
+      }
     }
   }
 
@@ -558,6 +621,7 @@ export class ThreadSession {
   }
 
   #receive(event: DomainEvent, seq: number | undefined): void {
+    if (this.#behind) this.#behind = 'whole'
     if (this.#buffer) {
       this.#buffer.push({ seq: seq ?? -1, event })
       return
@@ -605,14 +669,10 @@ export class ThreadSessions {
     if (!entry) {
       entry = { session: new ThreadSession(threadId, this.connection), users: 0, lastUsed: 0 }
       this.#sessions.set(threadId, entry)
-    } else if (entry.users === 0) {
-      // Kept since it was last open: this read makes up for one that failed
-      // meanwhile, and tells the computer the chat is read.
-      entry.session.watched = true
-      void entry.session.resync()
     }
     entry.users += 1
     entry.lastUsed = Date.now()
+    entry.session.setShown(true)
     return entry.session
   }
 
@@ -625,7 +685,7 @@ export class ThreadSessions {
     if (!entry) return
     entry.users = Math.max(0, entry.users - 1)
     entry.lastUsed = Date.now()
-    entry.session.watched = entry.users > 0
+    entry.session.setShown(entry.users > 0)
     const idle = [...this.#sessions.entries()]
       .filter(([, candidate]) => candidate.users === 0 && !candidate.session.busy)
       .sort(([, left], [, right]) => right.lastUsed - left.lastUsed)

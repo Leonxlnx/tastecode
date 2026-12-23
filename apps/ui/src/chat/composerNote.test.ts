@@ -46,6 +46,12 @@ describe('composerNote', () => {
     expect(composerNote({ ...ready, cantAsk: true, agent: false })).toBe('cant-run')
     expect(composerNote({ ...ready, cantAsk: true, switchFailed: true })).toBe('switch-failed')
   })
+
+  it('says the agent takes no pictures before that it cannot ask first', () => {
+    expect(composerNote({ ...ready, noPictures: true, cantAsk: true })).toBe('no-pictures')
+    expect(composerNote({ ...ready, noPictures: true, agent: false })).toBe('cant-run')
+    expect(composerNote({ ...ready, noPictures: true, gone: true })).toBe('folder-gone')
+  })
 })
 
 describe('no agent at all', () => {
@@ -91,7 +97,15 @@ describe('askLost', () => {
     expect(askLost('full', 'auto', false)).toBe(false)
   })
 
+  it('is true under Auto-approve, which promises to ask before commands, where nothing asks', () => {
+    expect(askLost('auto', 'auto', false, false)).toBe(true)
+    expect(askLost('auto', 'auto', false, true)).toBe(false)
+    // Full access promises no question.
+    expect(askLost('full', 'full', false, false)).toBe(false)
+  })
+
   it('says nothing while the chip shows Plan', () => {
     expect(askLost('ask', 'auto', true)).toBe(false)
+    expect(askLost('auto', 'auto', true, false)).toBe(false)
   })
 })

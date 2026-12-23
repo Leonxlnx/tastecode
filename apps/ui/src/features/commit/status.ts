@@ -14,6 +14,7 @@
  */
 import type { PullRequestCheck, RepoPullRequest } from '@yolren/contracts'
 import { useEffect, useRef } from 'react'
+import { fenced } from '../../engine/chat/fenced'
 import { host, request } from '../../host'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -104,13 +105,6 @@ export function statusOf(
   return { ...(checks ? { checks } : {}), ...(review ? { review } : {}) }
 }
 
-/** A fence the text can't close early: longer than any run of backticks in it. */
-function fenced(text: string): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
-  const fence = '`'.repeat(Math.max(3, longest + 1))
-  return `${fence}\n${text}\n${fence}`
-}
-
 const quoted = (check: PullRequestCheck) =>
   check.workflow && check.workflow !== check.name
     ? `"${check.name}" (${check.workflow})`
@@ -142,8 +136,8 @@ export function fixMessage(
   return lines.join('\n')
 }
 
-/** Asks the host and waits, at most `HOST_WAIT_MS`: a host that went away answers nothing. */
-function ask<T>(asking: Promise<T>, fallback: T): Promise<T> {
+/** The host's answer, waited for at most `HOST_WAIT_MS`: a host that went away answers nothing. */
+export function answered<T>(asking: Promise<T>, fallback: T): Promise<T> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(fallback), HOST_WAIT_MS)
     void asking.then((answer) => {
@@ -159,7 +153,7 @@ export async function readFailing(
   number: number,
 ): Promise<{ checks: PullRequestCheck[]; error?: string }> {
   if (!host.available) return { checks: [] }
-  const answer = await ask(
+  const answer = await answered(
     request((id) => ({ type: 'prs.detail', id, repo, number }), 'prs.detail'),
     { type: 'prs.detail' as const, id: '', error: STATUS_WORDS.noAnswer },
   )
@@ -170,7 +164,7 @@ export async function readFailing(
 /** The end of a failed check's log, as the desktop host reads it, or why there's none. */
 export async function readCheckLog(url: string): Promise<{ text?: string; error?: string }> {
   if (!host.available) return { error: STATUS_WORDS.noAnswer }
-  const { text, error } = await ask(
+  const { text, error } = await answered(
     request((id) => ({ type: 'prs.log', id, url }), 'prs.log'),
     { type: 'prs.log' as const, id: '', error: STATUS_WORDS.noAnswer },
   )

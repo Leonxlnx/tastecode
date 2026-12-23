@@ -12,7 +12,7 @@ import type {
   ProviderHistorySession,
   ProviderId,
 } from '@harness/contracts'
-import { createOpenCodeHistorySource } from '@harness/adapter-opencode/history'
+import { withKeptPictures } from './imported-pictures.js'
 import {
   importedEvents,
   folderKey,
@@ -63,6 +63,8 @@ type Dependencies = {
       build lists no chats of the agents it leaves out, so it never offers to bring them in. */
   offered?(provider: ProviderId): boolean
   readers: readonly ChatImportReader[]
+  /** Where the pictures of saved prompts are kept. Absent: they stay in the chat's rows. */
+  attachmentsDir?: string
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
   log(message: string): void
@@ -344,7 +346,11 @@ export class ChatImportService {
     if (!saved || !reader) throw new Error('This chat has no readable source.')
     const threadId = importedThreadId(reader.id, saved.id)
     if (store.hasImportedChat(threadId)) return threadId
-    const entries = importedEvents(await reader.read(saved), threadId, [])
+    const entries = await withKeptPictures(
+      importedEvents(await reader.read(saved), threadId, []),
+      this.deps.attachmentsDir,
+      this.deps.log,
+    )
     if (!entries.length) throw new Error('This chat has nothing to import.')
     store.addImportedThread(
       threadId,
@@ -362,24 +368,6 @@ export class ChatImportService {
     )
     this.deps.changed([threadId])
     return threadId
-  }
-}
-
-/** OpenCode keeps its session, so an imported chat resumes it rather than carrying a copy. */
-export function openCodeChatReader(options: { root?: string } = {}): ChatImportReader {
-  const source = createOpenCodeHistorySource(options)
-  return {
-    id: 'opencode',
-    name: 'OpenCode',
-    provider: 'opencode',
-    present: () => source.present(),
-    list: async () =>
-      (await source.list()).map((session) => ({
-        ...session,
-        provider: 'opencode',
-        resumes: true,
-      })),
-    read: (chat) => source.read(chat),
   }
 }
 

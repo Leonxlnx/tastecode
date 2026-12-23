@@ -78,6 +78,8 @@ export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   'attachments.read',
   'backgroundModel.generateTitle',
   'thread.history',
+  'thread.item',
+  'thread.turnDiff',
   'thread.start',
   'thread.sendTurn',
   'thread.interrupt',
@@ -256,7 +258,7 @@ export class PhoneAccess {
   #keys: PhoneKeyStore
   #port: number
   #host: string
-  #serverName: string
+  #serverName: string | undefined
   #interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]>
   #onConnection: (socket: PhoneLinkSocket) => void
   #onChanged: (status: PhoneAccessStatus) => void
@@ -298,9 +300,14 @@ export class PhoneAccess {
     this.#onChanged = options.onChanged
     this.#port = options.port ?? DEFAULT_PHONE_PORT
     this.#host = options.host ?? '0.0.0.0'
-    this.#serverName = options.serverName ?? computerName()
+    this.#serverName = options.serverName
     this.#interfaces = options.networkInterfaces ?? os.networkInterfaces
     this.#state = readState(this.#store.phoneAccessState())
+  }
+
+  /** Asked for when first shown or sent: the system took 1.7 s to answer on a busy start. */
+  #name(): string {
+    return (this.#serverName ??= computerName())
   }
 
   status(): PhoneAccessStatus {
@@ -310,7 +317,7 @@ export class PhoneAccess {
         enabled: false,
         listening: false,
         port: this.#port,
-        serverName: this.#serverName,
+        serverName: this.#name(),
         addresses: [],
         devices: this.#state.devices.map((device) => this.#publicDevice(device)),
       }
@@ -320,7 +327,7 @@ export class PhoneAccess {
       enabled: this.#state.enabled,
       listening: this.#listening,
       port: this.#port,
-      serverName: this.#serverName,
+      serverName: this.#name(),
       addresses: this.#listening ? phoneAddresses(this.#interfaces()) : [],
       devices: this.#state.devices.map((device) => this.#publicDevice(device)),
       ...(this.#pairing ? { pairingExpiresAt: this.#pairing.expiresAt } : {}),
@@ -365,7 +372,7 @@ export class PhoneAccess {
     this.#pairingTimer.unref()
     const payload: PhonePairingPayload = {
       v: PHONE_LINK_VERSION,
-      name: this.#serverName,
+      name: this.#name(),
       key: this.#key().publicKey.toString('base64url'),
       port: this.#port,
       hosts: hostsOf(addresses),
@@ -670,7 +677,7 @@ export class PhoneAccess {
       v: PHONE_LINK_VERSION,
       ok: true,
       deviceId,
-      serverName: this.#serverName,
+      serverName: this.#name(),
       hosts: hostsOf(phoneAddresses(this.#interfaces())),
     }
   }

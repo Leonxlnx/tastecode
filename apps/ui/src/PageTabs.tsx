@@ -1,11 +1,13 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
+import { holdsDraft } from './features/drafts/kept'
 import { PlusIcon } from './icons'
 import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { MoreTabs } from './MoreTabs'
 import { isTab, type PanelState } from './RightPanel'
+import { shellBridge } from './shell'
 import { moved, useTabDrag, useTabStrip } from './tabs'
 import { Tip } from './Tip'
 
@@ -16,9 +18,18 @@ export const SHUT: TabPanel = { open: false, tabs: [], pane: null, wide: false }
 
 /** A tab: its own id (kept while it's open, whatever page it turns to), the page on it
     (`new-chat`, `chat:<id>`, `settings`, or a module's id: its kind, pageKinds.tsx), its
-    right panel, and its kind's own state, if the kind keeps one. */
-export type PageTab = { id: string; page: string; panel?: TabPanel; state?: TabState }
-export type Pages = { tabs: PageTab[]; on: string }
+    right panel, and its kind's own state, if the kind keeps one. A New chat tab has a key of
+    its own for what is typed there and not sent (features/drafts), the same after a restart. */
+export type PageTab = {
+  id: string
+  page: string
+  panel?: TabPanel
+  state?: TabState
+  draft?: string
+}
+/** `left`: the draft keys of New chat tabs that closed or turned to another page, last one last.
+    What still holds something there comes back in the next New chat tab. */
+export type Pages = { tabs: PageTab[]; on: string; left?: string[] }
 
 const KEY = 'yolren.tabs'
 const MAC = navigator.userAgent.includes('Mac')
@@ -46,16 +57,61 @@ function panelOf(value: unknown): TabPanel | undefined {
   return { open: raw.open === true, tabs, pane, wide: raw.open === true && raw.wide === true }
 }
 
-const fresh = (): Pages => {
-  const tab = { id: newId([]), page: 'new-chat' }
-  return { tabs: [tab], on: tab.id }
+/** The key New chat tabs shared before each had its own: what was typed then, or in the classic
+    client, is there, for the first one that has none. */
+const SHARED = ''
+
+/** A draft key for a tab that turns to New chat, out of those left behind: the last that holds
+    something, else the last at all, else a new one. The last stays among them if it isn't the one:
+    its box may go in this same moment, and what it holds isn't known until it has. */
+function draftFrom(left: readonly string[] = []) {
+  const last = left.at(-1)
+  const held = left.filter(holdsDraft)
+  const draft = held.at(-1) ?? last ?? `new:${crypto.randomUUID()}`
+  return {
+    draft,
+    left: left.filter((key) => key !== draft && (key === last || held.includes(key))),
+  }
 }
 
+/** The keys left behind, with that of a tab that leaves New chat now. */
+const leaving = (pages: Pages, tab: PageTab) =>
+  tab.draft === undefined ? pages.left : [...(pages.left ?? []).filter(holdsDraft), tab.draft]
+
+const fresh = (was: readonly string[] = [SHARED]): Pages => {
+  const { draft, left } = draftFrom(was)
+  const tab = { id: newId([]), page: 'new-chat', draft }
+  return { tabs: [tab], on: tab.id, left }
+}
+
+/** The window's tabs as they were left; after repeated crashes with a chat up, New chat in front
+    of them instead (its tab stays: a press opens the chat again). */
 export function loadPages(): Pages {
+  const pages = savedPages()
+  const next = shellBridge()?.crashedRepeatedly === true ? leaveChat(pages) : pages
+  leftOut = next !== pages
+  return next
+}
+
+/** New chat in front instead of the chat that is up, whose tab stays. With any other page up,
+    the tabs as they are. */
+export function leaveChat(pages: Pages): Pages {
+  if (!chatOf(pageOn(pages))) return pages
+  return pages.tabs.some((tab) => tab.page === 'new-chat')
+    ? goTo(pages, 'new-chat')
+    : openTab(pages, 'new-chat')
+}
+
+let leftOut = false
+/** Whether this window started without the chat that was up, because the app kept crashing. */
+export const leftChatOut = () => leftOut
+
+function savedPages(): Pages {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as {
       tabs?: unknown
       on?: unknown
+      left?: unknown
     } | null
     const tabs: PageTab[] = []
     let on = ''
@@ -65,6 +121,7 @@ export function loadPages(): Pages {
         page?: unknown
         panel?: unknown
         state?: unknown
+        draft?: unknown
       }
       const page = kept.page
       if (!valid(page)) return
@@ -75,11 +132,21 @@ export function loadPages(): Pages {
         page,
         ...(panel ? { panel } : {}),
         ...(state ? { state } : {}),
+        ...(page === 'new-chat' && typeof kept.draft === 'string' ? { draft: kept.draft } : {}),
       }
       tabs.push(tab)
       if (at === saved?.on) on = tab.id
     })
-    if (tabs.length) return { tabs, on: on || tabs[0]!.id }
+    let left = (Array.isArray(saved?.left) ? saved.left : [SHARED])
+      .filter((key) => typeof key === 'string')
+      .filter((key) => !tabs.some((tab) => tab.draft === key) && holdsDraft(key))
+    for (const tab of tabs) {
+      if (tab.page !== 'new-chat' || tab.draft !== undefined) continue
+      const given = draftFrom(left)
+      tab.draft = given.draft
+      left = given.left
+    }
+    if (tabs.length) return { tabs, on: on || tabs[0]!.id, left }
   } catch {}
   return fresh()
 }
@@ -89,8 +156,9 @@ export function savePages(pages: Pages) {
     localStorage.setItem(
       KEY,
       JSON.stringify({
-        tabs: pages.tabs.map(({ page, panel, state }) => ({ page, panel, state })),
+        tabs: pages.tabs.map(({ page, panel, state, draft }) => ({ page, panel, state, draft })),
         on: pages.tabs.findIndex((tab) => tab.id === pages.on),
+        left: pages.left?.length ? pages.left : undefined,
       }),
     )
   } catch {}
@@ -108,22 +176,31 @@ export function goTo(pages: Pages, page: string): Pages {
 }
 
 export function turnTo(pages: Pages, id: string, page: string): Pages {
-  if (!pages.tabs.some((tab) => tab.id === id && tab.page !== page)) return pages
-  return {
-    ...pages,
-    tabs: pages.tabs.map((tab) => {
-      if (tab.id !== id) return tab
-      // Its state was its old kind's.
-      const { state: _state, ...rest } = tab
-      return kindOf(page) === kindOf(tab.page) ? { ...tab, page } : { ...rest, page }
-    }),
+  const turning = pages.tabs.find((tab) => tab.id === id && tab.page !== page)
+  if (!turning) return pages
+  // Its state was its old kind's, and its draft New chat's.
+  const { state, draft: _draft, ...rest } = turning
+  const { draft, left } =
+    page === 'new-chat' ? draftFrom(pages.left) : { left: leaving(pages, turning) }
+  const turned: PageTab = {
+    ...rest,
+    page,
+    ...(state && kindOf(page) === kindOf(turning.page) ? { state } : {}),
+    ...(draft === undefined ? {} : { draft }),
   }
+  return { ...pages, tabs: pages.tabs.map((tab) => (tab === turning ? turned : tab)), left }
 }
 
 export function openTab(pages: Pages, page: string, last = false, state?: TabState): Pages {
-  const tab: PageTab = { id: newId(pages.tabs), page, ...(state ? { state } : {}) }
+  const { draft, left } = page === 'new-chat' ? draftFrom(pages.left) : { left: pages.left }
+  const tab: PageTab = {
+    id: newId(pages.tabs),
+    page,
+    ...(state ? { state } : {}),
+    ...(draft === undefined ? {} : { draft }),
+  }
   const at = last ? pages.tabs.length : pages.tabs.findIndex((one) => one.id === pages.on) + 1
-  return { tabs: [...pages.tabs.slice(0, at), tab, ...pages.tabs.slice(at)], on: tab.id }
+  return { tabs: [...pages.tabs.slice(0, at), tab, ...pages.tabs.slice(at)], on: tab.id, left }
 }
 
 export const moveTab = (pages: Pages, id: string, to: number): Pages => ({
@@ -144,6 +221,14 @@ export function withPanel(pages: Pages, id: string, change: Partial<TabPanel>): 
   }
 }
 
+/** The tab up with its page in view: a right panel that covered it gives it its place back. Where
+    the window has no room for both (`cramped`) an open panel always covers it, and is put away. */
+export function inView(pages: Pages, cramped = false): Pages {
+  const panel = pages.tabs.find((tab) => tab.id === pages.on)?.panel
+  if (!panel?.open || !(panel.wide || cramped)) return pages
+  return withPanel(pages, pages.on, cramped ? { open: false, wide: false } : { wide: false })
+}
+
 /** A tab's kind's own state, replaced (none: dropped). */
 export function withState(pages: Pages, id: string, state: TabState | undefined): Pages {
   const tab = pages.tabs.find((one) => one.id === id)
@@ -162,9 +247,10 @@ export function closeTab(pages: Pages, id: string): Pages {
   const at = pages.tabs.findIndex((tab) => tab.id === id)
   if (at < 0) return pages
   const tabs = pages.tabs.filter((tab) => tab.id !== id)
-  if (tabs.length === 0) return fresh()
+  const left = leaving(pages, pages.tabs[at]!)
+  if (tabs.length === 0) return fresh(left)
   const on = pages.on === id ? (tabs[at] ?? tabs[at - 1])!.id : pages.on
-  return { tabs, on }
+  return { tabs, on, left }
 }
 
 export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pages {

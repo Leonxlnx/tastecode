@@ -11,6 +11,34 @@ const LINES_MAX = 600
 export type FileDiff = ChatFile & { hunks: ChatHunk[] }
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+/** What the server keeps of a file too large for a turn's patch (turn-diff-limit.ts there). */
+const LEFT_OUT = /^Lines left out: \+(\d+) -(\d+)$/
+
+/** The C escapes git writes in a quoted name, besides octal bytes. */
+const ESCAPED = new Map([
+  ['n', 10],
+  ['t', 9],
+  ['r', 13],
+  ['a', 7],
+  ['b', 8],
+  ['f', 12],
+  ['v', 11],
+])
+
+/** A name as it is: git quotes one with letters outside ASCII, tabs, quotes or backslashes, and
+    writes those letters as the octal bytes of their UTF-8. */
+function unquoted(name: string): string {
+  if (name.length < 2 || !name.startsWith('"') || !name.endsWith('"')) return name
+  const bytes: number[] = []
+  for (const [, escape, plain] of name.slice(1, -1).matchAll(/\\([0-7]{3}|.)|([^\\]+)/gsu)) {
+    if (escape !== undefined && /^[0-7]{3}$/.test(escape)) bytes.push(Number.parseInt(escape, 8))
+    else {
+      const code = escape === undefined ? undefined : ESCAPED.get(escape)
+      bytes.push(...(code === undefined ? new TextEncoder().encode(escape ?? plain ?? '') : [code]))
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes))
+}
 
 /** A path from a `+++ b/x` or `--- a/x` line; null for /dev/null. */
 function pathOf(line: string): string | null {
@@ -19,18 +47,20 @@ function pathOf(line: string): string | null {
   if (tab >= 0) path = path.slice(0, tab)
   path = path.trim()
   if (path === '/dev/null') return null
-  if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1)
+  path = unquoted(path)
   return /^[ab]\//.test(path) ? path.slice(2) : path
 }
 
 /**
  * Every file of a diff with its hunks. `keep` false leaves the hunks' lines out (only the
- * counts are wanted: a turn's summary). A text with no hunk in it gives nothing.
+ * counts are wanted: a turn's summary). A file whose lines the server left out has its counts and
+ * no hunks; else a text with no hunk in it gives nothing.
  */
 export function parseDiff(diff: string, keep = true): FileDiff[] {
   const files: FileDiff[] = []
   let file: FileDiff | undefined
   let hunk: ChatHunk | undefined
+  const leftOut = new Set<FileDiff>()
   /** The old side's path, until the new side says the file's name. */
   let from: string | null | undefined
   const open = (path: string, created: boolean) => {
@@ -77,10 +107,16 @@ export function parseDiff(diff: string, keep = true): FileDiff[] {
     } else if (line.startsWith('\\')) {
       // "\ No newline at end of file"
     } else {
+      const counts = file && !hunk ? LEFT_OUT.exec(line) : null
+      if (file && counts) {
+        file.added = Number(counts[1])
+        file.removed = Number(counts[2])
+        leftOut.add(file)
+      }
       hunk = undefined
     }
   }
-  return files.filter((one) => one.hunks.length > 0)
+  return files.filter((one) => one.hunks.length > 0 || leftOut.has(one))
 }
 
 /** A change's hunks kept to `LINES_MAX` lines in all (the counts are taken before). */

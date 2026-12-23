@@ -14,12 +14,13 @@ export const HISTORY_HELP = `History commands:
   harness history prune --before <YYYY-MM-DD> --archive <new-file.ndjson> --apply
   harness history compact
 
-Prune previews eligible closed tasks by default. Applying it first saves their
-history to a new archive. Active tasks and tasks with private checkouts stay.
+Prune previews the tasks you archived before that date, by default. Applying it
+first saves their history to a new archive. All other tasks and tasks with
+private checkouts stay.
 Close ${PRODUCT_NAME} and its core server before using history commands.
 Archives contain conversation records, not a backup of workspace files.
-Compact removes streamed text fragments that completed messages already contain,
-then reclaims free database pages. HARNESS_DATA_DIR selects the data folder.
+Compact removes streamed text fragments that completed messages already contain
+and older versions of a turn's changes, then reclaims free database pages. HARNESS_DATA_DIR selects the data folder.
 `
 
 export async function runHistoryCli(
@@ -79,8 +80,20 @@ export async function runHistoryCli(
     }
     if (command === 'compact') {
       const foldedDeltaEvents = store.foldCompletedItemDeltas()
+      const superseded = store.removeSupersededEvents()
       store.reclaimHistorySpace()
-      output(JSON.stringify({ foldedDeltaEvents, ...store.historyStorage() }, null, 2))
+      output(
+        JSON.stringify(
+          {
+            foldedDeltaEvents,
+            removedTurnDiffs: superseded.turnDiffs,
+            removedSubagentUpdates: superseded.subagentUpdates,
+            ...store.historyStorage(),
+          },
+          null,
+          2,
+        ),
+      )
       return
     }
     const date = flags.get('--before')
@@ -162,7 +175,7 @@ export async function runHistoryCli(
       }
     }
     store.reclaimHistorySpace()
-    output(`Removed ${count} closed tasks. History archive: ${path.resolve(archive)}`)
+    output(`Removed ${count} archived tasks. History archive: ${path.resolve(archive)}`)
     if (cleanupErrors.length)
       throw new AggregateError(
         cleanupErrors,

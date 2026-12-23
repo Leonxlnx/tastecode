@@ -19,23 +19,15 @@
  * value, the thumb slides, the tray's words hand over (out first, then in). Transform and
  * opacity only; none with reduced motion.
  */
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-} from 'react'
-import type { Agent, ImportJob } from '@yolren/contracts'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import type { Agent, ImportJob, ImportsState } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
 import { RunningIcon, SearchIcon } from '../../icons'
 import { ChoiceMenu } from '../../ChoiceMenu'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { possessive } from '../../possessive'
 import { ProviderLogo } from '../../ProviderLogo'
-import { scanImports, startImport, stopImport, useImports } from './imports'
+import { scanImports, startImport, stillLooking, stopImport, useImports } from './imports'
 import {
   dayOf,
   firstBelow,
@@ -285,8 +277,8 @@ export function ImportPicker({
   // Per source, once its listing is in: a source that could not be read at first and lists
   // later gets the preset too.
   const seeded = useRef<ReadonlySet<string>>(new Set())
-  const looking = !imports.known || imports.scanning
-  if (!looking) {
+  const looking = stillLooking(imports)
+  if (!looking && imports.known) {
     const fresh = groups.filter(
       (agent) => agent.source.state === 'ready' && !seeded.current.has(agent.source.id),
     )
@@ -367,7 +359,9 @@ export function ImportPicker({
     (source) => source.state === 'ready' && !groups.some((one) => one.source.id === source.id),
   )
 
-  const job = imports.job
+  // What was known when Bring in was pressed: an older import's result isn't the new one's.
+  const [startedOn, setStartedOn] = useState<ImportsState | null>(null)
+  const job = imports.job && imports.job !== startedOn?.job ? imports.job : undefined
   const running = job?.state === 'running'
   // A run seen here (started here, or already under way when the list opened) ends on its done state.
   const [started, setStarted] = useState(false)
@@ -411,6 +405,7 @@ export function ImportPicker({
       shares.set(agent, (shares.get(agent) ?? 0) + 1)
     }
     setStarted(true)
+    setStartedOn(imports)
     setKept(lines)
     setDetail(false)
     setSent({ ids: ordered, shares, rows: agentOf })
@@ -423,6 +418,11 @@ export function ImportPicker({
     setKept(null)
     setChosen(new Set())
     scanImports()
+  }
+  // Refused: nothing runs, so the card goes back to choosing, with the reason under it.
+  if (started && !job && imports.failed && imports !== startedOn) {
+    setStarted(false)
+    setKept(null)
   }
   // A run that was already under way when the list opened keeps the rows as they are now.
   if (running && !kept && lines.length) setKept(lines)
@@ -529,10 +529,15 @@ export function ImportPicker({
         ? 'No chats left to bring in.'
         : 'No chats found on this computer.'
       : null
+  // The search failed before it listed anything: whether there are any isn't known.
+  const unlisted = !!imports.failed && !looking && !finished && shownLines.length === 0
 
   const left = () => {
     const still = new Set(imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id))
-    bring(sent.ids.filter((id) => still.has(id)))
+    const rest = sent.ids.filter((id) => still.has(id))
+    // None known to be left (a run that was under way before this list opened): choose again.
+    if (rest.length) bring(rest)
+    else more()
   }
 
   const doneWords = finished
@@ -707,7 +712,7 @@ export function ImportPicker({
           <RunningIcon kind="chase" /> Looking for chats
         </p>
       ) : (
-        nothing && <p className="yl-ip__empty">{nothing}</p>
+        nothing && !unlisted && imports.known && <p className="yl-ip__empty">{nothing}</p>
       )}
 
       {empty.length > 0 && shownLines.length > 0 && !busy && (
@@ -724,6 +729,13 @@ export function ImportPicker({
         </p>
       )}
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      {unlisted && (
+        <div className="yl-ip__foot">
+          <button className="yl-set__btn" onClick={scanImports}>
+            Try again
+          </button>
+        </div>
+      )}
       {finished && finished.failed > 0 && (
         <p className="yl-set__note yl-set__note--error">
           {plural(finished.failed, 'chat')} could not be read
@@ -749,7 +761,7 @@ export function ImportPicker({
           ) : phase === 'done' ? (
             finished?.stopped ? (
               // One way on after a stop: the chats it did not reach, still listed.
-              <button className="yl-set__btn" data-ink="" onClick={left}>
+              <button className="yl-set__btn" data-ink="" disabled={looking} onClick={left}>
                 Bring in the rest
               </button>
             ) : (

@@ -1,8 +1,9 @@
 import type { DomainEvent } from '@harness/contracts'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CleanUpThread } from './clean-up-thread.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -247,7 +248,7 @@ describe('durable history ownership', () => {
     },
   )
 
-  it('restores imported membership without reviving retired branches or localizing imports', () => {
+  it('restores imported membership without reviving retired branches or localizing imports', async () => {
     const { store, root, location } = setup()
     store.saveProviderHistory('codex', 'thread', {
       id: 'native',
@@ -265,7 +266,9 @@ describe('durable history ownership', () => {
     const token = store.saveRestoreUndo('thread', seq, 'a'.repeat(40))
     store.applyRestoreUndo('thread', token)
     expect(store.history('thread')).toEqual(before)
-    expect(store.localHistory('thread').map(({ event }) => event)).toEqual([message('local')])
+    expect((await store.localHistory('thread')).map(({ event }) => event)).toEqual([
+      message('local'),
+    ])
     expect(store.searchSessions({ query: 'retired' }).results).toEqual([])
     expect(store.searchSessions({ query: 'visible' }).results).toHaveLength(1)
     const raw = new DatabaseSync(location)
@@ -274,10 +277,7 @@ describe('durable history ownership', () => {
         raw
           .prepare('SELECT event_key, active FROM provider_history_events ORDER BY event_seq')
           .all(),
-      ).toEqual([
-        { event_key: 'old', active: 0 },
-        { event_key: 'new', active: 1 },
-      ])
+      ).toEqual([{ event_key: 'new', active: 1 }])
     } finally {
       raw.close()
     }
@@ -313,52 +313,157 @@ describe('durable history ownership', () => {
       }
     }
 
-    it('retires a changed entry by primary key instead of reading every link of the chat', () => {
+    it('removes what a later read replaced, with everything built from it', () => {
+      // One Codex chat read twenty times held 482,000 replaced rows (2.4 GB), and the
+      // next read loaded all of them into memory at once: the server ran out of it.
       const { store, root, location } = setup()
       const merge = imported(store, root)
-      merge(
-        'r1',
-        Array.from({ length: 40 }, (_, index): [string, string] => [`k${index}`, `v${index}`]),
-      )
-      const probe = new DatabaseSync(':memory:')
-      const prototype = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
-        run: (...args: unknown[]) => unknown
+      const all = Array.from({ length: 40 }, (_, index): [string, string] => [
+        `k${index}`,
+        `text${index}`,
+      ])
+      for (let read = 0; read < 6; read += 1) {
+        merge(`full${read}`, all)
+        merge(`part${read}`, all.slice(30))
       }
-      probe.close()
-      const run = vi.spyOn(prototype, 'run')
-      let sources: string[]
-      try {
-        merge(
-          'r2',
-          Array.from({ length: 40 }, (_, index): [string, string] => [
-            `k${index}`,
-            index === 7 ? 'changed' : `v${index}`,
-          ]),
-        )
-        sources = run.mock.contexts.map((context) => (context as { sourceSQL: string }).sourceSQL)
-      } finally {
-        run.mockRestore()
-      }
-      // The write already reads every link of the chat, so it knows the rows to retire.
-      expect(sources.filter((sql) => /AND event_key = \?/.test(sql))).toEqual([])
-      const retire = sources.find((sql) =>
-        /SET active = 0 WHERE thread_id = \? AND event_seq = \?/.test(sql),
-      )
-      expect(retire).toBeDefined()
       const raw = new DatabaseSync(location)
       try {
-        const plan = (
-          raw.prepare(`EXPLAIN QUERY PLAN ${retire!}`).all() as Array<{ detail: string }>
-        )
-          .map(({ detail }) => detail)
-          .join(' | ')
-        expect(plan).toContain('(thread_id=? AND event_seq=?)')
+        const count = (sql: string) => Number(Object.values(raw.prepare(sql).get() ?? {})[0])
+        expect(count("SELECT COUNT(*) FROM events WHERE thread_id = 'thread'")).toBe(10)
+        expect(count('SELECT COUNT(*) FROM provider_history_events')).toBe(10)
+        expect(count('SELECT COUNT(*) FROM session_search')).toBe(10)
       } finally {
         raw.close()
       }
-      expect(links(location).filter((link) => link.startsWith('k7:'))).toEqual(['k7:0', 'k7:1'])
+      expect(store.history('thread').map(({ event }) => event)).toEqual(
+        all.slice(30).map(([, text]) => message(text)),
+      )
     })
 
+    it('compares entries without reading the rows older builds kept', () => {
+      const { store, root } = setup()
+      const merge = imported(store, root)
+      merge('r1', [['a', 'a1']])
+      const probe = new DatabaseSync(':memory:')
+      const prototype = Object.getPrototypeOf(probe.prepare('SELECT 1')) as {
+        iterate: (...args: unknown[]) => unknown
+        all: (...args: unknown[]) => unknown
+      }
+      probe.close()
+      const reads = [vi.spyOn(prototype, 'iterate'), vi.spyOn(prototype, 'all')]
+      let sources: string[]
+      try {
+        merge('r2', [['a', 'a1']])
+        sources = reads.flatMap((read) =>
+          read.mock.contexts.map((context) => (context as { sourceSQL: string }).sourceSQL),
+        )
+      } finally {
+        for (const read of reads) read.mockRestore()
+      }
+      const links = sources.filter((sql) => sql.includes('provider_history_events'))
+      expect(links).toHaveLength(1)
+      expect(links[0]).toContain('active = 1')
+      expect(links[0]).not.toContain('payload')
+    })
+
+    /** An older build kept every replaced entry, marked inactive. */
+    function replacedRows(location: string, texts: readonly string[]) {
+      const raw = new DatabaseSync(location)
+      try {
+        for (const text of texts) {
+          const seq = raw
+            .prepare("INSERT INTO events (thread_id, at, payload) VALUES ('thread', 1, ?)")
+            .run(JSON.stringify(message(text))).lastInsertRowid
+          raw
+            .prepare("INSERT INTO history_state_events VALUES ('thread', 'turn.completed', ?)")
+            .run(seq)
+          raw.prepare("INSERT INTO history_runs VALUES ('thread', ?, 'import:a', 3, 1)").run(seq)
+          raw
+            .prepare(
+              "INSERT INTO provider_history_events (thread_id, event_key, event_seq, active) VALUES ('thread', 'a', ?, 0)",
+            )
+            .run(seq)
+        }
+      } finally {
+        raw.close()
+      }
+    }
+
+    it('removes rows an older build kept, and leaves current ones', async () => {
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      merge('r1', [
+        ['a', 'current'],
+        ['b', 'also current'],
+      ])
+      replacedRows(
+        location,
+        Array.from({ length: 25 }, (_, index) => `replaced ${index}`),
+      )
+      expect(await store.removeReplacedImports()).toBe(25)
+      expect(await store.removeReplacedImports()).toBe(0)
+      expect(links(location)).toEqual(['a:1', 'b:1'])
+      const raw = new DatabaseSync(location)
+      expect(raw.prepare('SELECT count(*) AS rows FROM history_state_events').get()).toEqual({
+        rows: 0,
+      })
+      const ends = raw.prepare('SELECT count(*) AS rows FROM history_runs WHERE kind = 3').get()
+      expect(ends).toEqual({ rows: 0 })
+      raw.close()
+      expect(store.history('thread').map(({ event }) => event)).toEqual([
+        message('current'),
+        message('also current'),
+      ])
+    })
+
+    it('answers others between two rows while each takes long to remove', async () => {
+      const { store, root, location } = setup()
+      imported(store, root)('r1', [['a', 'current']])
+      replacedRows(location, Array<string>(30).fill('x'.repeat(200_000)))
+      // A slow disk: every look at the clock finds that five more milliseconds went by. A
+      // hundred rows were one transaction, which held a loaded computer for up to 10 s.
+      let clock = 0
+      const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+      const thread = vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
+      let pauses = 0
+      try {
+        const removed = await store.removeReplacedImports(async () => {
+          pauses += 1
+          // A quit in between leaves the rest to the next start.
+          if (pauses === 12) store.close()
+        })
+        expect(removed).toBeLessThanOrEqual(24)
+        expect(links(location)).toHaveLength(31 - removed)
+      } finally {
+        now.mockRestore()
+        thread.mockRestore()
+      }
+      stores.splice(stores.indexOf(store), 1)
+      const next = new Store(location)
+      stores.push(next)
+      expect(await next.removeReplacedImports()).toBeGreaterThan(5)
+      expect(links(location)).toEqual(['a:1'])
+    })
+
+    it('gives space back only once most of a large file is unused', async () => {
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      // Words, as in a real message: the search index keeps one word of 4,000 letters whole.
+      const filler = 'one step '.repeat(450)
+      merge(
+        'r1',
+        Array.from({ length: 200 }, (_, index): [string, string] => [`k${index}`, filler + index]),
+      )
+      expect(store.reclaimUnusedSpace(64 * 1024)).toBe(false)
+      merge('r2', [['k0', filler + 0]])
+      expect(store.reclaimUnusedSpace()).toBe(false)
+      // Too much kept: the rewrite would hold the start up for too long.
+      expect(store.reclaimUnusedSpace(64 * 1024, 1024)).toBe(false)
+      const before = statSync(location).size
+      expect(store.reclaimUnusedSpace(64 * 1024)).toBe(true)
+      expect(statSync(location).size).toBeLessThan(before / 2)
+      expect(store.history('thread').map(({ event }) => event)).toEqual([message(filler + 0)])
+    })
     it('retires every active link of a changed key, not only its newest', () => {
       // Writes keep one active link per key; a database that has two anyway
       // must not keep the older one showing next to the change.
@@ -379,7 +484,7 @@ describe('durable history ownership', () => {
         raw.close()
       }
       expect(merge('r2', [['a', 'a2']])).toBe(true)
-      expect(links(location)).toEqual(['a:0', 'a:0', 'a:1'])
+      expect(links(location)).toEqual(['a:1'])
       expect(store.history('thread').map(({ event }) => event)).toEqual([message('a2')])
     })
 
@@ -453,7 +558,7 @@ describe('durable history ownership', () => {
           ['c', 'c3'],
         ]),
       ).toBe(true)
-      expect(links(location)).toEqual(['a:0', 'b:0', 'c:0', 'a:0', 'a:1', 'b:1', 'c:0', 'c:1'])
+      expect(links(location)).toEqual(['a:1', 'b:1', 'c:1'])
       expect(store.history('thread').map(({ event }) => event)).toEqual([
         message('a3'),
         message('b2'),
@@ -599,7 +704,7 @@ describe('durable history ownership', () => {
       rows
         .filter((entry) => entry.table === 'provider_history_events')
         .map((entry) => entry.row.active),
-    ).toEqual([0, 1])
+    ).toEqual([1])
     // Provider identities remain tombstones after local deletion.
     expect(store.providerHistories()).toHaveLength(1)
   })

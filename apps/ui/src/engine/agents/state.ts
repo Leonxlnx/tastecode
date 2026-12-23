@@ -23,7 +23,19 @@ import { givenLabel, PROVIDER_DEFAULT } from './words'
 export type AuthRead = { signedIn: boolean; email?: string; plan?: string } | { problem: string }
 
 /** A sign-in under way for one account. */
-export type SigningIn = { phase: 'starting' | 'browser'; loginId?: string; cli?: boolean }
+export type SigningIn = {
+  phase: 'starting' | 'browser'
+  loginId?: string
+  cli?: boolean
+  /** Given up by the person before its page was known. */
+  cancelled?: boolean
+  /** The sign-ins that ended while this one's id was not known yet. */
+  ended?: string[]
+}
+
+/** Why an action on an account did not work, and when it was said. `signIn`: a sign-in did
+    not, which a sign-in that holds settles. */
+export type Problem = { text: string; at: number; signIn?: boolean }
 
 export type AgentsInput = {
   sources: readonly Source[]
@@ -39,8 +51,10 @@ export type AgentsInput = {
   resetting?: ReadonlySet<string>
   /** What each account's open limit-reset dialog shows, by `accountKey`. Absent: none. */
   resetTerminals?: ReadonlyMap<string, SignInTerminal>
-  /** A sign-in or sign-out that failed, by `accountKey`. */
-  problems: ReadonlyMap<string, string>
+  /** What went wrong with an account's sign-in or another action on it, by `accountKey`. */
+  problems: ReadonlyMap<string, Problem>
+  /** Why a provider's last new account could not be added. Absent: none failed. */
+  addProblems?: ReadonlyMap<ProviderId, string>
   /** By `limitKey(provider, account)`, with when they were read. */
   limits: ReadonlyMap<string, { source: LimitSource; readAt: number }>
   now: number
@@ -91,7 +105,8 @@ function accountOf(
   const read = input.auth.get(key)
   const signing = input.signing.get(key)
   const terminal = input.terminals?.get(key)
-  const problem = input.problems.get(key) ?? (read && 'problem' in read ? read.problem : undefined)
+  const problem =
+    input.problems.get(key)?.text ?? (read && 'problem' in read ? read.problem : undefined)
   const metered = detail.kind === 'connection'
   // Until its own check answers, the default account goes by what the provider list said.
   const signedIn =
@@ -214,6 +229,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
         questions: false,
         stop: capabilities?.interrupt === true,
         plan: capabilities?.plan !== undefined,
+        ...(capabilities?.askFirst === false ? { ask: false } : {}),
         ...(reportsLimits(input, detail, provider) ? {} : { limits: false }),
       },
       ...(setup && (setup.installCommand || setup.installUrl)
@@ -226,6 +242,9 @@ export function agentsOf(input: AgentsInput): Agent[] {
         : {}),
       ...(setup ? { login: setup.login === 'app' ? ('browser' as const) : ('cli' as const) } : {}),
       ...(detail.problem ? { problem: detail.problem } : {}),
+      ...(multiple && input.addProblems?.has(provider)
+        ? { addProblem: input.addProblems.get(provider)! }
+        : {}),
     })
   }
   return out

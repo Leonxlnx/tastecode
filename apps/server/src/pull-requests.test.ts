@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { PullRequestAction } from '@harness/contracts'
 import type { GhRunner } from './pull-requests.js'
 import {
+  GhError,
   githubRepositoryFromRemote,
   githubSetupCommand,
   PullRequestService,
@@ -572,7 +574,6 @@ describe('PullRequestService', () => {
     const commentCall = calls.at(-1)!
     expect(commentCall.args).toEqual([
       'api',
-      '--silent',
       '--method',
       'POST',
       'repos/Blueemi/harness/issues/7/comments',
@@ -603,6 +604,7 @@ describe('PullRequestService', () => {
   })
 
   it('loads and caches repository metadata options while isolating unavailable sources', async () => {
+    let labels = false
     const run = vi.fn<GhRunner>(async (args) => {
       const endpoint = args[1] ?? ''
       if (endpoint.includes('/collaborators?')) {
@@ -614,7 +616,10 @@ describe('PullRequestService', () => {
       if (endpoint.includes('/assignees?')) {
         return JSON.stringify([{ login: 'Blueemi', type: 'User' }])
       }
-      if (endpoint.includes('/labels?')) throw new Error('labels unavailable')
+      if (endpoint.includes('/labels?')) {
+        if (labels) return JSON.stringify([{ name: 'bug', color: 'd73a4a' }])
+        throw new Error('labels unavailable')
+      }
       if (endpoint.includes('/milestones?')) {
         return JSON.stringify([{ number: 3, title: 'M5 — Visual pass' }])
       }
@@ -626,7 +631,10 @@ describe('PullRequestService', () => {
     const service = new PullRequestService({ run, installed: async () => true, now: () => 100 })
 
     const first = await service.metadataOptions('Blueemi/harness')
+    labels = true
+    // The answer with a list missing is not kept: the next one asks again and has it.
     const second = await service.metadataOptions('Blueemi/harness')
+    const third = await service.metadataOptions('Blueemi/harness')
 
     expect(first).toEqual({
       reviewers: [
@@ -640,8 +648,10 @@ describe('PullRequestService', () => {
       unavailable: ['labels'],
       truncated: false,
     })
-    expect(second).toEqual(first)
-    expect(run).toHaveBeenCalledTimes(5)
+    expect(second.unavailable).toEqual([])
+    expect(second.labels.map((label) => label.name)).toEqual(['bug'])
+    expect(third).toEqual(second)
+    expect(run).toHaveBeenCalledTimes(10)
     expect(run.mock.calls[0]?.[0]).toEqual([
       'api',
       'repos/Blueemi/harness/collaborators?per_page=100&page=1',
@@ -690,6 +700,8 @@ describe('PullRequestService', () => {
           },
         ])
       }
+      if (args[0] === 'pr' && args[1] === 'view')
+        return JSON.stringify({ id: 'PR_7', mergeStateStatus: 'BLOCKED' })
       return ''
     }
     const service = new PullRequestService({ run, installed: async () => true })
@@ -766,15 +778,7 @@ describe('PullRequestService', () => {
 
     const url = 'https://github.com/Blueemi/harness/pull/7'
     expect(calls).toContainEqual({
-      args: [
-        'api',
-        '--silent',
-        '--method',
-        'POST',
-        'repos/Blueemi/harness/pulls/7/reviews',
-        '--input',
-        '-',
-      ],
+      args: ['api', '--method', 'POST', 'repos/Blueemi/harness/pulls/7/reviews', '--input', '-'],
       stdin: JSON.stringify({
         event: 'REQUEST_CHANGES',
         body: 'Please add coverage.',
@@ -782,15 +786,7 @@ describe('PullRequestService', () => {
       }),
     })
     expect(calls).toContainEqual({
-      args: [
-        'api',
-        '--silent',
-        '--method',
-        'POST',
-        'repos/Blueemi/harness/pulls/7/comments',
-        '--input',
-        '-',
-      ],
+      args: ['api', '--method', 'POST', 'repos/Blueemi/harness/pulls/7/comments', '--input', '-'],
       stdin: JSON.stringify({
         body: 'This branch is unreachable.',
         commit_id: 'abc123',
@@ -802,7 +798,6 @@ describe('PullRequestService', () => {
     expect(calls).toContainEqual({
       args: [
         'api',
-        '--silent',
         '--method',
         'POST',
         'repos/Blueemi/harness/pulls/7/comments/45/replies',
@@ -841,8 +836,21 @@ describe('PullRequestService', () => {
       args: ['pr', 'merge', url, '--squash', '--match-head-commit', 'abc123', '--delete-branch'],
       stdin: undefined,
     })
+    // Never `gh pr merge --auto`, which merges at once when nothing is required.
+    expect(calls.some(({ args }) => args.includes('--auto'))).toBe(false)
     expect(calls).toContainEqual({
-      args: ['pr', 'merge', url, '--auto', '--rebase', '--match-head-commit', 'abc123'],
+      args: [
+        'api',
+        'graphql',
+        '-f',
+        expect.stringContaining('enablePullRequestAutoMerge('),
+        '-f',
+        'id=PR_7',
+        '-f',
+        'method=REBASE',
+        '-f',
+        'head=abc123',
+      ],
       stdin: undefined,
     })
     expect(calls).toContainEqual({
@@ -863,15 +871,7 @@ describe('PullRequestService', () => {
         commitId: 'reviewed-head',
       })
       expect(run).toHaveBeenCalledWith(
-        [
-          'api',
-          '--silent',
-          '--method',
-          'POST',
-          'repos/Blueemi/harness/pulls/7/reviews',
-          '--input',
-          '-',
-        ],
+        ['api', '--method', 'POST', 'repos/Blueemi/harness/pulls/7/reviews', '--input', '-'],
         {
           stdin: JSON.stringify({
             event:
@@ -891,7 +891,10 @@ describe('PullRequestService', () => {
   it.each(['merge', 'enable_auto_merge'] as const)(
     'explains a moved head without retrying %s',
     async (type) => {
-      const run = vi.fn<GhRunner>(async () => {
+      const writes: string[][] = []
+      const run = vi.fn<GhRunner>(async (args) => {
+        if (args[1] === 'view') return JSON.stringify({ id: 'PR_7', mergeStateStatus: 'BLOCKED' })
+        writes.push(args)
         throw new Error('the head of pull request #7 does not match abc123')
       })
       const service = new PullRequestService({ run })
@@ -903,10 +906,168 @@ describe('PullRequestService', () => {
           deleteBranch: false,
         }),
       ).rejects.toThrow('Review the latest commits before merging')
-      expect(run).toHaveBeenCalledOnce()
-      expect(run.mock.calls[0]?.[0]).toContain('--match-head-commit')
+      expect(writes).toHaveLength(1)
+      expect(writes[0]!.join(' ')).toContain('abc123')
     },
   )
+
+  it.each(['CLEAN', 'HAS_HOOKS', 'UNSTABLE'])(
+    'never turns "merge when ready" into a merge while GitHub would merge now (%s)',
+    async (mergeStateStatus) => {
+      const run = vi.fn<GhRunner>(async () => JSON.stringify({ id: 'PR_7', mergeStateStatus }))
+      const service = new PullRequestService({ run })
+      await expect(
+        service.action('Blueemi/harness', 7, {
+          type: 'enable_auto_merge',
+          method: 'squash',
+          expectedHeadOid: 'abc123',
+        }),
+      ).rejects.toThrow('It can be merged now')
+      // Only the read: nothing was sent that could merge or change it.
+      expect(run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([['pr', 'view']])
+    },
+  )
+
+  it.each([
+    ['MERGED', 'Pull request merged', 'MERGED'],
+    ['OPEN', 'Added to the merge queue', 'OPEN'],
+    [undefined, 'Sent to GitHub to merge', 'OPEN'],
+  ])('says a pull request is merged only once GitHub does (%s)', async (now, message, listed) => {
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'user') return JSON.stringify({ login: 'Blueemi' })
+      if (args[0] === 'search') return JSON.stringify([searchItem(authored)])
+      if (isMergeStateRead(args)) return mergeStatePage(args, 'CLEAN')
+      if (args[1] === 'graphql') return searchPage([authored])
+      if (args[1] === 'view') {
+        if (now) return JSON.stringify({ state: now })
+        throw new Error('HTTP 502')
+      }
+      return ''
+    })
+    const service = new PullRequestService({
+      run,
+      installed: async () => true,
+      resolveProjects: async () => new Map(),
+    })
+    await service.list([])
+    // gh exits 0 as well when the base has a merge queue and it was only added to that.
+    expect(
+      await service.action('Blueemi/harness', 7, {
+        type: 'merge',
+        method: 'squash',
+        expectedHeadOid: 'abc123',
+        deleteBranch: false,
+      }),
+    ).toEqual({ message })
+    const item = (await service.list([])).items.find(({ number }) => number === 7)
+    expect(item?.state).toBe(listed)
+  })
+
+  it.each([
+    ['Pull request Pull request is in clean status', 'It can be merged now'],
+    ['Auto merge is not allowed for this repository', 'Allow auto-merge'],
+  ])('says why GitHub did not take an auto-merge: %s', async (said, words) => {
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'view') return JSON.stringify({ id: 'PR_7', mergeStateStatus: 'UNKNOWN' })
+      throw new Error(`gh: ${said}`)
+    })
+    await expect(
+      new PullRequestService({ run }).action('Blueemi/harness', 7, {
+        type: 'enable_auto_merge',
+        method: 'merge',
+        expectedHeadOid: 'abc123',
+      }),
+    ).rejects.toThrow(words)
+  })
+
+  it.each<[string, PullRequestAction, GhError, string]>([
+    [
+      'the reasons in its answer',
+      { type: 'reopen' },
+      new GhError(
+        'gh: Validation Failed (HTTP 422)',
+        'gh: Validation Failed (HTTP 422)\n',
+        JSON.stringify({
+          message: 'Validation Failed',
+          errors: [
+            {
+              resource: 'PullRequest',
+              code: 'custom',
+              message: 'state cannot be changed. The fix branch has been deleted.',
+            },
+          ],
+        }),
+      ),
+      'State cannot be changed. The fix branch has been deleted.',
+    ],
+    [
+      'a reason that is only words',
+      { type: 'review', verdict: 'approve', body: '', commitId: 'abc123' },
+      new GhError(
+        'gh: Unprocessable Entity (HTTP 422)',
+        'gh: Unprocessable Entity (HTTP 422)\n',
+        JSON.stringify({
+          message: 'Unprocessable Entity',
+          errors: ['Can not approve your own pull request'],
+        }),
+      ),
+      'Can not approve your own pull request.',
+    ],
+    [
+      'the headline where that is all there is',
+      { type: 'comment', body: 'Hello' },
+      new GhError(
+        'gh: Not Found (HTTP 404)',
+        'gh: Not Found (HTTP 404)\n',
+        '{"message":"Not Found"}',
+      ),
+      'Not Found (HTTP 404)',
+    ],
+    [
+      'what gh says itself, without its marks',
+      { type: 'merge', method: 'squash', expectedHeadOid: 'abc123', deleteBranch: false },
+      new GhError(
+        'X Pull request owner/app#7 is not mergeable: the base branch policy prohibits the merge.',
+        '',
+      ),
+      'Pull request owner/app#7 is not mergeable: the base branch policy prohibits the merge.',
+    ],
+    [
+      'nor the name of its call',
+      { type: 'set_draft', draft: true },
+      new GhError(
+        'GraphQL: Draft pull requests are not supported here (convertPullRequestToDraft)',
+        '',
+      ),
+      'Draft pull requests are not supported here',
+    ],
+    [
+      'conflicts in the way of an update',
+      { type: 'update_branch', rebase: false },
+      new GhError('X Cannot update PR branch due to conflicts', ''),
+      'Resolve its conflicts with the base branch first.',
+    ],
+  ])('says why GitHub refused: %s', async (_name, action, error, words) => {
+    const run = vi.fn<GhRunner>(async () => {
+      throw error
+    })
+    await expect(
+      new PullRequestService({ run }).action('Blueemi/harness', 7, action),
+    ).rejects.toThrow(new Error(words))
+  })
+
+  it.each([
+    ['✓ PR branch updated\n', 'Base branch merged into pull request'],
+    ['✓ PR branch already up-to-date\n', 'Its branch is up to date already'],
+  ])('says whether there was anything to update a branch with: %s', async (said, message) => {
+    const run = vi.fn<GhRunner>(async () => said)
+    expect(
+      await new PullRequestService({ run }).action('Blueemi/harness', 7, {
+        type: 'update_branch',
+        rebase: false,
+      }),
+    ).toEqual({ message })
+  })
 
   it('restarts only the runs that have finished when every check is rerun', async () => {
     const run = vi.fn<GhRunner>(async (args) => {
@@ -1118,6 +1279,36 @@ describe('PullRequestService', () => {
     ])
   })
 
+  it('asks again within seconds while GitHub works out whether it can merge', async () => {
+    let now = 1_000
+    let views = 0
+    let mergeable = 'UNKNOWN'
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'user') return JSON.stringify({ login: 'Blueemi' })
+      if (args[1] !== 'view') return '{}'
+      views += 1
+      return JSON.stringify({
+        ...authored,
+        mergeable,
+        comments: [],
+        createdAt: authored.updatedAt,
+        headRefOid: 'head-a',
+        baseRefOid: 'base',
+      })
+    })
+    const service = new PullRequestService({ run, installed: async () => true, now: () => now })
+    const read = async () => (await service.detail('Blueemi/harness', 7, [])).mergeable
+    expect(await read()).toBe('UNKNOWN')
+    mergeable = 'MERGEABLE'
+    now += 2_000
+    expect(await read()).toBe('UNKNOWN')
+    now += 2_000
+    expect(await read()).toBe('MERGEABLE')
+    now += 10_000
+    await read()
+    expect(views).toBe(2)
+  })
+
   it('starts a fresh detail read after a change instead of joining or caching an older one', async () => {
     let title = 'Old title'
     let finishOld!: () => void
@@ -1154,6 +1345,60 @@ describe('PullRequestService', () => {
     expect((await fresh).title).toBe('New title')
     expect((await service.detail('Blueemi/harness', 7, [])).title).toBe('New title')
     expect(views).toBe(2)
+  })
+
+  it('reads a pull request again after a refused action, not the answer it had before', async () => {
+    let head = 'head-a'
+    let views = 0
+    let hold: Promise<void> | undefined
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'user') return JSON.stringify({ login: 'Blueemi' })
+      if (args[1] === 'merge') throw new Error('the head of pull request #7 does not match head-a')
+      if (args[1] === 'view') {
+        views += 1
+        const value = JSON.stringify({
+          ...authored,
+          comments: [],
+          createdAt: authored.updatedAt,
+          headRefOid: head,
+          baseRefOid: 'base',
+        })
+        await hold
+        return value
+      }
+      return '{}'
+    })
+    const service = new PullRequestService({ run, installed: async () => true, now: () => 100 })
+    const read = async (refresh = false) =>
+      (await service.detail('Blueemi/harness', 7, [], refresh)).headRefOid
+    const merge = () =>
+      expect(
+        service.action('Blueemi/harness', 7, {
+          type: 'merge',
+          method: 'squash',
+          expectedHeadOid: 'head-a',
+          deleteBranch: false,
+        }),
+      ).rejects.toThrow('Review the latest commits before merging')
+
+    expect(await read()).toBe('head-a')
+    head = 'head-b'
+    await merge()
+    // The page asks twice at once: past the cache, and as each of its own reads does.
+    expect(await Promise.all([read(true), read()])).toEqual(['head-b', 'head-b'])
+    expect(views).toBe(2)
+
+    // One that was on its way when it was refused has the old commit too.
+    let finish!: () => void
+    hold = new Promise((resolve) => (finish = resolve))
+    const late = expect(read(true)).rejects.toThrow('changed while loading')
+    await vi.waitFor(() => expect(views).toBe(3))
+    head = 'head-c'
+    await merge()
+    const now = read()
+    finish()
+    await late
+    expect(await now).toBe('head-c')
   })
 
   it('keeps detail honest about pending reviews, teams, long threads, and failed reads', async () => {
@@ -1248,7 +1493,6 @@ describe('PullRequestService', () => {
     expect(run).toHaveBeenLastCalledWith(
       [
         'api',
-        '--silent',
         '--method',
         'DELETE',
         'repos/Blueemi/harness/pulls/7/requested_reviewers',
@@ -1308,7 +1552,6 @@ describe('PullRequestService', () => {
       {
         args: [
           'api',
-          '--silent',
           '--method',
           'POST',
           'repos/Blueemi/harness/pulls/7/requested_reviewers',
@@ -1320,7 +1563,6 @@ describe('PullRequestService', () => {
       {
         args: [
           'api',
-          '--silent',
           '--method',
           'DELETE',
           'repos/Blueemi/harness/issues/7/assignees',
@@ -1330,13 +1572,7 @@ describe('PullRequestService', () => {
         stdin: JSON.stringify({ assignees: ['Blueemi'] }),
       },
       {
-        args: [
-          'api',
-          '--silent',
-          '--method',
-          'DELETE',
-          'repos/Blueemi/harness/issues/7/labels/needs%20triage',
-        ],
+        args: ['api', '--method', 'DELETE', 'repos/Blueemi/harness/issues/7/labels/needs%20triage'],
         stdin: undefined,
       },
     ])

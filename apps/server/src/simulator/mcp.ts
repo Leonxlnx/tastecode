@@ -74,7 +74,7 @@ const MCP_TOOLS = [
   {
     name: 'device_open',
     description:
-      "Open a simulator or emulator for this thread. Pass `deviceId` (or `platform`) from `device_list`. Boots it if needed and shows it live in the user's Simulator panel. Returns the bound `agent-device` CLI path and quick-start guide to drive the device.",
+      "Open a simulator or emulator for this thread. Pass `deviceId` (or `platform`) from `device_list`; without `deviceId` it takes one this thread has open, else one no other chat uses. A device with `physical: true` is the user's own phone: it is only used when you pass its `deviceId`, so ask the user first. Boots it if needed and shows it live in the user's Simulator panel. Returns the bound `agent-device` CLI path and quick-start guide to drive the device.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -124,7 +124,7 @@ const MCP_TOOLS = [
   {
     name: 'device_close',
     description:
-      "Close a simulator session in this thread's Simulator panel and release its agent-device session. Pass `shutdown: true` to also power off the simulator.",
+      "Close a simulator session in this thread's Simulator panel and release its agent-device session. Pass `shutdown: true` to also power off the simulator; one another chat has open, and the user's own phone, stay on. The answer says what was closed, shut down and left running.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -431,6 +431,7 @@ export class SimulatorMcpServer {
             open: state.sessions
               .filter((session) => session.threadId === threadId)
               .map((session) => ({ deviceId: session.deviceId, platform: session.platform })),
+            openInOtherChats: this.simulator.devicesInOtherChats(threadId),
           }
           return {
             isError: false,
@@ -483,15 +484,16 @@ export class SimulatorMcpServer {
         case 'device_close': {
           const parsed = DeviceCloseArgsSchema.safeParse(rawArgs)
           if (!parsed.success) return fail(`Invalid arguments: ${parsed.error.message}`)
-          await this.simulator.close({
+          const closed = await this.simulator.close({
             threadId,
             deviceId: parsed.data.deviceId,
             shutdown: parsed.data.shutdown,
+            closedBy: 'agent',
           })
           return {
             isError: false,
-            structuredContent: {},
-            content: [{ type: 'text', text: '{}' }],
+            structuredContent: closed,
+            content: [{ type: 'text', text: JSON.stringify(closed) }],
           }
         }
         default:

@@ -24,6 +24,14 @@ function read(): boolean {
 
 let fast = read()
 
+// Flipped in another window (a side chat of its own): it's the same choice here.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key !== KEY && event.key !== null) return
+    fast = read()
+    for (const listener of listeners) listener()
+  })
+
 export function setFast(on: boolean) {
   fast = on
   try {

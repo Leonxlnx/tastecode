@@ -49,6 +49,10 @@ describe('the luneri interface Content-Security-Policy', () => {
     ])
   })
 
+  it('looks up no host for a link that was only drawn', () => {
+    expect(source).toMatch(/http-equiv="x-dns-prefetch-control" content="off"/)
+  })
+
   it('takes the title from the interface’s product name', () => {
     // Filled in by its build from apps/ui/src/product.ts (apps/ui/vite.config.ts).
     expect(/<title>([^<]*)<\/title>/.exec(source)?.[1]).toBe('__PRODUCT_NAME__')

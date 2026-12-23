@@ -35,6 +35,8 @@ type FixtureState = {
   /** What the account check answers after a failure. */
   accountFailure?: Promise<SubagentAccountFailure | undefined> | SubagentAccountFailure
   rooms?: AgentAccountRoom[]
+  /** The providers that declare a plan mode; absent, all. */
+  planners?: string[]
   /** The lists the host holds, when not the two below. */
   choices?: AgentModelChoice[]
 }
@@ -44,7 +46,7 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
   const store = new Store(':memory:')
   const recorded: Array<{ parentThreadId: string; event: DomainEvent }> = []
   const created: SubagentChildSpec[] = []
-  const sent: Array<{ threadId: string; task: string }> = []
+  const sent: Array<{ threadId: string; task: string; plan?: true }> = []
   const stopped: string[] = []
   const released: string[] = []
   const interrupted: string[] = []
@@ -75,6 +77,7 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
         },
       ],
     otherProvidersAllowed: () => state.otherProviders,
+    canPlan: async (provider) => state.planners?.includes(provider) ?? true,
     createChild: async (spec) => {
       created.push(spec)
       const id = `child-${created.length}`
@@ -82,8 +85,8 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
       if (state.createError) throw state.createError
       return id
     },
-    sendToChild: async (threadId, task) => {
-      sent.push({ threadId, task })
+    sendToChild: async (threadId, task, options) => {
+      sent.push({ threadId, task, ...(options.plan ? { plan: true as const } : {}) })
     },
     stopChild: async (threadId) => {
       stopped.push(threadId)
@@ -144,6 +147,8 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
 }
 
 const caller = { threadId: 'parent' }
+/** The answer of a wait reaches the agent at once. */
+const received = (then: () => void) => then()
 const start = (broker: SubagentBroker, task = 'Check the tests.') =>
   broker.start(caller, { provider: 'codex', model: 'gpt-5.5', task }) as Promise<{
     agent_id: string
@@ -188,8 +193,93 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(result.agents).toMatchObject([{ result: 'All done.', changed_paths: ['src/a.ts'] }])
+  })
+
+  it('counts the tokens a sub-agent used, not what is in its context', async () => {
+    const usage = (
+      totalTokens: number,
+      more: { inputTokens?: number; contextWindow?: number; cumulative?: true },
+    ): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        ...more,
+      },
+    })
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    let asked = 0
+    const tokens = () => {
+      // A request sends the row at once.
+      f.broker.childEvent('child-1', {
+        type: 'approval.requested',
+        request: { id: `ask-${++asked}`, turnId: 'child-turn', kind: 'command', title: 'Run' },
+      } as DomainEvent)
+      return f.lastRow().subagent.tokens
+    }
+    // Codex: the session's total, then what is in context now.
+    f.broker.childEvent('child-1', usage(1_000, { inputTokens: 1_000, cumulative: true }))
+    f.broker.childEvent('child-1', usage(900, { contextWindow: 200_000 }))
+    expect(tokens()).toBe(1_000)
+    // An ACP agent marks its context reading cumulative too.
+    f.broker.childEvent('child-1', usage(700, { contextWindow: 200_000, cumulative: true }))
+    expect(tokens()).toBe(1_000)
+    // Claude Code: each result's own tokens add up.
+    f.broker.childEvent('child-1', usage(50, { inputTokens: 50 }))
+    f.broker.childEvent('child-1', usage(950, { contextWindow: 200_000 }))
+    expect(tokens()).toBe(1_050)
+  })
+
+  it('reports what a sub-agent wrote before an error ended it, with the error', async () => {
+    const f = fixture()
+    f.state.outcome = { answer: 'The first half.', changedPaths: [] }
+    const started = await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', {
+      type: 'turn.started',
+      turn: { id: 'child-turn', threadId: 'child-1', status: 'running', createdAt: 1 },
+    })
+    // An ACP agent at its output limit: the error, then a turn that counts as completed.
+    f.broker.childEvent('child-1', {
+      type: 'thread.error',
+      threadId: 'child-1',
+      message: 'The turn stopped early (max tokens).',
+    })
+    f.broker.childEvent('child-1', {
+      type: 'turn.completed',
+      turnId: 'child-turn',
+      status: 'completed',
+    })
+
+    // The row still says why it failed.
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'failed',
+      summary: 'The turn stopped early (max tokens).',
+    })
+    const unread = f.broker.unreadResults('parent')?.text
+    expect(unread).toContain('The turn stopped early (max tokens).')
+    expect(unread).toContain('The first half.')
+    const read = await f.broker.wait(
+      caller,
+      { agent_ids: [started.agent_id], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+      received,
+    )
+    expect(read.agents).toMatchObject([
+      {
+        status: 'failed',
+        result: 'The first half.',
+        error: 'The turn stopped early (max tokens).',
+      },
+    ])
   })
 
   it('starts a child at once and hands its final answer back to a wait', async () => {
@@ -226,6 +316,7 @@ describe('SubagentBroker', () => {
       caller,
       { return_when: 'all', timeout_seconds: 30 },
       new AbortController().signal,
+      received,
     )
     f.tick(5_000)
     f.broker.childEvent('child-1', toolCompleted('c1'))
@@ -265,8 +356,125 @@ describe('SubagentBroker', () => {
         caller,
         { return_when: 'all', timeout_seconds: 1 },
         new AbortController().signal,
+        received,
       ),
-    ).resolves.toEqual({ agents: [], note: 'This chat has not started any sub-agents.' })
+    ).resolves.toEqual({
+      agents: [],
+      note: expect.stringContaining('Pass agent_ids to read one again: a1.'),
+    })
+  })
+
+  it('starts sub-agents that only plan while the chat plans', async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, planning: true }
+    await start(f.broker)
+    await settle()
+    expect(f.created[0]).toMatchObject({ plan: true })
+    expect(f.sent).toEqual([{ threadId: 'child-1', task: 'Check the tests.', plan: true }])
+
+    // The question before a start says so, too.
+    f.state.parent = { ...f.state.parent, approval: 'ask' }
+    await start(f.broker, 'Check the docs.')
+    expect(f.approvals().at(-1)).toMatchObject({
+      request: { reason: 'Start a subagent on Codex (GPT-5.5), only to plan: Check the docs.' },
+    })
+  })
+
+  it('refuses a sub-agent that cannot only plan while the chat plans', async () => {
+    const f = fixture()
+    f.state.planners = ['claude-code']
+    f.state.parent = { ...f.state.parent, planning: true }
+    await expect(start(f.broker)).rejects.toThrow(
+      'This turn only plans, and Codex has no plan mode. Start it on claude-code, or do this part yourself.',
+    )
+    expect(f.rows()).toEqual([])
+    f.state.parent = { ...f.state.parent, planning: false }
+    await expect(start(f.broker)).resolves.toMatchObject({ status: 'running' })
+    expect(f.sent[0]).toEqual({ threadId: 'child-1', task: 'Check the tests.' })
+  })
+
+  it('stops a sub-agent for a reason its row and its parent read', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    await f.broker.stopWith('child-1', 'Stopped: no access.')
+    expect(f.stopped).toEqual(['child-1'])
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'interrupted',
+      summary: 'Stopped: no access.',
+    })
+    expect(f.broker.unreadResults('parent')?.text).toContain('Stopped: no access.')
+  })
+
+  it('keeps a result unread until the answer that carried it reached the agent', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    const sent: Array<() => void> = []
+    const wait = () =>
+      f.broker.wait(
+        caller,
+        { return_when: 'all', timeout_seconds: 1 },
+        new AbortController().signal,
+        (then) => sent.push(then),
+      )
+    // The agent hung up, or the app quit: the answer was made and never sent.
+    await expect(wait()).resolves.toMatchObject({ agents: [{ result: 'All done.' }] })
+    expect(f.broker.unreadResults('parent')?.itemIds).toHaveLength(1)
+    await expect(wait()).resolves.toMatchObject({ agents: [{ result: 'All done.' }] })
+    sent[1]!()
+    expect(f.broker.unreadResults('parent')).toBeUndefined()
+  })
+
+  it.each<[string, (broker: SubagentBroker) => void | Promise<void> | undefined]>([
+    ['a Stop of the chat', (broker) => broker.stopFor('parent')],
+    ['closing the chat', (broker) => broker.release('parent')],
+    ['Stop all', (broker) => broker.release()],
+  ])('keeps the results of a wait that %s cut short', async (_, end) => {
+    const f = fixture()
+    await start(f.broker)
+    await start(f.broker, 'Check the docs.')
+    await settle()
+    const waiting = f.broker.wait(
+      caller,
+      { return_when: 'all', timeout_seconds: 30 },
+      new AbortController().signal,
+      received,
+    )
+    f.broker.childEvent('child-1', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    await end(f.broker)
+    await expect(waiting).resolves.toMatchObject({
+      agents: [{ status: 'stopped' }, { status: 'completed' }],
+    })
+    expect(f.broker.unreadResults('parent')?.text).toContain('All done.')
+    // A wait of the next turn delivers them as any other.
+    await f.broker.wait(
+      caller,
+      { agent_ids: ['a1', 'a2'], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+      received,
+    )
+    expect(f.broker.unreadResults('parent')).toBeUndefined()
+  })
+
+  it('keeps the results of a wait that quitting the app cut short', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await start(f.broker, 'Check the docs.')
+    await settle()
+    const waiting = f.broker.wait(
+      caller,
+      { return_when: 'all', timeout_seconds: 30 },
+      new AbortController().signal,
+      received,
+    )
+    f.broker.childEvent('child-1', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    f.broker.dispose()
+    await expect(waiting).resolves.toMatchObject({
+      agents: [{ status: 'running' }, { status: 'completed' }],
+    })
+    expect(f.broker.unreadResults('parent')?.text).toContain('All done.')
   })
 
   it('keeps the full failure available until the report is removed', async () => {
@@ -279,6 +487,7 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(agents[0]?.error).toBe(message)
     const itemId = f.lastRow().id
@@ -319,6 +528,7 @@ describe('SubagentBroker', () => {
       caller,
       { return_when: 'any', timeout_seconds: 30 },
       new AbortController().signal,
+      received,
     )
     expect(f.broker.answer('other-chat', asked.request.id, 'approve')).toBe(false)
     expect(f.broker.answer('parent', 'provider-approval', 'approve')).toBe(false)
@@ -507,6 +717,7 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: ['a2'], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )) as { agents: Array<Record<string, unknown>> }
     expect(report.agents[0]).toMatchObject({ status: 'failed', error: 'Codex is not signed in.' })
   })
@@ -537,6 +748,7 @@ describe('SubagentBroker', () => {
       caller,
       { return_when: 'all', timeout_seconds: 50 },
       controller.signal,
+      received,
     )
     controller.abort()
     await expect(waiting).resolves.toMatchObject({
@@ -548,6 +760,7 @@ describe('SubagentBroker', () => {
         caller,
         { agent_ids: ['a9'], return_when: 'all', timeout_seconds: 1 },
         controller.signal,
+        received,
       ),
     ).rejects.toThrow('Unknown agent_id: a9.')
   })
@@ -690,7 +903,12 @@ describe('a sub-agent the user prompts from its own chat', () => {
       turn: { id, threadId: 'child-1', status: 'running', createdAt: 0 },
     })
   const waitOnce = (f: ReturnType<typeof fixture>) =>
-    f.broker.wait(caller, { return_when: 'all', timeout_seconds: 1 }, new AbortController().signal)
+    f.broker.wait(
+      caller,
+      { return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+      received,
+    )
 
   it('runs again and reports its new result to the parent once', async () => {
     const f = fixture()
@@ -720,9 +938,24 @@ describe('a sub-agent the user prompts from its own chat', () => {
     })
     await expect(waitOnce(f)).resolves.toEqual({
       agents: [],
-      note: 'This chat has not started any sub-agents.',
+      note: expect.stringContaining('You have read the result of every sub-agent'),
     })
     expect(f.broker.unreadResults('parent')).toBeUndefined()
+  })
+
+  it('does not take its new result for read when the first one was still on its way', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    completeChild(f)
+    // In front of a prompt whose turn the agent has not taken yet.
+    const first = f.broker.unreadResults('parent')!
+    f.broker.userPrompted('child-1', 'Also fix b.ts.')
+    startChildTurn(f)
+    f.broker.markRead(first.itemIds)
+    f.state.outcome = { answer: 'Fixed b.ts.', changedPaths: [] }
+    completeChild(f, 'child-turn-2')
+    expect(f.broker.unreadResults('parent')?.text).toContain('Fixed b.ts.')
   })
 
   it('counts the time it worked, not the wait for the user’s follow-up, also after a restart', async () => {
@@ -873,6 +1106,7 @@ describe("sub-agents on a provider's agents", () => {
       caller,
       { return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(agents[0]).toMatchObject({ provider: 'acp', agent: 'kimi', status: 'completed' })
   })
@@ -973,6 +1207,7 @@ describe('sub-agents on other accounts', () => {
         caller,
         { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
         new AbortController().signal,
+        received,
       )) as { agents: Array<Record<string, unknown>> }
     ).agents[0]!
 

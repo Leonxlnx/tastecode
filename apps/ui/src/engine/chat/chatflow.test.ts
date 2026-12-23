@@ -377,6 +377,37 @@ describe('waiting messages', () => {
     ])
   })
 
+  it('sent ahead, it asks the server to go before what waits, and is not steered', async () => {
+    const { service, asked } = engine({
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: true }),
+      'thread.sendTurn': (params: { clientSubmissionId: string; text: string }) => ({
+        queued: true,
+        queuedTurn: queued(params.clientSubmissionId, params.text),
+      }),
+      'thread.steerQueuedTurn': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const say = (text: string, ahead?: boolean) =>
+      service.handle({
+        type: 'chat.send',
+        chat: 'th-1',
+        parts: [{ text }],
+        setup,
+        ...(ahead ? { ahead } : {}),
+      })
+    say('Continue where you left off.', true)
+    say('my own words')
+    await wait()
+    const sent = asked('thread.sendTurn') as { text: string; ahead?: boolean }[]
+    expect(sent.map(({ text, ahead }) => [text, ahead])).toEqual([
+      ['Continue where you left off.', true],
+      ['my own words', undefined],
+    ])
+    expect(asked('thread.steerQueuedTurn')).toEqual([])
+  })
+
   it('sent to steer, it goes to the agent at once where the chat can take that', async () => {
     let canSteer = true
     const { service, transport, asked } = engine({
@@ -754,6 +785,36 @@ describe('going back', () => {
     ])
     expect(of('chat.restored').at(-1)).toEqual({ type: 'chat.restored', id: 'u2', ok: true })
     expect(of('chat.checkpoints').at(-1)).toMatchObject({ undone: 'turn:t1' })
+  })
+
+  it('undoes a change the log gave only a part of by all of it', async () => {
+    const whole = `diff --git a/x b/x\n${'+line\n'.repeat(900)}`
+    const part = {
+      ...diff('t1', 'diff --git a/x b/x\n+line\n'),
+      shortened: { diff: whole.length, files: [] },
+    } as DomainEvent
+    let now = `${whole}+more\n`
+    const { service, of, asked } = engine({
+      'thread.history': () => history([...LOG, part])(),
+      'thread.checkpoints': () => ({ checkpoints: [] }),
+      'thread.turnDiff': () => ({ diff: now }),
+      'thread.undoTurnChanges': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // It changed since: what the window shows is no longer what would be undone.
+    service.handle({ type: 'chat.undoTurn', id: 'u1', chat: 'th-1', turn: 'turn:t1' })
+    await wait()
+    expect(of('chat.restored')[0]).toMatchObject({ id: 'u1', ok: false })
+    expect(asked('thread.undoTurnChanges')).toEqual([])
+    now = whole
+    service.handle({ type: 'chat.undoTurn', id: 'u2', chat: 'th-1', turn: 'turn:t1' })
+    await wait()
+    expect(asked('thread.undoTurnChanges')).toEqual([
+      { threadId: 'th-1', turnId: 't1', expectedDiff: whole },
+    ])
+    expect(of('chat.restored').at(-1)).toEqual({ type: 'chat.restored', id: 'u2', ok: true })
   })
 
   it('a turn’s change that comes after its end doesn’t start it again', () => {

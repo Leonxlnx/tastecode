@@ -32,12 +32,14 @@ vi.mock('./agents', () => ({
   agentsNow: () => roster,
   logoFor: () => '',
 }))
+const fast = { offered: false }
 vi.mock('./features/agentset/fast', () => ({
-  FastRow: () => null,
-  fastTierOf: () => undefined,
+  FastRow: () => (fast.offered ? <div data-row="fast" /> : null),
+  fastTierOf: () => (fast.offered ? { id: 'priority', name: 'Fast' } : undefined),
   toggleFast: () => {},
 }))
-vi.mock('./settingsAsk', () => ({ askSettings: () => {} }))
+const askSettings = vi.hoisted(() => vi.fn<(section: string) => void>())
+vi.mock('./settingsAsk', () => ({ askSettings }))
 // The row highlight glides with the Web Animations API, which the test page lacks.
 vi.mock('./menu', () => ({ light: () => {} }))
 
@@ -62,7 +64,9 @@ afterEach(() => {
   host.remove()
 })
 
-function open(value: string) {
+const onClose = vi.fn<(returnFocus: boolean) => void>()
+
+function open(value: string, tiers = false) {
   const anchor = createRef<HTMLButtonElement>()
   function Harness() {
     return (
@@ -75,8 +79,9 @@ function open(value: string) {
           fromKeys={false}
           anchor={anchor}
           value={value}
+          tiers={tiers}
           onSelect={() => {}}
-          onClose={() => {}}
+          onClose={onClose}
         />
       </>
     )
@@ -153,6 +158,44 @@ describe('the model’s detail card', () => {
     const shown = card()
     expect(shown.hasAttribute('data-no-room')).toBe(false)
     expect(shown.dataset['side']).toBe('right')
+  })
+})
+
+describe('Connect a provider', () => {
+  // Enter closed the menu and did nothing else; only a click opened Settings.
+  it('opens Settings with Enter as it does with a click', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
+    const press = (key: string) =>
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    // It's the last row: up from the search field.
+    press('ArrowUp')
+    expect(input.getAttribute('aria-activedescendant')).toMatch(/connect$/)
+    askSettings.mockClear()
+    onClose.mockClear()
+    press('Enter')
+    expect(askSettings).toHaveBeenCalledExactlyOnceWith('agents')
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(false)
+    act(() => host.querySelector<HTMLElement>('[data-row="connect"]')!.click())
+    expect(askSettings).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('the Fast switch', () => {
+  it('is there only where its owner sends a tier: a side chat and a schedule send none', () => {
+    fast.offered = true
+    try {
+      open(modelKey('claude-code', 'opus-5-5'))
+      expect(host.querySelector('[data-row="fast"]')).toBeNull()
+      act(() => root.unmount())
+      root = createRoot(host)
+      open(modelKey('claude-code', 'opus-5-5'), true)
+      expect(host.querySelector('[data-row="fast"]')).not.toBeNull()
+    } finally {
+      fast.offered = false
+    }
   })
 })
 

@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({
   only: undefined as string | undefined,
   saved: [] as unknown[],
   shownAll: 0,
+  reads: 0,
   /** Keys the picker lists and that can run now. */
   runnable: new Set<string>(['codex:gpt-5.5']),
 }))
@@ -21,6 +22,7 @@ vi.mock('../features/schedules/schedules', async (real) => {
     useSchedulesProject: () => fake.only,
     saveSchedule: (draft: unknown) => fake.saved.push(draft),
     showAllSchedules: () => (fake.shownAll += 1),
+    readSchedules: () => (fake.reads += 1),
   }
 })
 
@@ -75,6 +77,7 @@ vi.mock('../ModelPicker', () => ({ ModelPicker: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 
 const { Schedules } = await import('./Schedules')
+const { closeInnermost } = await import('./escape')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -112,6 +115,7 @@ beforeEach(() => {
     only: undefined,
     saved: [],
     shownAll: 0,
+    reads: 0,
     runnable: new Set(['codex:gpt-5.5']),
   })
   el = document.createElement('div')
@@ -125,6 +129,20 @@ afterEach(() => {
 })
 
 describe('Settings › Schedules', () => {
+  it('says that the schedules could not be read, and reads them again when asked', async () => {
+    fake.schedules = {
+      known: false,
+      available: true,
+      list: [],
+      failed: { action: 'read', error: 'The server is busy.' },
+    } satisfies SchedulesState
+    await draw()
+    expect(text()).toContain('could not be read. The server is busy.')
+    expect(text()).not.toContain('Looking for schedules')
+    await act(async () => button('Try again').click())
+    expect(fake.reads).toBe(1)
+  })
+
   it('names a listed model by its name and its agent', async () => {
     await draw()
     expect(text()).toContain('GPT-5.5 · Codex')
@@ -148,6 +166,44 @@ describe('Settings › Schedules', () => {
     )
     const [draft] = fake.saved as ScheduleDraft[]
     expect(draft).toMatchObject({ id: 's1', setup: { agent: 'cursor', model: 'sonnet-4' } })
+  })
+
+  // The list showed its first project while the removed one was saved.
+  it('shows the project a schedule has when that one was removed, and keeps it', async () => {
+    fake.schedules = state([schedule({ cwd: 'C:\\work\\old' })])
+    await draw()
+    await act(async () => button('Edit').click())
+    const list = el.querySelector<HTMLSelectElement>('form select')!
+    expect(list.value).toBe('C:\\work\\old')
+    expect(list.selectedOptions[0]?.textContent).toBe('old (removed)')
+    await act(async () =>
+      el
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+    expect((fake.saved as ScheduleDraft[])[0]?.cwd).toBe('C:\\work\\old')
+    // Another project chosen: the removed one isn't offered any more.
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+      set.call(list, '/w/api')
+      list.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect([...list.options].map((one) => one.textContent)).toEqual(['site', 'api'])
+  })
+
+  it('leaves the model alone when only the name changed, listed or not', async () => {
+    // The picker takes a model no agent lists any more for the default one, which can run.
+    fake.schedules = state([schedule({ agent: 'cursor', model: 'sonnet-3' })])
+    fake.runnable = new Set(['codex:gpt-5.5', 'cursor:sonnet-3'])
+    await draw()
+    await act(async () => button('Edit').click())
+    await act(async () =>
+      el
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+    const [draft] = fake.saved as ScheduleDraft[]
+    expect(draft?.setup).toMatchObject({ agent: 'cursor', model: 'sonnet-3', mode: 'ask' })
   })
 
   it('asks for full access again whenever it is chosen again', async () => {
@@ -178,6 +234,16 @@ describe('Settings › Schedules', () => {
     await act(async () => radio('Full access').click())
     expect(add().hasAttribute('disabled')).toBe(true)
     expect(form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false)
+  })
+
+  it('closes the form with Escape, not the whole of Settings', async () => {
+    await draw()
+    expect(closeInnermost()).toBe(false)
+    await act(async () => button('New schedule').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    await act(async () => expect(closeInnermost()).toBe(true))
+    expect(el.querySelector('form')).toBeNull()
+    expect(closeInnermost()).toBe(false)
   })
 
   it('shows one project’s schedules alone when its menu opened Schedules', async () => {

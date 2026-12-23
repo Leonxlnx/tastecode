@@ -34,7 +34,6 @@ import {
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
 import {
-  closeMainWindow,
   COMPUTER_USE_STOP_LABEL,
   ComputerUseOverlay,
   OVERLAY_BACKGROUND,
@@ -42,13 +41,15 @@ import {
 import { ToastHold } from './toast-hold.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
+import { surviveClosedOutput } from '@harness/proc/output'
 import {
   ATTACHMENT_PREVIEW_SCHEME,
   attachmentByteRange,
   attachmentPreviewFromUrl,
   pickedAttachment,
 } from './attachment-preview.js'
-import { shouldHideWindowOnClose } from './background-lifecycle.js'
+import { keepFilesOnThisComputer } from './app-requests.js'
+import { configureWindowClose } from './background-lifecycle.js'
 import {
   createAppUpdateController,
   installsUpdateOnQuit,
@@ -56,6 +57,7 @@ import {
   type AppUpdateController,
   type AppUpdateState,
 } from './app-updater.js'
+import { updateLogText } from './update-log.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
@@ -74,9 +76,14 @@ import {
   type WindowChord,
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
-import { configureImageContextMenu } from './image-context-menu.js'
+import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
+import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
+import { endApp } from './app-end.js'
+import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
+import { CrashGuard } from './crash-guard.js'
+import { InstallAttempt } from './install-attempt.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
   allowsMicrophoneRequest,
@@ -96,6 +103,7 @@ import {
   isRendererFileUrl,
   rendererFileUrl,
 } from './own-renderer.js'
+import { canHideWindows, OwnWindowsHidden } from './own-windows-hidden.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -113,10 +121,11 @@ import { openProjectFile } from './open-project-file.js'
 import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
-import { configureRendererLifecycle } from './renderer-lifecycle.js'
+import { askToReload, configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecycle.js'
 import {
   COMPUTER_USE_STOP_MESSAGE,
   ServerSupervisor,
+  type ServerExit,
   type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
@@ -161,6 +170,17 @@ import {
   SIDE_CHAT_MIN_SIZE,
   sideChatBounds,
 } from './luneri-window.js'
+
+// Whatever started the app may be gone long before it.
+surviveClosedOutput()
+
+// Asked for the version or for help, the app only answers: no window, no data folder, no lock.
+// (A Windows console may show nothing, because the app is not a console program.)
+const answer = commandLineAnswer(process.argv.slice(1), app.getVersion())
+if (answer !== undefined) {
+  process.stdout.write(`${answer}\n`)
+  process.exit(0)
+}
 
 applyDesktopPath()
 
@@ -369,6 +389,8 @@ let appIsQuitting = false
 let serverSupervisor: ServerSupervisor | undefined
 /** Proves to this app's window that the server it reaches is the one this app started. */
 let ownServerToken: string | undefined
+/** The running server's process, to measure its memory. */
+let serverPid: number | undefined
 /** The line the server writes once its port is bound. */
 const SERVER_READY_LINE = '[server] listening on '
 let serverFailureNoticeOpen = false
@@ -397,16 +419,90 @@ function showServerFailureNotice(): void {
       title: nativeAppName,
       message: 'The core server keeps crashing.',
       detail: 'Restart the server to try again. If this keeps happening, reinstall the app.',
-      buttons: ['Restart server', 'Not now'],
+      buttons: ['Restart server', 'Open log', 'Not now'],
       defaultId: 0,
-      cancelId: 1,
+      cancelId: 2,
     })
     .then(({ response }) => {
       if (response === 0 && !appIsQuitting) serverSupervisor?.restart()
+      // The window goes on saying why, with Retry.
+      if (response === 1) return openCrashLog()
     })
     .catch(() => {})
     .finally(() => {
       serverFailureNoticeOpen = false
+    })
+}
+/** Why the server, the window or the app itself stopped: always on, on this computer only. */
+const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
+/** After repeated crashes the page starts without the chat it had open. */
+const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
+let serverMemory: ServerMemory | undefined
+/** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
+const SERVER_MEMORY_SAMPLE_MS = 30_000
+
+function sampleServerMemory(): void {
+  if (serverPid === undefined) return
+  const used = app.getAppMetrics().find((metric) => metric.pid === serverPid)?.memory
+  if (!used) return
+  const mb = (bytes: number) => Math.round(bytes / 1024 / 1024)
+  serverMemory = {
+    at: Date.now(),
+    usedMb: mb(used.workingSetSize * 1024),
+    freeMb: mb(os.freemem()),
+    totalMb: mb(os.totalmem()),
+  }
+}
+
+function recordServerExit(exit: ServerExit): void {
+  crashLog.record('server', serverExitReport(exit, { build: buildName(), memory: serverMemory }))
+  serverMemory = undefined
+}
+
+/** Which build ran, as one line of the crash log. */
+function buildName(): string {
+  return `${PRODUCT_NAME} ${app.getVersion()}, Electron ${process.versions.electron}, ${process.platform} ${process.arch} ${os.release()}`
+}
+
+/**
+ * The server went down twice: the page is told, and leaves the chat it has in front, if any, so
+ * the server is not asked for that chat again the moment it is back. Nothing is loaded again:
+ * that would drop what the person typed or attached. A page that is not there to hear it asks as
+ * it loads (harness:crashedRepeatedly).
+ */
+function leaveOpenChat(): void {
+  const window = mainWindow
+  if (!crashGuard.repeated() || appIsQuitting || !window || window.isDestroyed()) return
+  window.webContents.send('harness:serverCrashedAgain')
+}
+
+/** Shows the crash log in the app that opens text files, or else in its folder. */
+async function openCrashLog(): Promise<void> {
+  const file = crashLog.ready()
+  if ((await shell.openPath(file)) !== '') shell.showItemInFolder(file)
+}
+
+/** The host (terminals, files, Git) keeps ending: started again, or its pages told that it stays off. */
+function showHostFailureNotice(): void {
+  void diagnostics?.record('host', 'The host process keeps exiting')
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return luneriHost?.leaveStopped()
+  void dialog
+    .showMessageBox(window, {
+      type: 'error',
+      title: nativeAppName,
+      message: 'Terminals, files and Git stopped working.',
+      detail: 'Restart them to try again. If this keeps happening, reinstall the app.',
+      buttons: ['Restart', 'Not now'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    .then(({ response }) => response === 0)
+    .catch(() => false)
+    .then((again) => {
+      if (appIsQuitting) return
+      if (again) luneriHost?.restart()
+      else luneriHost?.leaveStopped()
     })
 }
 let diagnostics: LocalDiagnostics | undefined
@@ -416,7 +512,15 @@ let loadingUpdateWindow: Promise<typeof import('./update-window.js')> | undefine
 /** Pending state while the update window module loads lazily. */
 let pendingUpdateWindowState: UpdateWindowState | null | undefined
 let userTriggeredUpdate = false
+/** Update was pressed: the app ends, the installer runs and opens the new version. */
 let installingUpdate = false
+/** Remembers across the restart which update was being installed (install-attempt.ts). */
+let installAttempt: InstallAttempt | undefined
+/** The app was started again while it was still quitting. */
+let startAgainAfterQuit = false
+/** The last step of the quit ran; what is left is only to exit. */
+let quitFinished = false
+let relaunching = false
 let updateWindowDismissed = false
 
 function loadUpdateWindowModule(): Promise<typeof import('./update-window.js')> {
@@ -432,7 +536,8 @@ function showUpdateWindow(state: UpdateWindowState): void {
   }
   void loadUpdateWindowModule()
     .then((mod) => {
-      if (pendingUpdateWindowState === null || appIsQuitting) return
+      // Update says that it restarts the app until the app is gone.
+      if (pendingUpdateWindowState === null || (appIsQuitting && !installingUpdate)) return
       updateProgressWindow ??= mod.createUpdateProgressWindow({
         iconPath: productIconPath,
         anchorWindow: () => mainWindow,
@@ -455,6 +560,7 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+let computerUsePill: BrowserWindow | undefined
 /** Over every app while an agent uses the computer, with the key that stops it. */
 const computerUseOverlay = new ComputerUseOverlay({
   words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
@@ -488,6 +594,7 @@ const computerUseOverlay = new ComputerUseOverlay({
     // The agent's clicks go to the app under it, and its screenshots do not show it.
     window.setIgnoreMouseEvents(true)
     window.setContentProtection(true)
+    computerUsePill = window
     if (process.platform === 'darwin')
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -515,10 +622,19 @@ const computerUseOverlay = new ComputerUseOverlay({
 app.once('will-quit', () => computerUseOverlay.dispose())
 /** The app's notifications wait while an agent uses the computer (they name chats). */
 const toastHold = new ToastHold()
-/** The pill (and the held notifications) follow the server's word on computer use. */
+/** This app's windows are left out of the agent's screenshots, before it takes the first one. */
+const ownWindowsHidden = new OwnWindowsHidden(() =>
+  BrowserWindow.getAllWindows().filter((window) => window !== computerUsePill),
+)
+if (canHideWindows(process.platform, process.getSystemVersion()))
+  // A window created meanwhile: once its creator is done with it (the pill is known by then).
+  app.on('browser-window-created', () => setImmediate(() => ownWindowsHidden.update()))
+/** The pill, the held notifications and the hidden windows follow the server's word on
+    computer use. */
 function showComputerUse(using: boolean): boolean {
   const up = computerUseOverlay.update(using)
   toastHold.setHeld(up)
+  if (canHideWindows(process.platform, process.getSystemVersion())) ownWindowsHidden.set(up)
   return up
 }
 let waitingForUpdateCleanup = false
@@ -757,9 +873,18 @@ function startOwnedServer(): boolean {
     onGaveUp: showServerFailureNotice,
     // The window says why instead of "Connecting to the server…".
     onStartFailed: setServerStartFailure,
+    onExited: recordServerExit,
+    onCrashed: (ready: boolean) => {
+      // One that never listened did not get as far as a chat.
+      if (!ready) return
+      crashGuard.crashed()
+      leaveOpenChat()
+    },
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => showComputerUse(using),
+    // A checkout is about to be deleted: on Windows a shell in it would keep its folder.
+    onEndTerminals: (folder: string) => luneriHost?.endTerminals(folder) ?? Promise.resolve(),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -808,8 +933,12 @@ function launchUtilityServer(
     signalCode: null,
     kill: () => child.kill(),
   }
+  child.on('spawn', () => {
+    serverPid = child.pid
+  })
   child.on('exit', (code) => {
     server.exitCode = code
+    serverPid = undefined
   })
   return {
     get stdout() {
@@ -915,20 +1044,13 @@ function createWindow(): void {
   if (restoredWindowState.maximized && !restoredWindowState.fullScreen && !offscreen)
     window.maximize()
   configureLuneriWindow(window)
-  // Closing (or hiding) the main window takes the side chat with it.
-  const closeSideChat = () => {
-    const side = sideChatWindow
-    if (side && !side.isDestroyed()) side.close()
-  }
-  window.on('hide', closeSideChat)
-  window.on('closed', closeSideChat)
-
-  window.on('close', (event) => {
-    // Its tabs' pop-ups go with it, also when it only hides to the tray.
-    browserPopups.closeAll(window)
-    closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
-      serverSupervisor?.stopComputerUse(),
-    )
+  configureWindowClose(window, {
+    platform: process.platform,
+    isEnding: () => appIsQuitting || installingUpdate,
+    // Its tabs' pop-ups go with it, also when it only hides.
+    closePopups: () => browserPopups.closeAll(window),
+    closeSideChat,
+    stopComputerUse: () => void serverSupervisor?.stopComputerUse(),
   })
   window.on('closed', () => {
     if (mainWindow === window) {
@@ -955,6 +1077,12 @@ function createWindow(): void {
       `[desktop] main window renderer exited: ${details.reason} (code ${details.exitCode})`,
     )
     void diagnostics?.record('renderer crash', `${details.reason} (code ${details.exitCode})`)
+    if (appIsQuitting || details.reason === 'clean-exit') return
+    crashLog.record(
+      'window',
+      `The window stopped: ${details.reason}, exit code ${details.exitCode}\n${buildName()}`,
+    )
+    crashGuard.crashed()
   })
   let recoveryPromptOpen = false
   configureRendererLifecycle(window.webContents, {
@@ -971,18 +1099,25 @@ function createWindow(): void {
     onRepeatedCrash: () => {
       if (recoveryPromptOpen) return
       recoveryPromptOpen = true
-      void dialog
-        .showMessageBox(window, {
-          type: 'error',
-          title: nativeAppName,
-          message: 'The window stopped unexpectedly.',
-          detail: 'Your core server is still running. Reload the window to reconnect.',
-          buttons: ['Reload', 'Not now'],
-          cancelId: 1,
-        })
-        .then(({ response }) => {
-          if (response === 0 && !appIsQuitting && !window.isDestroyed()) window.webContents.reload()
-        })
+      void askToReload({
+        ask: async () => {
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'error',
+            title: nativeAppName,
+            message: 'The window stopped unexpectedly.',
+            detail: 'Your core server is still running. Reload the window to reconnect.',
+            buttons: ['Reload', 'Open log', 'Not now'],
+            defaultId: 0,
+            cancelId: 2,
+          })
+          return response === 0 ? 'reload' : response === 1 ? 'log' : 'later'
+        },
+        reload: () => {
+          if (!appIsQuitting && !window.isDestroyed()) window.webContents.reload()
+        },
+        openLog: openCrashLog,
+        isBlank: () => !appIsQuitting && !window.isDestroyed() && window.webContents.isCrashed(),
+      })
         .catch(() => {})
         .finally(() => {
           recoveryPromptOpen = false
@@ -1059,6 +1194,8 @@ function luneriWebPreferences(): Electron.WebPreferences {
     webSecurity: true,
     // The right panel's Browser is a <webview>, hardened by configureEmbeddedBrowser.
     webviewTag: true,
+    // A Browser page in full screen fills this window; the window itself stays as it is.
+    disableHtmlFullscreenWindowResize: true,
     spellcheck: false,
     preload: path.join(here, 'preload.cjs'),
     additionalArguments: [
@@ -1104,10 +1241,17 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
+/** Closes the popped-out side chat, when there is one. */
+function closeSideChat(): void {
+  const side = sideChatWindow
+  if (side && !side.isDestroyed()) side.close()
+}
+
 /** Opens the interface's side chat in a small window of its own, or brings it up. */
 function openSideChatWindow(from: BrowserWindow | null): void {
   const existing = sideChatWindow
   if (existing && !existing.isDestroyed()) {
+    reviveCrashedPage(existing.webContents)
     if (existing.isMinimized()) existing.restore()
     existing.show()
     existing.focus()
@@ -1156,7 +1300,7 @@ function startLuneriHost(): void {
         hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true },
       ),
     onLog: (line) => console.warn('[host]', line),
-    onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
+    onGaveUp: showHostFailureNotice,
   })
   luneriHost.start()
 }
@@ -1210,6 +1354,9 @@ function launchLuneriHost() {
     postMessage: (message: unknown, transfer?: unknown[]) =>
       child.postMessage(message, transfer as Electron.MessagePortMain[] | undefined),
     kill: () => child.kill(),
+    onMessage: (listener: (message: unknown) => void) => {
+      child.on('message', listener)
+    },
     onExit: (listener: (code: number) => void) => {
       child.on('exit', listener)
     },
@@ -1296,6 +1443,8 @@ registerLuneriIpc({
   protectedDirectory: productDataPath,
   homeDirectory: os.homedir(),
   popOut: openSideChatWindow,
+  terminalMenu: (contents, selected) =>
+    showTerminalMenu(contents, BrowserWindow.fromWebContents(contents), selected),
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,
@@ -1326,6 +1475,7 @@ function showMainWindow(): void {
     return
   }
   restoreMainWindowPresence(process.platform, app, window)
+  reviveCrashedPage(window.webContents)
   if (window.isMinimized()) window.restore()
   window.show()
   window.focus()
@@ -1516,6 +1666,15 @@ ipcMain.on('harness:setWindowKeys', (event, value: unknown) => {
 ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
   if (!isOwnRenderer(event.sender) || typeof value !== 'string' || value.length > 8_192) return
   void diagnostics?.record('renderer', value)
+  crashLog.record('page', [...crashLines(value.split('\n')), buildName()].join('\n'))
+  if (event.sender === mainWindow?.webContents) crashGuard.crashed()
+})
+
+// Asked by the main window's page as it loads, and once more when the server crashed again: true
+// makes it leave the chat that was in front.
+ipcMain.on('harness:crashedRepeatedly', (event) => {
+  event.returnValue =
+    isOwnRenderer(event.sender) && event.sender === mainWindow?.webContents && crashGuard.take()
 })
 
 ipcMain.handle('harness:getUpdateState', (event): AppUpdateState => {
@@ -1537,7 +1696,10 @@ ipcMain.handle('harness:checkForUpdates', (event) => {
 
 ipcMain.handle('harness:installUpdate', (event) => {
   requireOwnRenderer(event.sender)
+  if (installingUpdate || appIsQuitting) return true
   const current = appUpdater?.state()
+  // Otherwise the state says why, and Retry fetches it again.
+  if (!appUpdater?.installable()) return false
   installingUpdate = true
   updateWindowDismissed = false
   showUpdateWindow({
@@ -1545,12 +1707,11 @@ ipcMain.handle('harness:installUpdate', (event) => {
     status: `Restarting ${PRODUCT_NAME}…`,
     progress: 82,
   })
-  const started = appUpdater?.install() ?? false
-  if (!started) {
-    installingUpdate = false
-    hideUpdateWindow()
-  }
-  return started
+  // macOS hands the update over first and quits the app itself. On Windows the installer starts
+  // as the last step of this quit (finishQuitting): it ends whatever still runs of the app.
+  if (process.platform === 'darwin') return appUpdater.install()
+  setImmediate(() => app.quit())
+  return true
 })
 
 ipcMain.on('harness:setUpdateWindow', (event, value: unknown) => {
@@ -1885,8 +2046,40 @@ ipcMain.handle('harness:savePastedFile', async (event, payload: unknown) => {
   return pickedAttachment(destination, attachmentPreviewSecret)
 })
 
+/** Starts the app again once this one is gone. */
+function relaunch(): void {
+  if (relaunching) return
+  relaunching = true
+  // An AppImage runs from a mount that goes with it: the file itself is what starts again.
+  const appImage = process.env['APPIMAGE']
+  app.relaunch(appImage ? { execPath: appImage, args: process.argv.slice(1) } : undefined)
+}
+
+/** A second launch, or the Dock icon. This process holds the lock, so it opens the app itself. */
+function openAgain(): void {
+  if (appIsQuitting || waitingForUpdateCleanup) startAgainAfterQuit = true
+  else showMainWindow()
+}
+
+/** The last step of every quit: see endApp. */
+function finishQuitting(): void {
+  quitFinished = true
+  const mac = process.platform === 'darwin'
+  endApp({
+    updater: appUpdater,
+    installRequested: installingUpdate && !mac,
+    // The update that macOS is installing opens the app by itself.
+    startAgain: startAgainAfterQuit && !(installingUpdate && mac),
+    onInstall: () => {
+      installingUpdate = true
+    },
+    relaunch,
+    quit: () => app.quit(),
+  })
+}
+
 if (ownsSingleInstance) {
-  app.on('second-instance', showMainWindow)
+  app.on('second-instance', openAgain)
   app.on('before-quit', (event) => {
     // Pop-ups go first, so that no page in one can hold up the quit.
     browserPopups.closeAll()
@@ -1926,7 +2119,7 @@ if (ownsSingleInstance) {
       const host = luneriHost
       const quitNow = () => {
         waitingForServerShutdown = false
-        app.quit()
+        finishQuitting()
       }
       // The server's and host's output pipes close before the app ends (see
       // utility-pipes.ts), within UTILITY_PIPES_CLOSE_LIMIT_MS; a failure still quits.
@@ -1945,6 +2138,7 @@ if (ownsSingleInstance) {
       // The stop above starts after this handler returns, and a failure here
       // must never keep the app from quitting.
       try {
+        closeSideChat()
         mainWindowStatePersistence?.saveAndStop()
         const window = mainWindow
         if (window && !window.isDestroyed()) {
@@ -1967,7 +2161,7 @@ if (ownsSingleInstance) {
       const quitNow = () => {
         waitingForHostShutdown = false
         luneriHost = undefined
-        app.quit()
+        finishQuitting()
       }
       const finishQuit = () =>
         void Promise.resolve()
@@ -1979,6 +2173,12 @@ if (ownsSingleInstance) {
       return
     }
     appIsQuitting = true
+    // Neither ran, so nothing above came to the last step.
+    if (!quitFinished && (installingUpdate || startAgainAfterQuit)) {
+      event.preventDefault()
+      setImmediate(finishQuitting)
+      return
+    }
     previewCaptures.cancelAll()
     // A save that failed before the server stopped is tried again here; a
     // second failure must not throw out of the quit either.
@@ -1991,6 +2191,9 @@ if (ownsSingleInstance) {
   app.on('will-quit', () => {
     // A notification left in the notification centre would reopen a chat of a closed app.
     chatNotifier.dispose()
+    // electron-updater installs a ready update as the app exits, when nobody can hear it fail.
+    const installs = installingUpdate ? undefined : appUpdater?.installsOnQuit()
+    if (installs) installAttempt?.started(installs)
     appUpdater?.dispose()
     appUpdater = undefined
     updateProgressWindow?.dispose()
@@ -2008,13 +2211,24 @@ if (ownsSingleInstance) {
     logStartupMilestone('app-ready')
     await mkdir(productDataPath, { recursive: true, mode: 0o700 })
     diagnostics = new LocalDiagnostics(localDiagnosticsDirectory(app.getPath('userData')))
-    process.on('uncaughtExceptionMonitor', (error) =>
-      diagnostics?.recordSync('main crash', error.stack ?? String(error)),
-    )
-    process.on('unhandledRejection', (error) => void diagnostics?.record('main rejection', error))
+    process.on('uncaughtExceptionMonitor', (error) => {
+      const text = error.stack ?? String(error)
+      diagnostics?.recordSync('main crash', text)
+      crashLog.record('app', [...crashLines(text.split('\n')), buildName()].join('\n'))
+    })
+    process.on('unhandledRejection', (error) => {
+      // This listener stands in for Node's own warning, which would have said it here.
+      console.error('[desktop] unhandled rejection:', error)
+      void diagnostics?.record('main rejection', error)
+    })
     await diagnostics.initialize()
     logStartupMilestone('diagnostics-ready')
 
+    const packagedEdition = app.isPackaged ? readPackagedEdition() : undefined
+    installAttempt = new InstallAttempt(
+      path.join(productDataPath, 'update-install.json'),
+      app.getVersion(),
+    )
     appUpdater = createAppUpdateController({
       loadUpdater: async () =>
         (await import('./release-updater.js')).createReleaseUpdater({
@@ -2023,17 +2237,36 @@ if (ownsSingleInstance) {
           fetch: (url, init) =>
             session.fromPartition('electron-updater', { cache: false }).fetch(url, init),
           // A developer build asks the team's private preview feed first.
-          edition: app.isPackaged ? readPackagedEdition() : undefined,
+          edition: packagedEdition,
+          log: (text) => void diagnostics?.record('updater', text),
         }),
       currentVersion: app.getVersion(),
       enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),
-      installOnQuit: installsUpdateOnQuit(app.isPackaged ? readPackagedEdition() : undefined),
-      onError: (cause) => void diagnostics?.record('updater', cause),
+      installOnQuit: (info) => installsUpdateOnQuit(packagedEdition, info),
+      systemHoldsReadyUpdate: process.platform === 'darwin',
+      failedInstall: installAttempt.failedVersion,
+      onInstall: (version) => installAttempt?.started(version),
+      onError: (cause) => void diagnostics?.record('updater', updateLogText(cause)),
     })
     appUpdater.subscribe((state) => {
       const window = mainWindow
       if (window && !window.isDestroyed()) window.webContents.send('harness:updateState', state)
-      if (installingUpdate) return
+      if (installingUpdate) {
+        if (state.status !== 'error') return
+        installingUpdate = false
+        hideUpdateWindow()
+        if (appIsQuitting) {
+          // Too late to show it here: the app comes back and says that it did not install. The
+          // quit was left to the installer, and on macOS nothing else would finish it.
+          relaunch()
+          app.quit()
+          return
+        }
+        installAttempt?.clear()
+        // macOS may have closed the window for the restart already.
+        showMainWindow()
+        return
+      }
       if (state.status === 'downloading' || state.status === 'preparing') {
         if (!userTriggeredUpdate || updateWindowDismissed) return
         void loadUpdateWindowModule()
@@ -2057,9 +2290,16 @@ if (ownsSingleInstance) {
     appUpdater.start()
     powerMonitor.on('resume', () => appUpdater?.resume())
     if (!startOwnedServer()) return
+    // Not in a startup benchmark, whose own readings each sample would cut short.
+    if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] !== '1')
+      setInterval(sampleServerMemory, SERVER_MEMORY_SAMPLE_MS).unref()
     // The interface's host boots while the window loads, not after.
     startLuneriHost()
     configureAttachmentPreviews()
+    keepFilesOnThisComputer(
+      session.defaultSession,
+      devServer ?? rendererFileUrl(rendererIndexPath()),
+    )
     configureRendererPermissions()
     void sweepStaleCaptures()
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
@@ -2068,7 +2308,7 @@ if (ownsSingleInstance) {
     browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
-    app.on('activate', showMainWindow)
+    app.on('activate', openAgain)
     if (process.platform === 'darwin') {
       app.on('did-become-active', () => {
         const window = mainWindow

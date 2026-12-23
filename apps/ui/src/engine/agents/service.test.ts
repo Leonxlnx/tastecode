@@ -1,5 +1,5 @@
 import type { Agent, HostMessage } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createConnection } from '../core/connection'
 import { resetInstalls } from '../core/dev-agentset'
 import { createRosterStore } from '../core/roster'
@@ -134,7 +134,8 @@ describe('agents service', () => {
     })
     expect(agent('cursor')?.install?.command).toBeUndefined()
     // Asking first is declared unsupported; its chats need a harness, so no models.
-    expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [] })
+    expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [], can: { ask: false } })
+    expect(codex.can?.ask).toBeUndefined()
 
     // A harness that lists no models runs whatever it's set up to.
     expect(agent('codex:wrap')?.models).toEqual([
@@ -207,6 +208,66 @@ describe('agents service', () => {
     ])
   })
 
+  it('adds one account for a double press', async () => {
+    let letGo: () => void = () => {}
+    const { service, transport } = start(undefined, {
+      around: (method, answer) =>
+        method === 'accounts.create'
+          ? new Promise((resolve) => (letGo = () => resolve(answer())))
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    letGo()
+    await settle()
+    expect(asked(transport, 'accounts.create')).toHaveLength(1)
+    expect(asked(transport, 'auth.startLogin')).toHaveLength(1)
+
+    // Once it is there, the next press adds the next one.
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(asked(transport, 'accounts.create')).toHaveLength(2)
+  })
+
+  it('says why an account could not be added, and on no other account', async () => {
+    let refuse = true
+    const { service, agent } = start(undefined, {
+      around: (method, answer) => {
+        if (method === 'accounts.create' && refuse) throw new Error('No room for its folder')
+        return answer()
+      },
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(agent('claude-code')?.addProblem).toBe('No room for its folder')
+    expect(agent('claude-code')?.accounts.map((one) => one.problem)).toEqual([undefined])
+    expect(agent('claude-code')?.problem).toBeUndefined()
+    expect(agent('codex')?.addProblem).toBeUndefined()
+
+    refuse = false
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(agent('claude-code')?.addProblem).toBeUndefined()
+  })
+
+  it("reads one account's limits for a view that shows them", async () => {
+    const { service, transport } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'usage.summary').length
+    service.handle({ type: 'agents.readLimits', agent: 'codex', account: 'default' })
+    service.handle({ type: 'agents.readLimits', agent: 'codex', account: 'nobody' })
+    await settle()
+    expect(asked(transport, 'usage.summary').slice(before)).toEqual([
+      { provider: 'codex', intent: 'visible' },
+    ])
+  })
+
   it('signs in through the browser and hears when it is done', async () => {
     const { service, transport, agent, state } = start()
     service.handle({ type: 'agents.watch' })
@@ -227,6 +288,72 @@ describe('agents service', () => {
     await settle()
     expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
     expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+  })
+
+  describe('models after a sign-in', () => {
+    /** Claude Code as an agent that lists no models while it is signed out. */
+    const signedOut = () => {
+      const server: { state?: ReturnType<typeof testServer>['state'] } = {}
+      const made = start(
+        (state) => {
+          server.state = state
+        },
+        {
+          around: (method, answer) => {
+            if (method !== 'models.list') return answer()
+            const listed = answer() as { models: { id: string }[] }
+            const claude = listed.models.some((one) => one.id === 'claude-opus')
+            if (claude && !server.state!.signedIn.has('claude-code@default'))
+              throw new Error('Not signed in')
+            return listed
+          },
+        },
+      )
+      const listings = () =>
+        asked(made.transport, 'models.list').filter(
+          (one) => (one as { provider: string }).provider === 'claude-code',
+        ).length
+      return { ...made, listings }
+    }
+
+    it('lists them once the sign-in in the app is done', async () => {
+      const { service, transport, agent, state, listings } = signedOut()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      expect(agent('claude-code')).toMatchObject({ models: [], modelsState: 'failed' })
+
+      state.signedIn.add('claude-code@default')
+      transport.emit('auth.event', {
+        provider: 'claude-code',
+        loginId: 'login-1',
+        success: true,
+        error: null,
+      })
+      await settle()
+      expect(agent('claude-code')).toMatchObject({ modelsState: 'ready' })
+      expect(agent('claude-code')?.models?.map((one) => one.id)).toEqual([
+        'claude-opus',
+        'claude-haiku',
+      ])
+      expect(listings()).toBe(2)
+    })
+
+    it('lists them once a sign-in made elsewhere is noticed, and not again after', async () => {
+      const { service, agent, state, listings } = signedOut()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.check('claude-code', undefined)
+      await settle()
+      // Still signed out: nothing to list.
+      expect(listings()).toBe(1)
+      state.signedIn.add('claude-code@default')
+      service.check('claude-code', undefined)
+      await settle()
+      expect(agent('claude-code')).toMatchObject({ modelsState: 'ready' })
+      service.check('claude-code', undefined)
+      await settle()
+      expect(listings()).toBe(2)
+    })
   })
 
   it('cancels a sign-in and keeps a failed one’s reason', async () => {
@@ -250,6 +377,141 @@ describe('agents service', () => {
     })
     await settle()
     expect(agent('claude-code')?.accounts[0]?.problem).toBe('The browser window was closed')
+  })
+
+  describe('a sign-in cancelled before its page is known', () => {
+    const slowStart = () => {
+      const starts: Array<{ resolve: () => void; reject: (error: Error) => void }> = []
+      const made = start(undefined, {
+        around: (method, answer) =>
+          method === 'auth.startLogin'
+            ? new Promise((resolve, reject) => {
+                const id = `login-${starts.length + 1}`
+                starts.push({
+                  resolve: () => resolve({ ...(answer() as object), loginId: id }),
+                  reject,
+                })
+              })
+            : answer(),
+      })
+      const opened: string[] = []
+      vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
+      return { ...made, starts, opened }
+    }
+    afterEach(() => vi.unstubAllGlobals())
+    const row = { agent: 'claude-code', account: 'default' }
+
+    it('stays cancelled: no page opens and the login on the server is ended', async () => {
+      const { service, transport, agent, starts, opened } = slowStart()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBe('starting')
+      service.handle({ type: 'agents.cancelSignIn', ...row })
+      await settle()
+      starts[0]!.resolve()
+      await settle()
+      expect(opened).toEqual([])
+      expect(asked(transport, 'auth.cancelLogin')).toEqual([
+        { provider: 'claude-code', loginId: 'login-1' },
+      ])
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+    })
+
+    it('leaves the next attempt alone when the first one fails late', async () => {
+      const { service, transport, agent, starts, opened } = slowStart()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      service.handle({ type: 'agents.cancelSignIn', ...row })
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      starts[0]!.reject(new Error('Provider sign-in was canceled'))
+      await settle()
+      expect(agent('claude-code')?.accounts[0]).toMatchObject({ signingIn: 'starting' })
+      expect(agent('claude-code')?.accounts[0]?.problem).toBeUndefined()
+      starts[1]!.resolve()
+      await settle()
+      expect(opened).toHaveLength(1)
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBe('browser')
+
+      // A change noticed elsewhere and the end of another attempt are not this one's end.
+      for (const loginId of [null, 'login-1'])
+        transport.emit('auth.event', {
+          provider: 'claude-code',
+          loginId,
+          success: false,
+          error: loginId && 'Provider sign-in was canceled',
+        })
+      await settle()
+      expect(agent('claude-code')?.accounts[0]).toMatchObject({ signingIn: 'browser' })
+      expect(agent('claude-code')?.accounts[0]?.problem).toBeUndefined()
+    })
+
+    it('does not wait for a sign-in that ended before its page was known', async () => {
+      const { service, transport, agent, starts, opened } = slowStart()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', ...row })
+      await settle()
+      transport.emit('auth.event', {
+        provider: 'claude-code',
+        loginId: 'login-1',
+        success: false,
+        error: 'The sign-in could not start',
+      })
+      starts[0]!.resolve()
+      await settle()
+      expect(opened).toEqual([])
+      expect(agent('claude-code')?.accounts[0]).toMatchObject({
+        problem: 'The sign-in could not start',
+      })
+      expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
+    })
+  })
+
+  it('forgets a failed sign-in once the account reads signed in', async () => {
+    const { service, transport, agent, state } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    transport.emit('auth.event', {
+      provider: 'claude-code',
+      loginId: 'login-1',
+      success: false,
+      error: 'Provider sign-in timed out.',
+    })
+    await settle()
+    expect(agent('claude-code')?.accounts[0]?.problem).toBe('Provider sign-in timed out.')
+    // Signed in with the agent's own CLI meanwhile.
+    state.signedIn.add('claude-code@default')
+    service.check('claude-code', undefined)
+    await settle()
+    expect(agent('claude-code')?.accounts[0]).toMatchObject({ signedIn: true })
+    expect(agent('claude-code')?.accounts[0]?.problem).toBeUndefined()
+  })
+
+  it('keeps what another action said until the rows are read by hand', async () => {
+    const busy = 'A chat on this account is still working.'
+    const { service, agent } = start(undefined, {
+      around: (method, answer) => {
+        if (method === 'accounts.remove') throw new Error(busy)
+        return answer()
+      },
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.remove', agent: 'codex', account: 'acc-2' })
+    await settle()
+    const problem = () => agent('codex')?.accounts.find((one) => one.id === 'acc-2')?.problem
+    // A read right after it does not take it away.
+    service.check('codex', 'acc-2')
+    await settle()
+    expect(problem()).toBe(busy)
+    service.handle({ type: 'agents.refresh', now: true })
+    await settle()
+    expect(problem()).toBeUndefined()
   })
 
   // A CLI that signs in in its own terminal (Grok's device code, OpenCode's menu, Pi's and
@@ -301,6 +563,28 @@ describe('agents service', () => {
     transport.emit('terminal.exit', { terminalId: 'login-term', exitCode: 0 })
     await settle()
     expect(agent('pi')?.accounts[0]?.signInTerminal).toBeUndefined()
+    resetInstalls()
+  })
+
+  it('leaves the page to a CLI that opens it itself, and keeps its address', async () => {
+    for (const itself of [false, true]) {
+      resetInstalls()
+      const opened: string[] = []
+      vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
+      const { service, transport, agent } = start((state) => {
+        const setup = state.providers.find((one) => one.id === 'pi')!.setup!
+        setup.loginOpensBrowser = itself
+      })
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
+      await settle()
+      const page = 'https://example.test/oauth/authorize?state=1'
+      transport.emit('terminal.output', { terminalId: 'login-term', data: `Go to ${page}\r\n` })
+      await settle()
+      expect(opened).toEqual(itself ? [] : [page])
+      expect(agent('pi')?.accounts[0]?.signInTerminal?.url).toBe(page)
+    }
     resetInstalls()
   })
 

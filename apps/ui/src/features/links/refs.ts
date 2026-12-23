@@ -185,7 +185,7 @@ export function insideRoot(path: string, root: string, caseless: boolean): strin
 
 /* ---------- Web addresses ---------- */
 
-const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i
+const LOOPBACK = /^(?:(?:[\w-]+\.)*localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i
 
 /**
  * Where a web address can open: `page` in the app's own browser (https, or http on this

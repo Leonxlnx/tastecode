@@ -29,6 +29,14 @@ function read(): Set<string> {
 
 let modes = read()
 
+// Flipped in another window: it's the same choice here.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key !== KEY && event.key !== null) return
+    modes = read()
+    for (const listener of listeners) listener()
+  })
+
 export function setMode(id: string, on: boolean) {
   const next = new Set(modes)
   if (on) next.add(id)
