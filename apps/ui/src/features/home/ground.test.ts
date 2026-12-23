@@ -52,6 +52,15 @@ describe('who leads on New chat', () => {
     expect(at({ source: 'gradient', look: 'quiet' })).toEqual(['gradient', true])
   })
 
+  it('is the theme’s again under every theme once there is no other background', () => {
+    // Taken under this theme; the theme's own was asked back under another one.
+    expect(at({ own: true, source: 'bands', wallpaper: program })).toEqual(['theme', true])
+    expect(at({ own: true, source: 'bands', look: 'quiet', wallpaper: program })).toEqual([
+      'theme',
+      true,
+    ])
+  })
+
   it('stays with the bands while the picture somebody chose is not there', () => {
     expect(at({ own: true, source: 'picture', pictured: false })).toEqual(['picture', false])
   })
@@ -85,5 +94,15 @@ describe('what stands quietly behind a chat', () => {
     expect(behind({ theme: 'syntax' })).toBe('gradient')
     expect(behind()).toBeNull()
     expect(behind({ source: 'gradient' })).toBeNull()
+  })
+
+  it('is nothing new for whoever had a picture or a pattern before the bands', () => {
+    for (const source of ['picture', 'pattern'] as const)
+      expect(behind({ theme: 'syntax', source })).toBeNull()
+    expect(behind({ theme: 'syntax', source: 'gradient' })).toBe('gradient')
+  })
+
+  it('is the theme’s wallpaper again once there is no other background', () => {
+    expect(behind({ own: true, source: 'bands', wallpaper: program })).toBe('theme')
   })
 })

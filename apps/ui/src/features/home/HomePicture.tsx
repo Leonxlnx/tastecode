@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import type { HomeLook } from './config'
 import { bandPath, homeLayout, quietLayout, type HomeLayout } from './layout'
 import { Light } from './Light'
-import { bandSteps, css, rampOf, type HomeColours, type Tone } from './palette'
+import { bandSteps, css, inkOn, levelPart, type HomeColours, type Tone } from './palette'
 import '../../styles/features/home.css'
 
 /** The page in a window of this size, scaled down to the picture's width: whole, or beside the
@@ -50,7 +50,8 @@ function Bands({
         style={{
           zIndex: layout.bands.length - band.index,
           clipPath: `path("${bandPath(layout, under, height)}")`,
-          background: bare ? undefined : rampOf(steps[0]!, colours.ground, layout.cx, open),
+          // A little way under the light: scaled down, an edge at the very place leaves a line.
+          background: bare ? undefined : levelPart(steps[0]!, layout.cx + 8, open),
         }}
       >
         <Light
@@ -62,6 +63,8 @@ function Bands({
             below: height - layout.cy,
             cell: cell * (colours.grain ?? 1),
             open: open && !bare,
+            hole: layout.hole,
+            squeeze: layout.squeeze,
           }}
           layout={layout}
         />
@@ -112,6 +115,7 @@ export function HomePicture({
                 width: layout.box * (quiet ? LONG_NAME[i]! : LONG[i]!),
                 height: high,
                 opacity: quiet ? (i ? 0.62 : 0.94) : 0.94 - i * 0.12,
+                background: quiet ? undefined : css(inkOn(colours, i, 'rest').ink),
               }}
             />
             {quiet && (

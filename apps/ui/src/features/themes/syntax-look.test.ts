@@ -1,5 +1,13 @@
 // @vitest-environment happy-dom
-import { SYNTAX_BANDS, SYNTAX_SEEDS, SYNTAX_THEME, THEME_TOKENS, themeCss } from '@harness/themes'
+import {
+  parseColour,
+  SYNTAX_BANDS,
+  SYNTAX_CODE,
+  SYNTAX_SEEDS,
+  SYNTAX_THEME,
+  THEME_TOKENS,
+  themeCss,
+} from '@harness/themes'
 import { describe, expect, it } from 'vitest'
 import {
   SCOPES,
@@ -39,8 +47,29 @@ describe('the app’s own look', () => {
 
   it('is no sheet on the page', () => {
     expect(themeCss([undefined, undefined])).toBe('')
-    // Its picture in the gallery and a copy of it need the bands said; the page has them itself.
-    expect(SYNTAX_THEME.sides.dark?.colours).toEqual(SYNTAX_BANDS.dark)
+    // Its picture in the gallery and a copy of it need the bands and the code's colours said; the
+    // page has them itself.
+    expect(SYNTAX_THEME.sides.dark?.colours).toEqual({ ...SYNTAX_BANDS.dark, ...SYNTAX_CODE.dark })
+  })
+
+  it('gives a copy the colours its code has', () => {
+    const code = sheets.find(({ name }) => name.endsWith('code.css'))!.css
+    const own = [
+      ...code.matchAll(/var\((--th-(code-\w+)), light-dark\((#[\da-f]{6}), (#[\da-f]{6})\)\)/g),
+    ]
+    expect(own.map((one) => one[2])).toEqual(['code-keyword', 'code-string', 'code-number'])
+    // The very colour, or one of its hue that can also be read on a changed line.
+    const hue = (colour: string) => {
+      const { r, g, b } = parseColour(colour)!
+      return (Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI
+    }
+    const copies = Object.entries({ light: SYNTAX_CODE.light, dark: SYNTAX_CODE.dark })
+    for (const [, , name, light, dark] of own)
+      for (const [look, colours] of copies)
+        expect(
+          Math.abs(hue(colours[name as 'code-string']) - hue(look === 'light' ? light! : dark!)),
+          `${name} ${look}`,
+        ).toBeLessThan(6)
   })
 
   it('is what a copy of it starts from', () => {

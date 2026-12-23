@@ -3,7 +3,7 @@ import { Tip } from '../../Tip'
 import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
 import { answering, BELOW } from './Bands'
 import type { HomeEntry } from './data'
-import { Facts, lineOf, Mark, markWidth, nameOf, Said, SLACK, StartMark, type Room } from './entry'
+import { Facts, lineOf, Mark, markWidth, nameOf, Said, SLACK, type Room } from './entry'
 import { onListKey } from './keys'
 import {
   bandPath,
@@ -100,7 +100,6 @@ export function Quiet({
   idle,
   sliding,
   arcs,
-  card,
   renaming,
   typed,
   menu,
@@ -120,8 +119,6 @@ export function Quiet({
   idle: boolean
   sliding: boolean
   arcs: boolean
-  /** A wallpaper is behind it: the list has a ground of its own. */
-  card: boolean
   renaming: string | null
   /** What its field says now. */
   typed: { current: string | null }
@@ -185,7 +182,6 @@ export function Quiet({
       {!!entries?.length && (
         <ul
           className="f-home__quiet"
-          data-card={card || undefined}
           style={
             {
               left: gap,
@@ -207,7 +203,7 @@ export function Quiet({
             // The line is as wide as the box, less its own edges and the state before the words.
             const words = inside - (chat ? markWidth(chat.reason, small) : 0)
             const { acts, brief } = waits
-              ? answering(chat, { meta: name, say: true, width: words })
+              ? answering(chat, small, words)
               : { acts: 0, brief: false }
             const actsRoom = acts ? 24 + acts * (ACT + ACTS_GAP) : 0
             const room = { ...small, width: words - actsRoom }
@@ -277,7 +273,6 @@ export function Quiet({
                           : { fontSize: size, letterSpacing: `${trackingOf(size).toFixed(4)}em` }
                       }
                     >
-                      {entry.kind === 'start' && <StartMark id={entry.id} />}
                       {shown}
                     </span>
                     {i > 0 && chat && <Mark reason={chat.reason} />}

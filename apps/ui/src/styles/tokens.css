@@ -125,6 +125,8 @@
   --font-ui: var(--font-system);
   --font-mono: 'Geist Mono Variable', 'Cascadia Code', ui-monospace, monospace;
   --font-geist: 'Geist Variable', var(--font-system);
+  /* Titles: a page's, a chat's, a heading in an answer. */
+  --font-display: var(--font-geist);
   --font-inter: 'Inter Variable', var(--font-system);
   --font-humanist: Aptos, Candara, 'Segoe UI', sans-serif;
   --font-rounded: ui-rounded, 'SF Pro Rounded', 'Arial Rounded MT Bold', system-ui, sans-serif;

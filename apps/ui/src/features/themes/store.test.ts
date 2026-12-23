@@ -156,6 +156,19 @@ describe('a chosen theme', () => {
     expect(sheet()).not.toBe('')
   })
 
+  it('counts as the app’s own look everywhere while it is gone, and is remembered', async () => {
+    const app = await chosen()
+    app.setOwnBackground(true)
+    say([])
+    expect(app.themesView().there.dark).toBe('syntax')
+    expect(app.themesView().selection.dark).toBe('night')
+    // The switch over the wallpaper is the app's own theme's now, not the one's that is gone.
+    expect(app.themesView().ownBackground.dark).toBe(false)
+    say([written('night', night)])
+    expect(app.themesView().there.dark).toBe('night')
+    expect(app.themesView().ownBackground.dark).toBe(true)
+  })
+
   it('opens the next window in its colours before the server has said a word', async () => {
     await chosen()
     const css = localStorage.getItem('yolren.theme.sheet')

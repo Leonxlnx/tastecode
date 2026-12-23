@@ -19,11 +19,14 @@ export function Range({
   max,
   step,
   first,
+  said,
   onChange,
 }: RangeValue & {
   label: string
   /** Where it stands until someone moves it. */
   first?: number | undefined
+  /** What the value reads as, where it is no share of the way. */
+  said?: string | undefined
   onChange: (value: number) => void
 }) {
   const share = (one: number) => (one - min) / (max - min)
@@ -44,7 +47,7 @@ export function Range({
         step={step}
         value={value}
         aria-label={label}
-        aria-valuetext={inWords({ value, min, max, step })}
+        aria-valuetext={said ?? inWords({ value, min, max, step })}
         onChange={(e) => onChange(Number(e.currentTarget.value))}
         onDoubleClick={() => first !== undefined && first !== value && onChange(first)}
       />

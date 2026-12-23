@@ -222,6 +222,7 @@ export function Composer({
   chat: chatIn,
   info: infoIn,
   visible = true,
+  covered = false,
   canSteer = false,
   draft: draftKey = '',
   onSent,
@@ -231,6 +232,8 @@ export function Composer({
   info?: ChatInfo | null
   /** Whether its page is the one that's up (a visited tab's stays mounted behind it). */
   visible?: boolean
+  /** Something stands over its page (the theme editor's example): nothing reaches it. */
+  covered?: boolean
   /** Whether the chat's agent takes a message into its running turn (chat/Queued.tsx). */
   canSteer?: boolean
   /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
@@ -1263,6 +1266,7 @@ export function Composer({
     <form
       ref={form}
       className="yl-chat"
+      inert={covered}
       data-drop={dropping ? '' : undefined}
       data-docked={chat ? '' : undefined}
       data-status={statusOpen || undefined}
@@ -1587,7 +1591,7 @@ export function Composer({
               ref={modelButton}
               type="button"
               className="yl-chat__part yl-chat__part--model"
-              aria-label={`Model: ${inUse.name}`}
+              aria-label={`Model: ${inUse.name || 'none chosen'}`}
               aria-haspopup="dialog"
               aria-expanded={picker ? true : undefined}
               onClick={(e) => {
@@ -1595,7 +1599,8 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
-              <SwapText text={inUse.name} />
+              {/* A chat brought in may not say which model it had. */}
+              <SwapText text={inUse.name || 'Choose model'} />
               <ChevronIcon size={14} />
             </button>
             {/* Only for a model with levels to choose between (its own, keyed so another

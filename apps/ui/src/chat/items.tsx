@@ -31,6 +31,7 @@ import {
   RunningIcon,
   SearchIcon,
   SideChatIcon,
+  StopIcon,
   TerminalIcon,
   ThoughtIcon,
   ToolIcon,
@@ -53,7 +54,8 @@ import { isUntimed } from './rows'
 import { RunOut } from './RunOut'
 import { ServedPage } from './ServedPage'
 import { StepSays, StepTime } from './StepSays'
-import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
+import { Counts } from './Counts'
+import { readLines, rowDetail, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { stepsSaid } from './words'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
@@ -182,15 +184,6 @@ export const Patch = memo(function Patch({ hunks, file }: { hunks: ChatHunk[]; f
     </div>
   )
 })
-
-function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
-  return (
-    <span className="yl-th__counts">
-      {file.added > 0 && <span className="yl-plus">+{file.added}</span>}
-      {file.removed > 0 && <span className="yl-minus">−{file.removed}</span>}
-    </span>
-  )
-}
 
 export { Folds }
 
@@ -394,12 +387,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       ? named.path
       : object
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
-  const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
+  const short = full && rowDetail(item.tool, full, pathy ? full : undefined)
   // All of a command replaces the row's one line of it; anything else a step has to say in full
   // (what an ask wants to be allowed) comes under it.
   const whole = item.tool === 'run' ? (item.full ?? full) : full
   const more = item.tool === 'run' ? undefined : item.full
-  const cut = short !== whole
+  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
+  const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
@@ -426,7 +420,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {...(named ? menuOn(named) : {})}
         >
           <span className="yl-tl__icon">
-            {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
+            {item.state === 'running' ? <RunningIcon /> : <Icon size={14} />}
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">{verb}</span>
@@ -528,7 +522,7 @@ function ThoughtRow({ item }: { item: Of<'thinking'> }) {
           onClick={() => setOpened(!opened)}
         >
           <span className="yl-tl__icon">
-            {item.live ? <RunningIcon kind="chase" /> : <ThoughtIcon size={14} />}
+            {item.live ? <RunningIcon /> : <ThoughtIcon size={14} />}
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">
@@ -771,7 +765,7 @@ export function Work({
   const head = headOf(end, steps ?? 0, tools ?? NO_TOOLS)
   if (!head) return null
   return (
-    <div className="yl-work" ref={root} data-open={open || undefined}>
+    <div className="yl-work" ref={root} data-open={open || undefined} data-state={end.state}>
       <button
         className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
         aria-expanded={has ? opened : undefined}
@@ -783,6 +777,7 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
+        {end.state === 'stopped' && <StopIcon size={12} />}
         <span className="yl-tl__detail">{head}</span>
       </button>
       {has && (
@@ -1504,8 +1499,14 @@ function FileRow({
   turn,
   file,
   hunks,
+  alone = false,
+  ends = false,
 }: {
   id: string
+  /** The only file changed: its row is the card's head. */
+  alone?: boolean
+  /** The last file of the card, however its rows are boxed (Show all, LongRows). */
+  ends?: boolean
   chat?: string | undefined
   turn: string
   file: ChatFile
@@ -1525,6 +1526,8 @@ function FileRow({
     <>
       <button
         className="yl-files__row yl-hov"
+        data-alone={alone || undefined}
+        data-ends={ends || undefined}
         aria-expanded={has ? open : undefined}
         disabled={!has && !named}
         onClick={(e) => {
@@ -1535,6 +1538,7 @@ function FileRow({
         }}
         {...(named ? menuOn(named) : {})}
       >
+        {alone && <ChangesIcon size={14} />}
         <span className="yl-files__name">{nameOf(file.path)}</span>
         {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
         <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
@@ -1643,6 +1647,8 @@ export function Turn({
         turn={item.id}
         file={file}
         hunks={patches.get(file.path) ?? []}
+        alone={item.files.length === 1}
+        ends={at === item.files.length - 1}
       />
     )
   }
@@ -1653,11 +1659,13 @@ export function Turn({
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            <div className="yl-files__head">
-              <ChangesIcon size={14} />
-              <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
-              <Counts file={{ added, removed }} />
-            </div>
+            {item.files.length > 1 && (
+              <div className="yl-files__head">
+                <ChangesIcon size={14} />
+                <span className="yl-files__title">{item.files.length} files changed</span>
+                <Counts file={{ added, removed }} />
+              </div>
+            )}
             <LongRows count={first}>{fileRow}</LongRows>
             {first < item.files.length && (
               <Fold id={allId} open={allFiles}>
@@ -1747,7 +1755,10 @@ export function Turn({
               )}
             </>
           ) : folded ? null : item.state === 'stopped' ? (
-            `Stopped after ${took(item.ms)}`
+            <>
+              <StopIcon size={12} />
+              {`Stopped after ${took(item.ms)}`}
+            </>
           ) : (
             workedFor(item)
           )}

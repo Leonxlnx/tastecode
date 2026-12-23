@@ -301,13 +301,23 @@ export const keptOutput = (text: string) =>
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
+/** The tools that run a command, by the names agents give them: each reads as a command does. */
+const SHELL =
+  /^(?:bash|sh|zsh|shell|local_?shell|powershell|pwsh|cmd|terminal|exec|execute|(?:exec|run|execute)_?(?:shell_?|terminal_?)?(?:command|cmd))$/i
+
+/** The command of such a call: one text, or its words in a list. */
+function commandIn(fields: Record<string, unknown>): string {
+  const said = fields['command'] ?? fields['cmd'] ?? fields['script']
+  return Array.isArray(said) ? said.filter((part) => typeof part === 'string').join(' ') : str(said)
+}
+
 /** What a call is: its kind, a short name for what it does, and what it does it to. The row
     of a call and an ask about it both read from here. */
 export function describe(
   name: string,
   args: Record<string, unknown> | unknown[] | undefined,
   cwd: string,
-): { tool: ChatToolKind; title: string; detail?: string } {
+): { tool: ChatToolKind; title: string; detail?: string; full?: string } {
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
   const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
@@ -360,6 +370,7 @@ export function describe(
     case 'plan_file':
       return { tool: 'other', title: TOOL.planFile, ...some(baseName(str(fields['file_path']))) }
   }
+  if (SHELL.test(name)) return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields)) }
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()
   const tool: ChatToolKind = /web|fetch|browse|url|http/.test(lower)
@@ -530,13 +541,14 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'tool_call') {
     if (item.subagent) return helper(id, item, item.subagent)
     const call = parseToolCall(item.text)
+    const said = describe(call.name, call.args, cwd)
     return {
       id,
       kind: 'tool',
       name: call.name,
-      ...describe(call.name, call.args, cwd),
+      ...said,
       state: stateOf(item),
-      ...clip(call.output),
+      ...(said.tool === 'run' ? clipEnd : clip)(call.output),
       ...appUndo(call.name, item.text, item.status),
     }
   }

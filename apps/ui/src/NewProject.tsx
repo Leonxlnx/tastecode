@@ -374,7 +374,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             aria-busy={busy || undefined}
             onClick={() => void submit()}
           >
-            {busy && <RunningIcon kind="chase" />}
+            {busy && <RunningIcon />}
             <SwapText text={note ? 'Done' : busy ? the.busy : the.verb} />
           </button>
         </footer>

@@ -1,8 +1,8 @@
 /**
- * New chat's leaving, when a chat opens from it: the bands go cell by cell, in the order they are
- * drawn with, from the chat box outwards, and the chat's title goes from its band to the top of the
- * chat. Both live outside the page's own tree, so the chat opens at once and nothing waits for
- * them. (The chat box's own way there is Composer.tsx's.)
+ * New chat's leaving, when a chat opens from it: its band goes up with its title and becomes the
+ * top of the chat, and the others go cell by cell, in the order they are drawn with, from the chat
+ * box outwards. All of it lives outside the page's own tree, so the chat opens at once and nothing
+ * waits for it. (The chat box's own way there is Composer.tsx's.)
  */
 import { reducedMotion } from '../../pages/motion'
 import { ORDER } from './paint'
@@ -14,6 +14,9 @@ export const LEAVE_MS = 170
 export const FRAMES = 9
 /** The title and the chat box take a moment longer: they are what the eye follows. */
 export const FLIGHT_MS = 240
+/** Then the band, which is the chat's head by now, closes to a line under it, and goes. */
+const CLOSE_MS = 60
+const FADE_MS = 40
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 /** How long a chat that is slow to appear is waited for before the title gives up, in frames. */
 const PATIENCE = 60
@@ -139,8 +142,58 @@ function lettersOf(title: HTMLElement): number {
 }
 
 /**
- * Carries a band's title to the top of the chat that opens. Call it before the chat opens. One copy
- * goes there, and there the chat's own title takes its place: at no moment are there two of them.
+ * A band's level part on a layer over the page, as it stands there, for its way up. Over a wallpaper
+ * the level part ends where the light begins (palette.ts: levelPart); a chat's head goes all the way.
+ */
+function bandOf(title: HTMLElement, zoom: number): HTMLElement | null {
+  const words = title.closest<HTMLElement>('.f-home__words')
+  const page = title.closest<HTMLElement>('.f-home')
+  const slot = title.closest<HTMLElement>('[data-slot]')?.dataset['slot']
+  const shape = page?.querySelectorAll<HTMLElement>('.f-home__shape')[Number(slot)]
+  if (!words || !page || !shape) return null
+  const [from, whole] = [words.getBoundingClientRect(), page.getBoundingClientRect()]
+  const copy = document.createElement('div')
+  copy.className = 'f-home-carry'
+  copy.setAttribute('aria-hidden', 'true')
+  Object.assign(copy.style, {
+    left: `${whole.left / zoom}px`,
+    top: `${from.top / zoom}px`,
+    width: `${whole.width / zoom}px`,
+    height: `${from.height / zoom}px`,
+    background: /rgb[^)]*\)/.exec(shape.style.background)?.[0] ?? shape.style.background,
+  })
+  return copy
+}
+
+/** How much of the chat's head is left of the band when it has closed. */
+const STRIP = 6
+
+/**
+ * The band goes up with its title and becomes the chat's head; there it closes to a line at the
+ * head's foot. It keeps the title's pace, so its name stands on it all the way.
+ */
+function carryBand(band: HTMLElement, head: DOMRect, zoom: number) {
+  const { top, height } = band.getBoundingClientRect()
+  const to = (from: number, tall: number) =>
+    `translateY(${from}px) scaleY(${(tall * zoom) / Math.max(1, height)})`
+  const over = to((head.top - top) / zoom, head.height / zoom)
+  const flat = to((head.bottom - top) / zoom - STRIP, STRIP)
+  const duration = FLIGHT_MS + CLOSE_MS + FADE_MS
+  return band.animate(
+    [
+      { transform: 'none', opacity: 1, easing: EASE },
+      { transform: over, opacity: 1, offset: FLIGHT_MS / duration },
+      { transform: flat, opacity: 1, offset: (FLIGHT_MS + CLOSE_MS) / duration },
+      { transform: flat, opacity: 0 },
+    ],
+    { duration, fill: 'both' },
+  )
+}
+
+/**
+ * Carries a band and its title to the top of the chat that opens. Call it before the chat opens. One
+ * copy of the title goes there, and there the chat's own takes its place: at no moment are there two
+ * of them.
  */
 export function flyTitle(title: HTMLElement) {
   const root = title.closest('.nd')
@@ -153,11 +206,13 @@ export function flyTitle(title: HTMLElement) {
   const size = parseFloat(fontSize)
   const line = parseFloat(lineHeight) || size * 1.14
   const copy = copyOf(title, text, start, zoom)
-  root.append(copy)
+  const band = bandOf(title, zoom)
+  root.append(...(band ? [band, copy] : [copy]))
   title.style.opacity = '0'
   // Whatever happens, the band has its title again: the page may stay where it is.
   const land = () => {
     copy.remove()
+    band?.remove()
     title.style.opacity = ''
   }
 
@@ -178,17 +233,30 @@ export function flyTitle(title: HTMLElement) {
     const x = (end.left - start.left) / zoom
     // The first line's middle lands on the middle of the chat's title.
     const y = (end.top + end.height / 2 - start.top) / zoom - (line * scale) / 2
-    const flight = copy.animate(
+    const head = target.closest('.yl-thread__head')?.getBoundingClientRect()
+    const carried = band && head ? carryBand(band, head, zoom) : null
+    copy.animate(
       [{ transform: 'none' }, { transform: `translate(${x}px, ${y}px) scale(${wide}, ${scale})` }],
       { duration: FLIGHT_MS, easing: EASE, fill: 'both' },
     )
-    target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: FLIGHT_MS })
-    // What stands beside the title, and the chat itself, come up as the bands go: nothing is read
-    // through them.
+    // It has its band's ink for as long as it stands on it, and the chat's as that closes.
+    const [ink, after] = [copy.style.color, getComputedStyle(target).color]
+    const stay = carried ? FLIGHT_MS + CLOSE_MS : FLIGHT_MS
+    const turned = copy.animate(
+      carried
+        ? [{ color: ink }, { color: ink, offset: FLIGHT_MS / stay }, { color: after }]
+        : [{ color: ink }, { color: after, offset: 0.5 }, { color: after }],
+      { duration: stay, fill: 'both' },
+    )
+    target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: stay })
+    // What stands beside the title comes up as the band closes; the chat itself is there from the
+    // first moment, and has its full strength as the last cells of the bands go.
     for (const beside of target.parentElement?.children ?? []) if (beside !== target) comeUp(beside)
     const talk = target.closest('.nd-body')?.querySelector('.yl-thread__scroll')
-    if (talk) comeUp(talk)
-    void flight.finished.then(land, land)
+    talk?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: LEAVE_MS })
+    const seen = () => copy.remove()
+    void turned.finished.then(carried ? seen : land, land)
+    if (carried) void carried.finished.then(land, land)
     setTimeout(land, FLIGHT_MS * 3)
   }
   requestAnimationFrame(look)

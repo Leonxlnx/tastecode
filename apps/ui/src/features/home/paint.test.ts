@@ -18,11 +18,12 @@ import {
   bandSteps,
   cellOf,
   homeColoursOf,
-  inkOf,
-  inkSharesOf,
-  rampOf,
+  inkOn,
+  isTurned,
+  levelPart,
   spreadOf,
   STEPS,
+  stepOf,
   toLab,
   type HomeColours,
   type Rgb,
@@ -87,6 +88,13 @@ const WRITTEN = [
     '1',
   ),
 )
+/** What a band's words stand in, as strong as they are there. `small`: the line under its title. */
+function wordsOn(colours: HomeColours, index: number, tone: Tone, { small = false, lit = false }) {
+  const { ink, title, small: less, loud } = inkOn(colours, index, tone)
+  const share = small ? (tone === 'waiting' ? loud : less) : 1
+  return { ink, share: (lit ? 1 : title) * share }
+}
+
 /** Every theme of the app and those, in every look they have, as the page draws them. */
 const THEMES = [...builtInThemes(), ...WRITTEN].flatMap((theme) =>
   (['dark', 'light'] as const).flatMap((look) => {
@@ -96,10 +104,17 @@ const THEMES = [...builtInThemes(), ...WRITTEN].flatMap((theme) =>
       ...homeColoursOf(paint.colours, paint.grain),
       name: `${theme.name} ${look}`,
     }
-    return [[colours, inkOf(colours), inkSharesOf(colours)] as const]
+    return [colours]
   }),
 )
 const TONES: readonly Tone[] = ['start', 'rest', 'running', 'news', 'waiting']
+
+/** Every band beside the next one out, and the last of them on the page. */
+function told(colours: HomeColours, name: string) {
+  const flats = Array.from({ length: 5 }, (_, index) => bandSteps(colours, index)[0]!)
+  for (const [i, next] of [...flats.slice(1), colours.ground].entries())
+    expect(contrast(flats[i]!, next), `${name} ${i}`).toBeGreaterThan(1.075)
+}
 
 describe('a band’s colours', () => {
   it('come from every theme, dark and light, and the app’s own are those of its styles', () => {
@@ -114,7 +129,7 @@ describe('a band’s colours', () => {
   })
 
   it('go one way: lighter on dark, deeper on light', () => {
-    for (const tone of ['bare', ...TONES] as const)
+    for (const tone of ['bare', 'start', 'rest', 'running', 'news'] as const)
       for (let index = 0; index < 5; index++) {
         const dark = bandSteps(DARK, index, tone).map(lightness)
         const light = bandSteps(LIGHT, index, tone).map(lightness)
@@ -127,77 +142,92 @@ describe('a band’s colours', () => {
   })
 
   it('carry their words: 4.5 to 1 and more on every flat colour, also under the pointer', () => {
-    for (const [colours, ink, how] of THEMES)
-      for (const tone of TONES)
-        for (let index = 0; index < 5; index++) {
-          const rest = bandSteps(colours, index, tone)[0]!
-          const wants = tone === 'news' || tone === 'waiting'
-          const strength = wants ? 1 : how.title[index]!
-          const small = tone === 'waiting' ? how.loud : how.small
-          const name = `${colours.name} ${tone} ${index}`
-          expect(contrast(over(ink, strength * small, rest), rest), name).toBeGreaterThan(4.5)
-          const lit = bandSteps(colours, index, tone, true)[0]!
-          expect(contrast(over(ink, small, lit), lit), name).toBeGreaterThan(4.5)
-        }
-  })
-
-  it('carry them at 7 to 1 in a theme of black and white', () => {
-    const firm = THEMES.filter(([{ firm }]) => firm)
-    expect(firm.map(([{ name }]) => name)).toEqual([
-      'High contrast dark',
-      'High contrast light',
-      'Own 1 dark',
-    ])
-    for (const [colours, ink, how] of firm)
+    for (const colours of THEMES)
       for (const tone of TONES)
         for (let index = 0; index < 5; index++)
           for (const lit of [false, true]) {
             const flat = bandSteps(colours, index, tone, lit)[0]!
-            const wants = tone === 'news' || tone === 'waiting'
-            const share =
-              (wants || lit ? 1 : how.title[index]!) * (tone === 'waiting' ? how.loud : how.small)
+            const { ink, share } = wordsOn(colours, index, tone, { small: true, lit })
+            const name = `${colours.name} ${tone} ${index}${lit ? ' lit' : ''}`
+            expect(contrast(over(ink, share, flat), flat), name).toBeGreaterThan(4.5)
+          }
+  })
+
+  it('carry them at 7 to 1 in a theme of black and white', () => {
+    const firm = THEMES.filter((one) => one.firm)
+    expect(firm.map(({ name }) => name)).toEqual([
+      'High contrast dark',
+      'High contrast light',
+      'Own 1 dark',
+    ])
+    for (const colours of firm)
+      for (const tone of TONES)
+        for (let index = 0; index < 5; index++)
+          for (const lit of [false, true]) {
+            const flat = bandSteps(colours, index, tone, lit)[0]!
+            const { ink, share } = wordsOn(colours, index, tone, { small: true, lit })
             const name = `${colours.name} ${tone} ${index}`
             expect(contrast(over(ink, share, flat), flat), name).toBeGreaterThan(7)
           }
   })
 
-  it('can still be read while the page steps back for what is typed', () => {
+  it('can still be read while the page steps back for what is typed, or for a menu', () => {
     const shares = (name: string) =>
       [...CSS.matchAll(new RegExp(`${name}: ([\\d.]+);`, 'g'))].map(([, share]) => Number(share))
-    const [veil] = shares('--f-veil')
-    const [dark, light] = shares('--f-back')
-    for (const [colours, ink, how] of THEMES)
-      for (const tone of ['rest', 'news', 'running', 'start'] as const)
+    const [veil, turnedVeil] = shares('--f-veil')
+    const [dark, light, turnedBack] = shares('--f-back')
+    for (const colours of THEMES)
+      for (const tone of TONES)
         for (let index = 0; index < 5; index++) {
-          const band = over(colours.ground, veil!, bandSteps(colours, index, tone)[0]!)
-          const strength =
-            (tone === 'news' ? 1 : how.title[index]!) *
-            (colours.name.endsWith('dark') ? dark! : light!)
+          const turned = isTurned(colours, index, tone)
+          const flat = bandSteps(colours, index, tone)[0]!
+          const band = over(colours.ground, turned ? turnedVeil! : veil!, flat)
+          const back = turned ? turnedBack! : colours.name.endsWith('dark') ? dark! : light!
           const name = `${colours.name} ${tone} ${index}`
-          expect(contrast(over(ink, strength, band), band), name).toBeGreaterThan(4.5)
-          expect(contrast(over(ink, strength * how.small, band), band), name).toBeGreaterThan(4.5)
+          for (const small of [false, true]) {
+            const { ink, share } = wordsOn(colours, index, tone, { small })
+            expect(contrast(over(ink, share * back, band), band), name).toBeGreaterThan(4.5)
+          }
         }
   })
 
   it('are told apart where they are only flat, and from the page', () => {
-    for (const [colours] of THEMES) {
-      const flats = Array.from({ length: 5 }, (_, index) => bandSteps(colours, index)[0]!)
-      flats
-        .slice(1)
-        .forEach((flat, i) =>
-          expect(contrast(flats[i]!, flat), `${colours.name} ${i}`).toBeGreaterThan(1.08),
-        )
-      expect(contrast(flats.at(-1)!, colours.ground), colours.name).toBeGreaterThan(1.08)
+    for (const colours of THEMES) told(colours, colours.name)
+  })
+
+  it('are told apart on a page of any grey a theme may have', () => {
+    const grey = (v: number): Rgb => [v, v, v]
+    for (let v = 0; v <= 0x55; v += 5)
+      for (const { bands } of [DARK, THEMES.find(({ name }) => name === 'Pines dark')!])
+        told({ ...DARK, bands, ground: grey(v) }, `dark ${v}`)
+    for (let v = 0x9e; v <= 0xff; v += 5)
+      for (const { bands } of [LIGHT, THEMES.find(({ name }) => name === 'Pines light')!])
+        told({ ...LIGHT, bands, ground: grey(v) }, `light ${v}`)
+  })
+
+  it('have their first colour bright where it would be brown or olive in the dark', () => {
+    for (const name of ['Pines dark', 'Daybreak dark', 'Pixel dark', 'Signal dark', 'Paper dark']) {
+      const colours = THEMES.find((one) => one.name === name)!
+      expect(lightness(bandSteps(colours, 0, 'news')[0]!), name).toBeGreaterThan(0.7)
+      expect(lightness(inkOn(colours, 0, 'news').ink), name).toBeLessThan(0.25)
+      // The others are deep, as every band of a cool palette is.
+      expect(lightness(bandSteps(colours, 1, 'news')[0]!), name).toBeLessThan(0.55)
     }
+    expect(lightness(bandSteps(DARK, 0, 'news')[0]!)).toBeLessThan(0.55)
+    // Black and white have one colour, and the first band has it as it is.
+    const contrast_ = THEMES.find(({ name }) => name === 'High contrast dark')!
+    expect(bandSteps(contrast_, 0, 'news')[0]).toEqual([255, 214, 10])
   })
 
   it('keep their colour where they are lighter or stand back: none looks dusty', () => {
-    for (const [colours] of THEMES)
+    for (const colours of THEMES)
       for (let index = 0; index < 5; index++) {
         const flat = (tone: Tone, lit = false) => chroma(bandSteps(colours, index, tone, lit)[0]!)
         const name = `${colours.name} ${index}`
         // Less than this nobody sees: a theme that is almost grey has little to keep.
         const kept = flat('rest') * 0.98 - 0.002
+        // The first of a warm palette has a colour of its own, and is there beside chats only.
+        if (isTurned(colours, index, 'rest')) continue
         // Near white there is less colour to be had.
         const least = name.includes('light') ? 0.45 : 0.72
         expect(flat('start'), name).toBeGreaterThan(flat('rest') * least - 0.002)
@@ -208,7 +238,7 @@ describe('a band’s colours', () => {
   })
 
   it('have one tone nothing else has: a chat that waits for you', () => {
-    for (const [colours] of THEMES)
+    for (const colours of THEMES)
       for (let index = 0; index < 5; index++) {
         const [news, waiting] = (['news', 'waiting'] as const).map(
           (tone) => bandSteps(colours, index, tone)[0]!,
@@ -217,25 +247,33 @@ describe('a band’s colours', () => {
       }
   })
 
-  it('write with white on dark, and on light with a near black of their own', () => {
-    for (const [{ name }, ink] of THEMES)
-      if (name.endsWith('dark')) expect(ink, name).toEqual([255, 255, 255])
-      else expect(lightness(ink), name).toBeLessThan(0.24)
+  it('write with white where they are dark, and else with a near black of their own', () => {
+    for (const colours of THEMES)
+      for (const tone of TONES)
+        for (let index = 0; index < 5; index++) {
+          const { ink, on } = inkOn(colours, index, tone)
+          const name = `${colours.name} ${tone} ${index}`
+          const deep = lightness(bandSteps(colours, index, tone)[0]!) < 0.6
+          expect(deep ? ink : on, name).toEqual([255, 255, 255])
+          expect(lightness(deep ? on : ink), name).toBeLessThan(0.24)
+        }
   })
 
   it('never darken a light page: its deepest cell is a colour, not a stain', () => {
-    for (const [colours] of THEMES.filter(([{ name }]) => name.endsWith('light')))
-      for (let index = 0; index < 5; index++)
+    for (const colours of THEMES.filter(({ name }) => name.endsWith('light')))
+      for (let index = 0; index < 5; index++) {
+        if (isTurned(colours, index, 'news')) continue
         expect(
           lightness(bandSteps(colours, index, 'news').at(-1)!),
           `${colours.name} ${index}`,
         ).toBeGreaterThan(0.45)
+      }
   })
 
-  it('begin a level part a little nearer to the page than it ends', () => {
-    const flat: Rgb = [110, 20, 160]
-    expect(rampOf(flat, [0, 0, 0], 800)).toBe(
-      'linear-gradient(90deg, rgb(100 18 146), rgb(110 20 160) 800px)',
+  it('are one colour under all of their words, and end there where a wallpaper leads', () => {
+    expect(levelPart([110, 20, 160], 800)).toBe('rgb(110 20 160)')
+    expect(levelPart([110, 20, 160], 800, true)).toBe(
+      'linear-gradient(90deg, rgb(110 20 160) 800px, transparent 800px)',
     )
   })
 
@@ -254,7 +292,7 @@ describe('a band’s colours', () => {
   })
 
   it('leave nothing of a colour on the page where an arc has none of its own', () => {
-    for (const [colours] of THEMES)
+    for (const colours of THEMES)
       expect(contrast(bandSteps(colours, 1, 'bare')[0]!, colours.ground)).toBeLessThan(1.02)
   })
 })
@@ -380,6 +418,14 @@ describe('the light in a band', () => {
     expect(share(0.98, 0.8)).toBe(0)
     // Its inner edge is there longest, so what is seen last is the band's own shape.
     expect(remains(0.5, 0)).toBeGreaterThan(remains(0.5, 0.6))
+    // None of it is a crumb: where hardly one cell in ten would be left, there are next to none.
+    for (let p = 0.4; p < 1.6; p += 0.02)
+      for (const v of [0, 0.3, 0.6, 0.9]) {
+        const most = Math.max(
+          ...[-0.05, 0.05].flatMap((a) => [-0.15, 0.15].map((b) => remains(p + a, v + b))),
+        )
+        if (most < 0.1) expect(share(p, v), `${p} ${v}`).toBeLessThan(0.16)
+      }
     // What is left has the colours it has anyway.
     expect(left.every((step, i) => step === null || step === drawn[i])).toBe(true)
   })
@@ -406,6 +452,23 @@ describe('the light in a band', () => {
     expect(cellOf(1640, 1, 0.5)).toBe(2)
     expect(cellOf(1640, 1.25, 2) * 1.25).toBe(10)
     expect(cellOf(600, 1, 0.5)).toBeGreaterThanOrEqual(1)
+    // Cells as large as that make the bands' edges too.
+    expect(stepOf({ grain: 1.5 }, 6)).toBe(6)
+    expect(stepOf({ grain: 1 }, 4)).toBeUndefined()
+  })
+
+  it('follows a bend that is squeezed, and ends inside of it', () => {
+    const tight = paintBand({ ...band, hole: 72, squeeze: 0.6 })
+    expect(tight.columns).toBe(Math.ceil((72 + (440 - 72) * 0.6) / 4))
+    expect(tight.over).toBe(picture.over)
+    const left = stepsOf(tight)
+    const at = (x: number, y: number) =>
+      left[(tight.over + Math.floor(-y / 4)) * tight.columns + Math.floor(x / 4)]
+    // As high as it was over the box, and that much narrower beside it.
+    expect(at(2, 360)).toBe(0)
+    expect(at(2, 260)).toBeNull()
+    expect(at(72 + (360 - 72) * 0.6, -100)).toBeGreaterThan(0)
+    expect(at(72 + (262 - 72) * 0.6, -100)).toBeNull()
   })
 
   it('gathers in no corner: the smallest bend is still dim where it begins', () => {

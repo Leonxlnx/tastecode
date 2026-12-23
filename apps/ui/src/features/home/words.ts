@@ -36,6 +36,8 @@ export const RENAME_HINT = 'Enter to save, Esc to cancel'
 /** What a chat that waits asks for, before the command, the file or the plan itself. */
 export const ASK_WORDS = {
   approval: 'Asks for',
+  /** All of it is one command: a question that can be answered right there. */
+  run: 'Run',
   plan: 'Has a plan:',
 } as const
 

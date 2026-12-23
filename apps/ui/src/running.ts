@@ -1,5 +1,5 @@
 import Painter from './running.worker?worker&inline'
-import type { RunningLook, RunningMessage } from './running.worker'
+import type { RunningMessage } from './running.worker'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -61,24 +61,21 @@ function fresh(): Canvas {
   const id = next++
   ids.set(canvas, id)
   const offscreen = canvas.transferControlToOffscreen()
-  tell({ type: 'add', id, canvas: offscreen, color: '', kind: 'loop', phase: 0, pace: 1 }, [
-    offscreen,
-  ])
+  tell({ type: 'add', id, canvas: offscreen, color: '' }, [offscreen])
   return { canvas, id, color: '' }
 }
 
 if (typeof requestIdleCallback === 'function')
   requestIdleCallback(() => pool.length || live.size || pool.push(fresh()), { timeout: 5000 })
 
-export function drawRunning(place: HTMLElement, look: RunningLook) {
+export function drawRunning(place: HTMLElement) {
   let mark = held.get(place)
-  if (mark) tell({ type: 'set', id: mark.id, ...look })
-  else {
+  if (!mark) {
     mark = pool.pop() ?? fresh()
     held.set(place, mark)
     live.set(mark.id, mark)
     place.append(mark.canvas)
-    tell({ type: 'set', id: mark.id, shown: true, ...look })
+    tell({ type: 'set', id: mark.id, shown: true })
     seen?.observe(mark.canvas)
     recolor()
   }

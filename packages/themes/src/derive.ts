@@ -35,7 +35,7 @@ export const BODY = 4.5
 export const OFF = 3.5
 export const QUIET = 3
 /** Contrast of what lies behind a changed line against the code around it. */
-export const SEEN = 1.3
+export const SEEN = 1.24
 /** Contrast of the prompt bar's edge against the page: a picture may lie behind it. */
 const EDGE = 1.5
 /** Contrast of the chosen row against the sidebar, and of the person's own words against the page. */
@@ -413,14 +413,20 @@ export function deriveTheme(look: ThemeLook, seeds: ThemeSeeds): DerivedTheme {
     const [l, c, h] = hues[name]
     return fromLch({ l, c, h })
   }
-  /** Behind a changed line: seen at once against the code around it, whatever the theme. */
+  /**
+   * Behind a changed line: seen at once against the code around it, and green or red on every
+   * ground. Laid over a violet or a pink one a tint of green would be grey, so it has a hue and a
+   * strength of its own and takes only its lightness from the ground.
+   */
   const behindLine = (name: 'added' | 'removed'): Rgb => {
     const chosen = set[`${name}-fill`]
     if (chosen) return over(chosen, surfaces.code)
-    const mark = set[name] ?? meaning(name)
+    const { h } = toLch(set[name] ?? meaning(name))
+    const ground = toLch(surfaces.code).l
+    const c = dark ? 0.052 : 0.05
     let fill = surfaces.code
-    for (let a = 0.08; a <= 0.5; a += 0.01) {
-      fill = over(alpha(mark, a), surfaces.code)
+    for (let by = 0.02; by <= 0.4; by += 0.004) {
+      fill = fromLch({ l: dark ? ground + by : ground - by, c, h })
       if (contrast(fill, surfaces.code) >= SEEN) break
     }
     return fill

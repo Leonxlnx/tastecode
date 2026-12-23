@@ -28,7 +28,9 @@ import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
 import { ChatIcon, ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
 import { rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
+import { useBand } from '../home/slot'
 import '../../styles/chat.css'
+import '../../styles/features/strip.css'
 
 const MINUTE = 60_000
 /** A key answers a card once it has been up this long: the one that takes an answered card's
@@ -121,6 +123,7 @@ export function Waiting({
   onClose: () => void
 }) {
   const chats = useChats()
+  const band = useBand('waiting')
   const list = waitingOf(chats)
   const now = useNow()
   const [picked, setPicked] = useState<string | null>(null)
@@ -192,9 +195,10 @@ export function Waiting({
   return (
     <div className="yl-prs yl-waiting" onKeyDown={onKey}>
       <div className="yl-prs__side">
-        <div className="yl-prs__top">
+        <div className="yl-prs__top" data-band={band}>
           <header className="yl-prs__head">
             <h1 className="yl-prs__title">{WAITING_WORDS.title}</h1>
+            <span className="yl-strip" aria-hidden />
           </header>
         </div>
         <div className="yl-prs__list">

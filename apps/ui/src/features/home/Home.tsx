@@ -26,8 +26,9 @@ import { useHomeEntries, type HomeEntry } from './data'
 import { carryOff, flyTitle, homeLeaves } from './flight'
 import { useHomeGround } from './ground'
 import { homeLayout, MOST, QUIET_MOST, quietLayout, roomFor } from './layout'
-import { cellOf } from './palette'
+import { cellOf, stepOf } from './palette'
 import { Quiet } from './QuietList'
+import { keepBand } from './slot'
 import { forgetWidths, HOME_WORDS, titleFont, type StartId } from './words'
 import '../../styles/features/home.css'
 
@@ -226,11 +227,14 @@ function useHold(section: { current: HTMLElement | null }, on: boolean) {
 
 export function Home({
   on,
+  covered = false,
   hasTab,
   onOpen,
 }: {
   /** The page is the one shown. */
   on: boolean
+  /** Something stands over it (the theme editor's example): nothing of it can be reached. */
+  covered?: boolean
   /** Whether a chat is open in a tab: then that one comes up, and this page stays as it is. */
   hasTab: (chat: string) => boolean
   onOpen: (chat: string, another: boolean) => void
@@ -257,14 +261,15 @@ export function Home({
   // The first pictures of a window wait for a free moment; later visits have them at once.
   const [first] = useState(() => !arrived)
   const painted = usePainted(arrive)
-  const works = entries.some((one) => one.kind === 'chat' && one.reason === 'running')
-  const live = useBackdropAwake(on && works)
+  const live = useBackdropAwake(on)
   const count = known ? entries.length : guess
   const width = place?.width ?? 0
   const height = place?.height ?? 0
   const rest = place?.rest ?? 0
   const scale = place?.scale ?? 1
-  const space = { width, height, box: rest, count, scale }
+  const cell = cellOf(width, scale, colours.grain)
+  const step = quiet ? undefined : stepOf(colours, cell)
+  const space = { width, height, box: rest, count, scale, step }
   // The bands go up for a box that grew, once it has used up the space over it, and for a note.
   const grown = place?.grown ?? 0
   const over = place?.over ?? 0
@@ -272,7 +277,6 @@ export function Home({
   const calm = quiet ? quietLayout(space) : null
   const { gap, box, cx, cy, bands } = (layout ?? calm)!
   const lift = roomFor(grown, over, gap)
-  const cell = cellOf(width, scale, colours.grain)
 
   useEffect(() => {
     arrived = true
@@ -302,10 +306,13 @@ export function Home({
     page.style.setProperty('--home-over', `${rest + grown + over}px`)
   }, [width, gap, box, rest, grown, over])
 
-  const leaving = useRef({ x: 0, y: 0, cell, ground: colours.ground })
+  // The film of its going is one picture for the whole page, made in the frame a chat opens in: its
+  // cells are never finer than the app's own, so it costs the same in every theme.
+  const coarse = Math.max(cell, cellOf(width, scale))
+  const leaving = useRef({ x: 0, y: 0, cell: coarse, ground: colours.ground })
   useLayoutEffect(() => {
-    leaving.current = { x: cx, y: cy - lift, cell, ground: colours.ground }
-  }, [cx, cy, lift, cell, colours.ground])
+    leaving.current = { x: cx, y: cy - lift, cell: coarse, ground: colours.ground }
+  }, [cx, cy, lift, coarse, colours.ground])
   useLayoutEffect(() => {
     const el = section.current
     return () => {
@@ -323,6 +330,8 @@ export function Home({
 
   const pick = (entry: HomeEntry, title: HTMLElement | null, another: boolean) => {
     if (entry.kind === 'start') return begin(entry.id)
+    // The chat has the colour of the band it was opened from.
+    keepBand(entry.id, entries.indexOf(entry))
     // The page becomes the chat, unless the chat is somewhere else: then nothing leaves here.
     if (!another && !hasTab(entry.id)) {
       const from = boxOn(section.current?.parentElement ?? null)
@@ -386,8 +395,9 @@ export function Home({
       <section
         ref={section}
         className="f-home"
+        inert={covered}
         data-look={look}
-        data-wallpaper={(quiet && open) || undefined}
+        data-wallpaper={open || undefined}
         data-arrive={arrive || undefined}
         data-live={live || undefined}
         data-busy={busy || undefined}
@@ -412,13 +422,7 @@ export function Home({
       >
         <h1 className="yl-sr">{HOME_WORDS.title}</h1>
         {place && painted && calm && (
-          <Quiet
-            {...same}
-            layout={calm}
-            family={place.family}
-            arcs={behind === 'bands'}
-            card={open}
-          />
+          <Quiet {...same} layout={calm} family={place.family} arcs={behind === 'bands'} />
         )}
         {place && painted && layout && (
           <Bands

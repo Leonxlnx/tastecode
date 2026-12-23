@@ -121,6 +121,12 @@ const ROOT = {
 
   // What the stylesheets write as a fixed pair of colours and give a theme by name:
   // `var(--th-line, light-dark(...))`. Nothing else sets these.
+  // The same bands' colours away from New chat, where the app's own look has none.
+  '--th-band-1': 'band-1',
+  '--th-band-2': 'band-2',
+  '--th-band-3': 'band-3',
+  '--th-band-4': 'band-4',
+  '--th-band-5': 'band-5',
   '--th-frame': 'frame',
   // Where the theme draws lines around things, the one that is open or chosen has the accent's.
   '--th-frame-on': {

@@ -31,6 +31,7 @@ import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
   BranchIcon,
+  ChangesIcon,
   CollapseIcon,
   InfoIcon,
   NoFolderIcon,
@@ -46,15 +47,16 @@ import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
 import { typesText } from '../pages/focusReturn'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
-import { runningLook } from '../chats'
 import { Tip } from '../Tip'
-import { WorkingChip } from '../WorkingMark'
+import { AgentChip } from '../AgentChip'
+import { useBand } from '../features/home/slot'
 import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
 import { FindLeaves, whenFindLeft } from './folds'
 import { followEnd, type Follower } from './follow'
+import { Counts } from './Counts'
 import {
   Folds,
   imageNumber,
@@ -93,6 +95,7 @@ import {
   useSummary,
 } from './store'
 import '../styles/chat.css'
+import '../styles/features/strip.css'
 import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
@@ -406,7 +409,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
                     {task.state === 'done' ? (
                       <TaskDoneIcon />
                     ) : task.state === 'running' ? (
-                      <RunningIcon kind="chase" />
+                      <RunningIcon />
                     ) : (
                       <TaskOpenIcon />
                     )}
@@ -624,6 +627,53 @@ const ChatRow = memo(function ChatRow({
   }
 })
 
+/**
+ * What the chat's turns changed, together, in its head; a press opens Changes. The turns are read
+ * only as one ends or rows come or go, never while an answer streams.
+ */
+const HeadChanges = memo(
+  function HeadChanges({
+    items,
+    onChanges,
+  }: {
+    chat: string
+    ended: string | undefined
+    count: number
+    items: ChatItem[]
+    onChanges: () => void
+  }) {
+    const paths = new Set<string>()
+    let [added, removed] = [0, 0]
+    for (const item of items) {
+      if (item.kind !== 'turn') continue
+      for (const file of item.files) {
+        paths.add(file.path)
+        added += file.added
+        removed += file.removed
+      }
+    }
+    if (paths.size === 0) return null
+    const files = `${paths.size} ${paths.size === 1 ? 'file' : 'files'}`
+    return (
+      <button
+        className="yl-thread__chip yl-hov"
+        aria-label={`Changes: ${files}`}
+        onClick={onChanges}
+      >
+        <ChangesIcon size={14} />
+        <span className="yl-thread__name">{files}</span>
+        <Counts file={{ added, removed }} />
+        <Tip label="Changes" keys={CHANGES_KEYS} />
+      </button>
+    )
+  },
+  (was, now) =>
+    was.chat === now.chat &&
+    was.ended === now.ended &&
+    was.count === now.count &&
+    was.onChanges === now.onChanges,
+)
+
 export function ChatView({
   id,
   onInfo,
@@ -643,6 +693,7 @@ export function ChatView({
   const known = useChatsKnown()
   const summary = useSummary(id)
   const data = useChat(id)
+  const band = useBand(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
@@ -679,7 +730,6 @@ export function ChatView({
   const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
-  const look = runningLook(id)
   const last = data.items[data.items.length - 1]
   const busy = atWork(data.items, info?.doing)
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
@@ -1141,9 +1191,7 @@ export function ChatView({
   const nowLine = lined ? (
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
-        <span className="yl-now__mark">
-          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
-        </span>
+        <span className="yl-now__mark">{waiting ? <WaitingIcon /> : <RunningIcon />}</span>
         <span className="yl-now__doing">
           {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
@@ -1249,6 +1297,7 @@ export function ChatView({
   return (
     <div
       className="yl-thread"
+      data-band={band}
       onKeyDown={(e) => {
         if (!working || !freeEscape(e.nativeEvent)) return
         // Pressed in the text (a step just clicked) with Find open, it closes Find first.
@@ -1292,9 +1341,18 @@ export function ChatView({
               <Tip label="Changes" keys={CHANGES_KEYS} />
             </button>
           )}
-          {/* Which agent works right now, last so nothing moves; gone when the turn ends
-              (WorkingMark.tsx). */}
-          {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
+          <HeadChanges
+            chat={id}
+            ended={lastTurn}
+            count={data.items.length}
+            items={data.items}
+            onChanges={onChanges}
+          />
+          {/* Whose chat it is, and that it is at work: last, so nothing moves as that comes and
+              goes (AgentChip.tsx). */}
+          {summary.agent && (
+            <AgentChip agent={summary.agent} working={summary.state === 'running'} />
+          )}
         </div>
         <span className="yl-thread__gap" />
         <ToolFold shown={[...opened].filter((key) => !isPromptFold(key)).length > 1}>
@@ -1340,6 +1398,7 @@ export function ChatView({
           <InfoIcon />
         </HeadTool>
       </header>
+      <span className="yl-strip" aria-hidden />
 
       <KeepPlace chat={id} first={first} ended={lastTurn} box={scroller} />
       <div

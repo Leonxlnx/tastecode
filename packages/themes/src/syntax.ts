@@ -29,12 +29,44 @@ export const SYNTAX_BANDS = {
   },
 } satisfies Record<ThemeLook, Record<string, string>>
 
+/**
+ * The colours of its code, faint where a theme's own would be bright: those the app has
+ * (styles/features/code.css), and where one of them could not be read on a changed line, the next
+ * in the same hue that can (derive.ts), so a copy has nothing to correct.
+ */
+export const SYNTAX_CODE = {
+  dark: {
+    'code-keyword': '#bbb2e2',
+    'code-string': '#d9c0ae',
+    'code-number': '#dbb0c4',
+    'code-type': '#e6e6e7',
+    'code-function': '#e6e6e7',
+    'code-property': '#e6e6e7',
+    'code-escape': '#d9c0ae',
+    'code-attribute': '#b8b8bb',
+    'code-punctuation': '#9a9a9d',
+  },
+  light: {
+    'code-keyword': '#554a7b',
+    'code-string': '#654b3c',
+    'code-number': '#714359',
+    'code-type': '#1f1f22',
+    'code-function': '#1f1f22',
+    'code-property': '#1f1f22',
+    'code-escape': '#654b3c',
+    'code-attribute': '#505055',
+    'code-punctuation': '#6b6b70',
+  },
+} satisfies Record<ThemeLook, Record<string, string>>
+
+const colours = (look: ThemeLook) => ({ ...SYNTAX_BANDS[look], ...SYNTAX_CODE[look] })
+
 /** The file a copy of it starts as. */
 export const syntaxSource = (name: string) => ({
   name,
   look: 'both',
-  dark: { ...SYNTAX_SEEDS.dark, colors: SYNTAX_BANDS.dark },
-  light: { ...SYNTAX_SEEDS.light, colors: SYNTAX_BANDS.light },
+  dark: { ...SYNTAX_SEEDS.dark, colors: colours('dark') },
+  light: { ...SYNTAX_SEEDS.light, colors: colours('light') },
 })
 
 export const SYNTAX_THEME: Theme = {
@@ -42,8 +74,8 @@ export const SYNTAX_THEME: Theme = {
   name: 'Syntax',
   version: 'built-in',
   sides: {
-    dark: { ...SYNTAX_SEEDS.dark, colours: SYNTAX_BANDS.dark },
-    light: { ...SYNTAX_SEEDS.light, colours: SYNTAX_BANDS.light },
+    dark: { ...SYNTAX_SEEDS.dark, colours: colours('dark') },
+    light: { ...SYNTAX_SEEDS.light, colours: colours('light') },
   },
   fonts: {},
   programs: {},

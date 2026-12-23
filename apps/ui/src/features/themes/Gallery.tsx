@@ -6,7 +6,7 @@
 import type { Theme } from '@harness/contracts'
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
-import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, TrashIcon } from '../../icons'
+import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from '../../icons'
 import { Heading, Segments } from '../../Settings'
 import { setThemeChoice, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
 import { editable, editTheme, makeOwnTheme } from './editor'
@@ -102,10 +102,12 @@ export function Gallery() {
           {available && (
             <button
               type="button"
-              className="yl-set__btn"
+              className="yl-set__btn yl-themes__make"
+              data-soft=""
               disabled={busy}
               onClick={() => make(current)}
             >
+              <PlusIcon size={13} />
               Make your own
             </button>
           )}

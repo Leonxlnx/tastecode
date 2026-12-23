@@ -10,8 +10,8 @@ const WALLPAPER = {
 }
 
 const BANDS = {
-  dark: bands(['#ff8069', '#dfa05a', '#9aa868', '#6f9a94', '#7486a8', '#fff4ec']),
-  light: bands(['#e2452c', '#d98a1f', '#7f9a3a', '#2f8f86', '#4a68b0', '#2a1c1a']),
+  dark: bands(['#f0b35c', '#f2705a', '#b0648f', '#7078b8', '#5b93a4', '#fff4ec']),
+  light: bands(['#e2452c', '#f0a01c', '#7f9a3a', '#2f8f86', '#4a68b0', '#2a1c1a']),
 }
 
 export const PAPER: BuiltInSource = {
@@ -27,8 +27,8 @@ export const PAPER: BuiltInSource = {
       colors: {
         ...BANDS.dark,
         sidebar: '#14161b',
-        selected: '#40292f',
-        bubble: '#4f2e33',
+        selected: '#282c37',
+        bubble: '#333a4c',
         tray: '#23262d',
       },
       wallpaper: { ...WALLPAPER, still: '#1d2026', shade: 30 },
@@ -43,7 +43,7 @@ export const PAPER: BuiltInSource = {
         card: '#ffffff',
         prompt: '#ffffff',
         selected: '#d2d8ee',
-        bubble: '#fbe0da',
+        bubble: '#dfe4f6',
         tray: '#eceef7',
       },
       wallpaper: { ...WALLPAPER, still: '#fdfdfe', shade: 30 },

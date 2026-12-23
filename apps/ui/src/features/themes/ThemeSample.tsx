@@ -3,6 +3,7 @@
  * look at, in the chat's own styles, so every colour of a theme can be seen without looking for a
  * chat that has them all. A switch over the page turns between them.
  */
+import { useLayoutEffect, useRef } from 'react'
 import { CodeBlock } from '../../chat/CodeBlock'
 import { Segments } from '../../Settings'
 import { ChatBackdrop } from '../backdrop/home'
@@ -12,13 +13,24 @@ import '../../styles/panel.css'
 import '../../styles/features/themes.css'
 
 const SCENES: { id: Scene; label: string }[] = [
-  { id: 'start', label: 'Start' },
+  { id: 'start', label: 'New chat' },
   { id: 'chat', label: 'Chat' },
   { id: 'code', label: 'Code' },
 ]
 
 export default function ThemeSample() {
   const view = useEditor()
+  const turn = useRef<HTMLDivElement>(null)
+  const scene = view?.scene
+  // The page under an example is inert, so a focus that was in it is nowhere: the switch takes it.
+  useLayoutEffect(() => {
+    if (!scene || scene === 'start') return
+    const { activeElement: active, body } = document
+    if (active && active !== body && !active.closest('[inert]')) return
+    turn.current
+      ?.querySelector<HTMLElement>('[aria-checked="true"]')
+      ?.focus({ preventScroll: true })
+  }, [scene])
   if (!view) return null
   return (
     <>
@@ -30,7 +42,7 @@ export default function ThemeSample() {
           </div>
         </div>
       )}
-      <div className="yl-sample__turn">
+      <div className="yl-sample__turn" ref={turn}>
         <Segments<Scene>
           label="Show the theme on"
           value={view.scene}

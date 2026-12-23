@@ -87,7 +87,7 @@ export function Phone() {
               </p>
             ) : (
               <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
+                <RunningIcon />
                 Looking for phone access…
               </p>
             )}
@@ -214,9 +214,7 @@ function Phones({ phone }: { phone: PhoneState }) {
           />
         ) : (
           <button className="yl-set__add" disabled={making} onClick={pairPhone}>
-            <span className="yl-set__icon">
-              {making ? <RunningIcon kind="chase" /> : <PlusIcon />}
-            </span>
+            <span className="yl-set__icon">{making ? <RunningIcon /> : <PlusIcon />}</span>
             {making ? 'Making a code…' : phone.paired ? 'Pair another phone' : 'Pair a phone'}
             {!making && news && (
               <span className="yl-set__end" role="status" key={news}>
@@ -293,7 +291,7 @@ function PhoneRow({
                   disabled={removing}
                   onClick={() => removePhone(device.id)}
                 >
-                  {removing && <RunningIcon kind="chase" />}
+                  {removing && <RunningIcon />}
                   Remove
                 </button>
               </div>
@@ -376,7 +374,7 @@ function Code({
           </button>
         </div>
         <p className="yl-ghsign__wait">
-          <RunningIcon kind="chase" />
+          <RunningIcon />
           <span>
             Waiting for your phone · expires in{' '}
             <span className="f-phone-left">{timeLeft(pairing.expiresAt, now)}</span>

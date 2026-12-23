@@ -616,7 +616,7 @@ export function ChoiceMenu({
                             onClick={() => action.onSelect()}
                           >
                             <span className="yl-cm__btn-text">{confirm.verb}</span>
-                            {confirm.busy && <RunningIcon kind="chase" />}
+                            {confirm.busy && <RunningIcon />}
                           </button>
                         </div>
                       </div>

@@ -219,10 +219,12 @@ export function onKeptPicture(listener: () => void) {
 }
 
 export const useKeptPicture = () => useSyncExternalStore(onKeptPicture, keptPicture)
-/** Whether there is one to show, or may be: not only chosen in Settings and never picked. */
+/** Whether there is one to show, or may be: not only chosen in Settings and never picked, and not
+    turned all the way down. */
 export const usePictured = () => {
   const { known, picture } = useKeptPicture()
-  return !known || picture !== undefined
+  const { amount } = usePictureLook()
+  return amount > 0 && (!known || picture !== undefined)
 }
 
 /** Keeps `picture` (a data URL from `preparePicture`), or removes the kept one for null. */

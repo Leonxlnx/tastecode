@@ -223,10 +223,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 2px;
 }
 
-.nd-hicon--search .nd-hicon__glass {
-  transform: translate(-0.5px, -0.5px);
-}
-
 .nd-top__slot {
   flex: none;
   width: 28px;
@@ -1469,6 +1465,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 [data-platform='darwin'][data-fullscreen] .nd {
   --nd-rail-w: 240px;
   --nd-toggle-park: 16px;
+}
+
+/* A large window has the room for whole names. */
+@media (width >= 1600px) {
+  .nd.nd,
+  [data-platform='darwin'][data-fullscreen] .nd {
+    --nd-rail-w: 280px;
+  }
 }
 
 [data-platform='darwin'][data-fullscreen] .nd-top {
@@ -3606,31 +3610,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-/* Which agent works on a chat (WorkingMark.tsx): its own mark, breathing slowly, on the
-   chat's row and in its header. One opacity animation for the compositor; nothing on a
-   streamed answer's path. Gone when the turn ends. */
-.yl-working {
+/* A chat at work (ChatList.tsx): the app's one sign for it, in the colour of its band. */
+.yl-crow__busy {
   display: grid;
-  flex: none;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  animation: yl-working 2s ease-in-out infinite;
-}
-
-.yl-working > .yl-logo {
-  width: 14px;
-  height: 14px;
-}
-
-.yl-thread__chip > .yl-working {
-  margin-block: 1px;
-}
-
-@keyframes yl-working {
-  50% {
-    opacity: 0.4;
-  }
+  color: var(--yl-sign, inherit);
 }
 
 .yl-dot {
@@ -3652,7 +3635,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   height: 16px;
 }
 
-.yl-run > svg,
 .yl-run__dots {
   position: absolute;
   top: 50%;
@@ -3666,10 +3648,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: block;
   width: 16px;
   height: 16px;
-}
-
-.yl-run > svg {
-  opacity: 0.18;
 }
 
 .yl-crow__title {
@@ -4086,13 +4064,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 
   .yl-crow__mark,
-  .yl-cproj__mark,
-  .yl-working {
+  .yl-cproj__mark {
     animation: none;
-  }
-
-  .yl-run > svg {
-    opacity: 0.4;
   }
 }
 
@@ -4334,8 +4307,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-set__title {
-  font: 600 20px / 24px var(--font-ui);
-  letter-spacing: -0.012em;
+  font: 600 28px / 32px var(--font-display);
+  letter-spacing: -0.022em;
 }
 
 .yl-set__heading {
@@ -4563,6 +4536,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__btn:hover {
   color: var(--nd-text);
+}
+
+/* The quiet secondary: a faint fill, the text in full. */
+.yl-set__btn[data-soft] {
+  height: 28px;
+  padding: 0 12px;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+}
+
+.yl-set__btn[data-soft]:hover {
+  background: rgb(var(--yl-fg) / 8%);
 }
 
 .yl-set__btn[data-ink] {
@@ -5480,14 +5465,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   gap: 6px;
+  position: relative;
   height: 32px;
-  margin: 0 2px 14px 10px;
+  margin: 0 2px 20px 10px;
 }
 
+/* The pages' names are set in the face of the titles on New chat. */
 .yl-prs__title {
   margin-right: auto;
-  font: 600 20px / 24px var(--font-ui);
-  letter-spacing: -0.012em;
+  font: 600 28px / 32px var(--font-display);
+  letter-spacing: -0.022em;
 }
 
 .yl-prs__account {
@@ -5599,7 +5586,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-prs__rows {
   width: var(--yl-pr-col);
   margin: 0 auto;
-  padding: 6px 0 56px;
+  padding: 16px 0 56px;
   animation: yl-prs-rows 220ms ease-out backwards;
 }
 
@@ -5609,8 +5596,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
+/* How the list is put together, in the title's row: a control, not one of the list's own names. */
 .yl-prs__organize {
-  margin-top: 4px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  color: var(--nd-text-2);
+  font: 500 13px / 16px var(--font-ui);
 }
 
 .yl-prs__group {
@@ -5619,7 +5610,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__group + .yl-prs__group {
-  margin-top: 10px;
+  margin-top: 18px;
+}
+
+/* Its name begins where the titles under it do. */
+.yl-prs .yl-cgroup {
+  gap: 12px;
 }
 
 .yl-prs .yl-cgroup:disabled {
@@ -5707,29 +5703,90 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-variant-numeric: tabular-nums;
 }
 
-.yl-pr__who {
+/* A pull request on two lines: what it is and where it comes from, how it stands, how large it is.
+   The two columns on the right are at one place in every row. */
+.yl-pr--two {
   display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 112px 96px;
+  column-gap: 12px;
+  height: 54px;
+}
+
+.yl-pr--two > .yl-pr__state {
+  align-self: start;
+  margin-top: 10px;
+}
+
+:is(.yl-pr__name, .yl-pr__stand, .yl-pr__size) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.yl-pr--two .yl-pr__title {
   flex: none;
-  place-items: center;
-  width: 16px;
-  height: 16px;
+}
+
+.yl-pr__from {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+  white-space: nowrap;
+}
+
+.yl-pr__from > .yl-pr__repo {
+  max-width: 50%;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-pr__who {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 14px;
+  overflow: hidden;
+  color: var(--nd-text-2);
+}
+
+.yl-pr__branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-pr__size {
+  align-items: flex-end;
 }
 
 .yl-pr__check {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  color: var(--nd-text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 16px var(--font-ui);
 }
 
-.yl-pr__check[data-high] {
-  color: var(--yl-warn);
+.yl-pr__check[data-checks='failing'] {
+  color: var(--yl-del);
+}
+
+.yl-pr__check[data-checks='passing'] > .nd-icon {
+  color: var(--yl-add);
+}
+
+.yl-pr__check > .yl-mark-failed {
+  color: inherit;
 }
 
 .yl-pr__check .yl-run {
-  scale: 0.75;
+  margin: 0 -2px;
 }
 
 .yl-pr__time {
@@ -5742,7 +5799,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 @container prs (width < 560px) {
-  .yl-pr__repo {
+  .yl-pr:not(.yl-pr--two) .yl-pr__repo {
+    display: none;
+  }
+
+  .yl-pr--two {
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  }
+
+  .yl-pr__branch {
     display: none;
   }
 }
@@ -5752,9 +5817,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: flex;
   align-items: center;
   gap: 16px;
-  height: 34px;
+  height: 54px;
   margin-top: 2px;
-  padding: 0 10px 0 35px;
+  padding: 0 10px 0 38px;
   overflow: hidden;
   animation: yl-np-row 400ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
@@ -6552,8 +6617,24 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
+/* One width for every section, so the list on the left stays where it is; what is beside it is as
+   wide as a chat. */
 .yl-set {
-  width: min(100% - 64px, 820px);
+  width: min(100% - 64px, 944px);
+}
+
+.yl-set__head {
+  position: relative;
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr) auto;
+  column-gap: 28px;
+  padding: 0;
+}
+
+/* The search stands on the edge of what it searches, the title on that of the list's icons. */
+.yl-set__head > .yl-set__title {
+  margin: 0;
+  padding-left: 9px;
 }
 
 .yl-set__layout {
@@ -6561,7 +6642,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   grid-template-columns: 196px minmax(0, 1fr);
   gap: 28px;
   align-items: start;
-  margin-top: 18px;
+  margin-top: 32px;
 }
 
 .yl-set__nav {
@@ -6608,8 +6689,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-set__find {
   position: relative;
   flex: 1;
-  max-width: 300px;
-  margin: 0 16px;
+  max-width: 320px;
+  margin: 0;
 }
 
 .yl-set__search {
@@ -6959,6 +7040,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 @media (width < 860px) {
+  .yl-set__head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
   .yl-set__layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -7774,14 +7859,15 @@ button.yl-usage__use {
   display: flex;
   align-items: center;
   gap: 6px;
+  position: relative;
   height: 32px;
-  margin: 0 2px 14px 10px;
+  margin: 0 2px 20px 10px;
 }
 
 .yl-prof__title {
   margin-right: auto;
-  font: 600 20px / 24px var(--font-ui);
-  letter-spacing: -0.012em;
+  font: 600 28px / 32px var(--font-display);
+  letter-spacing: -0.022em;
 }
 
 .yl-prof__me {
@@ -8428,13 +8514,26 @@ button.yl-usage__use {
   margin-top: 6px;
 }
 
-/* The one number here that asks for something: it is as strong as a name. */
+/* The one number here that asks for something: filled, and its row as strong as a name. */
 .nd-nav__count {
-  /* In line with the times of the chats under it. */
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  /* Its edge in line with the times of the chats under it. */
   margin-right: -5px;
   margin-left: auto;
-  color: var(--nd-text);
+  padding: 0 5px;
+  border-radius: calc(9px * var(--th-round, 1));
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
+  font: 600 11.5px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.nd-nav__item:has(> .nd-nav__count) .nd-nav__label {
+  color: var(--nd-text);
+  font-weight: 500;
 }
 
 /* Nothing waits: its sign is as quiet as the others in the list. */

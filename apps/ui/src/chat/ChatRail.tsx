@@ -1,7 +1,7 @@
 /**
- * The rail at the right edge of a chat's column: one mark per message you sent, spaced by their
- * order (a long chat's turns aren't all drawn, so their heights aren't known), the one at the
- * view's top marked; a click goes to that message (navigator.ts, ChatView).
+ * The rail at the right edge of a chat's column: one mark per message you sent, in their order and
+ * close together, so it reads as one thing (a long chat's turns aren't all drawn, so their heights
+ * aren't known), the one at the view's top marked; a click goes to that message (navigator.ts, ChatView).
  *
  * Nothing here runs while an answer streams: the marks change with the number of items, and
  * which one is marked is told by an IntersectionObserver (no layout read of ours), watched
@@ -12,6 +12,8 @@ import type { Mark } from './navigator'
 
 /** Below the fade at the column's top, as a step lands (ChatView's lineOf). */
 const TOP = 56
+/** From one mark to the next, in px; closer where there are more than fit. */
+const STEP = 12
 
 export const ChatRail = memo(function ChatRail({
   marks,
@@ -72,7 +74,7 @@ export const ChatRail = memo(function ChatRail({
     return () => seen.disconnect()
   }, [marks, drawn, scroller, column])
 
-  if (marks.length < 2 || !place) return null
+  if (marks.length < 3 || !place) return null
   return (
     <div
       className="yl-navrail"
@@ -83,7 +85,9 @@ export const ChatRail = memo(function ChatRail({
           key={mark.id}
           className="yl-navrail__mark"
           data-on={mark.id === current || undefined}
-          style={{ top: `${((at + 0.5) / marks.length) * 100}%` }}
+          style={{
+            top: `calc(50% + ${at - (marks.length - 1) / 2} * min(${STEP}px, ${100 / marks.length}%))`,
+          }}
           aria-label={mark.words || 'Your message'}
           title={mark.words || undefined}
           tabIndex={-1}

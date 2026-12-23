@@ -50,6 +50,7 @@ import {
   NoFolderIcon,
   PlayIcon,
   RightPanelIcon,
+  SearchIcon,
   SettingsIcon,
   StopIcon,
   TerminalIcon,
@@ -133,7 +134,6 @@ import {
   FolderOpenIcon,
   NewProjectIcon,
   PullRequestIcon,
-  ScanSearchIcon,
 } from './NavIcons'
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
@@ -144,7 +144,7 @@ import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
 import { homeLeaves } from '../features/home/flight'
 import { Home } from '../features/home/Home'
-import { useEditing } from '../features/themes/editor'
+import { useEditing, usePageCovered } from '../features/themes/editor'
 import { LeavingTheme } from '../features/themes/LeavingTheme'
 import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
@@ -638,6 +638,7 @@ export function NewDesign() {
   })
   // A theme that is edited (features/themes/ThemeEditor.tsx) stands beside the page it is seen on: New
   // chat, which has its wallpaper. From there the person goes wherever they want to look.
+  const covered = usePageCovered()
   const wasEditing = useRef(editing)
   useEffect(() => {
     if (editing === wasEditing.current) return
@@ -1285,7 +1286,7 @@ export function NewDesign() {
                 aria-keyshortcuts={MAC ? 'Meta+K' : 'Control+K'}
                 onClick={openSearch}
               >
-                <ScanSearchIcon />
+                <SearchIcon />
                 <Tip label="Search" keys={SEARCH_KEYS} />
               </button>
               <span className="nd-top__slot" aria-hidden />
@@ -1360,6 +1361,7 @@ export function NewDesign() {
                 <Composer
                   draft={tab.draft}
                   visible={on}
+                  covered={covered}
                   onSent={(sent) => {
                     homeLeaves()
                     turn(`chat:${sent}`)
@@ -1370,6 +1372,7 @@ export function NewDesign() {
               {tab.page === 'new-chat' && (
                 <Home
                   on={on}
+                  covered={covered}
                   hasTab={(id) => pages.tabs.some((one) => one.page === `chat:${id}`)}
                   onOpen={(id, another) => {
                     if (another) inTab(`chat:${id}`)

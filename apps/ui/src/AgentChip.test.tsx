@@ -12,10 +12,12 @@ vi.mock('./agents', () => ({
   logoFor: (agent: { id: string; logo?: string }) => `/logo/${agent.logo ?? agent.id}.svg`,
 }))
 
-import { WorkingChip, WorkingMark } from './WorkingMark'
+vi.mock('./running', () => ({ drawRunning: () => () => {} }))
+
+import { AgentChip } from './AgentChip'
 import { listed } from './chats'
 
-describe('the working agent', () => {
+describe("the chat's agent", () => {
   let page: HTMLDivElement
   let root: Root
 
@@ -31,14 +33,17 @@ describe('the working agent', () => {
   })
 
   it("shows the agent's own mark", () => {
-    act(() => root.render(<WorkingMark agent="claude-code" />))
-    const logo = page.querySelector<HTMLElement>('.yl-working > .yl-logo')
+    act(() => root.render(<AgentChip agent="claude-code" working={false} />))
+    const logo = page.querySelector<HTMLElement>('.yl-thread__logo > .yl-logo')
     expect(logo?.style.maskImage).toContain('/logo/anthropic.svg')
+    expect(page.querySelector('[role="status"]')?.textContent).toBe('Claude Code')
+    expect(page.querySelector('.yl-run')).toBeNull()
   })
 
-  it("names the agent in the chat's header, for the eye and for a screen reader", () => {
-    act(() => root.render(<WorkingChip agent="claude-code" />))
+  it('has the sign for work beside its name while its turn runs, and says so', () => {
+    act(() => root.render(<AgentChip agent="claude-code" working />))
     expect(page.querySelector('[role="status"]')?.textContent).toBe('Claude Code is working')
+    expect(page.querySelector('.yl-run')).not.toBeNull()
   })
 
   it('reaches the sidebar row with the chat', () => {

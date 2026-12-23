@@ -3,17 +3,32 @@ import { reducedMotion } from '../../pages/motion'
 import { Tip } from '../../Tip'
 import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
 import type { HomeEntry } from './data'
-import { lineOf, nameOf, Said, SmallLine, StartMark } from './entry'
+import {
+  askOf,
+  askWidth,
+  Facts,
+  factsWidth,
+  lineOf,
+  Mark,
+  markWidth,
+  nameOf,
+  Said,
+  SmallLine,
+} from './entry'
 import { onListKey } from './keys'
 import {
+  ACT_GAP,
+  ACT_HEIGHT,
   AIRY,
+  ASK_LINE,
   bandPath,
+  besideOf,
+  fitAsk,
   fitSaying,
   fitTitle,
   META_LINE,
   metaGap,
   ringPath,
-  SAY_GAP,
   trackingOf,
   wordsHeight,
   TITLE_LINE,
@@ -26,16 +41,15 @@ import { wantsYou } from './order'
 import type { PaintBand } from './paint'
 import {
   bandSteps,
-  css,
-  inkOf,
-  inkSharesOf,
-  rampOf,
+  inkOn,
+  isTurned,
+  levelPart,
   STEPS,
   type HomeColours,
   type Tone,
 } from './palette'
 import { Rename } from './Rename'
-import { ASK_WORDS, measureTitle, REASON_WORDS, titleCut } from './words'
+import { measureTitle, titleCut, widthOf, type Face } from './words'
 
 /** How far a band is drawn below the page's edge: its foot is never seen, also as it opens. */
 export const BELOW = 96
@@ -58,7 +72,6 @@ export function toneOf(entry: HomeEntry | undefined, chats: boolean, first = fal
 
 function peakOf(index: number, entry: HomeEntry | undefined, tone: Tone): number {
   const peak = PEAKS[index] ?? 12.3
-  if (tone === 'waiting') return peak + 1.6
   return tone === 'start' || (entry?.kind === 'chat' && entry.away) ? peak * 0.82 : peak
 }
 
@@ -66,9 +79,10 @@ function peakOf(index: number, entry: HomeEntry | undefined, tone: Tone): number
 const CALM = 0.76
 
 /**
- * How much of its band's title size a title has. What waits for you is the largest thing on the
- * page, what has news comes next, and what is only there stands back: the first band says with its
- * size whether you are needed, before a word is read.
+ * How much of its band's title size a title has: what has news is larger than what is only there,
+ * so the first band says with its size whether there is something for you, before a word is read. A
+ * chat that waits says it with its colour, and shares its band between its name and what it asks
+ * (layout.ts, fitAsk); one on too low a band for that has a large name.
  */
 export function shareOf(index: number, entry: HomeEntry, chats: boolean): number {
   if (index > 1) return 1
@@ -78,28 +92,8 @@ export function shareOf(index: number, entry: HomeEntry, chats: boolean): number
   return index ? (wants ? 1 : 0.88) : wants ? 0.88 : chats ? CALM : 1
 }
 
-/** Room for the buttons of a chat that waits, at the end of its small print. */
+/** Room for the buttons of a chat that waits, beside its small print. */
 const actsRoom = (acts: number) => acts * ACT + (acts - 1) * ACTS_GAP + 24
-
-/** Whether all a chat asks for is seen: it is allowed right there only then. By the widths of the
-    faces small print and commands are set in, a little generously. `brief`: without the words
-    before the command. */
-export function seesAll(
-  entry: Extract<HomeEntry, { kind: 'chat' }>,
-  { meta, say, room, brief }: { meta: number; say: boolean; room: number; brief: boolean },
-): boolean {
-  const { line = '', folder = '' } = entry.chat
-  const letters = (text: string) => text.length * 0.56 * meta
-  const facts = say
-    ? 0
-    : 30 +
-      letters(REASON_WORDS[entry.reason]) +
-      Math.min(14 * meta, letters(folder)) +
-      4 * meta +
-      36
-  const before = brief ? 0 : letters(`${ASK_WORDS.approval} `)
-  return facts + before + line.length * 0.6 * meta + 18 <= room
-}
 
 export interface Answering {
   /** The buttons it has: Allow and Deny, or Open. */
@@ -111,15 +105,47 @@ export interface Answering {
 /** How a chat that waits is answered on a line of `width`: right there if all it asks for is seen,
     else in the chat. */
 export function answering(
-  entry: Extract<HomeEntry, { kind: 'chat' }>,
-  { meta, say, width }: { meta: number; say: boolean; width: number },
+  { chat }: Extract<HomeEntry, { kind: 'chat' }>,
+  face: Face,
+  width: number,
 ): Answering {
   const sees = (acts: 1 | 2, brief: boolean) =>
-    seesAll(entry, { meta, say, room: width - actsRoom(acts), brief })
-  if (entry.chat.ask !== 'approval') return { acts: 1, brief: false }
-  if (entry.chat.request)
-    for (const brief of [false, true]) if (sees(2, brief)) return { acts: 2, brief }
+    askWidth(chat, face, brief) <= width - actsRoom(acts)
+  if (chat.ask !== 'approval') return { acts: 1, brief: false }
+  if (chat.request) for (const brief of [false, true]) if (sees(2, brief)) return { acts: 2, brief }
   return { acts: 1, brief: !sees(1, false) }
+}
+
+/** A chat that waits on a band high enough for its name, what it asks and the answers, one under the
+    other: how high they are together, and how large what it asks is. */
+interface Asking {
+  height: number
+  size: number
+}
+
+/** What it asks is as large as its band has room for, and smaller if only then all of it is seen. */
+function askingOn(
+  entry: Extract<HomeEntry, { kind: 'chat' }>,
+  band: HomeBand,
+  width: number,
+  family: string,
+): { title: number; asking: Asking; acts: 1 | 2 } | null {
+  const fit = lineOf(entry) ? fitAsk(band) : null
+  if (!fit) return null
+  const { chat } = entry
+  const all = (size: number) =>
+    askOf(chat) ? askWidth(chat, { family, size }) : widthOf(lineOf(entry)!, { family, size })
+  let size = fit.ask
+  while (size > band.meta && all(size) > width) size--
+  const seen = all(size) <= width
+  return {
+    title: fit.title,
+    asking: {
+      size: seen ? size : Math.round((fit.ask + band.meta) / 2),
+      height: fit.height,
+    },
+    acts: chat.request && seen ? 2 : 1,
+  }
 }
 
 interface Placed {
@@ -127,6 +153,10 @@ interface Placed {
   band: HomeBand
   tone: Tone
   fit: TitleFit
+  /** How high its words are together. */
+  words: number
+  /** What it asks has the middle of the band. */
+  asking: Asking | null
   /** Its title, or as much of it as its lines hold. */
   shown: string
   /** The first letter's own space on its left, in px. */
@@ -198,8 +228,8 @@ export function Bands({
   const [warm, setWarm] = useState(false)
   // Bands that go up need more of their way down: in large pieces, so they are seldom drawn again.
   const foot = height + BELOW + Math.ceil(lift / 396) * 396
-  const ink = inkSharesOf(colours)
   const chats = !!entries?.some((one) => one.kind === 'chat')
+  const { hole, squeeze, box } = layout
 
   const pictureFor = (band: HomeBand, tone: Tone, lit = false): PaintBand => ({
     inner: band.inner,
@@ -209,46 +239,56 @@ export function Bands({
     below: foot - layout.cy,
     cell,
     open,
+    hole,
+    squeeze,
   })
   const flat = (picture: PaintBand): CSSProperties => ({
-    backgroundColor: open ? undefined : css(picture.steps[0]!),
-    backgroundImage: rampOf(picture.steps[0]!, colours.ground, layout.cx, open),
+    background: levelPart(picture.steps[0]!, layout.cx, open),
   })
 
-  const placed: Placed[] = (entries ?? []).slice(0, layout.bands.length).map((entry, i) => {
+  const listed = (entries ?? []).slice(0, layout.bands.length)
+  // Project and time stand in the same two columns on every band.
+  const small: Face = { family, size: layout.bands[0]?.meta ?? 0 }
+  const facts = Math.ceil(Math.max(0, ...listed.map((entry) => factsWidth(entry, small))))
+  const placed: Placed[] = listed.map((entry, i) => {
     const slot = layout.bands[i]!
-    const band = { ...slot, title: Math.round(slot.title * shareOf(i, entry, chats)) }
+    const waits = entry.kind === 'chat' && entry.reason === 'waiting'
+    const print = Math.min(slot.column, box)
+    const asks = waits ? askingOn(entry, slot, print, family) : null
+    const line = lineOf(entry)
+    const long =
+      entry.kind === 'chat' &&
+      !!line &&
+      markWidth(entry.reason, small) + widthOf(line, small) > print - facts
+    const band = {
+      ...slot,
+      title: asks ? asks.title : Math.round(slot.title * shareOf(i, entry, chats)),
+      say: slot.say && long && !waits,
+    }
     const title = measureTitle(entry.title, family)
-    const sign = entry.kind === 'start' ? 1.02 : 0
-    const letters = { ...title, width: title.width + sign }
-    // A chat that wants you has a line of its own for its words also where the others do not: one
-    // that waits wherever there is room, the others where there is some to spare. One without any
-    // words has none: title and facts stand closer together.
-    const speaks = entry.kind === 'chat' && !!lineOf(entry)
+    // One that has news keeps both its lines, also where its name has to be smaller for them.
     const near = i ? band.title : Math.round(slot.title * CALM)
-    const fit =
-      speaks && wantsYou(entry.reason)
-        ? fitSaying(band, letters, near, entry.reason === 'waiting' ? undefined : AIRY)
-        : fitTitle(band, letters)
-    if (!speaks) fit.say = false
-    const answer =
-      entry.kind === 'chat' && entry.reason === 'waiting'
-        ? answering(entry, { meta: band.meta, say: fit.say, width: layout.box })
-        : null
+    const fit = asks
+      ? fitTitle({ ...band, height: 0 }, title)
+      : band.say && entry.kind === 'chat' && wantsYou(entry.reason)
+        ? fitSaying(band, title, near, AIRY)
+        : fitTitle(band, title)
+    const words = asks ? asks.asking.height : wordsHeight(fit.size, band.meta, fit.lines, fit.say)
     return {
       entry,
       band,
       fit,
-      shown:
-        fit.cut && entry.kind === 'chat'
-          ? titleCut(entry.title, fit, band.column, family)
-          : entry.title,
-      answer,
+      words,
+      asking: asks && asks.asking,
+      shown: fit.cut ? titleCut(entry.title, fit, band.column, family) : entry.title,
+      answer: asks
+        ? { acts: asks.acts, brief: false }
+        : waits
+          ? answering(entry, small, print - markWidth(entry.reason, small))
+          : null,
       tone: toneOf(entry, chats, i === 0),
-      side: sign ? 0.03 : title.side,
-      gone:
-        band.top - lift + (band.height - wordsHeight(fit.size, band.meta, fit.lines, fit.say)) / 2 <
-        TOP,
+      side: title.side,
+      gone: band.top - lift + (band.height - words) / 2 < TOP,
     }
   })
 
@@ -319,15 +359,25 @@ export function Bands({
           transform: lift ? `translateY(${-lift}px)` : undefined,
           '--f-bend': `${layout.cx}px ${layout.cy}px`,
           '--f-level': `${layout.cx}px`,
-          '--f-ink': inkOf(colours).join(' '),
-          '--f-small': ink.small,
-          '--f-loud': ink.loud,
         } as CSSProperties
       }
       onPointerEnter={() => setWarm(true)}
       onFocus={() => setWarm(true)}
     >
       <div className="f-home__sky" aria-hidden>
+        {open && layout.bands.length > 0 && (
+          <div
+            className="f-home__veil"
+            style={
+              {
+                top: layout.bands.at(-1)!.top,
+                '--f-ground': colours.ground.join(' '),
+                '--f-wide': `${besideOf(layout, layout.bands.at(-1)!.outer)}px`,
+                '--f-high': `${layout.bands.at(-1)!.outer}px`,
+              } as CSSProperties
+            }
+          />
+        )}
         {layout.bands.map((band) => {
           const entry = entries?.[band.index]
           const tone = toneOf(entry, chats, band.index === 0)
@@ -339,6 +389,7 @@ export function Bands({
               key={band.index}
               className="f-home__shape"
               data-tone={tone}
+              data-turned={isTurned(colours, band.index, tone) || undefined}
               data-active={(entry && (entry.id === menu || entry.id === renaming)) || undefined}
               style={{
                 zIndex: layout.bands.length - band.index,
@@ -359,11 +410,13 @@ export function Bands({
         })}
       </div>
       <ul className="f-home__list" aria-busy={!entries || undefined} onKeyDown={onListKey}>
-        {placed.map(({ entry, band, fit, shown, tone, side, answer, gone }) => {
+        {placed.map((one) => {
+          const { entry, band, fit, shown, tone, side, answer, asking, words, gone } = one
           const chat = entry.kind === 'chat' ? entry : null
           const naming = entry.id === renaming
           const line = lineOf(entry)
           const { acts = 0, brief = false } = answer ?? {}
+          const ink = inkOn(colours, band.index, tone)
           const lineHeight = Math.round(fit.size * TITLE_LINE)
           const second = lineHeight * (fit.lines - 1)
           const type: CSSProperties = {
@@ -378,24 +431,33 @@ export function Bands({
           // Capitals begin a good deal below their line's top, the small line ends close to its
           // own: the block goes up by the difference, so it looks to be in the middle.
           const up = Math.max(0, Math.round(fit.size * 0.15 - 3))
-          const words = wordsHeight(fit.size, band.meta, fit.lines, fit.say)
           const top = band.top + (band.height - words) / 2 - up
-          // The buttons end where the chat box does, level with the small print.
-          const small = band.meta * META_LINE * (fit.say ? 2 : 1) + (fit.say ? SAY_GAP : 0)
+          // The buttons stand under what is asked; on a low band at the end of its line, where the
+          // chat box ends.
           const actsAt: CSSProperties = {
             left: layout.gap,
-            top: top + words - small / 2,
-            width: layout.box,
+            top: top + words - (asking ? ACT_HEIGHT : (band.meta * META_LINE) / 2),
+            width: box,
           }
-          const room = {
-            width: Math.min(band.column, layout.box) - (acts ? actsRoom(acts) : 0),
-            family,
-            size: band.meta,
-          }
-          const print: CSSProperties = { maxWidth: room.width }
+          const print = Math.min(band.column, box)
+          const beside = acts ? actsRoom(acts) : 0
           const lit = warm && !still && !gone ? pictureFor(band, tone, true) : null
           return (
-            <li key={entry.id} inert={gone} data-gone={gone || undefined}>
+            <li
+              key={entry.id}
+              inert={gone}
+              data-gone={gone || undefined}
+              data-turned={isTurned(colours, band.index, tone) || undefined}
+              style={
+                {
+                  '--f-ink': ink.ink.join(' '),
+                  '--f-on-ink': ink.on.join(' '),
+                  '--f-rest': ink.title,
+                  '--f-small': ink.small,
+                  '--f-loud': ink.loud,
+                } as CSSProperties
+              }
+            >
               <button
                 type="button"
                 className="f-home__chat"
@@ -409,12 +471,7 @@ export function Bands({
                 data-naming={naming || undefined}
                 aria-label={nameOf(entry)}
                 aria-description={line}
-                style={
-                  {
-                    clipPath: `path("${bandPath(layout, band, foot)}")`,
-                    '--f-rest': ink.title[band.index],
-                  } as CSSProperties
-                }
+                style={{ clipPath: `path("${bandPath(layout, band, foot)}")` }}
                 onClick={(e) =>
                   onPick(
                     entry,
@@ -478,33 +535,64 @@ export function Bands({
                       marginBottom: metaGap(fit.size) - feet,
                     }}
                   >
-                    {entry.kind === 'start' && <StartMark id={entry.id} />}
                     {shown}
                   </span>
                   {/* The small print is as wide as the box: small letters do not run into the light. */}
-                  <span
-                    className="f-home__meta"
-                    // A way to begin has its sign before its name: its line stands under the name.
-                    style={entry.kind === 'start' ? { ...print, marginLeft: fit.size } : print}
-                  >
-                    <SmallLine entry={entry} said={!fit.say} brief={brief} room={room} />
-                  </span>
-                  {fit.say && (
-                    <span className="f-home__say" style={print}>
-                      <span className="f-home__line">
-                        <Said entry={entry} brief={brief} room={room} />
+                  {asking && chat ? (
+                    <>
+                      <span
+                        className="f-home__ask"
+                        style={{
+                          maxWidth: print,
+                          height: ASK_LINE * asking.size,
+                          fontSize: asking.size,
+                        }}
+                      >
+                        <Said entry={entry} room={{ width: print, family, size: asking.size }} />
                       </span>
+                      <span
+                        className="f-home__meta"
+                        style={{
+                          width: print - beside,
+                          height: ACT_HEIGHT,
+                          marginTop: ACT_GAP,
+                          marginLeft: beside,
+                        }}
+                      >
+                        <span className="f-home__line">
+                          <Mark reason={chat.reason} />
+                        </span>
+                        <span className="f-home__where">
+                          <Facts entry={entry} />
+                        </span>
+                      </span>
+                    </>
+                  ) : (
+                    <span
+                      className="f-home__meta"
+                      data-lines={fit.say ? 2 : 1}
+                      style={{ width: print - beside }}
+                    >
+                      <SmallLine
+                        entry={entry}
+                        lines={fit.say ? 2 : 1}
+                        brief={brief}
+                        // Beside the buttons there is room for one thing: what is asked.
+                        facts={acts ? 0 : facts}
+                        room={{ width: print - beside, family, size: band.meta }}
+                      />
                     </span>
                   )}
                   {fit.cut && <Tip label={entry.title} above wide />}
                 </span>
-                {acts === 1 && <OpenIt style={actsAt} />}
+                {acts === 1 && <OpenIt under={!!asking} style={actsAt} />}
               </button>
               {acts === 2 && !naming && (
                 <Answer
                   key={chat!.chat.request}
                   chat={entry.id}
                   ask={chat!.chat.request!}
+                  under={!!asking}
                   style={actsAt}
                 />
               )}

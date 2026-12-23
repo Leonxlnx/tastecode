@@ -2,8 +2,9 @@
  * Where everything on New chat stands (Home.tsx): the chat box low on the left, and around it one
  * band per chat. A band runs level under its title, turns once past the box's corner and goes down
  * beside it, as wide there as it is high here: every edge is a quarter of a circle around one
- * centre, in every window. A page too narrow for all of them shows the outer ones only as far as it
- * goes; one with width to spare has a longer level part.
+ * centre. A page too narrow for all of them has them stand closer beside the box than they lie over
+ * it (`squeeze`), so that every one of them turns in sight; one with width to spare has a longer
+ * level part.
  *
  * Pure: sizes in, geometry out, in CSS pixels of the page. One distance (`gap`) stands between the
  * page's edge and the box, and the box and the first band.
@@ -23,8 +24,8 @@ const CORNER = 16
 export const TITLE_LINE = 1.14
 export const metaGap = (title: number) => 4 + Math.round(title * 0.11)
 export const META_LINE = 1.4
-/** What a chat said last, on a line of its own under the small one: its space over it. */
-export const SAY_GAP = 3
+/** What a chat said last may go on on a second line: its space over it. */
+export const SAY_GAP = 0
 /** The smallest the last titles get before a band is left out instead. */
 const LEAST_TITLE = 19
 /** How much of a band's height its words take: the rest is what makes them a poster. So much gives
@@ -35,8 +36,10 @@ const LEAST_ROOM = 84
 /** How far everything may be scaled up on a large window, and titles on a page with few of them. */
 const MOST_SCALE = 1.25
 const FEW_SCALE = 1.2
-/** Less of the bands than this to be seen beside the box: they run level off the page instead. */
-const LEAST_BESIDE = 56
+/** What stays free between the last band and the page's edge where they are squeezed. */
+const MARGIN = 20
+/** The least of its height a band is wide beside the box: with less they run level off the page. */
+const LEAST_SQUEEZE = 0.3
 /** What stands between the end of a title and the light that begins past the bend's centre. */
 const CLEAR = 24
 
@@ -50,6 +53,8 @@ export interface HomeSpace {
   count: number
   /** Device pixels per CSS pixel: edges land on whole ones. */
   scale?: number
+  /** The cells the edges are cut on, if they are (palette.ts, stepOf): the bend's centre is on one. */
+  step?: number | undefined
 }
 
 export interface HomeBand {
@@ -71,15 +76,28 @@ export interface HomeBand {
   column: number
 }
 
-export interface HomeLayout {
+/** The bend all edges turn around. */
+export interface Bend {
+  /** Its centre. */
+  cx: number
+  cy: number
+  /** The first band's edge, and how wide the bands are beside the box for their height over it. */
+  hole?: number
+  squeeze?: number
+  /** Its edges go in steps of so many pixels. */
+  step?: number | undefined
+}
+
+export interface HomeLayout extends Bend {
   gap: number
   /** The chat box's width; its left edge and bottom keep `gap` from the page's. */
   box: number
-  /** The centre of the bend. */
-  cx: number
-  cy: number
   bands: HomeBand[]
 }
+
+/** How far right of the bend's centre an edge of this radius is, level with it. */
+export const besideOf = ({ hole = 0, squeeze = 1 }: Omit<Bend, 'cx' | 'cy'>, radius: number) =>
+  radius <= hole ? radius : hole + (radius - hole) * squeeze
 
 const clamp = (v: number, least: number, most: number) => Math.min(most, Math.max(least, v))
 const sum = (list: readonly number[]) => list.reduce((a, b) => a + b, 0)
@@ -129,7 +147,10 @@ export function homeLayout(space: HomeSpace): HomeLayout {
     narrow ? 20 : width < 1160 ? 36 : width < 2100 ? 56 : 64,
     Math.max(16, Math.round(height * 0.06)),
   )
-  const cy = snap(height - gap - tall + CORNER)
+  const step = space.step ?? 0
+  const onGrid = (v: number) => (step ? Math.round(v / step) * step : v)
+  // Steps are counted from the page's lower left corner, as a wallpaper's are.
+  const cy = height - onGrid(height - snap(height - gap - tall + CORNER))
   const hole = CORNER + gap
   // As wide as leaves room beside it for whole quarters of a circle; it keeps a usable width.
   const box = Math.round(
@@ -140,7 +161,7 @@ export function homeLayout(space: HomeSpace): HomeLayout {
   )
   const room = cy - gap - hole
   let cx = snap(gap + box - CORNER)
-  const layout: HomeLayout = { gap, box, cx, cy, bands: [] }
+  const layout: HomeLayout = { gap, box, cx, cy, hole, squeeze: 1, step: space.step, bands: [] }
   if (room < LEAST_ROOM || space.count < 1) return layout
 
   const large = clamp(width / 1672, 1, MOST_SCALE)
@@ -176,11 +197,14 @@ export function homeLayout(space: HomeSpace): HomeLayout {
   const spare = room / sum(words)
 
   // Width to spare goes to the level part, so the last band ends at `gap` from the page's edge.
-  // No room beside the box: the bands run on past the page's edge and turn out of sight.
+  // Too little: they are narrower there than here. Next to none: they run on past the page's edge
+  // and turn out of sight.
   const beside = width - cx - hole
-  const turns = beside >= LEAST_BESIDE
-  cx = snap(turns ? cx + Math.max(0, beside - gap - room) : width + 8)
+  const squeeze = Math.min(1, (beside - MARGIN) / room)
+  const turns = squeeze >= LEAST_SQUEEZE
+  cx = onGrid(snap(turns ? cx + Math.max(0, beside - gap - room) : width + 8))
   layout.cx = cx
+  layout.squeeze = turns ? squeeze : 1
   const column = turns ? Math.max(box, cx - gap - CLEAR) : width - 2 * gap
 
   let at = 0
@@ -282,22 +306,41 @@ export function quietLayout(space: HomeSpace): QuietLayout {
 
 /** The outline of a band `inset` pixels inside it, down to `foot`: where the focus is. */
 export function ringPath(
-  { cx, cy }: Pick<HomeLayout, 'cx' | 'cy'>,
+  bend: Bend,
   { inner, outer }: Pick<HomeBand, 'inner' | 'outer'>,
   foot: number,
   inset: number,
 ): string {
+  const { cx, cy } = bend
   const [r, R] = [inner + inset, outer - inset]
-  return `M${inset} ${cy - R}H${cx}A${R} ${R} 0 0 1 ${cx + R} ${cy}V${foot}M${cx + r} ${foot}V${cy}A${r} ${r} 0 0 0 ${cx} ${cy - r}H${inset}V${cy - R}`
+  const [x, X] = [besideOf(bend, inner) + inset, besideOf(bend, outer) - inset]
+  return `M${inset} ${cy - R}H${cx}A${X} ${R} 0 0 1 ${cx + X} ${cy}V${foot}M${cx + x} ${foot}V${cy}A${x} ${r} 0 0 0 ${cx} ${cy - r}H${inset}V${cy - R}`
+}
+
+/** An edge cut on cells of `step`, each of them in or out as a whole: how far right of the bend's
+    centre it is in every row of them, from the centre up. */
+export function stairOf(bend: Omit<Bend, 'cx' | 'cy'>, radius: number, step: number): number[] {
+  const wide = besideOf(bend, radius)
+  return Array.from({ length: Math.round(radius / step) }, (_, row) => {
+    const up = Math.min(1, ((row + 0.5) * step) / radius)
+    return Math.round((wide * Math.sqrt(1 - up * up)) / step) * step
+  })
 }
 
 /** A band's shape as a path, down to `foot` (its straight part goes on below the page). */
 export function bandPath(
-  { cx, cy }: Pick<HomeLayout, 'cx' | 'cy'>,
+  bend: Bend,
   { inner, outer }: Pick<HomeBand, 'inner' | 'outer'>,
   foot: number,
 ): string {
-  return `M0 ${cy - outer}H${cx}A${outer} ${outer} 0 0 1 ${cx + outer} ${cy}V${foot}H${cx + inner}V${cy}A${inner} ${inner} 0 0 0 ${cx} ${cy - inner}H0Z`
+  const { cx, cy, step } = bend
+  const [x, X] = [besideOf(bend, inner), besideOf(bend, outer)]
+  if (!step)
+    return `M0 ${cy - outer}H${cx}A${X} ${outer} 0 0 1 ${cx + X} ${cy}V${foot}H${cx + x}V${cy}A${x} ${inner} 0 0 0 ${cx} ${cy - inner}H0Z`
+  const [out, back] = [stairOf(bend, outer, step), stairOf(bend, inner, step)]
+  const down = out.map((right, row) => `H${cx + right}V${cy - row * step}`).reverse()
+  const up = back.map((right, row) => `H${cx + right}V${cy - (row + 1) * step}`)
+  return `M0 ${cy - out.length * step}${down.join('')}V${foot}${up.join('')}H0Z`
 }
 
 /** How wide some letters are at a size of 1 without tracking, which comes per letter. */
@@ -336,7 +379,7 @@ const TWO_FROM = 140
 const FULL = 0.86
 /** The same for what a chat says on a line of its own, where the facts' line has room for it too: a
     low band with three lines has no air. */
-export const AIRY = 0.8
+export const AIRY = 0.79
 /** Two lines are not set smaller than this share of the band's size. */
 const LEAST_STEP = 0.7
 
@@ -395,6 +438,31 @@ export function fitTitle(band: HomeBand, title: TitleWidths): TitleFit {
       : { size, lines: 2, say, cut: lines > 2 }
   }
   return { ...one, cut: true }
+}
+
+/** What a chat that waits asks for, in larger letters than small print, and its buttons under it. */
+export const ASK_LINE = 1.4
+export const ACT_GAP = 14
+export const ACT_HEIGHT = 38
+
+export interface AskFit {
+  /** The name's size, and the size of what is asked. */
+  title: number
+  ask: number
+  /** The height of all of it. */
+  height: number
+}
+
+/** How a chat that waits stands on its band: its name, under it what it asks for, and under that the
+    answers. None where the band is too low for the three. */
+export function fitAsk({ height, title, meta }: HomeBand): AskFit | null {
+  for (const times of [3, 2.6, 2.2]) {
+    const size = Math.round(Math.min(title, meta * times))
+    const ask = Math.round(Math.min(size * 0.56, meta * 1.65))
+    const all = size * TITLE_LINE + metaGap(size) + ask * ASK_LINE + ACT_GAP + ACT_HEIGHT
+    if (all <= height * FULL) return { title: size, ask, height: all }
+  }
+  return null
 }
 
 /**
