@@ -17,7 +17,8 @@ export type PreviewFeed = {
 
 type SpawnTokenCli = (command: string, args: string[]) => ChildProcessWithoutNullStreams
 
-const TOKEN_TIMEOUT = 5_000
+// On a busy computer starting gh alone can take several seconds, and nobody waits for it.
+const TOKEN_TIMEOUT = 20_000
 // gh prints one token: gho_/ghp_/ghu_ followed by base62, or github_pat_ with underscores.
 const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/
 const MAX_OUTPUT = 4_096

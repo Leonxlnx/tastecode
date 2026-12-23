@@ -215,6 +215,7 @@ describe('keep awake in the desktop shell', () => {
     const context = {
       app: { on: (name: string, listener: () => void) => listeners.set(name, listener) },
       chatNotifier: { dispose: stop },
+      installingUpdate: false,
       appUpdater: undefined,
       updateProgressWindow: undefined,
       macOSHaptics: { stop },

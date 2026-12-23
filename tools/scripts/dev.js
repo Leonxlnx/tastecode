@@ -13,6 +13,13 @@ import {
   verifiedRemainingPids,
 } from './dev-process-ownership.js'
 
+// The app and the server do the same (packages/proc/src/output.ts): this launcher goes on, and
+// still stops what it started, when whoever read its output is gone.
+for (const stream of [process.stdout, process.stderr])
+  stream.on('error', (error) => {
+    if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') throw error
+  })
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 /** The interface the desktop opens: the designer's, served by Vite from apps/ui. */
 const RENDERER = { dir: 'apps/ui', port: 5184 }

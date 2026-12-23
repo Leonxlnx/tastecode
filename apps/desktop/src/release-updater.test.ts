@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
-import { access, chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { AppUpdater } from 'electron-updater'
@@ -14,7 +14,7 @@ vi.mock('electron-updater/out/electronHttpExecutor.js', () => ({
   ElectronHttpExecutor: class {},
 }))
 vi.mock('./dmg-update.js', () => ({ prepareDmgUpdate: mocks.prepare }))
-import { downloadRelease, type ReleaseDownloads } from './release-updater.js'
+import { downloadRelease, installOnce, type ReleaseDownloads } from './release-updater.js'
 
 const bytes = Buffer.from('trusted installer fixture')
 const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -91,8 +91,8 @@ describe('release download and installation', () => {
       expect.objectContaining({ percent: 100 }),
     )
     expect(mocks.prepare).not.toHaveBeenCalled()
-    // The native installer has its own copy now.
-    expect(await readdir(downloads.directory)).toEqual([])
+    // Kept until this version is installed: it may be handed over again after a restart.
+    expect(await readFile(stored('exe'))).toEqual(bytes)
   })
 
   it('reports every byte present when an earlier attempt already fetched them all', async () => {
@@ -123,7 +123,6 @@ describe('release download and installation', () => {
       '0.1.0-beta.8',
       expect.any(AbortSignal),
     )
-    expect(await readdir(downloads.directory)).toEqual([])
   })
 
   it('does not install corrupt bytes and removes them', async () => {
@@ -176,7 +175,6 @@ describe('release download and installation', () => {
 
       await downloadRelease(updater, options(), async () => ['native-cache/update.exe'], downloads)
       expect(fetchAsset).toHaveBeenCalledOnce()
-      expect(await readdir(downloads.directory)).toEqual([])
     },
   )
 
@@ -195,7 +193,6 @@ describe('release download and installation', () => {
     await downloadRelease(updater, options('dmg'), install, downloads)
     expect(fetchAsset).toHaveBeenCalledOnce()
     expect(install).toHaveBeenCalledOnce()
-    expect(await readdir(downloads.directory)).toEqual([])
   })
 
   it('still removes a package rejected by the native signature check', async () => {
@@ -248,35 +245,15 @@ describe('release download and installation', () => {
     expect(await readFile(stored(ext))).toEqual(bytes)
     await downloadRelease(updater, options(ext), install, downloads)
     expect(fetchAsset).toHaveBeenCalledOnce()
-    expect(await readdir(downloads.directory)).toEqual([])
   })
 
-  it('removes the bytes once the native updater has them, even if quitting raced it', async () => {
-    const input = options()
-    await downloadRelease(
-      updater,
-      input,
-      async () => {
-        input.cancellationToken.emit('cancel')
-        return ['native-cache/update.exe']
-      },
-      downloads,
-    )
-    expect(await readdir(downloads.directory)).toEqual([])
-  })
-
-  it('finishes the update even when a file lock keeps its bytes from being removed', async () => {
-    const installed = await downloadRelease(
-      updater,
-      options(),
-      async () => {
-        // A read-only folder stands in for a Windows virus scanner's file lock.
-        await chmod(downloads.directory, 0o500)
-        return ['native-cache/update.exe']
-      },
-      downloads,
-    )
-    expect(installed).toEqual(['native-cache/update.exe'])
+  it('fetches an update once, also when the app starts again before it is installed', async () => {
+    const install = vi.fn(async () => ['native-cache/update.exe'])
+    // The first run hands it over; the person quits without installing and starts again.
+    await downloadRelease(updater, options(), install, downloads)
+    await downloadRelease(updater, options(), install, downloads)
+    expect(install).toHaveBeenCalledTimes(2)
+    expect(fetchAsset).toHaveBeenCalledOnce()
   })
 
   it('reports a cancelled download as cancelled', async () => {
@@ -288,5 +265,38 @@ describe('release download and installation', () => {
     await expect(downloadRelease(updater, input, vi.fn(), downloads)).rejects.toThrow(
       'Update download was cancelled.',
     )
+  })
+})
+
+describe('installing on macOS', () => {
+  /** What electron-updater does while Squirrel does not hold the update yet. */
+  function mac() {
+    const native = new EventEmitter()
+    const quit = vi.fn()
+    const own = vi.fn()
+    native.on('update-downloaded', own)
+    native.on('error', () => {})
+    return { native, quit, own, click: () => native.on('update-downloaded', quit) }
+  }
+
+  it('quits for the update once Squirrel has it', () => {
+    const { native, quit, click } = mac()
+    installOnce(native, click)
+    native.emit('update-downloaded')
+    expect(quit).toHaveBeenCalledOnce()
+  })
+
+  it('does not quit by itself when the update is fetched again after a failure', () => {
+    const { native, quit, own, click } = mac()
+    installOnce(native, click)
+    native.emit('error', new Error('Cannot update while running on a read-only volume.'))
+    // The hourly check downloads it again; nobody pressed Update.
+    native.emit('update-downloaded')
+    expect(quit).not.toHaveBeenCalled()
+    expect(own).toHaveBeenCalledOnce()
+    // Update pressed again works as the first time.
+    installOnce(native, click)
+    native.emit('update-downloaded')
+    expect(quit).toHaveBeenCalledOnce()
   })
 })

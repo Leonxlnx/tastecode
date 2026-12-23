@@ -277,6 +277,11 @@ export function setArchiveAfter(days: number | null) {
   host.send({ type: 'places.archiveAfter', days })
 }
 
+/** Says something of the window's own on the sidebar's line, for a few seconds. */
+export function sayNotice(text: string) {
+  set({ notice: { text, n: ++notices } })
+}
+
 /** The notice has been shown: it goes. */
 export function doneNotice(n: number) {
   if (state.notice?.n === n) set({ notice: null })
