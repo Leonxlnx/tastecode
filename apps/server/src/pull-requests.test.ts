@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { PullRequestAction } from '@harness/contracts'
 import type { GhRunner } from './pull-requests.js'
 import {
+  GhError,
   githubRepositoryFromRemote,
   githubSetupCommand,
   PullRequestService,
@@ -572,7 +574,6 @@ describe('PullRequestService', () => {
     const commentCall = calls.at(-1)!
     expect(commentCall.args).toEqual([
       'api',
-      '--silent',
       '--method',
       'POST',
       'repos/Blueemi/harness/issues/7/comments',
@@ -777,15 +778,7 @@ describe('PullRequestService', () => {
 
     const url = 'https://github.com/Blueemi/harness/pull/7'
     expect(calls).toContainEqual({
-      args: [
-        'api',
-        '--silent',
-        '--method',
-        'POST',
-        'repos/Blueemi/harness/pulls/7/reviews',
-        '--input',
-        '-',
-      ],
+      args: ['api', '--method', 'POST', 'repos/Blueemi/harness/pulls/7/reviews', '--input', '-'],
       stdin: JSON.stringify({
         event: 'REQUEST_CHANGES',
         body: 'Please add coverage.',
@@ -793,15 +786,7 @@ describe('PullRequestService', () => {
       }),
     })
     expect(calls).toContainEqual({
-      args: [
-        'api',
-        '--silent',
-        '--method',
-        'POST',
-        'repos/Blueemi/harness/pulls/7/comments',
-        '--input',
-        '-',
-      ],
+      args: ['api', '--method', 'POST', 'repos/Blueemi/harness/pulls/7/comments', '--input', '-'],
       stdin: JSON.stringify({
         body: 'This branch is unreachable.',
         commit_id: 'abc123',
@@ -813,7 +798,6 @@ describe('PullRequestService', () => {
     expect(calls).toContainEqual({
       args: [
         'api',
-        '--silent',
         '--method',
         'POST',
         'repos/Blueemi/harness/pulls/7/comments/45/replies',
@@ -887,15 +871,7 @@ describe('PullRequestService', () => {
         commitId: 'reviewed-head',
       })
       expect(run).toHaveBeenCalledWith(
-        [
-          'api',
-          '--silent',
-          '--method',
-          'POST',
-          'repos/Blueemi/harness/pulls/7/reviews',
-          '--input',
-          '-',
-        ],
+        ['api', '--method', 'POST', 'repos/Blueemi/harness/pulls/7/reviews', '--input', '-'],
         {
           stdin: JSON.stringify({
             event:
@@ -1002,6 +978,95 @@ describe('PullRequestService', () => {
         expectedHeadOid: 'abc123',
       }),
     ).rejects.toThrow(words)
+  })
+
+  it.each<[string, PullRequestAction, GhError, string]>([
+    [
+      'the reasons in its answer',
+      { type: 'reopen' },
+      new GhError(
+        'gh: Validation Failed (HTTP 422)',
+        'gh: Validation Failed (HTTP 422)\n',
+        JSON.stringify({
+          message: 'Validation Failed',
+          errors: [
+            {
+              resource: 'PullRequest',
+              code: 'custom',
+              message: 'state cannot be changed. The fix branch has been deleted.',
+            },
+          ],
+        }),
+      ),
+      'State cannot be changed. The fix branch has been deleted.',
+    ],
+    [
+      'a reason that is only words',
+      { type: 'review', verdict: 'approve', body: '', commitId: 'abc123' },
+      new GhError(
+        'gh: Unprocessable Entity (HTTP 422)',
+        'gh: Unprocessable Entity (HTTP 422)\n',
+        JSON.stringify({
+          message: 'Unprocessable Entity',
+          errors: ['Can not approve your own pull request'],
+        }),
+      ),
+      'Can not approve your own pull request.',
+    ],
+    [
+      'the headline where that is all there is',
+      { type: 'comment', body: 'Hello' },
+      new GhError(
+        'gh: Not Found (HTTP 404)',
+        'gh: Not Found (HTTP 404)\n',
+        '{"message":"Not Found"}',
+      ),
+      'Not Found (HTTP 404)',
+    ],
+    [
+      'what gh says itself, without its marks',
+      { type: 'merge', method: 'squash', expectedHeadOid: 'abc123', deleteBranch: false },
+      new GhError(
+        'X Pull request owner/app#7 is not mergeable: the base branch policy prohibits the merge.',
+        '',
+      ),
+      'Pull request owner/app#7 is not mergeable: the base branch policy prohibits the merge.',
+    ],
+    [
+      'nor the name of its call',
+      { type: 'set_draft', draft: true },
+      new GhError(
+        'GraphQL: Draft pull requests are not supported here (convertPullRequestToDraft)',
+        '',
+      ),
+      'Draft pull requests are not supported here',
+    ],
+    [
+      'conflicts in the way of an update',
+      { type: 'update_branch', rebase: false },
+      new GhError('X Cannot update PR branch due to conflicts', ''),
+      'Resolve its conflicts with the base branch first.',
+    ],
+  ])('says why GitHub refused: %s', async (_name, action, error, words) => {
+    const run = vi.fn<GhRunner>(async () => {
+      throw error
+    })
+    await expect(
+      new PullRequestService({ run }).action('Blueemi/harness', 7, action),
+    ).rejects.toThrow(new Error(words))
+  })
+
+  it.each([
+    ['✓ PR branch updated\n', 'Base branch merged into pull request'],
+    ['✓ PR branch already up-to-date\n', 'Its branch is up to date already'],
+  ])('says whether there was anything to update a branch with: %s', async (said, message) => {
+    const run = vi.fn<GhRunner>(async () => said)
+    expect(
+      await new PullRequestService({ run }).action('Blueemi/harness', 7, {
+        type: 'update_branch',
+        rebase: false,
+      }),
+    ).toEqual({ message })
   })
 
   it('restarts only the runs that have finished when every check is rerun', async () => {
@@ -1374,7 +1439,6 @@ describe('PullRequestService', () => {
     expect(run).toHaveBeenLastCalledWith(
       [
         'api',
-        '--silent',
         '--method',
         'DELETE',
         'repos/Blueemi/harness/pulls/7/requested_reviewers',
@@ -1434,7 +1498,6 @@ describe('PullRequestService', () => {
       {
         args: [
           'api',
-          '--silent',
           '--method',
           'POST',
           'repos/Blueemi/harness/pulls/7/requested_reviewers',
@@ -1446,7 +1509,6 @@ describe('PullRequestService', () => {
       {
         args: [
           'api',
-          '--silent',
           '--method',
           'DELETE',
           'repos/Blueemi/harness/issues/7/assignees',
@@ -1456,13 +1518,7 @@ describe('PullRequestService', () => {
         stdin: JSON.stringify({ assignees: ['Blueemi'] }),
       },
       {
-        args: [
-          'api',
-          '--silent',
-          '--method',
-          'DELETE',
-          'repos/Blueemi/harness/issues/7/labels/needs%20triage',
-        ],
+        args: ['api', '--method', 'DELETE', 'repos/Blueemi/harness/issues/7/labels/needs%20triage'],
         stdin: undefined,
       },
     ])

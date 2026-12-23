@@ -78,6 +78,8 @@ export class GhError extends Error {
   constructor(
     message: string,
     readonly stderr: string,
+    /** GitHub's own answer, for `gh api`. */
+    readonly stdout = '',
   ) {
     super(message)
   }
@@ -613,6 +615,18 @@ export class PullRequestService {
     number: number,
     action: PullRequestAction,
   ): Promise<PullRequestActionResult> {
+    try {
+      return await this.#act(repository, number, action)
+    } catch (cause) {
+      throw refusal(cause)
+    }
+  }
+
+  async #act(
+    repository: string,
+    number: number,
+    action: PullRequestAction,
+  ): Promise<PullRequestActionResult> {
     const url = pullRequestUrl(repository, number)
     let message: string
     /** The pull request is as the action asked now, so a cached list may show it. */
@@ -757,10 +771,25 @@ export class PullRequestService {
         message = 'Pull request reopened'
         break
 
-      case 'update_branch':
-        await this.#run(['pr', 'update-branch', url, ...(action.rebase ? ['--rebase'] : [])])
-        message = action.rebase ? 'Branch rebased' : 'Base branch merged into pull request'
+      case 'update_branch': {
+        const said = await this.#run([
+          'pr',
+          'update-branch',
+          url,
+          ...(action.rebase ? ['--rebase'] : []),
+        ]).catch((cause: unknown) => {
+          throw cause instanceof Error && /due to conflicts/i.test(cause.message)
+            ? new Error('Resolve its conflicts with the base branch first.')
+            : cause
+        })
+        // gh also succeeds when there is nothing to bring in.
+        message = /already up-to-date/i.test(said)
+          ? 'Its branch is up to date already'
+          : action.rebase
+            ? 'Branch rebased'
+            : 'Base branch merged into pull request'
         break
+      }
 
       case 'rerun_checks': {
         const rerun = await this.#rerunChecks(repository, url, action.failedOnly)
@@ -1603,6 +1632,45 @@ function mergeFailure(cause: unknown): Error {
   return error
 }
 
+/** What GitHub's REST API adds to a refusal's headline. */
+const RefusalSchema = z.object({
+  errors: z.union([
+    z.string(),
+    z.array(z.union([z.string(), z.object({ message: z.string().optional() })])),
+  ]),
+})
+
+/**
+ * Why GitHub didn't do it, in words for the page. gh repeats only the headline of a refusal
+ * ("Validation Failed (HTTP 422)"); the reasons are in the answer it prints.
+ */
+function refusal(cause: unknown): Error {
+  if (!(cause instanceof GhError)) return cause instanceof Error ? cause : new Error(String(cause))
+  const reasons = reasonsIn(cause.stdout)
+  if (reasons.length > 0) return new Error(reasons.join(' '))
+  // Without gh's marks and the name of the call it made.
+  return new Error(
+    cause.message.replace(/^(?:gh: |X |GraphQL: )+/, '').replace(/ \([a-z][A-Za-z.]*\)$/, ''),
+  )
+}
+
+function reasonsIn(answer: string): string[] {
+  let errors: z.infer<typeof RefusalSchema>['errors']
+  try {
+    errors = RefusalSchema.parse(JSON.parse(answer)).errors
+  } catch {
+    return []
+  }
+  const said = (typeof errors === 'string' ? [errors] : errors).flatMap((one) => {
+    const text = (typeof one === 'string' ? one : (one.message ?? '')).trim()
+    return text
+      ? [`${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`]
+      : []
+  })
+  return [...new Set(said)]
+}
+
+/** Never `--silent`: that also keeps back why GitHub refused. */
 async function runApiMutation(
   run: GhRunner,
   method: ApiMutation['method'],
@@ -1610,11 +1678,11 @@ async function runApiMutation(
   input?: Record<string, JsonValue>,
 ): Promise<void> {
   if (input === undefined) {
-    await run(['api', '--silent', '--method', method, endpoint])
+    await run(['api', '--method', method, endpoint])
     return
   }
 
-  await run(['api', '--silent', '--method', method, endpoint, '--input', '-'], {
+  await run(['api', '--method', method, endpoint, '--input', '-'], {
     stdin: JSON.stringify(input),
   })
 }
@@ -1861,6 +1929,7 @@ export function runGh(args: string[], options: GhRunOptions = {}): Promise<strin
           new GhError(
             firstUsefulLine(stderr) || firstUsefulLine(stdout) || 'GitHub CLI failed',
             stderr,
+            options.encoding === 'base64' ? '' : stdout,
           ),
         )
     })
