@@ -509,6 +509,35 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     }
   })
 
+  it('reads a session again that a server kept from before its reader was corrected', async () => {
+    const f = await fixture([
+      row('u1', 'user', [
+        { type: 'text', text: '<ide_opened_file>The user opened a.ts</ide_opened_file>' },
+        { type: 'text', text: 'Rename it' },
+      ]),
+      row('a1', 'assistant', [{ type: 'text', text: 'Renamed.' }], 'u1'),
+    ])
+    const [now] = await f.source.list()
+    const { size, mtimeMs, ctimeMs } = await stat(f.file)
+    // As the version before kept it, of the same transcript.
+    const revision = `5:${size}:${mtimeMs}:${ctimeMs}`
+    const kept = new Map([[f.file, { revision, session: { ...now!, title: 'Old', revision } }]])
+    const options: ProviderHistoryListOptions = {
+      cached: (locator, asked) => {
+        const entry = kept.get(locator)
+        return entry?.revision === asked ? entry.session : undefined
+      },
+      remember: (locator, asked, session) => {
+        if (session) kept.set(locator, { revision: asked, session })
+      },
+    }
+    const [listed] = await createClaudeHistorySource({ configDir: f.configDir }).list(options)
+    expect(listed?.title).toBe('Rename it')
+    // The server reads a chat again whose revision is another than the one it loaded.
+    expect(listed?.revision).not.toBe(revision)
+    expect(kept.get(f.file)?.session).toEqual(listed)
+  })
+
   it('lists a session again when its sessions index entry changes', async () => {
     const f = await fixture([row('u1', 'user', 'Prompt'), row('a1', 'assistant', 'Answer', 'u1')])
     const index = (summary: string) =>
