@@ -155,6 +155,9 @@ export const TRANSPORT_LIMITS = {
   requestTimeoutMs: 120_000,
   /** A little over the ten minutes the server gives git to write or delete a checkout. */
   checkoutTimeoutMs: 11 * 60_000,
+  /** The first read of a chat from another app waits until that app's chats are listed: minutes
+      where there are many. */
+  importedReadTimeoutMs: 11 * 60_000,
   /** The most runs a group holds, each with a checkout of its own (RUN_GROUP_MAX_RUNS). */
   groupCheckouts: 8,
 } as const
@@ -178,6 +181,18 @@ function checkoutsWaitedFor(method: MethodName, params: unknown): number {
     default:
       return 0
   }
+}
+
+/** How long a request may take. One that takes longer has its connection made anew. */
+function timeoutOf(method: MethodName, params: unknown): number {
+  const checkouts = checkoutsWaitedFor(method, params)
+  if (checkouts > 0) return checkouts * TRANSPORT_LIMITS.checkoutTimeoutMs
+  if (
+    method === 'thread.history' &&
+    (params as ParamsOf<'thread.history'>).threadId.startsWith('external:')
+  )
+    return TRANSPORT_LIMITS.importedReadTimeoutMs
+  return TRANSPORT_LIMITS.requestTimeoutMs
 }
 
 /**
@@ -461,9 +476,7 @@ class WebSocketTransport implements Transport {
     }
     const sequence = String(this.#nextId++)
     const id = scope ? `${scope}/${sequence}` : sequence
-    const timeoutMs =
-      checkoutsWaitedFor(method, params) * TRANSPORT_LIMITS.checkoutTimeoutMs ||
-      TRANSPORT_LIMITS.requestTimeoutMs
+    const timeoutMs = timeoutOf(method, params)
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return

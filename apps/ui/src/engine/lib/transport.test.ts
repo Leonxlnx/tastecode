@@ -278,6 +278,23 @@ describe('Transport', () => {
     },
   )
 
+  it.each([
+    ['external:codex:a1', false],
+    ['a1', true],
+  ])('waits for the first list of another app before it gives up on %s', async (threadId, lost) => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+    const givenUp = vi.fn()
+    void transport.request('thread.history', { threadId }).catch(givenUp)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(givenUp).toHaveBeenCalledTimes(lost ? 1 : 0)
+    transport.close()
+  })
+
   it('marks a sent mutation as uncertain after its deadline and never repeats it', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')
     transport.connect()
