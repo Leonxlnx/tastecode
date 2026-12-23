@@ -75,8 +75,8 @@ vec3 paint(vec2 uv, vec2 px, float t) {
     level = 0.06 + 0.86 * smoothstep(0.40, 0.98, u) * (1.0 - 0.46 * v * v);
     level *= 0.80 + 0.20 * dot(q / max(r, 0.001), vec2(-0.45, 0.89));
   }
-  // It leaves the ground slowly, and stays quiet where the bands end over it.
-  level *= mix(0.42, 1.0, smoothstep(0.62, 0.92, uv.x)) * (1.0 - 0.55 * smoothstep(0.45, 1.0, r / most));
+  // It rises out of the ground without an edge, and stays quiet where the bands end over it.
+  level *= mix(0.42, 1.0, smoothstep(0.62, 0.92, uv.x)) * (1.0 - 0.94 * smoothstep(0.5, 1.0, r / most));
   float tone = dither(at, clamp(level, 0.0, 1.0), 3.0) * 3.0;
   vec3 low = dark ? vec3(0.27, 0.07, 0.19) : vec3(0.97, 0.80, 0.88);
   vec3 mid = dark ? vec3(0.55, 0.13, 0.35) : vec3(0.93, 0.56, 0.73);
