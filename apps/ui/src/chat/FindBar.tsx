@@ -158,6 +158,10 @@ export function FindBar({
   const [closing, setClosing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  // A hit of the palette brings the chat and this bar up together: the column, further down the
+  // page, is there only once the bar's own layout effects have run.
+  const [root, setRoot] = useState(column.current)
+  useEffect(() => setRoot(column.current), [column])
   /** What the effects and timers below call, as of the last render. */
   const latest = useRef({
     onSearch,
@@ -227,7 +231,6 @@ export function FindBar({
   }
 
   useLayoutEffect(() => {
-    const root = column.current
     if (!root || !q) return
     let found: Found = []
     const take = (changed: ReadonlySet<Element>) => {
@@ -256,7 +259,7 @@ export function FindBar({
     })
     watch.observe(root, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
-  }, [q, column])
+  }, [q, root])
 
   const searching = q !== '' && !closing
   useEffect(() => {
@@ -289,7 +292,7 @@ export function FindBar({
       view.scrollTo({ top: view.scrollTop + top - view.getBoundingClientRect().top - 48 })
     }, SETTLE_MS)
     return () => clearTimeout(timer)
-  }, [aim, ranges, whole])
+  }, [aim, ranges, whole, root])
 
   useLayoutEffect(() => {
     if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
