@@ -581,7 +581,7 @@ function harness(
     runtimeFor,
     onDiskFull: diskFull,
     endDesktopTerminals: async (folder) => {
-      endedTerminals.push(folder)
+      endedTerminals.push(existsSync(folder) ? realpathSync.native(folder) : folder)
     },
     ...(maxIdleThreadRuntimes === undefined ? {} : { maxIdleThreadRuntimes }),
     ...(idleThreadRuntimeMs === undefined ? {} : { idleThreadRuntimeMs }),
@@ -9927,6 +9927,7 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       const thread = await orchestrator.startThread('codex', nested, { isolate: true })
       const workPath = store.thread(thread.id)!.worktreePath!
       const checkout = path.dirname(path.dirname(workPath))
+      const realCheckout = realpathSync.native(checkout)
       writeFileSync(path.join(checkout, 'file.txt'), 'agent work\n')
       rmSync(workPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 
@@ -9938,7 +9939,7 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       expect(endedTerminals).toEqual([])
 
       await orchestrator.discardWorktree(thread.id, true)
-      expect(endedTerminals).toEqual([checkout])
+      expect(endedTerminals).toEqual([realCheckout])
       expect(existsSync(checkout)).toBe(false)
       expect(store.thread(thread.id)?.worktreePath).toBeUndefined()
     } finally {
