@@ -46,6 +46,8 @@ import {
   switchGitHub,
 } from './github'
 import { programFolders, systemProgram } from '@harness/proc/locate'
+import { runGit } from './git'
+import { projectScripts, terminalCommand } from './scripts'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -176,8 +178,9 @@ function serve(port: MessagePortMain): void {
   const handle = (message: ClientMessage) => {
     switch (message.type) {
       case 'pty.open': {
-        const { id } = message
-        const term = spawn(shell, shellArgs, {
+        const { id, run } = message
+        const [file, args] = run ? terminalCommand(run, shell) : [shell, shellArgs]
+        const term = spawn(file, args, {
           name: 'xterm-256color',
           cols: message.cols,
           rows: message.rows,
@@ -212,6 +215,13 @@ function serve(port: MessagePortMain): void {
         const { id, path } = message
         void readBranches(path).then((git) =>
           send({ type: 'git.info', id, path, display: display(path), ...git }),
+        )
+        break
+      }
+      case 'scripts.list': {
+        const { id, path } = message
+        void projectScripts(path).then((scripts) =>
+          send({ type: 'scripts.listed', id, path, scripts }),
         )
         break
       }

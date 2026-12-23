@@ -18,7 +18,7 @@ vi.mock('./store', async (actual) => ({
   sendMessage,
 }))
 
-const { PASSED_ON_PREFIX } = await import('../engine/core/dev')
+const { PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX } = await import('../engine/core/dev')
 const { TRY_AGAIN, tryAgain } = await import('./again')
 
 const info = (can: Partial<NonNullable<ChatInfo['can']>> = {}) =>
@@ -104,9 +104,11 @@ describe('Try again under a failed turn', () => {
   })
 
   it('keeps a log that was passed on from counting as your wish', async () => {
-    expect(await resent(user(`${PASSED_ON_PREFIX}1`, { text: 'Codex failed' }))).toEqual([
-      { text: 'Codex failed', passedOn: true },
-    ])
+    // One you sent on, and one that `/until` sent by itself.
+    for (const prefix of [PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX])
+      expect(await resent(user(`${prefix}1`, { text: 'Codex failed' }))).toEqual([
+        { text: 'Codex failed', passedOn: true },
+      ])
   })
 
   it('sends one message for two presses while a picture is still read', async () => {

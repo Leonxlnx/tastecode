@@ -15,9 +15,11 @@ import {
   type ResultOf,
   type SessionSearchResult,
   type SidebarSettings,
+  type Subagent,
   type SubagentSettings,
   type ThreadLifecycle,
   type ThreadSettings,
+  type ThreadUntil,
   type UsageHistoryRange,
   type UsageHistoryResult,
   type UsageHistoryTotals,
@@ -110,6 +112,12 @@ type Run = {
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
+/** What a check of a turn finds in the sandbox. */
+const DEMO_CHECK =
+  '- `focus-ring.css:14` The ring is drawn only in the light theme: `--ring` has no value in the ' +
+  'dark one, so a focused button shows nothing there.\n' +
+  '- Nothing tests the new selector.'
+
 const DAY = 24 * 60 * 60_000
 const ACTIVE: ThreadLifecycle = { state: 'active', keepActive: false }
 
@@ -134,6 +142,10 @@ export class DemoServer {
   #projects: DemoProjectState[] = []
   #threads = new Map<string, DemoThread>()
   #runs = new Map<string, Run>()
+  /** What chats work towards (`thread.setUntil`). */
+  #until = new Map<string, ThreadUntil>()
+  /** The checks under way, each with what ends it. */
+  #checks = new Map<string, (state: Subagent['state'], summary?: string) => void>()
   #timers = new Set<ReturnType<typeof setTimeout>>()
   #sidebar: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
   #subagents: SubagentSettings = {}
@@ -336,6 +348,43 @@ export class DemoServer {
     }, delay)
     this.#timers.add(timer)
     return timer
+  }
+
+  /** The command never runs in the sandbox: what it works towards only shows. */
+  #setUntil(threadId: string, until: ThreadUntil | null): void {
+    if (until) this.#until.set(threadId, until)
+    else if (!this.#until.delete(threadId)) return
+    this.#push('thread.untilChanged', { threadId, until })
+  }
+
+  /** Another agent's check of a turn: it works for a moment and finds one thing. */
+  #checkTurn(
+    thread: DemoThread,
+    turnId: string,
+    who: Pick<Subagent, 'provider' | 'agent' | 'model'>,
+  ) {
+    const itemId = `check-${randomId()}`
+    const createdAt = this.#now()
+    const record = (state: Subagent['state'], more: Partial<Subagent> = {}) =>
+      this.#record(thread, {
+        type: state === 'running' ? 'item.started' : 'item.completed',
+        item: {
+          id: itemId,
+          turnId,
+          type: 'tool_call',
+          status: state === 'running' ? 'started' : 'completed',
+          subagent: { id: itemId, state, check: true, background: true, ...who, ...more },
+          createdAt,
+        },
+      })
+    const end = (state: Subagent['state'], summary?: string) => {
+      if (!this.#checks.delete(itemId)) return
+      record(state, { durationMs: this.#now() - createdAt, ...(summary ? { summary } : {}) })
+    }
+    this.#checks.set(itemId, end)
+    record('running')
+    this.#later(this.#timing.toolMs * 6, () => end('completed', DEMO_CHECK))
+    return { itemId }
   }
 
   #pushQueue(thread: DemoThread): void {
@@ -1187,6 +1236,33 @@ export class DemoServer {
       'thread.unsnooze': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
       'thread.setKeepActive': ({ threadId, keepActive }) =>
         this.#setLifecycle(threadId, { state: 'active', keepActive }),
+      'thread.until': ({ threadId }) => ({ until: this.#until.get(threadId) ?? null }),
+      'thread.setUntil': ({ threadId, command, rounds }) => {
+        const running = this.#runs.has(threadId)
+        const until: ThreadUntil = {
+          command,
+          rounds: rounds ?? 5,
+          round: 0,
+          phase: running ? 'working' : 'checking',
+          since: now(),
+        }
+        this.#setUntil(threadId, until)
+        return { until }
+      },
+      'thread.stopUntil': ({ threadId }) => {
+        this.#setUntil(threadId, null)
+        return {}
+      },
+      'thread.checkTurn': ({ threadId, turnId, provider, agent, model }) =>
+        this.#checkTurn(this.#thread(threadId), turnId, {
+          provider,
+          ...(agent ? { agent } : {}),
+          ...(model ? { model } : {}),
+        }),
+      'thread.stopCheck': ({ itemId }) => {
+        this.#checks.get(itemId)?.('interrupted')
+        return {}
+      },
       'thread.diff': ({ threadId }) => ({ threadId, version: 'sandbox', files: [] }),
       'thread.checkpoints': () => ({ checkpoints: [] }),
       'thread.subagents': () => ({ subagents: [] }),

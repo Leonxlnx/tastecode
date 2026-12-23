@@ -1207,8 +1207,36 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  */
 export const PASSED_ON_PREFIX = 'local:passed-on:'
 
+/**
+ * How that id starts for a prompt the app sends by itself while a chat works until a command
+ * passes. It holds what the command printed, so nothing in it is a wish of the user's either.
+ */
+export const UNTIL_PROMPT_PREFIX = 'until-'
+
 /** What stands before the files a message lists at its end, with the text of those pasted in. */
 export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
+
+/** How often a chat's agent is sent back to work, when the user does not say. */
+export const UNTIL_ROUNDS = 5
+/** The most the user can ask for. */
+export const UNTIL_MAX_ROUNDS = 20
+
+/** A chat that works until a command passes (`thread.setUntil`), as it stands. */
+export const ThreadUntilSchema = z.object({
+  command: z.string().min(1).max(2_000),
+  /** How often the agent is sent back to work at most, and how often it was. */
+  rounds: z.number().int().min(1).max(UNTIL_MAX_ROUNDS),
+  round: z.number().int().nonnegative(),
+  /**
+   * `working`: the command runs once the agent has finished and nothing waits. `checking`: it
+   * runs now. `paused`: a turn was stopped, failed or only planned; it goes on after the next
+   * one that ends well.
+   */
+  phase: z.enum(['working', 'checking', 'paused']),
+  /** Since when it stands so. */
+  since: z.number(),
+})
+export type ThreadUntil = z.infer<typeof ThreadUntilSchema>
 
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */
@@ -2474,6 +2502,53 @@ export const methods = {
       omitted: z.number().int().positive().optional(),
     }),
   },
+  /** What a chat works towards, or null when it is on its own. */
+  'thread.until': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({ until: ThreadUntilSchema.nullable() }),
+  },
+  /**
+   * Works until a command passes: whenever the chat's agent has finished and nothing waits,
+   * the command runs in the chat's folder, and while it fails its output goes to the agent as
+   * the next prompt, `rounds` times at most. Takes the place of the one the chat had. It
+   * uses the user's plan with nobody there, so only the app's own window may ask for it.
+   */
+  'thread.setUntil': {
+    params: z.object({
+      threadId: z.string().min(1),
+      command: z.string().trim().min(1).max(2_000),
+      rounds: z.number().int().min(1).max(UNTIL_MAX_ROUNDS).optional(),
+    }),
+    result: z.object({ until: ThreadUntilSchema }),
+  },
+  /** Ends it, and the command with it; the agent's turn goes on. */
+  'thread.stopUntil': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({}),
+  },
+  /**
+   * Has another agent look over what one finished turn changed: a sub-agent held to reading,
+   * with the turn's request, answer and changes as its task. Its row carries `subagent.check`
+   * and the checked turn's id, and changes as any sub-agent's does; `subagent.changedFiles`
+   * names what it changed all the same. It uses the user's plan, so only the app's own window
+   * may ask for it.
+   */
+  'thread.checkTurn': {
+    params: z.object({
+      threadId: z.string().min(1),
+      turnId: z.string().min(1),
+      provider: ProviderIdSchema,
+      agent: z.string().min(1).optional(),
+      model: z.string().min(1).optional(),
+      effort: z.string().min(1).optional(),
+    }),
+    result: z.object({ itemId: z.string().min(1) }),
+  },
+  /** Stops a running check; one that has ended is left as it is. */
+  'thread.stopCheck': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({}),
+  },
   'thread.diff': {
     params: z.object({ threadId: z.string() }),
     result: SessionDiffSchema,
@@ -3335,6 +3410,11 @@ export const channels = {
      * them). False while they go one per turn. Absent: an older server that does not say.
      */
     held: z.boolean().optional(),
+  }),
+  /** What a chat works towards changed (`thread.setUntil`); null once it has ended. */
+  'thread.untilChanged': z.object({
+    threadId: z.string(),
+    until: ThreadUntilSchema.nullable(),
   }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),

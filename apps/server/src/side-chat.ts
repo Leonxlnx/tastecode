@@ -356,7 +356,7 @@ function toSnapshotEntry(item: Item): SideChatSnapshotEntry | undefined {
     return { kind: 'message', role: item.role, text: boundedText(text) }
   }
 
-  if (item.type === 'reasoning') return undefined
+  if (item.type === 'reasoning' || item.subagent?.check) return undefined
   const text = item.text?.trim()
   if (!text && !item.command && !item.path) return undefined
   return {
@@ -569,7 +569,8 @@ function toContinuationEntry(
   item: Item,
   keepAttachment: (path: string) => boolean,
 ): ContinuationEntry | undefined {
-  if (item.type === 'reasoning') return undefined
+  // A check is the user's; the agent hears of it when they send it on.
+  if (item.type === 'reasoning' || item.subagent?.check) return undefined
   if (item.type === 'notice') {
     const notice = item.notice
     if (notice?.kind !== 'provider') return undefined

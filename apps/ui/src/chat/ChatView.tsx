@@ -105,6 +105,7 @@ import {
 } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
+import { stopUntil, UntilCard } from './Until'
 import {
   doneJump,
   keysWelcome,
@@ -470,7 +471,7 @@ const ChatRow = memo(function ChatRow({
   info: ChatInfo | null
   queue: Queue
   points: Points
-  say: (text: string) => void
+  say: (text: string, passedOn?: true) => void
   /** Try again, under a turn that failed. */
   again: (turn: string) => void
   fork: (at: { before: string } | { after: string }) => void
@@ -555,8 +556,9 @@ const ChatRow = memo(function ChatRow({
           onChanges={onChanges}
           onSay={say}
           onAgain={() => again(item.id)}
-          more={flow.more(item.id, 'turn')}
+          more={flow.turn(item, info?.setup.agent)}
           undo={flow.undo(item.id)}
+          checks={flow.checks(item, (text) => say(text, true))}
           folded={folded}
         />
       )
@@ -1013,8 +1015,8 @@ export function ChatView({
     )
   }
 
-  const say = (text: string) => {
-    if (info) sendMessage(id, [{ text }], info.setup)
+  const say = (text: string, passedOn?: true) => {
+    if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], info.setup)
   }
   // The items as they are when you ask: held here, every streamed piece would make this a new
   // function and draw every row of the chat again.
@@ -1289,6 +1291,15 @@ export function ChatView({
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
             {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
+          </div>
+        </div>
+        <div
+          className="yl-acc yl-thread__goal"
+          data-open={info?.until ? '' : undefined}
+          inert={!info?.until}
+        >
+          <div className="yl-acc__inner">
+            {info?.until && <UntilCard until={info.until} onStop={() => stopUntil(id)} />}
           </div>
         </div>
         <div className="yl-acc yl-thread__plan" data-open={plan || undefined} inert={!plan}>

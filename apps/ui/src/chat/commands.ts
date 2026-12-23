@@ -19,6 +19,13 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     hint: '<goal> | clear',
     own: true,
   },
+  {
+    name: 'until',
+    description: 'Work until a command passes, 5 rounds at most',
+    hint: '<command> | stop',
+    own: true,
+    chat: true,
+  },
   // TasteCode's plan mode (chat/plan.ts), where the agent in use can plan.
   { name: 'plan', description: 'Turn plan mode on or off', own: true },
   // Only while the server has parallel runs on (features/parallel); a trial without a surface.

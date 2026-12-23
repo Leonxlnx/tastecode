@@ -16,6 +16,9 @@ import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ChatCheck, TurnCheckClientMessage, TurnCheckHostMessage } from './turn-check-extra'
+import type { ChatUntil, UntilClientMessage } from './until-extra'
+import type { ScriptsClientMessage, ScriptsHostMessage } from './scripts-extra'
 import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
@@ -57,6 +60,9 @@ export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './turn-check-extra'
+export * from './until-extra'
+export * from './scripts-extra'
 export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
@@ -71,7 +77,8 @@ export * from './parallel-extra'
 
 /** Window → host. */
 export type ClientMessage =
-  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string }
+  /** `run`: a command line to run in place of a shell; the terminal ends with it. */
+  | { type: 'pty.open'; id: string; cols: number; rows: number; cwd?: string; run?: string }
   | { type: 'pty.input'; id: string; data: string }
   | { type: 'pty.resize'; id: string; cols: number; rows: number }
   | { type: 'pty.close'; id: string }
@@ -226,6 +233,9 @@ export type ClientMessage =
   | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | TurnCheckClientMessage
+  | UntilClientMessage
+  | ScriptsClientMessage
   | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
@@ -358,6 +368,8 @@ export type HostMessage =
   | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | TurnCheckHostMessage
+  | ScriptsHostMessage
   | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
@@ -453,7 +465,8 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  /** `passedOn`: another agent's words, or a log's, which you send on (TasteCode's). */
+  /** `passedOn`: another agent's words (chat/Check.tsx), or a log's, which you send on
+      (TasteCode's). */
   | { text: string; passedOn?: true }
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
@@ -690,6 +703,8 @@ export type ChatItem =
       /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
           it's back. */
       limit?: boolean
+      /** What other agents, asked to check its changes, found: oldest first. */
+      checks?: ChatCheck[]
     }
 
 export type ChatInfo = {
@@ -714,6 +729,8 @@ export type ChatInfo = {
   /** The chat has earlier turns that aren't here yet (a long chat comes newest turns
       first): `chat.older` asks for more of them. */
   older?: boolean
+  /** The command it works towards (`/until`); null or missing: none. */
+  until?: ChatUntil | null
 }
 
 export type ChatEvent =

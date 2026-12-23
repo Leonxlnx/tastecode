@@ -27,6 +27,7 @@ export const CHAT_READS: ReadonlySet<MethodName> = new Set<MethodName>([
   'thread.subagents',
   'thread.turnDiff',
   'thread.unsavedWork',
+  'thread.until',
   'usage.summary',
   'workspace.diff',
 ])

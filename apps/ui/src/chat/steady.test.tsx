@@ -71,7 +71,10 @@ function arrive(reply: string, size: number, live: boolean) {
   let most = 0
   for (let to = size; to < reply.length + size; to += size) {
     rerender(<Markdown text={reply.slice(0, to)} live={live} />)
-    const now = container.querySelector('.yl-md')!.textContent!.replace(/\s+/g, ' ').trimEnd()
+    // A block's own Copy button stands beside the reply's words, after a table's rows.
+    const page = container.querySelector('.yl-md')!.cloneNode(true) as Element
+    for (const button of page.querySelectorAll('button')) button.remove()
+    const now = page.textContent!.replace(/\s+/g, ' ').trimEnd()
     let same = 0
     while (same < was.length && was[same] === now[same]) same++
     pieces++

@@ -732,14 +732,23 @@ export function Act({
   hints,
   onClick,
   children,
+  menu,
 }: {
   label: string
   hints: boolean
-  onClick: () => void
+  onClick: (event: { detail: number }) => void
   children: ReactNode
+  /** It opens a menu, which hangs from the button. */
+  menu?: { anchor: RefObject<HTMLButtonElement | null>; open: boolean }
 }) {
   return (
-    <button className="yl-act yl-hov" aria-label={label} onClick={onClick}>
+    <button
+      ref={menu?.anchor}
+      className="yl-act yl-hov"
+      aria-label={label}
+      {...(menu ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': menu.open } : {})}
+      onClick={onClick}
+    >
       {children}
       {hints && <Tip label={label} />}
     </button>
@@ -1434,6 +1443,7 @@ export function Turn({
   onAgain,
   more,
   undo,
+  checks,
   folded = false,
 }: {
   item: Of<'turn'>
@@ -1453,6 +1463,8 @@ export function Turn({
   more?: (hints: boolean) => ReactNode
   /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
   undo?: ReactNode
+  /** What other agents found in its changes, under its line (TasteCode's: chat/Check.tsx). */
+  checks?: ReactNode
   /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
   agent?: string | undefined
   account?: string | undefined
@@ -1605,6 +1617,7 @@ export function Turn({
           )}
         </p>
       )}
+      {checks}
     </>
   )
 }

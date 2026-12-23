@@ -426,6 +426,29 @@ describe('continued chat context', () => {
     expect(withoutContinuationContext(prompt)).toBe('Go on')
   })
 
+  it('leaves out a check the user had of a turn, which its agent never heard of', () => {
+    const history: Array<{ event: DomainEvent }> = [
+      { event: item('user', 'user', 'Sort the list') },
+      {
+        event: {
+          type: 'item.completed',
+          item: {
+            id: 'check',
+            turnId: 'turn-1',
+            type: 'tool_call',
+            status: 'completed',
+            text: 'Check the changes',
+            subagent: { id: 'run-1', state: 'completed', check: true, summary: 'Wrong order.' },
+            createdAt: 2,
+          },
+        },
+      },
+    ]
+    const words = { kind: 'message', role: 'user', text: 'Sort the list' }
+    expect(snapshotEntries(history)).toEqual([words])
+    expect(continuationSnapshotEntries([history])).toEqual([words])
+  })
+
   it('names the files a change touched without its diff', () => {
     const entries = continuationSnapshotEntries([
       [

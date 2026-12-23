@@ -59,6 +59,8 @@ export type StoredSubagentRun = {
   deliveredAt?: number
   /** The user's own prompt from the Agents tab that reopened it, shortened. */
   followUp?: string
+  /** The user started it to look over the turn `turnId`; kept in the snapshot, like the account. */
+  check?: true
 }
 
 type SessionReportDetails = {
@@ -357,5 +359,6 @@ function toRun(row: RunRow): StoredSubagentRun | undefined {
     ...(row.finished_at === null ? {} : { finishedAt: Number(row.finished_at) }),
     ...(row.delivered_at === null ? {} : { deliveredAt: Number(row.delivered_at) }),
     ...(row.follow_up === null ? {} : { followUp: row.follow_up }),
+    ...(snapshot.check ? { check: true as const } : {}),
   }
 }

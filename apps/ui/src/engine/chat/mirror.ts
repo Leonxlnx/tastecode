@@ -19,6 +19,7 @@
  * string append; nothing is scanned or copied per piece.
  */
 import type {
+  ChatCheck,
   ChatEvent,
   ChatFile,
   ChatInfo,
@@ -43,6 +44,7 @@ import { Doing, overdueFrom } from './doing'
 import { leadOf } from './lead'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
+import { checkOf, withCheck } from './checks'
 import { parseToolCall } from '../core/dev'
 import {
   askedTool,
@@ -215,6 +217,8 @@ export class ChatMirror {
   cursor: number | undefined
   /** An event came with no place in the log: a later read can't ask for "what's after". */
   lost = false
+  /** The checks of turns whose end isn't among the rows (yet), by its row. */
+  private readonly checks = new Map<string, ChatCheck[]>()
   /** The newest change a turn reported (a patch; empty once undone), for its Undo. `whole`:
       the log gave only its first and last part, and this is how long all of it is. */
   lastDiff: { turnId: string; diff: string; whole?: number } | undefined
@@ -513,6 +517,8 @@ export class ChatMirror {
   }
 
   private heard(item: Item, done: boolean): void {
+    if (item.subagent?.check)
+      return this.checked(checkOf(item, item.subagent, this.cwd), item.turnId)
     const was = this.devs.get(item.id)
     // Finished is finished: a start that arrives late (again, after a reconnect) changes nothing.
     if (was && !done && was.item.status !== 'started') return
@@ -562,6 +568,22 @@ export class ChatMirror {
       return
     }
     this.did(item, was)
+  }
+
+  /** Another agent's check of a turn: part of that turn's end, wherever the chat is by now. */
+  private checked(check: ChatCheck, turnId: string): void {
+    const rowId = `turn:${turnId}`
+    const row = this.rowAt(rowId)
+    if (row?.kind === 'turn') this.put({ ...row, checks: withCheck(row.checks, check) })
+    else this.checks.set(rowId, withCheck(this.checks.get(rowId), check))
+  }
+
+  /** A turn's end with the checks of it that were heard before it. */
+  private withChecks(row: Extract<ChatItem, { kind: 'turn' }>): ChatItem {
+    const waiting = this.checks.get(row.id)
+    if (!waiting) return row
+    this.checks.delete(row.id)
+    return { ...row, checks: waiting.reduce(withCheck, row.checks ?? []) }
   }
 
   /** A message of yours: in place of the one shown when it was sent, if it was sent here. */
@@ -829,15 +851,17 @@ export class ChatMirror {
       if (note?.kind === 'notice' && note.text === why && this.drop(turn.errorRow) && !this.quiet)
         this.resetOwed = true
     }
-    this.put({
-      id: rowId,
-      kind: 'turn',
-      state,
-      ms,
-      ...(tokens > 0 ? { tokens } : {}),
-      files,
-      ...(state === 'failed' && why ? { error: why } : {}),
-    })
+    this.put(
+      this.withChecks({
+        id: rowId,
+        kind: 'turn',
+        state,
+        ms,
+        ...(tokens > 0 ? { tokens } : {}),
+        files,
+        ...(state === 'failed' && why ? { error: why } : {}),
+      }),
+    )
     this.turn = undefined
     this.tell({
       ...this.atRest(),
@@ -1369,9 +1393,19 @@ export class ChatMirror {
   }
 
   /** Earlier rows of the chat (an older page of its log, already made into rows), put
-      before what's here, with what they add to the chat's totals. */
-  prepend(items: ChatItem[], totals: Pick<ChatInfo, 'turns' | 'worked' | 'files'>): void {
-    const fresh = items.filter((item) => !this.at.has(item.id))
+      before what's here, with what they add to the chat's totals. The page's `checks` of
+      turns that are further back still wait here for the page that has them. */
+  prepend(
+    items: ChatItem[],
+    totals: Pick<ChatInfo, 'turns' | 'worked' | 'files'>,
+    checks: ReadonlyMap<string, ChatCheck[]> = new Map(),
+  ): void {
+    // What's here is newer than the page: of the same check, this is how it stands.
+    for (const [row, earlier] of checks)
+      this.checks.set(row, (this.checks.get(row) ?? []).reduce(withCheck, earlier))
+    const fresh = items
+      .filter((item) => !this.at.has(item.id))
+      .map((item) => (item.kind === 'turn' ? this.withChecks(item) : item))
     if (fresh.length > 0) {
       const all = fresh.concat(this.items)
       this.items.length = 0
@@ -1416,7 +1450,7 @@ export class ChatMirror {
     this.above = older.above
     this.inside = older.inside
     for (const [row, item] of older.steps) if (!this.steps.has(row)) this.steps.set(row, item)
-    this.prepend(older.items, older.info)
+    this.prepend(older.items, older.info, older.checks)
   }
 
   /**

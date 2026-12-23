@@ -85,6 +85,11 @@ export type StartOptions = {
   skillPlugin?: string | undefined
   /** Aborted by a Stop or a shutdown while the session still starts: its process then ends. */
   cancel?: AbortSignal | undefined
+  /**
+   * The session looks and never changes anything, on top of asking first: an engine that lets
+   * the user's own rules allow an edit or a command unasked leaves them out where it can.
+   */
+  readOnly?: boolean | undefined
 }
 
 export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
@@ -899,6 +904,7 @@ function openCodeRuntime(
       ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
       ...(options.mcpCredentials ? { mcpCredentials: options.mcpCredentials } : {}),
       ...(harness ? { spawn: customHarnessSpawn(harness) } : {}),
+      ...(options.readOnly ? { readOnly: true } : {}),
     })
     adapter.on('log', onLog)
     return startedSession(adapter, async () => {
@@ -1220,6 +1226,7 @@ function claudeRuntime(
           mcpCredentials: options.mcpCredentials,
           context: options.context,
           plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+          readOnly: options.readOnly,
         }),
       )
     },
@@ -1261,6 +1268,7 @@ function claudeRuntime(
             mcpCredentials: options.mcpCredentials,
             context: options.context,
             plugins: options.skillPlugin ? [options.skillPlugin] : undefined,
+            readOnly: options.readOnly,
           }),
         ),
       )

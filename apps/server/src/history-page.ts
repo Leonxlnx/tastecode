@@ -79,6 +79,8 @@ export function historyTurnKey(event: DomainEvent): string | undefined {
       return event.turn.id || undefined
     case 'item.started':
     case 'item.completed':
+      // A check of a finished turn runs beside later ones: it holds no page open.
+      if (event.item.subagent?.check) return undefined
       return event.item.turnId || undefined
     case 'item.delta':
     case 'turn.completed':

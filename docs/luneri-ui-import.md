@@ -1234,6 +1234,32 @@ place is ours (`settings/place.ts`).
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
+### `apps/ui/src`: another agent checks a turn's changes (2026-12-22, w27)
+
+- `chat/Check.tsx` with `styles/features/check.css` (ours): the button on a turn's line, its
+  menu of agents and the card under the turn. `chat/items.tsx`: `Act` takes `menu` (the button
+  a menu hangs from) and hands its click on; `Turn` takes `checks`, drawn after its line.
+  `chat/ChatView.tsx`: a turn's `more` is `flow.turn(...)` and it gets `checks`; `say` marks
+  what a check found as another agent's words (`passedOn` on a `ChatPart`).
+- `agents.ts`: `useAgentsSay`, a yes or no about the agents, for rows that draw only when it
+  changes.
+
+### `apps/ui/src`: working until a command passes (2026-12-22, w27)
+
+- `chat/Until.tsx` with `styles/features/until.css` (ours): `/until` and its card over the box,
+  drawn as his goal card. `OverCards.tsx`: `Close` is exported. `chat/ChatView.tsx`: the card
+  under the goal's. `chat/commands.ts`: `/until` in `OWN`. `Composer.tsx`: one branch in
+  `runOwn`.
+
+### `apps/ui/src`: the project's scripts (2026-12-22, w27)
+
+- `panel/scripts.ts` (ours): the folder's scripts, and the one the palette asks a terminal for.
+- `panel/Terminal.tsx`: Run in the head with its menu, a terminal that runs a script and is
+  named after it, Stop and Run again. `Terminal.tsx`: `id` and `run`. `panel/parts.tsx`: `Tool`
+  takes `ref` and `menu`. `icons.tsx`: `PlayIcon`.
+- `Palette.tsx`: `quiet` items come only once you type. `pages/NewDesign.tsx`: "Run <script>"
+  among its actions.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

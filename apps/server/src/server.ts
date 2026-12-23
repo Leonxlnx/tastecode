@@ -201,6 +201,11 @@ function reportStartupMilestone(name: string): void {
 export const LIMIT_RESET_WINDOW_ONLY =
   'A limit reset can be opened and answered only in the app’s own window.'
 
+export const UNTIL_WINDOW_ONLY = 'A chat can be set to work by itself only in the app’s own window.'
+
+export const TURN_CHECK_WINDOW_ONLY =
+  'Changes can be checked by another agent only from the app’s own window.'
+
 export const BACKGROUND_TASK_STOP_WINDOW_ONLY =
   'A background task can be stopped only in the app’s own window.'
 
@@ -529,6 +534,7 @@ export function startServer(
       },
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
+    onUntil: (threadId, until) => push.broadcast('thread.untilChanged', { threadId, until }),
     onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
     onLog: (line) => console.log(`[agent] ${line}`),
     onLogin: (provider, result, accountId) => {
@@ -1386,6 +1392,21 @@ export function startServer(
     // app's own window asks for it, never another program on this computer.
     if (method === 'backgroundTasks.stop' && clientKind(socket) !== 'desktop') {
       respondError(socket, id, ErrorCode.FORBIDDEN, BACKGROUND_TASK_STOP_WINDOW_ONLY)
+      return
+    }
+    // Working until a command passes runs that command and sends the agent on by itself: only
+    // the person at the computer starts it, in the app's own window. Anyone may end it.
+    if (method === 'thread.setUntil' && clientKind(socket) !== 'desktop') {
+      respondError(socket, id, ErrorCode.FORBIDDEN, UNTIL_WINDOW_ONLY)
+      return
+    }
+    // A check uses the person's plan on an agent of their choice: only the app's own window
+    // starts or stops one.
+    if (
+      (method === 'thread.checkTurn' || method === 'thread.stopCheck') &&
+      clientKind(socket) !== 'desktop'
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, TURN_CHECK_WINDOW_ONLY)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any
@@ -2289,6 +2310,33 @@ export function startServer(
       case 'thread.subagents': {
         const p = parseParams(method, params)
         return { subagents: orchestrator.subagents(p.threadId) }
+      }
+
+      case 'thread.until': {
+        const p = parseParams(method, params)
+        return { until: orchestrator.until(p.threadId) }
+      }
+
+      case 'thread.setUntil': {
+        const p = parseParams(method, params)
+        return { until: orchestrator.setUntil(p.threadId, p.command, p.rounds) }
+      }
+
+      case 'thread.stopUntil': {
+        const p = parseParams(method, params)
+        orchestrator.stopUntil(p.threadId)
+        return {}
+      }
+
+      case 'thread.checkTurn': {
+        const { threadId, ...check } = parseParams(method, params)
+        return { itemId: orchestrator.checkTurn(threadId, check) }
+      }
+
+      case 'thread.stopCheck': {
+        const p = parseParams(method, params)
+        await orchestrator.stopCheck(p.threadId, p.itemId)
+        return {}
       }
 
       case 'thread.subagentTranscript': {

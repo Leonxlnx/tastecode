@@ -594,6 +594,53 @@ describe('chat.open', () => {
     expect(batches[0]?.events.at(-1)).toEqual({ add: 'm2', text: 'abc' })
   })
 
+  it('puts a check that an older page holds on its turn, which is on the page before', async () => {
+    const turn = (id: string, seq: number) => [
+      { seq, event: started(id) },
+      {
+        seq: seq + 1,
+        event: {
+          type: 'turn.completed' as const,
+          turnId: id,
+          status: 'completed' as const,
+          completedAt: 2000,
+        },
+      },
+    ]
+    const check: DomainEvent = {
+      type: 'item.completed',
+      item: {
+        id: 'c1',
+        turnId: 't1',
+        type: 'tool_call',
+        status: 'completed',
+        createdAt: 3000,
+        subagent: { id: 'a1', state: 'completed', provider: 'codex', check: true, summary: 'One.' },
+      },
+    }
+    const pages = {
+      newest: { events: turn('t3', 6), olderCursor: 'middle' },
+      middle: { events: [...turn('t2', 3), { seq: 5, event: check }], olderCursor: 'first' },
+      first: { events: turn('t1', 1), olderCursor: null },
+    }
+    const { service, of } = engine({
+      'thread.history': ({ page }: { page?: { before?: keyof typeof pages } }) => {
+        const { events, olderCursor } = pages[page?.before ?? 'newest']
+        return { events, running: false, page: { olderCursor, snapshotSeq: 7 } }
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    for (let page = 0; page < 2; page += 1) {
+      service.handle({ type: 'chat.older', chat: 'th-1' })
+      await wait()
+    }
+    const items = of('chat.history').at(-1)?.items ?? []
+    expect(items.map((item) => item.id)).toEqual(['turn:t1', 'turn:t2', 'turn:t3'])
+    expect(items[0]).toMatchObject({ checks: [{ id: 'c1', state: 'done', report: 'One.' }] })
+  })
+
   it('takes events that came while the history was read, once', async () => {
     let answer: (value: unknown) => void = () => {}
     const { service, of, transport } = engine({

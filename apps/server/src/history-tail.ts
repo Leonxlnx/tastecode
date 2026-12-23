@@ -37,6 +37,8 @@ export const HISTORY_STATE_EVENT_TYPES: ReadonlySet<DomainEvent['type']> = new S
 /** The turn and item an event names, as the history index stores them. */
 export function historyIndexKeys(event: DomainEvent): string[] {
   const keys: string[] = []
+  // A check of a finished turn runs on beside later ones: it joins none of them on a page.
+  if ('item' in event && event.item.subagent?.check) return keys
   const turn = historyTurnKey(event)
   if (turn !== undefined) keys.push(`t:${turn}`)
   const item = historyItemId(event)

@@ -168,6 +168,7 @@ import {
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
+import { workUntil } from './chat/Until'
 import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
 
 /** The tray's menus. */
@@ -685,6 +686,8 @@ export function Composer({
       )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
+    } else if (name === 'until') {
+      if (chat) workUntil(chat.id, rest)
     } else if (name === 'model' && !rest.trim()) {
       // No model named: the picker, as the slash menu promises ("/model opens the model picker").
       setPicker({ fromKeys: true })
