@@ -54,7 +54,7 @@ import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror
 import { createQueue } from './queue'
 import { createReview } from './review'
 import type { PlacesService } from './places'
-import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
+import { answered, atRest, sending, stopping, summaryOf, track, type Live } from './summary'
 import { createWaiting } from './waiting'
 import {
   ACCOUNT_LATER,
@@ -601,7 +601,15 @@ export function createChatService(deps: {
         read.stale = true
     }
     const waited = waiting.heard(threadId, event)
-    const changed = track(lives, threadId, event)
+    let changed = track(lives, threadId, event)
+    if (
+      event.type === 'approval.resolved' &&
+      waited &&
+      !lives.has(threadId) &&
+      projects.session(threadId)?.session.status === 'approval' &&
+      !waiting.of(threadId)?.some((one) => one.kind !== 'plan')
+    )
+      changed = answered(lives, threadId)
     if (waited && !changed) tellList()
     if (changed) {
       lives.get(threadId)!.heard = projects.heard()
