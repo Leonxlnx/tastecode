@@ -4,7 +4,16 @@
  * stays as it stands. docs/THEMES.md says what the file holds.
  */
 import type { ThemeSide } from '@harness/contracts'
-import { fromLch, hex, parseColour, toLch } from '@harness/themes'
+import {
+  builtInThemes,
+  fromLch,
+  hex,
+  isColourName,
+  kindOf,
+  parseColour,
+  toLch,
+  type ColourName,
+} from '@harness/themes'
 import type { Look } from '../../theme'
 
 /** A theme's file as it is read, whatever else somebody wrote in it. */
@@ -59,9 +68,42 @@ export function wallpaperIn(file: ThemeFile, look: Look): ThemeFile | undefined 
   return found
 }
 
+/** A colour of a look by its name, or without one the colour the theme works out for it. */
+export function withColour(
+  file: ThemeFile,
+  look: Look,
+  name: ColourName,
+  colour: string | undefined,
+): ThemeFile {
+  const had = valueOf(file, look, 'colors')
+  const colours = put(isRow(had) ? had : {}, name, colour)
+  return withValue(file, look, 'colors', Object.keys(colours).length > 0 ? colours : undefined)
+}
+
+/** What takes some of the accent. */
+const ACCENTED = ['selected', 'bubble', 'tray', 'attention', 'focus']
+
+/**
+ * A copy of a theme brings that theme's own sidebar, cards and bubble along, made for its page and
+ * accent. Under another page they are the wrong ones, so they are worked out anew; a colour the
+ * person chose is theirs and stays.
+ */
+function withoutBrought(file: ThemeFile, look: Look, seed: Seed): ThemeFile {
+  const had = valueOf(file, look, 'colors')
+  if (seed === 'text' || !isRow(had)) return file
+  const brought = (name: string, value: unknown) =>
+    (seed === 'accent'
+      ? ACCENTED.includes(name)
+      : isColourName(name) && kindOf(name) === 'surface') &&
+    builtInThemes().some((theme) => theme.sides[look]?.colours[name] === value)
+  const rest = Object.entries(had).filter(([name, value]) => !brought(name, value))
+  if (rest.length === Object.keys(had).length) return file
+  return withValue(file, look, 'colors', rest.length > 0 ? Object.fromEntries(rest) : undefined)
+}
+
 /** A colour of a look. A plain ground behind the page is the page's own colour and goes with it. */
 export function withSeed(file: ThemeFile, look: Look, seed: Seed, colour: string): ThemeFile {
-  const next = withValue(file, look, seed, colour)
+  const next = withValue(withoutBrought(file, look, seed), look, seed, colour)
   const wallpaper = valueOf(file, look, 'wallpaper')
   const plain = isRow(wallpaper) && !wallpaper['program'] && !wallpaper['picture']
   return seed === 'base' && plain ? withValue(next, look, 'wallpaper', { color: colour }) : next
@@ -77,6 +119,16 @@ export function withWallpaper(
   let next = put(file, 'wallpaper', undefined)
   for (const look of looks) next = withValue(next, look, 'wallpaper', make(look))
   return next
+}
+
+/** All the colours of a look at once: those of a theme, or three found in a picture. */
+export function withColours(
+  file: ThemeFile,
+  look: Look,
+  { base, text, accent, colours }: Pick<ThemeSide, 'base' | 'text' | 'accent' | 'colours'>,
+): ThemeFile {
+  const all = { base, text, accent, colors: Object.keys(colours).length > 0 ? colours : undefined }
+  return Object.entries(all).reduce((next, [key, value]) => withValue(next, look, key, value), file)
 }
 
 /** Another value in the wallpaper of one look: its shade, or where a slider stands. */

@@ -13,15 +13,23 @@ vi.mock('../../host', async () => {
 const sheet = () => document.getElementById('yl-theme')?.textContent ?? ''
 const server = () => line.host!.themes()
 
-/** The app as it starts, with a copy of Signal open in the editor. */
-async function open(from = 'signal') {
+const LAMP = { name: 'Lamp', look: 'dark', base: '#101418', text: '#dfe6ee', accent: '#79b8ff' }
+
+/** The app as it starts, with a theme of one look open in the editor, or a copy of the app's own. */
+async function open(from?: string, { saved = true } = {}) {
   vi.resetModules()
   const look = await import('../../theme')
   const store = await import('./store')
   const editor = await import('./editor')
   look.startTheme()
   store.startThemes()
-  await editor.makeOwnTheme((await store.themeById(from))!)
+  if (from === undefined) {
+    server().save({ theme: { ...LAMP } })
+    await editor.editTheme((await store.themeById('lamp'))!)
+  } else {
+    await editor.makeOwnTheme((await store.themeById(from))!)
+    if (saved) await editor.saveEditor()
+  }
   const accent = (colour: string, group?: string) =>
     editor.change((step) => ({ file: withSeed(step.file, 'dark', 'accent', colour) }), group)
   return { ...look, ...store, ...editor, accent }
@@ -38,10 +46,29 @@ afterEach(() => vi.useRealTimers())
 
 describe('making a theme of one’s own', () => {
   it('copies the one there is, puts it on and opens it', async () => {
-    const app = await open()
+    const app = await open('signal')
     expect(app.editorView()).toMatchObject({ id: 'my-signal', dirty: false, canUndo: false })
     expect(app.themesView().selection.dark).toBe('my-signal')
     expect(app.themesView().current.dark.name).toBe('My Signal')
+  })
+
+  it('is thrown away with everything it changed, unless it is saved', async () => {
+    const app = await open('pines', { saved: false })
+    expect(app.editorView()).toMatchObject({ fresh: true, dirty: true, canUndo: false })
+    await app.discardEditor()
+    expect(app.editorView()).toBeUndefined()
+    expect(server().list().themes).toHaveLength(0)
+    expect(app.themesView().selection).toMatchObject({ dark: 'syntax', light: 'syntax' })
+  })
+
+  it('shows what is only pointed at, and takes no step for it', async () => {
+    const app = await open()
+    const now = app.themesView().current.dark
+    app.tryOn((step) => ({ file: withFont(step.file, 'interface', 'Verdana') }))
+    expect(app.themesView().current.dark.fonts.interface).toBe('Verdana')
+    app.tryOn()
+    expect(app.themesView().current.dark.fonts).toEqual(now.fonts)
+    expect(app.editorView()).toMatchObject({ dirty: false, canUndo: false })
   })
 
   it('finds a name nobody has', async () => {
@@ -137,7 +164,7 @@ describe('Save', () => {
     expect(await app.saveEditor()).toBe(true)
     expect(app.editorView()).toMatchObject({ dirty: false, canUndo: true, outside: false })
     const written = server().list().themes[0]!
-    expect(fileOf(written.source)).toMatchObject({ name: 'My Signal', accent: '#ff8800' })
+    expect(fileOf(written.source)).toMatchObject({ name: 'Lamp', accent: '#ff8800' })
     app.undo()
     expect(app.editorView()?.dirty).toBe(true)
     app.closeEditor()
@@ -216,7 +243,7 @@ describe('a file somebody else changes meanwhile', () => {
 
   it('closes when the theme is deleted', async () => {
     const app = await open()
-    server().delete({ id: 'my-signal' })
+    server().delete({ id: 'lamp' })
     expect(app.editorView()).toBeUndefined()
     expect(app.themesView().current.dark.id).toBe('syntax')
   })
@@ -228,11 +255,11 @@ describe('Delete', () => {
     app.closeEditor()
     const theme = app.themesView().state.list[0]!
     await app.takeThemeAway(theme)
-    expect(app.themesView()).toMatchObject({ state: { list: [] }, leaving: { id: 'my-signal' } })
+    expect(app.themesView()).toMatchObject({ state: { list: [] }, leaving: { id: 'lamp' } })
     expect(app.themesView().selection.dark).toBe('syntax')
     expect(server().list().themes).toHaveLength(1)
     await app.bringThemeBack()
-    expect(app.themesView().selection.dark).toBe('my-signal')
+    expect(app.themesView().selection.dark).toBe('lamp')
     expect(app.themesView().state.list).toHaveLength(1)
 
     await app.takeThemeAway(theme)

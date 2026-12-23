@@ -22,7 +22,6 @@ vi.mock('../../Settings', async () => (await import('./settings.test-support')).
 let page: HTMLDivElement
 let root: Root
 const onAsk = vi.fn()
-const onDeleted = vi.fn()
 
 beforeAll(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -32,10 +31,11 @@ beforeAll(() => {
 beforeEach(() => {
   line.host?.reset()
   onAsk.mockClear()
-  onDeleted.mockClear()
   localStorage.clear()
   localStorage.setItem('yolren.theme', 'dark')
   page = document.createElement('div')
+  // Menus open in the app’s own frame.
+  page.className = 'nd'
   document.body.append(page)
   root = createRoot(page)
 })
@@ -44,7 +44,7 @@ afterEach(() => {
   page.remove()
 })
 
-async function open(from = 'signal') {
+async function open(from = 'signal', { saved = true } = {}) {
   vi.resetModules()
   const look = await import('../../theme')
   const store = await import('./store')
@@ -53,8 +53,9 @@ async function open(from = 'signal') {
   look.startTheme()
   store.startThemes()
   await act(async () => {
-    root.render(<ThemeEditor onAsk={onAsk} onDeleted={onDeleted} />)
+    root.render(<ThemeEditor onAsk={onAsk} />)
     await editor.makeOwnTheme((await store.themeById(from))!)
+    if (saved) await editor.saveEditor()
   })
   return { ...look, ...store, ...editor }
 }
@@ -96,17 +97,22 @@ describe('the editor', () => {
       ),
     )
     await press(button('Save'))
-    expect(written()).toMatchObject({ name: 'Deep wood', accent: '#ff8800', corners: 0.5 })
+    expect(written()).toMatchObject({
+      name: 'Deep wood',
+      dark: { accent: '#ff8800' },
+      corners: 0.5,
+    })
     expect(button('Save').disabled).toBe(true)
   })
 
   it('takes a colour as it is typed only once it is whole', async () => {
     const app = await open()
-    const before = app.editorView()!.file['accent']
+    const accent = () => app.editorView()!.theme.sides.dark!.accent
+    const before = accent()
     for (const part of ['#', '#ff', '#ff8', '#ff88']) await type('Accent colour', part)
-    expect(app.editorView()!.file['accent']).toBe(before)
+    expect(accent()).toBe(before)
     await type('Accent colour', 'ff8800')
-    expect(app.editorView()!.file['accent']).toBe('#ff8800')
+    expect(accent()).toBe('#ff8800')
   })
 
   it('undoes and redoes with its buttons and with the keys', async () => {
@@ -136,28 +142,79 @@ describe('the editor', () => {
     const app = await open()
     await type('Accent colour', '#ff8800')
     await press(button('Close'))
-    expect(page.textContent).toContain('Keep your changes?')
+    expect(page.textContent).toContain('Save your changes?')
     await key({ key: 'Escape' })
-    expect(page.textContent).not.toContain('Keep your changes?')
+    expect(page.textContent).not.toContain('Save your changes?')
     await press(button('Close'))
     await press(button('Discard'))
     expect(app.editorView()).toBeUndefined()
-    expect(written()).not.toMatchObject({ accent: '#ff8800' })
+    expect(written()).not.toMatchObject({ dark: { accent: '#ff8800' } })
+  })
+
+  it('keeps nothing of a new theme that is not saved, and brings back what was on', async () => {
+    const app = await open('pines', { saved: false })
+    expect(page.textContent).toContain('New, not saved yet')
+    expect(button('Save').disabled).toBe(false)
+    await press(button('Close'))
+    expect(page.textContent).toContain('Keep “My Pines”?')
+    await press(button('Discard'))
+    expect(app.editorView()).toBeUndefined()
+    expect(line.host!.themes().list().themes).toEqual([])
+    expect(app.themesView().current.dark.id).toBe('syntax')
+  })
+
+  it('starts a copy of the app’s own look with a wallpaper', async () => {
+    const app = await open('syntax', { saved: false })
+    expect(app.editorView()!.theme.sides.dark?.wallpaper).toMatchObject({ program: 'signal.glsl' })
+    expect(app.editorView()!.canUndo).toBe(false)
+  })
+
+  it('puts a chat beside itself for what is seen in one, until the person turns the page', async () => {
+    const app = await open()
+    expect(app.editorView()!.scene).toBe('start')
+    await type('Page colour', '#101820')
+    expect(app.editorView()!.scene).toBe('start')
+    await type('Accent colour', '#ff8800')
+    expect(app.editorView()!.scene).toBe('chat')
+    act(() => app.turnToScene('start'))
+    await type('Accent colour', '#ff8811')
+    expect(app.editorView()!.scene).toBe('start')
+  })
+
+  it('sets a colour the theme works out, and gives it back', async () => {
+    const app = await open()
+    await type('Sidebar colour', '#331122')
+    expect(app.editorView()!.theme.sides.dark?.colours['sidebar']).toBe('#331122')
+    await press(button('Sidebar'))
+    await press(button('Back to default'))
+    expect(app.editorView()!.theme.sides.dark?.colours['sidebar']).toBeUndefined()
+  })
+
+  it('takes the colours of the wallpaper in one step', async () => {
+    const app = await open()
+    await press(button('Dahlia'))
+    const before = app.editorView()!.theme.sides.dark!.base
+    await press(button('Use its colours'))
+    const model = app.themesView().current.dark
+    expect(model.sides.dark!.base).not.toBe(before)
+    expect(button('Use its colours')).toBeUndefined()
+    await press(button('Undo'))
+    expect(app.editorView()!.theme.sides.dark!.base).toBe(before)
   })
 
   it('has the file written before an agent is asked about it', async () => {
     await open()
     await type('Accent colour', '#ff8800')
     await press(button('Ask an agent'))
-    expect(written()).toMatchObject({ accent: '#ff8800' })
-    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('“My Signal” (its id is my-signal)'))
+    expect(written()).toMatchObject({ dark: { accent: '#ff8800' } })
+    expect(onAsk).toHaveBeenCalledWith(expect.stringContaining('“My Signal”'))
   })
 
-  it('deletes the theme and says where Undo is', async () => {
+  it('deletes the theme from its menu; it can come back', async () => {
     const app = await open()
-    await press(button('Delete'))
+    await press(button('More'))
+    await press([...document.querySelectorAll<HTMLElement>('[role="option"]')].at(-1)!)
     expect(app.editorView()).toBeUndefined()
     expect(app.themesView().leaving?.id).toBe('my-signal')
-    expect(onDeleted).toHaveBeenCalled()
   })
 })

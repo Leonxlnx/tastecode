@@ -129,6 +129,7 @@ import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
 import { useEditing } from '../features/themes/editor'
+import { LeavingTheme } from '../features/themes/LeavingTheme'
 import { addWords } from '../chat/refill'
 import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
@@ -171,6 +172,7 @@ const railFade = (open: number) => {
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
 const ThemeEditor = lazy(() => import('../features/themes/ThemeEditor'))
+const ThemeSample = lazy(() => import('../features/themes/ThemeSample'))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
 const Waiting = lazy(() =>
   import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
@@ -1212,6 +1214,11 @@ export function NewDesign() {
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <HomeLine />}
+              {tab.page === 'new-chat' && editing && (
+                <Suspense fallback={null}>
+                  <ThemeSample />
+                </Suspense>
+              )}
               {tab.page === 'new-chat' && (
                 <Composer draft={tab.draft} visible={on} onSent={(sent) => turn(`chat:${sent}`)} />
               )}
@@ -1390,7 +1397,7 @@ export function NewDesign() {
       </button>
       {editing && (
         <Suspense fallback={null}>
-          <ThemeEditor onAsk={askAgent} onDeleted={() => openSettings('appearance')} />
+          <ThemeEditor onAsk={askAgent} />
         </Suspense>
       )}
       <WindowControls />
@@ -1443,12 +1450,12 @@ export function NewDesign() {
       )}
       <MessageIndexHost />
       <FeedbackSheet />
+      <LeavingTheme />
     </div>
   )
 }
 
 /** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
 function BehindChat() {
-  const backdrop = useBackdrop()
-  return backdrop.source === 'gradient' && backdrop.behindChats ? <ChatBackdrop /> : null
+  return useBackdrop().behindChats ? <ChatBackdrop /> : null
 }

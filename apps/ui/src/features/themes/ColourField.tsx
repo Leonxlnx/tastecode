@@ -1,9 +1,19 @@
 /**
  * One colour of a theme: its name, a swatch and its value, which can be typed. Opened, a plane for
- * how light and how strong it is and a strip for the hue. Whatever moves is in the app at once.
+ * how light and how strong it is and a strip for the hue, beside the panel, so nothing in it moves.
+ * Whatever is chosen is in the app at once.
  */
 import { hex, parseColour } from '@harness/themes'
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
 
 /** Hue 0-360, the rest 0-1. The hue is kept beside the colour: a grey has none of its own. */
 type Hsv = { h: number; s: number; v: number }
@@ -33,17 +43,34 @@ export function ColourField({
   open,
   onOpen,
   onChange,
+  onClear,
 }: {
   label: string
   value: string
-  note?: string | undefined
+  note?: ReactNode
   open: boolean
   onOpen: (open: boolean) => void
   onChange: (colour: string) => void
+  /** Gives the colour back to the theme, which works it out; only for one somebody set. */
+  onClear?: (() => void) | undefined
 }) {
   const [typed, setTyped] = useState<string>()
+  const field = useRef<HTMLDivElement>(null)
+  const close = useRef(onOpen)
+  useEffect(() => {
+    close.current = onOpen
+  })
+  // A press anywhere else puts the picker away; on another colour, that one opens.
+  useEffect(() => {
+    if (!open) return
+    const press = (e: globalThis.PointerEvent) => {
+      if (!field.current?.contains(e.target as Node)) close.current(false)
+    }
+    document.addEventListener('pointerdown', press, true)
+    return () => document.removeEventListener('pointerdown', press, true)
+  }, [open])
   return (
-    <div className="yl-col" data-open={open || undefined}>
+    <div ref={field} className="yl-col" data-open={open || undefined}>
       <div className="yl-col__row">
         <button
           type="button"
@@ -78,8 +105,42 @@ export function ColourField({
           }}
         />
       </div>
-      {open && <Picker label={label} value={value} onChange={onChange} />}
+      {open && (
+        <Beside anchor={field}>
+          <Picker label={label} value={value} onChange={onChange} />
+          {onClear && (
+            <button type="button" className="yl-set__btn" data-soft="" onClick={onClear}>
+              Back to default
+            </button>
+          )}
+        </Beside>
+      )}
       {note && <p className="yl-col__note">{note}</p>}
+    </div>
+  )
+}
+
+/** A card at the panel's left edge, as high as its colour and whole inside the window. */
+function Beside({
+  anchor,
+  children,
+}: {
+  anchor: { current: HTMLElement | null }
+  children: ReactNode
+}) {
+  const card = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const at = card.current
+    const row = anchor.current?.getBoundingClientRect()
+    if (!at || !row) return
+    at.showPopover()
+    const panel = anchor.current?.closest('.yl-tune')?.getBoundingClientRect() ?? row
+    at.style.left = `${Math.max(8, panel.left - at.offsetWidth - 10)}px`
+    at.style.top = `${Math.max(8, Math.min(row.top - 12, innerHeight - at.offsetHeight - 8))}px`
+  }, [anchor])
+  return (
+    <div ref={card} popover="manual" className="yl-col__beside">
+      {children}
     </div>
   )
 }

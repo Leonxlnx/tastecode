@@ -3,20 +3,25 @@
  * `previewTheme`) and kept nowhere until it is saved. Outside React; ThemeEditor.tsx is what the person
  * sees of it.
  */
-import type { Theme, ThemePicture } from '@harness/contracts'
-import { isBuiltInTheme, namedFiles, readTheme } from '@harness/themes'
+import type { Theme, ThemePicture, ThemeSelection } from '@harness/contracts'
+import { builtInTheme, isBuiltInTheme, namedFiles, readTheme } from '@harness/themes'
 import { useSyncExternalStore } from 'react'
 import { holdLook, shownLook, type Look } from '../../theme'
-import { fileOf, withBothLooks, type ThemeFile } from './file'
+import { fileOf, wallpaperIn, withBothLooks, withWallpaper, type ThemeFile } from './file'
 import {
   chooseTheme,
+  deleteTheme,
   duplicateTheme,
   forgetSliders,
   onThemes,
   previewTheme,
+  restoreSelection,
   saveTheme,
   themesView,
 } from './store'
+
+/** What stands beside the editor: the New chat page, or a chat and code made up to look at. */
+export type Scene = 'start' | 'chat' | 'code'
 
 /** One state of the theme. A step is never changed, only followed by another. */
 export type Step = {
@@ -38,6 +43,9 @@ export type EditorView = {
   /** As it was when it was opened: its own wallpaper stays within reach. */
   first: Theme
   file: ThemeFile
+  scene: Scene
+  /** Made just now and not saved yet: closed without saving, nothing of it stays. */
+  fresh: boolean
   dirty: boolean
   canUndo: boolean
   canRedo: boolean
@@ -66,6 +74,11 @@ type Open = {
   rest: ReturnType<typeof setTimeout> | undefined
   rested: Theme
   first: Theme
+  scene: Scene
+  /** The person turned to a scene, so changes no longer do. */
+  sceneChosen: boolean
+  /** For a new theme, what was chosen before it was made. */
+  fresh: ThemeSelection | undefined
   busy: boolean
   failed: string | undefined
   outside: boolean
@@ -153,7 +166,9 @@ function tell(theme = view?.theme) {
           rested: open.rested,
           first: open.first,
           file: open.steps[open.at]!.file,
-          dirty: open.steps[open.at] !== open.saved,
+          scene: open.scene,
+          fresh: open.fresh !== undefined,
+          dirty: open.fresh !== undefined || open.steps[open.at] !== open.saved,
           canUndo: open.at > 0,
           canRedo: open.at < open.steps.length - 1,
           busy: open.busy,
@@ -207,6 +222,9 @@ export async function editTheme(theme: Theme): Promise<void> {
     rest: undefined,
     rested: theme,
     first: theme,
+    scene: 'start',
+    sceneChosen: false,
+    fresh: undefined,
     busy: false,
     failed: undefined,
     outside: false,
@@ -225,10 +243,59 @@ export function freeName(from: string, names: readonly string[]): string {
   }
 }
 
-/** A copy of a theme, put on and opened beside the app. */
+/** The wallpaper of a new theme whose model has none. */
+const FIRST_WALLPAPER = 'signal'
+
+/** A copy of a theme, put on and opened beside the app; it stays only once it is saved. */
 export async function makeOwnTheme(from: Theme): Promise<void> {
-  const names = themesView().state.list.map((theme) => theme.name)
+  const { state, selection } = themesView()
+  const names = state.list.map((theme) => theme.name)
   await editTheme(await duplicateTheme(from.id, freeName(from.name, names)))
+  if (!open) return
+  open.fresh = selection
+  const step = open.steps[0]!
+  if (Object.values(open.first.sides).some((side) => side?.wallpaper)) return tell()
+  // Something to look at from the start: a wallpaper in the colours it has.
+  const model = builtInTheme(FIRST_WALLPAPER)
+  if (model) open.steps = [{ ...step, ...wallpaperOf(model, step, open.first) }]
+  show()
+}
+
+/** The wallpaper one of the app's themes has, under every look of another theme. */
+function wallpaperOf(from: Theme, step: Step, theme: Theme): Partial<Step> {
+  const source = fileOf(from.source)
+  const program = Object.values(from.programs)[0]
+  if (!source || program === undefined) return {}
+  const name = `${from.id}.glsl`
+  return {
+    file: withWallpaper(
+      step.file,
+      (['dark', 'light'] as const).filter((look) => theme.sides[look]),
+      (look) => {
+        // Its still colour was made for its own page; without one it is this page's.
+        const { still: _still, ...rest } = wallpaperIn(source, look) ?? {}
+        return { ...rest, program: name }
+      },
+    ),
+    programs: { ...step.programs, [name]: program },
+  }
+}
+export const takeWallpaper = (from: Theme) =>
+  change((step, theme) => wallpaperOf(from, step, theme))
+
+/** Turns to a scene; `forChange`: because something was changed that shows there. */
+export function turnToScene(scene: Scene, forChange = false) {
+  if (!open || open.scene === scene || (forChange && open.sceneChosen)) return
+  open.scene = scene
+  open.sceneChosen ||= !forChange
+  tell()
+}
+
+/** Shows a change that is only pointed at, or with nothing the theme as it stands. */
+export function tryOn(make?: (step: Step) => Partial<Step>) {
+  if (!open) return
+  const step = { ...open.steps[open.at]!, ...make?.(open.steps[open.at]!) }
+  preview(read(open, step), step.blobs)
 }
 
 /** The themes the server knows moved: the one that is open may have been edited elsewhere. */
@@ -363,6 +430,7 @@ export async function saveEditor(): Promise<boolean> {
     })
     forgetSliders(at.id)
     at.saved = step
+    at.fresh = undefined
     at.known = filesOf(theme)
     at.outside = false
     return true
@@ -383,6 +451,14 @@ function end() {
   clearTimeout(open.rest)
   open.off()
   open = undefined
+}
+/** Closes it and keeps nothing that was not saved, a new theme not at all. */
+export async function discardEditor(): Promise<void> {
+  const made = open?.fresh && { id: open.id, before: open.fresh }
+  closeEditor()
+  if (!made) return
+  await restoreSelection(made.before)
+  await deleteTheme(made.id)
 }
 /** Closes it. What was not saved is gone: the page asks before (ThemeEditor.tsx). */
 export function closeEditor() {

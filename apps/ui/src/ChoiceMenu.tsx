@@ -21,7 +21,9 @@ export type Choice = {
   id: string
   label: string
   detail?: string
-  icon: ReactNode
+  icon?: ReactNode
+  /** The label is set in this font, a size larger: a list of fonts. */
+  font?: string
   note?: ReactNode
   end?: ReactNode
   on?: boolean
@@ -92,6 +94,7 @@ export function ChoiceMenu({
   heading,
   numbered: numberedIn,
   hint: hintIn,
+  onPoint,
   onPick,
   onCreate,
   onClose,
@@ -115,6 +118,8 @@ export function ChoiceMenu({
   /** One line under the rows with the description of the row pointed at (else the chosen one),
       instead of a second line on every row. */
   hint?: boolean
+  /** The choice pointed at or reached with the keys, or none; `null` again once it closes. */
+  onPoint?: (id: string | null) => void
   onPick: (id: string) => void
   onCreate?: (name: string) => void
   onClose: (returnFocus: boolean) => void
@@ -220,6 +225,14 @@ export function ChoiceMenu({
     const next = keepInside(place, unfoldedHeight(box), innerHeight)
     setFit(next === place ? null : next)
   }, [unfolded, place])
+
+  const pointed = useRef(onPoint)
+  useEffect(() => {
+    pointed.current = onPoint
+  })
+  useEffect(() => {
+    pointed.current?.(open && active?.startsWith('choice:') ? active.slice('choice:'.length) : null)
+  }, [open, active])
 
   useEffect(() => {
     if (!open || !place) return
@@ -458,14 +471,21 @@ export function ChoiceMenu({
                   aria-description={hint ? choice.detail : undefined}
                   onClick={() => pick({ key, kind: 'choice', choice }, false)}
                 >
-                  <span className="yl-dd__icon">{choice.icon}</span>
+                  {choice.icon !== undefined && <span className="yl-dd__icon">{choice.icon}</span>}
                   {twoLine && choice.detail ? (
                     <span className="yl-dd__text">
                       <span className="yl-dd__label">{choice.label}</span>
                       <span className="yl-dd__detail">{choice.detail}</span>
                     </span>
                   ) : (
-                    <span className="yl-dd__label">
+                    <span
+                      className="yl-dd__label"
+                      style={
+                        choice.font
+                          ? { fontFamily: `"${choice.font}"`, fontSize: 15, paddingLeft: 4 }
+                          : undefined
+                      }
+                    >
                       {choice.label}
                       {choice.note}
                     </span>

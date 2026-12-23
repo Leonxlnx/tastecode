@@ -3,39 +3,41 @@
  * the wallpaper, for each look. The window next to it is the preview: everything is in it while it
  * is dragged (editor.ts), and nothing is kept until Save.
  */
-import type { Theme, ThemeSlider } from '@harness/contracts'
-import { builtInThemes, paintOf, parseColour, hex } from '@harness/themes'
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react'
+import type { Theme, ThemeSide } from '@harness/contracts'
+import { builtInThemes, paintOf, parseColour, hex, type ColourName } from '@harness/themes'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
-import { PhotoIcon, TrashIcon } from '../../icons'
+import { FileIcon, MoreIcon, PencilIcon, PhotoIcon, TrashIcon } from '../../icons'
 import { ChevronIcon, CloseIcon } from '../../pages/NavIcons'
 import { Segments } from '../../Settings'
 import { holdLook, type Look } from '../../theme'
 import { Tip } from '../../Tip'
 import { PICTURE_TYPES, PictureError, preparePicture } from '../backdrop/picture'
+import { inWords, Range, type RangeValue } from '../backdrop/Range'
 import { ColourField } from './ColourField'
 import {
   change,
   closeEditor,
+  discardEditor,
   endGroup,
   redo,
   saveEditor,
   takeOutside,
+  takeWallpaper,
+  tryOn,
   turnTo,
+  turnToScene,
   undo,
   useEditor,
   type EditorView,
 } from './editor'
 import {
   fileOf,
+  isRow,
+  valueOf,
   wallpaperIn,
+  withColour,
+  withColours,
   withCorners,
   withFont,
   withSeed,
@@ -47,7 +49,9 @@ import {
 import { fontsHere } from './fonts'
 import { takeThemeAway, useShownLook, useTheme } from './index'
 import { openThemeFile } from './open'
+import { coloursOfPicture } from './picture-colours'
 import { problemSentence } from './problems'
+import { themePicture } from './store'
 import { WallpaperPicture } from './ThemePicture'
 import '../../styles/features/themes.css'
 
@@ -60,34 +64,32 @@ const SEEDS = [
   { seed: 'text', label: 'Text' },
   { seed: 'accent', label: 'Accent' },
 ] as const satisfies readonly { seed: Seed; label: string }[]
+/** The colours a theme works out itself that somebody may want to set; the rest is in its file. */
+const MORE = [
+  { name: 'sidebar', label: 'Sidebar', scene: 'chat' },
+  { name: 'bubble', label: 'Your messages', scene: 'chat' },
+  { name: 'code-keyword', label: 'Code, words', scene: 'code' },
+  { name: 'code-string', label: 'Code, texts', scene: 'code' },
+  { name: 'code-number', label: 'Code, numbers', scene: 'code' },
+  { name: 'code-type', label: 'Code, names', scene: 'code' },
+] as const satisfies readonly { name: ColourName; label: string; scene: 'chat' | 'code' }[]
 
 export default function Editor({
   onAsk,
-  onDeleted,
 }: {
   /** Starts a chat with these words in its box. */
   onAsk: (words: string) => void
-  /** The theme is gone: where Undo is should come up. */
-  onDeleted: () => void
 }) {
   const view = useEditor()
-  return view ? <Panel key={view.id} view={view} onAsk={onAsk} onDeleted={onDeleted} /> : null
+  return view ? <Panel key={view.id} view={view} onAsk={onAsk} /> : null
 }
 
-function Panel({
-  view,
-  onAsk,
-  onDeleted,
-}: {
-  view: EditorView
-  onAsk: (words: string) => void
-  onDeleted: () => void
-}) {
+function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => void }) {
   const { theme, file } = view
   const kept = useTheme(view.id)
   const shown = useShownLook()
   const look: Look = theme.sides[shown] ? shown : theme.sides.dark ? 'dark' : 'light'
-  const [picking, setPicking] = useState<Seed>()
+  const [picking, setPicking] = useState<string>()
   const [leaving, setLeaving] = useState(false)
   const panel = useRef<HTMLElement>(null)
 
@@ -95,7 +97,13 @@ function Panel({
   useEffect(() => {
     if (look !== shown) holdLook(look)
   }, [look, shown])
-  useEffect(() => panel.current?.focus({ preventScroll: true }), [])
+  // A new theme is named first; its name is there to be typed over.
+  const startsNew = useRef(view.fresh)
+  useEffect(() => {
+    const name = startsNew.current && panel.current?.querySelector<HTMLInputElement>('input')
+    if (name) name.select()
+    else panel.current?.focus({ preventScroll: true })
+  }, [])
 
   const close = () => {
     if (view.dirty) setLeaving(true)
@@ -123,10 +131,16 @@ function Panel({
   }
 
   const side = theme.sides[look]
+  const paint = paintOf(theme, look)
+  const own = valueOf(file, look, 'colors')
   const problem = problemSentence(
     theme,
     theme.problems.filter((one) => one.kind === 'error'),
   )
+  const field = (id: string) => ({
+    open: picking === `${look} ${id}`,
+    onOpen: (on: boolean) => setPicking(on ? `${look} ${id}` : undefined),
+  })
   return (
     <aside
       ref={panel}
@@ -154,6 +168,36 @@ function Panel({
           <Tip label="Close" keys="Esc" end />
         </button>
       </header>
+      <p className="yl-tune__state" role="status">
+        {view.fresh ? 'New, not saved yet' : view.dirty ? 'Changes not saved yet' : 'Saved'}
+      </p>
+
+      {leaving && view.dirty && (
+        <div
+          className="yl-tune__leave"
+          role="dialog"
+          aria-label={view.fresh ? 'Keep this theme?' : 'Save your changes?'}
+        >
+          <p>{view.fresh ? `Keep “${theme.name}”?` : 'Save your changes?'}</p>
+          <button
+            type="button"
+            className="yl-set__btn"
+            data-ink=""
+            // eslint-disable-next-line jsx-a11y/no-autofocus
+            autoFocus
+            disabled={view.busy}
+            onClick={() => void saveEditor().then((ok) => ok && closeEditor())}
+          >
+            Save
+          </button>
+          <button type="button" className="yl-set__btn" onClick={() => void discardEditor()}>
+            Discard
+          </button>
+          <button type="button" className="yl-set__btn" onClick={() => setLeaving(false)}>
+            Keep editing
+          </button>
+        </div>
+      )}
 
       <div className="yl-tune__body">
         <Segments<Look>
@@ -173,14 +217,47 @@ function Panel({
                 key={`${look} ${seed}`}
                 label={label}
                 value={side[seed]}
-                note={moved(theme, look, seed)}
-                open={picking === seed}
-                onOpen={(on) => setPicking(on ? seed : undefined)}
-                onChange={(colour) =>
+                note={<Moved theme={theme} look={look} seed={seed} />}
+                {...field(seed)}
+                onChange={(colour) => {
+                  if (seed !== 'base') turnToScene('chat', true)
                   change((step) => ({ file: withSeed(step.file, look, seed, colour) }), seed)
-                }
+                }}
               />
             ))}
+            <details className="yl-tune__more">
+              <summary>
+                <span>More colours</span>
+                <ChevronIcon size={12} />
+              </summary>
+              {paint &&
+                MORE.map(({ name, label, scene }) => {
+                  const set = isRow(own) && own[name] !== undefined
+                  return (
+                    <ColourField
+                      key={`${look} ${name}`}
+                      label={label}
+                      value={hex({ ...parseColour(paint.colours[name])!, a: 1 })}
+                      {...field(name)}
+                      onChange={(colour) => {
+                        turnToScene(scene, true)
+                        change(
+                          (step) => ({ file: withColour(step.file, look, name, colour) }),
+                          name,
+                        )
+                      }}
+                      onClear={
+                        set
+                          ? () =>
+                              change((step) => ({
+                                file: withColour(step.file, look, name, undefined),
+                              }))
+                          : undefined
+                      }
+                    />
+                  )
+                })}
+            </details>
           </section>
         )}
 
@@ -191,6 +268,7 @@ function Panel({
             min={0}
             max={2}
             step={0.05}
+            first={1}
             said={(value) => (value === 0 ? 'Square' : `${Math.round(value * 100)} %`)}
             onChange={(value) =>
               change((step) => ({ file: withCorners(step.file, value) }), 'corners')
@@ -217,81 +295,83 @@ function Panel({
             {view.failed ?? problem?.text}
           </p>
         )}
-        {leaving && view.dirty ? (
-          <div className="yl-tune__ask" role="group" aria-label="Keep your changes?">
-            <span>Keep your changes?</span>
-            <button type="button" className="yl-set__btn" onClick={closeEditor}>
-              Discard
-            </button>
-            <button
-              type="button"
-              className="yl-set__btn"
-              data-ink=""
-              // eslint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
-              disabled={view.busy}
-              onClick={() => void saveEditor().then((ok) => ok && closeEditor())}
-            >
-              Save
-            </button>
-          </div>
-        ) : (
-          <div className="yl-tune__ask">
-            <button
-              type="button"
-              className="yl-set__btn yl-tipped"
-              data-icon=""
-              aria-label="Delete"
-              disabled={!kept}
-              onClick={() => {
-                if (!kept) return
-                closeEditor()
-                void takeThemeAway(kept)
-                onDeleted()
-              }}
-            >
-              <TrashIcon size={15} />
-              <Tip label="Delete" above />
-            </button>
-            <button
-              type="button"
-              className="yl-set__btn"
-              onClick={() =>
-                void saved().then((ok) => {
-                  if (ok && kept) void openThemeFile(kept)
-                })
-              }
-            >
-              Open file
-            </button>
-            <button
-              type="button"
-              className="yl-set__btn"
-              onClick={() =>
-                void saved().then((ok) => {
-                  if (ok)
-                    onAsk(
-                      `Help me with my theme “${theme.name}” (its id is ${view.id}). I would like it to `,
-                    )
-                })
-              }
-            >
-              Ask an agent
-            </button>
-            <span className="yl-tune__gap" />
-            <button
-              type="button"
-              className="yl-set__btn"
-              data-ink=""
-              disabled={!view.dirty || view.busy}
-              onClick={() => void saveEditor()}
-            >
-              Save
-            </button>
-          </div>
-        )}
+        <div className="yl-tune__ask">
+          <button
+            type="button"
+            className="yl-set__btn"
+            onClick={() =>
+              void saved().then((ok) => {
+                if (ok) onAsk(`Help me with my theme “${theme.name}”. I would like it to `)
+              })
+            }
+          >
+            Ask an agent
+          </button>
+          <More
+            onOpen={() =>
+              void saved().then((ok) => {
+                if (ok && kept) void openThemeFile(kept)
+              })
+            }
+            onDelete={() => {
+              if (view.fresh) return void discardEditor()
+              if (!kept) return
+              closeEditor()
+              void takeThemeAway(kept)
+            }}
+          />
+          <span className="yl-tune__gap" />
+          <button
+            type="button"
+            className="yl-set__btn"
+            data-ink=""
+            disabled={!view.dirty || view.busy}
+            onClick={() => void saveEditor()}
+          >
+            Save
+          </button>
+        </div>
       </footer>
     </aside>
+  )
+}
+
+/** What is needed once in a while, out of the way of Save. */
+function More({ onOpen, onDelete }: { onOpen: () => void; onDelete: () => void }) {
+  const [menu, setMenu] = useState<{ open: boolean; keys: boolean }>()
+  const anchor = useRef<HTMLButtonElement>(null)
+  const ways = [
+    { id: 'open', label: 'Open file', icon: <FileIcon />, run: onOpen },
+    { id: 'delete', label: 'Delete', icon: <TrashIcon />, run: onDelete },
+  ]
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        className="yl-set__btn"
+        data-icon=""
+        aria-label="More"
+        aria-haspopup="menu"
+        aria-expanded={menu?.open ?? false}
+        onClick={(e) => setMenu({ open: true, keys: e.detail === 0 })}
+      >
+        <MoreIcon size={14} />
+      </button>
+      {menu && (
+        <ChoiceMenu
+          open={menu.open}
+          fromKeys={menu.keys}
+          anchor={anchor}
+          label="More"
+          width={168}
+          choices={ways}
+          value=""
+          onPick={(id) => ways.find((way) => way.id === id)?.run()}
+          onClose={() => setMenu((was) => was && { ...was, open: false })}
+        />
+      )}
+    </>
   )
 }
 
@@ -299,30 +379,43 @@ function Panel({
 function NameField({ name, written }: { name: string; written: unknown }) {
   const text = typeof written === 'string' ? written : name
   return (
-    <input
-      className="yl-tune__name"
-      aria-label="Name"
-      value={text}
-      maxLength={60}
-      spellCheck={false}
-      autoComplete="off"
-      onChange={(e) => {
-        const next = e.currentTarget.value
-        change((step) => ({ file: { ...step.file, name: next } }), 'name')
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur()
-      }}
-    />
+    <label className="yl-tune__name">
+      <input
+        aria-label="Name"
+        value={text}
+        maxLength={60}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(e) => {
+          const next = e.currentTarget.value
+          change((step) => ({ file: { ...step.file, name: next } }), 'name')
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+        }}
+      />
+      <PencilIcon size={13} />
+    </label>
   )
 }
 
-/** Why a colour looks a little different from the one chosen: words have to be readable on it. */
-function moved(theme: Theme, look: Look, seed: Seed): string | undefined {
+/** A colour that could not be read as it was chosen is drawn a little different: which, and a way to take that one. */
+function Moved({ theme, look, seed }: { theme: Theme; look: Look; seed: Seed }) {
   const chosen = parseColour(theme.sides[look]?.[seed])
   const drawn = parseColour(paintOf(theme, look)?.colours[seed])
-  if (!chosen || !drawn || hex({ ...drawn, a: 1 }) === hex(chosen)) return undefined
-  return `Shown as ${hex({ ...drawn, a: 1 })}, so it can be read.`
+  const now = drawn && hex({ ...drawn, a: 1 })
+  if (!chosen || !now || now === hex(chosen)) return null
+  return (
+    <>
+      {`Hard to read here, so it is shown as ${now}. `}
+      <button
+        type="button"
+        onClick={() => change((step) => ({ file: withSeed(step.file, look, seed, now) }))}
+      >
+        Use that
+      </button>
+    </>
+  )
 }
 
 function Tool({
@@ -366,35 +459,26 @@ function Tool({
 
 function Slide({
   label,
-  value,
-  min,
-  max,
-  step,
   said,
+  first,
   onChange,
-}: Pick<ThemeSlider, 'label' | 'value' | 'min' | 'max' | 'step'> & {
+  ...at
+}: RangeValue & {
+  label: string
+  first?: number | undefined
   said?: (value: number) => string
   onChange: (value: number) => void
 }) {
   return (
-    <label className="yl-tune__row yl-bg__slide">
+    <div className="yl-tune__row yl-bg__slide">
       <span>{label}</span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        aria-label={label}
-        aria-valuetext={said?.(value)}
-        style={{ '--yl-slide': (value - min) / (max - min) } as CSSProperties}
-        onChange={(e) => onChange(Number(e.currentTarget.value))}
-      />
-    </label>
+      <Range {...at} label={label} first={first} onChange={onChange} />
+      <span className="yl-bg__value">{said?.(at.value) ?? inWords(at)}</span>
+    </div>
   )
 }
 
-/** A font of this computer, or the app's own. */
+/** A font of this computer, or the app's own. The one pointed at is tried on the whole window. */
 function FontRow({
   kind,
   label,
@@ -409,13 +493,10 @@ function FontRow({
   const fonts = fontsHere(kind)
   const mine = name && !fonts.some((one) => one.name === name) ? [{ name, label: name }] : []
   const choices: Choice[] = [
-    { id: '', label: 'The app’s own', icon: <Letters /> },
-    ...[...mine, ...fonts].map((one) => ({
-      id: one.name,
-      label: one.label,
-      icon: <Letters font={one.name} />,
-    })),
+    { id: '', label: 'Default', font: kind === 'code' ? 'Geist Mono Variable' : 'Inter Variable' },
+    ...[...mine, ...fonts].map((one) => ({ id: one.name, label: one.label, font: one.name })),
   ]
+  const chosen = choices.find((one) => one.id === (name ?? ''))
   return (
     <div className="yl-tune__row">
       <span>{label}</span>
@@ -423,12 +504,14 @@ function FontRow({
         ref={anchor}
         type="button"
         className="yl-tune__pick"
-        aria-label={`${label}: ${choices.find((one) => one.id === (name ?? ''))?.label ?? ''}`}
+        aria-label={`${label}: ${chosen?.label ?? ''}`}
         aria-haspopup="dialog"
         aria-expanded={menu?.open ?? false}
         onClick={(e) => setMenu({ open: true, keys: e.detail === 0 })}
       >
-        <span>{choices.find((one) => one.id === (name ?? ''))?.label}</span>
+        <span style={chosen?.font ? { fontFamily: `"${chosen.font}"` } : undefined}>
+          {chosen?.label}
+        </span>
         <ChevronIcon size={12} />
       </button>
       {menu && (
@@ -441,18 +524,23 @@ function FontRow({
           choices={choices}
           value={name ?? ''}
           {...(choices.length > 8 ? { search: 'Search fonts' } : {})}
-          onPick={(id) => change((step) => ({ file: withFont(step.file, kind, id || undefined) }))}
+          onPoint={(id) =>
+            tryOn(
+              id === null
+                ? undefined
+                : (step) => ({ file: withFont(step.file, kind, id || undefined) }),
+            )
+          }
+          onPick={(id) => {
+            turnToScene(kind === 'code' ? 'code' : 'chat', true)
+            change((step) => ({ file: withFont(step.file, kind, id || undefined) }))
+          }}
           onClose={() => setMenu((was) => was && { ...was, open: false })}
         />
       )}
     </div>
   )
 }
-const Letters = ({ font }: { font?: string }) => (
-  <span className="yl-tune__letters" style={font ? { fontFamily: `"${font}"` } : undefined}>
-    Ag
-  </span>
-)
 
 // ── the wallpaper ──
 
@@ -497,20 +585,6 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
   const its = own(first)
   const now = own(theme)
 
-  const take = (from: Theme) => {
-    const source = fileOf(from.source)
-    const program = programOf(from)
-    if (!source || program === undefined) return
-    const name = `${from.id}.glsl`
-    change((step) => ({
-      file: withWallpaper(step.file, looks, (one) => {
-        // Its still colour was made for its own page; without one it is this page's.
-        const { still: _still, ...rest } = wallpaperIn(source, one) ?? {}
-        return { ...rest, program: name }
-      }),
-      programs: { ...step.programs, [name]: program },
-    }))
-  }
   const back = () => {
     const source = fileOf(first.source)
     if (!source) return
@@ -519,6 +593,11 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
       programs: { ...step.programs, ...first.programs },
       pictures: [...step.pictures, ...first.pictures],
     }))
+  }
+  /** A wallpaper is seen on the New chat page. */
+  const put = (what: () => void) => {
+    turnToScene('start', true)
+    what()
   }
   const plain = () =>
     change((step) => ({
@@ -533,6 +612,7 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
       const blob = blobOf(await preparePicture(chosen))
       const version = `${Date.now()}`
       const name = `picture-${version}.${blob.type === 'image/webp' ? 'webp' : 'png'}`
+      turnToScene('start', true)
       const mimeType = blob.type === 'image/webp' ? 'image/webp' : 'image/png'
       change((step) => ({
         file: withWallpaper(step.file, looks, () => ({ picture: name, shade: 50 })),
@@ -544,15 +624,53 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
     }
   }
 
+  /** The theme of the app whose wallpaper this is, while its colours are not the ones used. */
+  const from = shipped.find((one) => text !== undefined && programOf(one) === text)
+  const model = from?.sides[look]
+  const mine = theme.sides[look]
+  const differs =
+    wallpaper?.kind === 'picture' ||
+    (model && mine && SEEDS.some(({ seed }) => model[seed] !== mine[seed]))
+  /** The colours that go with the wallpaper, for every look, as one step. */
+  const dress = async () => {
+    setFailed(undefined)
+    try {
+      const found: Partial<Record<Look, Pick<ThemeSide, 'base' | 'text' | 'accent' | 'colours'>>> =
+        {}
+      for (const one of looks) {
+        const wall = theme.sides[one]?.wallpaper
+        const theirs = from?.sides[one]
+        if (theirs) found[one] = theirs
+        else if (wall?.kind === 'picture')
+          found[one] = {
+            ...(await coloursOfPicture(await themePicture(theme.id, wall.picture), one)),
+            colours: {},
+          }
+      }
+      change((step) => ({
+        file: looks.reduce((file, one) => {
+          const colours = found[one]
+          return colours ? withColours(file, one, colours) : file
+        }, step.file),
+      }))
+    } catch {
+      setFailed('The colours of that picture could not be read.')
+    }
+  }
+
   return (
     <section className="yl-tune__group" aria-label="Wallpaper">
       <h3 className="yl-tune__title">Wallpaper</h3>
       <div className="yl-walls">
-        <Wall label="Plain" on={!wallpaper || wallpaper.kind === 'colour'} onClick={plain}>
+        <Wall
+          label="Plain"
+          on={!wallpaper || wallpaper.kind === 'colour'}
+          onClick={() => put(plain)}
+        >
           <span className="yl-tp__wall" style={{ background: base }} />
         </Wall>
         {its !== undefined && (
-          <Wall label="Its own" on={now === its} onClick={back}>
+          <Wall label="Its own" on={now === its} onClick={() => put(back)}>
             <WallpaperPicture theme={first} look={first.sides[look] ? look : other(look)} />
           </Wall>
         )}
@@ -564,7 +682,7 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
                 key={from.id}
                 label={from.name}
                 on={text !== undefined && text === programOf(from)}
-                onClick={() => take(from)}
+                onClick={() => put(() => takeWallpaper(from))}
               >
                 {(over) => <WallpaperPicture theme={shown} look={look} moving={over} />}
               </Wall>
@@ -601,29 +719,34 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
           {failed}
         </p>
       )}
+      {differs && (
+        <button type="button" className="yl-set__btn yl-walls__dress" onClick={() => void dress()}>
+          Use its colours
+        </button>
+      )}
       {wallpaper?.kind === 'program' &&
-        wallpaper.sliders.map((slider) => (
+        wallpaper.sliders.map(({ name, label, value, min, max, step }) => (
           <Slide
-            key={slider.name}
-            {...slider}
-            onChange={(value) =>
+            key={name}
+            {...{ label, value, min, max, step }}
+            first={sliderFirst(from ?? first, look, name)}
+            onChange={(next) =>
               change(
                 (step) => ({
-                  file: withWallpaperValue(step.file, look, { slider: slider.name, value }),
+                  file: withWallpaperValue(step.file, look, { slider: name, value: next }),
                 }),
-                `slider ${slider.name}`,
+                `slider ${name}`,
               )
             }
           />
         ))}
       {wallpaper && wallpaper.kind !== 'colour' && (
         <Slide
-          label="Shade"
+          label={look === 'dark' ? 'Darken' : 'Lighten'}
           value={wallpaper.shade}
           min={0}
           max={100}
           step={1}
-          said={(value) => `${value} %`}
           onChange={(shade) =>
             change((step) => ({ file: withWallpaperValue(step.file, look, { shade }) }), 'shade')
           }
@@ -631,6 +754,11 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
       )}
     </section>
   )
+}
+/** Where a slider stands in the theme the wallpaper is from. */
+function sliderFirst(from: Theme, look: Look, name: string): number | undefined {
+  const wall = (from.sides[look] ?? from.sides.dark ?? from.sides.light)?.wallpaper
+  return wall?.kind === 'program' ? wall.sliders.find((one) => one.name === name)?.value : undefined
 }
 const other = (look: Look): Look => (look === 'dark' ? 'light' : 'dark')
 /** The page's policy lets nothing be fetched from a data address, so it is read by hand. */
@@ -661,7 +789,7 @@ function Wall({
       onPointerLeave={() => setOver(false)}
       onClick={onClick}
     >
-      <span className="yl-walls__frame">
+      <span className="yl-walls__frame" title={label}>
         {typeof children === 'function' ? children(over) : children}
       </span>
       <span>{label}</span>
