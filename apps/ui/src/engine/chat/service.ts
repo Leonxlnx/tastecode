@@ -54,7 +54,16 @@ import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror
 import { createQueue } from './queue'
 import { createReview } from './review'
 import type { PlacesService } from './places'
-import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
+import {
+  atRest,
+  renewed,
+  saysState,
+  sending,
+  stopping,
+  summaryOf,
+  track,
+  type Live,
+} from './summary'
 import { createWaiting } from './waiting'
 import {
   ACCOUNT_LATER,
@@ -268,6 +277,11 @@ export function createChatService(deps: {
   const chats = new Map<string, Open>()
   const threads = new Map<string, Open>()
   const lives = new Map<string, Live>()
+  /** Chats whose note in `lives` is from before a reconnect, and how many lists had come then.
+      The first list read after it says how they stand; until then they show as noted, since
+      the rows held are older still (a working chat's row can say it rests). */
+  const missed = new Set<string>()
+  let missedAt = 0
   /** Chats the window made that the server's list doesn't have yet, by the window's id. */
   const fresh = new Map<string, { summary: ChatSummary; thread?: string }>()
   /** Lifecycle changes of ours under way, by chat: an answer that comes after a newer one
@@ -403,6 +417,14 @@ export function createChatService(deps: {
     // and nothing is announced when it ends.
     // Per chat: a change about another chat says nothing new about this one.
     const shown = projects.shownHeard()
+    if (missed.size > 0 && shown > missedAt) {
+      for (const id of missed) {
+        const live = lives.get(id)
+        if (live?.starting || live?.stopping) lives.set(id, renewed(live))
+        else lives.delete(id)
+      }
+      missed.clear()
+    }
     for (const [id, live] of lives)
       if (
         atRest(live) &&
@@ -633,6 +655,11 @@ export function createChatService(deps: {
         read.stale = true
     }
     const waited = waiting.heard(threadId, event)
+    if (missed.has(threadId) && saysState(event)) {
+      missed.delete(threadId)
+      const before = lives.get(threadId)
+      lives.set(threadId, renewed(before, before?.running))
+    }
     const changed = track(lives, threadId, event)
     if (waited && !changed) tellList()
     if (changed) {
@@ -698,14 +725,16 @@ export function createChatService(deps: {
   })
 
   connection.onResync(() => {
-    // What was noted from events may have missed some: the list (read again) says.
-    lives.clear()
+    // What was noted from events may have missed some: the list (read again) says, once it
+    // is here. Telling the window now would show the rows from before the reconnect, and a
+    // chat that works would count as finished.
+    missedAt = projects.heard()
+    for (const id of lives.keys()) missed.add(id)
     // So may what waits: it is read again with the list.
     waiting.clear()
     readForStatus.clear()
     for (const run of reading.values()) run.stale = true
     readWaitingAll()
-    tellList()
     for (const chat of chats.values()) if (chat.thread) void recover(chat)
   })
 

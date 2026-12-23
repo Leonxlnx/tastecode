@@ -2612,6 +2612,78 @@ describe('after a reconnect', () => {
   })
 })
 
+describe('the list after a reconnect', () => {
+  const event = (id: string, one: DomainEvent, seq: number) => ({ threadId: id, event: one, seq })
+  const over: DomainEvent = {
+    type: 'turn.completed',
+    turnId: 't1',
+    status: 'completed',
+    completedAt: 2000,
+  }
+  /** The states of th-1 and th-2 in every list told since `from`. */
+  const states = (of: ReturnType<typeof engine>['of'], from: number) =>
+    of('chat.list')
+      .slice(from)
+      .map(({ chats }) =>
+        ['th-1', 'th-2'].map((id) => chats.find((chat) => chat.id === id)?.state).join(' '),
+      )
+
+  /** th-1 works and th-2 has ended, both only by their events: the rows read before them
+      still say the opposite. `rows`: what the server's list says from now on. */
+  async function behind(rows: (list: Projects) => Projects) {
+    let after = false
+    const run = engine({
+      'projects.list': () => ({ projects: after ? rows(PROJECTS) : PROJECTS }),
+    })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.transport.emit('thread.event', event('th-1', started(), 1))
+    run.transport.emit('thread.event', event('th-2', over, 2))
+    await wait()
+    expect(states(run.of, 0).at(-1)).toBe('running idle')
+    after = true
+    const from = run.of('chat.list').length
+    run.transport.emitState('reconnecting')
+    run.transport.emitState('open')
+    return { ...run, from }
+  }
+  const said = (th1: 'idle' | 'working', th2: 'idle' | 'working') => (list: Projects) =>
+    list.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' || one.id === 'th-2'
+          ? {
+              ...one,
+              status: one.id === 'th-1' ? th1 : th2,
+              running: (one.id === 'th-1' ? th1 : th2) === 'working',
+            }
+          : one,
+      ),
+    }))
+
+  it('never says a working chat rests, or one at rest works, while it is read', async () => {
+    const { of, from } = await behind(said('working', 'idle'))
+    await wait(FLUSH_MS)
+    const told = states(of, from)
+    expect(told.length).toBeGreaterThan(0)
+    expect(new Set(told)).toEqual(new Set(['running idle']))
+  })
+
+  it('takes a turn that ended in the gap from the list', async () => {
+    const { of, from } = await behind(said('idle', 'idle'))
+    await wait(FLUSH_MS)
+    expect(states(of, from).at(-1)).toBe('idle idle')
+  })
+
+  it('keeps what an event says after the reconnect', async () => {
+    // The list was put together just before the event.
+    const { of, from, transport } = await behind(said('working', 'idle'))
+    transport.emit('thread.event', event('th-2', { ...started('t2') }, 3))
+    await wait(FLUSH_MS)
+    expect(states(of, from).at(-1)).toBe('running running')
+  })
+})
+
 describe('picks', () => {
   it('takes joined picks apart by the options’ labels', () => {
     expect(picks('A, B', ['A', 'B', 'C'])).toEqual(['A', 'B'])
