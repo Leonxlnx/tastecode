@@ -115,6 +115,19 @@ it('reads as your message, one line for the work and the answer, however its tur
   expect(failed.dataset.folded).toBeUndefined()
 })
 
+it('shows all of a turn with no times and no steps', async () => {
+  const thought = { id: 'th1', kind: 'thinking', text: 'Hm' } as ChatItem
+  await history([
+    asked,
+    said('First, the important warning.'),
+    thought,
+    said('Done.'),
+    saved('done', { ms: 0 }),
+  ])
+  expect(column().textContent).toBe('Rename itFirst, the important warning.Done.')
+  expect(column().querySelector('.yl-work')).toBeNull()
+})
+
 it('opens the work at its line, not at its end thousands of steps down', async () => {
   await history([asked, ...edits(3000), said('Done.'), saved('done')])
   await act(async () => column().querySelector<HTMLElement>('.yl-work__head')!.click())

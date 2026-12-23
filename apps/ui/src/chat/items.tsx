@@ -41,6 +41,7 @@ import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
 import { FEW, LongRows } from './LongRows'
 import { refill } from './refill'
+import { isUntimed } from './rows'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
@@ -610,7 +611,7 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
 /** What the line over a turn's answer says: how long it worked or when it stopped, and what
     it did where the app it ran in saved no times. */
 function headOf(end: Of<'turn'>, tools: Tool[]) {
-  const timed = !end.elsewhere || end.ms > 0
+  const timed = !isUntimed(end)
   if (end.state === 'stopped') return timed ? `Stopped after ${took(end.ms)}` : 'Stopped'
   return timed ? workedFor(end) : summary(tools)
 }
