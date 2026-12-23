@@ -7,7 +7,7 @@ import type { Done, FileView } from '../host'
 
 const A = 'E:/work/a'
 
-type OnDisk = Pick<FileView, 'kind' | 'text' | 'encoding' | 'mtime'>
+type OnDisk = Pick<FileView, 'kind' | 'text' | 'encoding' | 'mtime' | 'why'>
 /** The files as the host sees them, and what was written to them. */
 const disk = new Map<string, OnDisk>()
 type Written = [path: string, text: string, mtime?: number, encoding?: FileView['encoding']]
@@ -38,6 +38,7 @@ vi.mock('../host', () => ({
     const now = disk.get(path)
     return now ? { path, size: now.text?.length ?? 0, ...now } : { path, kind: 'missing', size: 0 }
   },
+  createEntry: async () => ({ ok: false, error: 'name' }),
   writeFile: async (...asked: Written) => {
     written.push(asked)
     return answers.write ? answers.write(...asked) : writeNow(...asked)
@@ -184,6 +185,52 @@ describe('a file that isn’t UTF-8', () => {
     expect(place.querySelector('.yl-status')?.textContent).not.toContain('Windows-1252')
     expect(edited()).toBe(false)
   })
+})
+
+describe('a file another program holds', () => {
+  it('says so, and opens once it is let go', async () => {
+    disk.set(`${A}/held.md`, { kind: 'missing', why: 'locked' })
+    await draw()
+    await press(row(`${A}/held.md`))
+    expect(place.textContent).toContain('Another program has it open.')
+    put(`${A}/held.md`, 'one')
+    await press(button('Try again'))
+    await editorUp()
+    expect(words()).toBe('one')
+  })
+
+  it('keeps what was typed in it', async () => {
+    const file = `${A}/held.md`
+    put(file, 'one')
+    await draw()
+    await openFile(file)
+    await type(' two')
+    await turnTo('E:/work/b')
+    disk.set(file, { kind: 'missing', why: 'locked' })
+    await turnTo(A)
+    expect(fileDraft(file)?.text).toBe('one two')
+    put(file, 'one')
+    await press(button('Try again'))
+    await editorUp()
+    expect(words()).toBe('one two')
+  })
+})
+
+it.each([
+  ['notes: today.md', 'A name can’t have a : in it.'],
+  ['NUL', 'Windows can’t use this name.'],
+])('%s is refused with the reason', async (name, reason) => {
+  put(`${A}/one.md`, 'one')
+  await draw()
+  await press(button('New file'))
+  const field = place.querySelector<HTMLInputElement>('.yl-tree input')!
+  await act(async () => {
+    field.value = name
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await settle()
+  expect(place.textContent).toContain(reason)
 })
 
 describe('text typed in a file and not saved', () => {

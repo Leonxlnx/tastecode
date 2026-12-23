@@ -570,8 +570,7 @@ export function FilesPane({ active, paneId }: PaneProps) {
   const create = async (dir: string, name: string, folderNew: boolean) => {
     const path = join(dir, name)
     const done = await createEntry(path, folderNew)
-    if (!done.ok)
-      return done.error === 'exists' ? `“${name}” is already here.` : "Couldn't make it."
+    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't make it."
     const top = join(dir, splitPath(name)[0]!)
     await settle(
       [dir],
@@ -596,8 +595,7 @@ export function FilesPane({ active, paneId }: PaneProps) {
     if (hasSep(name)) return 'A name can’t have a / in it.'
     const to = join(parentOf(path), name)
     const done = await renameEntry(path, to)
-    if (!done.ok)
-      return done.error === 'exists' ? `“${name}” is already here.` : "Couldn't rename it."
+    if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't rename it."
     await settle(
       [parentOf(path)],
       () => {

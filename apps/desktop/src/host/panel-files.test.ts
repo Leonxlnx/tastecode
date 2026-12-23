@@ -1,8 +1,21 @@
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readForView, writeText } from './panel'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/** Set: opening a file fails with this. */
+const opening = vi.hoisted(() => ({ fails: undefined as string | undefined }))
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    open: (...asked: Parameters<typeof real.open>) =>
+      opening.fails
+        ? Promise.reject(Object.assign(new Error(opening.fails), { code: opening.fails }))
+        : real.open(...asked),
+  }
+})
+const { copyEntry, createEntry, readForView, renameEntry, writeText } = await import('./panel')
 
 let dir: string
 beforeEach(async () => {
@@ -80,5 +93,75 @@ describe('a UTF-8 file', () => {
       expect(view.encoding).toBeUndefined()
       expect(view.text).toBe(start + '\u{1f600}'.repeat(99_999 + (start ? 0 : 1)))
     }
+  })
+})
+
+describe('a file that can’t be read', () => {
+  afterEach(() => {
+    opening.fails = undefined
+  })
+
+  it('is gone only when it is', async () => {
+    expect(await readForView(at('gone.md'))).toEqual({ kind: 'missing', size: 0 })
+    await writeFile(at('held.md'), 'one')
+    for (const [code, why] of [
+      ['EBUSY', 'locked'],
+      ['EACCES', 'denied'],
+      ['EPERM', 'denied'],
+      ['EIO', 'failed'],
+    ] as const) {
+      opening.fails = code
+      expect(await readForView(at('held.md'))).toEqual({ kind: 'missing', size: 0, why })
+    }
+  })
+})
+
+const windows = process.platform === 'win32'
+
+describe.runIf(windows)('a name Windows can’t keep', () => {
+  const names = [
+    'notes: today.md',
+    '10:30.md',
+    'a?.md',
+    'end.',
+    'end ',
+    'NUL',
+    'com1.txt',
+    'sub/b|c.md',
+  ]
+
+  it.each(names)('%s makes no file, folder or copy', async (name) => {
+    await writeFile(at('own.md'), 'own')
+    expect(await createEntry(at(name), false)).toEqual({ ok: false, error: 'name' })
+    expect(await createEntry(at(name), true)).toEqual({ ok: false, error: 'name' })
+    expect(await copyEntry(at('own.md'), at(name))).toEqual({ ok: false, error: 'name' })
+    expect(await renameEntry(at('own.md'), at(name))).toEqual({ ok: false, error: 'name' })
+    expect(await readdir(dir)).toEqual(['own.md'])
+  })
+})
+
+it('makes files and folders under ordinary names, in folders of their own too', async () => {
+  for (const name of ['.gitignore', 'console.md', 'a b.md', 'new/deep/file.test.ts', 'com10.txt'])
+    expect(await createEntry(at(name), false)).toEqual({ ok: true })
+  expect((await stat(at('new/deep/file.test.ts'))).size).toBe(0)
+})
+
+describe('renaming to another case', () => {
+  it('keeps the file on a disk that ignores case', async () => {
+    await writeFile(at('readme.md'), 'one')
+    expect(await renameEntry(at('readme.md'), at('README.md'))).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual(['README.md'])
+    expect(await readFile(at('README.md'), 'utf8')).toBe('one')
+  })
+
+  it('never writes over another file', async ({ skip }) => {
+    await writeFile(at('readme.md'), 'one')
+    await writeFile(at('README.md'), 'two')
+    if ((await readdir(dir)).length < 2) skip('this disk ignores case')
+    expect(await renameEntry(at('readme.md'), at('README.md'))).toEqual({
+      ok: false,
+      error: 'exists',
+    })
+    expect(await readFile(at('README.md'), 'utf8')).toBe('two')
   })
 })

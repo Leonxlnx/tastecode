@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import {
   access,
   cp,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -12,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { dirname, extname, join, parse } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   Change,
@@ -213,10 +214,32 @@ const failed = (error: unknown): Done => ({
 })
 
 const taken = (path: string) =>
-  stat(path).then(
+  lstat(path).then(
     () => true,
     () => false,
   )
+
+const DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3])(?:\.|$)/i
+// eslint-disable-next-line no-control-regex
+const REFUSED = /[<>:"|?*\u0000-\u001f]|[. ]$/
+
+/**
+ * A path Windows can't keep as it is typed. It says so only for some of them: with a colon it
+ * makes an empty file of what stands before it and writes the text into a stream of that file,
+ * which nothing shows; a dot or a space at the end it drops.
+ */
+const windowsRefuses = (path: string) =>
+  process.platform === 'win32' &&
+  path
+    .slice(parse(path).root.length)
+    .split(/[\\/]/)
+    .some((name) => name !== '.' && name !== '..' && (REFUSED.test(name) || DEVICE.test(name)))
+
+/** One file under two names, as a disk that ignores case has it. */
+async function sameFile(one: string, other: string): Promise<boolean> {
+  const [a, b] = await Promise.all([lstat(one, { bigint: true }), lstat(other, { bigint: true })])
+  return a.dev === b.dev && a.ino === b.ino
+}
 
 /** `encoding`: the one the file was read in, unless UTF-8; `'letters'` when it can't hold the text. */
 export async function writeText(
@@ -244,6 +267,7 @@ export async function writeText(
 
 export async function createEntry(path: string, dir: boolean): Promise<Done> {
   try {
+    if (windowsRefuses(path)) return { ok: false, error: 'name' }
     if (await taken(path)) return { ok: false, error: 'exists' }
     await mkdir(dir ? path : dirname(path), { recursive: true })
     if (!dir) await writeFile(path, '', { flag: 'wx' })
@@ -255,7 +279,10 @@ export async function createEntry(path: string, dir: boolean): Promise<Done> {
 
 export async function renameEntry(from: string, to: string): Promise<Done> {
   try {
-    if (from.toLowerCase() !== to.toLowerCase() && (await taken(to)))
+    if (windowsRefuses(to)) return { ok: false, error: 'name' }
+    // Another case of its own name is the same file on most disks, and another one on some.
+    const recased = from.toLowerCase() === to.toLowerCase()
+    if ((await taken(to)) && !(recased && (await sameFile(from, to))))
       return { ok: false, error: 'exists' }
     await mkdir(dirname(to), { recursive: true })
     await rename(from, to)
@@ -267,6 +294,7 @@ export async function renameEntry(from: string, to: string): Promise<Done> {
 
 export async function copyEntry(from: string, to: string): Promise<Done> {
   try {
+    if (windowsRefuses(to)) return { ok: false, error: 'name' }
     if (await taken(to)) return { ok: false, error: 'exists' }
     await cp(from, to, { recursive: true, errorOnExist: true, force: false })
     return { ok: true }
