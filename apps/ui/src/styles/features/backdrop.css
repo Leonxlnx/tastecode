@@ -106,6 +106,14 @@
   );
 }
 
+/* Once the pale one is drawn the still is only dark under it: it showed through while that fades in
+   and at the page's round corners. */
+:root:not([data-theme='dark'])
+  .yl-backdrop--gradient:has(.yl-backdrop__gl[data-ready])
+  .yl-backdrop__pic {
+  visibility: hidden;
+}
+
 /* The user's picture (PictureBackdrop): drawn whole and sharp, covering the page (any blur is baked
    in). Its strength (--yl-pic-show, Amount) is how far a calm shade of the page's ground lies over
    it: deepest where the page's text sits, light at the edges, so the picture keeps its colour. */
