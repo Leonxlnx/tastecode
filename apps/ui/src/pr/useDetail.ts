@@ -1,6 +1,6 @@
 /**
- * A pull request's page reading it: as the page comes up, after everything done to it here, and
- * again by itself while the page is up and the window can be seen (pace.ts). What was read last
+ * A pull request's page reading it: as the page comes up, after everything done or refused here,
+ * and again by itself while the page is up and the window can be seen (pace.ts). What was read last
  * stays while the next answer comes, and when none does.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -21,8 +21,9 @@ export function useDetail(
   error: string | null
   /** How many answers have come: the page's other halves read again with each. */
   reads: number
-  /** Something was done to it here: read it again, and again shortly after. */
-  changed: () => void
+  /** Something was done to it here, or GitHub refused it, so it isn't as the page shows it: read
+      it again, and again shortly after. */
+  again: () => void
 } {
   const [looked, setLooked] = useState<Looked>(() => ({
     detail: keptDetail(pr),
@@ -75,7 +76,7 @@ export function useDetail(
     detail: looked.detail,
     error,
     reads,
-    changed: () => {
+    again: () => {
       setLooked((was) => ({ ...was, looks: 0, changed: true }))
       setAsks((n) => n + 1)
     },

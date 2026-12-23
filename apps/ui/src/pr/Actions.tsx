@@ -116,6 +116,7 @@ export function PrActions({
   reads,
   onSay,
   onChanged,
+  onRefused,
 }: {
   pr: PullRequest
   /** Counts the page's reads: with each, what can be done is read again. */
@@ -124,6 +125,8 @@ export function PrActions({
   onSay: (text: string) => void
   /** Something changed on GitHub: the page reads its list again. */
   onChanged?: (() => void) | undefined
+  /** GitHub refused: it isn't as the page shows it. */
+  onRefused?: (() => void) | undefined
 }) {
   const key = `${pr.repo}#${pr.number}`
   const [known, setKnown] = useState<Known | null>(null)
@@ -195,14 +198,16 @@ export function PrActions({
     setError(null)
     const done = await actOnPr(pr.repo, pr.number, action)
     setDoing(null)
+    // Refused too: it has commits, conflicts or a state this page doesn't know of, and asked
+    // about the old ones again it would be refused again.
+    again()
     if (!done.ok) {
       setError({ key, text: done.error ?? 'That didn’t work.' })
-      return false
+      onRefused?.()
+      return
     }
     if (done.message) onSay(done.message)
-    again()
     onChanged?.()
-    return true
   }
 
   const merge = async (head: string) => {

@@ -411,6 +411,23 @@ describe('a page left open', () => {
     expect(pr.state).toBe('merged')
   })
 
+  it('knows what is there now as soon as GitHub refused the merge', async () => {
+    const pr = fakePr({ number: 1 })
+    await draw()
+    await openRow(pr)
+    pushTo(pr)
+    pr.mergeable = 'conflicts'
+    await click(button('Merge'))
+    await click($('.yl-cm__btn--ink'))
+    expect(words()).toContain('Head branch was modified')
+    expect(words()).toContain('Has conflicts')
+    pr.mergeable = 'yes'
+    await settle(SOON_MS)
+    await click(button('Merge'))
+    await click($('.yl-cm__btn--ink'))
+    expect(pr.state).toBe('merged')
+  })
+
   it('reviews the commit there was when the review was begun', async () => {
     const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
     await draw()
@@ -437,6 +454,22 @@ describe('a page left open', () => {
     await send()
     expect(pr.reviews).toEqual([])
     expect(words()).toContain('New commits came in')
+    await send()
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
+  })
+
+  it('says so at once, not only after it read itself again', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Approve'))
+    await type('Good.')
+    pr.head = newHead()
+    const send = () =>
+      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+    await send()
+    expect(words()).toContain('New commits came in')
+    expect(field()).toBe('Good.')
     await send()
     expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
   })

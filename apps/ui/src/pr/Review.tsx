@@ -43,12 +43,15 @@ export function PrReview({
   reads,
   onSay,
   onChanged,
+  onRefused,
 }: {
   pr: PullRequest
   /** Counts the page's reads: with each, this is read again. */
   reads: number
   onSay: (text: string) => void
   onChanged?: (() => void) | undefined
+  /** GitHub refused: it isn't as the page shows it. */
+  onRefused?: (() => void) | undefined
 }) {
   const key = `${pr.repo}#${pr.number}`
   const [known, setKnown] = useState<{ key: string; state?: PrState } | null>(null)
@@ -99,17 +102,20 @@ export function PrReview({
       body: words,
       head,
     })
-    setBusy(false)
     if (!done.ok) {
-      setError(done.error ?? 'That didn’t work.')
       // A branch pushed over no longer has the commit it began on: sent again, the review is
       // about the one there is now.
-      if (head !== state.head) {
-        write({ head: state.head })
+      const now = (await readPr(pr.repo, pr.number, true)).state ?? state
+      setBusy(false)
+      setError(done.error ?? 'That didn’t work.')
+      if (head !== now.head) {
+        write({ head: now.head })
         setError('New commits came in since you began. Have a look, then send it again.')
       }
+      onRefused?.()
       return
     }
+    setBusy(false)
     forget()
     if (done.message) onSay(done.message)
     onChanged?.()

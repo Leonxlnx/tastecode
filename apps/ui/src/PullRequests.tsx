@@ -602,9 +602,9 @@ function Detail({
   /** Changed on GitHub from here (TasteCode's merge and review): read the list again. */
   onChanged: () => void
 }) {
-  const { detail, error, reads, changed } = useDetail(pr, active, onRow)
+  const { detail, error, reads, again } = useDetail(pr, active, onRow)
   const acted = () => {
-    changed()
+    again()
     onChanged()
   }
 
@@ -817,6 +817,7 @@ function Detail({
             reads={reads}
             onSay={onSay}
             onChanged={acted}
+            onRefused={again}
           />
 
           <section className="yl-prd__section">
@@ -854,6 +855,7 @@ function Detail({
             reads={reads}
             onSay={onSay}
             onChanged={acted}
+            onRefused={again}
           />
         </div>
       )}
