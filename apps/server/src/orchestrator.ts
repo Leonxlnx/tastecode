@@ -7348,31 +7348,36 @@ export class Orchestrator {
         (this.#activeTurnStopsBefore.get(threadId) ?? 0) > stopsBefore
       )
         return
-      // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
-      // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
-      const stop = this.#settleStoppedTurn(threadId, entry)
-      try {
-        await entry.session.interrupt(threadId)
-        if (stop) stop.confirmed = true
-      } catch (error) {
-        if (!stop) throw error
-        // The turn has ended meanwhile, by the agent or with its process.
-        if (this.#settlingStops.get(threadId) !== stop) return
-        if (!entry.resumable) {
-          // The agent runs on and nothing can end it without losing the chat; say so.
-          this.#finishSettlingStop(threadId, stop)
-          throw error
-        }
-        // The chat already shows the turn as stopped, so end the agent that refused to stop.
-        // The next prompt resumes the session in a new process.
-        await this.#endUnconfirmedStop(
-          threadId,
-          stop,
-          `The agent refused Stop (${errorMessage(error)})`,
-        )
-      }
+      await this.#endRunningTurn(threadId, entry)
     } finally {
       if (children) await children
+    }
+  }
+
+  /** Ends the turn an agent has begun, for the user at once. */
+  async #endRunningTurn(threadId: string, entry: AttachedThreadRuntime): Promise<void> {
+    // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
+    // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
+    const stop = this.#settleStoppedTurn(threadId, entry)
+    try {
+      await entry.session.interrupt(threadId)
+      if (stop) stop.confirmed = true
+    } catch (error) {
+      if (!stop) throw error
+      // The turn has ended meanwhile, by the agent or with its process.
+      if (this.#settlingStops.get(threadId) !== stop) return
+      if (!entry.resumable) {
+        // The agent runs on and nothing can end it without losing the chat; say so.
+        this.#finishSettlingStop(threadId, stop)
+        throw error
+      }
+      // The chat already shows the turn as stopped, so end the agent that refused to stop.
+      // The next prompt resumes the session in a new process.
+      await this.#endUnconfirmedStop(
+        threadId,
+        stop,
+        `The agent refused Stop (${errorMessage(error)})`,
+      )
     }
   }
 
