@@ -334,6 +334,7 @@ describe('reading a saved session again', () => {
     expect(partly.events.length).toBeGreaterThan(1)
 
     proceed = () => true
+    slices = 0
     let others = 0
     let merging = true
     const other = (async () => {
@@ -346,8 +347,10 @@ describe('reading a saved session again', () => {
     merging = false
     await other
     expect(merged).toEqual({ changed: true, finished: true })
-    // A slice is some milliseconds, and twenty megabytes take many of them.
-    expect(others).toBeGreaterThan(10)
+    // How many slices of some milliseconds the rest takes is up to the computer: after each of
+    // them the others had their turn.
+    expect(slices).toBeGreaterThan(1)
+    expect(others).toBeGreaterThanOrEqual(slices)
     const items = (await page(store)).events.flatMap(({ event }): Item[] =>
       event.type === 'item.completed' ? [event.item] : [],
     )
