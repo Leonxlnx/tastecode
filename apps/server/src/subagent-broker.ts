@@ -285,7 +285,7 @@ export class SubagentBroker implements AgentToolsBroker {
   #prompted = new Map<string, { parentThreadId: string; text: string }>()
   /** Waits to wake when one of a parent's runs changes state. */
   #waiters = new Map<string, Set<() => void>>()
-  /** Chats whose sub-agents a Stop of the chat is settling at this moment. */
+  /** Chats whose sub-agents end at this moment because the chat's own turn does. */
   #stopping = new Set<string>()
   /** Starts waiting for the user's answer, by the approval id the parent shows. */
   #startApprovals = new Map<string, LiveRun>()
@@ -509,7 +509,7 @@ export class SubagentBroker implements AgentToolsBroker {
         }
         const check = () => {
           if (!ready() && !this.#disposed) return
-          cutByStop = this.#stopping.has(caller.threadId)
+          cutByStop = this.#disposed || this.#stopping.has(caller.threadId)
           done()
         }
         const timer = setTimeout(done, args.timeout_seconds * 1_000)
@@ -519,9 +519,9 @@ export class SubagentBroker implements AgentToolsBroker {
     }
     const runs = select()
     const agents = runs.map((run) => this.#report(run))
-    // The agent need not hear these again once this answer reached it. A Stop of the chat ends
-    // the agent's own turn too, so nobody knows whether it still read an answer to a wait the
-    // Stop cut short: those results go in front of its next prompt.
+    // The agent need not hear these again once this answer reached it. A Stop, a Stop all,
+    // closing the chat and quitting end the agent's own turn too, so nobody knows whether it
+    // still read an answer to a wait they cut short: those results go in front of its next prompt.
     const unread = runs.filter(
       (run) => FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined,
     )
@@ -753,11 +753,19 @@ export class SubagentBroker implements AgentToolsBroker {
    * every chat's runs.
    */
   release(parentThreadId?: string): void {
+    const ending: LiveRun[] = []
     for (const live of this.#live.values()) {
       if (parentThreadId !== undefined && live.run.parentThreadId !== parentThreadId) continue
-      if (FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
-      live.stopRequested = true
-      this.#finish(live, 'stopped')
+      if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) ending.push(live)
+    }
+    for (const live of ending) this.#stopping.add(live.run.parentThreadId)
+    try {
+      for (const live of ending) {
+        live.stopRequested = true
+        this.#finish(live, 'stopped')
+      }
+    } finally {
+      for (const live of ending) this.#stopping.delete(live.run.parentThreadId)
     }
   }
 

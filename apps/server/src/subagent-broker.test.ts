@@ -427,7 +427,11 @@ describe('SubagentBroker', () => {
     expect(f.broker.unreadResults('parent')).toBeUndefined()
   })
 
-  it('keeps the results of a wait that a Stop of the chat cut short', async () => {
+  it.each<[string, (broker: SubagentBroker) => void | Promise<void> | undefined]>([
+    ['a Stop of the chat', (broker) => broker.stopFor('parent')],
+    ['closing the chat', (broker) => broker.release('parent')],
+    ['Stop all', (broker) => broker.release()],
+  ])('keeps the results of a wait that %s cut short', async (_, end) => {
     const f = fixture()
     await start(f.broker)
     await start(f.broker, 'Check the docs.')
@@ -439,9 +443,36 @@ describe('SubagentBroker', () => {
       received,
     )
     f.broker.childEvent('child-1', { type: 'turn.completed', turnId: 't', status: 'completed' })
-    await f.broker.stopFor('parent')
+    await end(f.broker)
     await expect(waiting).resolves.toMatchObject({
       agents: [{ status: 'stopped' }, { status: 'completed' }],
+    })
+    expect(f.broker.unreadResults('parent')?.text).toContain('All done.')
+    // A wait of the next turn delivers them as any other.
+    await f.broker.wait(
+      caller,
+      { agent_ids: ['a1', 'a2'], return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+      received,
+    )
+    expect(f.broker.unreadResults('parent')).toBeUndefined()
+  })
+
+  it('keeps the results of a wait that quitting the app cut short', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await start(f.broker, 'Check the docs.')
+    await settle()
+    const waiting = f.broker.wait(
+      caller,
+      { return_when: 'all', timeout_seconds: 30 },
+      new AbortController().signal,
+      received,
+    )
+    f.broker.childEvent('child-1', { type: 'turn.completed', turnId: 't', status: 'completed' })
+    f.broker.dispose()
+    await expect(waiting).resolves.toMatchObject({
+      agents: [{ status: 'running' }, { status: 'completed' }],
     })
     expect(f.broker.unreadResults('parent')?.text).toContain('All done.')
   })
