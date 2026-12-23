@@ -79,6 +79,7 @@ function Chunks({
   const canLeave = useContext(Folds) !== null
   const count = weights.length
   const root = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLElement | null>(null)
   const [near, setNear] = useState<Near>(() => ({ made: new Set([0]), heights: new Map() }))
   // The last chunk always is: a run that still grows shows its newest rows at once.
   const isMade = (chunk: number) => chunk === count - 1 || near.made.has(chunk)
@@ -87,6 +88,7 @@ function Chunks({
   useLayoutEffect(() => {
     const el = root.current
     if (!el) return
+    scroller.current = scrollerOf(el)
     const watch = new IntersectionObserver(
       (entries) =>
         setNear((was) => {
@@ -106,25 +108,29 @@ function Chunks({
           }
           return changed ? { made, heights } : was
         }),
-      { root: scrollerOf(el), rootMargin: `${NEAR_PX}px 0px` },
+      { root: scroller.current, rootMargin: `${NEAR_PX}px 0px` },
     )
     for (const child of el.children) watch.observe(child)
     return () => watch.disconnect()
   }, [count, canLeave])
 
   // Rows that come in above what you see can be taller than the space that stood for them (a
-  // text of many lines, a row that was opened): what you see stays where it is.
+  // text of many lines, a row that was opened): what you see stays where it is. Those that come
+  // in under the ones that stay move nothing, so scrolling down reads no layout here.
   const drawn = useRef(near)
   useLayoutEffect(() => {
     const before = drawn.current
     drawn.current = near
     const el = root.current
-    const box = el && scrollerOf(el)
+    const box = scroller.current
     if (!el || !box || before === near) return
+    const stay = [...near.made].filter((chunk) => before.made.has(chunk))
+    const until = stay.length ? Math.max(...stay) : count - 1
+    if (![...near.made].some((chunk) => chunk < until && !before.made.has(chunk))) return
     const top = box.getBoundingClientRect().top
     let grew = 0
     let above = 0
-    for (let chunk = 0; chunk < el.children.length - 1; chunk++) {
+    for (let chunk = 0; chunk < until; chunk++) {
       if (!near.made.has(chunk) || before.made.has(chunk)) continue
       const { height, bottom } = el.children[chunk]!.getBoundingClientRect()
       grew += height - spaceOf(chunk)

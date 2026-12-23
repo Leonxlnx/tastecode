@@ -135,9 +135,11 @@ describe('the rows of a long list', () => {
         </Column>,
       ),
     )
+    near(0, false)
     chunk(2).getBoundingClientRect = box(-1500, CHUNK * 29 + 100)
     near(2, true)
     expect(host.scrollTop).toBe(5100)
+    near(2, false)
     // One that reaches into the view grows downwards.
     chunk(3).getBoundingClientRect = box(-200, CHUNK * 29 + 100)
     near(3, true)
