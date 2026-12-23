@@ -196,14 +196,14 @@ describe('a band’s colours', () => {
       for (let index = 0; index < 5; index++) {
         const flat = (tone: Tone, lit = false) => chroma(bandSteps(colours, index, tone, lit)[0]!)
         const name = `${colours.name} ${index}`
-        // Black and white has none to keep.
-        if (flat('rest') < 0.001) continue
+        // Less than this nobody sees: a theme that is almost grey has little to keep.
+        const kept = flat('rest') * 0.98 - 0.002
         // Near white there is less colour to be had.
         const least = name.includes('light') ? 0.45 : 0.72
-        expect(flat('start'), name).toBeGreaterThan(flat('rest') * least)
+        expect(flat('start'), name).toBeGreaterThan(flat('rest') * least - 0.002)
         for (const tone of ['running', 'news'] as const)
-          expect(flat(tone), `${name} ${tone}`).toBeGreaterThan(flat('rest') * 0.98)
-        expect(flat('rest', true), name).toBeGreaterThan(flat('rest') * 0.98)
+          expect(flat(tone), `${name} ${tone}`).toBeGreaterThan(kept)
+        expect(flat('rest', true), name).toBeGreaterThan(kept)
       }
   })
 
