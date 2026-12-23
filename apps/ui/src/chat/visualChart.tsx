@@ -252,7 +252,11 @@ function usePick(count: number, at: (i: number) => number) {
       e.preventDefault()
       const step = e.key === 'ArrowRight' ? 1 : -1
       setPick((was) => Math.max(0, Math.min(count - 1, (was ?? (step > 0 ? -1 : count)) + step)))
-    } else if (e.key === 'Escape') setPick(null)
+    } else if (e.key === 'Escape' && pick !== null) {
+      // Spent here: the chat around the chart stops the agent on an Escape nobody used.
+      e.preventDefault()
+      setPick(null)
+    }
   }
   return { pick, move, leave: () => setPick(null), key, blur: () => setPick(null) }
 }

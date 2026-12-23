@@ -221,10 +221,12 @@ export function withPanel(pages: Pages, id: string, change: Partial<TabPanel>): 
   }
 }
 
-/** The tab up with its page in view: a right panel that covered it gives it its place back. */
-export function inView(pages: Pages): Pages {
+/** The tab up with its page in view: a right panel that covered it gives it its place back. Where
+    the window has no room for both (`cramped`) an open panel always covers it, and is put away. */
+export function inView(pages: Pages, cramped = false): Pages {
   const panel = pages.tabs.find((tab) => tab.id === pages.on)?.panel
-  return panel?.open && panel.wide ? withPanel(pages, pages.on, { wide: false }) : pages
+  if (!panel?.open || !(panel.wide || cramped)) return pages
+  return withPanel(pages, pages.on, cramped ? { open: false, wide: false } : { wide: false })
 }
 
 /** A tab's kind's own state, replaced (none: dropped). */

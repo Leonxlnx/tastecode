@@ -179,6 +179,8 @@ describe('webLinkKind', () => {
     expect(webLinkKind('http://localhost:5173/')).toBe('page')
     expect(webLinkKind('http://127.0.0.1:4311')).toBe('page')
     expect(webLinkKind('http://[::1]:3000')).toBe('page')
+    expect(webLinkKind('http://tenant.localhost:3000')).toBe('page')
+    expect(webLinkKind('http://localhost.example.com')).toBe('outside')
     expect(webLinkKind('http://example.com')).toBe('outside')
     expect(webLinkKind('http://192.168.1.4')).toBe('outside')
     expect(webLinkKind('mailto:someone@example.com')).toBe('outside')

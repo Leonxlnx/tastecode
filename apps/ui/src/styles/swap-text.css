@@ -37,7 +37,7 @@
 
 .nd-swap__word[data-dir] .nd-swap__ch {
   animation: nd-swap-in-up 460ms var(--nd-swap-ease) both;
-  animation-delay: calc(var(--i) * 22ms);
+  animation-delay: calc(var(--i) * var(--yl-swap-step, 22ms));
 }
 
 .nd-swap__word[data-dir='-1'] .nd-swap__ch {
@@ -46,7 +46,7 @@
 
 .nd-swap__word[data-out] .nd-swap__ch {
   animation: nd-swap-out-up 360ms var(--nd-swap-ease) both;
-  animation-delay: calc(var(--i) * 22ms);
+  animation-delay: calc(var(--i) * var(--yl-swap-step, 22ms));
 }
 
 .nd-swap__word[data-out][data-dir='-1'] .nd-swap__ch {

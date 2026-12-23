@@ -494,6 +494,7 @@ CREATE TABLE IF NOT EXISTS threads (
   worktree_path   TEXT,
   worktree_branch TEXT,
   worktree_removal TEXT,
+  checkout_project_chat INTEGER NOT NULL DEFAULT 0,
   lifecycle_state  TEXT NOT NULL DEFAULT 'active'
     CHECK (lifecycle_state IN ('active', 'settled', 'snoozed')),
   lifecycle_at     INTEGER,
@@ -784,6 +785,12 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'worktree_branch', definition: 'TEXT' },
   // The checkout whose removal began, so a removal that got stuck can be finished.
   { table: 'threads', column: 'worktree_removal', definition: 'TEXT' },
+  // A chat of a checkout an earlier version listed as a project (`mergeCheckoutProject`).
+  {
+    table: 'threads',
+    column: 'checkout_project_chat',
+    definition: 'INTEGER NOT NULL DEFAULT 0',
+  },
   {
     table: 'threads',
     column: 'lifecycle_state',
@@ -820,6 +827,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
   // The chat's `restored_at` before the restore, 0 for none, which its Undo puts back.
   { table: 'restore_undos', column: 'restored_before', definition: 'INTEGER' },
+  // The checkpoint the restore put back: what its Undo compares the files with.
+  { table: 'restore_undos', column: 'restored_commit', definition: 'TEXT' },
 ]
 
 type SqliteInteger = number | bigint
@@ -984,7 +993,11 @@ type RestoreUndoRow = {
   checkpoints_json: string
   restored_before: SqliteInteger | null
 }
-type SnapshotCommitRow = { snapshot_commit: string; files_json: string | null }
+type SnapshotCommitRow = {
+  snapshot_commit: string
+  files_json: string | null
+  restored_commit: string | null
+}
 type MaxSequenceRow = { seq: SqliteInteger | null }
 type MinTimestampRow = { at: SqliteInteger | null }
 type ReplaySnapshotRow = { seq: SqliteInteger; payload: string }
@@ -2043,7 +2056,7 @@ export class Store {
     return sqliteRows<WorktreeRow>(
       this.#db.prepare(
         `SELECT id, project_path, worktree_path, worktree_branch FROM threads
-                WHERE worktree_path IS NOT NULL AND ephemeral = 0`,
+                WHERE worktree_path IS NOT NULL AND worktree_branch IS NOT NULL AND ephemeral = 0`,
       ),
     ).map((row) => {
       return {
@@ -2151,6 +2164,44 @@ export class Store {
     this.#db
       .prepare('UPDATE threads SET worktree_removal = ? WHERE id = ?')
       .run(folder ?? null, threadId)
+  }
+
+  /** Every folder whose removal began and has not finished. */
+  worktreeRemovals(): string[] {
+    return sqliteRows<{ worktree_removal: string }>(
+      this.#db.prepare('SELECT worktree_removal FROM threads WHERE worktree_removal IS NOT NULL'),
+    ).map((row) => row.worktree_removal)
+  }
+
+  /**
+   * A chat's checkout that was listed as a project of its own: its chats go to the project the
+   * checkout is of and keep working in the checkout. They are marked, since some are chats the
+   * person started there and not side chats: those do not go with the checkout.
+   */
+  mergeCheckoutProject(checkout: string, projectPath: string): void {
+    this.#transaction(() => {
+      this.#db
+        .prepare(
+          `UPDATE threads SET worktree_path = COALESCE(worktree_path, ?), project_path = ?,
+             checkout_project_chat = 1
+           WHERE project_path = ?`,
+        )
+        .run(checkout, projectPath, checkout)
+      this.#db.prepare(`DELETE FROM projects WHERE path = ?`).run(checkout)
+    })
+    this.#threadCache.clear()
+    this.#projectCache.delete(checkout)
+    this.#projectsCache = undefined
+    this.#invalidateSidebarThreads()
+  }
+
+  /** Whether the chat was in a checkout listed as a project, before `mergeCheckoutProject`. */
+  cameFromCheckoutProject(threadId: string): boolean {
+    return (
+      this.#db
+        .prepare('SELECT 1 FROM threads WHERE id = ? AND checkout_project_chat = 1')
+        .get(threadId) !== undefined
+    )
   }
 
   forgetWorktree(threadId: string): void {
@@ -3727,6 +3778,48 @@ export class Store {
     this.#pendingSidebarThreads = updated
   }
 
+  /** The files a chat's own messages attached, sent and waiting. */
+  threadAttachments(threadId: string): string[] {
+    const rows = sqliteRows<{ files: string }>(
+      this.#db.prepare(
+        `SELECT json_extract(e.payload, '$.item.attachments') AS files
+         FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
+         WHERE s.thread_id = ? AND json_valid(e.payload)
+           AND json_type(e.payload, '$.item.attachments') = 'array'
+         UNION ALL
+         SELECT json_extract(payload, '$.attachments') FROM queued_turns
+         WHERE thread_id = ? AND json_valid(payload)
+           AND json_type(payload, '$.attachments') = 'array'`,
+      ),
+      threadId,
+      threadId,
+    )
+    return [...new Set(rows.flatMap((row) => JSON.parse(row.files) as string[]))]
+  }
+
+  /**
+   * Those of `files` that no message of any chat names, told by their file names.
+   * A deleted chat names none, also while its rows are still being removed.
+   */
+  unnamedAttachments(files: readonly string[]): string[] {
+    const left = new Map(files.map((file) => [path.basename(file), file]))
+    const deleted = this.#threadDeletes.available
+      ? 'AND s.thread_id NOT IN (SELECT thread_id FROM thread_deletions)'
+      : ''
+    const rows = this.#db
+      .prepare(
+        `SELECT e.payload FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
+         WHERE instr(e.payload, '"attachments":[') ${deleted}
+         UNION ALL SELECT payload FROM queued_turns WHERE instr(payload, '"attachments":[')`,
+      )
+      .iterate() as Iterable<{ payload: string }>
+    for (const { payload } of rows) {
+      if (left.size === 0) break
+      for (const name of left.keys()) if (payload.includes(name)) left.delete(name)
+    }
+    return [...left.values()]
+  }
+
   /** The sub-agent chats a chat started, oldest first. */
   ownedThreadIds(ownerThreadId: string): string[] {
     return sqliteRows<{ id: string }>(
@@ -3765,7 +3858,7 @@ export class Store {
    */
   deleteThread(id: string, options: { keepSessionOut?: boolean } = {}): void {
     const thread = this.thread(id)
-    if (thread?.worktreePath) {
+    if (thread?.worktreeBranch) {
       throw new Error('discard the isolated session checkout before deleting it')
     }
     // A chat's sub-agents go with it.
@@ -3849,7 +3942,7 @@ export class Store {
       return
     }
     const thread = this.thread(id)
-    if (thread?.worktreePath) {
+    if (thread?.worktreeBranch) {
       throw new Error('discard the isolated session checkout before deleting it')
     }
     const ids = [id, ...this.ownedThreadIds(id)]
@@ -3969,7 +4062,7 @@ export class Store {
     if (!Number.isFinite(before) || before <= 0) throw new Error('cleanup requires a valid date')
     return sqliteRows<{ id: string }>(
       this.#db.prepare(
-        `SELECT id FROM threads WHERE ${ARCHIVED_AT} < ? AND worktree_path IS NULL
+        `SELECT id FROM threads WHERE ${ARCHIVED_AT} < ? AND worktree_branch IS NULL
          ORDER BY ${ARCHIVED_AT}, id`,
       ),
       before,
@@ -4645,7 +4738,8 @@ export class Store {
       return seq
     } catch (error) {
       this.#historyOrder.forget(threadId)
-      this.#db.exec('ROLLBACK')
+      // A full disk already rolled it back; a second one would hide why the write failed.
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       throw error
     }
   }
@@ -6374,12 +6468,14 @@ export class Store {
   /**
    * Save and remove the conversation tail so a restore remains reversible.
    * `files`: the ones the restore put back, the only ones its Undo touches.
+   * `restored`: the checkpoint's own commit, which those files hold now.
    */
   saveRestoreUndo(
     threadId: string,
     seq: number,
     commit: string,
     files?: readonly string[],
+    restored?: string,
   ): string {
     const token = randomUUID()
     const events = sqliteRows<
@@ -6406,9 +6502,9 @@ export class Store {
         .prepare(
           `INSERT INTO restore_undos
              (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
-              files_json, restored_before)
+              files_json, restored_before, restored_commit)
            VALUES (?, ?, ?, ?, ?, ?, ?,
-             (SELECT COALESCE(restored_at, 0) FROM threads WHERE id = ?))`,
+             (SELECT COALESCE(restored_at, 0) FROM threads WHERE id = ?), ?)`,
         )
         .run(
           token,
@@ -6419,6 +6515,7 @@ export class Store {
           JSON.stringify(checkpoints),
           files === undefined ? null : JSON.stringify(files),
           threadId,
+          restored ?? null,
         )
       this.#db
         .prepare(
@@ -6456,11 +6553,18 @@ export class Store {
     this.#restores.set(threadId, (this.#restores.get(threadId) ?? 0) + 1)
   }
 
-  /** What a restore replaced; `files` when it put back only those (an older row: the folder). */
-  restoreUndo(threadId: string, token: string): { commit: string; files?: string[] } | undefined {
+  /**
+   * What a restore replaced; `files` when it put back only those (an older row: the folder),
+   * and `restored`, the commit it put back (an older row does not say).
+   */
+  restoreUndo(
+    threadId: string,
+    token: string,
+  ): { commit: string; files?: string[]; restored?: string } | undefined {
     const row = sqliteRow<SnapshotCommitRow>(
       this.#db.prepare(
-        `SELECT snapshot_commit, files_json FROM restore_undos WHERE thread_id = ? AND token = ?`,
+        `SELECT snapshot_commit, files_json, restored_commit FROM restore_undos
+         WHERE thread_id = ? AND token = ?`,
       ),
       threadId,
       token,
@@ -6468,7 +6572,11 @@ export class Store {
     if (!row) return undefined
     const files =
       row.files_json === null ? undefined : z.array(z.string()).parse(JSON.parse(row.files_json))
-    return { commit: row.snapshot_commit, ...(files ? { files } : {}) }
+    return {
+      commit: row.snapshot_commit,
+      ...(files ? { files } : {}),
+      ...(row.restored_commit ? { restored: row.restored_commit } : {}),
+    }
   }
 
   /**

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { Agent, AgentAccount } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { limitName, nameOf } from './agents'
+import { limitName, nameOf, resets, shortNameOf, when } from './agents'
 
 const account = (id: string, change: Partial<AgentAccount> = {}): AgentAccount => ({
   id,
@@ -78,5 +78,86 @@ describe('limitName', () => {
     expect(limitName('Weekly limit')).toBe('weekly limit')
     expect(limitName('Opus weekly')).toBe('opus weekly limit')
     expect(limitName(undefined)).toBe('usage limit')
+  })
+})
+
+describe('shortNameOf', () => {
+  const short = (accounts: AgentAccount[]) =>
+    accounts.map((each) => shortNameOf(agent(accounts), each))
+
+  it('leaves out the end of an address while the accounts still read apart', () => {
+    expect(
+      short([
+        account('default', { email: 'sam@work.example' }),
+        account('a2', { email: 'kim@home.example' }),
+      ]),
+    ).toEqual(['sam', 'kim'])
+  })
+
+  it('keeps the whole address when two signed-in accounts would read the same', () => {
+    expect(
+      short([
+        account('default', { email: 'sam@work.example' }),
+        account('a2', { email: 'Sam@home.example' }),
+      ]),
+    ).toEqual(['sam@work.example', 'Sam@home.example'])
+    // Neither with an account that took the short name for itself.
+    expect(
+      short([account('default', { email: 'sam@work.example' }), account('a2', { label: 'Sam' })]),
+    ).toEqual(['sam@work.example', 'Sam'])
+  })
+
+  it('needs no whole address beside a signed-out account or one with the same address', () => {
+    expect(
+      short([
+        account('default', { email: 'sam@work.example' }),
+        account('a2', { email: 'sam@home.example', signedIn: false }),
+      ])[0],
+    ).toBe('sam')
+    expect(
+      short([
+        account('default', { email: 'sam@work.example' }),
+        account('a2', { email: 'sam@work.example' }),
+      ]),
+    ).toEqual(['sam', 'sam'])
+  })
+
+  it('never cuts a name the user gave', () => {
+    expect(short([account('default', { label: 'team@night', email: 'sam@work.example' })])).toEqual(
+      ['team@night'],
+    )
+  })
+})
+
+describe('when', () => {
+  const now = new Date(2026, 11, 23, 15, 0).getTime()
+  const inDays = (days: number, hour = 14) => new Date(2026, 11, 23 + days, hour, 0)
+  const weekday = (date: Date) =>
+    new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(date)
+  const clock = (date: Date) =>
+    new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date)
+  const dayMonth = (date: Date) => {
+    const parts = new Intl.DateTimeFormat(undefined, {
+      day: 'numeric',
+      month: 'short',
+    }).formatToParts(date)
+    return parts.filter((part) => part.type !== 'literal').map((part) => part.value)
+  }
+
+  it('says the clock today and the weekday in the days after', () => {
+    expect(when(inDays(0, 18).getTime(), now)).toBe(clock(inDays(0, 18)))
+    for (const days of [1, 5])
+      expect(when(inDays(days).getTime(), now)).toBe(
+        `${weekday(inDays(days))} ${clock(inDays(days))}`,
+      )
+  })
+
+  it('says the date once a weekday would read as this week', () => {
+    for (const days of [6, 7, 28]) {
+      const said = when(inDays(days).getTime(), now)
+      expect(said).not.toContain(weekday(inDays(days)))
+      for (const part of dayMonth(inDays(days))) expect(said).toContain(part)
+      expect(resets(inDays(days).getTime(), now)).toBe(`Resets ${said}`)
+    }
   })
 })

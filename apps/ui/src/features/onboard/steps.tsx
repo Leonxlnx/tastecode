@@ -33,7 +33,7 @@ import { addFolder, chooseProject, useWorkspace } from '../../workspace'
 import { plainProblem } from '../../settings/problem'
 import logo from '../../assets/logo.png'
 import { installAgent, listAgent, useSetup } from '../agentset/store'
-import { offerOf, useImports } from '../imports/imports'
+import { foundNone, stillLooking, useImports } from '../imports/imports'
 import { ImportPicker, type PickerActions } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
 import { firstStartRoster, markOf } from './roster'
@@ -223,7 +223,7 @@ export function rowState(
 /** A page in the person's own browser (the desktop shell sends a window.open there). */
 const openPage = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
 
-/** After this long waiting, the tile also offers to open the sign-in page again. */
+/** After this long waiting, the tile also offers what the sign-in's own tool shows. */
 const AGAIN_AFTER_MS = 10_000
 
 /** A press on a tile answers in the same frame: it waits for the browser at once, before the
@@ -240,7 +240,7 @@ function usePressed(account: Agent['accounts'][number] | undefined) {
   return [pressed && !answered, () => setPressed(true)] as const
 }
 
-/** Whether a wait has gone on long enough to offer the page again. */
+/** Whether a wait has gone on long enough to offer more than Cancel. */
 function useLongWait(waiting: boolean) {
   const [long, setLong] = useState(false)
   useEffect(() => {
@@ -345,14 +345,10 @@ function AgentTile({
       </span>
     ) : cancel ? (
       <>
-        {/* After a long wait the page can be opened again; until then the working sign. Only one
-            of the two takes the place, so the name keeps its width (the row is narrow). */}
-        {terminal?.url && !code && long && (
-          <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
-            Open again
-          </button>
-        )}
-        {terminal && !code && !terminal.url && long && (
+        {/* After a long wait the tool's terminal can be opened (a page may end in a code to
+            paste there), with the page to open again over it; until then the working sign. Only
+            one of the two takes the place, so the name keeps its width (the row is narrow). */}
+        {terminal && !code && long && (
           <button className="f-onboard__mini" onClick={() => onDetails(choice.id)}>
             Details
           </button>
@@ -423,7 +419,11 @@ function SignInDetails({ agent, onClose }: { agent: Agent; onClose: () => void }
         <SignInScreen
           agent={agent.id}
           account={account.id}
-          terminal={{ output: terminal.output, offset: terminal.offset }}
+          terminal={{
+            output: terminal.output,
+            offset: terminal.offset,
+            ...(terminal.url ? { url: terminal.url } : {}),
+          }}
         />
       </Suspense>
     </div>
@@ -511,8 +511,7 @@ function useChatsView(moves: StepMoves): StepView {
     )
     .map((choice) => choice.id)
   const [actions, setActions] = useState<PickerActions | null>(null)
-  const offer = offerOf(imports)
-  const looking = !imports.known || imports.scanning
+  const looking = stillLooking(imports)
   const title = 'Bring your chats along'
   const aside = <ReadyGroup />
   const leave = () => {
@@ -534,7 +533,7 @@ function useChatsView(moves: StepMoves): StepView {
     }
   // Once the picker is up it stays up: when the chats are in, the offer is empty, but the picker
   // shows its done state in place (swapping it out here remounted the whole step's content).
-  if (offer.total === 0 && !actions && imports.job?.state !== 'running')
+  if (foundNone(imports) && !actions && imports.job?.state !== 'running')
     return {
       title,
       aside,

@@ -23,10 +23,10 @@ describe('account names', () => {
   })
 
   it('gives a name taken away a label that goes uncounted', () => {
-    expect(blankLabel('default', 0)).toBe('Default')
-    expect(blankLabel('acc-2', 1)).toBe('Account 2')
-    expect(blankLabel('acc-9', 4)).toBe('Account 5')
-    // Not in the list (yet): still a label of the server's kind.
-    expect(givenLabel('acc-9', blankLabel('acc-9', -1))).toBeUndefined()
+    expect(blankLabel('default', ['Work'])).toBe('Default')
+    expect(blankLabel('acc-2', ['Default'])).toBe('Account 2')
+    // The label an account added later took is not asked for a second time.
+    expect(blankLabel('acc-2', ['Default', 'Account 2'])).toBe('Account 3')
+    expect(givenLabel('acc-9', blankLabel('acc-9', []))).toBeUndefined()
   })
 })

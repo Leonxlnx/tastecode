@@ -1,4 +1,5 @@
 import { ChildProcess } from 'node:child_process'
+import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -315,6 +316,38 @@ describe('ServerSupervisor', () => {
     sup.start()
     expect(sup.stopComputerUse()).toBe(true)
     expect(requestStopComputerUse).toHaveBeenCalledOnce()
+    sup.stop()
+  })
+
+  it("ends the terminals in a folder at the server's request, and answers once they are gone", async () => {
+    const child = new FakeChild()
+    const posted: unknown[] = []
+    const listeners: Array<(value: unknown) => void> = []
+    let ended!: () => void
+    const onEndTerminals = vi.fn(() => new Promise<void>((resolve) => (ended = resolve)))
+    const sup = new ServerSupervisor({
+      launch: () => ({
+        ...supervised(child),
+        onMessage: (listener) => listeners.push(listener),
+        post: (message) => posted.push(message),
+      }),
+      onLog: vi.fn(),
+      onEndTerminals,
+    })
+    sup.start()
+    const folder = path.resolve('trees', 'a')
+    const fromServer = (value: unknown) => {
+      for (const listener of listeners) listener(value)
+    }
+    fromServer({ type: 'harness:endTerminals', seq: 1, folder: 'trees' })
+    fromServer({ type: 'harness:endTerminals', seq: 1, folder, extra: 1 })
+    expect(onEndTerminals).not.toHaveBeenCalled()
+    fromServer({ type: 'harness:endTerminals', seq: 3, folder })
+    expect(onEndTerminals).toHaveBeenCalledExactlyOnceWith(folder)
+    await Promise.resolve()
+    expect(posted).toEqual([])
+    ended()
+    await vi.waitFor(() => expect(posted).toEqual([{ type: 'harness:terminalsEnded', seq: 3 }]))
     sup.stop()
   })
 

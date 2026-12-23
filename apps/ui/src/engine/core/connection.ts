@@ -3,7 +3,8 @@
  * asked while the socket is down, and dials again by itself), with the one thing its users
  * have to know about a reconnect. The server sends every push to every client and replays
  * none, so after a lost connection, or a gap in the pushes' numbering, whatever is kept from
- * pushes is stale: `onResync` says when to read it again.
+ * pushes is stale: `onResync` says when to read it again. So it does after a request that was
+ * given up: what it changed on the server may have been missed here.
  */
 import type { ConnectionState, Transport } from './dev'
 import type { Connection } from './types'
@@ -14,6 +15,9 @@ export function createConnection(transport: Transport): Connection {
   /** A connection was there and went: the next one has pushes to make up for. */
   let lost = false
   let opened = transport.state === 'open'
+  /** Something asked before the first connection failed (the server took longer to come up
+      than a request waits): the first one that opens has it to read again. */
+  let missed = false
   /** One resync for however many reasons came together. */
   let owed = false
 
@@ -36,8 +40,9 @@ export function createConnection(transport: Transport): Connection {
     if (state === 'reconnecting') lost = opened
     else if (state === 'open') {
       opened = true
-      if (lost) resync()
+      if (lost || missed) resync()
       lost = false
+      missed = false
     }
     for (const listener of states) listener(state)
   })
@@ -46,13 +51,21 @@ export function createConnection(transport: Transport): Connection {
     if (transport.state === 'open') resync()
     else lost = opened
   })
+  transport.onLostAnswer?.(resync)
 
   return {
     transport,
     get state() {
       return transport.state
     },
-    request: (method, params, scope) => transport.request(method, params, scope),
+    request(method, params, scope) {
+      const asked = transport.request(method, params, scope)
+      if (!opened)
+        asked.catch(() => {
+          if (!opened) missed = true
+        })
+      return asked
+    },
     on: (channel, listener) => transport.on(channel, listener),
     onState(listener) {
       states.add(listener)

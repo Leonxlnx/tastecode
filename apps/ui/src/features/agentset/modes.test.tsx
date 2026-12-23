@@ -41,6 +41,19 @@ beforeEach(() => {
   setFast(false)
 })
 
+describe('a switch flipped in another window', () => {
+  it('is flipped in this one too', () => {
+    const elsewhere = (key: string, value: string) => {
+      localStorage.setItem(key, value)
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }))
+    }
+    elsewhere('yolren.models.fast', 'on')
+    expect(tierFor(modelKey('codex', 'm'))).toEqual({ tier: 'priority' })
+    elsewhere('yolren.models.modes', '["ultracode"]')
+    expect(tierFor(modelKey('claude-code', 'm'))).toEqual({ tier: 'ultracode' })
+  })
+})
+
 describe('a mode beside the effort', () => {
   it('is the tier a model declares that is not its fast tier', () => {
     expect(modeTierOf(modelKey('claude-code', 'm'))).toEqual(ultracode)

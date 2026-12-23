@@ -31,6 +31,16 @@ describe('one Browser card per turn', () => {
     expect(grants.covers('c1', 't1', asks('browser_click', { selector: '#a' }))).toBe(true)
   })
 
+  it('allows an ask once: one that comes back is put to the user', () => {
+    const grants = new BrowserTurnGrants()
+    opened(grants)
+    const look = asks('browser_screenshot')
+    expect(grants.covers('c1', 't1', look)).toBe(true)
+    expect(grants.covers('c1', 't1', look)).toBe(false)
+    expect(grants.scope(look.id)).toEqual({ site: 'https://example.com' })
+    expect(grants.covers('c1', 't1', asks('browser_screenshot'))).toBe(true)
+  })
+
   it('reads every form an engine names the tools in', () => {
     for (const prefix of ['mcp__tastecode__', 'tastecode.', 'tastecode_'])
       expect(browserAsk(asks('browser_click', {}, prefix))?.tool).toBe('browser_click')

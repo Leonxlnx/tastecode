@@ -816,7 +816,7 @@ export function Choices({ spec }: Props) {
             style={lag(i, 45)}
             onClick={(e) => {
               setPicked(i)
-              reply(e.currentTarget, words(head))
+              reply(e.currentTarget, { text: words(head) })
             }}
           >
             <span className="yl-vis__radio" aria-hidden />
@@ -843,7 +843,8 @@ export function Form({ spec }: Props) {
   const fields = list<unknown[]>(spec['items'], 8)
     .filter(Array.isArray)
     .map((field) => ({
-      label: words(field[0]),
+      // One line each, as the reply writes them.
+      label: words(field[0]).replace(/\s+/g, ' '),
       options: Array.isArray(field[1])
         ? field[1].map(words).filter(Boolean).slice(0, 6)
         : Array.isArray(field[2])
@@ -865,13 +866,13 @@ export function Form({ spec }: Props) {
         e.preventDefault()
         if (closed || !ready) return
         setSent(true)
-        reply(
-          e.currentTarget,
-          fields
+        reply(e.currentTarget, {
+          text: fields
             .map((field, i) => (values[i]?.trim() ? `${field.label}: ${values[i]!.trim()}` : ''))
             .filter(Boolean)
             .join('\n'),
-        )
+          formReply: true,
+        })
       }}
     >
       {fields.map((field, i) => (

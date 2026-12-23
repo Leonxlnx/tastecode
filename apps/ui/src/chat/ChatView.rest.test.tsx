@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 /** How many times the chat box was made (a chat box made again has lost what was typed). */
 const boxes = vi.hoisted(() => ({ made: 0 }))
+const sent = vi.hoisted(() => [] as { type: string }[])
 
 vi.mock('../host', async (original) => ({
   ...(await original<typeof import('../host')>()),
@@ -18,7 +19,7 @@ vi.mock('../host', async (original) => ({
     available: true,
     engine: false,
     demo: false,
-    send: () => {},
+    send: (message: { type: string }) => sent.push(message),
     on: (listener: (message: unknown) => void) => {
       heard.add(listener)
       return () => heard.delete(listener)
@@ -315,5 +316,30 @@ describe('a chat tab that does not rest', () => {
     await draw(true)
     await wait(REST_MS * 3)
     expect(restBlock()).toBeNull()
+  })
+})
+
+describe('Escape in the chat box while the agent works', () => {
+  const escape = (more: KeyboardEventInit = {}) =>
+    act(() => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        ...more,
+      })
+      // happy-dom leaves it out of what the event says.
+      Object.defineProperty(event, 'isComposing', { value: more.isComposing === true })
+      $('.yl-chat__field')!.dispatchEvent(event)
+    })
+  const stops = () => sent.filter((one) => one.type === 'chat.stop').length
+
+  it('stops the turn, but not when it takes back an input method’s conversion', async () => {
+    await list('running')
+    sent.length = 0
+    await escape({ isComposing: true })
+    expect(stops()).toBe(0)
+    await escape()
+    expect(stops()).toBe(1)
   })
 })

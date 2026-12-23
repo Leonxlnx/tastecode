@@ -24,7 +24,10 @@ import type {
 } from '@yolren/contracts'
 import { CREATIFY_PATH } from '@yolren/contracts'
 import {
+  ATTACHED_FILES_HEADING,
   isIndeterminate,
+  FORM_REPLY_PREFIX,
+  PASSED_ON_PREFIX,
   type ApprovalMode,
   type ProviderId,
   type ParamsOf,
@@ -47,14 +50,24 @@ import { readImage } from './images'
 import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
-import type { ShownPart } from './items'
+import { marksOf, type ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
-import { createLocal } from './local'
+import { fenced } from './fenced'
+import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import { createReview } from './review'
 import type { PlacesService } from './places'
-import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
+import {
+  atRest,
+  renewed,
+  saysState,
+  sending,
+  stopping,
+  summaryOf,
+  track,
+  type Live,
+} from './summary'
 import { createWaiting } from './waiting'
 import {
   ACCOUNT_LATER,
@@ -73,6 +86,7 @@ import {
   notSent,
   notStopped,
   SECRET_ANSWER,
+  tooBig,
   switchedTo,
   switchingTo,
 } from './words'
@@ -94,9 +108,12 @@ export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
 export const NOT_ARCHIVED = 'Couldn’t archive that chat.'
 export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
+export const DISK_FULL = 'Your disk is full. Chats can’t be saved until there is space again.'
 export const NOT_DELETED = 'Couldn’t delete that chat.'
 export const NOT_DELETED_WORK =
   'That chat wasn’t deleted: its own checkout has changes that aren’t committed.'
+export const NOT_DELETED_UNCHECKED =
+  'That chat wasn’t deleted: its own checkout couldn’t be checked for changes that aren’t committed.'
 
 /** Without the places service (a test): only a chat you put away is put away. */
 const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
@@ -137,6 +154,7 @@ const modeOf = (approval: ApprovalMode | undefined): ChatMode =>
 
 /** Why a delete stopped short: the chat's own checkout has work in it. */
 const UNCOMMITTED = 'uncommitted work in its checkout'
+const UNCHECKED = 'its checkout could not be checked'
 
 const why = (error: unknown) =>
   (error instanceof Error ? error.message : typeof error === 'string' ? error : '') || NO_REASON
@@ -227,7 +245,10 @@ type Open = {
   /** Setup changed before the server had the chat. */
   later: Partial<ChatSetup> | undefined
   /** Messages whose sending may or may not have reached the server. */
-  unsure: Set<string>
+  unsure: Map<string, ChatPart[]>
+  /** Those of them that were handed back to the box, by their id: the server may still have
+      been starting the chat's agent for one, which then comes after all. */
+  returned: Set<string>
   /** A turn runs outside TasteCode: it can't be stopped from here. */
   elsewhere: boolean
   /** Messages that wait for the turn under way to end before the chat moves (moveIfAsked). */
@@ -236,6 +257,8 @@ type Open = {
   moving?: Promise<void> | undefined
   /** Messages of yours held here (not on the server's queue) until the chat has moved. */
   held: Set<string>
+  /** Deleted here, perhaps while it was still being started: nothing more is sent to it. */
+  removed?: boolean
 }
 
 export function createChatService(deps: {
@@ -274,6 +297,11 @@ export function createChatService(deps: {
   const chats = new Map<string, Open>()
   const threads = new Map<string, Open>()
   const lives = new Map<string, Live>()
+  /** Chats whose note in `lives` is from before a reconnect, and how many lists had come then.
+      The first list read after it says how they stand; until then they show as noted, since
+      the rows held are older still (a working chat's row can say it rests). */
+  const missed = new Set<string>()
+  let missedAt = 0
   /** Chats the window made that the server's list doesn't have yet, by the window's id. */
   const fresh = new Map<string, { summary: ChatSummary; thread?: string }>()
   /** Lifecycle changes of ours under way, by chat: an answer that comes after a newer one
@@ -400,6 +428,13 @@ export function createChatService(deps: {
     if (sending(lives, threadId, on)) tellList()
   }
 
+  // Another window started a side chat, or read or marked a chat: this one's list says so too.
+  deps.kept.onWritten?.((key) => {
+    if (key !== null && !LOCAL_KEYS.has(key)) return
+    local.reload()
+    tellList()
+  })
+
   // Settled chats by themselves count as put away, or not (the sidebar's mode changed).
   places.subscribe(tellList)
 
@@ -409,6 +444,14 @@ export function createChatService(deps: {
     // and nothing is announced when it ends.
     // Per chat: a change about another chat says nothing new about this one.
     const shown = projects.shownHeard()
+    if (missed.size > 0 && shown > missedAt) {
+      for (const id of missed) {
+        const live = lives.get(id)
+        if (live?.starting || live?.stopping) lives.set(id, renewed(live))
+        else lives.delete(id)
+      }
+      missed.clear()
+    }
     for (const [id, live] of lives)
       if (
         atRest(live) &&
@@ -529,7 +572,8 @@ export function createChatService(deps: {
       asking: false,
       onTheWay: 0,
       later: undefined,
-      unsure: new Set(),
+      unsure: new Map(),
+      returned: new Set(),
       elsewhere: false,
       atRest: [],
       held: new Set(),
@@ -639,6 +683,11 @@ export function createChatService(deps: {
         read.stale = true
     }
     const waited = waiting.heard(threadId, event)
+    if (missed.has(threadId) && saysState(event)) {
+      missed.delete(threadId)
+      const before = lives.get(threadId)
+      lives.set(threadId, renewed(before, before?.running))
+    }
     const changed = track(lives, threadId, event)
     if (waited && !changed) tellList()
     if (changed) {
@@ -655,6 +704,7 @@ export function createChatService(deps: {
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
+      if (chat.returned.size > 0) arrived(chat)
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
         chat.elsewhere = false
         rested(chat)
@@ -695,6 +745,8 @@ export function createChatService(deps: {
     schedule(chat)
   })
 
+  connection.on('storage.full', () => emit({ type: 'engine.notice', text: DISK_FULL }))
+
   // A provider's own app wrote to a chat's saved conversation: what's here may be behind.
   connection.on('providerHistory.changed', ({ threadIds }) => {
     for (const id of threadIds) {
@@ -704,20 +756,27 @@ export function createChatService(deps: {
   })
 
   connection.onResync(() => {
-    // What was noted from events may have missed some: the list (read again) says.
-    lives.clear()
+    // What was noted from events may have missed some: the list (read again) says, once it
+    // is here. Telling the window now would show the rows from before the reconnect, and a
+    // chat that works would count as finished.
+    missedAt = projects.heard()
+    for (const id of lives.keys()) missed.add(id)
     // So may what waits: it is read again with the list.
     waiting.clear()
     readForStatus.clear()
     for (const run of reading.values()) run.stale = true
     readWaitingAll()
-    tellList()
     for (const chat of chats.values()) if (chat.thread) void recover(chat)
   })
 
   /** The server's list of a chat's waiting messages. */
   function queued(chat: Open, items: ResultOf<'thread.queue'>['items']) {
     const left = chat.mirror.setQueue(items)
+    if (chat.returned.size > 0)
+      arrived(
+        chat,
+        items.map((item) => item.id),
+      )
     schedule(chat)
     if (left.length === 0) return
     // Each either went to the agent, and comes as an item with the same id in a moment, or
@@ -866,7 +925,10 @@ export function createChatService(deps: {
       chat.older = olderCursor
       settle(chat, history)
       if (queue) chat.mirror.setQueue(queue.items)
-      confirm(chat, queue?.items.map((item) => item.id) ?? [])
+      confirm(
+        chat,
+        queue?.items.map((item) => item.id),
+      )
       chat.loading = false
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
@@ -978,7 +1040,10 @@ export function createChatService(deps: {
       for (const { seq, event } of chat.buffer.splice(0)) chat.mirror.apply(event, seq)
       settle(chat, tail)
       if (queue) queued(chat, queue.items)
-      confirm(chat, queue?.items.map((item) => item.id) ?? [])
+      confirm(
+        chat,
+        queue?.items.map((item) => item.id),
+      )
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
@@ -991,13 +1056,31 @@ export function createChatService(deps: {
     }
   }
 
-  /** Messages sent as the connection went: there by now, or not sent after all. */
-  function confirm(chat: Open, waiting: string[]) {
-    for (const id of chat.unsure) {
+  /** Messages sent as the connection went: there by now, or not sent after all, and then what
+      was written goes back to its box. `waiting`: the server's queue, if it could be read. */
+  function confirm(chat: Open, waiting: string[] | undefined) {
+    arrived(chat, waiting)
+    for (const [id, parts] of chat.unsure) {
+      const there = chat.mirror.confirmed(id) || waiting?.includes(id)
+      // The connection went again before the queue was read: the next read says.
+      if (!there && !waiting && connection.state !== 'open') continue
       chat.unsure.delete(id)
-      if (chat.mirror.confirmed(id) || waiting.includes(id)) continue
+      if (there) continue
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, MAYBE_NOT_SENT)
+      chat.returned.add(id)
+      emit({ type: 'chat.draft', chat: chat.ui, parts, why: MAYBE_NOT_SENT, item: id })
+    }
+  }
+
+  /** A message handed back is in the chat after all, or waits in it: the box lets go of it. */
+  function arrived(chat: Open, waiting: readonly string[] = []) {
+    for (const id of chat.returned) {
+      if (!chat.mirror.confirmed(id) && !waiting.includes(id)) continue
+      chat.returned.delete(id)
+      chat.mirror.removeItem(`note:${id}`)
+      schedule(chat)
+      emit({ type: 'chat.draftSent', chat: chat.ui, item: id })
     }
   }
 
@@ -1090,23 +1173,24 @@ export function createChatService(deps: {
       opens bigger on hover and full size on a click), as the designer's host keeps it. */
   const THUMB_MAX = 400_000
 
+  const shownPart = (part: ChatPart): ShownPart =>
+    'text' in part
+      ? { text: part.text }
+      : 'image' in part
+        ? {
+            image: part.image.name,
+            ...(part.image.thumb?.startsWith('data:image/') && part.image.thumb.length < THUMB_MAX
+              ? { thumb: part.image.thumb }
+              : {}),
+          }
+        : // Creatify's marker is no file.
+          part.file.path === CREATIFY_PATH
+          ? { text: '' }
+          : { file: part.file.name }
+
   const shownParts = (parts: ChatPart[]): ShownPart[] =>
-    // Creatify's marker is no file: the message doesn't show it (nor does its history).
-    parts
-      .filter((part) => !('file' in part && part.file.path === CREATIFY_PATH))
-      .map((part) =>
-        'text' in part
-          ? { text: part.text }
-          : 'image' in part
-            ? {
-                image: part.image.name,
-                ...(part.image.thumb?.startsWith('data:image/') &&
-                part.image.thumb.length < THUMB_MAX
-                  ? { thumb: part.image.thumb }
-                  : {}),
-              }
-            : { file: part.file.name },
-      )
+    // The message doesn't show Creatify's marker (nor does its history).
+    parts.filter((part) => !('file' in part && part.file.path === CREATIFY_PATH)).map(shownPart)
 
   const titleOf = (parts: ChatPart[]) =>
     parts
@@ -1116,17 +1200,31 @@ export function createChatService(deps: {
       .trim()
       .slice(0, TITLE_MAX) || NEW_CHAT
 
+  /** The most of a picture the server takes: 25 MB, as base64 (protocol, attachments.saveImage). */
+  const IMAGE_MOST = 34_952_536
+
   /** A message as the server takes it: its words, and what's attached by its path. */
   async function outgoing(chat: Open, parts: ChatPart[]) {
     const images = chat.mirror.info.can?.images !== false
+    // One over the server's limit is refused here: its frame could end the connection.
+    const big = parts.find((part) => 'image' in part && part.image.data.length > IMAGE_MOST)
+    if (images && big && 'image' in big) throw new Error(tooBig(big.image.name))
     let text = ''
     const attachments: string[] = []
     const pasted: string[] = []
-    for (const part of parts) {
-      if ('text' in part) text += part.text
-      else if ('image' in part) {
+    const marks = marksOf(parts.map(shownPart))
+    for (const [at, part] of parts.entries()) {
+      if ('text' in part) {
+        text += part.text
+        continue
+      }
+      // Where it stands among the words, by the name the box shows it under.
+      if (images || 'file' in part) text += marks[at]
+      if ('image' in part) {
         if (!images) {
-          text += ` [${part.image.name}] ${IMAGE_NOT_ATTACHED} `
+          // Where it is on disk, if it is there: the agent may open it itself.
+          const { name, path } = part.image
+          text += ` [${path ? `${name}: ${path}` : name}] ${IMAGE_NOT_ATTACHED} `
           continue
         }
         // The agent reads an image from disk: the server puts it where it can.
@@ -1138,11 +1236,11 @@ export function createChatService(deps: {
       } else if (part.file.path) attachments.push(part.file.path)
       else if (part.file.text)
         pasted.push(
-          `- ${part.file.name}, its text:\n\`\`\`\n${part.file.text.slice(0, PASTED_MAX)}\n\`\`\``,
+          `- ${part.file.name}, its text:\n${fenced(part.file.text.slice(0, PASTED_MAX))}`,
         )
       else pasted.push(`- ${part.file.name}: ${FILE_NOT_ATTACHED}`)
     }
-    if (pasted.length > 0) text += `\n\nAttached files:\n${pasted.join('\n')}`
+    if (pasted.length > 0) text += `${ATTACHED_FILES_HEADING}${pasted.join('\n')}`
     return { text, attachments }
   }
 
@@ -1171,8 +1269,13 @@ export function createChatService(deps: {
     }
   }
 
-  /** Makes the chat on the server: its folder first, then the chat itself. */
-  async function start(chat: Open, setup: ChatSetup, parts: ChatPart[]): Promise<string> {
+  /** Makes the chat on the server: its folder first, then the chat itself. Nothing for a chat
+      deleted meanwhile, which goes from the server too should it have been made there. */
+  async function start(
+    chat: Open,
+    setup: ChatSetup,
+    parts: ChatPart[],
+  ): Promise<string | undefined> {
     const source = sourceFor(setup)
     const ref = source ? parseSourceId(source) : undefined
     if (!source || !ref) throw new Error('No agent is set up to run this chat.')
@@ -1182,8 +1285,21 @@ export function createChatService(deps: {
     if (!chat.folder) {
       chat.folder = workspacePath
       chat.mirror.useFolder(workspacePath)
-    } else if (!projects.projects().some((project) => project.path === chat.cwd))
+    } else if (
+      // A chat's own checkout, for a side chat beside it, is no project of its own.
+      !projects
+        .projects()
+        .some(
+          (project) =>
+            project.path === chat.cwd ||
+            project.sessions.some((session) => session.worktreePath === chat.cwd),
+        )
+    )
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
+    if (chat.removed) {
+      if (chat.cwd === '') void request('projects.remove', { path: workspacePath }).catch(() => {})
+      return undefined
+    }
     const merged = { ...setup, ...chat.later }
     chat.later = undefined
     // Carrying on an earlier chat: the server gives the new one its conversation.
@@ -1204,6 +1320,10 @@ export function createChatService(deps: {
       ...(earlier ? { continueFrom: earlier } : {}),
     })
     where.delete(chat.ui)
+    if (chat.removed) {
+      await deleteThread(threadId)
+      return undefined
+    }
     chat.thread = threadId
     threads.set(threadId, chat)
     local.alias(chat.ui, threadId)
@@ -1349,8 +1469,13 @@ export function createChatService(deps: {
   ) {
     let started: string | undefined = chat.thread
     let owed = true
+    // Whether the server was asked to take it: before that (its pictures, a move) a lost
+    // connection leaves it certainly not sent.
+    let asked = false
+    if (chat.removed && !chat.thread) return
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
+      if (!threadId) return
       // A new chat counted as working from its own row; from here its thread does. A later
       // message waited for the one before it, whose end put the chat at rest.
       if (chat.written > chat.stopTo) working(threadId, true)
@@ -1370,6 +1495,7 @@ export function createChatService(deps: {
         }
       }
       const { text, attachments } = await outgoing(chat, parts)
+      asked = true
       const sent = request('thread.sendTurn', {
         threadId,
         text,
@@ -1418,13 +1544,17 @@ export function createChatService(deps: {
           if (number >= chat.stopTo && stopping(lives, started, false)) tellList()
         }
       }
+      // Deleted meanwhile, so the server refused it: there is no box for it to go back to.
+      if (chat.removed && chat.thread) return
       // It may have got there: the reconnect says.
-      if (isIndeterminate(error) && chat.thread) {
-        chat.unsure.add(id)
+      if (isIndeterminate(error) && asked) {
+        chat.unsure.set(id, parts)
+        // An answer that couldn't be read, with the connection still up: no reconnect comes.
+        if (connection.state === 'open') void recover(chat)
         return
       }
       // Not sent: what was written goes back to its box, and why is said.
-      const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
+      const said = isIndeterminate(error) && !chat.thread ? MAYBE_NOT_SENT : notSent(why(error))
       if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error), setup)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
@@ -1453,6 +1583,8 @@ export function createChatService(deps: {
       void request('projects.remove', { path: chat.folder }).catch(() => {})
       chat.folder = ''
     }
+    // Deleted while it was being started: it doesn't come back, and neither do its words.
+    if (chat.removed) return
     const row = fresh.get(chat.ui)
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
@@ -1541,7 +1673,16 @@ export function createChatService(deps: {
       // its own agent calls an earlier pick off.
       chat.move = message.setup.agent !== chat.source ? message.setup.agent : undefined
     }
-    const id = `local:${crypto.randomUUID()}`
+    // The server reads what the user asked for out of their messages, not out of these words
+    // or out of the labels of an agent's form.
+    const has = (mark: 'passedOn' | 'formReply') =>
+      parts.some((part) => 'text' in part && part[mark])
+    const from = has('passedOn')
+      ? PASSED_ON_PREFIX
+      : has('formReply')
+        ? FORM_REPLY_PREFIX
+        : 'local:'
+    const id = `${from}${crypto.randomUUID()}`
     const target = chat
     // Sent again in a chat whose start failed: it starts anew, and the list says so.
     const again = fresh.get(target.ui)
@@ -1789,10 +1930,20 @@ export function createChatService(deps: {
   async function remove(ui: string) {
     const chat = chats.get(ui)
     const threadId = chat?.thread ?? threadOf(ui)
-    if (chat) forget(chat)
+    if (chat) {
+      chat.removed = true
+      forget(chat)
+    }
     fresh.delete(ui)
     failedStarts.forget(ui)
+    // Still being started: `start` sees that it was deleted.
     if (!threadId) return tellList()
+    if (!(await deleteThread(threadId)) && chat) chat.removed = false
+  }
+
+  /** Deletes a chat the server has; whether it is gone. */
+  async function deleteThread(threadId: string): Promise<boolean> {
+    let gone = true
     projects.remove(threadId)
     lives.delete(threadId)
     try {
@@ -1800,6 +1951,7 @@ export function createChatService(deps: {
       // by itself when nothing in it is uncommitted: your work is never thrown away from here.
       const work = await request('thread.unsavedWork', { threadId })
       if (work.isolated) {
+        if (work.unchecked) throw new Error(UNCHECKED)
         if (work.uncommitted) throw new Error(UNCOMMITTED)
         await request('thread.discardWorktree', { threadId })
       }
@@ -1807,11 +1959,21 @@ export function createChatService(deps: {
       local.forget(threadId)
     } catch (error) {
       // Not deleted: it comes back, and the sidebar says why.
+      gone = false
       projects.remove(threadId, true)
-      const work = error instanceof Error && error.message === UNCOMMITTED
-      emit({ type: 'engine.notice', text: work ? NOT_DELETED_WORK : NOT_DELETED })
+      const reason = why(error)
+      emit({
+        type: 'engine.notice',
+        text:
+          reason === UNCOMMITTED
+            ? NOT_DELETED_WORK
+            : reason === UNCHECKED
+              ? NOT_DELETED_UNCHECKED
+              : `${NOT_DELETED} ${reason}`,
+      })
     }
     void projects.refresh()
+    return gone
   }
 
   /** Pins a chat on the server (every client shows it), or takes its pin away. */
@@ -2089,6 +2251,9 @@ export type ServerChatSetup = {
 
 /** The window's access level for the server's. */
 export const chatModeOf = (approval: ApprovalMode): ChatMode => modeOf(approval)
+
+/** The server's approval mode for a permission mode of the window. */
+export const approvalOf = (mode: ChatMode): ApprovalMode => MODES[mode] ?? 'ask'
 
 /**
  * What was picked for a question, as the server takes it: one string per pick. The window

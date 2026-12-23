@@ -181,6 +181,77 @@ describe('comments on lines in Changes', () => {
     ])
   })
 
+  /** The diff is read again, as it is every few seconds. */
+  const again = async (patch: string) => {
+    diff.patch = patch
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await settle()
+    await settle()
+  }
+
+  it('the open box stays with its lines when the diff changes above them', async () => {
+    await draw()
+    await unfold()
+    await number(4)
+    await type(field(), 'Return the count')
+    field().setSelectionRange(3, 3)
+    await again(PATCH.replace('+  const total', '+  // Counted anew.\n+  const total'))
+    expect($('.f-review-box .f-review-where')?.textContent).toBe('Line 5')
+    expect($('.f-review-box')!.previousElementSibling?.textContent).toContain('return total')
+    expect($$('.yl-diff__line[data-picked]').map((one) => one.textContent)).toEqual([
+      '5+  return total',
+    ])
+    // Typing goes on where it was.
+    expect(document.activeElement).toBe(field())
+    expect([field().value, field().selectionStart]).toEqual(['Return the count', 3])
+    await press(field(), 'Enter')
+    expect(kept().c1.comments).toMatchObject([
+      { text: 'Return the count', lines: [{ kind: 'add', n: 5, text: '  return total' }] },
+    ])
+  })
+
+  it('a box moved with its lines never takes the focus from another field', async () => {
+    const other = document.createElement('input')
+    document.body.append(other)
+    await draw()
+    await unfold()
+    await number(5)
+    await act(async () => other.focus())
+    await again(PATCH.replace('+  return total', '+  return total\n+  // }'))
+    expect($('.f-review-box .f-review-where')?.textContent).toBe('Line 6')
+    expect(document.activeElement).toBe(other)
+    other.remove()
+  })
+
+  it('keeps the box with the lines it was about once they are changed', async () => {
+    await draw()
+    await unfold()
+    await number(3)
+    await number(4, { shiftKey: true })
+    const about = [
+      { kind: 'del', n: 3, text: '  return name' },
+      { kind: 'add', n: 3, text: '  const total = items.length' },
+      { kind: 'add', n: 4, text: '  return total' },
+    ]
+    await type(field(), 'Count them here')
+    await again(PATCH.replace('+  const total = items.length\n+  return total', '+  return 0'))
+    expect(field().value).toBe('Count them here')
+    expect($('.f-review-box .f-review-where')?.textContent).toBe('Lines 3–4 · changed since')
+    expect($$('.yl-diff__line[data-picked]')).toHaveLength(0)
+    await press(field(), 'Enter')
+    expect(kept().c1.comments).toMatchObject([{ text: 'Count them here', lines: about }])
+  })
+
+  it('tells equal lines apart by the lines around them', async () => {
+    const twice = ['@@ -0,0 +1,6 @@', '+a', '+same', '+b', '+c', '+same', '+d'].join('\n')
+    diff.patch = twice
+    await draw()
+    await unfold()
+    await number(5)
+    await again(twice.replace('+a', '+one\n+two\n+three\n+a'))
+    expect($('.f-review-box .f-review-where')?.textContent).toBe('Line 8')
+  })
+
   it('Esc lets the box go and keeps nothing', async () => {
     await draw()
     await unfold()

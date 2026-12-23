@@ -147,12 +147,15 @@ describe('fireDue', () => {
   const deps = (over: Partial<Look> = {}) => {
     const sent: { chat: string; setup: ChatSetup }[] = []
     const refresh = vi.fn()
+    const read = vi.fn()
     return {
       sent,
       refresh,
+      read,
       deps: {
         look: () => look(over),
         send: (chat: string, setup: ChatSetup) => sent.push({ chat, setup }),
+        read,
         refresh,
       },
     }
@@ -168,6 +171,23 @@ describe('fireDue', () => {
     expect(sent[0]?.chat).toBe('chat-1')
     expect(sent[0]?.setup).not.toHaveProperty('account')
     expect(sent[0]?.setup.agent).toBe('codex')
+    expect(armedNow()).toEqual({})
+  })
+
+  it('reads a chat not opened since the start before it sends, and only when it is time', async () => {
+    armResume('chat-1', ENTRY)
+    const early = deps({ now: RESET, unread: true })
+    await fireDue(early.deps)
+    expect(early.read).not.toHaveBeenCalled()
+    const due = deps({ now: RESET + GRACE_MS, unread: true })
+    await fireDue(due.deps)
+    expect(due.read).toHaveBeenCalledWith('chat-1')
+    expect(due.sent).toEqual([])
+    expect(Object.keys(armedNow())).toEqual(['chat-1'])
+    // Read by now: it went on from the phone meanwhile, so nothing is sent.
+    const read = deps({ now: RESET + GRACE_MS, newer: true })
+    await fireDue(read.deps)
+    expect(read.sent).toEqual([])
     expect(armedNow()).toEqual({})
   })
 

@@ -174,7 +174,7 @@ describe('Windows computer-use driver', () => {
   it('the real helper script checks the window before every input it sends', () => {
     // Pointer: the window under the point; keyboard: the window with the focus.
     expect(WINDOWS_HELPER_SCRIPT.match(/GuardPoint\(x, y\);\s*Send\(/g)).toHaveLength(3)
-    expect(WINDOWS_HELPER_SCRIPT.match(/GuardFocus\(\);\s*(?:if|Send)\b/g)).toHaveLength(2)
+    expect(WINDOWS_HELPER_SCRIPT.match(/GuardFocus\(\);\s*(?:if|Send)\b/g)).toHaveLength(3)
     // No list of the app's processes, no input at all.
     expect(WINDOWS_HELPER_SCRIPT).toMatch(/protectedPids\.Length == 0\) throw/)
   })

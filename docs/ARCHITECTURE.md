@@ -211,7 +211,11 @@ looping. The packaged server takes its port from the renderer's compiled CSP, so
 Durable user data never lives in the OS temp folder, which the system may clean at any time.
 Pasted attachments are written under the app's data folder, because chat history keeps their
 paths; files pasted by older builds into `<temp>/TasteCode/pasted-files` stay readable. They
-are never pruned by age: only chat history knows whether a file is still referenced. New
+are never pruned by age: only chat history knows whether a file is still referenced. Pictures
+sent with a message (`attachments.saveImage`) lie in `attachments` beside the database. What
+older builds saved in the temp folder is brought over at the start under the same name, which is
+how a stored path is still found once the system has cleaned that folder. Deleting a chat removes
+its pictures unless a message of another chat names them. New
 isolated chat checkouts live in `trees` beside the database for the same reason
 (`HARNESS_WORKTREE_DIR` overrides it); existing checkouts keep their stored paths.
 
@@ -319,6 +323,15 @@ app keep separate lists. _Rejected:_ the server's SQLite store, which would need
 change and a protocol round trip for data no other client reads; and Chromium's history for the
 guest partition, which Electron exposes only as each guest's back and forward list, gone with
 the tab.
+
+**The user's page is never taken away without a word** _(2026-12-23)._ An agent works in a Browser
+tab of its own beside the user's; a link of a chat opens in the user's tab. What main refuses, or
+turns into a download, it says to the window that shows the page (`browser-page-notice.ts`), and so
+does a page with unsaved changes: the question is drawn by the window, because a native box would
+stop every window. A page may write to the clipboard or fill the app's window only right after a
+click or key press on it. A page of the chat's folder keeps its opaque origin, so it gets
+`localStorage` in memory instead of `allow-same-origin`, which would let it read its folder. Its
+address rests while the tab shows the web and works again only for that tab's own way back.
 
 ### Desktop update assets
 
@@ -663,7 +676,9 @@ project servers starts through the same installed binary's ACP stdio mode and pa
 servers in `session/new`. Print mode is also headless: it cannot ask the user, so under Ask
 first or Auto-approve Grok refuses what it would ask about. A session at one of those access
 levels therefore runs over ACP too, where Grok's permission requests reach the user. This
-includes a sub-agent, which gets no agent tools. Only full-access sessions without a project
+includes a sub-agent, which gets no agent tools, and a chat resumed from a print session or
+from Grok's own window: every session lies in one store, so ACP loads it by its id, and one it
+cannot load goes on in print mode. Only full-access sessions without a project
 server, and the product's one-shot background runs, keep the captured streaming-JSON path.
 Under Auto-approve the ACP client answers an edit itself only when every file the request names
 is inside the workspace and none is inside a git directory, where a written hook or
@@ -746,6 +761,11 @@ attributes, or programs named `git`, so a command the app runs for itself trusts
 - A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
   `reset --hard`), because a conditional include can name other settings there.
 - A timeout ends git's whole process tree before the caller hears of it.
+- On Windows a git process now and then hangs at its start. A command that only reads is stopped
+  and started once more when it has said nothing for 20 seconds; one that may change something,
+  or that the user asked for, never runs twice.
+- A clone has no fixed limit, only one on how long git says nothing (`quietMs`): a large
+  repository takes as long as it takes.
 
 Commit, push and switching a branch are the user's own actions (`userAction`): there the
 repository's hooks, filters and settings apply as in a terminal. Agents and terminals keep their
@@ -1406,3 +1426,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |
 | 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
 | 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
+| 2026-12-23 | Gave the agent's Browser tab a place beside the user's, and had main tell the window what a Browser page was refused, downloaded or would lose.                                                                                                                                                           |

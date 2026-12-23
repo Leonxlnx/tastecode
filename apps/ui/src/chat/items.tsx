@@ -7,6 +7,7 @@ import {
   useState,
   type ComponentType,
   type CSSProperties,
+  type FocusEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -31,6 +32,7 @@ import {
   WarningIcon,
 } from '../icons'
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
+import { reachable, shownChatBox } from '../pages/focusReturn'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
@@ -107,6 +109,36 @@ function linesOf(hunks: ChatHunk[]): Line[] {
     }
   })
   return lines
+}
+
+/** A card that asks takes its buttons along once it is answered, and the focus with them if one
+    was pressed: the box of the chat it asked in gets it then, where typing is heard (and, in the
+    main chat, Escape stops the agent). A helper's view has no box: nothing takes the focus there,
+    least of all another chat's box. */
+function useFocusOnward(asking: boolean) {
+  /** The chat around the card while the card has the focus: the thread, or the side chat. */
+  const held = useRef<Element | null>(null)
+  useLayoutEffect(() => {
+    if (!asking) return
+    return () => {
+      const chat = held.current
+      held.current = null
+      if (!chat) return
+      requestAnimationFrame(() => {
+        if (reachable(document.activeElement)) return
+        const box = chat.querySelector('.yl-side__field') ?? shownChatBox(document)
+        if (chat.contains(box) && reachable(box)) box.focus({ preventScroll: true })
+      })
+    }
+  }, [asking])
+  return {
+    onFocus: (e: FocusEvent) => {
+      held.current = e.currentTarget.closest('.yl-thread, .yl-side')
+    },
+    onBlur: () => {
+      held.current = null
+    },
+  }
 }
 
 const FIRST_LINES = 60
@@ -358,6 +390,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     if (unread) wholeStep(chat, item.id)
   }, [unread, chat, item.id])
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
+  const onward = useFocusOnward(asking)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
       <div className="yl-tl__paper">
@@ -430,7 +463,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       </div>
       {item.undo && item.state === 'done' && !card && <UndoSetting undo={item.undo} />}
       {card && (
-        <div className="yl-tl__ask" inert={!asking}>
+        <div className="yl-tl__ask" inert={!asking} {...onward}>
           <span className="yl-tl__q">{ASKS[item.tool]}</span>
           <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
             Deny
@@ -1084,7 +1117,7 @@ export function UserMessage({
               ) : (
                 <span key={i} className="yl-msg__chip" title={part.file}>
                   <FileIcon size={13} />
-                  {part.file}
+                  <span className="yl-msg__name">{part.file}</span>
                 </span>
               ),
             )}
@@ -1159,6 +1192,7 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
   const done = item.state !== 'open'
+  const onward = useFocusOnward(!done)
   const root = useRef<HTMLElement>(null)
   const height = useRef(0)
   const closing = useRef<Animation | null>(null)
@@ -1244,7 +1278,7 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
     if (quick) send(next)
   }
   return (
-    <section className="yl-q" aria-label="A question from the agent" ref={root}>
+    <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
       <div className="yl-q__card">
         {item.questions.map((one) => (
           <div key={one.question} className="yl-q__one" role="group" aria-label={one.question}>

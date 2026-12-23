@@ -203,6 +203,64 @@ html[data-render='soft'] .yl-thread__scroll {
   width: min(720px, 100%);
 }
 
+/* A long task list or many waiting messages scroll in their own cards, and where the window is
+   low those cards give up their height first: the chat box, with Send and Stop in it, always
+   stays whole in the window, and some of the chat stays in sight over them. */
+.yl-thread__scroll[data-stacked] {
+  min-height: min(96px, 12vh);
+}
+
+.yl-thread__dock {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock > * {
+  flex-shrink: 0;
+}
+
+.yl-thread__dock > :is(.yl-thread__plan, .yl-thread__queue) {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+/* The tasks first, down to their head: the queue's line with Send next now stays readable. */
+.yl-thread__dock > .yl-thread__plan {
+  flex-shrink: 20;
+}
+
+.yl-thread__dock :is(.yl-plan, .yl-queue) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan__head, .yl-queue__tray, .yl-queue__row) {
+  flex: none;
+}
+
+.yl-thread__dock .yl-plan > .yl-acc {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan__list, .yl-queue__card) {
+  min-height: 0;
+  max-height: min(30vh, 220px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+@media (max-height: 640px) {
+  .yl-thread__dock > .yl-thread__plan[data-open] {
+    min-height: 46px;
+  }
+
+  .yl-thread__dock > .yl-thread__queue[data-open] {
+    min-height: 51px;
+  }
+}
+
 /* The box's note (.yl-chat__note) hangs over the box out of its layout; the rows stacked over
    the box (doing now, the goal, the tasks, carry the chat on, the queue) stood in the same
    place and were drawn on top of it. --yl-note-room is how far the note reaches up (ChatView's
@@ -627,6 +685,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: calc(100% - 2px);
   height: 22px;
   margin: 0 1px;
   padding: 0 7px 0 4px;
@@ -636,6 +695,17 @@ html[data-render='soft'] .yl-thread__scroll {
   font: 500 12.5px / 1 var(--font-ui);
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.yl-msg__chip > .nd-icon {
+  flex: none;
+}
+
+.yl-msg__name {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 18px;
+  text-overflow: ellipsis;
 }
 
 .yl-msg__chip img {
@@ -1042,11 +1112,17 @@ html[data-render='soft'] .yl-thread__scroll {
   font-variant-numeric: tabular-nums;
 }
 
+/* A cell's words stay whole wherever Markdown is drawn: with the text's `overflow-wrap: anywhere`
+   a column could be squeezed down to one letter, so a wide one beside it broke its words
+   ("somethin" / "g"), and in an answer that arrives row by row every row above grew a line taller
+   at once. A column is never narrower than its longest word, and what is too wide scrolls in the
+   table's own box. */
 .yl-md :is(th, td) {
   padding: 6px 24px 6px 0;
   border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .yl-md :is(th, td):last-child {
@@ -1740,7 +1816,11 @@ html[data-render='soft'] .yl-thread__scroll {
 
 .yl-turn__error {
   min-width: 0;
+  max-height: 240px;
+  overflow-y: auto;
   color: var(--nd-text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -1771,6 +1851,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-turn[data-state='failed'] > svg {
+  flex: none;
   color: var(--yl-warn);
 }
 
@@ -1864,6 +1945,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 0;
   color: var(--nd-text-3);
   font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
   text-align: center;
   text-wrap: pretty;
 }

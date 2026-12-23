@@ -14,6 +14,7 @@ import {
   stopAgent,
   useAgentBrowser,
   useAgentBrowserPanel,
+  USERS_PAGE as USERS_PAGE_THERE,
   type AgentAct,
   type AgentGuest,
   type BrowserSessionKind,
@@ -201,6 +202,34 @@ describe('running an agent’s command on a page', () => {
     })
   })
 
+  it('tells the agent what its page asked, and that the answer was Cancel', async () => {
+    document.body.innerHTML = '<button id="delete">Delete</button><main>Rows</main>'
+    const page = guest({
+      settledPage: async () => ({
+        url: 'https://admin.test/',
+        title: 'Admin',
+        dialogs: [{ kind: 'confirm', text: 'Delete 3 rows?' }],
+      }),
+      page: async () => ({
+        url: 'https://admin.test/',
+        title: 'Admin',
+        dialogs: [{ kind: 'alert', text: 'Saved' }],
+      }),
+      executeJavaScript: async () => 'Rows',
+    })
+    const clicked = await run({ action: 'click', selector: '#delete' }, page)
+    expect(clicked).toEqual({
+      id: ID,
+      ok: true,
+      url: 'https://admin.test/',
+      title: 'Admin',
+      text: expect.stringMatching(/"Delete 3 rows\?".*Cancel/),
+    })
+    expect(await run({ action: 'read_text' }, page)).toMatchObject({
+      text: 'The page showed a message: "Saved"\n\nRows',
+    })
+  })
+
   it('clicks by selector or at a point, and refuses a missing element', async () => {
     document.body.innerHTML = '<button id="buy">Buy</button>'
     const button = document.querySelector('#buy')!
@@ -351,7 +380,7 @@ let mislabel = false
 let userOpens: ((url: string) => void) | null = null
 
 /** His Browser pane, as far as the agent's part sees it: a new view when the session changes. */
-function Pane({ active }: { active: boolean }) {
+function Pane({ active, place }: { active: boolean; place?: string | null }) {
   const [page, setPage] = useState<{
     url: string
     session: BrowserSessionKind
@@ -370,6 +399,7 @@ function Pane({ active }: { active: boolean }) {
   userOpens = (url) => open(url, 'user')
   const agent = useAgentBrowser({
     active,
+    place,
     view,
     ready,
     hasPage: !!page,
@@ -395,8 +425,8 @@ function Pane({ active }: { active: boolean }) {
   )
 }
 
-function Panel({ onOpen }: { onOpen: (tool: 'browser') => void }) {
-  useAgentBrowserPanel(onOpen)
+function Panel({ bringUp }: { bringUp: (opens: boolean) => string | null }) {
+  useAgentBrowserPanel(bringUp)
   return null
 }
 
@@ -444,20 +474,58 @@ afterEach(async () => {
 
 describe('the Browser that’s up runs the agent’s commands', () => {
   it('says which chat is on screen, once, and brings the Browser up for a command', async () => {
-    const onOpen = vi.fn()
+    const bringUp = vi.fn(() => 'tab browser')
     line.current = 'chat-1'
-    await act(async () => root.render(<Panel onOpen={onOpen} />))
+    await act(async () => root.render(<Panel bringUp={bringUp} />))
     expect(line.sent).toEqual([{ type: 'browser.show', shown: 'chat-1' }])
     showChat('chat-1')
     expect(line.sent).toHaveLength(1)
     await act(async () =>
       tell({ type: 'browser.command', command: command({ action: 'screenshot' }, 'x') }),
     )
-    expect(onOpen).toHaveBeenCalledWith('browser')
+    expect(bringUp).toHaveBeenLastCalledWith(false)
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'x2'),
+      }),
+    )
+    expect(bringUp).toHaveBeenLastCalledWith(true)
     // Another chat up: the bar's news was the last one's.
     showChat('chat-2')
     expect(line.sent.at(-1)).toEqual({ type: 'browser.show', shown: 'chat-2' })
     showChat('chat-1')
+  })
+
+  it('runs in the Browser the panel names, and shows nothing in any other', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <Panel bringUp={() => 'tab browser:2'} />
+          <Pane active place="tab browser" />
+          <Pane active place={null} />
+        </>,
+      ),
+    )
+    const bars = () => [...host.querySelectorAll('#bar')].map((bar) => bar.textContent)
+    const open = command({ action: 'open', url: 'https://shop.test/' }, 'c-50')
+    await act(async () => tell({ type: 'browser.command', command: open }))
+    await flush()
+    expect(opened).toEqual([])
+    expect(bars()).toEqual(['none', 'none'])
+    await act(async () => root.render(<Pane active place="tab browser:2" />))
+    await flush()
+    expect(opened).toEqual(['agent about:blank'])
+    expect(bars()).toEqual(['using'])
+    await act(async () => stopAgent())
+  })
+
+  it('answers at once, and leaves the panel alone, when the agent has no page to act on', async () => {
+    await act(async () => root.render(<Panel bringUp={() => null} />))
+    await act(async () =>
+      tell({ type: 'browser.command', command: command({ action: 'scroll' }, 'c-51') }),
+    )
+    expect(answers()).toEqual([{ id: 'c-51', ok: false, error: NO_PAGE }])
   })
 
   it('opens the agent’s first page as if typed, and answers once it has loaded', async () => {
@@ -617,7 +685,7 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     expect(shell.agentBrowserIsolated).not.toHaveBeenCalled()
   })
 
-  it('an agent’s open beside a user’s page gets a page of its own; nothing of the user’s', async () => {
+  it('an agent’s open never takes the page a user has open', async () => {
     await act(async () => root.render(<Pane active />))
     await act(async () => userOpens!(USERS_PAGE))
     await act(async () =>
@@ -627,17 +695,9 @@ describe('the Browser that’s up runs the agent’s commands', () => {
       }),
     )
     await flush()
-    // A new, empty view in the agent's session: the agent's address is loaded by the shell,
-    // which checks the session first; the user's address is never loaded there.
-    expect(opened).toEqual([`user ${USERS_PAGE}`, 'agent about:blank'])
-    expect(viewEl!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
-    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
-    await flush()
-    expect(answers()).toEqual([{ id: 'c-31', ok: true, url: 'https://shop.test/', title: 'Shop' }])
-    expect(shell.agentBrowserAct).toHaveBeenCalledWith(43, {
-      kind: 'load',
-      url: 'https://shop.test/',
-    })
+    expect(opened).toEqual([`user ${USERS_PAGE}`])
+    expect(answers()).toEqual([{ id: 'c-31', ok: false, error: USERS_PAGE_THERE }])
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
     expect(leaked()).toBeNull()
   })
 
@@ -715,8 +775,8 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     line.info = { since: 5 }
     const both = () => (
       <>
-        <Panel onOpen={() => undefined} />
-        <Pane active={false} />
+        <Panel bringUp={() => 'tab browser'} />
+        <Pane active={false} place="tab browser" />
       </>
     )
     await act(async () => root.render(both()))
@@ -736,8 +796,8 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     line.info = { since: 5 }
     const both = () => (
       <>
-        <Panel onOpen={() => undefined} />
-        <Pane active={false} />
+        <Panel bringUp={() => 'tab browser'} />
+        <Pane active={false} place="tab browser" />
       </>
     )
     await act(async () => root.render(both()))

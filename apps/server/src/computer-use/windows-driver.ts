@@ -17,7 +17,7 @@ const IDLE_MS = 5 * 60_000
 /** The helper's refusal of input aimed at one of the app's own windows. */
 const OWN_WINDOW = 'OWN_WINDOW'
 /** What the agent reads instead. */
-export const OWN_WINDOW_REFUSED = `Cannot act on ${PRODUCT_NAME} itself. Continue without it.`
+export const OWN_WINDOW_REFUSED = `Cannot act on ${PRODUCT_NAME} itself. Its window lies at this point or has the keyboard focus, also where the screenshot shows what is under it. Click the other app in the taskbar to bring it to the front, or ask the user to minimize ${PRODUCT_NAME}.`
 /**
  * Written over the app's own windows in the agent's screenshots: the agent does not see the
  * person's other chats, and knows what the plain box is.
@@ -126,8 +126,8 @@ export class WindowsComputerDriver implements ComputerDriver {
   }
 
   async screenshot(picture: Size, signal: AbortSignal) {
-    // The app's own windows are covered in the picture (never sent uncovered): the helper needs
-    // their processes for that, as for input.
+    // The app's own windows are left out of the picture by the desktop, or covered in it (never
+    // sent uncovered): the helper needs their processes for that, as for input.
     const answer = await this.#call(
       {
         op: 'screenshot',

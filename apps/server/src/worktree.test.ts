@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,6 +7,7 @@ import { DubiousOwnership } from './git-ownership.js'
 import {
   carryUncommittedChanges,
   createWorktree,
+  checkoutState,
   hasUncommittedChanges,
   isRepository,
   NotARepository,
@@ -191,6 +192,33 @@ describe('createWorktree', () => {
 })
 
 describe('removeWorktree', () => {
+  it.runIf(process.platform === 'win32')(
+    'says that a program still has the folder open',
+    async () => {
+      const worktree = await createWorktree(repo, 'thread-abababababab', root)
+      const inside = spawn(
+        process.execPath,
+        ['-e', 'console.log(1); setTimeout(() => {}, 90000)'],
+        {
+          cwd: worktree.path,
+          windowsHide: true,
+        },
+      )
+      try {
+        await new Promise((resolve) => inside.stdout.once('data', resolve))
+        await expect(removeWorktree(worktree)).rejects.toThrow(/still has its folder open/)
+      } finally {
+        const gone = new Promise((resolve) => inside.once('exit', resolve))
+        inside.kill()
+        await gone
+      }
+      // Closed: the rest goes.
+      await removeWorktree(worktree, false, true)
+      expect(existsSync(worktree.path)).toBe(false)
+    },
+    60_000,
+  )
+
   it('refuses when the agent left uncommitted work', async () => {
     const worktree = await createWorktree(repo, 'thread-eeeeeeeeeeee', root)
     writeFileSync(path.join(worktree.path, 'file.txt'), 'work nobody has seen\n')
@@ -337,6 +365,8 @@ describe('hasUncommittedChanges', () => {
     const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-notrepo-'))
     try {
       expect(await hasUncommittedChanges(plain)).toBe(true)
+      // Kept, but not called changed: nobody could look.
+      expect(await checkoutState(plain)).toBe('unknown')
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }

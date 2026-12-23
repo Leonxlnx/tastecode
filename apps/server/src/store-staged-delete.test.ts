@@ -721,6 +721,7 @@ it('opens and deletes as one transaction when the delete marks cannot be created
   await store.finishThreadDeletes()
   expect(store.searchSessions({ query: 'searchable' }).results.length).toBeGreaterThan(0)
   expect(store.historyStorage().threads).toBe(1)
+  expect(store.unnamedAttachments(['/data/attachments/a.png'])).toHaveLength(1)
   store.exportHistory(path.join(root, 'export.jsonl'))
   store.close()
   warn.mockRestore()

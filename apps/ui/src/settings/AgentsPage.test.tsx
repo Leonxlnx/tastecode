@@ -32,6 +32,7 @@ const claude: Agent = {
   chosen: 'default',
   login: 'browser',
   can: { accounts: true },
+  addProblem: 'Another account is already called “Work”.',
   accounts: [
     account('default', { email: 'me@example.com' }),
     // Its sign-in is still being checked.
@@ -90,6 +91,12 @@ describe('Settings › Agents: what each account offers', () => {
       ...page.querySelectorAll('.yl-set__account')[2]!.querySelectorAll('.yl-set__note'),
     ]
     expect(notes.map((note) => note.textContent)).toContain('auth.status failed')
+  })
+
+  it('says why an account could not be added next to Add account', () => {
+    const add = page.querySelector('.yl-set__add')!
+    expect(add.nextElementSibling?.textContent).toBe('Another account is already called “Work”.')
+    expect(add.nextElementSibling?.getAttribute('role')).toBe('alert')
   })
 
   it('reads limits once as it opens when a signed-in account shows none yet', () => {

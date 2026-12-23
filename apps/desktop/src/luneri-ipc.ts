@@ -107,6 +107,7 @@ export type LuneriIpcDependencies = {
   popOut: (from: BrowserWindow | null) => void
   isSideChatWindow: (window: BrowserWindow) => boolean
   notify: (note: LuneriNote, sender: WebContents) => void
+  terminalMenu: (sender: WebContents, selected: boolean) => void
   /**
    * The page's light or dark choice (the designer's `app:theme`): sets what
    * `prefers-color-scheme` follows and answers whether the window is dark now. Undefined only
@@ -145,6 +146,7 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
     const note = parseLuneriNote(value)
     if (note) deps.notify(note, event.sender)
   })
+  on(C.terminalMenu, (event, selected) => deps.terminalMenu(event.sender, selected === true))
   ipcMain.handle(C.theme, (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false
     return deps.setTheme(parseLuneriTheme(value))

@@ -16,6 +16,8 @@ const settle = async () => {
 type Extra = {
   roster: string[] | null
   hidden: string[]
+  /** How many reads of the hidden models fail before one is answered. */
+  hiddenFails?: number
   helpers: boolean | undefined
   /** `subagents.settings`' `accounts`; absent until set, as the server keeps it. */
   accounts?: 'same' | 'spread'
@@ -26,6 +28,8 @@ type Extra = {
   exits: number
   /** Claude Code's model ids, in place of the test server's. */
   claude?: string[]
+  /** The label of a third Codex account; absent: there is none. */
+  third?: string
 }
 
 /** B's test server, with what setting the agents up asks of it. */
@@ -48,6 +52,14 @@ function start(change: Partial<Extra> = {}) {
     ...change,
   }
   base.state.roster = extra.roster
+  if (extra.third)
+    base.state.accounts.push({
+      id: 'acc-5',
+      provider: 'codex',
+      label: extra.third,
+      home: 'E:/data/accounts/codex-acc-5',
+      managed: true,
+    })
   if (extra.claude) base.state.models['claude-code'] = extra.claude.map((id) => model(id))
   let terminals = 0
   const transport: TestTransport = new TestTransport((method: MethodName, params: unknown) => {
@@ -59,6 +71,10 @@ function start(change: Partial<Extra> = {}) {
         extra.roster = p['keys'] as string[]
         return {}
       case 'models.hidden':
+        if (extra.hiddenFails) {
+          extra.hiddenFails -= 1
+          throw new Error('The request expired before it could be sent.')
+        }
         return { keys: extra.hidden }
       case 'models.setHidden':
         extra.hidden = p['keys'] as string[]
@@ -377,6 +393,22 @@ describe('agents setup', () => {
     expect(agent('codex')!.models?.map((one) => one.hidden ?? false)).toEqual([true, false])
   })
 
+  it('keeps the models hidden before when their list could not be read at the start', async () => {
+    const { setup, extra, asked } = start({ hidden: ['codex:gpt-b'], hiddenFails: 1 })
+    await settle()
+    setup.handle({ type: 'agents.hide', keys: ['codex:gpt-a'], hidden: true })
+    setup.handle({ type: 'agents.hide', keys: ['claude-code:claude-opus'], hidden: true })
+    await settle()
+    expect(extra.hidden).toEqual(['claude-code:claude-opus', 'codex:gpt-a', 'codex:gpt-b'])
+    // Never read: nothing is sent that would replace what the server keeps.
+    const lost = start({ hidden: ['codex:gpt-b'], hiddenFails: 9 })
+    await settle()
+    lost.setup.handle({ type: 'agents.hide', keys: ['codex:gpt-a'], hidden: true })
+    await settle()
+    expect(lost.asked('models.setHidden')).toEqual([])
+    expect(asked('models.setHidden')).toHaveLength(2)
+  })
+
   it('marks a model hidden under another of its names, and shows it again under all of them', async () => {
     // 0.5.1 saved what its picker hid under the names a live answer used; a later launch can
     // list the same models by the catalog's names, and the other way round.
@@ -511,6 +543,17 @@ describe('agents setup', () => {
     expect(asked('accounts.rename')).toEqual([
       { provider: 'codex', accountId: 'default', label: 'Default' },
       { provider: 'codex', accountId: 'acc-2', label: expect.stringMatching(/^Account \d+$/) },
+    ])
+  })
+
+  // The server refuses a label another account has, and such a label shows nowhere.
+  it('takes a name away although an account added later has the label it was made with', async () => {
+    const { setup, asked } = start({ third: 'Account 2' })
+    await settle()
+    setup.handle({ type: 'agents.rename', id: 'ask-1', agent: 'codex', account: 'acc-2', name: '' })
+    await settle()
+    expect(asked('accounts.rename')).toEqual([
+      { provider: 'codex', accountId: 'acc-2', label: 'Account 3' },
     ])
   })
 })

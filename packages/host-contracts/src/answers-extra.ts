@@ -26,4 +26,10 @@ export type ChatDraftMessage = {
   why: string
   gone?: boolean
   kind?: ChatKind
+  /** The message's own id, where it may still turn up in the chat: `chat.draftSent` says so. */
+  item?: string
 }
+
+/** A message handed back (`item`) was taken after all: the connection went while the host was
+    still starting its agent. What was put in the box goes again, or it would be sent twice. */
+export type ChatDraftSentMessage = { type: 'chat.draftSent'; chat: string; item: string }

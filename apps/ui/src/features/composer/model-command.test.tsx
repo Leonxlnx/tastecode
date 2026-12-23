@@ -257,14 +257,12 @@ describe('a command that names nothing there is', () => {
     expect(setups()).toEqual([expect.objectContaining({ setup: { effort: 'very_high' } })])
   })
 
-  it('neither sends nor cuts a message it stands at the end of, until Enter again', async () => {
+  // Picked from the menu into a sentence it is the command: Composer.test.tsx.
+  it('is a word of a message it was written out in', async () => {
     await draw()
     await typeIn('What does the agent do with /effort then')
     await press('Enter')
-    expect(field().textContent).toBe('What does the agent do with /effort then')
-    expect(note()).toContain('Opus has no “then” level.')
-    expect(messages()).toEqual([])
-    await press('Enter')
+    expect(note()).toBeNull()
     await act(async () => {
       for (let i = 0; i < 20; i += 1) await Promise.resolve()
     })
