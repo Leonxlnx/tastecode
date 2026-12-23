@@ -291,7 +291,7 @@ describe('a chat running outside TasteCode', () => {
     })
     // A client that shows the chat reads it whenever it is told to; the CLI saves all the time.
     let reading: Promise<boolean> | undefined
-    hooks.grew.mockImplementation(() => (reading = history.load(id)))
+    hooks.grew.mockImplementation(() => (reading = history.load(id, { toShow: true })))
     const from = performance.now()
     for (let poll = 0; poll < 100; poll += 1) {
       clock.advance(3_000)
@@ -304,26 +304,89 @@ describe('a chat running outside TasteCode', () => {
     expect(spent / (performance.now() - from)).toBeLessThan(0.21)
   })
 
-  it('tells nobody about a write that a client read before the rest was over', async () => {
+  /** A chat that runs elsewhere, whose reads take five seconds, right after such a read. */
+  async function resting() {
     const clock = useClock()
-    const { history, source, hooks, setLive } = setup()
-    await history.refresh()
-    setLive([{ id: 'native', fingerprint: 'a' }])
-    vi.mocked(source.read).mockImplementation(async () => {
+    const chat = setup()
+    await chat.history.refresh()
+    chat.setLive([{ id: 'native', fingerprint: 'a' }])
+    vi.mocked(chat.source.read).mockImplementation(async () => {
       clock.advance(5_000)
       return transcript('Working on it', 'interrupted')
     })
-    await history.pollLive()
+    await chat.history.pollLive()
+    expect(chat.source.read).toHaveBeenCalledTimes(1)
+    return { ...chat, clock }
+  }
+
+  it('shows a chat that rests as it was read last, and tells its clients after the rest', async () => {
+    const { history, source, hooks, setLive, clock } = await resting()
     setLive([{ id: 'native', fingerprint: 'b' }])
     await history.pollLive()
+    // Whatever has a client ask again meanwhile, it reads nothing.
+    expect(await history.load(id, { toShow: true })).toBe(false)
+    clock.advance(15_000)
+    await history.pollLive()
+    expect(await history.load(id, { toShow: true })).toBe(false)
+    expect(source.read).toHaveBeenCalledTimes(1)
     expect(hooks.grew).not.toHaveBeenCalled()
-    // Somebody opens the chat: that reads it at once.
-    const reads = vi.mocked(source.read).mock.calls.length
+    clock.advance(6_000)
+    await history.pollLive()
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
+    await history.load(id, { toShow: true })
+    expect(source.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells the clients after the rest about what only a listing found', async () => {
+    const { history, source, hooks, clock } = await resting()
+    vi.mocked(source.list).mockResolvedValue([{ ...session, revision: '2' }])
+    await history.refresh()
+    expect(hooks.changed).toHaveBeenLastCalledWith([id])
+    expect(await history.load(id, { toShow: true })).toBe(false)
+    expect(source.read).toHaveBeenCalledTimes(1)
+    clock.advance(21_000)
+    await history.pollLive()
+    expect(hooks.grew).toHaveBeenCalledTimes(1)
+    await history.load(id, { toShow: true })
+    expect(source.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads a running chat once per load, also when a listing finds more meanwhile', async () => {
+    const { history, source, setLive } = await resting()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    let revision = 1
+    vi.mocked(source.read).mockImplementation(async () => {
+      revision += 1
+      vi.mocked(source.list).mockResolvedValue([{ ...session, revision: String(revision) }])
+      await history.refresh()
+      return transcript(`Working on it, part ${revision}`, 'interrupted')
+    })
+    expect(await history.load(id)).toBe(true)
+    expect(source.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads a chat that rests at once where its rows will not do, and tells nobody', async () => {
+    const { history, source, hooks, setLive, clock } = await resting()
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
     await history.load(id)
-    expect(source.read).toHaveBeenCalledTimes(reads + 1)
+    expect(source.read).toHaveBeenCalledTimes(2)
     clock.advance(60_000)
     await history.pollLive()
     expect(hooks.grew).not.toHaveBeenCalled()
+  })
+
+  it('shows the end of a run at once, however lately the chat was read', async () => {
+    const { history, source, setLive } = await resting()
+    vi.mocked(source.read).mockImplementation(async () => transcript('Done', 'completed'))
+    setLive([])
+    expect(await history.pollLive()).toEqual([id])
+    expect(ends().at(-1)).toBe('completed')
+    vi.mocked(source.list).mockResolvedValue([{ ...session, revision: '2' }])
+    await history.refresh()
+    await history.load(id, { toShow: true })
+    expect(source.read).toHaveBeenCalledTimes(3)
   })
 
   it('reads the end of a run that ended during a read in the same load', async () => {

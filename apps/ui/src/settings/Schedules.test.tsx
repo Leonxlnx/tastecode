@@ -150,6 +150,29 @@ describe('Settings › Schedules', () => {
     expect(draft).toMatchObject({ id: 's1', setup: { agent: 'cursor', model: 'sonnet-4' } })
   })
 
+  // The list showed its first project while the removed one was saved.
+  it('shows the project a schedule has when that one was removed, and keeps it', async () => {
+    fake.schedules = state([schedule({ cwd: 'C:\\work\\old' })])
+    await draw()
+    await act(async () => button('Edit').click())
+    const list = el.querySelector<HTMLSelectElement>('form select')!
+    expect(list.value).toBe('C:\\work\\old')
+    expect(list.selectedOptions[0]?.textContent).toBe('old (removed)')
+    await act(async () =>
+      el
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+    expect((fake.saved as ScheduleDraft[])[0]?.cwd).toBe('C:\\work\\old')
+    // Another project chosen: the removed one isn't offered any more.
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+      set.call(list, '/w/api')
+      list.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect([...list.options].map((one) => one.textContent)).toEqual(['site', 'api'])
+  })
+
   it('asks for full access again whenever it is chosen again', async () => {
     await draw()
     await act(async () => button('New schedule').click())

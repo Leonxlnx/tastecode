@@ -7,6 +7,9 @@ import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from 
 const THUMB = 560
 /** The most of a pathless file that's sent as text. */
 const TEXT_MAX = 200_000
+/** The pictures every agent can look at. Any other kind (SVG, AVIF, HEIC) they can only open as
+    the file it is. */
+const SEEN = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
 function base64(bytes: Uint8Array) {
   let binary = ''
@@ -34,22 +37,27 @@ async function thumbOf(file: File): Promise<string | undefined> {
   }
 }
 
-/** What the box holds as a message's parts, its files read. `unread` takes the names of those
-    that can't be read any more (moved or deleted since they were attached), left out of it. */
+/** Attached files that could not be read as the message was sent: deleted, renamed or saved
+    again since they were attached. Nothing of the message has gone; `rest` is what it would be
+    without them. */
+export class UnreadFiles extends Error {
+  constructor(
+    readonly files: readonly Attachment[],
+    readonly rest: ChatPart[],
+  ) {
+    super(`could not read ${files.map((one) => one.name).join(', ')}`)
+    this.name = 'UnreadFiles'
+  }
+}
+
+/** The message as the engine takes it. Rejects with `UnreadFiles`, naming every one, when
+    an attachment has to be read and can't be. */
 export async function outgoing(
   parts: Part[],
   attachments: ReadonlyMap<number, Attachment>,
-  unread: string[] = [],
 ): Promise<ChatPart[]> {
   const out: ChatPart[] = []
-  const read = async <T>(name: string, content: Promise<T>) => {
-    try {
-      return await content
-    } catch {
-      unread.push(name)
-      return undefined
-    }
-  }
+  const unread: Attachment[] = []
   // Words run on into the words before them: a mentioned file is words too.
   const say = (text: string) => {
     const last = out.at(-1)
@@ -69,31 +77,45 @@ export async function outgoing(
       say(mentionWords(item.name))
       continue
     }
-    if (item.kind === 'image') {
-      const bytes = await read(item.name, item.file.arrayBuffer())
-      if (!bytes) continue
-      const data = base64(new Uint8Array(bytes))
-      const thumb = await thumbOf(item.file)
-      const path = pathOf(item.file)
-      out.push({
-        image: {
-          name: item.name,
-          mime: item.file.type,
-          data,
-          ...(thumb ? { thumb } : {}),
-          ...(path ? { path } : {}),
-        },
-      })
-      continue
+    try {
+      out.push(await sentAs(item))
+    } catch {
+      unread.push(item)
     }
-    const path = pathOf(item.file)
-    if (path) out.push({ file: { name: item.name, path } })
-    else if (item.file.size <= TEXT_MAX) {
-      const text = await read(item.name, item.file.text())
-      if (text !== undefined) out.push({ file: { name: item.name, text } })
-    } else out.push({ file: { name: item.name } })
   }
+  if (unread.length) throw new UnreadFiles(unread, out)
   return out
+}
+
+/** Whether an attachment goes as a picture: one of a kind no agent can look at goes as the file
+    it is, by its path or as its text. */
+export function goesAsPicture(item: Attachment | undefined): boolean {
+  if (item?.kind !== 'image') return false
+  const { type, size } = item.file
+  if (SEEN.has(type)) return true
+  return pathOf(item.file) === undefined && !(type === 'image/svg+xml' && size <= TEXT_MAX)
+}
+
+/** A file or picture as it goes: read here, unless its path says it all. */
+async function sentAs(item: Exclude<Attachment, { kind: 'mention' }>) {
+  const { name, file } = item
+  const path = pathOf(file)
+  if (goesAsPicture(item)) {
+    const data = base64(new Uint8Array(await file.arrayBuffer()))
+    const thumb = await thumbOf(file)
+    return {
+      image: {
+        name,
+        mime: file.type,
+        data,
+        ...(thumb ? { thumb } : {}),
+        ...(path ? { path } : {}),
+      },
+    }
+  }
+  if (path) return { file: { name, path } }
+  if (file.size <= TEXT_MAX) return { file: { name, text: await file.text() } }
+  return { file: { name } }
 }
 
 /** The agent that runs one of the picker's models, and the agent's own id for it; null for

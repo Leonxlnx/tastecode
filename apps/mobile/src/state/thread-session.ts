@@ -2,6 +2,7 @@ import type {
   ApprovalDecision,
   ApprovalMode,
   DomainEvent,
+  Item,
   QueuedTurn,
   ResultOf,
 } from '@harness/contracts'
@@ -9,6 +10,7 @@ import type { Connection } from '../link/connection'
 import { IndeterminateError } from '../link/errors'
 import { Store } from '../store'
 import {
+  isWholeOf,
   LOCAL_PREFIX,
   modelFrom,
   ThreadModel,
@@ -64,6 +66,9 @@ export class ThreadSession {
   #subscriptions: Array<() => void> = []
   #loading: Promise<void> | undefined
   #shown = true
+  /** The long steps opened here, whole: history sends only a part of them. */
+  #whole = new Map<string, Item>()
+  #readingWhole = new Set<string>()
   /** The computer has more than is here, not read while no screen shows the chat: its new
       rows, or the whole chat once live events went on top of what is here. */
   #behind: 'tail' | 'whole' | undefined
@@ -155,6 +160,7 @@ export class ThreadSession {
         model.addLocalMessage(item.id, item.text ?? '', item.attachments ?? [])
       }
     }
+    this.#keepWhole()
     this.#patch({
       status: 'ready',
       error: undefined,
@@ -181,6 +187,7 @@ export class ThreadSession {
         return
       }
       for (const entry of result.events) this.#apply(entry.event, entry.seq)
+      this.#keepWhole()
       const elsewhere = runsElsewhere(result)
       this.#model.setRunning(result.running || elsewhere)
       this.#patch({
@@ -237,6 +244,37 @@ export class ThreadSession {
       })
     } catch (error) {
       this.#patch({ loadingOlder: false, error: message(error) })
+    }
+  }
+
+  /** Reads a step that was opened, where history sent only a part of it. */
+  async readWhole(itemId: string): Promise<void> {
+    if (this.#readingWhole.has(itemId) || !this.#model.item(itemId)?.shortened) return
+    this.#readingWhole.add(itemId)
+    try {
+      const { item } = await this.connection.request('thread.item', {
+        threadId: this.threadId,
+        itemId,
+      })
+      this.#whole.set(itemId, item)
+      this.#model.showWhole(item)
+      this.#patch({ view: this.#model.view() })
+    } finally {
+      this.#readingWhole.delete(itemId)
+    }
+  }
+
+  /** History that was read again brings only the parts of the steps that are open. */
+  #keepWhole(): void {
+    for (const [id, whole] of this.#whole) {
+      const item = this.#model.item(id)
+      if (!item?.shortened) continue
+      if (isWholeOf(whole, item)) this.#model.showWhole(whole)
+      else {
+        // It has more in it by now.
+        this.#whole.delete(id)
+        void this.readWhole(id).catch(() => undefined)
+      }
     }
   }
 

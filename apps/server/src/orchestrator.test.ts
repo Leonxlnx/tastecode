@@ -681,7 +681,7 @@ describe('deleted chat path ownership', () => {
     'releases file paths on deletion of the %s',
     async (kind) => {
       const { orchestrator, sessions, store } = harness()
-      const paths: WeakRef<Set<unknown>>[] = []
+      const paths: WeakRef<Map<unknown, unknown>>[] = []
       try {
         for (let i = 0; i < 5; i++) {
           const { id } = await orchestrator.startThread('codex', '/repo')
@@ -700,11 +700,11 @@ describe('deleted chat path ownership', () => {
           const session = sessions.at(-1)!
           const turnId = session.id + '-turn'
           const marker = `owned-${i}-0.txt`
-          const add = Set.prototype.add
+          const set = Map.prototype.set
           try {
-            Set.prototype.add = function (value) {
+            Map.prototype.set = function (key, value) {
               if (value === marker) paths.push(new WeakRef(this))
-              return add.call(this, value)
+              return set.call(this, key, value)
             }
             for (let j = 0; j < 100; j++) {
               const file = `owned-${i}-${j}.txt`
@@ -721,7 +721,7 @@ describe('deleted chat path ownership', () => {
               })
             }
           } finally {
-            Set.prototype.add = add
+            Map.prototype.set = set
           }
           if (kind !== 'unfinished child')
             session.emit({ type: 'turn.completed', turnId, status: 'completed' })
@@ -7390,7 +7390,7 @@ describe('several sessions at once', () => {
   })
 
   it('cancels a prompt at Stop while its slow resume is still under way', async () => {
-    const { sessions, orchestrator, store, resumeBarriers } = harness()
+    const { sessions, orchestrator, store, resumeBarriers, resumedOptions } = harness()
     store.addProject('/repo')
     store.addThread({
       id: 'persisted-thread',
@@ -7407,6 +7407,8 @@ describe('several sessions at once', () => {
       // (Without the fix this waits for finishResume below and the test times out.)
       await expect(sending).rejects.toThrow('turn cancelled while resuming')
       expect(sessions).toHaveLength(0)
+      // The agent that is still starting hears it too: one that never answers ends now.
+      expect(resumedOptions[0]!.cancel?.aborted).toBe(true)
 
       // Sent again before the cancelled resume ended: it waits for that one, then resumes.
       const again = orchestrator.submitTurn('persisted-thread', 'send this', [], {}, 'next')
@@ -7416,6 +7418,7 @@ describe('several sessions at once', () => {
       expect(sessions[0]!.disposed).toBe(true)
       expect(sessions[0]!.sent).toEqual([])
       expect(sessions[1]!.sent).toEqual(['send this'])
+      expect(resumedOptions[1]!.cancel?.aborted).toBe(false)
       expect(store.hasUserSubmission('persisted-thread', 'stopped')).toBe(false)
     } finally {
       await orchestrator.disposeAll()
@@ -10752,6 +10755,44 @@ describe('rolling a session back', () => {
 
     await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('user work\n')
+    await orchestrator.disposeAll()
+  })
+
+  it('leaves an edit that was refused out of a turn diff built from its checkpoint', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('claude-code', repo)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.sendTurn(thread.id, 'change both files')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    const refused = (type: 'item.started' | 'item.completed', status: 'started' | 'failed') =>
+      sessions[0]!.emit({
+        type,
+        item: {
+          id: 'edit-refused',
+          turnId: 'turn-1',
+          type: 'file_change',
+          status,
+          path: 'notes.txt',
+          createdAt: 0,
+        },
+      })
+    refused('item.started', 'started')
+    refused('item.completed', 'failed')
+    // The agent never wrote it: what stands there is the user's own work.
+    writeFileSync(path.join(repo, 'notes.txt'), 'user work\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit(fileEdit('file.txt', 'turn-1'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    await vi.waitFor(() => expect(store.turnDiff(thread.id, 'turn-1')).toBeTruthy(), {
+      timeout: 15_000,
+    })
+    const diff = store.turnDiff(thread.id, 'turn-1')!
+    expect(diff).toContain('diff --git a/file.txt b/file.txt')
+    expect(diff).not.toContain('notes.txt')
+
+    await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
     expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('user work\n')
     await orchestrator.disposeAll()
   })

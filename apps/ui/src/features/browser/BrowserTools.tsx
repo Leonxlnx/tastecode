@@ -234,10 +234,11 @@ export function FindBar({
                     search(e.target.value)
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
                     if (e.key === 'Escape') {
                       e.preventDefault()
                       close()
-                    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    } else if (e.key === 'Enter') {
                       e.preventDefault()
                       search(text, !e.shiftKey, true)
                     }

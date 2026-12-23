@@ -23,7 +23,8 @@ export type ComposerNote =
  * - `gone`: the project's folder is gone (moved or deleted) as the server last looked: said
  *   before a send, in the words the server answers a send with, over every note but git's.
  * - `noPictures`: a picture is in the box and the model's agent takes none.
- * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
+ * - `cantAsk`: the chat's access level promises a question the model's agent can't ask
+ *   (`askLost`).
  * - `notInBuild`: the model's agent is one this build doesn't offer (a chat from an older
  *   profile): no model picked would make that agent run, so it says so instead.
  * - `noAgent`: the full roster is in and no agent can take a chat (none that can run lists a
@@ -51,14 +52,17 @@ export function composerNote(at: {
 }
 
 /**
- * Whether the chat box shows another access level than the Ask first you chose because the
- * model's agent declares it can't ask (its modes leave Ask first out). A plan turn shows Plan
- * in the chip instead and changes nothing, so it says nothing then.
+ * Whether the access level promises a question that never comes: the chat box shows another one
+ * than the Ask first you chose because the model's agent declares it can't ask (its modes leave
+ * Ask first out), or it runs in Auto-approve, which asks before commands, on an agent that never
+ * asks. A plan turn shows Plan in the chip instead and changes nothing, so it says nothing then.
  * - `chosen`: the access level you chose (kept while the agent can't run it).
  * - `shown`: the one the chip shows and the chat runs in.
+ * - `asks`: false for an agent that declares it can't ask in any mode (`AgentCan.ask`).
  */
-export function askLost(chosen: string, shown: string, plan: boolean): boolean {
-  return chosen === 'ask' && shown !== 'ask' && !plan
+export function askLost(chosen: string, shown: string, plan: boolean, asks = true): boolean {
+  if (plan || shown === 'ask') return false
+  return chosen === 'ask' || (shown === 'auto' && !asks)
 }
 
 /** What the server answers a send in a project whose folder is gone (orchestrator.ts
@@ -68,11 +72,26 @@ export const goneFolderNote = (folder: string) =>
 
 /** Said when /fork has nothing it can copy (no finished turn, or one under way). New. */
 export const CANT_FORK = 'This chat can’t be forked yet.'
-/** Said when /model names a model the agent in use doesn't have. New. */
-export const noModel = (name: string) => `No model here is called “${name}”.`
-/** Said when /effort names no level the model has, or none at all. New. */
-export const noLevel = (levels: readonly string[]) =>
-  `Pick one of these levels: ${levels.join(', ')}.`
-/** Said when a file of the message was moved or deleted before it was sent. New. */
-export const notReadable = (names: readonly string[]) =>
-  `That message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more.`
+
+/** Said after a send that didn't go because attached files can't be read (outgoing.ts). */
+export const unreadNote = (names: readonly string[]) =>
+  `This message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`
+
+/** What was typed, short enough for a line. */
+const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`
+
+/** Said when /model or /effort names something before any agent has said what it has. */
+export const AGENTS_LOADING = 'The agents are still loading. Try again in a moment.'
+
+/** Said when /model names none of the models of `agent` (the one in use: another may have it),
+    or words that several have. */
+export const modelNote = (agent: string, typed: string, several: boolean) =>
+  `${several ? `${said(typed)} fits more than one model.` : `${agent} has no model called ${said(typed)}.`} Type /model to see them all.`
+
+/** Said when /effort names no level of the model in use, or none at all. */
+export const effortNote = (model: string, typed: string, levels: readonly string[]) =>
+  levels.length === 0
+    ? `${model || 'This model'} has no effort levels.`
+    : typed
+      ? `${model || 'This model'} has no ${said(typed)} level. Its levels: ${levels.join(', ')}.`
+      : `Type a level after /effort: ${levels.join(', ')}.`

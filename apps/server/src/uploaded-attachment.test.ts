@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  imageFileName,
   keepPicture,
   KeptAttachments,
   materializeAttachment,
@@ -182,6 +183,19 @@ describe('files kept beside the database', () => {
     expect(readdirSync(earlier)).toEqual([])
     expect(readdirSync(directory)).toEqual([path.basename(stays)])
     expect(readFileSync(mine, 'utf8')).toBe('mine')
+  })
+})
+
+describe('the name of a saved picture', () => {
+  // An agent reads the kind from the extension: SVG text called image.png can't be opened.
+  it('has the extension of its kind, and png only for a PNG or a kind nobody knows', () => {
+    expect(
+      ['image/png', 'image/jpeg', 'image/svg+xml', 'image/avif', 'image/tiff'].map(imageFileName),
+    ).toEqual(['image.png', 'image.jpg', 'image.svg', 'image.avif', 'image.tiff'])
+    expect(imageFileName('image/x-icon')).toBe('image.ico')
+    expect(imageFileName('image/vnd.microsoft.icon')).toBe('image.ico')
+    expect(imageFileName('image/svg+xml; charset=utf-8')).toBe('image.svg')
+    expect(imageFileName('')).toBe('image.png')
   })
 })
 

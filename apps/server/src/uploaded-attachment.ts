@@ -223,6 +223,15 @@ export function imageFileName(mimeType: string): string {
       return 'image.heic'
     case 'image/heif':
       return 'image.heif'
+    case 'image/svg+xml':
+      return 'image.svg'
+    case 'image/avif':
+      return 'image.avif'
+    case 'image/tiff':
+      return 'image.tiff'
+    case 'image/x-icon':
+    case 'image/vnd.microsoft.icon':
+      return 'image.ico'
     default:
       return 'image.png'
   }

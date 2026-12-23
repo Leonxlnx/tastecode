@@ -1,4 +1,4 @@
-import { open, stat } from 'node:fs/promises'
+import { open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { locateCommand } from './cli.js'
 import { nativeOnly } from './locate.js'
@@ -27,11 +27,14 @@ type RunGit = (args: readonly string[], cwd: string) => Promise<{ stdout: Buffer
 
 /** Words a config holds when it can name such a program; without one git is not asked. */
 const SUSPICIOUS =
-  /\b(?:clean|smudge|process|sshcommand|askpass|gitproxy|alternaterefscommand|helper|showsignature|allow|uploadpack|receivepack|vcs|recurse|extension|customtransfer|standalonetransferagent|recentobjectshook|hook|include|includeif)\b/i
+  /\b(?:clean|smudge|process|sshcommand|askpass|gitproxy|alternaterefscommand|helper|showsignature|allow|uploadpack|receivepack|vcs|recurse|lfs|recentobjectshook|hook|include|includeif)\b/i
+
+/** Stands for text that could not be read here: git is asked, each time anew. */
+const ASK_GIT = '[include]'
 
 /** The same settings as git's `--get-regexp` wants them. */
 const PATTERN =
-  '^(filter\\..*|core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\\.(.*\\.)?helper|log\\.showsignature|protocol\\.(.*\\.)?allow|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\.recurse|lfs\\..*|gc\\.recentobjectshook|hook\\..*)$'
+  '^(filter\\..*\\.(clean|smudge|process|required)|core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\\.(.*\\.)?helper|log\\.showsignature|protocol\\.(.*\\.)?allow|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\.recurse|lfs\\.(.*\\.)?(standalonetransferagent|clean|smudge|path)|gc\\.recentobjectshook|hook\\..*)$'
 
 /** A filter command: its program, in quotes or a plain word, and its arguments. */
 const FILTER_COMMAND = /^(?:"((?:[^"\\$`]|\\\\)+)"|([\w./:-]+)) (.+)$/
@@ -51,11 +54,18 @@ export async function repositoryOverrides(options: {
   /** GIT_INDEX_FILE, when the command reads another index than the repository's. */
   indexFile?: string | undefined
   submodules: SubmoduleScan | readonly string[]
+  /** Another checkout of the repository git goes on in. */
+  checkout?: string | undefined
   /** Runs git with the fixed guards only. */
   git: RunGit
 }): Promise<Array<[string, string]>> {
   const { cwd, git } = options
   const entries = await configEntries(cwd, git, options.gitDir)
+  if (options.checkout !== undefined) {
+    const checkout = await realpath(options.checkout).catch(() => undefined)
+    // One that is gone holds nothing git could start in.
+    if (checkout !== undefined) entries.push(...(await configEntries(checkout, git, undefined)))
+  }
   const scan = options.submodules
   if (scan !== 'none')
     entries.push(
@@ -63,7 +73,10 @@ export async function repositoryOverrides(options: {
         cwd,
         git,
         typeof scan === 'string'
-          ? await submodulesIn(cwd, git, options.gitDir ?? options.indexFile)
+          ? await submodulesIn(cwd, git, {
+              gitDir: options.gitDir,
+              kept: options.gitDir === undefined && options.indexFile === undefined,
+            })
           : scan,
         scan === 'all',
       )),
@@ -176,6 +189,13 @@ const CACHE_MS = 30_000
 const CACHE_LIMIT = 64
 const cache = new Map<string, { at: number; entries: ConfigEntry[] }>()
 
+/** Bytes that are no UTF-8 were lost in reading, so a setting put back would miss its target. */
+const UNREADABLE = /\uFFFD/
+
+/** The option that names the repository, for a command that must not look for it itself. */
+const inFolder = (gitDir: string | undefined) =>
+  gitDir === undefined ? [] : [`--git-dir=${gitDir}`]
+
 /** What git reads for the repository at `cwd`; empty when its files name no program. */
 async function configEntries(
   cwd: string,
@@ -190,18 +210,21 @@ async function configEntries(
   const known = included ? undefined : cache.get(key)
   if (known && Date.now() - known.at < CACHE_MS) return [...known.entries]
   const listed = await git(
-    ['config', '--includes', '--show-scope', '-z', '--get-regexp', PATTERN],
+    [...inFolder(gitDir), 'config', '--includes', '--show-scope', '-z', '--get-regexp', PATTERN],
     cwd,
   ).then(
     ({ stdout }) => stdout.toString('utf8'),
     (error: { code?: unknown }) => {
-      // Too old to say whose setting it is (git before 2.26): start nothing.
-      if (error.code === 129) throw error
-      // 1: nothing matched. Otherwise the config is unreadable, and git says so itself.
+      // 1: nothing matched. After any other failure nobody knows which programs git would
+      // start: the repository made the list too long or too slow, git cannot read the config
+      // either, or it is too old to say whose setting it is (before 2.26).
+      if (error.code !== 1) throw error
       return ''
     },
   )
   const entries = parseScopedConfig(listed)
+  if (entries.some((entry) => !entry.trusted && UNREADABLE.test(entry.key)))
+    throw new Error('A setting of this repository has a name that is not UTF-8 text.')
   cache.delete(key)
   cache.set(key, { at: Date.now(), entries })
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!)
@@ -236,29 +259,63 @@ async function configTexts(cwd: string, gitDir: string | undefined): Promise<str
   }
   const found = await Promise.all([
     ...folders.map(async (folder) => repositoryTexts(await repositoryFolder(folder))),
-    ...(gitDir ? [repositoryTexts(path.resolve(cwd, gitDir))] : []),
+    ...(gitDir
+      ? [repositoryTexts({ path: path.resolve(cwd, gitDir), named: true, doubtful: false })]
+      : []),
   ])
   return found.flat()
 }
 
+/**
+ * A repository's folder; `named` when a path written in a file or a variable led there, and
+ * `doubtful` when git may take that path for another folder.
+ */
+type GitFolder = { path: string; named: boolean; doubtful: boolean }
+
+/** Windows drops the dots and spaces that end a name for git, and Node opens it as written. */
+const SHORTENED = /(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)/
+
 /** Where the `.git` in `folder` keeps the repository: itself, or the folder its file names. */
-async function repositoryFolder(folder: string): Promise<string | undefined> {
+async function repositoryFolder(folder: string): Promise<GitFolder | undefined> {
   const dotGit = path.join(folder, '.git')
   const file = await readText(dotGit, 4096)
   if (file === undefined) return undefined
-  if (file === null) return dotGit
-  const named = /^gitdir: (.+)/.exec(file)?.[1]?.trimEnd()
-  return named ? path.resolve(folder, named) : undefined
+  if (file === null) return { path: dotGit, named: false, doubtful: false }
+  const named = /^gitdir: ([\s\S]+)/.exec(file)?.[1]
+  return named ? namedFolder(folder, named) : undefined
 }
 
-async function repositoryTexts(gitDir: string | undefined): Promise<string[]> {
+/**
+ * The folder a `.git` file or a `commondir` names, read as git reads it: only line ends at
+ * the end are dropped, a NUL ends the name, and links are followed before a `..` after them.
+ */
+async function namedFolder(from: string, text: string): Promise<GitFolder> {
+  const name = text.replace(/[\r\n]+$/, '').split('\0')[0]!
+  const folder = path.isAbsolute(name) ? name : `${from}${path.sep}${name}`
+  return {
+    path: await realpath(folder).catch(() => folder),
+    named: true,
+    doubtful: UNREADABLE.test(name) || (process.platform === 'win32' && SHORTENED.test(name)),
+  }
+}
+
+async function repositoryTexts(gitDir: GitFolder | undefined): Promise<string[]> {
   if (gitDir === undefined) return []
-  const common = (await readText(path.join(gitDir, 'commondir'), 4096))?.trim()
-  const texts = await Promise.all([
-    readText(path.join(common ? path.resolve(gitDir, common) : gitDir, 'config')),
-    readText(path.join(gitDir, 'config.worktree')),
+  const common = await readText(path.join(gitDir.path, 'commondir'), 4096)
+  const shared = typeof common === 'string' ? await namedFolder(gitDir.path, common) : gitDir
+  const [config, own] = await Promise.all([
+    readText(path.join(shared.path, 'config')),
+    readText(path.join(gitDir.path, 'config.worktree')),
   ])
-  return texts.filter((text) => typeof text === 'string')
+  // Git may find a config behind a written path that leads nowhere here, or to another one.
+  const named = gitDir.named || common !== undefined
+  const missed =
+    config === null ||
+    own === null ||
+    gitDir.doubtful ||
+    shared.doubtful ||
+    (named && config === undefined)
+  return [config, own, missed ? ASK_GIT : undefined].filter((text) => typeof text === 'string')
 }
 
 /** A file's text; null for a folder, undefined when there is nothing to read. */
@@ -273,7 +330,7 @@ async function readText(file: string, limit = 4 * 1024 * 1024): Promise<string |
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
       const text = buffer.toString('utf8', 0, bytesRead)
       // The rest was not looked at, so git has to say what is in it.
-      return info.size > limit ? `${text}\n[include]` : text
+      return info.size > limit ? `${text}\n${ASK_GIT}` : text
     } finally {
       await handle.close()
     }
@@ -286,7 +343,9 @@ async function readText(file: string, limit = 4 * 1024 * 1024): Promise<string |
 
 /**
  * What the submodules' own configs set. `git status` runs once more inside a submodule and
- * obeys that config, while the settings given here reach it too.
+ * obeys that config, while the settings given here reach it too. That git is told where the
+ * repository is, and so is the one asked here: left to look for it, git refuses one that
+ * belongs to another user and answers that it sets nothing.
  */
 async function submoduleEntries(
   cwd: string,
@@ -295,13 +354,23 @@ async function submoduleEntries(
   all: boolean,
 ): Promise<ConfigEntry[]> {
   const found = await Promise.all(
-    folders.map(async (relative) => {
-      const folder = path.join(cwd, relative)
+    folders.map(async (name) => {
+      if (UNREADABLE.test(name))
+        throw new Error('A submodule of this repository has a name that is not UTF-8 text.')
+      const folder = path.resolve(cwd, name)
       if ((await repositoryFolder(folder)) === undefined) return []
-      const entries = await configEntries(folder, git, undefined)
+      const gitDir = '.git'
+      const entries = await configEntries(folder, git, gitDir)
       // Without a .gitmodules of its own, a nested submodule is skipped like a clean one.
       if (all || (await readText(path.join(folder, '.gitmodules'), 1)) !== undefined)
-        entries.push(...(await submoduleEntries(folder, git, await submodulesIn(folder, git), all)))
+        entries.push(
+          ...(await submoduleEntries(
+            folder,
+            git,
+            await submodulesIn(folder, git, { gitDir, kept: true }),
+            all,
+          )),
+        )
       return entries
     }),
   )
@@ -311,25 +380,34 @@ async function submoduleEntries(
 const submoduleCache = new Map<string, string[]>()
 
 /**
- * Submodule folders in the index, relative to `cwd`. A panel asks for the status every few
- * seconds, and listing a large index each time would cost more than the status itself, so
- * the answer is kept until the index file changes. Never for a command with an index of its
- * own (`elsewhere`), which says nothing about that file.
+ * Submodule folders in the index. They are below the top folder of the working tree, which
+ * `core.worktree` can put anywhere. A panel asks for the status every few seconds, and listing
+ * a large index each time would cost more than the status itself, so the answer is `kept`
+ * until the index file or the config changes. Never for a command with an index of its own,
+ * which says nothing about that file.
  */
-async function submodulesIn(cwd: string, git: RunGit, elsewhere?: string): Promise<string[]> {
-  const index = elsewhere ? undefined : await indexState(cwd)
-  const key = index && [cwd, index].join('\0')
+async function submodulesIn(
+  cwd: string,
+  git: RunGit,
+  options: { gitDir: string | undefined; kept: boolean },
+): Promise<string[]> {
+  const index = options.kept ? await indexState(cwd) : undefined
+  const key = index && [cwd, index, ...(await configTexts(cwd, options.gitDir))].join('\0')
   const known = key ? submoduleCache.get(key) : undefined
   if (known) return known
-  const listed = await git(['ls-files', '--stage', '-z', '--', ':/'], cwd).then(
-    ({ stdout }) => stdout.toString('utf8'),
-    () => undefined,
-  )
-  if (listed === undefined) return []
-  const folders = listed
+  const at = inFolder(options.gitDir)
+  const { stdout } = await git([...at, 'ls-files', '--full-name', '--stage', '-z', '--', ':/'], cwd)
+  const names = stdout
+    .toString('utf8')
     .split('\0')
     .filter((entry) => entry.startsWith('160000 '))
     .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  let folders: string[] = []
+  if (names.length > 0) {
+    const top = await git([...at, 'rev-parse', '--show-toplevel'], cwd)
+    const folder = top.stdout.toString('utf8').replace(/\n$/, '')
+    folders = names.map((name) => path.resolve(folder, name))
+  }
   if (key) {
     submoduleCache.set(key, folders)
     if (submoduleCache.size > CACHE_LIMIT)
@@ -340,14 +418,16 @@ async function submodulesIn(cwd: string, git: RunGit, elsewhere?: string): Promi
 
 /**
  * What tells one state of the index from the next: that of every repository `cwd` could be
- * in, because git goes on past a `.git` it cannot use. Undefined when none has an index.
+ * in, because git goes on past a `.git` it cannot use. Undefined when none has an index, or
+ * when git may read another one.
  */
 async function indexState(cwd: string): Promise<string | undefined> {
   const states: string[] = []
   for (let at = path.resolve(cwd); ; at = path.dirname(at)) {
     const gitDir = await repositoryFolder(at)
+    if (gitDir?.doubtful) return undefined
     if (gitDir !== undefined) {
-      const index = path.join(gitDir, 'index')
+      const index = path.join(gitDir.path, 'index')
       const info = await stat(index, { bigint: true }).catch(() => undefined)
       if (info) states.push([index, info.ino, info.mtimeNs, info.size].join('\0'))
     }

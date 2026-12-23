@@ -1999,6 +1999,171 @@ describe('provider history integration', () => {
       expect(asked('local')).toEqual(['One', 'Two', 'Three'])
     })
 
+    describe('that was restored', () => {
+      const noted = (text: string) => `${RESTORE_CONTEXT_NOTICE}${text}`
+      /** Goes back to where the chat had `prompts` prompts, as Restore does. */
+      const restore = (prompts: number) => {
+        const ends = store
+          .history('local')
+          .filter(({ event }) => event.type === 'turn.completed')
+          .map(({ seq }) => seq)
+        return store.saveRestoreUndo('local', ends[prompts - 1]!, 'commit')
+      }
+      const later = () => Date.now() + MINUTE
+
+      it('shows a withdrawn prompt that was sent again once, without the note', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        ran('second', 'And the header', 1000 + MINUTE)
+        restore(1)
+        ran('again', 'And the header', later())
+        const saved = session(
+          ['The footer', 'And the header', noted('And the header')],
+          later() + MINUTE,
+        )
+        await chat(saved).saves(saved, 'local')
+        expect(asked('local')).toEqual(['The footer', 'And the header'])
+        expect(store.providerHistories()[0]!.loadedRevision).toBe(saved.metadata.revision)
+      })
+
+      it('leaves a withdrawn turn out however much later the chat went on', async () => {
+        addLocal()
+        // Between its neighbours the withdrawn turn would be placed after the restore.
+        ran('first', 'The footer', Date.now() - 2 * MINUTE)
+        ran('second', 'And the header', Date.now() - MINUTE)
+        restore(1)
+        ran('third', 'Only the colour', later() + 300 * MINUTE)
+        const prompts = ['The footer', 'And the header', noted('Only the colour')]
+        const saved = session(prompts, later() + 301 * MINUTE)
+        const { saves } = chat(saved)
+        await saves(saved, 'local')
+        expect(asked('local')).toEqual(['The footer', 'Only the colour'])
+        // What is written elsewhere after that is new.
+        await saves(session([...prompts, 'From the terminal'], later() + 400 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'Only the colour', 'From the terminal'])
+      })
+
+      it('shows the last of a prompt tried again and again', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const prompts = ['The footer', 'Make it blue']
+        ran('try-0', 'Make it blue', 1000 + MINUTE)
+        for (let attempt = 1; attempt < 4; attempt += 1) {
+          restore(1)
+          ran(`try-${attempt}`, 'Make it blue', later() + attempt * MINUTE)
+          prompts.push(noted('Make it blue'))
+        }
+        ran('next', 'Now the header', later() + 10 * MINUTE)
+        prompts.push('Now the header')
+        const { saves } = chat(session(prompts, later() + 11 * MINUTE))
+        await saves(session(prompts, later() + 11 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'Make it blue', 'Now the header'])
+
+        // The same once a later part of the chat was tried again too.
+        restore(2)
+        ran('next-again', 'Now the header', later() + 20 * MINUTE)
+        prompts.push(noted('Now the header'))
+        await saves(session(prompts, later() + 21 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'Make it blue', 'Now the header'])
+      })
+
+      it('leaves withdrawn turns out of a chat that went on elsewhere', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const seen = ['The footer', 'From the terminal']
+        const { saves } = chat(session(seen, 1000 + MINUTE))
+        await saves(session(seen, 1000 + MINUTE), 'local')
+        ran('second', 'And the header', 1000 + 2 * MINUTE)
+        restore(1)
+        const prompts = [...seen, 'And the header']
+        // Saved once more after the restore, with nothing new in it.
+        await saves(session(prompts, later()), 'local')
+        expect(asked('local')).toEqual(['The footer'])
+        // No prompt from here follows the restore, so none carries its note.
+        prompts.push('From the terminal', 'And the header')
+        await saves(session(prompts, later() + MINUTE), 'local')
+        const went = ['The footer', 'From the terminal', 'And the header']
+        expect(asked('local')).toEqual(went)
+
+        ran('third', 'And the font', later() + 2 * MINUTE)
+        prompts.push(noted('And the font'), 'And the header')
+        await saves(session(prompts, later() + 3 * MINUTE), 'local')
+        expect(asked('local')).toEqual([...went, 'And the font', 'And the header'])
+      })
+
+      it('leaves out what one restore after the other withdrew', async () => {
+        addLocal()
+        const prompts = ['One', 'Two', 'Three']
+        prompts.forEach((text, index) => ran(text, text, 1000 + index * MINUTE))
+        restore(2)
+        ran('Four', 'Four', later())
+        prompts.push(noted('Four'))
+        restore(2)
+        const undo = restore(1)
+        const { saves } = chat(session(prompts, later() + MINUTE))
+        await saves(session(prompts, later() + MINUTE), 'local')
+        expect(asked('local')).toEqual(['One'])
+        await saves(session([...prompts, 'Elsewhere'], later() + 2 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['One', 'Elsewhere'])
+
+        store.saveRestoreUndo('local', store.lastSeq('local'), 'commit')
+        expect(() => store.applyRestoreUndo('local', undo)).toThrow()
+        expect(store.withdrawnPrompts('local').map((item) => item.text)).toEqual([
+          'Two',
+          'Three',
+          'Four',
+        ])
+      })
+
+      it('forgets what a restore withdrew once that is undone', async () => {
+        addLocal()
+        for (const [index, text] of ['One', 'Two', 'Three'].entries())
+          ran(text, text, 1000 + index * MINUTE)
+        restore(2)
+        store.applyRestoreUndo('local', restore(1))
+        expect(store.withdrawnPrompts('local').map((item) => item.text)).toEqual(['Three'])
+        const saved = session(['One', 'Two', 'Three', 'Two'], later() + MINUTE)
+        await chat(saved).saves(saved, 'local')
+        expect(asked('local')).toEqual(['One', 'Two', 'Two'])
+        store.deleteThread('local')
+        expect(store.withdrawnPrompts('local')).toEqual([])
+      })
+
+      it('keeps turns from elsewhere that a restore left, and those of one that was undone', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const first = session(['The footer', 'From the terminal'], 1000 + MINUTE)
+        const { saves } = chat(first)
+        await saves(first, 'local')
+        ran('second', 'And the header', 1000 + 2 * MINUTE)
+        restore(2)
+        ran('third', 'Only the colour', later())
+        const prompts = [
+          'The footer',
+          'From the terminal',
+          'And the header',
+          noted('Only the colour'),
+        ]
+        await saves(session(prompts, later() + MINUTE), 'local')
+        expect(asked('local')).toEqual(['The footer', 'From the terminal', 'Only the colour'])
+
+        await saves(session([...prompts, 'Again there'], later() + 2 * MINUTE), 'local')
+        store.applyRestoreUndo('local', restore(3))
+        ran('fourth', 'And the font', later() + 4 * MINUTE)
+        await saves(
+          session([...prompts, 'Again there', noted('And the font')], later() + 5 * MINUTE),
+          'local',
+        )
+        expect(asked('local')).toEqual([
+          'The footer',
+          'From the terminal',
+          'Only the colour',
+          'Again there',
+          'And the font',
+        ])
+      })
+    })
+
     it('writes only the rows of a turn that was added, and keeps the times of the others', async () => {
       const id = 'external:codex:native'
       const prompts = Array.from({ length: 20 }, (_, index) => `Prompt ${index}`)
@@ -2578,7 +2743,10 @@ describe('provider history after a restore', () => {
       store.applyRestoreUndo('local', undo)
       expect(store.history('local')).toEqual(before)
       await saved(history)
-      expect(store.history('local')).toEqual(before)
+      // Only the session's new title comes in, as for any chat.
+      const turns = (rows: typeof before) =>
+        rows.filter(({ event }) => event.type !== 'thread.started')
+      expect(turns(store.history('local'))).toEqual(turns(before))
     },
   )
 

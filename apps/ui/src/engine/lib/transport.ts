@@ -155,15 +155,29 @@ export const TRANSPORT_LIMITS = {
   requestTimeoutMs: 120_000,
   /** A little over the ten minutes the server gives git to write or delete a checkout. */
   checkoutTimeoutMs: 11 * 60_000,
+  /** The most runs a group holds, each with a checkout of its own (RUN_GROUP_MAX_RUNS). */
+  groupCheckouts: 8,
 } as const
 
-/** Requests that wait for a whole checkout; a large repository takes minutes for that. */
-function waitsForCheckout(method: MethodName, params: unknown): boolean {
-  if (method === 'thread.start') {
-    const { isolate, baseRef } = params as ParamsOf<'thread.start'>
-    return isolate === true || baseRef !== undefined
+/** How many whole checkouts a request waits for; a large repository takes minutes for each. */
+function checkoutsWaitedFor(method: MethodName, params: unknown): number {
+  switch (method) {
+    case 'thread.start': {
+      const { isolate, baseRef } = params as ParamsOf<'thread.start'>
+      return isolate === true || baseRef !== undefined ? 1 : 0
+    }
+    case 'workspace.switchBranch':
+    case 'thread.discardWorktree':
+    case 'runGroups.removeCheckout':
+      return 1
+    // The server makes them one after another, and a Keep removes them one after another.
+    case 'runGroups.start':
+      return (params as ParamsOf<'runGroups.start'>).runs.length
+    case 'runGroups.keep':
+      return TRANSPORT_LIMITS.groupCheckouts
+    default:
+      return 0
   }
-  return method === 'workspace.switchBranch' || method === 'thread.discardWorktree'
 }
 
 /**
@@ -447,9 +461,9 @@ class WebSocketTransport implements Transport {
     }
     const sequence = String(this.#nextId++)
     const id = scope ? `${scope}/${sequence}` : sequence
-    const timeoutMs = waitsForCheckout(method, params)
-      ? TRANSPORT_LIMITS.checkoutTimeoutMs
-      : TRANSPORT_LIMITS.requestTimeoutMs
+    const timeoutMs =
+      checkoutsWaitedFor(method, params) * TRANSPORT_LIMITS.checkoutTimeoutMs ||
+      TRANSPORT_LIMITS.requestTimeoutMs
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return

@@ -29,6 +29,8 @@ export type GitOptions = {
   env?: Readonly<Record<string, string | undefined>>
   /** The whole process tree is stopped at this limit. */
   timeoutMs?: number
+  /** Aborted, the whole process tree is stopped too (a clone's index-pack and remote helper). */
+  signal?: AbortSignal
   /** The most of stdout that is kept, in bytes; more than that fails the command. */
   maxBuffer?: number
   input?: string | Uint8Array
@@ -37,8 +39,17 @@ export type GitOptions = {
    * leaves a checkout half written.
    */
   stopAtExit?: boolean
-  /** Submodule paths the caller already read from the index `git add` works on. */
-  submodules?: readonly string[]
+  /**
+   * `configured`: a status or diff shows submodules as the repository's settings say, as in a
+   * terminal; without it only another commit counts as a change of one. A list: the submodule
+   * paths the caller already read from the index `git add` works on.
+   */
+  submodules?: 'configured' | readonly string[]
+  /**
+   * Another checkout of the repository that the command starts git in. Its branch and git folder
+   * are its own, and a config can include other files for each (`includeIf`).
+   */
+  checkout?: string
 }
 
 export type GitOutput<T = string> = { stdout: T; stderr: string }
@@ -124,11 +135,13 @@ const READS_SUBMODULES = new Set(['diff', 'status'])
 /** The command line of a guarded command, and which submodules git will still look into. */
 type GuardedCommand = { args: string[]; submodules: SubmoduleScan }
 
-export function guardedArgs(args: readonly string[]): GuardedCommand {
+export function guardedArgs(args: readonly string[], configured = false): GuardedCommand {
   const at = commandIndex(args)
   const command = args[at] ?? ''
   const rest = args.slice(at + 1)
   const ownChoice = rest.find((arg) => arg.startsWith('--ignore-submodules'))
+  // Git looks into submodules unless it is told that what is in them does not count.
+  const looksInside = ownChoice ? !/^[^=]+(?:=(?:all|dirty))?$/.test(ownChoice) : configured
   return {
     args: [
       '--no-pager',
@@ -138,16 +151,16 @@ export function guardedArgs(args: readonly string[]): GuardedCommand {
       // an agent's own `git add` or `git commit` fails at that moment.
       '-c',
       'diff.autoRefreshIndex=false',
-      '-c',
-      'diff.ignoreSubmodules=dirty',
+      ...(configured ? [] : ['-c', 'diff.ignoreSubmodules=dirty']),
       ...args.slice(0, at),
       ...(args.length > at ? [command] : []),
       ...(SHOWS_DIFF.has(command) ? ['--no-ext-diff', '--no-textconv'] : []),
-      ...(READS_SUBMODULES.has(command) && !ownChoice ? ['--ignore-submodules=dirty'] : []),
+      ...(READS_SUBMODULES.has(command) && !ownChoice && !configured
+        ? ['--ignore-submodules=dirty']
+        : []),
       ...rest,
     ],
-    submodules:
-      ownChoice === '--ignore-submodules=none' ? 'all' : command === 'add' ? 'direct' : 'none',
+    submodules: looksInside ? 'all' : command === 'add' ? 'direct' : 'none',
   }
 }
 
@@ -181,14 +194,18 @@ export async function startGit(
   const git = await gitFile(options.cwd)
   if (!git) throw new GitError('git isn’t installed (not found on PATH)', 'ENOENT')
   const env = gitEnvironment(options.env)
-  const launch = (line: readonly string[], cwd: string, environment = env) =>
-    spawnOwned(git, line, {
+  const launch = (line: readonly string[], cwd: string, environment = env) => {
+    if (options.signal?.aborted) throw new GitError('git was called off', null)
+    return spawnOwned(git, line, {
       cwd,
       env: environment,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       ...(options.stopAtExit ? {} : { runsPastExit: true }),
+      // A clone may leave something running on purpose (the daemon that remembers a sign-in).
+      ...(options.signal ? { keepGroupAfterExit: true } : {}),
     })
+  }
   if (options.userAction) {
     Object.assign(env, configVariables(env, ALWAYS))
     return launch(['-c', 'core.fsmonitor=false', ...args], options.cwd)
@@ -202,26 +219,43 @@ export async function startGit(
   if (process.platform === 'win32') env['NoDefaultCurrentDirectoryInExePath'] = '1'
   const base = { ...env }
   Object.assign(env, configVariables(base, [...ALWAYS, NO_HOOKS]))
-  const guarded = guardedArgs(args)
-  const overrides = await repositoryOverrides({
-    cwd,
-    gitDir: env['GIT_DIR'],
-    indexFile: env['GIT_INDEX_FILE'],
-    submodules: options.submodules ?? guarded.submodules,
-    git: (line, folder) =>
-      collect(
-        launch([...guardedArgs([]).args, ...line], folder, folder === cwd ? env : elsewhere(env)),
-        { cwd: folder },
-        line,
-      ),
+  const configured = options.submodules === 'configured'
+  const overridesOf = (submodules: SubmoduleScan | readonly string[]) =>
+    repositoryOverrides({
+      cwd,
+      gitDir: env['GIT_DIR'],
+      indexFile: env['GIT_INDEX_FILE'],
+      submodules,
+      checkout: options.checkout,
+      git: (line, folder) =>
+        collect(
+          launch([...guardedArgs([]).args, ...line], folder, {
+            ...(folder === cwd ? env : elsewhere(env)),
+            // Elsewhere the pattern of settings matches none whose name is not UTF-8.
+            LC_ALL: 'C',
+          }),
+          { cwd: folder },
+          line,
+        ),
+    })
+  let guarded = guardedArgs(args, configured)
+  const overrides = await overridesOf(
+    typeof options.submodules === 'object' ? options.submodules : guarded.submodules,
+  ).catch((error: unknown) => {
+    if (!configured) throw error
+    // One submodule that cannot be read must not cost the whole answer: git stays out of them.
+    guarded = guardedArgs(args)
+    return overridesOf(guarded.submodules)
   })
   Object.assign(env, configVariables(base, [...ALWAYS, NO_HOOKS, ...overrides]))
   return launch(guarded.args, options.cwd)
 }
 
 /**
- * Run git to its end. Rejects with a GitError when it fails, is not installed or takes too
- * long; a command that took too long has ended, with everything it started, by then.
+ * Run git to its end. Rejects with a GitError when it fails, is not installed, takes too long
+ * or is called off. One called off has ended by then, with everything it started, however long
+ * that takes: its caller removes what it wrote. One stopped at a limit is not waited for longer
+ * than `killTree` does.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -251,14 +285,21 @@ function collect(
     let said = 0
     let settled = false
     const words = () => Buffer.concat(stderr).toString('utf8')
-    const stop = (error: GitError) => {
-      if (settled) return
+    const settle = () => {
       settled = true
       clearTimeout(timer)
-      void killTree(child).then(
-        () => reject(error),
-        () => reject(error),
-      )
+      options.signal?.removeEventListener('abort', callOff)
+    }
+    const stop = (error: GitError) => {
+      if (settled) return
+      settle()
+      const answer = () => {
+        const running = child.pid && child.exitCode === null && child.signalCode === null
+        // A slow taskkill outlives killTree's wait, and git writes on until it is through.
+        if (options.signal?.aborted && running) child.once('close', () => reject(error))
+        else reject(error)
+      }
+      void killTree(child).then(answer, answer)
     }
     const timer = setTimeout(
       () =>
@@ -273,6 +314,10 @@ function collect(
         ),
       timeoutMs,
     )
+    const callOff = () =>
+      stop(new GitError(`${name} was called off`, null, words(), Buffer.concat(stdout)))
+    options.signal?.addEventListener('abort', callOff, { once: true })
+    if (options.signal?.aborted) callOff()
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
       size += chunk.length
@@ -294,14 +339,12 @@ function collect(
     })
     child.once('error', (error: NodeJS.ErrnoException) => {
       if (settled) return
-      settled = true
-      clearTimeout(timer)
+      settle()
       reject(new GitError(error.message, error.code ?? null))
     })
     child.once('close', (code, signal) => {
       if (settled) return
-      settled = true
-      clearTimeout(timer)
+      settle()
       if (code === 0) return resolve({ stdout: Buffer.concat(stdout), stderr: words() })
       reject(
         new GitError(

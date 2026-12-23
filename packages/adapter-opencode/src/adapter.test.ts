@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { EventEmitter, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
-import type { DomainEvent } from '@harness/contracts'
+import type { ApprovalRequest, DomainEvent } from '@harness/contracts'
 import {
   JsonRpcValueSchema,
   MAX_PROTOCOL_FRAME_BYTES,
@@ -1002,6 +1002,92 @@ describe('OpenCode adapter', () => {
       }
     })
 
+    describe('a request the provider refuses as too long', () => {
+      // opencode 1.18.31 reports it, shortens the chat and asks again without going idle in
+      // between; with its automatic compaction off it reports the same and goes idle.
+      const refused = {
+        type: 'session.error',
+        properties: {
+          sessionID: 'session-1',
+          error: { name: 'ContextOverflowError', data: { message: 'prompt is too long' } },
+        },
+      } as OpenCodeWireEvent
+      const idle = {
+        type: 'session.idle',
+        properties: { sessionID: 'session-1' },
+      } as OpenCodeWireEvent
+      const reply = (id: string) =>
+        ({
+          type: 'message.updated',
+          properties: {
+            sessionID: 'session-1',
+            info: { id, role: 'assistant', sessionID: 'session-1', time: { created: 1 } },
+          },
+        }) as OpenCodeWireEvent
+
+      it('goes on with the reply that follows', async () => {
+        const { mock, adapter, events, thread, completed } = await capturedTurn()
+        try {
+          await adapter.sendTurn(thread.id, 'Fix it')
+          await mock.waitFor('/session/session-1/prompt_async')
+          for (const event of [
+            reply('msg-refused'),
+            refused,
+            // Closing the refused reply is no new one.
+            reply('msg-refused'),
+            reply('msg-next'),
+            {
+              type: 'message.part.updated',
+              properties: {
+                part: {
+                  id: 'part-next',
+                  messageID: 'msg-next',
+                  sessionID: 'session-1',
+                  type: 'text',
+                  text: 'I fixed it.',
+                  time: { start: 1, end: 2 },
+                },
+              },
+            } as OpenCodeWireEvent,
+            idle,
+          ])
+            mock.broadcast(event)
+
+          expect(await completed).toMatchObject({ status: 'completed' })
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'item.completed',
+              item: expect.objectContaining({ type: 'message', text: 'I fixed it.' }),
+            }),
+          )
+          expect(events.some((event) => event.type === 'thread.error')).toBe(false)
+          expect(events.filter((event) => event.type === 'turn.completed')).toHaveLength(1)
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('fails with the reason when no reply follows', async () => {
+        const { mock, adapter, events, thread, completed } = await capturedTurn()
+        try {
+          await adapter.sendTurn(thread.id, 'Fix it')
+          await mock.waitFor('/session/session-1/prompt_async')
+          for (const event of [reply('msg-refused'), refused, reply('msg-refused'), idle])
+            mock.broadcast(event)
+
+          expect(await completed).toMatchObject({ status: 'failed' })
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'thread.error',
+              message: 'The OpenCode request failed: prompt is too long',
+            }),
+          )
+        } finally {
+          await adapter.dispose()
+        }
+      })
+    })
+
     it('ends a turn stopped from another OpenCode client as interrupted', async () => {
       const { mock, adapter, events, thread, completed } = await capturedTurn()
       try {
@@ -1074,7 +1160,7 @@ describe('OpenCode adapter', () => {
       const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
       const session = protocol === 'v1' ? 'session-1' : 'session-v2'
       const replyBody = (response: string) =>
-        protocol === 'v1' ? { response } : { reply: response }
+        protocol === 'v1' ? { response } : { decision: response, reply: response }
       const replyPath = (id: string) =>
         protocol === 'v1'
           ? `/session/${session}/permissions/${id}`
@@ -1135,6 +1221,285 @@ describe('OpenCode adapter', () => {
     },
   )
 
+  // OpenCode's `task` tool runs a sub-agent in a session of its own, and what that one asks
+  // waits without a limit: unanswered, the chat's turn never ended.
+  describe('a sub-agent of the chat', () => {
+    const session = (id: string, parentID?: string) => ({
+      type: 'session.created' as const,
+      properties: {
+        sessionID: id,
+        info: {
+          id,
+          ...(parentID ? { parentID } : {}),
+          projectID: 'project-1',
+          directory: 'C:\\repo',
+          title: 'Child',
+          version: '1.18.31',
+          time: { created: 200, updated: 200 },
+        },
+      },
+    })
+    const asks = (id: string, sessionID: string) => ({
+      type: 'permission.asked' as const,
+      properties: {
+        id,
+        sessionID,
+        permission: 'bash',
+        patterns: ['pnpm test'],
+        metadata: { command: 'pnpm test' },
+      },
+    })
+    const started = async (approval: 'ask' | 'full') => {
+      const mock = await serveOpenCode()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('C:\\repo', { approval })
+      await adapter.sendTurn(thread.id, 'Use a sub-agent')
+      await mock.waitFor('/session/session-1/prompt_async')
+      return { mock, adapter, events, thread }
+    }
+    const requested = (events: DomainEvent[]) =>
+      events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+
+    it('is answered under Full access, also one started by a sub-agent', async () => {
+      const { mock, adapter, events } = await started('full')
+      try {
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(session('grandchild', 'child'))
+        mock.broadcast(asks('permission-child', 'child'))
+        mock.broadcast(asks('permission-grandchild', 'grandchild'))
+        for (const id of ['child', 'grandchild']) {
+          const reply = await mock.waitFor(`/session/${id}/permissions/permission-${id}`)
+          expect(reply.body).toEqual({ response: 'once' })
+        }
+        expect(requested(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks the user under Ask first, answers its session and is settled by a Stop', async () => {
+      const { mock, adapter, events, thread } = await started('ask')
+      try {
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(asks('permission-1', 'child'))
+        await expect
+          .poll(() => requested(events))
+          .toEqual([expect.objectContaining({ id: 'permission-1', command: 'pnpm test' })])
+        adapter.respondToApproval('permission-1', 'approve')
+        const reply = await mock.waitFor('/session/child/permissions/permission-1')
+        expect(reply.body).toEqual({ response: 'once' })
+
+        mock.broadcast(asks('permission-2', 'child'))
+        await expect.poll(() => requested(events)).toHaveLength(2)
+        await adapter.interrupt(thread.id)
+        expect(events).toContainEqual({ type: 'approval.resolved', id: 'permission-2' })
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks its question in the chat, and only for sub-agents of this chat', async () => {
+      const { mock, adapter, events } = await started('ask')
+      const question = (id: string, sessionID: string) => ({
+        type: 'question.asked' as const,
+        properties: {
+          id,
+          sessionID,
+          questions: [{ question: 'Which one?', options: [{ label: 'This one' }] }],
+        },
+      })
+      try {
+        mock.broadcast(session('other-child', 'other-session'))
+        mock.broadcast(asks('permission-other', 'other-child'))
+        mock.broadcast(question('question-other', 'other-child'))
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(question('question-1', 'child'))
+        await expect
+          .poll(() =>
+            events.flatMap((event) =>
+              event.type === 'user_input.requested' ? [event.request.id] : [],
+            ),
+          )
+          .toEqual(['question-1'])
+        expect(requested(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    describe('on a v2 server', () => {
+      // The fields of 2.6.7's own event: the parent stands beside the session, in no `info`.
+      const created = (sessionID: string, parentID: string): OpenCodeV2Event => ({
+        type: 'session.created',
+        data: {
+          sessionID,
+          projectID: 'project-1',
+          location: { directory: 'C:\\repo' },
+          parentID,
+          slug: 'quiet-river',
+          title: 'Child',
+          agent: 'general',
+          version: '2.6.7',
+        },
+      })
+      const asks = (id: string, sessionID: string): OpenCodeV2Event => ({
+        type: 'permission.asked',
+        data: { id, sessionID, action: 'bash', resources: ['ls'] },
+      })
+      const ended = (sessionID: string, how: 'succeeded' | 'interrupted' | 'failed') => ({
+        type: `session.execution.${how}`,
+        data: { sessionID },
+      })
+      const resumed = async (approval: 'ask' | 'full') => {
+        const mock = await serveOpenCodeV2()
+        const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+        const events: DomainEvent[] = []
+        adapter.on('event', (event) => events.push(event))
+        const thread = await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval })
+        return { mock, adapter, events, thread }
+      }
+
+      it('is answered in its own session, also one started by a sub-agent', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        try {
+          mock.broadcast(created('child', 'session-v2'))
+          mock.broadcast(created('grandchild', 'child'))
+          for (const id of ['child', 'grandchild']) {
+            mock.broadcast(asks(`permission-${id}`, id))
+            const reply = await mock.waitFor(`/api/session/${id}/permission/permission-${id}/reply`)
+            expect(reply.body).toMatchObject({ decision: 'once' })
+          }
+          expect(requested(events)).toEqual([])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('is found when it goes on after a restart, which sends no session.created', async () => {
+        const { mock, adapter, events } = await resumed('ask')
+        mock.parents.set('child', 'session-v2').set('grandchild', 'child').set('other', undefined)
+        const lookups = (id: string) =>
+          mock.requests.filter((request) => request.url === `/api/session/${id}`).length
+        try {
+          mock.broadcast(asks('permission-other', 'other'))
+          await expect.poll(() => lookups('other')).toBe(1)
+          mock.broadcast(asks('permission-1', 'grandchild'))
+          // Answered elsewhere while the server is asked whose session it is.
+          mock.broadcast({
+            type: 'permission.replied',
+            data: { sessionID: 'grandchild', requestID: 'permission-1', reply: 'once' },
+          })
+          await expect.poll(() => events).toHaveLength(2)
+          expect(events).toEqual([
+            {
+              type: 'approval.requested',
+              request: expect.objectContaining({ id: 'permission-1', command: 'ls' }),
+            },
+            { type: 'approval.resolved', id: 'permission-1' },
+          ])
+
+          mock.broadcast(asks('permission-other-2', 'other'))
+          mock.broadcast(asks('permission-2', 'child'))
+          // Stopped while the server is asked whose session it is.
+          mock.broadcast(ended('child', 'interrupted'))
+          await expect.poll(() => events).toHaveLength(4)
+          expect(requested(events)[1]).toMatchObject({ id: 'permission-2' })
+          expect(events[3]).toEqual({ type: 'approval.resolved', id: 'permission-2' })
+          expect([lookups('other'), lookups('child')]).toEqual([1, 1])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it.each(['completed', 'interrupted', 'failed'] as const)(
+        'can still be answered when the turn that started it has %s',
+        async (status) => {
+          const { mock, adapter, events, thread } = await resumed('ask')
+          try {
+            await adapter.sendTurn(thread.id, 'Use a sub-agent')
+            mock.broadcast(created('child', 'session-v2'))
+            mock.broadcast(asks('permission-child', 'child'))
+            mock.broadcast(asks('permission-parent', 'session-v2'))
+            await expect.poll(() => requested(events)).toHaveLength(2)
+            events.length = 0
+
+            if (status === 'interrupted') await adapter.interrupt(thread.id)
+            else {
+              mock.broadcast(ended('session-v2', status === 'completed' ? 'succeeded' : 'failed'))
+            }
+            await expect.poll(() => requested(events)).toHaveLength(1)
+            // Clients drop what is open when a turn ends, so the sub-agent's request follows it.
+            expect(events.filter((event) => event.type !== 'thread.error')).toEqual([
+              { type: 'approval.resolved', id: 'permission-parent' },
+              expect.objectContaining({ type: 'turn.completed', status }),
+              { type: 'approval.resolved', id: 'permission-child' },
+              {
+                type: 'approval.requested',
+                request: expect.objectContaining({ id: 'permission-child' }),
+              },
+            ])
+
+            adapter.respondToApproval('permission-child', 'approve')
+            const reply = await mock.waitFor('/api/session/child/permission/permission-child/reply')
+            expect(reply.body).toMatchObject({ decision: 'once' })
+            await expect.poll(() => events.at(-1)).toMatchObject({ type: 'approval.resolved' })
+          } finally {
+            await adapter.dispose()
+          }
+        },
+      )
+
+      it.each(['succeeded', 'interrupted', 'failed'] as const)(
+        'asks nothing any more once its own work has %s, and the turn goes on',
+        async (how) => {
+          const { mock, adapter, events, thread } = await resumed('ask')
+          try {
+            await adapter.sendTurn(thread.id, 'Use a sub-agent')
+            for (const id of ['child', 'sibling']) {
+              mock.broadcast(created(id, 'session-v2'))
+              mock.broadcast(asks(`permission-${id}`, id))
+            }
+            mock.broadcast(asks('permission-parent', 'session-v2'))
+            await expect.poll(() => requested(events)).toHaveLength(3)
+            events.length = 0
+
+            mock.broadcast(ended('child', how))
+            mock.broadcast(ended('session-v2', 'succeeded'))
+            await expect.poll(() => requested(events)).toHaveLength(1)
+            expect(events.slice(0, 3)).toEqual([
+              { type: 'approval.resolved', id: 'permission-child' },
+              { type: 'approval.resolved', id: 'permission-parent' },
+              expect.objectContaining({ type: 'turn.completed', status: 'completed' }),
+            ])
+            expect(requested(events)[0]).toMatchObject({ id: 'permission-sibling' })
+          } finally {
+            await adapter.dispose()
+          }
+        },
+      )
+
+      it('asks nothing any more once its server is gone', async () => {
+        const { mock, adapter, events, thread } = await resumed('ask')
+        try {
+          await adapter.sendTurn(thread.id, 'Use a sub-agent')
+          mock.broadcast(created('child', 'session-v2'))
+          mock.broadcast(asks('permission-child', 'child'))
+          mock.broadcast(ended('session-v2', 'succeeded'))
+          await expect.poll(() => requested(events)).toHaveLength(2)
+          events.length = 0
+          mock.endStreams()
+          await expect
+            .poll(() => events)
+            .toEqual([{ type: 'approval.resolved', id: 'permission-child' }])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+    })
+  })
+
   it('keeps a permission retryable when the reply request fails', async () => {
     const mock = await serveOpenCodeV2(1)
     const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
@@ -1194,6 +1559,110 @@ describe('OpenCode adapter', () => {
     await expect.poll(() => mock.requests.filter(isPermissionReply)).toHaveLength(2)
     await expect.poll(() => resolved).toEqual(['permission-auto'])
     adapter.dispose()
+  })
+
+  // What 1.18.31 sends for each: an edit names its file outright and as a pattern counted from
+  // the repository's root, a patch lists every file, a file elsewhere asks for its folder first.
+  it.each([
+    ['an edit in the project', 'edit', ['src/a.ts'], { filepath: 'src/a.ts' }, undefined],
+    [
+      'an edit outside the project',
+      'edit',
+      ['../.bashrc'],
+      { filepath: '../.bashrc' },
+      { kind: 'file_change', path: '../.bashrc' },
+    ],
+    [
+      'an edit in the git directory',
+      'edit',
+      ['.git/hooks/pre-commit'],
+      { filepath: '.git/hooks/pre-commit' },
+      { kind: 'file_change', path: '.git/hooks/pre-commit' },
+    ],
+    [
+      'a patch with one file elsewhere',
+      'edit',
+      ['src/a.ts', 'b.ts'],
+      { filepath: 'src/a.ts, b.ts', files: [{ filePath: 'src/a.ts' }, { filePath: '../b.ts' }] },
+      { kind: 'file_change', path: 'src/a.ts, b.ts' },
+    ],
+    ['an edit that names no file', 'edit', [], {}, { kind: 'file_change', path: 'edit' }],
+    [
+      'a folder outside the project',
+      'external_directory',
+      ['/home/dev/*'],
+      { filepath: '/home/dev/.bashrc' },
+      { kind: 'permissions', path: '/home/dev/*' },
+    ],
+    [
+      'a step repeated without end',
+      'doom_loop',
+      ['read'],
+      {},
+      { kind: 'permissions', reason: 'Run the same step again: read' },
+    ],
+    [
+      "a tool the user's config asks for",
+      'webfetch',
+      ['https://example.com'],
+      {},
+      { kind: 'permissions', reason: 'webfetch\n{"query":"https://example.com"}' },
+    ],
+  ] as const)(
+    'under Auto-approve decides %s by what it touches',
+    async (_name, permission, patterns, metadata, card) => {
+      const workspace = mkdtempSync(path.join(tmpdir(), 'opencode-auto-'))
+      const mock = await serveOpenCode()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const requested: ApprovalRequest[] = []
+      adapter.on('event', (event) => {
+        if (event.type === 'approval.requested') requested.push(event.request)
+      })
+      try {
+        await adapter.startThread(workspace, { approval: 'auto' })
+        mock.broadcast({
+          type: 'permission.asked',
+          properties: {
+            id: 'permission-1',
+            sessionID: 'session-1',
+            permission,
+            patterns: [...patterns],
+            metadata: JsonRpcValueSchema.parse(metadata),
+          },
+        })
+        if (card) {
+          await expect.poll(() => requested).toEqual([expect.objectContaining(card)])
+          expect(mock.requests.some((request) => request.url.includes('/permissions/'))).toBe(false)
+        } else {
+          const reply = await mock.waitFor('/session/session-1/permissions/permission-1')
+          expect(reply.body).toEqual({ response: 'once' })
+          expect(requested).toEqual([])
+        }
+      } finally {
+        await adapter.dispose()
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('asks for a v2 edit outside the project under Auto-approve', async () => {
+    const mock = await serveOpenCodeV2()
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const requested: string[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'approval.requested') requested.push(event.request.id)
+    })
+    await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval: 'auto' })
+    const ask = (id: string, file: string) =>
+      mock.broadcast({
+        type: 'permission.asked',
+        data: { id, sessionID: 'session-v2', action: 'edit', resources: [file] },
+      })
+    ask('permission-inside', 'src/a.ts')
+    await mock.waitFor('/api/session/session-v2/permission/permission-inside/reply')
+    ask('permission-outside', '/home/dev/.bashrc')
+    await expect.poll(() => requested).toEqual(['permission-outside'])
+    await adapter.dispose()
   })
 
   it('ignores a late reply from a disposed session with the same approval id', async () => {
@@ -1721,6 +2190,8 @@ async function serveOpenCodeV2(
   broadcast(event: OpenCodeV2Event): void
   endStreams(): void
   waitFor(url: string): Promise<RequestRecord>
+  /** Further sessions the server knows, each with the one that started it. */
+  parents: Map<string, string | undefined>
   releaseHeldPermissionReply(): Promise<void>
   /** Serve the web UI at `/config/providers`, as opencode 2.4.0 does. */
   serveUiForConfigProviders: boolean
@@ -1751,6 +2222,7 @@ async function serveOpenCodeV2(
   let catalogFailures = 0
   let holdCatalog = false
   let configProvidersStatus: number | undefined
+  const parents = new Map<string, string | undefined>()
   const session = {
     id: 'session-v2',
     title: 'TasteCode v2 session',
@@ -1892,6 +2364,11 @@ async function serveOpenCodeV2(
     if (request.method === 'GET' && request.url === '/api/session/session-v2') {
       return json(response, { data: session })
     }
+    const known = request.url?.split('/').at(-1) ?? ''
+    if (request.method === 'GET' && parents.has(known)) {
+      const parentID = parents.get(known)
+      return json(response, { data: { ...session, id: known, ...(parentID ? { parentID } : {}) } })
+    }
     if (request.method === 'POST' && request.url === '/api/session') {
       return json(response, { data: session })
     }
@@ -1914,6 +2391,11 @@ async function serveOpenCodeV2(
       if (failedPermissionReplies-- > 0) {
         response.writeHead(503)
         return response.end()
+      }
+      // 2.0.5 and later, from their own route: `{ decision, message? }`.
+      if (!z.object({ decision: z.string() }).safeParse(record.body).success) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'Missing key\n  at ["decision"]' }))
       }
       if (holdFirstPermissionReply && !heldPermissionReply) {
         heldPermissionReply = response
@@ -1943,6 +2425,7 @@ async function serveOpenCodeV2(
         ? Promise.resolve(request)
         : new Promise((resolve) => waiters.push({ url, resolve }))
     },
+    parents,
     async releaseHeldPermissionReply() {
       if (!heldPermissionReply) return
       const finished = once(heldPermissionReply, 'finish')

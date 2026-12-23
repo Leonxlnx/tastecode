@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -84,6 +84,36 @@ it('drops the diff-only snapshots of earlier runs and keeps recent ones', async 
 
   await retainCheckpoints(repo, 'data', new Set([checkpoint]))
   expect(refs().sort()).toEqual([saved(checkpoint), snapshot(recent), snapshot(own)].sort())
+}, 60_000)
+
+it('does its work around a ref whose commit the disk lost, and drops that ref', async () => {
+  const [lostCheckpoint, lostSnapshot] = [loose('lost'), loose('lost snapshot')]
+  const [old, unprotected] = [loose('old', OLD), loose('unprotected')]
+  git(['update-ref', saved(lostCheckpoint), lostCheckpoint])
+  for (const commit of [lostSnapshot, old]) git(['update-ref', snapshot(commit), commit])
+  // The right name, and the lost commit behind it.
+  const stale = loose('stale')
+  git(['update-ref', saved(stale), lostCheckpoint])
+  // Another data folder's refs are its own to look after.
+  const other = `refs/harness/checkpoints/other/${lostCheckpoint}`
+  git(['update-ref', other, lostCheckpoint])
+  for (const commit of [lostCheckpoint, lostSnapshot])
+    rmSync(path.join(repo, '.git', 'objects', commit.slice(0, 2), commit.slice(2)), { force: true })
+
+  const commits = new Set([lostCheckpoint, unprotected, stale])
+  expect(await retainCheckpoints(repo, 'data', commits)).toBe(1)
+  expect(refs().sort()).toEqual([other, saved(unprotected), saved(stale)].sort())
+  expect(git(['rev-parse', saved(stale)])).toBe(stale)
+}, 60_000)
+
+it('protects the others when the file of one ref is empty, which git cannot repair', async () => {
+  const [broken, unprotected, old] = [loose('broken'), loose('unprotected'), loose('old', OLD)]
+  git(['update-ref', saved(broken), broken])
+  git(['update-ref', snapshot(old), old])
+  writeFileSync(path.join(repo, '.git', ...saved(broken).split('/')), '')
+
+  expect(await retainCheckpoints(repo, 'data', new Set([broken, unprotected]))).toBe(0)
+  expect(refs()).toEqual([saved(unprotected)])
 }, 60_000)
 
 it('releases every ref of a commit, and only of those named', async () => {

@@ -1025,7 +1025,7 @@ export function ChatView({
       className="yl-thread"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || !working) return
-        // An input method's own Escape (it takes back a conversion) isn't one for the agent.
+        // Escape that drops a half-typed word of an input method doesn't stop the agent.
         if (e.nativeEvent.isComposing) return
         if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
         e.preventDefault()

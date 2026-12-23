@@ -16,6 +16,8 @@ export type NewChatChoice = {
 }
 
 const NEW_CHAT_KEY = 'new-chat'
+/** A little over the ten minutes the computer gives git to write a private checkout. */
+export const CHECKOUT_TIMEOUT_MS = 11 * 60_000
 
 export function readNewChatChoice(): Partial<NewChatChoice> {
   return preferences.read<Partial<NewChatChoice>>(NEW_CHAT_KEY) ?? {}
@@ -42,18 +44,23 @@ export async function startChat(
   attachments: string[],
 ): Promise<{ threadId: string; session: ThreadSession }> {
   const { source } = choice
-  const { threadId } = await connection.request('thread.start', {
-    provider: source.provider,
-    workspacePath: choice.projectPath,
-    approval: choice.approval,
-    ...(source.agent ? { agent: source.agent } : {}),
-    ...(source.connectionId ? { connectionId: source.connectionId } : {}),
-    ...(source.accountId ? { accountId: source.accountId } : {}),
-    ...(choice.model ? { model: choice.model } : {}),
-    ...(choice.effort ? { effort: choice.effort } : {}),
-    ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
-    ...(choice.isolate ? { isolate: true } : {}),
-  })
+  const { threadId } = await connection.request(
+    'thread.start',
+    {
+      provider: source.provider,
+      workspacePath: choice.projectPath,
+      approval: choice.approval,
+      ...(source.agent ? { agent: source.agent } : {}),
+      ...(source.connectionId ? { connectionId: source.connectionId } : {}),
+      ...(source.accountId ? { accountId: source.accountId } : {}),
+      ...(choice.model ? { model: choice.model } : {}),
+      ...(choice.effort ? { effort: choice.effort } : {}),
+      ...(choice.serviceTier ? { serviceTier: choice.serviceTier } : {}),
+      ...(choice.isolate ? { isolate: true } : {}),
+    },
+    // Given up earlier, the chat and its checkout would stay on the computer without the prompt.
+    choice.isolate ? CHECKOUT_TIMEOUT_MS : undefined,
+  )
   // The computer keeps the chat's setup from here on; this only seeds the next new chat.
   rememberNewChatChoice(choice)
   projects.touch(threadId)

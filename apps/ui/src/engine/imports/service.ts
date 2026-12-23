@@ -106,6 +106,7 @@ export function createImportsService(deps: {
       return
     }
     asking = true
+    const ran = job?.state === 'running'
     connection.request('chatImport.scan', {}).then(
       (next) => {
         asking = false
@@ -115,6 +116,12 @@ export function createImportsService(deps: {
         if (next.job && (next.job.state === 'running' || job)) job = jobOf(next.job)
         if (readFailed) failed = undefined
         readFailed = false
+        // The server names the import it runs, or the last one. None: it started again
+        // meanwhile and the import ended with it, so nothing more is heard of it.
+        if (!next.job && ran && job?.state === 'running') {
+          job = { ...job, state: 'finished', stopped: true }
+          failed = 'The import was interrupted.'
+        }
         say()
         settle()
       },
@@ -192,8 +199,11 @@ export function createImportsService(deps: {
           // The button is only disabled once the server's answer says the import runs.
           if (starting || job?.state === 'running') return
           starting = true
+          // What the last import came to is over: until this one runs there is none.
+          job = undefined
           failed = undefined
           startFailed = false
+          say()
           connection.request('chatImport.start', { chats: message.chats }).then(
             (started) => {
               starting = false

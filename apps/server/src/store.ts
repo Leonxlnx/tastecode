@@ -637,6 +637,15 @@ CREATE TABLE IF NOT EXISTS restore_undos (
   checkpoints_json TEXT NOT NULL
 );
 
+-- The prompts that restores took out of a chat. A provider that saves no times
+-- keeps them in its session with nothing that tells them from new ones.
+CREATE TABLE IF NOT EXISTS withdrawn_prompts (
+  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  seq       INTEGER NOT NULL,
+  payload   TEXT NOT NULL,
+  PRIMARY KEY (thread_id, seq)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS thread_replay_snapshots (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
   seq       INTEGER NOT NULL,
@@ -801,6 +810,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   // The files a restore put back, which its Undo puts back in turn. Rows written
   // before it name none: their Undo puts back the whole folder, as they did.
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
+  // The chat's `restored_at` before the restore, 0 for none, which its Undo puts back.
+  { table: 'restore_undos', column: 'restored_before', definition: 'INTEGER' },
 ]
 
 type SqliteInteger = number | bigint
@@ -963,6 +974,7 @@ type RestoreUndoRow = {
   checkpoint_seq: SqliteInteger
   events_json: string
   checkpoints_json: string
+  restored_before: SqliteInteger | null
 }
 type SnapshotCommitRow = { snapshot_commit: string; files_json: string | null }
 type MaxSequenceRow = { seq: SqliteInteger | null }
@@ -1185,6 +1197,8 @@ export class Store {
    * written once per run, also while two items stream in turns.
    */
   #historyDeltaRuns = new Map<string, Set<string>>()
+  /** How often each chat was restored or that undone in this run, so a merge under way notices. */
+  #restores = new Map<string, number>()
   #historyOrder: HistoryOrder
   #checkpoints: BackgroundCheckpoints
   /** Counts, per chat, the times rows went, so a read spread over time notices. */
@@ -2593,6 +2607,17 @@ export class Store {
     }
   }
 
+  /** The prompts that restores took out of the chat and no Undo put back, oldest first. */
+  withdrawnPrompts(threadId: string): Item[] {
+    return sqliteRows<PayloadRow>(
+      this.#db.prepare('SELECT payload FROM withdrawn_prompts WHERE thread_id = ? ORDER BY seq'),
+      threadId,
+    ).flatMap(({ payload }) => {
+      const event = parseDomainEvent(payload, `withdrawn prompt of thread ${threadId}`)
+      return event?.type === 'item.started' || event?.type === 'item.completed' ? [event.item] : []
+    })
+  }
+
   /** Reads what a provider saved into the chat, in one transaction. */
   mergeProviderHistory(
     threadId: string,
@@ -2612,8 +2637,9 @@ export class Store {
    * The same in short transactions, with other requests answered between them: a first import
    * of 300 MB held the server for a minute. `openTurn` runs elsewhere, and clients were not
    * told the end its reader gave it; `reopened` turns out to run elsewhere, and they were.
-   * Stops when `proceed` says no; the revision is only noted at the end, so the next read of
-   * the chat merges the rest.
+   * Stops when `proceed` says no, and when the chat was restored between two of them: the
+   * entries hold turns the restore dropped. The revision is only noted at the end, so the next
+   * read of the chat merges the rest.
    */
   async mergeProviderHistoryInSlices(
     threadId: string,
@@ -2627,6 +2653,7 @@ export class Store {
   ): Promise<{ changed: boolean; finished: boolean }> {
     const merge = { changed: false, openTurn: options.openTurn, reopened: options.reopened }
     const steps = this.#mergeSteps(threadId, revision, entries, merge)
+    const restores = this.#restores.get(threadId)
     return this.#checkpoints.during(async (written) => {
       for (;;) {
         const until = performance.now() + SLICE_MS
@@ -2639,7 +2666,8 @@ export class Store {
         if (finished) return { changed: merge.changed, finished }
         await written()
         await nextTurn()
-        if (!options.proceed()) return { changed: merge.changed, finished }
+        if (!options.proceed() || this.#restores.get(threadId) !== restores)
+          return { changed: merge.changed, finished }
       }
     })
   }
@@ -6413,8 +6441,9 @@ export class Store {
         .prepare(
           `INSERT INTO restore_undos
              (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
-              files_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              files_json, restored_before)
+           VALUES (?, ?, ?, ?, ?, ?, ?,
+             (SELECT COALESCE(restored_at, 0) FROM threads WHERE id = ?))`,
         )
         .run(
           token,
@@ -6424,7 +6453,16 @@ export class Store {
           JSON.stringify(events),
           JSON.stringify(checkpoints),
           files === undefined ? null : JSON.stringify(files),
+          threadId,
         )
+      this.#db
+        .prepare(
+          `INSERT OR REPLACE INTO withdrawn_prompts (thread_id, seq, payload)
+           SELECT e.thread_id, e.seq, e.payload FROM user_submission_items u
+           JOIN events e ON e.seq = u.event_seq
+           WHERE u.thread_id = ? AND u.event_seq > ?`,
+        )
+        .run(threadId, seq)
       this.#truncateAfter(threadId, seq)
       this.#db
         .prepare(
@@ -6433,6 +6471,7 @@ export class Store {
         )
         .run(Date.now(), threadId)
       this.#db.exec('COMMIT')
+      this.#countRestore(threadId)
       return token
     } catch (error) {
       this.#db.exec('ROLLBACK')
@@ -6446,6 +6485,10 @@ export class Store {
       this.#db.prepare('SELECT 1 FROM restore_undos WHERE thread_id = ?').get(threadId) !==
       undefined
     )
+  }
+
+  #countRestore(threadId: string): void {
+    this.#restores.set(threadId, (this.#restores.get(threadId) ?? 0) + 1)
   }
 
   /** What a restore replaced; `files` when it put back only those (an older row: the folder). */
@@ -6571,8 +6614,22 @@ export class Store {
       }
       this.#historyRowsRemoved(threadId)
       this.#db.prepare(`DELETE FROM restore_undos WHERE token = ?`).run(token)
-      this.#db.prepare('UPDATE threads SET restore_context_pending = 1 WHERE id = ?').run(threadId)
+      this.#db
+        .prepare(
+          `DELETE FROM withdrawn_prompts WHERE thread_id = ?1
+             AND seq IN (SELECT seq FROM events WHERE thread_id = ?1 AND seq > ?2)`,
+        )
+        .run(threadId, row.checkpoint_seq)
+      // The log holds again what it held before, so what the provider saved until then and
+      // was not read yet is new to it once more.
+      this.#db
+        .prepare(
+          `UPDATE threads SET restore_context_pending = 1,
+             restored_at = NULLIF(COALESCE(?, restored_at), 0) WHERE id = ?`,
+        )
+        .run(row.restored_before, threadId)
       this.#db.exec('COMMIT')
+      this.#countRestore(threadId)
     } catch (error) {
       this.#db.exec('ROLLBACK')
       throw error

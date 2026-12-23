@@ -380,12 +380,12 @@ describe('a model or a level that isn’t there', () => {
     await type('/model opsu')
     await press('Enter')
     expect(field.textContent).toBe('/model opsu')
-    expect(note()).toBe('No model here is called “opsu”.')
+    expect(note()).toBe('Claude Code has no model called “opsu”. Type /model to see them all.')
     await type('/effort max')
     expect(note()).toBe('')
     await press('Enter')
     expect(field.textContent).toBe('/effort max')
-    expect(note()).toBe('Pick one of these levels: low, high.')
+    expect(note()).toBe('Opus has no “max” level. Its levels: Low, High.')
     expect(said()).toEqual([])
   })
 })
@@ -611,7 +611,9 @@ describe('a file that can’t be read any more', () => {
     await press('Enter')
     expect(said()).toEqual([])
     expect(field.textContent).toContain('make it like this')
-    expect(note()).toBe('That message wasn’t sent: “shot.png” can’t be read any more.')
+    expect(note()).toBe(
+      'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
+    )
   })
 })
 

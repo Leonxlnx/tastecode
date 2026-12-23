@@ -1,5 +1,6 @@
 import type { ApprovalDecision } from '@harness/contracts'
-import type { PermissionOptionKind, RequestPermissionParams } from './protocol.js'
+import type { PermissionOptionKind, RequestPermissionParams, ToolCallFields } from './protocol.js'
+import { pathsOfToolCall } from './workspace-paths.js'
 
 /**
  * Choosing which option to send back when the user answers a permission
@@ -34,4 +35,25 @@ export function optionFor(
     return options.find((option) => option.kind === 'allow_once' && option.optionId)?.optionId
   }
   return undefined
+}
+
+/**
+ * What a permission request asks for, never empty. An edit is asked by the files it names:
+ * its title is often only the tool's name ("write"). Everything else is asked by its title,
+ * which is how the agent itself says it, else by the command or files the call names, else
+ * by the call's input.
+ */
+export function askedFor(call: ToolCallFields): string {
+  const title = call.title?.trim()
+  const files = [...new Set(pathsOfToolCall(call))].join(', ')
+  if (call.kind === 'edit' && files) return files
+  if (title) return title
+  const input = call.rawInput
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const command = input['command']
+    if (typeof command === 'string' && command.trim()) return command.trim()
+  }
+  if (files) return files
+  const said = input && typeof input === 'object' ? JSON.stringify(input) : ''
+  return [call.kind ?? 'tool', ...(said && said !== '{}' ? [said] : [])].join(' ')
 }

@@ -1248,7 +1248,7 @@ export function AskBox({
       className="yl-ask"
       data-closing={closing || undefined}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
           e.preventDefault()
           e.stopPropagation()
           onClose()

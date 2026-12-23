@@ -11,12 +11,25 @@ vi.mock('../chat/ChatView', () => ({
   ChatView: () => <textarea className="yl-chat__field" />,
 }))
 // The chat box stands in as its field alone: where the caret goes is under test.
-vi.mock('../Composer', () => ({ Composer: () => <textarea className="yl-chat__field" /> }))
+vi.mock('../Composer', () => ({
+  Composer: ({ draft }: { draft?: string }) => (
+    <textarea className="yl-chat__field" data-draft={draft} />
+  ),
+}))
 // One chat for the palette to offer.
 const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
 vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useChats: () => listed,
+}))
+// The folder picker: whether a folder was chosen in it.
+const folder = vi.hoisted(() => ({ chosen: false, asked: 0 }))
+vi.mock('../workspace', async (original) => ({
+  ...(await original<typeof import('../workspace')>()),
+  openFolder: async () => {
+    folder.asked += 1
+    return folder.chosen
+  },
 }))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
@@ -196,6 +209,17 @@ describe('the strip’s +', () => {
     expect(onLabel()).toBe('New chat')
   })
 
+  it('gives each New chat box a place of its own for what is typed there', async () => {
+    await start()
+    await press('n')
+    const kept = [...host.querySelectorAll<HTMLElement>('.yl-chat__field')].map(
+      (box) => box.dataset['draft'],
+    )
+    expect(kept).toHaveLength(2)
+    expect(kept).not.toContain(undefined)
+    expect(new Set(kept).size).toBe(2)
+  })
+
   it('lists the new-chat key beside New tab’s in the palette', async () => {
     await start()
     await press('k')
@@ -255,6 +279,52 @@ describe('a chat picked in the palette', () => {
       expect(box).toBeTruthy()
       expect(document.activeElement).toBe(box)
     })
+  })
+})
+
+describe('a page chosen while the chat is hidden behind the right panel', () => {
+  const hidden = () => host.querySelector('main')!.hasAttribute('inert')
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+
+  it('comes into view in the tab that is up', async () => {
+    await start()
+    await act(async () => button('Right panel').click())
+    await act(async () => button('Hide chat').click())
+    expect(hidden()).toBe(true)
+    await fromPalette('Fix the login loop')
+    expect(hidden()).toBe(false)
+    expect(button('Hide chat')).toBeTruthy()
+    // The panel itself stays open beside it.
+    expect(button('Right panel').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('comes into view in the tab that has it, however that tab was left', async () => {
+    const panel = { open: true, tabs: [], pane: null, wide: true }
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1', panel }, { page: 'new-chat' }], on: 1 }),
+    )
+    await start()
+    expect(hidden()).toBe(false)
+    await fromPalette('Fix the login loop')
+    expect(onLabel()).toBe('Fix the login loop')
+    expect(hidden()).toBe(false)
+  })
+})
+
+describe('Open folder in the palette', () => {
+  it('stays on the page when no folder is chosen, and goes to New chat when one is', async () => {
+    await start()
+    await fromPalette('Fix the login loop')
+    folder.asked = 0
+    folder.chosen = false
+    await fromPalette('Open folder…')
+    expect(folder.asked).toBe(1)
+    expect(onLabel()).toBe('Fix the login loop')
+    folder.chosen = true
+    await fromPalette('Open folder…')
+    expect(onLabel()).toBe('New chat')
   })
 })
 
