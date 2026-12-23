@@ -1,7 +1,7 @@
 /** The Terminal panel's shells: which program they run, where they open and how they end. */
-import { lstatSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { homedir, release } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { IPty, spawn as Spawn } from 'node-pty'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 import { applyTerminalLocale } from '@harness/proc/desktop-path'
@@ -35,6 +35,21 @@ export const isFolder = (path: string) => {
   }
 }
 
+/** One spelling of a folder: links and Windows' short names resolved. */
+function real(folder: string): string {
+  try {
+    return realpathSync.native(folder)
+  } catch {
+    return resolve(folder)
+  }
+}
+
+/** Whether `place` is `folder` or lies below it. */
+function holds(folder: string, place: string): boolean {
+  const inner = relative(real(folder), real(place))
+  return !isAbsolute(inner) && inner !== '..' && !inner.startsWith(`..${sep}`)
+}
+
 /** The build of Windows (`10.0.26100` is 26100), which the interface's terminal needs. */
 export function windowsBuild(
   platform: NodeJS.Platform = process.platform,
@@ -53,6 +68,8 @@ export type OpenedTerminal = { term: IPty } | { problem: string }
 export class TerminalShells {
   readonly #spawn: typeof Spawn
   readonly #look: () => string
+  /** The terminals that run, in every window, and the folder each was opened in. */
+  readonly #open = new Map<IPty, string>()
   /** The shell's program, looked up once and again when it does not start. */
   shell: string
 
@@ -81,16 +98,25 @@ export class TerminalShells {
     }
   }
 
+  /** The terminals opened in a folder or below it. */
+  within(folder: string): IPty[] {
+    return [...this.#open].filter(([, place]) => holds(folder, place)).map(([term]) => term)
+  }
+
   #start({ cwd, cols, rows }: TerminalPlace): IPty {
     const env: NodeJS.ProcessEnv = { ...process.env, TERM_PROGRAM: PRODUCT_NAME }
     applyTerminalLocale(env)
-    return this.#spawn(this.shell, isWindows ? ['-NoLogo'] : ['-l'], {
+    const place = cwd || homedir()
+    const term = this.#spawn(this.shell, isWindows ? ['-NoLogo'] : ['-l'], {
       name: 'xterm-256color',
       cols,
       rows,
-      cwd: cwd || homedir(),
+      cwd: place,
       env,
     })
+    this.#open.set(term, place)
+    term.onExit(() => this.#open.delete(term))
+    return term
   }
 }
 
@@ -141,7 +167,7 @@ async function endTree(term: IPty): Promise<void> {
 export class TerminalEnds {
   readonly #processes: Processes
   readonly #platform: NodeJS.Platform
-  readonly #ending = new Set<Promise<void>>()
+  readonly #ending = new Map<IPty, Promise<void>>()
   /** Wakes every wait, so that a quit shortens it at once. */
   readonly #waits = new Set<() => void>()
   #quitAt: number | undefined
@@ -153,11 +179,13 @@ export class TerminalEnds {
 
   /** Settles once the terminal has ended, or could not be ended. */
   end(term: IPty): Promise<void> {
+    const already = this.#ending.get(term)
+    if (already) return already
     const ending = (this.#platform === 'win32' ? endTree(term) : this.#hangUp(term)).catch(
       (error: unknown) => console.error('[host] a terminal did not end', error),
     )
-    this.#ending.add(ending)
-    void ending.then(() => this.#ending.delete(ending))
+    this.#ending.set(term, ending)
+    void ending.then(() => this.#ending.delete(term))
     return ending
   }
 
@@ -165,7 +193,7 @@ export class TerminalEnds {
   async quit(): Promise<void> {
     this.#quitAt ??= performance.now()
     for (const wake of this.#waits) wake()
-    await Promise.all(this.#ending)
+    await Promise.all(this.#ending.values())
   }
 
   async #hangUp(term: IPty): Promise<void> {

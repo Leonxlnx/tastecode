@@ -1,3 +1,4 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, type IPty, type spawn as Spawn } from 'node-pty'
@@ -5,7 +6,13 @@ import type { Processes } from '@harness/proc/terminal-processes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 
-const term = {} as IPty
+let exit = () => {}
+const term = {
+  onExit: (listener: () => void) => {
+    exit = listener
+    return { dispose: () => {} }
+  },
+} as unknown as IPty
 const size = { cols: 80, rows: 24 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -18,6 +25,24 @@ describe('opening a terminal', () => {
     expect(shells.open(size)).toEqual({ term })
     const cwds = spawn.mock.calls.map((call) => (call as unknown as [0, 0, { cwd: string }])[2].cwd)
     expect(cwds).toEqual([tmpdir(), homedir()])
+  })
+
+  it('knows the terminals in a folder until they end', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'terminals-'))
+    try {
+      mkdirSync(join(folder, 'app', 'web'), { recursive: true })
+      mkdirSync(join(folder, 'app-two'))
+      const shells = new TerminalShells(vi.fn(() => term) as unknown as typeof Spawn, () => 'shell')
+      shells.open({ ...size, cwd: join(folder, 'app', 'web') })
+      expect(shells.within(join(folder, 'app'))).toEqual([term])
+      expect(shells.within(join(folder, 'app', 'web'))).toEqual([term])
+      expect(shells.within(join(folder, 'app-two'))).toEqual([])
+      expect(shells.within(join(folder, 'app', 'web', 'src'))).toEqual([])
+      exit()
+      expect(shells.within(folder)).toEqual([])
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 
   it('says that its folder is gone instead of opening somewhere else', () => {

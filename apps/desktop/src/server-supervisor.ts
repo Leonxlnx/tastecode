@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import path from 'node:path'
 
 /**
  * The packaged app owns its core server. In development tools/scripts/dev.js
@@ -43,6 +44,28 @@ export const COMPUTER_USE_STOP_MESSAGE = 'harness:stopComputerUse'
 export const COMPUTER_USE_INDICATOR_MESSAGE = 'harness:computerUseIndicator'
 /** This process's answer; mirrored in apps/server/src/desktop-message.ts. */
 export const COMPUTER_USE_SHOWN_MESSAGE = 'harness:computerUseShown'
+/**
+ * The server is about to delete a folder and wants the terminals in it ended; mirrored in
+ * apps/server/src/desktop-terminals.ts. Answered with TERMINALS_ENDED_MESSAGE.
+ */
+export const END_TERMINALS_MESSAGE = 'harness:endTerminals'
+/** This process's answer; mirrored in apps/server/src/desktop-message.ts. */
+export const TERMINALS_ENDED_MESSAGE = 'harness:terminalsEnded'
+
+/** The server's request, or undefined for anything else: exactly its fields. */
+export function endTerminalsRequest(value: unknown): { seq: number; folder: string } | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  if (
+    Reflect.ownKeys(value).length !== 3 ||
+    !('type' in value && 'seq' in value && 'folder' in value) ||
+    value.type !== END_TERMINALS_MESSAGE ||
+    !Number.isSafeInteger(value.seq) ||
+    typeof value.folder !== 'string' ||
+    !path.isAbsolute(value.folder)
+  )
+    return undefined
+  return { seq: value.seq as number, folder: value.folder }
+}
 
 /** The server's notice, or undefined for anything else: exactly its fields. */
 export function computerUseNotice(value: unknown): { seq: number; using: boolean } | undefined {
@@ -108,6 +131,8 @@ type SupervisorCallbacks = {
    * key, and return whether the pill is shown now. Also called with false when the server ends.
    */
   onComputerUse?: ((using: boolean) => boolean) | undefined
+  /** Ends the interface's terminals in a folder; settles once they are gone. */
+  onEndTerminals?: ((folder: string) => Promise<void>) | undefined
 }
 
 type CommandSupervisorOptions = {
@@ -400,6 +425,8 @@ export class ServerSupervisor {
    */
   #serverMessage(child: SupervisedServerProcess, value: unknown): void {
     if (this.#child !== child) return
+    const ending = endTerminalsRequest(value)
+    if (ending) return this.#endTerminals(child, ending)
     const notice = computerUseNotice(value)
     if (!notice) return
     let shown = false
@@ -414,6 +441,19 @@ export class ServerSupervisor {
     } catch (error) {
       this.#options.onLog(`could not answer the server about the pill: ${String(error)}`)
     }
+  }
+
+  #endTerminals(child: SupervisedServerProcess, request: { seq: number; folder: string }): void {
+    void Promise.resolve(this.#options.onEndTerminals?.(request.folder))
+      .catch((error: unknown) => {
+        this.#options.onLog(`terminals did not end: ${String(error)}`)
+      })
+      .then(() => {
+        if (this.#child === child) child.post?.({ type: TERMINALS_ENDED_MESSAGE, seq: request.seq })
+      })
+      .catch(() => {
+        // The channel closed meanwhile: the server stops waiting by itself.
+      })
   }
 
   #reportStartFailure(failure: ServerStartFailure): void {

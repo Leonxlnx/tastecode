@@ -43,6 +43,7 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
+import type { HostQuestion } from '../luneri-host-supervisor'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -451,8 +452,23 @@ function serve(port: MessagePortMain): void {
   ready()
 }
 
+/** Ends every window's terminals in a folder; settles once they are gone. */
+async function endWithin(folder: string): Promise<boolean> {
+  await Promise.all(shells.within(folder).map((term) => ends.end(term)))
+  return true
+}
+
 process.parentPort.on('message', ({ data, ports }) => {
-  if ((data as { type?: unknown } | null)?.type === 'shutdown') return shutdown()
+  // Main's own messages (luneri-host-supervisor.ts).
+  const asked = data as { type?: 'shutdown' | 'connect' } | (HostQuestion & { seq: number })
+  if (asked?.type === 'shutdown') return shutdown()
+  if (asked?.type === 'endTerminals') {
+    const { seq } = asked
+    void endWithin(asked.folder).then((value) =>
+      process.parentPort.postMessage({ type: 'answer', seq, value }),
+    )
+    return
+  }
   const [port] = ports
   if (port) serve(port)
 })

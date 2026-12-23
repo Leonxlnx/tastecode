@@ -478,6 +478,8 @@ function harness(
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
+  /** The folders whose terminals the desktop was asked to end. */
+  const endedTerminals: string[] = []
   const queueNotificationError: QueueNotificationError = {}
   const lifecycleHook: LifecycleHook = {}
 
@@ -575,6 +577,9 @@ function harness(
       return `secret:${reference}`
     },
     runtimeFor,
+    endDesktopTerminals: async (folder) => {
+      endedTerminals.push(folder)
+    },
     ...(maxIdleThreadRuntimes === undefined ? {} : { maxIdleThreadRuntimes }),
     ...(idleThreadRuntimeMs === undefined ? {} : { idleThreadRuntimeMs }),
     ...(stopSettleMs === undefined ? {} : { stopSettleMs }),
@@ -609,6 +614,7 @@ function harness(
     commandChanges,
     modelSwitches,
     backgroundTaskPushes,
+    endedTerminals,
     queueNotificationError,
     lifecycleHook,
     orchestrator,
@@ -9828,7 +9834,7 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     writeFileSync(path.join(nested, 'index.ts'), 'export {}\n')
     execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true })
     execFileSync('git', ['commit', '-m', 'nested'], { cwd: repo, windowsHide: true })
-    const { orchestrator, store } = harness(trees)
+    const { orchestrator, store, endedTerminals } = harness(trees)
     try {
       const thread = await orchestrator.startThread('codex', nested, { isolate: true })
       const workPath = store.thread(thread.id)!.worktreePath!
@@ -9840,8 +9846,11 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
       expect(readFileSync(path.join(checkout, 'file.txt'), 'utf8')).toBe('agent work\n')
       expect(store.thread(thread.id)?.worktreePath).toBe(workPath)
+      // A refused removal leaves the desktop's terminals in it alone.
+      expect(endedTerminals).toEqual([])
 
       await orchestrator.discardWorktree(thread.id, true)
+      expect(endedTerminals).toEqual([checkout])
       expect(existsSync(checkout)).toBe(false)
       expect(store.thread(thread.id)?.worktreePath).toBeUndefined()
     } finally {

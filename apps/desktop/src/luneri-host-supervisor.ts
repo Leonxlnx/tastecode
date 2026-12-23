@@ -16,7 +16,12 @@ export interface HostChild {
   postMessage(message: unknown, transfer?: unknown[]): void
   kill(): boolean
   onExit(listener: (code: number) => void): void
+  /** What the host answers to a question of main's. */
+  onMessage(listener: (message: unknown) => void): void
 }
+
+/** What main asks the host; it answers `{ type: 'answer', seq, value }`. */
+export type HostQuestion = { type: 'endTerminals'; folder: string }
 
 /** A page that asked for a port: its webContents, narrowed. */
 export interface PortTarget {
@@ -36,6 +41,8 @@ export const HOST_RESTART_DELAYS_MS = [250, 1_000, 3_000] as const
 export const HOST_MAX_RESTARTS = 5
 export const HOST_RESTART_WINDOW_MS = 60_000
 export const HOST_SHUTDOWN_GRACE_MS = 2_000
+/** How long a question waits for the host's answer. */
+export const HOST_ANSWER_MS = 7_000
 
 export type LuneriHostOptions = {
   launch: () => HostChild
@@ -59,6 +66,8 @@ export class LuneriHost {
   private restartTimer: ReturnType<typeof setTimeout> | undefined
   private stopping: Promise<void> | undefined
   private gaveUp = false
+  private asked = 0
+  private readonly answers = new Map<number, (value?: unknown) => void>()
 
   constructor(private readonly options: LuneriHostOptions) {}
 
@@ -68,6 +77,38 @@ export class LuneriHost {
     const child = this.options.launch()
     this.child = child
     child.onExit((code) => this.exited(child, code))
+    child.onMessage((message) => {
+      if (typeof message !== 'object' || message === null) return
+      const { type, seq, value } = message as { type?: unknown; seq?: unknown; value?: unknown }
+      if (type === 'answer' && typeof seq === 'number') this.answers.get(seq)?.(value)
+    })
+  }
+
+  /** Ends every terminal that was opened in `folder` or below it; settles once they are gone. */
+  async endTerminals(folder: string): Promise<void> {
+    await this.ask({ type: 'endTerminals', folder })
+  }
+
+  /** The host's answer; undefined when none runs, when it exits first, or after a while. */
+  private ask(question: HostQuestion): Promise<unknown> {
+    const child = this.child
+    if (!child || this.stopping) return Promise.resolve(undefined)
+    const seq = ++this.asked
+    return new Promise((resolve) => {
+      const done = (value?: unknown) => {
+        clearTimeout(timer)
+        this.answers.delete(seq)
+        resolve(value)
+      }
+      const timer = setTimeout(done, HOST_ANSWER_MS)
+      this.answers.set(seq, done)
+      try {
+        child.postMessage({ ...question, seq })
+      } catch {
+        // Already gone.
+        done()
+      }
+    })
   }
 
   get running(): boolean {
@@ -116,6 +157,7 @@ export class LuneriHost {
   private exited(child: HostChild, code: number): void {
     if (this.child !== child) return
     this.child = undefined
+    for (const answer of this.answers.values()) answer()
     if (this.stopping) return
     this.log(`host exited with code ${code}`)
     const now = this.now()

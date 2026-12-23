@@ -862,6 +862,7 @@ export class Orchestrator {
   #readCredential: (reference: string) => string
   #voice: VoiceService
   #terminals: TerminalManager
+  #endDesktopTerminals: (folder: string) => Promise<void>
   /**
    * How a provider is turned into a running session. Injectable so the
    * concurrency behaviour can be tested without spawning real agents — the
@@ -909,6 +910,8 @@ export class Orchestrator {
       onSubagentEvent?: SubagentEventHandler
       /** Serve TasteCode's agent tools to chats on providers that take them. */
       agentTools?: boolean
+      /** Ends the desktop app's own terminals in a folder that is about to be deleted. */
+      endDesktopTerminals?: (folder: string) => Promise<void>
       /** Runs agent browser commands; without it the browser tools are not offered. */
       browserTools?: BrowserToolsBroker
       /** Reads and changes the app's look settings in a window; without it the app tools are not offered. */
@@ -1119,6 +1122,7 @@ export class Orchestrator {
     this.#customHarnesses = handlers.customHarnesses ?? new CustomHarnessStore()
     this.#readCredential = handlers.readCredential ?? readCredential
     this.#voice = new VoiceService(handlers.voiceTranscriber)
+    this.#endDesktopTerminals = handlers.endDesktopTerminals ?? (() => Promise.resolve())
     const onTerminalExit = handlers.onTerminalExit ?? (() => {})
     this.#terminals = new TerminalManager({
       onOutput: handlers.onTerminalOutput ?? (() => {}),
@@ -7422,6 +7426,8 @@ export class Orchestrator {
       const begun = removing !== undefined && (await isLeftover(worktree))
       const state = force || begun ? 'clean' : await checkoutState(worktree.path)
       if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
+      // Only now: a refused removal costs nobody a terminal.
+      await this.#endDesktopTerminals(worktree.path)
       // The agent process works inside this checkout. Close the chat and wait
       // for that process to exit; a failed stop keeps the checkout in place.
       await this.close(threadId)

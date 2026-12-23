@@ -45,6 +45,7 @@ import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-us
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
+import { DesktopTerminals, type EndTerminals } from './desktop-terminals.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -231,7 +232,7 @@ export function startServer(
      * Sends to the desktop process over its private channel (the utility process's parent
      * port, or Node IPC); only a server the desktop app started has one.
      */
-    toDesktop?: (notice: IndicatorNotice) => void
+    toDesktop?: (notice: IndicatorNotice | EndTerminals) => void
   } = {},
 ) {
   applyDesktopPath()
@@ -260,6 +261,7 @@ export function startServer(
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
   const toDesktop = options.toDesktop
   const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
+  const desktopTerminals = toDesktop ? new DesktopTerminals(toDesktop) : undefined
   let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
   let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
@@ -491,6 +493,9 @@ export function startServer(
       }
     },
     agentTools: true,
+    ...(desktopTerminals
+      ? { endDesktopTerminals: (folder: string) => desktopTerminals.endIn(folder) }
+      : {}),
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
@@ -2919,6 +2924,10 @@ export function startServer(
     /** The desktop process's answer: it shows (or cannot show) the pill for notice `seq`. */
     computerUseShown: (seq: number, shown: boolean) => {
       computerIndicator?.confirm(seq, shown)
+    },
+    /** The desktop process's answer: the terminals of request `seq` have ended. */
+    terminalsEnded: (seq: number) => {
+      desktopTerminals?.ended(seq)
     },
     close: async () => {
       // First: no scheduled run may start or prompt an agent while the app quits.

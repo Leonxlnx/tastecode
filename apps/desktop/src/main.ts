@@ -761,6 +761,8 @@ function startOwnedServer(): boolean {
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => showComputerUse(using),
+    // A checkout is about to be deleted: on Windows a shell in it would keep its folder.
+    onEndTerminals: (folder: string) => luneriHost?.endTerminals(folder) ?? Promise.resolve(),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -1211,6 +1213,9 @@ function launchLuneriHost() {
     postMessage: (message: unknown, transfer?: unknown[]) =>
       child.postMessage(message, transfer as Electron.MessagePortMain[] | undefined),
     kill: () => child.kill(),
+    onMessage: (listener: (message: unknown) => void) => {
+      child.on('message', listener)
+    },
     onExit: (listener: (code: number) => void) => {
       child.on('exit', listener)
     },

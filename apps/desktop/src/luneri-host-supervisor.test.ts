@@ -28,6 +28,10 @@ class FakeHost implements HostChild {
   onExit(listener: (code: number) => void): void {
     this.exits.push(listener)
   }
+  answer: (message: unknown) => void = () => {}
+  onMessage(listener: (message: unknown) => void): void {
+    this.answer = listener
+  }
   exit(code: number): void {
     for (const listener of this.exits.splice(0)) listener(code)
   }
@@ -172,6 +176,37 @@ describe('LuneriHost restart', () => {
     vi.advanceTimersByTime(250)
     expect(hosts).toHaveLength(3)
     expect(onGaveUp).not.toHaveBeenCalled()
+  })
+})
+
+describe('LuneriHost terminals', () => {
+  it('ends the terminals of a folder and waits until they are gone', async () => {
+    const { supervisor, hosts } = setup()
+    supervisor.start()
+    const ended = vi.fn()
+    const waiting = supervisor.endTerminals('/trees/a').then(ended)
+    expect(hosts[0]!.messages.at(-1)!.message).toEqual({
+      type: 'endTerminals',
+      folder: '/trees/a',
+      seq: 1,
+    })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ended).not.toHaveBeenCalled()
+    hosts[0]!.answer({ type: 'answer', seq: 1, value: true })
+    await waiting
+  })
+
+  it('does not wait for a host that is gone or says nothing', async () => {
+    const { supervisor, hosts } = setup()
+    await supervisor.endTerminals('/trees/a')
+    supervisor.start()
+    const crashed = supervisor.endTerminals('/trees/a')
+    hosts[0]!.exit(1)
+    await crashed
+    await vi.advanceTimersByTimeAsync(250)
+    const silent = supervisor.endTerminals('/trees/a')
+    await vi.advanceTimersByTimeAsync(7_000)
+    await silent
   })
 })
 

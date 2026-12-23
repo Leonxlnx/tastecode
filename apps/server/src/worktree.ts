@@ -256,8 +256,20 @@ function comparable(folder: string): string {
 
 /** What another program holds open on Windows is often free a moment later. */
 async function deleteFolder(folder: string): Promise<void> {
-  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  try {
+    await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? ''
+    if (process.platform !== 'win32' || !HELD_OPEN.has(code)) throw error
+    throw new Error(
+      'A program still has its folder open, such as a terminal or an editor. Close it and try again.',
+      { cause: error },
+    )
+  }
 }
+
+/** What Windows answers for a file or folder that another program has open. */
+const HELD_OPEN = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'])
 
 /** Only git's own "there is none" (exit 1) counts; when it cannot say, the ref may exist. */
 async function isMissingRef(repoPath: string, ref: string): Promise<boolean> {
