@@ -333,28 +333,44 @@ export async function snapshotBase(
  * undo. Files the agent created after the checkpoint are removed — that is what
  * "go back" means — but they are inside the returned snapshot, so nothing is
  * actually gone.
+ *
+ * `only` (relative to the checkout's root, with `/`) limits the restore to
+ * those files: every other file stays as it is, whoever changed it. The
+ * snapshot of what was replaced still holds the whole folder.
  */
 export async function restoreSnapshot(
   repoPath: string,
   commit: string,
   namespace?: string,
+  only?: readonly string[],
 ): Promise<Snapshot> {
   const folder = repoPath
   let replaced = await takeSnapshot(folder)
   const scope = path.relative(canonicalCheckoutRoot(repoPath), realpathSync(repoPath)) || '.'
   repoPath = canonicalCheckoutRoot(repoPath)
   assertCommit(commit)
+  const listed = among(only)
 
   // `add -A` leaves out a file that became ignored after the checkpoint, yet
   // the restore below overwrites it with the checkpoint's version. The
   // snapshot of what the restore replaces has to hold it.
-  const ignoredSince = await ignoredSinceCheckpoint(repoPath, commit, replaced.commit, scope)
+  const ignoredSince = await ignoredSinceCheckpoint(
+    repoPath,
+    commit,
+    replaced.commit,
+    scope,
+    listed,
+  )
   if (ignoredSince.length > 0)
     replaced = await takeSnapshot(folder, {
       ...(namespace ? { retainIn: namespace } : {}),
       ignoredFiles: ignoredSince,
     })
   else if (namespace) await retainCheckpoint(repoPath, namespace, replaced.commit)
+
+  // With `only`: those of its files that differ now, the only ones written.
+  const files =
+    only && listed(await changedBetween(repoPath, commit, replaced.commit, scope)).split('\0')
 
   // Anything that exists now and did not exist at the checkpoint. Computed
   // against the snapshot we just took rather than the live tree, so untracked
@@ -386,16 +402,16 @@ export async function restoreSnapshot(
     `:(literal)${scope}`,
   ])
   if (rollbackAdded === undefined) throw new Error('could not list files for restore rollback')
-  const blocking = await folderNoSnapshotHolds(repoPath, commit, replaced.commit, scope)
+  const blocking = await folderNoSnapshotHolds(repoPath, commit, replaced.commit, scope, listed)
   if (blocking !== undefined)
     throw new Error(
       `Cannot restore: "${blocking}" is a folder now and holds files or a repository that no checkpoint can bring back. Move the folder elsewhere, then restore again.`,
     )
   try {
-    await restoreTree(repoPath, commit, scope, added)
+    await restoreTree(repoPath, commit, scope, listed(added), files)
   } catch (error) {
     try {
-      await restoreTree(repoPath, replaced.commit, scope, rollbackAdded)
+      await restoreTree(repoPath, replaced.commit, scope, listed(rollbackAdded), files)
     } catch (rollbackError) {
       throw new RestoreSnapshotError(replaced, [error, rollbackError])
     }
@@ -403,6 +419,60 @@ export async function restoreSnapshot(
   }
 
   return replaced
+}
+
+/** One key per file, as the file system tells names apart. */
+function fileKey(file: string): string {
+  return process.platform === 'win32' || process.platform === 'darwin' ? file.toLowerCase() : file
+}
+
+/** Cuts one of git's `-z` lists down to the files in `only`; without it the list stays whole. */
+function among(only: readonly string[] | undefined): (files: string) => string {
+  if (only === undefined) return (files) => files
+  const keys = new Set(only.map(fileKey))
+  return (files) =>
+    files
+      .split('\0')
+      .filter((file) => file !== '' && keys.has(fileKey(file)))
+      .join('\0')
+}
+
+/** The files that differ between two snapshots, as git's `-z` list. */
+async function changedBetween(
+  root: string,
+  from: string,
+  to: string,
+  scope: string,
+): Promise<string> {
+  const changed = await git(root, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    from,
+    to,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (changed === undefined) throw new Error('could not list files to restore')
+  return changed
+}
+
+/**
+ * The files a restore of `restored` wrote or removed, when `replaced` is the snapshot it
+ * took first: what taking the restore back has to put back, and nothing else. A folder the
+ * restore left alone may not be ignored any more once an earlier .gitignore is back.
+ */
+export async function filesRestored(
+  repoPath: string,
+  restored: string,
+  replaced: string,
+): Promise<string[]> {
+  assertCommit(restored)
+  assertCommit(replaced)
+  const root = canonicalCheckoutRoot(repoPath)
+  const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  return (await changedBetween(root, restored, replaced, scope)).split('\0').filter(Boolean)
 }
 
 /**
@@ -418,6 +488,7 @@ async function ignoredSinceCheckpoint(
   checkpoint: string,
   snapshot: string,
   scope: string,
+  listed: (files: string) => string,
 ): Promise<string[]> {
   const missing = await git(root, [
     'diff',
@@ -445,7 +516,7 @@ async function ignoredSinceCheckpoint(
     return known
   }
   const files = new Set<string>()
-  for (const file of missing.split('\0').filter(Boolean)) {
+  for (const file of listed(missing).split('\0').filter(Boolean)) {
     if (!(await realFolder(path.posix.dirname(file)))) {
       const blocker = await blockingAncestor(root, file)
       if (blocker !== undefined) files.add(blocker)
@@ -469,13 +540,20 @@ async function blockingAncestor(root: string, file: string): Promise<string | un
   return undefined
 }
 
+/**
+ * `files` limits the write to those files; the ones `commit` does not hold are among
+ * `added` and were removed already.
+ */
 async function restoreTree(
   repoPath: string,
   commit: string,
   scope: string,
   added: string,
+  files?: readonly string[],
 ): Promise<void> {
-  for (const file of added.split('\0').filter(Boolean)) {
+  const removed = new Set(added.split('\0'))
+  for (const file of removed) {
+    if (file === '') continue
     const target = path.join(repoPath, file)
     // A directory here is a nested repository recorded as a gitlink. The
     // snapshot holds only its commit id, not its files or history, so removing
@@ -483,6 +561,8 @@ async function restoreTree(
     if ((await lstat(target).catch(() => undefined))?.isDirectory()) continue
     await rm(target, { force: true })
   }
+  const written = files?.filter((file) => file !== '' && !removed.has(file))
+  if (written?.length === 0) return
   // `restore --worktree` rather than `checkout`: checkout writes the index as
   // well, so a rollback would stage everything it touched and hand the user a
   // staging area they did not arrange. Nothing here moves HEAD or the branch
@@ -499,10 +579,15 @@ async function restoreTree(
       commit,
       '--worktree',
       ...(sparse ? [] : ['--ignore-skip-worktree-bits']),
-      '--',
-      `:(literal)${scope}`,
+      // Through stdin: a long list could outgrow the Windows command line.
+      '--pathspec-from-file=-',
+      '--pathspec-file-nul',
     ],
-    { cwd: repoPath, timeoutMs: FILES_TIMEOUT_MS },
+    {
+      cwd: repoPath,
+      timeoutMs: FILES_TIMEOUT_MS,
+      input: (written ?? [scope]).map((file) => `:(literal)${file}\0`).join(''),
+    },
   )
 }
 
@@ -521,6 +606,7 @@ async function folderNoSnapshotHolds(
   checkpoint: string,
   snapshot: string,
   scope: string,
+  listed: (files: string) => string,
 ): Promise<string | undefined> {
   // Deleted, or changed type: a file the snapshot holds as a submodule's gitlink.
   const replaced = await git(root, [
@@ -535,7 +621,7 @@ async function folderNoSnapshotHolds(
     `:(literal)${scope}`,
   ])
   if (replaced === undefined) throw new Error('could not list files to restore')
-  for (const file of replaced.split('\0').filter(Boolean)) {
+  for (const file of listed(replaced).split('\0').filter(Boolean)) {
     if (!(await lstat(path.join(root, file)).catch(() => undefined))?.isDirectory()) continue
     const inside = `:(literal)${file}/`
     const ignored = await git(root, [
@@ -589,39 +675,98 @@ export async function changedSince(repoPath: string, commit: string): Promise<st
 }
 
 /**
- * What was edited in the folder since a restore, which undoing the restore would write
- * over. `restored` is the state the restore put back and `undone` the one its Undo
- * brings back. A file either of them holds counts although Git ignores it now.
+ * What was edited since a restore that undoing it would write over: of `files`, the ones
+ * the undo writes (see filesRestored), and what now stands in the place of one. `restored`
+ * is the state the restore put back and `undone` the one its Undo brings back. A file
+ * either of them holds counts although Git ignores it now.
  */
 export async function changedSinceRestore(
   repoPath: string,
   restored: string,
   undone: string,
+  files: readonly string[],
 ): Promise<string[]> {
   assertCommit(restored)
   assertCommit(undone)
+  if (files.length === 0) return []
   const root = canonicalCheckoutRoot(repoPath)
   const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  const listed = among(files)
   let now = await takeSnapshot(repoPath)
   const ignored = new Set([
-    ...(await ignoredSinceCheckpoint(root, restored, now.commit, scope)),
-    ...(await ignoredSinceCheckpoint(root, undone, now.commit, scope)),
+    ...(await ignoredSinceCheckpoint(root, restored, now.commit, scope, listed)),
+    ...(await ignoredSinceCheckpoint(root, undone, now.commit, scope, listed)),
   ])
   if (ignored.size > 0) now = await takeSnapshot(repoPath, { ignoredFiles: [...ignored] })
+  const [edited, unlikeUndone] = await Promise.all([
+    contentsBetween(root, restored, now.commit, scope),
+    contentsBetween(root, undone, now.commit, scope),
+  ])
+  // A file made where the undo needs a folder is in its way, and so is everything in a
+  // folder made where it writes a file.
+  const written = new Set(files.map(fileKey))
+  const folders = new Set([...written].flatMap(foldersAbove))
+  return [...edited]
+    .filter(
+      ([key]) =>
+        // One that already is what the undo brings back is not written at all.
+        unlikeUndone.has(key) &&
+        (written.has(key) ||
+          folders.has(key) ||
+          foldersAbove(key).some((above) => written.has(above))),
+    )
+    .map(([, file]) => file)
+}
+
+/**
+ * The files whose content or kind differs between two snapshots, by their key (see fileKey).
+ * A name that only changed between Foo.txt and foo.txt is one file where the system says so:
+ * git goes on calling it what HEAD calls it, whatever a restore wrote.
+ */
+async function contentsBetween(
+  root: string,
+  from: string,
+  to: string,
+  scope: string,
+): Promise<Map<string, string>> {
   const out = await git(root, [
     'diff',
     '--no-renames',
-    '--name-only',
+    '--raw',
+    '--no-abbrev',
     '-z',
     // A restore leaves submodules as they are, and so does its Undo.
     '--ignore-submodules=all',
-    restored,
-    now.commit,
+    from,
+    to,
     '--',
     `:(literal)${scope}`,
   ])
   if (out === undefined) throw new Error('could not read what changed since the restore')
-  return out.split('\0').filter(Boolean)
+  const changed = new Map<string, { file: string; from: string[]; to: string[] }>()
+  // ":<mode> <mode> <object> <object> <status>", then the path; mode 000000 is no file.
+  const fields = out.split('\0')
+  for (let at = 0; at + 1 < fields.length; at += 2) {
+    const [oldMode = '', newMode = '', oldObject = '', newObject = ''] = fields[at]!.split(' ')
+    const file = fields[at + 1]!
+    const entry = changed.get(fileKey(file)) ?? { file, from: [], to: [] }
+    changed.set(fileKey(file), entry)
+    if (oldMode !== ':000000') entry.from.push(`${oldMode.slice(1)} ${oldObject}`)
+    if (newMode !== '000000') entry.to.push(`${newMode} ${newObject}`)
+  }
+  return new Map(
+    [...changed]
+      .filter(([, entry]) => entry.from.join() !== entry.to.join())
+      .map(([key, entry]) => [key, entry.file]),
+  )
+}
+
+/** Every folder on the way to `file`, the nearest first. */
+function foldersAbove(file: string): string[] {
+  const folders: string[] = []
+  for (let above = path.posix.dirname(file); above !== '.'; above = path.posix.dirname(above))
+    folders.push(above)
+  return folders
 }
 
 const protectedSnapshots = new Map<string, { repoPath: string; commit: string }>()

@@ -37,6 +37,7 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   changedSince,
   changedSinceRestore,
+  filesRestored,
   restoreSnapshot,
   takeSnapshot,
   retainCheckpoint,
@@ -4635,7 +4636,8 @@ export class Orchestrator {
         )
         return { undo }
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit)
+        const files = await filesRestored(repoPath, checkpoint.commit, replaced.commit)
+        await restoreSnapshot(repoPath, replaced.commit, undefined, files)
         throw error
       }
     })
@@ -4643,8 +4645,7 @@ export class Orchestrator {
 
   /**
    * Reverse the latest restore, including both files and conversation. Refused with nothing
-   * written when a file was edited since: undoing the restore would write over it, and the
-   * edit has no other copy.
+   * written when a file it would put back was edited since: the edit has no other copy.
    */
   async undoRestore(threadId: string, token: string): Promise<void> {
     return this.#withRestoreLock(threadId, async () => {
@@ -4653,21 +4654,32 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
-      const edited = undo.restored
-        ? await changedSinceRestore(repoPath, undo.restored, undo.commit)
-        : []
+      // The files the restore wrote, and no others. An undo saved by an older version does
+      // not say what was restored, so it brings the whole folder back as it did then.
+      const files = undo.restored
+        ? await filesRestored(repoPath, undo.restored, undo.commit)
+        : undefined
+      const edited =
+        undo.restored && files
+          ? await changedSinceRestore(repoPath, undo.restored, undo.commit, files)
+          : []
       if (edited.length > 0) {
         const more = edited.length > 3 ? ` and ${edited.length - 3} more` : ''
         throw new Error(
           `${edited.slice(0, 3).join(', ')}${more} changed since the restore, so nothing was undone.`,
         )
       }
-      const replaced = await this.#restoreSnapshotWithRecovery(threadId, repoPath, undo.commit)
+      const replaced = await this.#restoreSnapshotWithRecovery(
+        threadId,
+        repoPath,
+        undo.commit,
+        files,
+      )
       try {
         this.#store.applyRestoreUndo(threadId, token)
         this.#dropInboxProjection(threadId)
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit)
+        await restoreSnapshot(repoPath, replaced.commit, undefined, files)
         throw error
       }
     })
@@ -4796,9 +4808,14 @@ export class Orchestrator {
     )
   }
 
-  async #restoreSnapshotWithRecovery(threadId: string, repoPath: string, commit: string) {
+  async #restoreSnapshotWithRecovery(
+    threadId: string,
+    repoPath: string,
+    commit: string,
+    only?: readonly string[],
+  ) {
     try {
-      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace)
+      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace, only)
     } catch (error) {
       if (error instanceof RestoreSnapshotError) {
         try {

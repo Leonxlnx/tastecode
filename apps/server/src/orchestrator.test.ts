@@ -10862,6 +10862,106 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  describe('when the turn added ignore rules', () => {
+    const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
+    /** A turn that sets a project up: what it installs and builds is ignored from then on. */
+    const setUp = async () => {
+      const harnessed = harness()
+      const { orchestrator, sessions } = harnessed
+      const thread = await orchestrator.startThread('codex', repo)
+      await orchestrator.sendTurn(thread.id, 'set the project up')
+      writeFileSync(path.join(repo, 'file.txt'), 'the agent changed this\n')
+      writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\ndist/\n')
+      for (const folder of ['node_modules', 'dist']) {
+        mkdirSync(path.join(repo, folder))
+        writeFileSync(path.join(repo, folder, 'out.js'), `${folder}\n`)
+      }
+      sessions[0]!.emit(message('set up'))
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      return { ...harnessed, thread, first: orchestrator.checkpoints(thread.id)[0]! }
+    }
+
+    it('undoes a restore although their files are not ignored any more', async () => {
+      const { orchestrator, store, thread, first } = await setUp()
+      const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+      expect(existsSync(path.join(repo, '.gitignore'))).toBe(false)
+      expect(read('dist/out.js')).toBe('dist\n')
+
+      // Neither did the restore write this one, so it is in nobody's way.
+      writeFileSync(path.join(repo, 'server.log'), 'started\n')
+      await orchestrator.undoRestore(thread.id, undo)
+      expect(read('file.txt')).toBe('the agent changed this\n')
+      expect(read('.gitignore')).toBe('node_modules/\ndist/\n')
+      expect(read('dist/out.js')).toBe('dist\n')
+      expect(read('node_modules/out.js')).toBe('node_modules\n')
+      expect(read('server.log')).toBe('started\n')
+      expect(text(store.history(thread.id))).toEqual(['set up'])
+      await orchestrator.disposeAll()
+    })
+
+    it('keeps their files when the restore cannot be saved and is taken back', async () => {
+      const { orchestrator, store, thread, first } = await setUp()
+      vi.spyOn(store, 'saveRestoreUndo').mockImplementationOnce(() => {
+        throw new Error('disk full')
+      })
+      await expect(orchestrator.restoreCheckpoint(thread.id, first.id)).rejects.toThrow('disk full')
+      expect(read('file.txt')).toBe('the agent changed this\n')
+      expect(read('.gitignore')).toBe('node_modules/\ndist/\n')
+      expect(read('dist/out.js')).toBe('dist\n')
+      expect(read('node_modules/out.js')).toBe('node_modules\n')
+      await orchestrator.disposeAll()
+    })
+  })
+
+  it('does not undo a restore over something new standing where its files go', async () => {
+    const { orchestrator, sessions } = harness()
+    const at = (...file: string[]) => path.join(repo, ...file)
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'a task')
+    mkdirSync(at('made'))
+    writeFileSync(at('made', 'inner.txt'), 'the agent made this\n')
+    writeFileSync(at('tool'), 'the agent made this\n')
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    const first = orchestrator.checkpoints(thread.id)[0]!
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+
+    // A file where the undo makes a folder, and a folder where it writes a file.
+    rmSync(at('made'), { recursive: true, force: true })
+    writeFileSync(at('made'), 'made by hand\n')
+    mkdirSync(at('tool'))
+    writeFileSync(at('tool', 'mine.txt'), 'made by hand\n')
+    await expect(orchestrator.undoRestore(thread.id, undo)).rejects.toThrow(
+      'made, tool/mine.txt changed since the restore, so nothing was undone.',
+    )
+    expect(readFileSync(at('made'), 'utf8')).toBe('made by hand\n')
+    expect(readFileSync(at('tool', 'mine.txt'), 'utf8')).toBe('made by hand\n')
+
+    rmSync(at('made'))
+    rmSync(at('tool'), { recursive: true })
+    await orchestrator.undoRestore(thread.id, undo)
+    expect(readFileSync(at('made', 'inner.txt'), 'utf8')).toBe('the agent made this\n')
+    expect(readFileSync(at('tool'), 'utf8')).toBe('the agent made this\n')
+    await orchestrator.disposeAll()
+  })
+
+  it('undoes a restore of a file whose name the turn committed in other letters', async () => {
+    const { orchestrator, sessions } = harness()
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, windowsHide: true })
+    const thread = await orchestrator.startThread('codex', repo)
+    await orchestrator.sendTurn(thread.id, 'a task')
+    git('mv', 'file.txt', 'File.txt')
+    writeFileSync(path.join(repo, 'File.txt'), 'the agent changed this\n')
+    git('commit', '-q', '-a', '-m', 'rename')
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+    const first = orchestrator.checkpoints(thread.id)[0]!
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+
+    await orchestrator.undoRestore(thread.id, undo)
+    expect(readFileSync(path.join(repo, 'File.txt'), 'utf8')).toBe('the agent changed this\n')
+    await orchestrator.disposeAll()
+  })
+
   it('names what changed since a checkpoint', async () => {
     const { orchestrator } = harness()
 

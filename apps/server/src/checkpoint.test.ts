@@ -18,8 +18,10 @@ import * as fsPromises from 'node:fs/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   changedSince,
+  changedSinceRestore,
   checkpointRepository,
   clearSnapshotRefs,
+  filesRestored,
   NotARepositoryForCheckpoint,
   retainCheckpoint,
   retainCheckpoints,
@@ -456,6 +458,33 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
     expect(read('gone.txt')).toBe('committed\n')
     expect(existsSync(path.join(repo, 'agent.txt'))).toBe(false)
     expect(git('status', '--porcelain')).toBe('')
+  })
+})
+
+describe('changedSinceRestore', () => {
+  it('counts only what taking the restore back would write over', async () => {
+    write('same.txt', 'untouched\n')
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'the agent changed this\n')
+    write('made.txt', 'the agent made this\n')
+    const replaced = await restoreSnapshot(repo, before.commit)
+    const files = await filesRestored(repo, before.commit, replaced.commit)
+    expect(files).toEqual(['made.txt', 'tracked.txt'])
+    const edited = () => changedSinceRestore(repo, before.commit, replaced.commit, files)
+    expect(await edited()).toEqual([])
+
+    // Files the restore did not write, and one that already is what the undo brings back.
+    write('same.txt', 'edited since\n')
+    write('other.txt', 'made since\n')
+    write('made.txt', 'the agent made this\n')
+    expect(await edited()).toEqual([])
+
+    write('tracked.txt', 'edited since\n')
+    expect(await edited()).toEqual(['tracked.txt'])
+    await restoreSnapshot(repo, replaced.commit, undefined, ['made.txt'])
+    expect(read('tracked.txt')).toBe('edited since\n')
+    expect(read('same.txt')).toBe('edited since\n')
+    expect(read('other.txt')).toBe('made since\n')
   })
 })
 
