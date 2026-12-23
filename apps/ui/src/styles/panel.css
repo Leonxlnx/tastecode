@@ -448,6 +448,20 @@
   transition-delay: 60ms, 60ms, 0s, 0s;
 }
 
+/* The tab that is up keeps its close mark, with room of its own beside the name. */
+.yl-ptab[data-on] .yl-ptab__close {
+  opacity: 1;
+  scale: 1;
+}
+
+.yl-ptab[data-on]:not([data-narrow]) .yl-ptab__main {
+  padding-right: 28px;
+}
+
+.yl-ptab[data-on]:hover .yl-ptab__label {
+  --yl-cut: 0px;
+}
+
 .yl-ptab__close:hover {
   color: var(--nd-text);
 }

@@ -268,9 +268,12 @@ export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
 /** The same new tab, by the key most chat and editor apps use for a new chat. */
 export const NEW_CHAT_KEYS = MAC ? '⌘N' : 'Ctrl N'
 
-/** The colour of the band the tab's chat came from, under its name (features/home/slot.ts). */
+/** The colour of the band the tab's chat came from, under its name (features/home/slot.ts); the
+    theme's accent under a page that is no chat. */
 function Hue({ page }: { page: string }) {
-  return <span className="yl-ptab__hue" data-band={useBand(chatOf(page) ?? page)} aria-hidden />
+  const chat = chatOf(page)
+  const band = useBand(chat ?? '')
+  return <span className="yl-ptab__hue" data-band={chat ? band : 'page'} aria-hidden />
 }
 
 export function PageTabs({

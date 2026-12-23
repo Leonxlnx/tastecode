@@ -1180,7 +1180,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   )[aria-expanded='true']::before,
 :where(.nd) :where(.yl-hist:focus-within, .yl-status__item:focus-visible)::before,
 :where(.nd) :where(.yl-cproj__row:hover > .yl-cproj)::before,
-:where(.nd) :where(.yl-crow:hover, .yl-crow[data-menu])::after {
+:where(.nd) :where(.yl-crow:hover, .yl-crow[data-menu], .yl-crow[data-pointed])::after {
   opacity: 1;
   scale: 1;
 }
@@ -1472,6 +1472,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .nd.nd,
   [data-platform='darwin'][data-fullscreen] .nd {
     --nd-rail-w: 280px;
+  }
+}
+
+@media (width >= 1800px) {
+  .nd.nd,
+  [data-platform='darwin'][data-fullscreen] .nd {
+    --nd-rail-w: 312px;
   }
 }
 
@@ -3590,7 +3597,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-crow:is([data-current], [data-status='ready'], [data-status='waiting'], [data-status='failed'])
   .yl-crow__main,
-.yl-crow:hover .yl-crow__main {
+.yl-crow:is(:hover, [data-pointed]) .yl-crow__main {
   color: var(--nd-text);
 }
 
@@ -3620,7 +3627,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 6px;
   height: 6px;
   border-radius: calc(50% * var(--th-round, 1));
-  background: var(--th-mark, currentColor);
+  background: var(--yl-news, var(--th-mark, currentColor));
 }
 
 .yl-mark-waiting,
@@ -3654,7 +3661,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  mask-image: linear-gradient(to left, transparent, #000 18px);
+  mask-image: linear-gradient(to left, transparent, #000 32px);
 }
 
 .yl-crow__text {
@@ -3663,6 +3670,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-crow__end {
   display: grid;
+  padding-left: 7px;
   align-items: center;
   justify-items: end;
 }

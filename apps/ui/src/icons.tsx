@@ -490,8 +490,17 @@ export function ThoughtIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
-/** Work under way: the app's one sign for it (running.worker.ts). */
-export function RunningIcon() {
+/** Work under way: the app's one sign for it (running.worker.ts). `still` where the same work is
+    already seen moving: one thing moves for one thing that runs. */
+export function RunningIcon({ still }: { still?: boolean | undefined }) {
+  if (still)
+    return (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+        <path d="M0 6h4v4H0Z" opacity="0.45" />
+        <path d="M6 6h4v4H6Z" opacity="0.7" />
+        <path d="M12 6h4v4h-4Z" />
+      </svg>
+    )
   return (
     <span className="yl-run" aria-hidden>
       <span

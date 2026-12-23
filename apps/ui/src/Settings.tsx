@@ -1005,7 +1005,6 @@ export function Settings({
   /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
   onSection?: (section: SettingsSection) => void
 }) {
-  const band = useBand('settings')
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
@@ -1084,7 +1083,7 @@ export function Settings({
         <button className="yl-set__btn" data-soft="" onClick={onClose}>
           Done
         </button>
-        <span className="yl-strip" data-band={band} aria-hidden />
+        <span className="yl-strip" data-band="page" aria-hidden />
       </header>
       <div className="yl-set__layout">
         <nav className="yl-set__nav" aria-label="Sections">
