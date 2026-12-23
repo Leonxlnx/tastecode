@@ -545,6 +545,9 @@ export function ChatList({
     if (!menuOf) return
     if (choice === 'tab') {
       open(menuOf, true)
+      // Asked for on New chat, which goes out of sight: the focus goes with the chat, not back.
+      keepFocus.current = asked.current !== null
+      asked.current?.onOpened()
     } else if (choice === 'pin') {
       if (pinned.includes(menuOf.id)) unpin(menuOf.id)
       else pin(menuOf.id)

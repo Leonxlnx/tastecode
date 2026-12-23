@@ -12,6 +12,8 @@ export interface ChatMenuAsk {
   point: { x: number; y: number } | null
   /** Rename is done where the menu was opened, not in the sidebar's row. */
   onRename: () => void
+  /** The chat has opened in a tab of its own: its chat box is where the focus belongs now. */
+  onOpened: () => void
   /** The menu has closed, whatever was picked. */
   onClose: () => void
 }

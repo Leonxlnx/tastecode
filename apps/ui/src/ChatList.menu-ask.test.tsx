@@ -42,7 +42,9 @@ proto['animate'] ??= () => ({
 let root: Root
 let host: HTMLElement
 let there: HTMLButtonElement
+let selected: [string, boolean | undefined][]
 beforeEach(async () => {
+  selected = []
   localStorage.clear()
   const window = document.createElement('div')
   window.className = 'nd'
@@ -53,7 +55,12 @@ beforeEach(async () => {
   root = createRoot(host)
   await act(async () =>
     root.render(
-      <ChatList selected={null} onSelect={() => {}} onNewChat={() => {}} onGone={() => {}} />,
+      <ChatList
+        selected={null}
+        onSelect={(id, another) => void selected.push([id, another])}
+        onNewChat={() => {}}
+        onGone={() => {}}
+      />,
     ),
   )
 })
@@ -63,6 +70,8 @@ afterEach(async () => {
 })
 
 let opened = false
+/** What the menu told whoever asked for it, and where the focus went. */
+let back: string[] = []
 const choices = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
 const ask = (chat: string, onRename: () => void, onClose: () => void = () => {}) =>
   act(async () => {
@@ -73,6 +82,7 @@ const ask = (chat: string, onRename: () => void, onClose: () => void = () => {})
       fromKeys: false,
       point: { x: 10, y: 10 },
       onRename,
+      onOpened: () => void back.push('opened'),
       onClose,
     })
   })
@@ -88,6 +98,21 @@ describe('a chat’s menu, asked for from New chat', () => {
     expect(onRename).toHaveBeenCalledTimes(1)
     // The sidebar's own row did not turn into a field.
     expect(host.querySelector('.yl-crow input')).toBeNull()
+  })
+
+  it('opens the chat in a tab, and leaves the focus to it', async () => {
+    back = []
+    there.addEventListener('focus', () => back.push('focus back'))
+    await ask('c1', () => {})
+    const tab = choices().find((one) => one.textContent?.trim() === 'Open in new tab')!
+    await act(async () => tab.click())
+    expect(selected).toEqual([['c1', true]])
+    expect(back).toEqual(['opened'])
+    // Anything else gives the focus back.
+    await ask('c1', () => {})
+    const pin = choices().find((one) => one.textContent?.trim() === 'Pin')!
+    await act(async () => pin.click())
+    expect(back).toEqual(['opened', 'focus back'])
   })
 
   it('stays closed for a chat that is gone', async () => {
