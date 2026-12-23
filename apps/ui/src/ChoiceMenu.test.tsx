@@ -81,6 +81,7 @@ describe('a menu in a modal dialog', () => {
         <button ref={anchor}>From when</button>
         <ChoiceMenu
           open
+          fromKeys={false}
           anchor={anchor}
           label="From when"
           width={240}

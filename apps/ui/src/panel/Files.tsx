@@ -1474,7 +1474,7 @@ function Viewer({
   const stay = () => setState((now) => (now === 'leaving' ? null : now))
   useEffect(() => {
     if (state !== 'leaving' || !active) return
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return
       const panel = head.current?.closest('.yl-panel, .yl-files__view')
       const focus = document.activeElement
