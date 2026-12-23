@@ -132,6 +132,12 @@ const remove = (path: string) =>
 /** Whether the folder in that place is still the one made here: only that one is removed. */
 const isStill = async ({ path, id }: NewFolder) => (await idOf(path).catch(() => '')) === id
 
+/** A large repository takes as long as it takes: a clone ends only when git, which says how far
+    it is all the while, has said nothing for this long. */
+const CLONE_QUIET_MS = 10 * 60_000
+/** A step of git's progress ("Receiving objects:  45% (9/20)", "remote: Counting objects: 7, done."). */
+const PROGRESS = /^(?:remote: )?[A-Z][a-z ]+: +\d+(?:%|, done|$)/
+
 /**
  * Clones into a new folder. An aborted clone leaves nothing behind. The folder is made here
  * and not by git, so it holds the place until git has ended (a second clone is refused it),
@@ -154,22 +160,26 @@ export async function cloneProject(
   if ('error' in made) return made
   const { path } = made
   try {
-    await runGit(['clone', '--', address, path], {
+    await runGit(['clone', '--progress', '--', address, path], {
       cwd: parent,
-      timeoutMs: 10 * 60_000,
+      quietMs: CLONE_QUIET_MS,
       ...(signal ? { signal } : {}),
     })
     if (signal?.aborted) return await undoClone(made)
     return { path }
   } catch (error) {
     if (signal?.aborted) return await undoClone(made)
+    // Stopped here, git had no chance to take its half away itself.
+    if ((error as { timedOut?: boolean }).timedOut)
+      return await undoClone(made, 'Git stopped answering, so the clone was ended. Try again.')
     // git empties a folder it was given but leaves it there. One with something in it stays:
     // git keeps a clone whose files it couldn't all write.
     if (await isStill(made)) await rmdir(path).catch(() => {})
     const lines = String((error as { stderr?: string }).stderr ?? '')
-      .split('\n')
+      // Progress is written over itself: each step ends with a carriage return.
+      .split(/[\r\n]+/)
       .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('Cloning into'))
+      .filter((line) => line && !line.startsWith('Cloning into') && !PROGRESS.test(line))
     // git's own reason is its first fatal line; the last line can be the tail of a hint
     // ("and the repository exists.") that says nothing on its own.
     const said = lines.find((line) => line.startsWith('fatal:')) ?? lines.pop()
@@ -177,8 +187,8 @@ export async function cloneProject(
   }
 }
 
-/** A clone called off: git has ended, and what it left goes. */
-async function undoClone(made: NewFolder) {
+/** A clone called off or stopped: git has ended, and what it left goes. */
+async function undoClone(made: NewFolder, error = 'The clone was cancelled.') {
   if (await isStill(made)) await remove(made.path)
-  return { error: 'The clone was cancelled.' }
+  return { error }
 }
