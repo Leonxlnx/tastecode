@@ -18,7 +18,8 @@ vi.mock('./host', () => ({
 vi.mock('./running', () => ({ drawRunning: () => () => {} }))
 
 const { FeedbackSheet } = await import('./Feedback')
-const { keepFeedback, openFeedback, NOT_SENT } = await import('./features/feedback/feedback')
+const { FEEDBACK_MAX, keepFeedback, keptFeedback, openFeedback, NOT_SENT } =
+  await import('./features/feedback/feedback')
 const { useNotice, doneNotice } = await import('./features/sidebar/store')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -57,7 +58,7 @@ const press = (words: string) => act(async () => button(words).click())
 
 beforeEach(async () => {
   fake.sent = []
-  keepFeedback(undefined)
+  while (keptFeedback()) keepFeedback(undefined, keptFeedback())
   page = document.createElement('div')
   document.body.append(page)
   root = createRoot(page)
@@ -81,6 +82,65 @@ describe('Send feedback', () => {
     await close()
     await open('Something else')
     expect(field()!.value).toBe('Something else')
+    // Closed as they were, they don't take the place of what was kept.
+    await close()
+    await open()
+    expect(field()!.value).toBe('The diff jumps when I scroll.')
+  })
+
+  it('keeps a text beside the one that was kept before it', async () => {
+    await open()
+    await type('The diff jumps when I scroll.')
+    await close()
+    await open('Quick note')
+    await type('Quick note, longer')
+    await close()
+    await open()
+    expect(field()!.value).toBe('The diff jumps when I scroll.\n\nQuick note, longer')
+    // Closed and opened again it stays one text, once.
+    await close()
+    await open()
+    expect(field()!.value).toBe('The diff jumps when I scroll.\n\nQuick note, longer')
+    // Too long for one message: the older one is there once the newer is gone.
+    const long = 'x'.repeat(FEEDBACK_MAX)
+    await type(long)
+    await close()
+    await open('Quick note')
+    await type('Another')
+    await close()
+    await open()
+    expect(field()!.value).toBe('Another')
+    await type('')
+    await close()
+    await open()
+    expect(field()!.value).toBe(long)
+  })
+
+  it('keeps the text kept before when the words it was opened with are sent, or fail', async () => {
+    await open()
+    await type('The diff jumps when I scroll.')
+    await close()
+    const sendAndClose = async () => {
+      await open('Quick note')
+      await press('Send')
+      await close()
+      return sends().at(-1)!.id!
+    }
+    await hear({ type: 'feedback.sent', id: await sendAndClose(), ok: true })
+    await open()
+    expect(field()!.value).toBe('The diff jumps when I scroll.')
+    await close()
+    const id = await sendAndClose()
+    await hear({ type: 'feedback.sent', id, ok: false, failure: 'unreachable', lost: true })
+    // It may have arrived, so it is sent again by itself.
+    await open()
+    expect(field()!.value).toBe('Quick note')
+    await press('Send')
+    expect(sends().at(-1)!.id).toBe(id)
+    await hear({ type: 'feedback.sent', id, ok: true })
+    await close()
+    await open()
+    expect(field()!.value).toBe('The diff jumps when I scroll.')
   })
 
   it('says a send that failed after it was closed, and keeps the text', async () => {

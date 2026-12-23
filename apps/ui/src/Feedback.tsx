@@ -11,7 +11,7 @@
  * rules): a new draft is a new send, a lost answer sends the same one again, a wait the
  * server names is counted down on the button. Escape (a menu first), Cancel or a press
  * outside closes it, and focus goes back where it was; a text not sent is there again when it
- * opens. State: features/feedback/feedback.ts.
+ * opens, together with one that was kept before it. State: features/feedback/feedback.ts.
  * Styles: styles/features/feedback.css.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom'
 import type { FeedbackDraft, FeedbackKind } from '@yolren/contracts'
 import { ChoiceMenu } from './ChoiceMenu'
 import {
+  FEEDBACK_MAX,
   closeFeedback,
   keepFeedback,
   keptFeedback,
@@ -43,9 +44,8 @@ const KINDS: { id: FeedbackKind; label: string; detail: string }[] = [
   { id: 'other', label: 'Other', detail: 'Anything else' },
 ]
 
-/** The server's longest message (`FEEDBACK_MESSAGE_MAX`), and where a count starts showing. */
-const MAX = 4000
-const COUNT_FROM = MAX - 500
+/** Where a count starts showing. */
+const COUNT_FROM = FEEDBACK_MAX - 500
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** Typing rests this long before the preview is asked for again. */
 const PREVIEW_MS = 300
@@ -117,6 +117,9 @@ function Feedback({ request }: { request: FeedbackRequest }) {
 
   // Closed without being sent, however it closed: what was written is kept.
   const unsent = useRef({ kind, message, email, sent })
+  const keptAs = useRef(held)
+  /** Send was pressed. */
+  const tried = useRef(false)
   useEffect(() => {
     unsent.current = { kind, message, email, sent }
   })
@@ -124,12 +127,15 @@ function Feedback({ request }: { request: FeedbackRequest }) {
     () => () => {
       const { sent, ...draft } = unsent.current
       const id = submission.current
-      if (sent) {
-        if (held) keepFeedback(undefined)
-      } else if (draft.message.trim() || held)
-        keepFeedback({ ...draft, ...(id ? { submission: id } : {}) })
+      // Closed with only the words it was opened with: a text kept before stays as it is.
+      const untouched = draft.message === request.message && !tried.current
+      if (!keptAs.current && untouched && keptFeedback()) return
+      keptAs.current = keepFeedback(
+        sent ? undefined : { ...draft, ...(id ? { submission: id } : {}) },
+        keptAs.current,
+      )
     },
-    [held],
+    [request.message],
   )
 
   useEffect(() => {
@@ -194,6 +200,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
     if (!ready) return
     submission.current ??= crypto.randomUUID()
     const id = submission.current
+    tried.current = true
     setSending(true)
     setFailure('')
     answered(await sendFeedback(id, draft))
@@ -292,7 +299,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
                   ref={field}
                   className="f-feedback__message"
                   value={message}
-                  maxLength={MAX}
+                  maxLength={FEEDBACK_MAX}
                   rows={3}
                   placeholder={
                     kind === 'bug' ? 'What happened? What did you expect?' : 'What’s on your mind?'
@@ -307,7 +314,8 @@ function Feedback({ request }: { request: FeedbackRequest }) {
                   Goes to the {PRODUCT_NAME} team’s inbox
                   {message.length >= COUNT_FROM && (
                     <span className="f-feedback__count">
-                      {message.length.toLocaleString('en-US')} / {MAX.toLocaleString('en-US')}
+                      {message.length.toLocaleString('en-US')} /{' '}
+                      {FEEDBACK_MAX.toLocaleString('en-US')}
                     </span>
                   )}
                 </span>

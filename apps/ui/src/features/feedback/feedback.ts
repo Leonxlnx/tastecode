@@ -40,6 +40,9 @@ export type KeptFeedback = {
   submission?: string
 }
 
+/** The server's longest message (`FEEDBACK_MESSAGE_MAX`). */
+export const FEEDBACK_MAX = 4000
+
 export type Sent = Extract<FeedbackHostMessage, { type: 'feedback.sent' }>
 type Previewed = Extract<FeedbackHostMessage, { type: 'feedback.previewed' }>
 
@@ -51,7 +54,9 @@ const listeners = new Set<() => void>()
 const previews = new Map<string, (answer: Previewed) => void>()
 const sends = new Map<string, (answer: Sent) => void>()
 let nextPreview = 0
-let kept: KeptFeedback | undefined
+/** Oldest first. A text whose send wasn't answered stays one of its own: only the same text is
+    sent again under its id. */
+let kept: readonly KeptFeedback[] = []
 /** The send under way, and the opening of the sheet that says how it ends. */
 let sending: { answer: Promise<Sent>; shownBy: number | undefined } | undefined
 
@@ -112,10 +117,30 @@ export function closeFeedback() {
   changed()
 }
 
-export const keptFeedback = () => kept
-/** Keeps what the sheet closed with; nothing written, or sent, keeps nothing. */
-export function keepFeedback(draft: KeptFeedback | undefined) {
-  kept = draft?.message.trim() ? draft : undefined
+/** The text the sheet opens with. One whose send wasn't answered comes first: it says how that
+    ends. */
+export const keptFeedback = () => kept.findLast((one) => one.submission) ?? kept.at(-1)
+
+/** Keeps what the sheet closed with, in place of the kept text it had opened with (`held`);
+    nothing written, or sent, keeps nothing of it. Another text that is kept stays: the new one
+    goes under it, or is kept beside it where the two are too long for one message. Answers what
+    the text is kept as. */
+export function keepFeedback(
+  draft: KeptFeedback | undefined,
+  held?: KeptFeedback,
+): KeptFeedback | undefined {
+  const others = kept.filter((one) => one !== held)
+  kept = others
+  if (!draft?.message.trim()) return undefined
+  const above = draft.submission ? undefined : others.findLast((one) => !one.submission)
+  const message = above ? `${above.message}\n\n${draft.message}` : draft.message
+  if (!above || message.length > FEEDBACK_MAX) {
+    kept = [...others, draft]
+    return draft
+  }
+  const both = { ...above, message, email: draft.email || above.email }
+  kept = others.map((one) => (one === above ? both : one))
+  return both
 }
 
 /** The send still under way when the sheet opens again: this opening says how it ends. */
@@ -146,9 +171,11 @@ export function sendFeedback(id: string, draft: FeedbackDraft): Promise<Sent> {
   return answer.then((said) => {
     if (sending === mine) sending = undefined
     const shown = request !== undefined && request.id === mine.shownBy
-    if (!shown && kept?.submission === id) {
-      if (said.ok) kept = undefined
-      else if (!said.lost) kept = { kind: kept.kind, message: kept.message, email: kept.email }
+    const held = kept.find((one) => one.submission === id)
+    if (!shown && held) {
+      if (said.ok) keepFeedback(undefined, held)
+      else if (!said.lost)
+        keepFeedback({ kind: held.kind, message: held.message, email: held.email }, held)
     }
     if (!shown && !said.ok) showNotice(NOT_SENT)
     return said
