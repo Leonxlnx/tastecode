@@ -2558,8 +2558,13 @@ export function startServer(
             announceListChange()
             return started.threadId
           },
-          sendPrompt: async (threadId, prompt) => {
-            await route(socket, 'thread.sendTurn', { threadId, text: prompt }, requestId)
+          sendPrompt: async (threadId, prompt, submission) => {
+            await route(
+              socket,
+              'thread.sendTurn',
+              { threadId, text: prompt, clientSubmissionId: submission },
+              requestId,
+            )
           },
         })
         return { group }

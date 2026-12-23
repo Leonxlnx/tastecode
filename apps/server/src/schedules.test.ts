@@ -519,7 +519,7 @@ describe('starting a run', () => {
       trackSubmission: (_threadId, submit) => submit(),
       submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
         ids.push(clientId)
-        const id = /^[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
+        const id = /^local:[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
         calls.push(
           `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${id} ${origin}`,
         )
@@ -552,6 +552,8 @@ describe('starting a run', () => {
     await startScheduledRun(server().fake, schedule, 'b')
     expect(ids).toHaveLength(2)
     expect(ids[0]).not.toBe(ids[1])
+    // Only a message under such an id gets a restore point (the window's checkpoints).
+    expect(ids.every((id) => id.startsWith('local:'))).toBe(true)
   })
 
   it('starts nothing, and prompts nothing, once the server is closing', async () => {

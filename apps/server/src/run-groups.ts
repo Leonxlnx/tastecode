@@ -396,7 +396,11 @@ export type RunGroupStarts = {
     /** What the chat list calls it. */
     name: string
   }): Promise<string>
-  sendPrompt(threadId: string, prompt: string): Promise<void>
+  /**
+   * `submission`: with it the server keeps the prompt as the chat's first message, whatever
+   * the agent reports. Its `local:` is what a restore point is found by.
+   */
+  sendPrompt(threadId: string, prompt: string, submission: string): Promise<void>
 }
 
 export type RunGroupStart = {
@@ -639,7 +643,7 @@ export class RunGroups {
         continue
       }
       try {
-        await starts.sendPrompt(threadId, request.prompt)
+        await starts.sendPrompt(threadId, request.prompt, `local:${crypto.randomUUID()}`)
         this.#table.update(id, position, { promptSentAt: Date.now() })
       } catch (error) {
         // A request that timed out may still have started the turn, and a chat

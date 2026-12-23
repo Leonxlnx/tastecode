@@ -61,6 +61,7 @@ function chats(repo: string, trees: string) {
   const prompts: Array<{ threadId: string; prompt: string }> = []
   const failing = new Set<number>()
   const names: string[] = []
+  const submissions: string[] = []
   let started = 0
   const starts: RunGroupStarts = {
     async startChat({ baseRef, name }) {
@@ -72,7 +73,8 @@ function chats(repo: string, trees: string) {
       checkouts.set(threadId, { path: tree.workPath, branch: tree.branch, repoPath: repo })
       return threadId
     },
-    async sendPrompt(threadId, prompt) {
+    async sendPrompt(threadId, prompt, submission) {
+      submissions.push(submission)
       prompts.push({ threadId, prompt })
       statuses.set(threadId, 'working')
     },
@@ -107,6 +109,7 @@ function chats(repo: string, trees: string) {
     statuses,
     failing,
     names,
+    submissions,
     checkouts,
     interrupted,
     failures,
@@ -198,6 +201,9 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(fake.prompts).toEqual(
       group.runs.map((run) => ({ threadId: run.threadId, prompt: PROMPT })),
     )
+    // Each prompt is kept as its chat's first message, under an id of its own.
+    expect(new Set(fake.submissions).size).toBe(3)
+    expect(fake.submissions.every((id) => /^local:.+/.test(id))).toBe(true)
     // The chat list tells the runs apart and says what they are about.
     expect(fake.names).toEqual([`Run 1: ${PROMPT}`, `Run 2: ${PROMPT}`, `Run 3: ${PROMPT}`])
   })
@@ -444,8 +450,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     let groupId = ''
     const starts: RunGroupStarts = {
       startChat: fake.starts.startChat,
-      async sendPrompt(threadId, prompt) {
-        await fake.starts.sendPrompt(threadId, prompt)
+      async sendPrompt(threadId, prompt, submission) {
+        await fake.starts.sendPrompt(threadId, prompt, submission)
         if (!groupId) {
           groupId = (await groups.list(repo))[0]!.id
           await groups.stop(groupId)
@@ -494,9 +500,9 @@ describe('groups of runs', { timeout: 60_000 }, () => {
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }] },
       {
         startChat: fake.starts.startChat,
-        async sendPrompt(threadId, prompt) {
+        async sendPrompt(threadId, prompt, submission) {
           await groups.stop((await groups.list(repo))[0]!.id)
-          await fake.starts.sendPrompt(threadId, prompt)
+          await fake.starts.sendPrompt(threadId, prompt, submission)
         },
       },
     )

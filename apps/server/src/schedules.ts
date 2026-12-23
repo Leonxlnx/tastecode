@@ -307,7 +307,8 @@ export async function startScheduledRun(
       schedule.prompt,
       [],
       { model: schedule.model, effort: schedule.effort, serviceTier: schedule.serviceTier },
-      crypto.randomUUID(),
+      // The form the window's own messages have: without it the message has no restore point.
+      `local:${crypto.randomUUID()}`,
       'unknown',
     )
   })
