@@ -111,17 +111,29 @@ function look(
   })
 }
 
-/** Where the match at `at` is now: the same one of its box. */
-function placeOf(at: number, was: Found, now: Found): number {
+/** Where the match at `at` is now: the same one of its box, by its number or, where it was
+    `chosen`, by its place in the text (rows of its turn can come in above it). */
+function placeOf(at: number, was: Found, now: Found, chosen: boolean): number {
   let nth = at
   const from = was.find(({ ranges }) => {
     if (nth < ranges.length) return true
     nth -= ranges.length
     return false
   })
+  const stood = chosen ? from?.ranges[nth] : undefined
   let before = 0
   for (const { box, ranges } of now) {
-    if (box === from?.box) return before + Math.max(0, Math.min(nth, ranges.length - 1))
+    if (box === from?.box) {
+      const same =
+        stood && !stood.collapsed
+          ? ranges.findIndex(
+              (range) =>
+                range.startContainer === stood.startContainer &&
+                range.startOffset === stood.startOffset,
+            )
+          : -1
+      return before + (same >= 0 ? same : Math.max(0, Math.min(nth, ranges.length - 1)))
+    }
     before += ranges.length
   }
   return at
@@ -151,6 +163,7 @@ export function FindBar({
   whole,
   live,
   boxOf,
+  comes,
   onSearch,
   onReveal,
   onClose,
@@ -164,6 +177,8 @@ export function FindBar({
   live: boolean
   /** The message a search hit is in, or its turn; null while it isn't drawn. */
   boxOf: (ask: Asked) => Element | null
+  /** That message isn't drawn yet and rows of its turn are still coming in. */
+  comes: (ask: Asked) => boolean
   /** There are words to look for (closed folds are to be drawn), or none any more. */
   onSearch: (on: boolean) => void
   /** The current match is about to be shown: the view leaves the end, these folds open. */
@@ -177,6 +192,8 @@ export function FindBar({
   const [taken, setTaken] = useState(ask?.run ?? 0)
   const [aim, setAim] = useState<Asked | null>(ask ?? null)
   const [jump, setJump] = useState(0)
+  /** Counts the frames it waits for the message of a hit. */
+  const [waits, setWaits] = useState(0)
   if (ask && ask.run !== taken) {
     setTaken(ask.run)
     setQuery(ask.query)
@@ -189,6 +206,8 @@ export function FindBar({
   const [closing, setClosing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  /** The match it stands on is a hit's or one stepped to, not just the first of the words. */
+  const chosen = useRef(false)
   /** What the effects and timers below call, as of the last render. */
   const latest = useRef({
     onSearch,
@@ -275,7 +294,8 @@ export function FindBar({
           ? was
           : { q, ranges: next },
       )
-      if (was.length) setAt((n) => placeOf(n, was, moved))
+      const own = chosen.current
+      if (was.length) setAt((n) => placeOf(n, was, moved, own))
     }
     take(new Set())
     const watch = new MutationObserver((records) => {
@@ -309,8 +329,15 @@ export function FindBar({
     if (!aim) return
     const box = boxOf(aim)
     if (!box && !whole) return
+    // A long turn's rows come in some with each frame: until its message is there, or all of
+    // them are, a match in the turn can be another one's.
+    if (q && comes(aim)) {
+      const frame = requestAnimationFrame(() => setWaits((n) => n + 1))
+      return () => cancelAnimationFrame(frame)
+    }
     const first = box ? ranges.findIndex((range) => box.contains(range.startContainer)) : -1
     const start = (n: number) => {
+      chosen.current = true
       setAim(null)
       setAt(n)
       setJump((was) => was + 1)
@@ -326,7 +353,7 @@ export function FindBar({
       view.scrollTo({ top: view.scrollTop + top - view.getBoundingClientRect().top - 48 })
     }, SETTLE_MS)
     return () => clearTimeout(timer)
-  }, [aim, ranges, whole])
+  }, [aim, ranges, whole, waits])
 
   useLayoutEffect(() => {
     if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
@@ -412,6 +439,7 @@ export function FindBar({
 
   const step = (by: 1 | -1) => {
     if (!ranges.length) return
+    chosen.current = true
     setDir(by)
     setAim(null)
     setAt((current + by + ranges.length) % ranges.length)
@@ -444,6 +472,7 @@ export function FindBar({
             aria-label="Find in chat"
             spellCheck={false}
             onChange={(e) => {
+              chosen.current = false
               setQuery(e.target.value)
               setAim(null)
               setDir(1)

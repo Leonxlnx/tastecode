@@ -187,7 +187,7 @@ function Chunks({
   }
 
   return (
-    <div ref={root} className="yl-long">
+    <div ref={root} className="yl-long" data-filling={(searching && filled < count) || undefined}>
       {weights.map((_, chunk) => (
         <div
           key={chunk}
