@@ -73,6 +73,18 @@ let opened = false
 /** What the menu told whoever asked for it, and where the focus went. */
 let back: string[] = []
 const choices = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+/** Picks one with the keyboard: only then does a menu give the focus back once it closes. */
+const pickByKey = async (label: string) => {
+  const press = (key: string) =>
+    act(async () => {
+      document
+        .querySelector('.yl-cm')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    })
+  const at = choices().findIndex((one) => one.textContent?.trim() === label)
+  for (let i = 0; i <= at; i += 1) await press('ArrowDown')
+  await press('Enter')
+}
 const ask = (chat: string, onRename: () => void, onClose: () => void = () => {}) =>
   act(async () => {
     opened = askChatMenu({
@@ -104,14 +116,12 @@ describe('a chat’s menu, asked for from New chat', () => {
     back = []
     there.addEventListener('focus', () => back.push('focus back'))
     await ask('c1', () => {})
-    const tab = choices().find((one) => one.textContent?.trim() === 'Open in new tab')!
-    await act(async () => tab.click())
+    await pickByKey('Open in new tab')
     expect(selected).toEqual([['c1', true]])
     expect(back).toEqual(['opened'])
     // Anything else gives the focus back.
     await ask('c1', () => {})
-    const pin = choices().find((one) => one.textContent?.trim() === 'Pin')!
-    await act(async () => pin.click())
+    await pickByKey('Pin')
     expect(back).toEqual(['opened', 'focus back'])
   })
 
