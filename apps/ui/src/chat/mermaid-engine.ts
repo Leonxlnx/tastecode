@@ -107,6 +107,12 @@ const keep = (key: string, value: SVGSVGElement | 'failed') => put(kept, key, va
  */
 const widths = new Map<string, number>()
 
+/** The least a chart that fills its width is drawn for: narrower, its days lie on each other. */
+const NARROWEST = 320
+
+/** The full column without the card's padding: drawn for while the column has no width itself. */
+const FULL = 688
+
 /** Keys a diagram's own `%%{init}%%` or front matter may not set: how safe it is and how it looks. */
 const SECURE = [
   'secure',
@@ -263,7 +269,7 @@ export function configFor(look: Look, inks: Inks, width: number): MermaidConfig 
     er: { ...off },
     gantt: {
       ...off,
-      useWidth: Math.max(320, Math.round(width)),
+      useWidth: Math.max(NARROWEST, Math.round(width)),
       axisFormat: '%b %-d',
       tickInterval: '1day',
       fontSize: 12,
@@ -506,6 +512,7 @@ const lettersLoaded = (font: string, source: string) =>
 /**
  * Draws a source in the given look. Resolves with the SVG (a copy to put in the page), or
  * 'failed' when it doesn't parse or can't be drawn: then the source is shown as it is.
+ * `width` is the room there is for it, 0 while there is none (the wide panel covers the chat).
  */
 export function drawDiagram(
   look: Look,
@@ -532,8 +539,9 @@ export function drawDiagram(
     try {
       const mermaid = await load()
       await lettersLoaded(inks.font, source)
-      const across = widths.get(source) ?? width
-      put(widths, source, across)
+      const across = widths.get(source) ?? (width > 0 ? width : FULL)
+      // Kept only from a column that is there, not from one covered or still sliding open.
+      if (width >= NARROWEST) put(widths, source, across)
       mermaid.initialize(configFor(look, inks, across))
       const handed = protectLabels(source)
       if (!(await mermaid.parse(handed, { suppressErrors: true }))) {

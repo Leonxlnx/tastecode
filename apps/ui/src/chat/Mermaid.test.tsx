@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setThemeChoice } from '../theme'
 import { Markdown } from './Markdown'
 import { loadMath } from './MathFormula'
 import {
@@ -332,10 +333,12 @@ describe('a mermaid block in a reply', () => {
     expect(document.querySelector('.f-mermaid-desk')).toBeNull()
   })
 
+  /** The width the last gantt chart was drawn for. */
+  const width = () =>
+    (drawn.config.at(-1) as { gantt: { useWidth: number } } | undefined)?.gantt.useWidth
+
   it('is drawn again in the other look for the width it was first drawn for', async () => {
     const source = 'gantt\n  section Build\n  Themes : a1, 2026-12-01, 5d'
-    const width = () =>
-      (drawn.config.at(-1) as { gantt: { useWidth: number } } | undefined)?.gantt.useWidth
     await drawDiagram('light', source, inks, 686)
     expect(width()).toBe(686)
     // The window is narrower now.
@@ -345,6 +348,41 @@ describe('a mermaid block in a reply', () => {
     // Another diagram takes the width there is.
     await drawDiagram('dark', `${source}\n  Test : after a1, 1d`, inks, 374)
     expect(width()).toBe(374)
+  })
+
+  it('is drawn for the full column while the chat has no width, then for the width there is', async () => {
+    // The wide panel covers the chat: its column stays in the page, 0 px wide.
+    let column = 0
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => column,
+    })
+    const reply = '```mermaid\ngantt\n  section Covered\n  Themes : a1, 2026-12-01, 5d\n```'
+    try {
+      await act(async () => setThemeChoice('light'))
+      await show(reply)
+      expect(drawn.renders).toBe(1)
+      expect(width()).toBe(688)
+      // Shown again beside the panel, and then the other look.
+      column = 396
+      await act(async () => setThemeChoice('dark'))
+      await show(reply)
+      expect(drawn.renders).toBe(2)
+      expect(width()).toBe(364)
+    } finally {
+      if (own) Object.defineProperty(HTMLElement.prototype, 'clientWidth', own)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+      await act(async () => setThemeChoice('system'))
+    }
+  })
+
+  it('does not keep the width of a column that is only sliding open', async () => {
+    const source = 'gantt\n  section Sliding\n  Themes : a1, 2026-12-01, 5d'
+    await drawDiagram('light', source, inks, 40)
+    expect(width()).toBe(320)
+    await drawDiagram('dark', source, inks, 686)
+    expect(width()).toBe(686)
   })
 
   it('is drawn only once the letters it uses are loaded: its labels are measured in the app font', async () => {
