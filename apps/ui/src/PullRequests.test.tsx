@@ -494,6 +494,221 @@ describe('one asked for from Changes', () => {
   })
 })
 
+describe('everything that can be done on a pull request’s page', () => {
+  const words = () => $('.yl-prs__pane')?.textContent ?? ''
+  const pick = (label: string) =>
+    click(
+      [...document.querySelectorAll('[role="option"]')].find((one) =>
+        one.textContent?.includes(label),
+      ),
+    )
+  const more = async (label: string) => {
+    await click(button('More'))
+    await pick(label)
+  }
+  /** The verb in a menu's question. */
+  const confirm = (verb: string) =>
+    click(
+      [...document.querySelectorAll('.yl-cm__confirm-actions button')].find(
+        (one) => one.textContent === verb,
+      ),
+    )
+  /** A row of Details, and what it says. */
+  const detail = (label: string) =>
+    [...place.querySelectorAll<HTMLElement>('.f-git-detail')].find(
+      (one) => one.querySelector('.f-git-detail-label')?.textContent === label,
+    )!
+  const value = (label: string) => detail(label).querySelector('.f-git-detail-value')?.textContent
+
+  it('comments', async () => {
+    const pr = fakePr({ number: 21 })
+    await draw()
+    await openRow(pr)
+    await type('  Ready from my side.  ')
+    await click(button('Comment'))
+    expect(pr.comments).toEqual(['Ready from my side.'])
+    expect(notice()).toBe('Comment posted')
+    expect(field()).toBe('')
+    expect(words()).toContain('1 comment')
+  })
+
+  it('merges the way that was picked', async () => {
+    const pr = fakePr({ number: 21 })
+    await draw()
+    await openRow(pr)
+    await click(button('How it merges: Create a merge commit'))
+    await pick('Squash and merge')
+    await click(button('Merge'))
+    expect(words()).toContain('One commit with all of its changes')
+    await click($('.yl-cm__btn--ink'))
+    expect(pr.mergedBy).toBe('squash')
+    expect(chip()).toBe('Merged')
+    expect(button('Merge')).toBeUndefined()
+  })
+
+  it('merges by itself when ready, and not any more', async () => {
+    const pr = fakePr({ number: 21, merge: 'BLOCKED' })
+    await draw()
+    await openRow(pr)
+    await click(button('Merge when ready'))
+    expect(pr.autoMerge).toBe('merge')
+    expect(pr.state).toBe('open')
+    expect(words()).toContain('Merges by itself')
+    await click(button('Turn off'))
+    expect(pr.autoMerge).toBeUndefined()
+    expect(button('Merge when ready')).toBeTruthy()
+  })
+
+  it('marks a draft ready, then merges it', async () => {
+    const pr = fakePr({ number: 21, draft: true })
+    await draw()
+    await openRow(pr)
+    expect(chip()).toBe('Draft')
+    await click(button('Ready for review'))
+    expect(pr.draft).toBe(false)
+    expect(chip()).toBe('Open')
+    expect(button('Merge')).toBeTruthy()
+  })
+
+  it('brings a branch up to its base', async () => {
+    const pr = fakePr({ number: 21, merge: 'BEHIND' })
+    const before = pr.head
+    await draw()
+    await openRow(pr)
+    await click(button('Update branch'))
+    expect(pr.head).not.toBe(before)
+    expect(button('Merge')).toBeTruthy()
+  })
+
+  it('runs its failed checks again', async () => {
+    const pr = fakePr({
+      number: 21,
+      checks: [
+        { name: 'build', state: 'failing' },
+        { name: 'lint', state: 'passing' },
+      ],
+    })
+    await draw()
+    await openRow(pr)
+    await more('Run failed checks again')
+    expect(pr.checks.map((one) => one.state)).toEqual(['pending', 'passing'])
+    expect(words()).toContain('Checks are running')
+  })
+
+  it('closes it, and opens it again', async () => {
+    const pr = fakePr({ number: 21 })
+    await draw()
+    await openRow(pr)
+    await click(button('More'))
+    await click(
+      [...document.querySelectorAll('.yl-dd__tray [role="button"]')].find((one) =>
+        one.textContent?.includes('Close pull request'),
+      ),
+    )
+    expect(pr.state).toBe('open')
+    await confirm('Close')
+    expect(pr.state).toBe('closed')
+    expect(chip()).toBe('Closed')
+    await click(button('Reopen'))
+    expect(pr.state).toBe('open')
+    expect(chip()).toBe('Open')
+    expect(button('Merge')).toBeTruthy()
+  })
+
+  it('changes who reviews it, its labels, its milestone and where it goes', async () => {
+    const pr = fakePr({ number: 21, requested: ['jules'] })
+    await draw()
+    await openRow(pr)
+    expect(value('Reviewers')).toBe('jules')
+    await click(detail('Reviewers'))
+    await pick('mara')
+    await pick('jules')
+    expect(pr.requested).toEqual(['mara'])
+    expect(value('Reviewers')).toBe('mara')
+    await click(detail('Assignees'))
+    await pick('you')
+    expect(pr.assignees).toEqual(['you'])
+    await click(detail('Labels'))
+    await pick('docs')
+    expect(pr.labels).toEqual(['docs'])
+    await click(detail('Milestone'))
+    await pick('v1')
+    expect(pr.milestone).toBe('v1')
+    expect(value('Milestone')).toBe('v1')
+    await click(detail('Milestone'))
+    await pick('None')
+    expect(pr.milestone).toBeUndefined()
+    await click(detail('Into'))
+    await pick('next')
+    expect(pr.base).toBe('next')
+    expect(value('Into')).toBe('next')
+    expect($('.yl-prd__by')?.textContent).toContain('next')
+  })
+
+  it('starts a chat about it, in the project’s folder', async () => {
+    github.folders.set('/work/app', 'main')
+    const pr = fakePr({ number: 21, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Review with agent'))
+    await click(button('Chat about it'))
+    expect(said.chats.map((one) => one[3])).toEqual(['/work/app', '/work/app'])
+    expect(JSON.stringify(said.chats[0])).toContain(urlOf(pr))
+  })
+
+  it('says why something could not be done, and lets it be tried again', async () => {
+    const pr = fakePr({ number: 21 })
+    await draw()
+    await openRow(pr)
+    github.refusing = true
+    await type('Half a thought')
+    await click(button('Comment'))
+    expect(words()).toContain('network is unreachable')
+    expect(field()).toBe('Half a thought')
+    github.refusing = false
+    await click(button('Comment'))
+    expect(pr.comments).toEqual(['Half a thought'])
+    expect(words()).not.toContain('network is unreachable')
+  })
+
+  it('has all of it once an answer comes that did not at first', async () => {
+    github.refusing = true
+    const pr = fakePr({ number: 21 })
+    await draw()
+    await openRow(pr)
+    expect(words()).toContain('network is unreachable')
+    expect(field()).toBeUndefined()
+    github.refusing = false
+    await click(button('Try again'))
+    expect(button('Merge')).toBeTruthy()
+    expect(field()).toBe('')
+    expect(value('Into')).toBe('main')
+  })
+})
+
+describe('finding one', () => {
+  it('goes by its title, number, branch, repository and person', async () => {
+    fakePr({ number: 21, title: 'Fix the login', branch: 'login-loop' })
+    fakePr({ number: 22, title: 'Bump zod', author: 'mara', requested: ['you'] })
+    await draw()
+    const search = async (text: string) => {
+      const input = $<HTMLInputElement>('.yl-prs__search input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      return [...place.querySelectorAll('.yl-pr__title')].map((one) => one.textContent)
+    }
+    expect(await search('LOGIN')).toEqual(['Fix the login'])
+    expect(await search('#22')).toEqual(['Bump zod'])
+    expect(await search('login-loop')).toEqual(['Fix the login'])
+    expect(await search('mara zod')).toEqual(['Bump zod'])
+    expect(await search('owner/app')).toHaveLength(2)
+    expect(await search('nothing like it')).toEqual([])
+    expect($('.yl-prs__side')?.textContent).toContain('Nothing matches your search.')
+  })
+})
+
 describe('checking one out', () => {
   const APP = '/work/app'
 

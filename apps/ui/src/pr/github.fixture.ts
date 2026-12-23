@@ -33,6 +33,7 @@ export type FakePr = {
   /** `mergeStateStatus`. */
   merge: 'CLEAN' | 'BLOCKED' | 'BEHIND' | 'UNSTABLE' | 'DIRTY' | 'UNKNOWN'
   autoMerge?: 'merge' | 'squash' | 'rebase'
+  mergedBy?: 'merge' | 'squash' | 'rebase'
   canPush: boolean
   body: string
   comments: string[]
@@ -50,6 +51,8 @@ export const github = {
   login: 'you',
   /** GitHub can't be reached: every read and write fails. */
   down: false,
+  /** Only TasteCode's server can't reach it: the page is read, what can be done to it is not. */
+  refusing: false,
   prs: [] as FakePr[],
   /** The project folders here and the branch each is on; the first is where the app is. */
   folders: new Map<string, string>(),
@@ -65,6 +68,7 @@ export const github = {
 export function reset() {
   github.login = 'you'
   github.down = false
+  github.refusing = false
   github.prs = []
   github.folders.clear()
   github.working = false
@@ -241,6 +245,7 @@ function act(pr: FakePr, action: PullRequestAction): string {
       if (pr.state !== 'open' || pr.draft || pr.merge === 'BLOCKED' || pr.mergeable !== 'yes')
         throw new Error('Pull request is not mergeable')
       pr.state = 'merged'
+      pr.mergedBy = action.method
       pr.updated = Date.now()
       return 'Pull request merged'
     case 'enable_auto_merge':
@@ -308,7 +313,7 @@ function act(pr: FakePr, action: PullRequestAction): string {
 
 /** The server's methods the page's half of the engine calls. */
 async function serve(method: string, params: unknown): Promise<unknown> {
-  if (github.down) throw new Error(REFUSED)
+  if (github.down || github.refusing) throw new Error(REFUSED)
   const { repository, number, action } = params as {
     repository: string
     number: number

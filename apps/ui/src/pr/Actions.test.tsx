@@ -90,6 +90,21 @@ afterEach(async () => {
   place.remove()
 })
 
+describe('Run checks again', () => {
+  it('is only in More with write access: GitHub refuses it from anyone else', async () => {
+    await draw({ failing: 1 })
+    expect(await more()).toEqual(
+      expect.arrayContaining(['Run failed checks again', 'Run all checks again']),
+    )
+    await act(async () => root.unmount())
+    root = createRoot(place)
+    await draw({ failing: 1, canPush: false, mine: true })
+    const rows = await more()
+    expect(rows).not.toContain('Run failed checks again')
+    expect(rows).not.toContain('Run all checks again')
+  })
+})
+
 describe('Merge when ready', () => {
   // GitHub merges at once in these: nothing the base requires is missing.
   it.each(['clean', 'unstable', 'has_hooks', 'unknown'])(

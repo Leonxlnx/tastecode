@@ -169,7 +169,14 @@ export function PrActions({
         <h3 className="yl-prd__heading">Merge</h3>
         <p className="f-git-pr-error" role="alert">
           {mine.error}
-          <button className="yl-set__btn" onClick={again}>
+          <button
+            className="yl-set__btn"
+            onClick={() => {
+              again()
+              // Details and Review had no answer either: the page reads again, and they with it.
+              onChanged?.()
+            }}
+          >
             Try again
           </button>
         </p>
@@ -218,10 +225,11 @@ export function PrActions({
               { id: 'update', label: 'Update branch', icon: <BranchIcon /> },
             ]
           : []),
-        ...(state.failing > 0
+        // GitHub lets only those with write access start checks.
+        ...(state.canPush && state.failing > 0
           ? [{ id: 'rerun-failed', label: 'Run failed checks again', icon: <RefreshIcon /> }]
           : []),
-        ...(state.checks > 0
+        ...(state.canPush && state.checks > 0
           ? [{ id: 'rerun', label: 'Run all checks again', icon: <RefreshIcon /> }]
           : []),
         // Only while its base holds it back: GitHub merges a pull request that lacks nothing at
