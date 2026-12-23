@@ -1,7 +1,6 @@
 /** What New chat's two looks share of a chat: its state, what it said, its name for a screen reader. */
 import type { ReactNode } from 'react'
-import { FailedIcon, HistoryIcon } from '../../icons'
-import { CloneIcon, FolderIcon, FolderOpenIcon } from '../../pages/NavIcons'
+import { FailedIcon, WaitingIcon } from '../../icons'
 import type { HomeEntry } from './data'
 import type { Reason } from './order'
 import { ASK_WORDS, REASON_WORDS, type StartId } from './words'
@@ -15,11 +14,12 @@ const Busy = () => (
   </span>
 )
 
-/** Its state, with the word. A chat at rest has none. */
+/** Its state, with the word and the sidebar's own sign for it. A chat at rest has none. */
 export function Mark({ reason }: { reason: Reason }) {
   if (reason === 'latest') return null
   return (
     <span className="f-home__mark" data-reason={reason}>
+      {reason === 'waiting' && <WaitingIcon size={13} />}
       {reason === 'news' && <span className="yl-dot" aria-hidden />}
       {reason === 'failed' && <FailedIcon size={14} />}
       {reason === 'running' && <Busy />}
@@ -54,42 +54,42 @@ export function Facts({ entry }: { entry: HomeEntry }) {
   return (
     <>
       {folder && <span className="f-home__folder">{folder}</span>}
-      <span>{entry.age}</span>
+      <span className="f-home__age">{entry.age}</span>
     </>
   )
 }
 
-/** All there is to say of an entry on one line. What a waiting chat asks for comes before the
-    facts, which nobody has to act on. */
+/** The small print, in one order everywhere: its state, its project, its time, then the words.
+    `said`: whether the words are on this line; a large band has them on the next one. */
 export function SmallLine({ entry, said = true }: { entry: HomeEntry; said?: boolean }) {
-  const line = said && lineOf(entry) && (
-    <span className="f-home__line">
-      <Said entry={entry} />
-    </span>
-  )
-  if (entry.kind === 'start') return line
-  const asks = entry.reason === 'waiting'
   return (
     <>
-      <Mark reason={entry.reason} />
-      {asks && line}
+      {entry.kind === 'chat' && <Mark reason={entry.reason} />}
       <Facts entry={entry} />
-      {!asks && line}
+      {said && lineOf(entry) && (
+        <span className="f-home__line">
+          <Said entry={entry} />
+        </span>
+      )}
     </>
   )
 }
 
+/** Drawn for these titles, all four alike: one line as heavy as the letters beside it, in a box as
+    high as a capital. */
 const SIGNS: Record<StartId, ReactNode> = {
-  folder: <FolderOpenIcon />,
-  clone: <CloneIcon />,
-  import: <HistoryIcon />,
-  project: <FolderIcon />,
+  folder: <path d="M2 17V4.6h5.7l2.1 2.7H18V17z" />,
+  clone: <path d="M10 2v10.6M5.3 8.4 10 13l4.7-4.6M2 17.6h16" />,
+  import: <path d="M2 3.4h16v10.4H9.4L5.6 17.6v-3.8H2z" />,
+  project: <path d="M10 2.4v15.2M2.4 10h15.2" />,
 }
 
 /** A way to begin has its sign before its name; a chat never has one, so the two are told apart. */
 export const StartMark = ({ id }: { id: StartId }) => (
   <span className="f-home__sign" aria-hidden>
-    {SIGNS[id]}
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.5">
+      {SIGNS[id]}
+    </svg>
   </span>
 )
 

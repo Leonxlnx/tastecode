@@ -1,19 +1,19 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { HomeLayout } from './layout'
-import { runner, RUN_FROM, RUN_STILL, RUN_TO, type PaintBand } from './paint'
+import { runner, RUN_BEHIND, RUN_FROM, RUN_STILL, RUN_TO, type PaintBand } from './paint'
 import { drawBand, pictureOf, stretchBand, whenIdle } from './picture'
 
-/** Once along the band, then a moment of nothing. */
-const RUN_MS = 2600
-const PAUSE_MS = 700
+/** Once along the band, slowly, then a moment of nothing. */
+const RUN_MS = 5200
+const PAUSE_MS = 1600
 /** Cells switch, they do not glide: this many pictures a second show it, and cost next to nothing. */
-const RATE = 15
+const RATE = 12
 
 /** Where the light stands at a time, the same for every band of the window; none in the pause. */
 function headAt(time: number): number {
   const t = (time % (RUN_MS + PAUSE_MS)) / RUN_MS
   // The tail leaves the band too.
-  return RUN_FROM + t * (RUN_TO + 0.45 - RUN_FROM)
+  return RUN_FROM + t * (RUN_TO + RUN_BEHIND - RUN_FROM)
 }
 
 /** One band's light, on a canvas whose left edge is the bend's centre. */

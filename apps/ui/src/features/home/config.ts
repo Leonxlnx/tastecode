@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react'
 export type HomeLook = 'bands' | 'quiet'
 
 export const HOME_LOOKS: readonly { id: HomeLook; label: string }[] = [
-  { id: 'bands', label: 'Your chats' },
+  { id: 'bands', label: 'Colour bands' },
   { id: 'quiet', label: 'Quiet' },
 ]
 
@@ -16,7 +16,7 @@ export const HOME_LOOKS: readonly { id: HomeLook; label: string }[] = [
 export type HomePalette = 'logo' | 'ocean' | 'forest' | 'sunset' | 'amber' | 'rose' | 'lavender'
 
 export const HOME_PALETTES: readonly { id: HomePalette; label: string }[] = [
-  { id: 'logo', label: 'Logo' },
+  { id: 'logo', label: 'Default' },
   { id: 'ocean', label: 'Ocean' },
   { id: 'forest', label: 'Forest' },
   { id: 'sunset', label: 'Sunset' },

@@ -7,137 +7,137 @@
    in Settings wears its own. */
 :root,
 [data-home='logo'] {
-  --home-1: #e557b0;
-  --home-2: #a854dc;
-  --home-3: #7660e6;
-  --home-4: #5a62dc;
-  --home-5: #4a5cc4;
+  --home-1: #ea4fae;
+  --home-2: #a650e4;
+  --home-3: #7460ee;
+  --home-4: #4f6cee;
+  --home-5: #3f86d8;
   --home-light: #fff0fa;
 }
 
 [data-home='ocean'] {
-  --home-1: #3fb6dc;
-  --home-2: #3f94e4;
-  --home-3: #4a78e2;
-  --home-4: #5064cc;
-  --home-5: #4d58ae;
-  --home-light: #eafaff;
+  --home-1: #2ea8f4;
+  --home-2: #3b82f0;
+  --home-3: #5168e6;
+  --home-4: #5b58c8;
+  --home-5: #5c4ea4;
+  --home-light: #dcfbff;
 }
 
 [data-home='forest'] {
-  --home-1: #86d64a;
-  --home-2: #34b070;
-  --home-3: #2a9a8e;
-  --home-4: #38829e;
-  --home-5: #466c9c;
+  --home-1: #62cf4a;
+  --home-2: #2fb062;
+  --home-3: #1f9f86;
+  --home-4: #2a8c9c;
+  --home-5: #3c78a0;
   --home-light: #fbffd0;
 }
 
 [data-home='sunset'] {
-  --home-1: #f98a3e;
-  --home-2: #e85a48;
-  --home-3: #c84a6c;
-  --home-4: #94508e;
-  --home-5: #6c5a9e;
-  --home-light: #fff4dc;
+  --home-1: #ff7c42;
+  --home-2: #ee5060;
+  --home-3: #cc4890;
+  --home-4: #914eb4;
+  --home-5: #5f58bc;
+  --home-light: #fff0d4;
 }
 
 [data-home='amber'] {
-  --home-1: #f8a838;
-  --home-2: #e87c34;
-  --home-3: #cc5a40;
-  --home-4: #a04c56;
-  --home-5: #784e66;
-  --home-light: #fff8d6;
+  --home-1: #f4b63a;
+  --home-2: #dc8a2c;
+  --home-3: #b96a34;
+  --home-4: #92563e;
+  --home-5: #705048;
+  --home-light: #fffbd8;
 }
 
 [data-home='rose'] {
-  --home-1: #f0668c;
-  --home-2: #d65490;
-  --home-3: #ae5098;
-  --home-4: #845296;
-  --home-5: #64548c;
+  --home-1: #f4638a;
+  --home-2: #d64e92;
+  --home-3: #a94c9e;
+  --home-4: #7a50a0;
+  --home-5: #565499;
   --home-light: #fff0f2;
 }
 
 [data-home='lavender'] {
-  --home-1: #b38cf0;
-  --home-2: #927ee8;
-  --home-3: #7676dc;
-  --home-4: #6470c4;
-  --home-5: #586aa8;
+  --home-1: #b88ef4;
+  --home-2: #917ef0;
+  --home-3: #6f7ae6;
+  --home-4: #5a80cc;
+  --home-5: #4f86ae;
   --home-light: #f8f2ff;
 }
 
 :root[data-theme='light'],
 :root[data-theme='light'][data-home='logo'],
 :root[data-theme='light'] [data-home='logo'] {
-  --home-1: #dd3f9c;
-  --home-2: #a044dc;
-  --home-3: #6a4be0;
-  --home-4: #3f66e2;
-  --home-5: #2f78d8;
-  --home-light: #5a1450;
+  --home-1: #fa3fa9;
+  --home-2: #a646ea;
+  --home-3: #6d57f0;
+  --home-4: #3f72f0;
+  --home-5: #1f8ae0;
+  --home-light: #4a1a4e;
 }
 
 :root[data-theme='light'][data-home='ocean'],
 :root[data-theme='light'] [data-home='ocean'] {
-  --home-1: #1597c8;
-  --home-2: #2478da;
-  --home-3: #355cda;
-  --home-4: #4a4cc6;
-  --home-5: #5a4aa8;
-  --home-light: #06364c;
+  --home-1: #0fa0ea;
+  --home-2: #2f7cf0;
+  --home-3: #5262e8;
+  --home-4: #6a56cc;
+  --home-5: #7a56ae;
+  --home-light: #0b3350;
 }
 
 :root[data-theme='light'][data-home='forest'],
 :root[data-theme='light'] [data-home='forest'] {
-  --home-1: #55ab14;
-  --home-2: #169a5c;
-  --home-3: #128a82;
-  --home-4: #2a76a0;
-  --home-5: #4166ac;
-  --home-light: #103c02;
+  --home-1: #45b838;
+  --home-2: #14a45a;
+  --home-3: #0f9a80;
+  --home-4: #168aa0;
+  --home-5: #3a78b4;
+  --home-light: #1c3f12;
 }
 
 :root[data-theme='light'][data-home='sunset'],
 :root[data-theme='light'] [data-home='sunset'] {
-  --home-1: #ee7620;
-  --home-2: #e04a3a;
-  --home-3: #c43a6c;
-  --home-4: #944098;
-  --home-5: #6648b0;
-  --home-light: #571d02;
+  --home-1: #ff7a2e;
+  --home-2: #f04a52;
+  --home-3: #d03e84;
+  --home-4: #9a46b4;
+  --home-5: #6656cc;
+  --home-light: #521f10;
 }
 
 :root[data-theme='light'][data-home='amber'],
 :root[data-theme='light'] [data-home='amber'] {
-  --home-1: #ee9410;
-  --home-2: #e26c1e;
-  --home-3: #cc4a34;
-  --home-4: #a83e58;
-  --home-5: #80407c;
-  --home-light: #5a2c02;
+  --home-1: #f2a410;
+  --home-2: #e0801c;
+  --home-3: #c4622e;
+  --home-4: #a05444;
+  --home-5: #84565c;
+  --home-light: #46290c;
 }
 
 :root[data-theme='light'][data-home='rose'],
 :root[data-theme='light'] [data-home='rose'] {
-  --home-1: #e44270;
-  --home-2: #cc3a84;
-  --home-3: #a23c98;
-  --home-4: #7844a4;
-  --home-5: #5a50b0;
-  --home-light: #560a24;
+  --home-1: #f5487a;
+  --home-2: #d8408c;
+  --home-3: #aa429e;
+  --home-4: #7c4cb0;
+  --home-5: #5a58bc;
+  --home-light: #4c1230;
 }
 
 :root[data-theme='light'][data-home='lavender'],
 :root[data-theme='light'] [data-home='lavender'] {
-  --home-1: #925ee0;
-  --home-2: #7354dc;
-  --home-3: #5658d4;
-  --home-4: #4266c8;
-  --home-5: #3f78b4;
-  --home-light: #2e1458;
+  --home-1: #9a66ec;
+  --home-2: #7a62ec;
+  --home-3: #5a68e4;
+  --home-4: #4a7cd8;
+  --home-5: #3f8cbc;
+  --home-light: #2c1c56;
 }
 
 /* The page. The chat box keeps its look and stands where Home.tsx's layout says: one distance from
@@ -158,12 +158,9 @@
 }
 
 .nd-body:has(> .f-agentset-welcome) > .f-home {
-  display: none;
-}
-
-.f-home {
   --f-ink: 255 255 255;
-  /* The titles have a face of their own; everything small is the interface's. */
+  --f-on-ink: #170d16;
+  /* The page has a face of its own, for its titles and for what stands under them. */
   --home-title: var(--font-geist);
   position: absolute;
   z-index: 1;
@@ -175,12 +172,15 @@
 }
 
 :root[data-theme='light'] .f-home {
-  --f-ink: 22 12 32;
+  --f-ink: 20 20 24;
+  --f-on-ink: #fff;
 }
 
+/* The drawing and the words on it. They go up together for a chat box that grew, as they are. */
 .f-home__stage {
   position: absolute;
   inset: 0 0 auto;
+  transition: transform 320ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 .f-home__sky,
@@ -196,7 +196,7 @@
   z-index: 0;
   isolation: isolate;
   pointer-events: none;
-  transition: filter 420ms ease;
+  transform-origin: var(--f-bend);
 }
 
 .f-home__list {
@@ -209,6 +209,16 @@
   transition: background-color 400ms ease;
 }
 
+/* What the page's own ground covers of a band while it stands back. */
+.f-home__shape::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--nd-main-bg);
+  opacity: 0;
+  transition: opacity 280ms ease;
+}
+
 .f-home__light {
   position: absolute;
   image-rendering: pixelated;
@@ -219,34 +229,33 @@
   opacity: 0;
 }
 
-/* While there is something in the box, the page steps back and the box leads: the words fade with
-   the drawing, which keeps its hues and only gives up light. A menu over the page, and a title being
-   changed, quieten the other words too. A chat you come near is itself again. */
-.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed]) > .f-home .f-home__sky {
-  filter: brightness(0.56) saturate(1.12);
-}
-
-:root[data-theme='light']
-  .nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
-  > .f-home
-  .f-home__sky {
-  filter: opacity(0.5);
-}
-
 .f-home__words {
   transition: opacity 280ms ease;
 }
 
+/* While there is something in the box the page steps back and the box leads: colour and words
+   together, and every name can still be read. A chat that waits for you never steps back, and one
+   you come near is itself again. A menu, and a title being changed, quieten all the others too. */
 .nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
   > .f-home
-  .f-home__chat:not(:hover, :focus-visible, [data-menu], [data-naming])
+  .f-home__shape:not([data-tone='waiting'])::after,
+.nd-body:has(> .yl-chat [aria-expanded='true']) > .f-home .f-home__shape::after,
+.f-home[data-busy] .f-home__shape:not([data-active])::after {
+  opacity: 0.52;
+}
+
+.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
+  > .f-home
+  .f-home__list
+  > li:not(:hover, :focus-within, :has([data-reason='waiting']))
   .f-home__words,
 .nd-body:has(> .yl-chat [aria-expanded='true'])
   > .f-home
-  .f-home__chat:not(:focus-visible)
+  .f-home__list
+  > li:not(:focus-within)
   .f-home__words,
-.f-home[data-busy] .f-home__chat:not([data-menu], [data-naming]) .f-home__words {
-  opacity: 0.4;
+.f-home[data-busy] .f-home__chat:not([data-menu], [data-naming]) > .f-home__words {
+  opacity: 0.64;
 }
 
 /* One chat: its whole band is the button, so the pointer finds it anywhere on it. */
@@ -282,6 +291,13 @@
   pointer-events: none;
 }
 
+/* Gone up over the page's top edge: what is left of the band has no words cut in half on it. */
+.f-home__list > li[data-gone] .f-home__words {
+  opacity: 0;
+}
+
+/* The band's light, brighter. One band at a time has it: with the keys in use the one with the
+   focus, not also the one the pointer was left on. */
 .f-home__lit {
   position: absolute;
   inset: 0;
@@ -289,7 +305,9 @@
   transition: opacity 260ms ease;
 }
 
-.f-home__chat:is(:hover, :focus-visible, [data-menu]) > .f-home__lit {
+.f-home:not([data-keys]) .f-home__list > li:hover .f-home__lit,
+.f-home__list > li:has(:focus-visible) .f-home__lit,
+.f-home__chat[data-menu] > .f-home__lit {
   opacity: 1;
   transition-duration: 120ms;
 }
@@ -298,17 +316,20 @@
   display: none;
 }
 
-/* The focus is the lit band and a bar on its left edge, as high as the band: no box in a shape that
-   is none. */
-.f-home__bar {
+/* The focus: a line inside the band's edge, all the way around it. */
+.f-home__ring {
   position: absolute;
-  left: 0;
-  width: 4px;
-  background: rgb(var(--f-ink));
+  inset: 0;
+  overflow: visible;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: rgb(var(--f-ink));
+  stroke-width: 2;
   opacity: 0;
 }
 
-.f-home__chat:focus-visible > .f-home__bar {
+.f-home__chat:focus-visible > .f-home__ring {
   opacity: 1;
 }
 
@@ -335,51 +356,41 @@
   white-space: normal;
 }
 
-/* A title too long even for two smaller lines goes out into its band instead of ending in dots, the
-   way the sidebar's names do. Its second line is as full as it gets then. */
+/* Too long even so, it ends in dots, after a whole word. */
 :is(.f-home__title, .f-home-flight)[data-cut] {
-  mask-image: linear-gradient(to right, #000 calc(100% - 3.2em), transparent calc(100% - 0.3em));
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow-wrap: anywhere;
+  text-wrap: wrap;
+  white-space: normal;
 }
 
 :is(.f-home__title, .f-home-flight)[data-lines='2'][data-cut] {
-  max-height: 2lh;
-  text-wrap: wrap;
-  mask:
-    linear-gradient(#000 0 0) 0 0 / 100% 1lh no-repeat,
-    linear-gradient(to right, #000 calc(100% - 3.2em), transparent calc(100% - 0.3em)) 0 100% / 100%
-      calc(100% - 1lh) no-repeat;
+  -webkit-line-clamp: 2;
 }
 
-/* Another folder is chosen in the box, and nothing here waits: large letters can be quieter still. */
-.f-home__chat[data-away]:not(:hover, :focus-visible, [data-menu]) .f-home__title {
-  opacity: 0.66;
+/* Another folder is chosen in the box, and nothing here waits: all of its words are quieter. */
+.f-home__list > li:not(:hover, :focus-within) > .f-home__chat[data-away]:not([data-menu]) {
+  --f-strength: calc(var(--f-rest, 1) * 0.76);
 }
 
+/* A way to begin has its sign before its name, as high as a capital and on the same line. */
 .f-home__sign {
   display: inline-block;
-  width: 0.8em;
-  margin-right: 0;
-  vertical-align: -0.03em;
+  width: 0.71em;
+  height: 0.71em;
+  margin-right: 0.3em;
 }
 
 .f-home__sign svg {
   display: block;
-  width: 0.62em;
-  height: 0.62em;
+  width: 100%;
+  height: 100%;
 }
 
-/* Beside a name as small as Quiet's rows have, a sign of the interface's own size. */
-.f-home__row:not([data-first]) .f-home__sign {
-  width: 24px;
-  vertical-align: -3px;
-}
-
-.f-home__row:not([data-first]) .f-home__sign svg {
-  width: 16px;
-  height: 16px;
-}
-
-.f-home [data-naming] :is(.f-home__title, .f-home__name, .f-home__say, .f-home__meta) {
+.f-home [data-naming] :is(.f-home__title, .f-home__name, .f-home__meta .f-home__line),
+.f-home [data-naming] .f-home__acts {
   visibility: hidden;
 }
 
@@ -387,21 +398,23 @@
 .f-home__meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 0.75em;
   height: 1.4em;
+  font-family: var(--home-title);
+  font-weight: 400;
   line-height: 1.4;
-  letter-spacing: -0.006em;
+  letter-spacing: -0.008em;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.f-home__say {
-  margin-bottom: 3px;
-  color: rgb(var(--f-ink) / calc(var(--f-strength) * 0.92));
-}
-
 .f-home__meta {
   color: rgb(var(--f-ink) / calc(var(--f-strength) * var(--f-small, 0.8)));
+}
+
+.f-home__say {
+  margin-top: 3px;
+  color: rgb(var(--f-ink) / calc(var(--f-strength) * 0.94));
 }
 
 :is(.f-home__say, .f-home__meta) > * {
@@ -416,8 +429,9 @@
 
 .f-home__mark {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 7px;
+  gap: 0.45em;
   color: rgb(var(--f-ink));
   font-weight: 560;
 }
@@ -428,21 +442,6 @@
 
 .f-home__mark .yl-dot {
   margin: 0;
-}
-
-/* Waiting for you is the one mark that is filled: it is read before any word on the page. */
-.f-home__mark[data-reason='waiting'] {
-  height: 1.6em;
-  margin: -0.1em 0;
-  padding: 0 0.66em;
-  border-radius: 999px;
-  background: rgb(var(--f-ink));
-  color: var(--f-on-ink, #1b0f1c);
-  font-size: 0.92em;
-}
-
-:root[data-theme='light'] .f-home {
-  --f-on-ink: #ffffff;
 }
 
 /* An agent at work: three cells of the light that runs along its band, one after the other. */
@@ -467,15 +466,15 @@
 }
 
 .f-home[data-live] .f-home__busy i {
-  animation: f-home-busy 1200ms steps(1) infinite;
+  animation: f-home-busy 1500ms steps(1) infinite;
 }
 
 .f-home[data-live] .f-home__busy i:nth-child(2) {
-  animation-delay: 200ms;
+  animation-delay: 250ms;
 }
 
 .f-home[data-live] .f-home__busy i:nth-child(3) {
-  animation-delay: 400ms;
+  animation-delay: 500ms;
 }
 
 @keyframes f-home-busy {
@@ -492,51 +491,40 @@
   }
 }
 
-/* What was said last: always where it has a line of its own, and on a chat that wants you or works;
-   beside the small facts of the others when you come near. Too long, it goes out as the titles do. */
+/* What was asked, or said last. Too long, it ends in dots, after a whole word. */
 .f-home__line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
   overflow: hidden;
   flex: 1 1 0;
   min-width: 0;
-  mask-image: linear-gradient(to right, #000 calc(100% - 2.4em), transparent);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
-/* As wide as what it says, with room at its end to go out in: something may stand behind it. */
-:is(.f-home__mark + .f-home__line:not(:last-child), .f-home__facts .f-home__line) {
-  flex: 0 1000 auto;
-  box-sizing: border-box;
-  padding-right: 2em;
-  margin-right: -1em;
-  mask-image: linear-gradient(to right, #000 calc(100% - 2em), transparent calc(100% - 1em));
-}
-
-/* What a chat asks for is read before anything is allowed, so it is the last to be cut: a folder and
-   an age that find no room beside it go to a second line, which is out of sight. */
-[data-reason='waiting'] :is(.f-home__facts, .f-home__meta):has(> .f-home__line) {
-  overflow: clip;
-  overflow-clip-margin: 3px;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  row-gap: 12px;
-}
-
-[data-reason='waiting'] :is(.f-home__facts, .f-home__meta) > .f-home__line {
-  flex-shrink: 1;
-  max-width: calc(100% - 6.5em);
+/* A command stands on a ground of its own, a little higher than the line. */
+.f-home__line:has(code) {
+  display: block;
+  overflow: clip visible;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .f-home__line code {
-  padding: 0.1em 0.4em 0.14em;
+  margin-left: 0.15em;
+  padding: 3px 7px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 24%);
-  font: 500 0.9em / 1.3 var(--font-mono);
+  background: rgb(0 0 0 / 26%);
+  font: 500 0.92em / 1.2 var(--font-mono);
   letter-spacing: -0.02em;
 }
 
 :root[data-theme='light'] .f-home__line code {
-  background: rgb(255 255 255 / 46%);
+  background: rgb(255 255 255 / 52%);
 }
 
+/* On a small band what was said last comes when you come near. */
 .f-home__chat[data-reason='latest'] .f-home__meta .f-home__line {
   opacity: 0;
   transition: opacity 180ms ease;
@@ -546,16 +534,77 @@
   opacity: 1;
 }
 
-/* A name being changed: a field around the title, whose letters stay where they were. */
-.f-home__rename {
+/* The answer to a chat that waits, on its band. */
+.f-home__acts {
   position: absolute;
-  box-sizing: border-box;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  height: 36px;
+  margin-top: -18px;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.f-home__acts[data-sent] {
+  opacity: 0.5;
+}
+
+.f-home__act {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 36px;
   margin: 0;
-  padding: 4px 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: rgb(var(--f-ink) / 14%);
+  color: rgb(var(--f-ink));
+  font: 560 15px / 1 var(--home-title);
+  letter-spacing: -0.01em;
+  cursor: default;
+  transition: background-color var(--dur-hover) ease;
+}
+
+button.f-home__act {
+  pointer-events: auto;
+}
+
+button.f-home__act:hover {
+  background: rgb(var(--f-ink) / 24%);
+}
+
+.f-home__act[data-fill] {
+  background: rgb(var(--f-ink));
+  color: var(--f-on-ink);
+}
+
+button.f-home__act[data-fill]:hover {
+  background: rgb(var(--f-ink) / 86%);
+}
+
+.f-home__act:focus-visible {
+  outline: 2px solid rgb(var(--f-ink));
+  outline-offset: 2px;
+}
+
+/* A name being changed: a field in the title's place, as wide as the chat box, and the two keys. */
+.f-home__naming {
+  position: absolute;
+}
+
+.f-home__rename {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 14px;
   border: 0;
   border-radius: 12px;
   corner-shape: squircle;
-  outline: 1.5px solid rgb(var(--f-ink) / 70%);
+  outline: 1.5px solid rgb(var(--f-ink) / 72%);
   outline-offset: 0;
   background: rgb(0 0 0 / 34%);
   color: rgb(var(--f-ink));
@@ -566,11 +615,22 @@
 }
 
 :root[data-theme='light'] .f-home__rename {
-  background: rgb(255 255 255 / 62%);
+  background: rgb(255 255 255 / 66%);
 }
 
 .f-home__rename::selection {
-  background: color-mix(in srgb, var(--home-1) 62%, transparent);
+  background: rgb(var(--f-ink) / 30%);
+}
+
+.f-home__keys {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  color: rgb(var(--f-ink) / 78%);
+  font: 400 15px / 1.4 var(--home-title);
+  letter-spacing: -0.008em;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* A title's hint also comes with the keyboard. */
@@ -587,7 +647,7 @@
   animation: f-home-open 720ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-.f-home[data-arrive] :is(.f-home__words, .f-home__row) {
+.f-home[data-arrive] :is(.f-home__words, .f-home__acts, .f-home__quiet) {
   animation: f-home-words 520ms var(--nd-glide) backwards;
   animation-delay: 160ms;
 }
@@ -612,17 +672,10 @@
   animation: f-home-box 520ms var(--nd-glide) backwards;
 }
 
-/* The drawing's own origin is its top edge, for the way it makes room (Bands.tsx). */
 @keyframes f-home-open {
   from {
     opacity: 0;
     scale: 0.94;
-    transform-origin: var(--f-bend);
-  }
-
-  to {
-    scale: 1;
-    transform-origin: var(--f-bend);
   }
 }
 
@@ -640,7 +693,7 @@
   }
 }
 
-/* A chat opens from here (flight.ts): the drawing goes behind it, the title to its top. */
+/* A chat opens from here (flight.ts): the bands go cell by cell behind it, the title to its top. */
 .f-home-leave {
   position: absolute;
   z-index: 0;
@@ -648,17 +701,20 @@
   overflow: hidden;
   overflow: clip;
   pointer-events: none;
-  --f-ink: 255 255 255;
   --home-title: var(--font-geist);
 }
 
-:root[data-theme='light'] .f-home-leave {
-  --f-ink: 22 12 32;
+.f-home-leave__film {
+  position: absolute;
+  top: 0;
+  left: 0;
+  image-rendering: pixelated;
+  will-change: transform;
 }
 
-.f-home-leave .f-home__words {
+.f-home-leave :is(.f-home__words, .f-home__acts, .f-home__quiet) {
   opacity: 0;
-  transition-duration: 120ms;
+  transition: opacity 90ms ease;
 }
 
 .f-home-flight {
@@ -670,7 +726,7 @@
   text-wrap: balance;
   white-space: nowrap;
   transform-origin: 0 0;
-  will-change: transform, opacity;
+  will-change: transform;
 }
 
 .f-home-flight[data-lines='2'] {
@@ -678,14 +734,10 @@
   white-space: normal;
 }
 
-/* Quiet: the same figure turned down. The list is right over the box, the chat that matters most
-   nearest to it; on the plain page nothing is behind the words, on a wallpaper they have a card. */
+/* Quiet: the same figure turned down. The list is over the box, the chat that matters most nearest
+   to it, and every row has its project and its time in the same two columns. */
 .f-home[data-look='quiet'] {
   pointer-events: none;
-}
-
-:root[data-theme='light'] .f-home[data-look='quiet'] {
-  --f-ink: 20 20 24;
 }
 
 /* The tab over the page is the page's plain colour: a wallpaper begins softly under it. */
@@ -700,20 +752,23 @@
 .f-home__quiet {
   position: absolute;
   z-index: 1;
-  bottom: calc(var(--home-gap) + var(--home-over) + 10px);
-  left: var(--home-gap);
   display: flex;
   flex-direction: column-reverse;
-  width: var(--home-box);
   margin: 0;
   padding: 0;
+  color: var(--nd-text);
+  font: 400 var(--f-name) / 1.4 var(--home-title);
+  letter-spacing: -0.008em;
+  font-variant-numeric: tabular-nums;
   list-style: none;
   pointer-events: auto;
 }
 
-.f-home__quiet[data-card] {
-  box-sizing: border-box;
-  padding: 6px;
+.f-home__quiet[data-card]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -6px;
   border-radius: 18px;
   corner-shape: squircle;
   background: color-mix(in srgb, var(--nd-main-bg) 90%, transparent);
@@ -721,131 +776,146 @@
 
 .f-home__quiet > li {
   position: relative;
+  flex: none;
 }
 
 .f-home__row {
-  display: flex;
+  position: absolute;
+  inset: 2px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 24%) 3.2em;
+  column-gap: 1.2em;
   align-items: center;
   box-sizing: border-box;
   width: 100%;
-  height: 36px;
   margin: 0;
   /* In line with what is typed in the box under it. */
   padding: 0 16px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 10px;
   corner-shape: squircle;
   background: none;
-  color: var(--nd-text);
-  font: 400 15px / 20px var(--font-ui);
+  color: inherit;
+  font: inherit;
   text-align: left;
   cursor: default;
   outline: none;
 }
 
-.f-home__row:is(:hover, [data-menu]) {
+.f-home:not([data-keys]) .f-home__quiet > li:hover > .f-home__row,
+.f-home__row[data-menu] {
   background: rgb(var(--f-ink) / 6%);
 }
 
 .f-home__row:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--nd-text);
+  box-shadow: inset 0 0 0 1.5px rgb(var(--f-ink) / 70%);
 }
 
-.f-home__row[data-first] {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 3px;
-  height: 72px;
+.f-home__called {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  min-width: 0;
 }
 
-/* Too long, it goes out in the space that stands between it and the facts. */
 .f-home__name {
   overflow: hidden;
-  flex: 0 1 auto;
   min-width: 0;
-  padding-right: 22px;
-  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent calc(100% - 8px));
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.f-home__row > .f-home__folder {
+  max-width: none;
+  color: var(--nd-text-2);
+  white-space: nowrap;
+}
+
+.f-home__row > .f-home__age {
+  grid-column: 3;
+  color: var(--nd-text-2);
+  text-align: right;
+}
+
+.f-home__row > .f-home__line {
+  grid-column: 2 / -1;
+  color: var(--nd-text-2);
+}
+
+/* The first one: a large title, its columns on the title's own line, and its words under it. */
+.f-home__row[data-first] {
+  align-content: center;
+  align-items: baseline;
+  row-gap: 5px;
 }
 
 .f-home__row[data-first] .f-home__name {
   padding-bottom: 0.14em;
   margin-bottom: -0.14em;
-  font: 560 28px / 34px var(--home-title);
+  font: 560 var(--f-first) / 1.2 var(--home-title);
   letter-spacing: -0.028em;
 }
 
 .f-home__facts {
   display: flex;
-  overflow: hidden;
-  flex: none;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: 10px;
-  max-width: 62%;
+  gap: 0.75em;
+  height: 1.5em;
   color: var(--nd-text-2);
-  font-size: 14px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
-.f-home__row[data-first] .f-home__facts {
-  max-width: none;
-  height: 22px;
-}
-
-.f-home__row[data-first][data-reason='waiting'] .f-home__facts {
-  box-sizing: border-box;
-  padding-top: 1px;
-}
-
-.f-home__facts > * {
-  flex: none;
-}
-
-.f-home__facts .f-home__folder {
-  flex: 0 1 auto;
-}
-
-.f-home__facts .f-home__mark {
+.f-home__quiet .f-home__mark {
   color: var(--nd-text);
 }
 
-.f-home__facts .f-home__mark[data-reason='waiting'] {
-  background: var(--nd-text);
-  color: var(--nd-main-bg);
-  font-size: 13px;
-}
-
-.f-home__facts .f-home__line code {
+.f-home__quiet .f-home__line code {
   background: rgb(var(--f-ink) / 9%);
 }
 
-.f-home__quiet[data-card] .f-home__row {
-  padding-inline: 10px;
+/* Level with the words of the first chat. */
+.f-home__quiet .f-home__acts {
+  right: 16px;
+  bottom: 13px;
+  height: 32px;
+  margin: 0;
+}
+
+.f-home__quiet .f-home__act {
+  height: 32px;
+  font-size: 14px;
 }
 
 .f-home[data-look='quiet'][data-busy] .f-home__row:not([data-menu], [data-naming]) {
   opacity: 0.5;
 }
 
-.f-home__quiet .f-home__rename {
-  inset: 2px 2px auto;
-  width: calc(100% - 4px);
-  height: 32px;
-  padding: 0 12px;
-  outline-color: var(--nd-text);
-  background: var(--nd-main-bg);
-  color: var(--nd-text);
-  font: 400 15px / 20px var(--font-ui);
-  letter-spacing: normal;
+.f-home__quiet .f-home__naming {
+  inset: 4px 0;
 }
 
-.f-home__quiet [data-first] + .f-home__rename {
-  top: 6px;
-  height: 44px;
-  font: 560 28px / 34px var(--home-title);
+.f-home__quiet .f-home__rename {
+  padding: 0 200px 0 15px;
+  background: var(--nd-main-bg);
+  font-weight: 400;
+}
+
+.f-home__quiet [data-first] ~ .f-home__naming {
+  bottom: auto;
+  height: calc(var(--f-first) * 1.6);
+}
+
+.f-home__quiet [data-first] ~ .f-home__naming .f-home__rename {
+  font: 560 var(--f-first) / 1.2 var(--home-title);
   letter-spacing: -0.028em;
+}
+
+.f-home__quiet .f-home__keys {
+  top: 50%;
+  right: 15px;
+  color: var(--nd-text-2);
+  font-size: 13px;
+  translate: 0 -50%;
 }
 
 /* Settings › Appearance: the two pages, and the palettes, as small pictures. */
@@ -909,27 +979,44 @@
   transform: scale(tan(atan2(100cqw, 940px))) translate(-620px, -40px);
 }
 
-.f-home-mini__looks--palettes {
-  padding-block: 12px;
+.f-home-mini__page--bend[data-look='quiet'] {
+  transform: scale(tan(atan2(100cqw, 520px))) translate(-710px, -440px);
 }
 
-.yl-bg__look:is([aria-checked='true'], :focus-visible) .f-home-mini {
+/* The same distance all around the pictures and between them (the card has 4 px of its own). */
+.f-home-mini__looks {
+  gap: 16px;
+  padding: 12px;
+}
+
+/* The chosen one has its frame inside, so no picture is larger than its neighbours. */
+.f-home-mini::after {
+  content: '';
+  position: absolute;
+  z-index: 9;
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
+}
+
+.yl-bg__look:is([aria-checked='true'], :focus-visible) .f-home-mini::after {
   box-shadow:
-    0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3px var(--nd-text);
+    inset 0 0 0 2px var(--nd-text),
+    inset 0 0 0 4px var(--nd-main-bg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-home__sky,
+  .f-home__stage,
   .f-home__words,
   .f-home__shape,
+  .f-home__shape::after,
   .f-home__lit,
   .f-home__light,
   .f-home__line {
     transition: none !important;
   }
 
-  .f-home[data-arrive] :is(.f-home__sky, .f-home__words, .f-home__row),
+  .f-home[data-arrive] :is(.f-home__sky, .f-home__words, .f-home__acts, .f-home__quiet),
   .nd-body > .yl-chat {
     animation: none;
   }

@@ -22,6 +22,17 @@ export const REASON_WORDS: Record<Reason, string> = {
   latest: '',
 }
 
+/** What a chat that waits can be told right on its band. */
+export const ANSWER_WORDS = {
+  deny: 'Deny',
+  allow: 'Allow',
+  /** What it asks is not all there: it is read in the chat. */
+  open: 'Open',
+} as const
+
+/** What the field a chat is renamed in says of its keys. */
+export const RENAME_HINT = 'Enter to save, Esc to cancel'
+
 /** What a chat that waits asks for, before the command, the file or the plan itself. */
 export const ASK_WORDS = {
   approval: 'Asks for',
@@ -37,7 +48,7 @@ export interface Start {
 
 /** The ways to begin, with no chat yet, the first three that work here. */
 export const STARTS: readonly Start[] = [
-  { id: 'folder', title: 'Open a folder', line: 'One you already have' },
+  { id: 'folder', title: 'Open a folder', line: 'A project on this computer' },
   { id: 'clone', title: 'Clone a repository', line: 'From GitHub or any link' },
   { id: 'import', title: 'Import your chats', line: 'From the agents you already use' },
   { id: 'project', title: 'New project', line: 'An empty folder with a name' },

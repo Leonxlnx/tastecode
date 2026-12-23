@@ -1,13 +1,23 @@
 import { useRef, type CSSProperties } from 'react'
+import { RENAME_HINT } from './words'
 
-/** A chat's name, changed where it stands. */
+/** A chat's name, changed where it stands: a field as wide as the chat box, and what its keys do. */
 export function Rename({
   title,
   style,
+  type,
+  meta,
+  typed,
   onDone,
 }: {
   title: string
+  /** Where it stands and how large it is. */
   style?: CSSProperties
+  /** The title's own letters, and the size of the small print. */
+  type?: CSSProperties
+  meta?: number
+  /** Keeps what the field says, for the page: the field may go before it can say so. */
+  typed: { current: string | null }
   /** `byKey`: Enter or Escape ended it. Else the focus has gone where the person put it. */
   onDone: (title: string | null, byKey: boolean) => void
 }) {
@@ -20,24 +30,32 @@ export function Rename({
     onDone(name && name !== title ? name : null, byKey)
   }
   return (
-    <input
-      ref={(field) => {
-        if (!field || document.activeElement === field) return
-        field.focus({ preventScroll: true })
-        field.select()
-      }}
-      className="f-home__rename"
-      aria-label="Chat name"
-      defaultValue={title}
-      spellCheck={false}
-      style={style}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.nativeEvent.isComposing) return
-        if (e.key === 'Enter') end(e.currentTarget.value, true)
-        else if (e.key === 'Escape') end(null, true)
-      }}
-      onBlur={(e) => end(e.currentTarget.value, false)}
-    />
+    <div className="f-home__naming" style={style}>
+      <input
+        ref={(field) => {
+          if (!field || document.activeElement === field) return
+          field.focus({ preventScroll: true })
+          field.select()
+        }}
+        className="f-home__rename"
+        aria-label="Chat name"
+        defaultValue={title}
+        spellCheck={false}
+        style={type}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter') end(e.currentTarget.value, true)
+          else if (e.key === 'Escape') end(null, true)
+        }}
+        onChange={(e) => {
+          typed.current = e.currentTarget.value
+        }}
+        onBlur={(e) => end(e.currentTarget.value, false)}
+      />
+      <span className="f-home__keys" style={meta ? { fontSize: meta } : undefined} aria-hidden>
+        {RENAME_HINT}
+      </span>
+    </div>
   )
 }

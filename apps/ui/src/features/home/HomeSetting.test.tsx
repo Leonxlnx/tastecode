@@ -45,8 +45,8 @@ const chosen = (label?: string) =>
 
 describe('Settings › Appearance › New chat page', () => {
   it('has two choices, the chats first, and keeps what is chosen', async () => {
-    expect(tiles().map((one) => one.textContent)).toEqual(['Your chats', 'Quiet'])
-    expect(chosen()).toBe('Your chats')
+    expect(tiles().map((one) => one.textContent)).toEqual(['Colour bands', 'Quiet'])
+    expect(chosen()).toBe('Colour bands')
     await act(async () => tiles()[1]!.click())
     expect(chosen()).toBe('Quiet')
     expect(localStorage.getItem('yolren.home')).toBe('quiet')
@@ -64,7 +64,7 @@ describe('Settings › Appearance › New chat page', () => {
 
   it('offers the page’s colours, which the whole window then wears', async () => {
     expect(tiles('Colours').map((one) => one.textContent)).toEqual([
-      'Logo',
+      'Default',
       'Ocean',
       'Forest',
       'Sunset',
@@ -72,7 +72,7 @@ describe('Settings › Appearance › New chat page', () => {
       'Rose',
       'Lavender',
     ])
-    expect(chosen('Colours')).toBe('Logo')
+    expect(chosen('Colours')).toBe('Default')
     await act(async () => tiles('Colours')[2]!.click())
     expect(chosen('Colours')).toBe('Forest')
     expect(document.documentElement.dataset['home']).toBe('forest')

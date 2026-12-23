@@ -39,6 +39,7 @@ export function homeChat(summary: ChatSummary, names: ReadonlyMap<string, string
   const line = first?.text || summary.said
   if (line) chat.line = line
   if (first?.text) chat.ask = first.kind
+  if (first?.kind === 'approval' && first.whole) chat.request = first.id
   return chat
 }
 

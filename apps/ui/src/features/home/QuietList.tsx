@@ -1,55 +1,54 @@
-import type { CSSProperties } from 'react'
-import { BELOW } from './Bands'
+import { useState, type CSSProperties } from 'react'
+import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
+import { BELOW, seesAll } from './Bands'
 import type { HomeEntry } from './data'
-import { lineOf, nameOf, SmallLine, StartMark } from './entry'
+import { Facts, lineOf, Mark, nameOf, Said, StartMark } from './entry'
 import { onListKey } from './keys'
 import { bandPath, type QuietLayout } from './layout'
 import { Light } from './Light'
-import { bandSteps, type HomeColours } from './palette'
+import { bandSteps, spreadOf, type HomeColours } from './palette'
 import { Rename } from './Rename'
 
-/** The light Quiet's two arcs get: the same as the bands', turned down. */
-const PEAKS = [5.6, 4.8] as const
+/** The light an arc gets, from the nearest outwards: a good deal less than a band, and what more it
+    has while its row is pointed at. */
+const PEAKS = [7.6, 8.3, 8, 7.8, 7.5, 7.2, 7] as const
+const HOT = 5
 
-/** Quiet's two arcs around the box and its list: the bands' light without the bands. */
-export function QuietArcs({
+/** One thin arc of light for each row, from where the row ends around the chat box. */
+function Arcs({
   layout,
-  height,
-  colours,
+  foot,
+  colours: five,
   cell,
   idle,
   sliding,
+  hot,
 }: {
   layout: QuietLayout
-  height: number
+  foot: number
   colours: HomeColours
   cell: number
   idle: boolean
   sliding: boolean
+  /** The row pointed at. */
+  hot: number | null
 }) {
+  const colours = spreadOf(five, layout.bands.length)
   return (
-    <div
-      className="f-home__stage f-home__sky"
-      style={
-        { '--f-bend': `${layout.cx}px ${layout.cy}px`, height: height + BELOW } as CSSProperties
-      }
-      aria-hidden
-    >
+    <div className="f-home__sky" aria-hidden>
       {layout.bands.map((band) => (
         <div
           key={band.index}
           className="f-home__shape"
-          style={{ clipPath: `path("${bandPath(layout, band, height + BELOW)}")` }}
+          style={{ clipPath: `path("${bandPath(layout, band, foot)}")` }}
         >
           <Light
             band={{
               inner: band.inner,
               outer: band.outer,
-              innerX: band.innerX,
-              outerX: band.outerX,
-              peak: PEAKS[band.index]!,
+              peak: PEAKS[band.index]! + (hot === band.index ? HOT : 0),
               steps: bandSteps(colours, band.index, 'bare'),
-              below: height + BELOW - layout.cy,
+              below: foot - layout.cy,
               cell,
             }}
             layout={layout}
@@ -63,25 +62,43 @@ export function QuietArcs({
 }
 
 /**
- * Quiet's list: the same chats over the chat box and as wide as it, the one that matters most right
- * at the box, as on the bands: a large title with its line. The others are one plain row each.
+ * Quiet: the same chats as a list over the chat box and as wide as it, the one that matters most
+ * nearest to the box and larger, with the bands' light turned down to one arc for each row. Every
+ * row has its project and its time in the same two columns.
  */
-export function QuietList({
+export function Quiet({
   entries,
-  rows,
+  layout,
+  lift,
+  height,
+  colours,
+  cell,
+  idle,
+  sliding,
+  arcs,
   card,
   renaming,
+  typed,
   menu,
   onRename,
   onPick,
   onMenu,
 }: {
   entries: readonly HomeEntry[] | null
-  /** How many of them have room. */
-  rows: number
+  layout: QuietLayout
+  /** How far it has gone up, to make room for a chat box that grew. */
+  lift: number
+  height: number
+  colours: HomeColours
+  cell: number
+  idle: boolean
+  sliding: boolean
+  arcs: boolean
   /** A wallpaper is behind it: the list has a ground of its own. */
   card: boolean
   renaming: string | null
+  /** What its field says now. */
+  typed: { current: string | null }
   /** The chat whose menu is open. */
   menu: string | null
   onRename: (id: string, title: string | null, byKey: boolean) => void
@@ -92,66 +109,149 @@ export function QuietList({
     point: { x: number; y: number } | null,
   ) => void
 }) {
-  if (!entries?.length || !rows) return null
+  const [hot, setHot] = useState<number | null>(null)
+  const { bands, gap, box, name, first } = layout
+  if (!bands.length) return null
+  const foot = height + BELOW + Math.ceil(lift / 396) * 396
+  const top = bands.at(-1)!.top
   return (
-    <ul className="f-home__quiet" data-card={card || undefined} onKeyDown={onListKey}>
-      {entries.slice(0, rows).map((entry, i) => {
-        const chat = entry.kind === 'chat' ? entry : null
-        const naming = entry.id === renaming
-        return (
-          <li key={entry.id}>
-            <button
-              type="button"
-              className="f-home__row"
-              data-home-item=""
-              data-chat={chat?.id}
-              data-first={i === 0 || undefined}
-              data-nearest={i === 0 || undefined}
-              data-reason={chat?.reason}
-              data-menu={(menu !== null && menu === chat?.id) || undefined}
-              data-naming={naming || undefined}
-              aria-label={nameOf(entry)}
-              aria-description={lineOf(entry)}
-              onClick={(e) =>
-                onPick(
-                  entry,
-                  e.currentTarget.querySelector<HTMLElement>('.f-home__name'),
-                  e.ctrlKey || e.metaKey,
-                )
-              }
-              onMouseDown={(e) => {
-                if (e.button === 1) e.preventDefault()
-              }}
-              onAuxClick={(e) => {
-                if (e.button === 1) onPick(entry, null, true)
-              }}
-              onContextMenu={(e) => {
-                if (!chat) return
-                e.preventDefault()
-                onMenu(
-                  chat,
-                  e.currentTarget,
-                  e.button === 2 ? { x: e.clientX, y: e.clientY } : null,
-                )
-              }}
-            >
-              <span className="f-home__name">
-                {entry.kind === 'start' && <StartMark id={entry.id} />}
-                {entry.title}
-              </span>
-              <span className="f-home__facts">
-                <SmallLine entry={entry} said={i === 0 || !chat} />
-              </span>
-            </button>
-            {naming && (
-              <Rename
-                title={entry.title}
-                onDone={(title, byKey) => onRename(entry.id, title, byKey)}
-              />
-            )}
-          </li>
-        )
-      })}
-    </ul>
+    <div
+      className="f-home__stage"
+      style={
+        {
+          height: foot,
+          transform: lift ? `translateY(${-lift}px)` : undefined,
+          '--f-bend': `${layout.cx}px ${layout.cy}px`,
+        } as CSSProperties
+      }
+    >
+      {arcs && (
+        <Arcs
+          layout={layout}
+          foot={foot}
+          colours={colours}
+          cell={cell}
+          idle={idle}
+          sliding={sliding}
+          hot={hot}
+        />
+      )}
+      {!!entries?.length && (
+        <ul
+          className="f-home__quiet"
+          data-card={card || undefined}
+          style={
+            {
+              left: gap,
+              top,
+              width: box,
+              height: bands[0]!.top + bands[0]!.height - top,
+              '--f-name': `${name}px`,
+              '--f-first': `${first}px`,
+            } as CSSProperties
+          }
+          onKeyDown={onListKey}
+          onPointerLeave={() => setHot(null)}
+          onBlur={() => setHot(null)}
+        >
+          {entries.slice(0, bands.length).map((entry, i) => {
+            const chat = entry.kind === 'chat' ? entry : null
+            const naming = entry.id === renaming
+            const waits = chat?.reason === 'waiting' && i === 0
+            const room = box - 32 - 24 - 2 * ACT - ACTS_GAP
+            const answer =
+              waits && !!chat.chat.request && seesAll(chat, { meta: name - 1, say: true, room })
+            const line = lineOf(entry)
+            return (
+              <li
+                key={entry.id}
+                style={{ height: bands[i]!.height }}
+                onPointerEnter={() => setHot(i)}
+                onFocus={() => setHot(i)}
+              >
+                <button
+                  type="button"
+                  className="f-home__row"
+                  data-home-item=""
+                  data-chat={chat?.id}
+                  data-first={i === 0 || undefined}
+                  data-nearest={i === 0 || undefined}
+                  data-reason={chat?.reason}
+                  data-menu={(menu !== null && menu === chat?.id) || undefined}
+                  data-naming={naming || undefined}
+                  aria-label={nameOf(entry)}
+                  aria-description={line}
+                  onClick={(e) =>
+                    onPick(
+                      entry,
+                      e.currentTarget.querySelector<HTMLElement>('.f-home__name'),
+                      e.ctrlKey || e.metaKey,
+                    )
+                  }
+                  onMouseDown={(e) => {
+                    if (e.button === 1) e.preventDefault()
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) onPick(entry, null, true)
+                  }}
+                  onContextMenu={(e) => {
+                    if (!chat) return
+                    e.preventDefault()
+                    onMenu(
+                      chat,
+                      e.currentTarget,
+                      e.button === 2 ? { x: e.clientX, y: e.clientY } : null,
+                    )
+                  }}
+                >
+                  <span className="f-home__called">
+                    <span className="f-home__name">
+                      {entry.kind === 'start' && <StartMark id={entry.id} />}
+                      {entry.title}
+                    </span>
+                    {i > 0 && chat && <Mark reason={chat.reason} />}
+                  </span>
+                  {chat ? <Facts entry={entry} /> : i > 0 && <Words entry={entry} />}
+                  {i === 0 && (line || (chat && chat.reason !== 'latest')) && (
+                    <span
+                      className="f-home__facts"
+                      style={
+                        waits ? { paddingRight: 24 + (answer ? 2 : 1) * (ACT + ACTS_GAP) } : {}
+                      }
+                    >
+                      {chat && <Mark reason={chat.reason} />}
+                      <Words entry={entry} />
+                    </span>
+                  )}
+                  {waits && !answer && !naming && <OpenIt style={{}} />}
+                </button>
+                {answer && !naming && (
+                  <Answer
+                    key={chat.chat.request}
+                    chat={chat.id}
+                    ask={chat.chat.request!}
+                    style={{}}
+                  />
+                )}
+                {naming && (
+                  <Rename
+                    title={entry.title}
+                    typed={typed}
+                    onDone={(title, byKey) => onRename(entry.id, title, byKey)}
+                  />
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }
+
+const Words = ({ entry }: { entry: HomeEntry }) =>
+  lineOf(entry) ? (
+    <span className="f-home__line">
+      <Said entry={entry} />
+    </span>
+  ) : null

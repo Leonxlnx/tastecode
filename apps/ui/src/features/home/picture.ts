@@ -5,18 +5,18 @@
 import { paintBand, type BandPicture, type PaintBand } from './paint'
 
 /** Two whole pages: the shown one, and its lit bands or the one before it. */
-const KEPT = 12
+const KEPT = 16
 /** A picture of fewer cells than this across is not kept. */
 const SMALL = 70
 const kept = new Map<string, BandPicture>()
 
-const keyOf = ({ inner, outer, innerX, outerX, peak, below, cell, steps }: PaintBand) =>
-  [inner, outer, innerX, outerX, peak, below, cell, steps.join()].join('|')
+const keyOf = ({ inner, outer, peak, below, cell, steps }: PaintBand) =>
+  [inner, outer, peak, below, cell, steps.join()].join('|')
 
 /** `head`: where light stands that runs along the band, if it is one that works (paint.ts). */
 export function pictureOf(band: PaintBand, head: number | null = null): BandPicture {
   // Settings' small pictures are quickly made, and would take the place of the page's own.
-  if (band.outerX < SMALL * band.cell) return paintBand(band, head)
+  if (band.outer < SMALL * band.cell) return paintBand(band, head)
   const key = `${head}|${keyOf(band)}`
   const was = kept.get(key)
   if (was) {
@@ -58,12 +58,11 @@ export function stretchBand(
   cy: number,
 ) {
   const { cell } = was
-  const wide = band.outerX / was.outerX
-  const high = band.outer / was.outer
+  const by = band.outer / was.outer
   const over = Math.ceil(was.outer / cell) * cell
-  style.width = `${Math.ceil(was.outerX / cell) * cell * wide}px`
-  style.height = `${(over + Math.ceil(was.below / cell) * cell) * high}px`
-  style.top = `${cy - over * high}px`
+  style.width = `${over * by}px`
+  style.height = `${(over + Math.ceil(was.below / cell) * cell) * by}px`
+  style.top = `${cy - over * by}px`
 }
 
 /** Runs `work` when the page has a moment, soon at the latest. Answers how to call it off. */

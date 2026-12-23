@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
@@ -7,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { Heading } from '../../Settings'
-import { useBackdrop } from '../backdrop/config'
+import { shownSource, useBackdrop } from '../backdrop/config'
 import { GRADIENT_PICTURES } from '../backdrop/GradientBackdrop'
 import { usePictureUrl } from '../backdrop/PictureBackdrop'
 import { coloursAt, useHomeColours } from './colours'
@@ -23,18 +24,21 @@ import {
 } from './config'
 import { bandPath, homeLayout, quietLayout, type HomeLayout } from './layout'
 import { Light } from './Light'
-import { bandSteps, css, type HomeColours, type Tone } from './palette'
+import { bandSteps, css, rampOf, type HomeColours, type Tone } from './palette'
 import '../../styles/features/home.css'
 
 /** The pictures are the real page's own figure in a window of this size, scaled down. */
 const PAGE = { width: 1600, height: 1000, box: 150 }
 const BANDS = homeLayout({ ...PAGE, count: 5 })
-const QUIET = quietLayout({ ...PAGE, count: 4 })
+const QUIET = quietLayout({ ...PAGE, count: 5 })
 const FLOOR = PAGE.height - BANDS.gap - PAGE.box
-/** A cell there: about three pixels of the picture. */
+/** A cell there, so that it is about three pixels of the picture; in a palette's, which are small,
+    and in a palette's with Quiet's arcs, which are nearer. */
 const CELL = 18
+const SWATCH_CELL = { bands: 28, quiet: 16 }
 /** How long the titles are, of the box's width. */
 const LONG = [0.86, 0.6, 0.72, 0.46, 0.58]
+const LONG_NAME = [0.6, 0.34, 0.42, 0.28, 0.38]
 
 const Box = () => (
   <i
@@ -45,17 +49,19 @@ const Box = () => (
 
 function Figure({
   colours,
-  layout,
-  bare = false,
+  look,
+  cell = CELL,
 }: {
   colours: HomeColours
-  layout: HomeLayout
-  bare?: boolean
+  look: HomeLook
+  cell?: number
 }) {
+  const bare = look === 'quiet'
   const tone: Tone = bare ? 'bare' : 'rest'
+  const layout: HomeLayout = bare ? QUIET : BANDS
   return layout.bands.map((band) => {
     const steps = bandSteps(colours, band.index, tone)
-    const under = band.index ? { ...band, inner: band.inner - 6, innerX: band.innerX - 6 } : band
+    const under = band.index && !bare ? { ...band, inner: band.inner - 6 } : band
     return (
       <span
         key={band.index}
@@ -63,19 +69,17 @@ function Figure({
         style={{
           zIndex: layout.bands.length - band.index,
           clipPath: `path("${bandPath(layout, under, PAGE.height)}")`,
-          background: bare ? undefined : css(steps[0]!),
+          background: bare ? undefined : rampOf(steps[0]!, colours.ground, layout.cx),
         }}
       >
         <Light
           band={{
             inner: band.inner,
             outer: band.outer,
-            innerX: band.innerX,
-            outerX: band.outerX,
-            peak: (bare ? 7.2 : 8.6) - band.index * 0.3,
+            peak: (bare ? 8.6 : 13.4) - band.index * 0.2,
             steps,
             below: PAGE.height - layout.cy,
-            cell: CELL,
+            cell,
           }}
           layout={layout}
         />
@@ -95,7 +99,7 @@ function ChatsPicture() {
   return (
     <Page colours={colours}>
       <span className="f-home-mini__page">
-        <Figure colours={colours} layout={BANDS} />
+        <Figure colours={colours} look="bands" />
         {BANDS.bands.map((band, i) => {
           const high = band.title * 0.5
           return (
@@ -128,19 +132,30 @@ function QuietPicture() {
     <Page colours={colours}>
       {picture && <img src={picture} alt="" draggable={false} />}
       <span className="f-home-mini__page">
-        {source === 'bands' && <Figure colours={colours} layout={QUIET} bare />}
-        {[0, 1, 2, 3].map((i) => (
-          <i
-            key={i}
-            className="f-home-mini__title"
-            style={{
-              left: BANDS.gap,
-              top: FLOOR - 74 - (i ? 28 + i * 44 : 0),
-              width: BANDS.box * [0.62, 0.44, 0.52, 0.36][i]!,
-              height: i ? 14 : 34,
-              opacity: i ? 0.6 : 0.94,
-            }}
-          />
+        {source === 'bands' && <Figure colours={colours} look="quiet" />}
+        {QUIET.bands.map((band, i) => (
+          <Fragment key={band.index}>
+            <i
+              className="f-home-mini__title"
+              style={{
+                left: BANDS.gap + 16,
+                top: band.top + band.height / 2 - (i ? 8 : 30),
+                width: BANDS.box * LONG_NAME[i]!,
+                height: i ? 16 : 38,
+                opacity: i ? 0.62 : 0.94,
+              }}
+            />
+            <i
+              className="f-home-mini__title"
+              style={{
+                left: BANDS.gap + BANDS.box - 56,
+                top: band.top + band.height / 2 - 8,
+                width: 40,
+                height: 16,
+                opacity: 0.3,
+              }}
+            />
+          </Fragment>
         ))}
         <Box />
       </span>
@@ -148,10 +163,11 @@ function QuietPicture() {
   )
 }
 
-/** A palette as its own five bands, drawn in the colours the tile itself wears. */
+/** A palette on the page that is chosen, near its bend, in the colours the tile itself wears. */
 function PalettePicture({ id }: { id: HomePalette }) {
   // The page's own colours, read again when the theme changes: then these have changed too.
   const page = useHomeColours()
+  const look = useHomeLook()
   const tile = useRef<HTMLSpanElement>(null)
   const [colours, setColours] = useState(page)
   useLayoutEffect(() => {
@@ -160,8 +176,8 @@ function PalettePicture({ id }: { id: HomePalette }) {
   return (
     <span ref={tile} data-home={id} className="f-home-mini__swatch" aria-hidden>
       <Page colours={colours}>
-        <span className="f-home-mini__page f-home-mini__page--bend">
-          <Figure colours={colours} layout={BANDS} />
+        <span className="f-home-mini__page f-home-mini__page--bend" data-look={look}>
+          <Figure key={look} colours={colours} look={look} cell={SWATCH_CELL[look]} />
         </span>
       </Page>
     </span>
@@ -239,7 +255,7 @@ function Tiles<Id extends string>({
 export function HomeSetting() {
   const look = useHomeLook()
   const palette = useHomePalette()
-  const { source } = useBackdrop()
+  const source = shownSource(useBackdrop())
   // Behind a wallpaper there is nothing of the page's own colours to see.
   const coloured = look === 'bands' || source === 'bands'
   return (
@@ -261,18 +277,21 @@ export function HomeSetting() {
         </div>
       </div>
       {coloured && (
-        <div className="yl-set__sheet">
-          <div className="yl-set__card yl-bg__card">
-            <Tiles
-              label="Colours"
-              className="f-home-mini__looks f-home-mini__looks--palettes"
-              tiles={HOME_PALETTES}
-              value={palette}
-              onChange={setHomePalette}
-              picture={(id) => <PalettePicture id={id} />}
-            />
+        <>
+          <Heading title="Colours" />
+          <div className="yl-set__sheet">
+            <div className="yl-set__card yl-bg__card">
+              <Tiles
+                label="Colours"
+                className="f-home-mini__looks f-home-mini__looks--palettes"
+                tiles={HOME_PALETTES}
+                value={palette}
+                onChange={setHomePalette}
+                picture={(id) => <PalettePicture id={id} />}
+              />
+            </div>
           </div>
-        </div>
+        </>
       )}
     </>
   )

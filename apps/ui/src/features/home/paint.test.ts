@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   across,
   along,
+  drift,
   ORDER,
   paintBand,
   runner,
@@ -11,7 +12,18 @@ import {
   wayOf,
   type PaintBand,
 } from './paint'
-import { bandSteps, INK, STEPS, toLab, type HomeColours, type Rgb, type Tone } from './palette'
+import {
+  bandSteps,
+  INK,
+  inkOf,
+  rampOf,
+  spreadOf,
+  STEPS,
+  toLab,
+  type HomeColours,
+  type Rgb,
+  type Tone,
+} from './palette'
 
 const DARK: HomeColours = {
   ground: [16, 16, 17],
@@ -68,9 +80,7 @@ const THEMES = [...CSS.matchAll(/([^{}]*\[data-home='(\w+)'\]) \{([^}]*--home-1[
       bands: [a!, b!, c!, d!, e!],
       light: light!,
     }
-    return pale
-      ? ([colours, [22, 12, 32] as Rgb, INK.light] as const)
-      : ([colours, [255, 255, 255] as Rgb, INK.dark] as const)
+    return [colours, inkOf(colours), pale ? INK.light : INK.dark] as const
   },
 )
 const TONES: readonly Tone[] = ['start', 'rest', 'running', 'news', 'waiting']
@@ -130,6 +140,42 @@ describe('a band’s colours', () => {
       }
   })
 
+  it('write with white on dark, and on light with a near black of their own', () => {
+    for (const [{ name }, ink] of THEMES)
+      if (name.endsWith('dark')) expect(ink, name).toEqual([255, 255, 255])
+      else expect(lightness(ink), name).toBeLessThan(0.24)
+  })
+
+  it('never darken a light page: its deepest cell is a colour, not a stain', () => {
+    for (const [colours] of THEMES.filter(([{ name }]) => name.endsWith('light')))
+      for (let index = 0; index < 5; index++)
+        expect(
+          lightness(bandSteps(colours, index, 'news').at(-1)!),
+          `${colours.name} ${index}`,
+        ).toBeGreaterThan(0.45)
+  })
+
+  it('begin a level part a little nearer to the page than it ends', () => {
+    const flat: Rgb = [110, 20, 160]
+    expect(rampOf(flat, [0, 0, 0], 800)).toBe(
+      'linear-gradient(90deg, rgb(100 18 146), rgb(110 20 160) 800px)',
+    )
+  })
+
+  it('are spread over more arcs than there are colours, the ends staying as they are', () => {
+    expect(spreadOf(DARK, 4)).toBe(DARK)
+    const { bands } = spreadOf(DARK, 7)
+    expect(bands).toHaveLength(7)
+    for (const [from, to] of [
+      [0, 0],
+      [6, 4],
+    ] as const)
+      bands[from]!.forEach((v, k) =>
+        expect(Math.abs(v - DARK.bands[to]![k]!)).toBeLessThanOrEqual(1),
+      )
+    expect(new Set(bands.map(String)).size).toBe(7)
+  })
+
   it('leave nothing of a colour on the page where an arc has none of its own', () => {
     for (const [colours] of THEMES)
       expect(contrast(bandSteps(colours, 1, 'bare')[0]!, colours.ground)).toBeLessThan(1.02)
@@ -141,9 +187,7 @@ describe('the light in a band', () => {
   const band: PaintBand = {
     inner: 280,
     outer: 440,
-    innerX: 280,
-    outerX: 440,
-    peak: 8,
+    peak: 12,
     steps,
     below: 300,
     cell: 4,
@@ -196,8 +240,17 @@ describe('the light in a band', () => {
     expect(drawn.every((step) => step === null || step >= 0)).toBe(true)
   })
 
-  it('begins with the flat colour where the words end', () => {
+  it('begins with the flat colour where the words end, along no straight line', () => {
     for (let y = 284; y < 436; y += 4) expect(stepAt(2, y)).toBe(0)
+    // Where the first lit cell of each row is: they are not one under the other.
+    const firsts = []
+    for (let y = 290; y < 400; y += 4)
+      for (let x = 2; x < 300; x += 4)
+        if ((stepAt(x, y) ?? 0) > 0) {
+          firsts.push(x)
+          break
+        }
+    expect(new Set(firsts).size).toBeGreaterThan(firsts.length / 3)
   })
 
   it('falls off across the band alike all along the bend', () => {
@@ -208,19 +261,26 @@ describe('the light in a band', () => {
         const way = along(wayOf(d * Math.sin(angle), d * Math.cos(angle)))
         return mean(p, v) / band.peak / way
       }
-      for (const v of [0.15, 0.4, 0.65, 0.9]) expect(Math.abs(lit(v) - across(v))).toBeLessThan(0.1)
+      for (const v of [0.15, 0.4, 0.65, 0.9])
+        expect(Math.abs(lit(v) - across(v))).toBeLessThan(0.14)
     }
   })
 
-  it('keeps to a band that is thinner beside the box than over it', () => {
-    const thin = paintBand({ ...band, innerX: 100, outerX: 140 })
-    expect(thin.columns).toBe(35)
-    expect(thin.over).toBe(110)
-    const at = (x: number, y: number) =>
-      thin.pixels[((thin.over + Math.floor(-y / 4)) * thin.columns + Math.floor(x / 4)) * 4 + 3]
-    expect(at(120, -100)).toBe(255)
-    expect(at(60, -100)).toBe(0)
-    expect(at(2, 360)).toBe(255)
+  it('mixes more than two steps where it is full, so its cells are seen in every tone', () => {
+    const angle = 0.6 * (Math.PI / 2)
+    const seen = new Set<number | null>()
+    for (let i = -4; i < 4; i++)
+      for (let j = -4; j < 4; j++)
+        seen.add(stepAt(310 * Math.sin(angle) + i * 4, 310 * Math.cos(angle) + j * 4))
+    expect(seen.size).toBeGreaterThanOrEqual(4)
+  })
+
+  it('has no pattern in its unevenness that could be seen as a stripe', () => {
+    const line = Array.from({ length: 200 }, (_, i) => drift(i / 7.3, 0.4))
+    expect(Math.max(...line)).toBeLessThanOrEqual(1)
+    expect(Math.min(...line)).toBeGreaterThanOrEqual(-1)
+    line.slice(1).forEach((v, i) => expect(Math.abs(v - line[i]!)).toBeLessThan(0.45))
+    expect(drift(3.2, 5.1)).toBe(drift(3.2, 5.1))
   })
 
   it('gathers in no corner: the smallest bend is still dim where it begins', () => {
@@ -236,23 +296,27 @@ describe('the light in a band', () => {
     expect(along(1.8)).toBeLessThan(along(1.2))
   })
 
-  it('runs along a working band with a sharp front and a tail behind it', () => {
+  it('runs along a working band as a soft swell, that has no front', () => {
     expect(running(0.6, 0.6)).toBe(1)
-    expect(running(0.7, 0.6)).toBe(0)
-    expect(running(0.4, 0.6)).toBeGreaterThan(0.2)
-    expect(running(0.1, 0.6)).toBe(0)
+    let last = running(0.05, 0.6)
+    for (let p = 0.05; p < 1.4; p += 0.01) {
+      const now = running(p, 0.6)
+      expect(Math.abs(now - last)).toBeLessThan(0.08)
+      last = now
+    }
+    expect(running(1.3, 0.6)).toBe(0)
   })
 
   it('comes up out of the flat colour, wherever its head is', () => {
     for (let head = -0.1; head < 1; head += 0.05) {
       expect(running(0, head)).toBe(0)
-      expect(running(0.03, head)).toBeLessThan(0.05)
+      expect(running(0.09, head)).toBeLessThan(0.05)
     }
   })
 
   it('draws a moment of it the same way, all at once or one after the other', () => {
     const pictureAt = runner(band)
-    const first = pictureAt(0.2)
+    const first = pictureAt(1.1)
     const still = pictureAt(RUN_STILL)
     expect(still.pixels).toEqual(paintBand(band, RUN_STILL).pixels)
     expect(first.pixels).not.toEqual(still.pixels)

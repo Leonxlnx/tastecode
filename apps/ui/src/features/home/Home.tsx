@@ -2,7 +2,7 @@
  * New chat: the chat box low on the left and, around it, the chats that matter now, each on a band
  * that runs under its title, turns past the box and goes down beside it. The words are real
  * buttons; the light in the bands is drawn (paint.ts). Quiet (Settings › Appearance) is the same
- * figure turned down: a short list over the box and two arcs of light around both, or a wallpaper.
+ * figure turned down: a list over the box and a thin arc of light for each chat, or a wallpaper.
  *
  * The box is the page's own chat box, not a part of this: this measures it and says where it stands
  * (`--home-gap`, `--home-box` on the page; styles/features/home.css).
@@ -15,7 +15,7 @@ import { NO_FOLDER } from '../../places'
 import { askSettings } from '../../settingsAsk'
 import { openFolder, useWorkspace } from '../../workspace'
 import { useBackdropAwake } from '../backdrop/awake'
-import { useBackdrop } from '../backdrop/config'
+import { isWallpaper, shownSource, useBackdrop } from '../backdrop/config'
 import { HomeBackdrop } from '../backdrop/home'
 import { askChatMenu } from '../sidebar/menuAsk'
 import { backToBox, boxLeaves, boxOn } from './bar'
@@ -24,8 +24,8 @@ import { useHomeColours } from './colours'
 import { rememberCount, rememberedCount, useHomeLook } from './config'
 import { useHomeEntries, type HomeEntry } from './data'
 import { carryOff, flyTitle, homeLeaves } from './flight'
-import { homeLayout, MOST, quietLayout, roomFor } from './layout'
-import { QuietArcs, QuietList } from './QuietList'
+import { homeLayout, MOST, QUIET_MOST, quietLayout, roomFor } from './layout'
+import { Quiet } from './QuietList'
 import { forgetWidths, HOME_WORDS, titleFont, type StartId } from './words'
 import '../../styles/features/home.css'
 
@@ -38,7 +38,7 @@ const FIELD = 66
 interface Place {
   width: number
   height: number
-  /** The chat box's height at rest. */
+  /** The chat box's height at rest: empty, its controls on one line. */
   rest: number
   /** How much higher the box is now than at rest, and how far its notes reach over it. */
   grown: number
@@ -49,13 +49,26 @@ interface Place {
   family: string
 }
 
+/** How much higher the box's row of controls is than one line of them. */
+function linesOver(box: HTMLElement): number {
+  const row = box.querySelector<HTMLElement>('.yl-chat__row')
+  if (!row) return 0
+  const items = [...row.children].filter((one): one is HTMLElement => one instanceof HTMLElement)
+  const line = Math.max(0, ...items.map((one) => one.offsetHeight))
+  const { paddingTop, paddingBottom } = getComputedStyle(row)
+  const least = line + (parseFloat(paddingTop) || 0) + (parseFloat(paddingBottom) || 0)
+  return line ? Math.max(0, row.offsetHeight - least) : 0
+}
+
 function measure(section: HTMLElement): Place | null {
   const page = section.parentElement
   const box = boxOn(page)
   if (!page || !box || page.clientWidth === 0) return null
   const field = box.querySelector<HTMLElement>('.yl-chat__field')
   const least = (field && parseFloat(getComputedStyle(field).minHeight)) || FIELD
-  const grown = field ? Math.max(0, field.offsetHeight - least) : 0
+  // A narrow box has its controls on two lines. That is growth too, never its size at rest: the
+  // box's width is made from that size, and the two would chase each other for ever.
+  const grown = (field ? Math.max(0, field.offsetHeight - least) : 0) + linesOver(box)
   let over = 0
   for (const note of box.querySelectorAll<HTMLElement>('.yl-chat__note, .yl-chat__top'))
     over = Math.max(over, -note.offsetTop)
@@ -177,13 +190,25 @@ const HOLD_MS = 2500
 
 /** Somebody is about to pick a chat: the pointer moved over them just now, or the focus is among
     them. The two are apart: a pointer that comes to rest does not end what the focus holds. */
-function useHold() {
+function useHold(section: { current: HTMLElement | null }, on: boolean) {
   const [pointer, setPointer] = useState(false)
-  const [focus, setFocus] = useState(false)
+  /** Which of them has the focus, from the nearest one. */
+  const [focus, setFocus] = useState<number | null>(null)
   const timer = useRef(0)
   useEffect(() => () => clearTimeout(timer.current), [])
+  // What had the focus is gone (a chat put away, an ask answered), and says nothing when it goes.
+  // The chat that has its place now takes it, so the keys go on from there; else the chat box.
+  useLayoutEffect(() => {
+    const el = section.current
+    if (focus === null || !el || el.contains(document.activeElement)) return
+    setFocus(null)
+    if (!on || document.activeElement !== document.body) return
+    const items = [...el.querySelectorAll<HTMLElement>('li:not([inert]) > [data-home-item]')]
+    if (items.length) items[Math.min(focus, items.length - 1)]!.focus({ preventScroll: true })
+    else backToBox(el)
+  })
   return {
-    held: pointer || focus,
+    held: pointer || focus !== null,
     setFocus,
     pointerMoves: () => {
       clearTimeout(timer.current)
@@ -210,15 +235,21 @@ export function Home({
 }) {
   const section = useRef<HTMLElement>(null)
   const look = useHomeLook()
-  const { source } = useBackdrop()
+  const source = shownSource(useBackdrop())
   const colours = useHomeColours()
   const { place, sliding } = usePlace(section, on)
   const lettered = useTitleFont(place?.family)
-  const { held, setFocus, pointerMoves, pointerLeaves } = useHold()
+  const { held, setFocus, pointerMoves, pointerLeaves } = useHold(section, on)
   const [renaming, setRenaming] = useState<string | null>(null)
+  /** What the field a chat is renamed in says now. */
+  const typed = useRef<string | null>(null)
+  /** The keys were used last: only what has the focus is lit, not also what the pointer is on. */
+  const [keys, setKeys] = useState(false)
   const [menu, setMenu] = useState<string | null>(null)
   const busy = renaming !== null || menu !== null
-  const { known, entries } = useHomeEntries(on, held || busy, MOST)
+  const quiet = look === 'quiet'
+  const wallpaper = isWallpaper(source)
+  const { known, entries } = useHomeEntries(on, held || busy, quiet ? QUIET_MOST : MOST)
   const { project } = useWorkspace()
   const [guess] = useState(() => rememberedCount() ?? 3)
   const [arrive] = useState(() => !arrived && !reducedMotion())
@@ -227,24 +258,19 @@ export function Home({
   const painted = usePainted(arrive)
   const works = entries.some((one) => one.kind === 'chat' && one.reason === 'running')
   const live = useBackdropAwake(on && works)
-  const quiet = look === 'quiet'
-  const wallpaper = source !== 'bands' && source !== 'off'
-
-  // The chat being renamed is gone: so is its field, which cannot say so itself.
-  if (renaming !== null && known && !entries.some((one) => one.id === renaming)) setRenaming(null)
-
   const count = known ? entries.length : guess
   const width = place?.width ?? 0
   const height = place?.height ?? 0
   const rest = place?.rest ?? 0
   const scale = place?.scale ?? 1
   const space = { width, height, box: rest, count, scale }
-  // The bands make room for a box that grew, once it has used up the space over it, and for a note.
+  // The bands go up for a box that grew, once it has used up the space over it, and for a note.
   const grown = place?.grown ?? 0
   const over = place?.over ?? 0
-  const still = homeLayout(space)
-  const lift = roomFor(grown, over, still.gap)
-  const layout = lift ? homeLayout({ ...space, grown: lift }) : still
+  const layout = quiet ? null : homeLayout(space)
+  const calm = quiet ? quietLayout(space) : null
+  const { gap, box, cx, cy, bands } = (layout ?? calm)!
+  const lift = roomFor(grown, over, gap)
   const cell = Math.max(1, Math.round((width < 760 ? 3 : width < 2100 ? 4 : 5) * scale)) / scale
 
   useEffect(() => {
@@ -255,9 +281,18 @@ export function Home({
     if (known) rememberCount(entries.length)
   }, [known, entries.length])
 
+  // The chat being renamed has no band any more, and its field went with it, saying nothing: it is
+  // gone, or the window has become too low for it. What was typed by then holds.
+  const named = renaming !== null && entries.findIndex((one) => one.id === renaming)
+  useEffect(() => {
+    if (named === false || !known || !width || (named >= 0 && named < bands.length)) return
+    const name = typed.current?.trim()
+    if (named >= 0 && name) renameChat(renaming!, name)
+    typed.current = null
+    setRenaming(null)
+  }, [named, known, width, bands.length, renaming])
+
   // Where the chat box stands: said on the page, which the box and this share.
-  const { gap, box, cx } = still
-  const { cy } = layout
   useLayoutEffect(() => {
     const page = section.current?.parentElement
     if (!page || !width) return
@@ -266,14 +301,14 @@ export function Home({
     page.style.setProperty('--home-over', `${rest + grown + over}px`)
   }, [width, gap, box, rest, grown, over])
 
-  const bend = useRef({ x: 0, y: 0 })
+  const leaving = useRef({ x: 0, y: 0, cell, ground: colours.ground })
   useLayoutEffect(() => {
-    bend.current = { x: cx, y: cy }
-  }, [cx, cy])
+    leaving.current = { x: cx, y: cy - lift, cell, ground: colours.ground }
+  }, [cx, cy, lift, cell, colours.ground])
   useLayoutEffect(() => {
     const el = section.current
     return () => {
-      if (el) carryOff(el, bend.current)
+      if (el) carryOff(el, leaving.current)
     }
   }, [])
 
@@ -308,7 +343,11 @@ export function Home({
       back: button,
       fromKeys: !point,
       point,
-      onRename: () => setRenaming(entry.id),
+      onRename: () => {
+        typed.current = null
+        setRenaming(entry.id)
+      },
+      onOpened: () => onOpen(entry.id, true),
       onClose: () => setMenu((was) => (was === entry.id ? null : was)),
     })
     if (asked) setMenu(entry.id)
@@ -316,6 +355,7 @@ export function Home({
 
   const rename = (id: string, title: string | null, byKey: boolean) => {
     if (title) renameChat(id, title)
+    typed.current = null
     setRenaming(null)
     // Ended with the pointer, the focus is where the person put it: often in the chat box.
     if (!byKey) return
@@ -324,7 +364,21 @@ export function Home({
   }
 
   const shown = known && lettered ? entries : null
-  const calm = quiet ? quietLayout(space) : null
+  const same = {
+    entries: shown,
+    lift,
+    height,
+    colours,
+    cell,
+    idle: first,
+    sliding,
+    renaming,
+    typed,
+    menu,
+    onRename: rename,
+    onPick: pick,
+    onMenu: openMenu,
+  }
   return (
     <>
       {quiet && wallpaper && <HomeBackdrop />}
@@ -336,58 +390,31 @@ export function Home({
         data-arrive={arrive || undefined}
         data-live={live || undefined}
         data-busy={busy || undefined}
+        data-keys={keys || undefined}
         data-folder={project === NO_FOLDER.id ? undefined : ''}
         aria-label={
           entries.some((one) => one.kind === 'chat') ? HOME_WORDS.list : HOME_WORDS.starts
         }
-        onPointerMove={pointerMoves}
+        onPointerMove={() => {
+          pointerMoves()
+          setKeys(false)
+        }}
         onPointerLeave={pointerLeaves}
-        onFocus={() => setFocus(true)}
+        onKeyDownCapture={() => setKeys(true)}
+        onFocus={(e) => {
+          const row = e.target.closest('li')
+          setFocus(row ? [...row.parentElement!.children].indexOf(row) : 0)
+        }}
         onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget)) setFocus(false)
+          if (!e.currentTarget.contains(e.relatedTarget)) setFocus(null)
         }}
       >
         <h1 className="yl-sr">{HOME_WORDS.title}</h1>
-        {place && painted && calm && source === 'bands' && (
-          <QuietArcs
-            layout={calm}
-            height={height}
-            colours={colours}
-            cell={cell}
-            idle={first}
-            sliding={sliding}
-          />
-        )}
         {place && painted && calm && (
-          <QuietList
-            entries={shown}
-            rows={calm.rows}
-            card={wallpaper}
-            renaming={renaming}
-            menu={menu}
-            onRename={rename}
-            onPick={pick}
-            onMenu={openMenu}
-          />
+          <Quiet {...same} layout={calm} arcs={source === 'bands'} card={wallpaper} />
         )}
-        {place && painted && !calm && (
-          <Bands
-            entries={shown}
-            layout={layout}
-            height={height}
-            colours={colours}
-            cell={cell}
-            family={place.family}
-            idle={first}
-            still={!on}
-            sliding={sliding}
-            live={live}
-            renaming={renaming}
-            menu={menu}
-            onRename={rename}
-            onPick={pick}
-            onMenu={openMenu}
-          />
+        {place && painted && layout && (
+          <Bands {...same} layout={layout} family={place.family} still={!on} live={live} />
         )}
       </section>
     </>

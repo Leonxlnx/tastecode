@@ -1,15 +1,18 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { reducedMotion } from '../../pages/motion'
 import { Tip } from '../../Tip'
+import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
 import type { HomeEntry } from './data'
-import { Facts, lineOf, Mark, nameOf, Said, SmallLine, StartMark } from './entry'
+import { lineOf, nameOf, Said, SmallLine, StartMark } from './entry'
 import { onListKey } from './keys'
 import {
   bandPath,
   fitTitle,
   hasRoom,
+  META_LINE,
   metaGap,
-  sayFor,
+  ringPath,
+  SAY_GAP,
   trackingOf,
   wordsHeight,
   TITLE_LINE,
@@ -20,18 +23,29 @@ import {
 import { Light } from './Light'
 import { wantsYou } from './order'
 import type { PaintBand } from './paint'
-import { bandSteps, css, INK, isDark, STEPS, type HomeColours, type Tone } from './palette'
+import {
+  bandSteps,
+  css,
+  INK,
+  inkOf,
+  isDark,
+  rampOf,
+  STEPS,
+  type HomeColours,
+  type Tone,
+} from './palette'
 import { Rename } from './Rename'
-import { measureTitle } from './words'
+import { ASK_WORDS, measureTitle, REASON_WORDS } from './words'
 
 /** How far a band is drawn below the page's edge: its foot is never seen, also as it opens. */
 export const BELOW = 96
 /** The most light each band gets, from the one at the chat box outwards. */
-const PEAKS = [7.9, 8.7, 8.5, 8.1, 7.7] as const
+const PEAKS = [12.6, 13.9, 13.6, 13, 12.3] as const
 const GLIDE = 'cubic-bezier(0.25, 1, 0.5, 1)'
-/** A rename field stands this far out around the title, which stays where it was. */
-const FIELD = 12
-const FIELD_OVER = 8
+/** The outline of the focus, this far inside its band. */
+const RING = 5
+/** Less of a band than this over the page's top edge, and its words have gone out over it. */
+const TOP = 10
 
 /** What a band's colour says of what is on it (palette.ts). */
 export function toneOf(entry: HomeEntry | undefined, chats: boolean, first = false): Tone {
@@ -43,9 +57,43 @@ export function toneOf(entry: HomeEntry | undefined, chats: boolean, first = fal
 }
 
 function peakOf(index: number, entry: HomeEntry | undefined, tone: Tone): number {
-  const peak = PEAKS[index] ?? 7.7
-  if (tone === 'waiting') return peak + 1
+  const peak = PEAKS[index] ?? 12.3
+  if (tone === 'waiting') return peak + 1.6
   return tone === 'start' || (entry?.kind === 'chat' && entry.away) ? peak * 0.82 : peak
+}
+
+/**
+ * How much of its band's title size a title has. What waits for you is the largest thing on the
+ * page, what has news comes next, and what is only there stands back: the first band says with its
+ * size whether you are needed, before a word is read.
+ */
+export function shareOf(index: number, entry: HomeEntry, chats: boolean): number {
+  if (index > 1) return 1
+  if (entry.kind === 'start') return index ? 0.75 : 1
+  if (entry.reason === 'waiting') return 1
+  const wants = wantsYou(entry.reason)
+  return index ? (wants ? 1 : 0.88) : wants ? 0.88 : chats ? 0.76 : 1
+}
+
+/** Room for the buttons of a chat that waits, at the end of its small print. */
+const actsRoom = (acts: number) => acts * ACT + (acts - 1) * ACTS_GAP + 24
+
+/** Whether all a chat asks for is seen: it is allowed right there only then. By the widths of the
+    faces small print and commands are set in, a little generously. */
+export function seesAll(
+  entry: Extract<HomeEntry, { kind: 'chat' }>,
+  { meta, say, room }: { meta: number; say: boolean; room: number },
+): boolean {
+  const { line = '', folder = '' } = entry.chat
+  const letters = (text: string) => text.length * 0.56 * meta
+  const facts = say
+    ? 0
+    : 30 +
+      letters(REASON_WORDS[entry.reason]) +
+      Math.min(14 * meta, letters(folder)) +
+      4 * meta +
+      36
+  return facts + letters(`${ASK_WORDS.approval} `) + line.length * 0.6 * meta + 18 <= room
 }
 
 interface Placed {
@@ -55,17 +103,19 @@ interface Placed {
   fit: TitleFit
   /** The first letter's own space on its left, in px. */
   side: number
+  /** The buttons it has: Allow and Deny, or Open. */
+  acts: 0 | 1 | 2
+  /** Its band has gone up over the page's top edge, and its words with it. */
+  gone: boolean
 }
 
 const wordsOf = (root: HTMLElement, index: number) =>
   root.querySelector<HTMLElement>(`[data-slot="${index}"] > .f-home__words`)
 
-/** How high the bands stand on the page's left edge, from the box to the last one. */
-const spanOf = ({ bands }: HomeLayout) => (bands.length ? bands.at(-1)!.outer - bands[0]!.inner : 0)
-
 export function Bands({
   entries,
   layout,
+  lift,
   height,
   colours,
   cell,
@@ -75,6 +125,7 @@ export function Bands({
   sliding,
   live,
   renaming,
+  typed,
   menu,
   onRename,
   onPick,
@@ -83,6 +134,8 @@ export function Bands({
   /** None while the server has not said which chats there are: bands without words. */
   entries: readonly HomeEntry[] | null
   layout: HomeLayout
+  /** How far the bands have gone up, to make room for a chat box that grew. */
+  lift: number
   height: number
   colours: HomeColours
   cell: number
@@ -97,6 +150,8 @@ export function Bands({
   /** Light may run along the band of a chat that works. */
   live: boolean
   renaming: string | null
+  /** What its field says now. */
+  typed: { current: string | null }
   /** The chat whose menu is open. */
   menu: string | null
   onRename: (id: string, title: string | null, byKey: boolean) => void
@@ -110,36 +165,51 @@ export function Bands({
   const stage = useRef<HTMLDivElement>(null)
   // The lit pictures wait for the first sign that somebody is about to use the page.
   const [warm, setWarm] = useState(false)
-  const foot = height + BELOW
+  // Bands that go up need more of their way down: in large pieces, so they are seldom drawn again.
+  const foot = height + BELOW + Math.ceil(lift / 396) * 396
   const ink = INK[isDark(colours.ground) ? 'dark' : 'light']
   const chats = !!entries?.some((one) => one.kind === 'chat')
 
   const pictureFor = (band: HomeBand, tone: Tone, lit = false): PaintBand => ({
     inner: band.inner,
     outer: band.outer,
-    innerX: band.innerX,
-    outerX: band.outerX,
-    peak: Math.min(STEPS, peakOf(band.index, entries?.[band.index], tone) + (lit ? 1.2 : 0)),
+    peak: Math.min(STEPS, peakOf(band.index, entries?.[band.index], tone) + (lit ? 1.9 : 0)),
     steps: bandSteps(colours, band.index, tone, lit),
     below: foot - layout.cy,
     cell,
   })
+  const flat = (picture: PaintBand) => rampOf(picture.steps[0]!, colours.ground, layout.cx)
 
   const placed: Placed[] = (entries ?? []).slice(0, layout.bands.length).map((entry, i) => {
-    const band = layout.bands[i]!
+    const slot = layout.bands[i]!
+    const band = { ...slot, title: Math.round(slot.title * shareOf(i, entry, chats)) }
     const title = measureTitle(entry.title, family)
-    const sign = entry.kind === 'start' ? 0.8 : 0
+    const sign = entry.kind === 'start' ? 1.02 : 0
     const fit = fitTitle(band, { ...title, width: title.width + sign })
-    // Its line of its own is for what was said: without that, its words stand closer together. A
-    // chat that wants you has one also where the others do not, if its band is high enough: what it
-    // asks is not to be cut for the name of its folder.
+    // Its line of its own is for words: without any, title and facts stand closer together. A chat
+    // that wants you has one also where the others do not, if its band is high enough.
     if (entry.kind === 'start' || !lineOf(entry)) fit.say = false
     else if (wantsYou(entry.reason)) fit.say ||= hasRoom(band, fit, true)
-    return { entry, band, fit, tone: toneOf(entry, chats, i === 0), side: sign ? 0.03 : title.side }
+    let acts: Placed['acts'] = 0
+    if (entry.kind === 'chat' && entry.reason === 'waiting') {
+      const here = { meta: band.meta, say: fit.say, room: layout.box - actsRoom(2) }
+      acts = entry.chat.request && seesAll(entry, here) ? 2 : 1
+    }
+    return {
+      entry,
+      band,
+      fit,
+      acts,
+      tone: toneOf(entry, chats, i === 0),
+      side: sign ? 0.03 : title.side,
+      gone:
+        band.top - lift + (band.height - wordsHeight(fit.size, band.meta, fit.lines, fit.say)) / 2 <
+        TOP,
+    }
   })
 
-  /* A chat that takes another band goes there, and when the chat box needs the room the bands move
-     up together: the drawing as one piece, the words each from where they were. */
+  /* A chat that takes another band goes there: its words from where they were. When there are more
+     or fewer bands than before, all of them open again from the bend. */
   const was = useRef<{
     layout: HomeLayout
     height: number
@@ -158,31 +228,25 @@ export function Bands({
     if (!root?.animate || !before) return
     // Another size of window is no movement: everything is simply where it belongs.
     const same =
-      before.height === height && before.layout.cx === layout.cx && before.layout.gap === layout.gap
+      before.height === height && before.layout.box === layout.box && before.layout.cy === layout.cy
     if (!same || still || reducedMotion()) return
-    const grew = before.layout.cy !== layout.cy
-    const timing = { duration: grew ? 320 : 560, easing: GLIDE }
-    const moves: Animation[] = []
-    if (grew && layout.bands.length)
+    const timing = { duration: 560, easing: GLIDE }
+    const [old, now] = [before.layout.bands.length, layout.bands.length]
+    if (old && now && old !== now)
       root
         .querySelector('.f-home__sky')!
-        .animate(
-          [
-            { transform: `scaleY(${spanOf(before.layout) / spanOf(layout)})` },
-            { transform: 'none' },
-          ],
-          timing,
-        )
+        .animate([{ scale: 0.97, opacity: 0.4 }, { scale: 1 }], { ...timing, duration: 420 })
+    const moves: Animation[] = []
     for (const { entry, band, fit } of placed) {
       const from = before.places.get(entry.id)
-      const old = from && before.layout.bands[from.slot]
+      const slot = from && before.layout.bands[from.slot]
       const words = wordsOf(root, band.index)
       if (!words) continue
-      if (!old) {
+      if (!slot) {
         words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' })
         continue
       }
-      const y = old.top + old.height / 2 - (band.top + band.height / 2)
+      const y = slot.top + slot.height / 2 - (band.top + band.height / 2)
       const scale = from.size / fit.size
       if (Math.abs(y) < 1 && Math.abs(scale - 1) < 0.01) continue
       moves.push(
@@ -204,36 +268,37 @@ export function Bands({
     <div
       ref={stage}
       className="f-home__stage"
-      style={{ height: foot, '--f-small': ink.small, '--f-loud': ink.loud } as CSSProperties}
+      style={
+        {
+          height: foot,
+          transform: lift ? `translateY(${-lift}px)` : undefined,
+          '--f-bend': `${layout.cx}px ${layout.cy}px`,
+          '--f-ink': inkOf(colours).join(' '),
+          '--f-small': ink.small,
+          '--f-loud': ink.loud,
+        } as CSSProperties
+      }
       onPointerEnter={() => setWarm(true)}
       onFocus={() => setWarm(true)}
     >
-      <div
-        className="f-home__sky"
-        style={
-          {
-            '--f-bend': `${layout.cx}px ${layout.cy}px`,
-            transformOrigin: `0 ${layout.gap}px`,
-          } as CSSProperties
-        }
-        aria-hidden
-      >
+      <div className="f-home__sky" aria-hidden>
         {layout.bands.map((band) => {
-          const tone = toneOf(entries?.[band.index], chats, band.index === 0)
+          const entry = entries?.[band.index]
+          const tone = toneOf(entry, chats, band.index === 0)
           const picture = pictureFor(band, tone)
           // Each band reaches a pixel under the next one in, so no ground shows between them.
-          const under = band.index
-            ? { ...band, inner: band.inner - 1, innerX: band.innerX - 1 }
-            : band
+          const under = band.index ? { ...band, inner: band.inner - 1 } : band
           return (
             <div
               key={band.index}
               className="f-home__shape"
               data-tone={tone}
+              data-active={(entry && (entry.id === menu || entry.id === renaming)) || undefined}
               style={{
                 zIndex: layout.bands.length - band.index,
                 clipPath: `path("${bandPath(layout, under, foot)}")`,
-                background: css(picture.steps[0]!),
+                backgroundColor: css(picture.steps[0]!),
+                backgroundImage: flat(picture),
               }}
             >
               <Light
@@ -249,7 +314,7 @@ export function Bands({
         })}
       </div>
       <ul className="f-home__list" aria-busy={!entries || undefined} onKeyDown={onListKey}>
-        {placed.map(({ entry, band, fit, tone, side }) => {
+        {placed.map(({ entry, band, fit, tone, side, acts, gone }) => {
           const chat = entry.kind === 'chat' ? entry : null
           const naming = entry.id === renaming
           const line = lineOf(entry)
@@ -265,11 +330,22 @@ export function Bands({
           const out = -Math.max(0, Math.round(side * fit.size - 1))
           // Capitals begin a good deal below their line's top, the small line ends close to its
           // own: the block goes up by the difference, so it looks to be in the middle.
-          const lift = Math.max(0, Math.round(fit.size * 0.15 - 3))
+          const up = Math.max(0, Math.round(fit.size * 0.15 - 3))
           const words = wordsHeight(fit.size, band.meta, fit.lines, fit.say)
-          const lit = warm && !still ? pictureFor(band, tone, true) : null
+          const top = band.top + (band.height - words) / 2 - up
+          // The buttons end where the chat box does, level with the small print.
+          const small = band.meta * META_LINE * (fit.say ? 2 : 1) + (fit.say ? SAY_GAP : 0)
+          const actsAt: CSSProperties = {
+            left: layout.gap,
+            top: top + words - small / 2,
+            width: layout.box,
+          }
+          const print: CSSProperties = {
+            maxWidth: Math.min(band.column, layout.box) - (acts ? actsRoom(acts) : 0),
+          }
+          const lit = warm && !still && !gone ? pictureFor(band, tone, true) : null
           return (
-            <li key={entry.id}>
+            <li key={entry.id} inert={gone} data-gone={gone || undefined}>
               <button
                 type="button"
                 className="f-home__chat"
@@ -318,7 +394,7 @@ export function Bands({
                 {lit && (
                   <span
                     className="f-home__lit"
-                    style={{ background: css(lit.steps[0]!) }}
+                    style={{ backgroundColor: css(lit.steps[0]!), backgroundImage: flat(lit) }}
                     aria-hidden
                   >
                     <Light
@@ -331,11 +407,9 @@ export function Bands({
                     />
                   </span>
                 )}
-                <span
-                  className="f-home__bar"
-                  style={{ top: band.top, height: band.height }}
-                  aria-hidden
-                />
+                <svg className="f-home__ring" aria-hidden>
+                  <path d={ringPath(layout, band, foot, RING)} />
+                </svg>
                 <span
                   className="f-home__words yl-tipped"
                   style={{
@@ -343,7 +417,7 @@ export function Bands({
                     top: band.top,
                     width: band.column,
                     height: band.height,
-                    paddingBottom: 2 * lift,
+                    paddingBottom: 2 * up,
                     fontSize: band.meta,
                   }}
                 >
@@ -361,35 +435,45 @@ export function Bands({
                     {entry.kind === 'start' && <StartMark id={entry.id} />}
                     {entry.title}
                   </span>
+                  {/* The small print is as wide as the box: small letters do not run into the light. */}
+                  <span
+                    className="f-home__meta"
+                    // A way to begin has its sign before its name: its line stands under the name.
+                    style={entry.kind === 'start' ? { ...print, marginLeft: fit.size } : print}
+                  >
+                    <SmallLine entry={entry} said={!fit.say} />
+                  </span>
                   {fit.say && (
-                    <span
-                      className="f-home__say"
-                      style={{ fontSize: sayFor(band.meta), maxWidth: layout.box }}
-                    >
-                      {chat && <Mark reason={chat.reason} />}
+                    <span className="f-home__say" style={print}>
                       <span className="f-home__line">
                         <Said entry={entry} />
                       </span>
                     </span>
                   )}
-                  {/* The small lines are as wide as the box: small letters do not run into the light. */}
-                  <span className="f-home__meta" style={{ maxWidth: layout.box }}>
-                    {fit.say ? <Facts entry={entry} /> : <SmallLine entry={entry} />}
-                  </span>
                   {fit.cut && <Tip label={entry.title} above wide />}
                 </span>
+                {acts === 1 && <OpenIt style={actsAt} />}
               </button>
+              {acts === 2 && !naming && (
+                <Answer
+                  key={chat!.chat.request}
+                  chat={entry.id}
+                  ask={chat!.chat.request!}
+                  style={actsAt}
+                />
+              )}
               {naming && (
                 <Rename
                   title={entry.title}
+                  type={type}
+                  meta={band.meta}
+                  typed={typed}
                   style={{
-                    ...type,
-                    // Around the title, which stays where it was.
-                    paddingBlock: FIELD_OVER,
-                    left: layout.gap - FIELD,
-                    top: band.top + (band.height - words) / 2 - lift - FIELD_OVER,
-                    width: Math.min(band.column, layout.box) + 2 * FIELD,
-                    paddingInline: `${FIELD + out}px ${FIELD}px`,
+                    // Right around the title, which stays where it was; as wide as the chat box.
+                    left: layout.gap,
+                    width: layout.box,
+                    top: top - Math.round(lineHeight * 0.1),
+                    height: Math.round(lineHeight * 1.2),
                   }}
                   onDone={(title, byKey) => onRename(entry.id, title, byKey)}
                 />

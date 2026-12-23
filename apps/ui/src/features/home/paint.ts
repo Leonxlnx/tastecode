@@ -2,9 +2,9 @@
  * The light in New chat's bands, drawn with one material: square cells in an ordered dither, on one
  * grid across every band. A band's level part is a flat colour (Bands.tsx); this is what lies right
  * of the bend's centre: its quarter circle and its way down. Light falls on a band's inner edge and
- * thins out across it, equally thick all along the curve; it starts past the words' column, is
- * fullest in the bend and fades towards the page's foot. It never goes below the flat colour, so an
- * edge has no specks.
+ * thins out across it, equally thick all along the curve; it begins past the words' column along a
+ * loose ray from the centre, is fullest in the bend and fades towards the page's foot. It never goes
+ * below the flat colour, so an edge has no specks.
  *
  * Pure: geometry and colours in, one pixel per cell out. The page scales the picture up unsmoothed
  * and cuts it with the band's own path, so the cells and the edges are sharp on every screen and a
@@ -13,11 +13,9 @@
 import { STEPS, type Rgb } from './palette'
 
 export interface PaintBand {
-  /** Its edges, from the centre of the bend, in CSS pixels: over it, and beside it. */
+  /** Its edges, as distances from the centre of the bend, in CSS pixels. */
   inner: number
   outer: number
-  innerX: number
-  outerX: number
   /** The most steps its light reaches (palette.ts, of STEPS). */
   peak: number
   /** Its colours by step (palette.ts, bandSteps); the first is its flat colour. */
@@ -55,6 +53,22 @@ const smooth = (t: number) => {
   return u * u * (3 - 2 * u)
 }
 
+/** A number from 0 to 1 for a place on a grid, always the same one. */
+function chance(x: number, y: number): number {
+  let n = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1)
+  n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d)
+  n = Math.imul(n ^ (n >>> 12), 0x297a2d39)
+  return ((n ^ (n >>> 15)) >>> 0) / 4294967296
+}
+
+/** Slow, soft unevenness, -1 to 1: `chance` at whole places, smooth between them. */
+export function drift(x: number, y: number): number {
+  const [left, top] = [Math.floor(x), Math.floor(y)]
+  const [across, down] = [smooth(x - left), smooth(y - top)]
+  const row = (at: number) => chance(left, at) * (1 - across) + chance(left + 1, at) * across
+  return (row(top) * (1 - down) + row(top + 1) * down) * 2 - 1
+}
+
 /**
  * The light's way along a band is counted from this far below the bend's centre, so that it sweeps
  * into the innermost bend, small as it is, as it does into the wide ones, and gathers in no corner.
@@ -67,30 +81,46 @@ const DOWN = 460
 export const wayOf = (dx: number, dy: number) =>
   dy + PIVOT > 0 ? Math.atan2(dx, dy + PIVOT) / (Math.PI / 2) : 1 - (dy + PIVOT) / DOWN
 
+/** Where the first cells of the light are: past the end of the words, on every band. */
+const START = 0.09
+/** How far apart the first cells of two rows may be, so no edge of dots stands there. */
+const LOOSE = 0.09
+
 /** How much of its light a band has along the way: 0 at the bend's start, 1 past its middle, and
     most of it still on the way down, so the light has the band's shape and is no spot in it. */
 export function along(p: number): number {
-  if (p <= 0) return 0
-  return smooth(p / 0.58) * (1 - 0.55 * smooth((p - 0.7) / 1.1))
+  if (p <= START) return 0
+  return smooth((p - START) / 0.52) * (1 - 0.55 * smooth((p - 0.7) / 1.1))
 }
 
 /** How much of the light is left across a band, 0 at its inner edge to 1 at its outer one. */
 export const across = (v: number) => (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 1.1)
 
 /** Where the light that runs along a working band is, from before the bend to past the floor. */
-export const RUN_FROM = -0.12
-export const RUN_TO = 1.75
+export const RUN_FROM = -0.2
+export const RUN_TO = 2
 /** Where it stands while nothing may move: in the bend, where it is seen best. */
-export const RUN_STILL = 0.56
+export const RUN_STILL = 0.62
+/** How far it reaches before and behind its brightest place, and how strong it is there. */
+export const RUN_AHEAD = 0.36
+export const RUN_BEHIND = 0.5
+const RUN_SHARE = 0.55
 
-/** The light that runs along a band while its agent works, at `head`: a sharp front, a long tail.
-    It comes up out of the flat colour, which has none, so it never stands at the bend's start as a
-    block with a straight side. */
+/** The light that runs along a band while its agent works, at `head`: a slow swell that comes and
+    goes in the same cells as the rest. It rises out of the flat colour, which has none. */
 export function running(p: number, head: number): number {
   const behind = head - p
-  const lit = behind < 0 ? smooth(1 + behind / 0.05) : smooth(1 - behind / 0.42)
-  return lit * smooth(p / 0.3)
+  const lit = behind < 0 ? 1 + behind / RUN_AHEAD : 1 - behind / RUN_BEHIND
+  return smooth(lit) * smooth((p - START) / 0.3)
 }
+
+/** How uneven the light is across a band and along it, so no tone ends on one straight line. */
+const UNEVEN = 0.045
+/** How many steps the dither mixes where the light is full: its cells are seen in every tone, and
+    no tone has an edge. At the light's end it is one step, so the flat colour stays clean. */
+const SPREAD = 4
+/** The size of its patches, in cells. */
+const PATCH = 13
 
 /** What a picture is made of, cell by cell: what stays the same while light runs along a band. */
 interface Cells {
@@ -105,9 +135,9 @@ interface Cells {
 }
 
 function cellsOf(band: PaintBand): Cells {
-  const { inner, outer, innerX, outerX, below, cell } = band
-  const columns = Math.ceil(outerX / cell)
-  const over = Math.ceil(outer / cell)
+  const { inner, outer, below, cell } = band
+  const columns = Math.ceil(outer / cell)
+  const over = columns
   const rows = over + Math.ceil(below / cell)
   const most = columns * rows
   const at = new Uint32Array(most)
@@ -116,40 +146,26 @@ function cellsOf(band: PaintBand): Cells {
   const order = new Float32Array(most)
   let count = 0
   // A cell the edge runs through belongs to both of its bands: each is cut by its own path.
-  const slack = cell / Math.max(1, outerX - innerX)
-  const slackDown = cell / Math.max(1, outer - inner)
-  const room = Math.max(slack, slackDown)
+  const slack = cell / Math.max(1, outer - inner)
   for (let row = 0; row < rows; row++) {
     const dy = (over - row - 0.5) * cell
     for (let column = 0; column < columns; column++) {
       const dx = (column + 0.5) * cell
-      let v: number
-      if (dy <= 0) v = (dx - innerX) / (outerX - innerX)
-      else {
-        // Along the ray from the centre: where it meets the two edges.
-        const near = 1 / Math.sqrt((dx / innerX) ** 2 + (dy / inner) ** 2)
-        const far = 1 / Math.sqrt((dx / outerX) ** 2 + (dy / outer) ** 2)
-        v = (1 - near) / (far - near)
-      }
-      if (v < -room) continue
-      if (v > 1 + room) break
-      at[count] = row * columns + column
-      way[count] = wayOf(dx, dy)
-      side[count] = v
+      const v = ((dy <= 0 ? dx : Math.hypot(dx, dy)) - inner) / (outer - inner)
+      if (v < -slack) continue
+      if (v > 1 + slack) break
       // The grid is the same for every band: it is counted from the bend's centre.
-      order[count] = ORDER[(((row - over) & 7) << 3) | (column & 7)]!
+      const down = row - over
+      const uneven = drift(column / PATCH, down / PATCH)
+      at[count] = row * columns + column
+      const p = wayOf(dx, dy)
+      way[count] = p - LOOSE * (1 - smooth(p / 0.4)) * chance(column, down)
+      side[count] = v <= 0 || v >= 1 ? v : Math.min(1, Math.max(0, v + UNEVEN * uneven))
+      order[count] = ORDER[((down & 7) << 3) | (column & 7)]!
       count++
     }
   }
-  return {
-    columns,
-    rows,
-    over,
-    at: at.subarray(0, count),
-    way,
-    side,
-    order,
-  }
+  return { columns, rows, over, at: at.subarray(0, count), way, side, order }
 }
 
 const packed = (steps: readonly Rgb[]) =>
@@ -165,11 +181,13 @@ function light(cells: Cells, band: PaintBand, colour: Uint32Array, head: number 
     const v = side[i]!
     let reach = along(p) * across(v) * peak
     if (head !== null) {
-      // At rest it is a little darker than the others, so the light that runs stands out from it.
+      // At rest it is a little darker than the others, so the light that runs is seen on it.
+      reach *= 0.8
       const run = running(p, head) * (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 0.55)
-      reach = reach * 0.72 + (STEPS - 1 - reach * 0.72) * run
+      reach += (STEPS - 1 - reach) * run * RUN_SHARE
     }
-    const step = Math.floor(reach + order[i]!)
+    const spread = 1 + (SPREAD - 1) * smooth(reach / 5)
+    const step = Math.floor(reach + order[i]! * spread - (spread - 1) / 2)
     view[at[i]!] = colour[step > STEPS ? STEPS : step < 0 ? 0 : step]!
   }
   return { columns, rows, over, pixels }

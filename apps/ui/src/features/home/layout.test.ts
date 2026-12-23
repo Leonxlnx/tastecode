@@ -6,7 +6,9 @@ import {
   homeLayout,
   linesIn,
   MOST,
+  QUIET_MOST,
   quietLayout,
+  ringPath,
   roomFor,
   trackingOf,
   widthAt,
@@ -50,27 +52,34 @@ describe('New chat’s layout', () => {
       expect(bands[0]!.inner).toBe(gap + 16)
       expect(bands.at(-1)!.top).toBeGreaterThanOrEqual(gap - 1)
       expect(layout.box + gap * 2).toBeLessThanOrEqual(width)
-      // Every band comes down to the floor, the last one `gap` from the page's edge.
-      expect(cx + bands.at(-1)!.outerX).toBeCloseTo(width - gap, 0)
+      // The last band ends `gap` from the page's edge, or goes on past it: never short of it.
+      expect(cx + bands.at(-1)!.outer).toBeGreaterThanOrEqual(width - gap - 1)
     })
+    for (const [width, height] of [
+      [1672, 1082],
+      [2312, 1248],
+      [1032, 748],
+    ] as const) {
+      const { gap, cx, bands } = at(width, height)
+      expect(Math.abs(cx + bands.at(-1)!.outer - (width - gap))).toBeLessThanOrEqual(1)
+    }
   })
 
   it('has bands that touch, one around the other, around one centre', () => {
     everywhere(({ bands, cy }) => {
       bands.forEach((band, i) => {
-        expect(band.height).toBeGreaterThan(0)
+        // As wide beside the box as it is high over it: a quarter of a circle in every window.
+        expect(band.height).toBeCloseTo(band.outer - band.inner, 5)
         expect(band.top).toBeCloseTo(cy - band.outer, 5)
-        expect(band.outerX - band.innerX).toBeGreaterThanOrEqual(23)
-        if (!i) return
-        expect(band.inner).toBe(bands[i - 1]!.outer)
-        expect(band.innerX).toBe(bands[i - 1]!.outerX)
+        if (i) expect(band.inner).toBe(bands[i - 1]!.outer)
       })
     })
   })
 
-  it('turns in quarters of a circle where the page has the shape for it', () => {
-    const { bands } = at(1672, 1082)
-    for (const { outer, outerX } of bands) expect(Math.abs(outerX / outer - 1)).toBeLessThan(0.03)
+  it('shows the outer bands as far as a narrow page goes, and squeezes none', () => {
+    const { bands, cx } = at(652, 648)
+    expect(cx).toBeLessThan(652)
+    expect(cx + bands.at(-1)!.outer).toBeGreaterThan(652)
   })
 
   it('runs straight off a page with no room beside the box, words and all', () => {
@@ -89,7 +98,7 @@ describe('New chat’s layout', () => {
     })
   })
 
-  it('has three title sizes at most, 72, 48 and 36 on a full window', () => {
+  it('has three title sizes at most, up to 72, 48 and 36 on a full window', () => {
     everywhere(({ bands }) => expect(new Set(sizes(bands)).size).toBeLessThanOrEqual(3))
     expect(sizes(at(1672, 1082).bands)).toEqual([72, 48, 36, 36, 36])
   })
@@ -98,9 +107,9 @@ describe('New chat’s layout', () => {
     expect(at(1672, 1082, 2).bands[0]!.title).toBeGreaterThan(72)
   })
 
-  it('shows five chats in every usual window, never more in a smaller one', () => {
+  it('shows five chats, four in a window of little height, and none of them cramped', () => {
     for (const [name, width, height] of PAGES)
-      if (name !== 'wide and low') expect(at(width, height).bands, name).toHaveLength(MOST)
+      expect(at(width, height).bands, name).toHaveLength(height > 750 ? MOST : 4)
     expect(at(652, 420).bands.length).toBeLessThan(MOST)
     everywhere(({ bands }) => expect(bands.at(-1)!.title).toBeGreaterThanOrEqual(19))
   })
@@ -114,10 +123,13 @@ describe('New chat’s layout', () => {
     expect(at(1672, 1082).bands.map((band) => band.say)).toEqual([true, true, false, false, false])
   })
 
-  it('lets a title run on under the start of a higher band’s wider curve', () => {
-    const { bands, box } = at(1672, 1082)
-    expect(bands[0]!.column).toBeGreaterThan(box)
-    expect(bands.at(-1)!.column).toBeGreaterThan(bands[0]!.column)
+  it('gives the words at least the box’s width, and ends them before the light begins', () => {
+    everywhere(({ bands, box, cx, gap }, width) => {
+      for (const { column } of bands) {
+        if (cx < width) expect(column).toBe(Math.max(box, cx - gap - 24))
+        expect(gap + column).toBeLessThanOrEqual(Math.max(gap + box, cx))
+      }
+    })
   })
 
   it('leaves the box alone on a page too low for a band', () => {
@@ -135,7 +147,7 @@ describe('New chat’s layout', () => {
     ] as const) {
       const layout = at(width, height)
       for (const band of layout.bands) {
-        expect(Number.isFinite(band.outer) && Number.isFinite(band.outerX)).toBe(true)
+        expect(Number.isFinite(band.outer)).toBe(true)
         expect(band.title).toBeGreaterThan(0)
       }
     }
@@ -144,7 +156,7 @@ describe('New chat’s layout', () => {
   it('puts edges on whole pixels of the screen', () => {
     for (const scale of [1, 1.25, 1.5, 2]) {
       const { cx, cy, bands } = at(1391, 877, 9, { scale })
-      for (const edge of [cx, cy, ...bands.flatMap((band) => [band.outer, band.outerX])])
+      for (const edge of [cx, cy, ...bands.map((band) => band.outer)])
         expect(Math.abs(edge * scale - Math.round(edge * scale))).toBeLessThan(1e-6)
     }
   })
@@ -155,6 +167,16 @@ describe('New chat’s layout', () => {
     expect(path.startsWith('M0 ')).toBe(true)
     expect(path).toContain('V1382H')
     expect(path.endsWith('H0Z')).toBe(true)
+  })
+
+  it('has its outline inside it, all the way around', () => {
+    const layout = at(1672, 1082)
+    const band = layout.bands[1]!
+    const ring = ringPath(layout, band, 1382, 5)
+    expect(ring).toContain(`A${band.outer - 5} ${band.outer - 5} `)
+    expect(ring).toContain(`A${band.inner + 5} ${band.inner + 5} `)
+    expect(ring.startsWith(`M5 ${band.top + 5}H`)).toBe(true)
+    expect(ring.endsWith(`H5V${band.top + 5}`)).toBe(true)
   })
 })
 
@@ -173,50 +195,44 @@ describe('a chat box that grows', () => {
     expect(roomFor(0, 30, 56)).toBe(0)
     expect(roomFor(0, 52, 56)).toBe(12)
   })
-
-  it('keeps every band whole: the last ones go before one is cut', () => {
-    const rest = at(1032, 748)
-    for (const grown of [66, 132, 264]) {
-      const layout = at(1032, 748, 9, { grown })
-      expect(layout.cx).toBe(rest.cx)
-      expect(layout.bands.at(-1)!.top).toBeGreaterThanOrEqual(layout.gap - 1)
-      expect(layout.bands[0]!.top + layout.bands[0]!.height).toBeCloseTo(
-        748 - layout.gap * 2 - BOX - grown,
-        0,
-      )
-      for (const band of layout.bands)
-        expect(wordsHeight(band.title, band.meta)).toBeLessThanOrEqual(band.height)
-    }
-    expect(at(1032, 748, 9, { grown: 264 }).bands.length).toBeLessThan(rest.bands.length)
-  })
 })
 
-describe('Quiet’s two arcs', () => {
-  const quiet = (width: number, height: number, count = 5) =>
+describe('Quiet’s list and its arcs', () => {
+  const quiet = (width: number, height: number, count = 9) =>
     quietLayout({ width, height, box: BOX, count })
 
-  it('go around the box and its list, and land where the bands do', () => {
+  it('has an arc for each row, as thin as the row, one around the other and the box', () => {
     for (const [name, width, height] of PAGES) {
-      const { bands, cx, cy, gap, rows } = quiet(width, height)
-      expect(rows, name).toBe(5)
-      expect(bands, name).toHaveLength(2)
-      expect(bands[1]!.top, name).toBeGreaterThanOrEqual(gap - 1)
-      expect(Math.abs(cx + bands[1]!.outerX - (width - gap)), name).toBeLessThanOrEqual(1)
-      expect(cy - bands[1]!.outer, name).toBeCloseTo(bands[1]!.top, 5)
+      const { bands, cx, cy, gap } = quiet(width, height)
+      expect(bands[0]!.top + bands[0]!.height, name).toBeCloseTo(height - gap * 2 - BOX, 0)
+      expect(cx, name).toBeLessThan(width)
+      bands.forEach((band, i) => {
+        expect(band.top, name).toBeCloseTo(cy - band.outer, 5)
+        expect(band.outer - band.inner, name).toBe(band.height)
+        if (i) expect(band.inner, name).toBe(bands[i - 1]!.outer)
+      })
     }
   })
 
-  it('have the box where the bands have it', () => {
+  it('has the box where the bands have it', () => {
     for (const [, width, height] of PAGES) {
       const { box, gap } = at(width, height)
       expect(quiet(width, height)).toMatchObject({ box, gap })
     }
   })
 
-  it('go before the list does, and the list shows what has room', () => {
-    expect(quiet(430, 700)).toMatchObject({ bands: [], rows: 5 })
-    expect(quiet(900, 420).rows).toBeLessThan(5)
-    expect(quiet(900, 240).rows).toBe(0)
+  it('shows seven chats at most, what has room, and no more than there are', () => {
+    expect(quiet(1672, 1082).bands).toHaveLength(QUIET_MOST)
+    expect(quiet(1672, 1082, 3).bands).toHaveLength(3)
+    const low = quiet(900, 420).bands
+    expect(low.length).toBeGreaterThan(0)
+    expect(low.length).toBeLessThan(QUIET_MOST)
+    expect(quiet(900, 240).bands).toHaveLength(0)
+  })
+
+  it('is larger in a large window', () => {
+    expect(quiet(2312, 1248).name).toBeGreaterThan(quiet(1672, 1082).name)
+    expect(quiet(1672, 1082).first).toBe(32)
   })
 })
 
@@ -249,21 +265,18 @@ describe('a title on its band', () => {
     })
   })
 
-  it('goes one step down when that holds it on one line', () => {
-    expect(fit(first, letters(first, 1.12))).toMatchObject({ size: 62, lines: 1, cut: false })
-    expect(fit(third, letters(third, 1.12))).toMatchObject({ size: 31, lines: 1, cut: false })
+  it('takes two lines on a high band, at the one size they have there', () => {
+    const long = fit(first, 'Soften the prompt bar focus ring and look at it')
+    expect(long).toMatchObject({ lines: 2, cut: false })
+    expect(long.size).toBeGreaterThanOrEqual(72 * 0.7)
+    // However long the name is, the page has no size more.
+    for (const share of [1.05, 1.2, 1.5, 1.8])
+      expect(fit(first, letters(first, share)).size).toBe(long.size)
   })
 
-  it('takes two lines then, near its size, and keeps its line of its own where it can', () => {
-    const long = fit(first, 'Soften the prompt bar focus ring and look at it')
-    expect(long).toMatchObject({ lines: 2, say: true, cut: false })
-    expect(long.size).toBeGreaterThanOrEqual(72 * 0.72)
-    expect(
-      fit(third, 'Move the settings search into the header and keep its keyboard order'),
-    ).toMatchObject({
-      lines: 2,
-      cut: false,
-    })
+  it('stays on its one line on a low band, at its size, and is cut there', () => {
+    expect(fit(third, letters(third, 0.9))).toMatchObject({ size: 36, lines: 1, cut: false })
+    expect(fit(third, letters(third, 1.2))).toMatchObject({ size: 36, lines: 1, cut: true })
   })
 
   it('breaks a name after its hyphens, so a long one stays large', () => {
@@ -272,9 +285,9 @@ describe('a title on its band', () => {
     expect(fitTitle(first!, slug)).toMatchObject({ lines: 2, cut: false })
   })
 
-  it('is cut when it is longer than two smaller lines, and says so', () => {
-    expect(fit(third, 'word '.repeat(60).trim())).toMatchObject({ cut: true })
-    expect(fit(third, 'x'.repeat(300))).toMatchObject({ cut: true })
+  it('is cut when it is longer than its lines, and says so', () => {
+    expect(fit(first, 'word '.repeat(60).trim())).toMatchObject({ lines: 2, cut: true })
+    expect(fit(first, 'x'.repeat(300))).toMatchObject({ cut: true })
   })
 
   it('never takes more lines than it says, nor more height than its band has', () => {
@@ -282,7 +295,7 @@ describe('a title on its band', () => {
       for (const band of layout.bands) {
         const title = measureTitle('sidebar '.repeat(count).trim(), 'sans-serif')
         const { size, lines, cut, say } = fitTitle(band, title)
-        expect(size).toBeGreaterThanOrEqual(band.title * 0.6)
+        expect(size).toBeGreaterThanOrEqual(band.title * 0.7)
         expect(wordsHeight(size, band.meta, lines, say)).toBeLessThanOrEqual(band.height)
         if (!cut) expect(linesIn(title, size, band.column * 1.02)).toBeLessThanOrEqual(lines)
       }
