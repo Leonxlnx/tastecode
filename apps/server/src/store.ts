@@ -331,6 +331,8 @@ const REPLACED_IMPORT_KEY = 'replaced'
 const IMPORT_PAGE_ROWS = 2_000
 /** SQLite reads every page of a row it deletes, so one statement takes about this much at most. */
 const REMOVED_IMPORT_BYTES = 512 * 1024
+/** How much of its log SQLite gathers before it writes it back: its own default, about 4 MB. */
+const LOG_PAGES = 1_000
 /** The rows to delete with an event, by its `event_seq`: every table that names events so. */
 const EVENT_SEQ_TABLES = [
   'provider_history_events',
@@ -2139,6 +2141,13 @@ export class Store {
     returned: (threadId: string) => void,
     pause: Pause = oneTurn,
   ): Promise<void> {
+    return this.#cleaningUp(() => this.#returnEveryHiddenImport(returned, pause))
+  }
+
+  async #returnEveryHiddenImport(
+    returned: (threadId: string) => void,
+    pause: Pause,
+  ): Promise<void> {
     const tell = () => {
       for (const id of this.#returnedImports) {
         this.#returnedImports.delete(id)
@@ -2487,6 +2496,10 @@ export class Store {
    * marked the same way, see `returnHiddenImports`.
    */
   async removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
+    return this.#cleaningUp(() => this.#removeEveryReplacedImport(pause))
+  }
+
+  async #removeEveryReplacedImport(pause: Pause): Promise<number> {
     const moved = new Set(
       sqliteRows<{ id: string }>(this.#db.prepare(MOVED_CHATS)).map(({ id }) => id),
     )
@@ -2526,6 +2539,20 @@ export class Store {
         await pause()
         if (this.#closed) return removed
       }
+    }
+  }
+
+  /**
+   * While a clean-up runs, SQLite writes its log back after a quarter of the usual amount. The
+   * commit that reaches the limit does that work, and at the usual one it held everything else
+   * up for 60 to 100 ms on a busy disk.
+   */
+  async #cleaningUp<T>(work: () => Promise<T>): Promise<T> {
+    this.#db.exec(`PRAGMA wal_autocheckpoint = ${LOG_PAGES / 4}`)
+    try {
+      return await work()
+    } finally {
+      if (!this.#closed) this.#db.exec(`PRAGMA wal_autocheckpoint = ${LOG_PAGES}`)
     }
   }
 
