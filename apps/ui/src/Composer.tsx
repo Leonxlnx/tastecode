@@ -161,6 +161,7 @@ import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
 import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
 import { boxCameFrom, boxLeaves, enterHome } from './features/home/bar'
+import { FLIGHT_MS } from './features/home/flight'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -435,22 +436,22 @@ export function Composer({
     place: () => placeFor(),
   })
 
-  // Opened from New chat, whose box stands elsewhere: this one is in its place at once and comes up
-  // there, with the last few pixels of the way. Nothing slides across the page.
+  // Opened from New chat, whose box stands elsewhere: this one starts where that one was, foot on
+  // foot, and goes to its place in the time the chat's title takes to its own (flight.ts). It is the
+  // same box, so it is never seen through on the way.
   useLayoutEffect(() => {
     const from = boxCameFrom()
     const box = form.current
     if (!chat || !from || !box) return
     field.current?.focus({ preventScroll: true })
     if (reducedMotion()) return
-    const down = from.top < box.getBoundingClientRect().top ? -1 : 1
-    box.animate(
-      [
-        { opacity: 0, translate: `0 ${10 * down}px` },
-        { opacity: 1, translate: '0 0' },
-      ],
-      { duration: 200, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' },
-    )
+    const zoom = (box as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1
+    const to = box.getBoundingClientRect()
+    const [x, y] = [(from.left - to.left) / zoom, (from.bottom - to.bottom) / zoom]
+    box.animate([{ translate: `${x}px ${y}px` }, { translate: '0 0' }], {
+      duration: FLIGHT_MS,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    })
   }, [])
 
   useLayoutEffect(() => {

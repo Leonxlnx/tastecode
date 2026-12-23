@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { carryOff, flyTitle, homeLeaves } from './flight'
+import { carryOff, filmOf, flyTitle, FRAMES, homeLeaves, type Leaving } from './flight'
 
+const BEND: Leaving = { x: 100, y: 100, cell: 4, ground: [16, 16, 17] }
 let ends: (() => void)[]
 
 beforeEach(() => {
@@ -36,7 +37,7 @@ const settle = async () => {
 describe('New chat’s leaving', () => {
   it('leaves its drawing behind the chat that opens, out of reach, and then nothing', async () => {
     homeLeaves()
-    carryOff(find('.f-home')!, { x: 100, y: 100 })
+    carryOff(find('.f-home')!, BEND)
     const layer = find('.nd-body > .f-home-leave')!
     expect(layer.querySelector('.f-home__stage')).toBeTruthy()
     expect(layer.getAttribute('aria-hidden')).toBe('true')
@@ -46,8 +47,32 @@ describe('New chat’s leaving', () => {
   })
 
   it('leaves nothing when the page goes for another reason', () => {
-    carryOff(find('.f-home')!, { x: 100, y: 100 })
+    carryOff(find('.f-home')!, BEND)
     expect(find('.f-home-leave')).toBeNull()
+  })
+
+  it('goes cell by cell from the bend outwards, and every cell stays gone', () => {
+    const { columns, rows, pixels } = filmOf(400, 320, BEND)
+    expect([columns, rows]).toEqual([100, 80])
+    const covered = (frame: number, near: boolean) => {
+      let count = 0
+      for (let row = 0; row < rows; row++)
+        for (let column = 0; column < columns; column++) {
+          const close = Math.hypot(column * 4 - 100, row * 4 - 100) < 120
+          if (close === near && pixels[((frame * rows + row) * columns + column) * 4 + 3]) count++
+        }
+      return count
+    }
+    for (let frame = 1; frame < FRAMES; frame++)
+      for (let at = 0; at < columns * rows; at++) {
+        const alpha = (which: number) => pixels[(which * columns * rows + at) * 4 + 3]!
+        expect(alpha(frame)).toBeGreaterThanOrEqual(alpha(frame - 1))
+      }
+    expect(covered(3, true)).toBeGreaterThan(0)
+    expect(covered(3, false)).toBeLessThan(covered(3, true))
+    // The last picture is the plain page.
+    expect(covered(FRAMES - 1, true) + covered(FRAMES - 1, false)).toBe(columns * rows)
+    expect([...pixels.slice(-4)]).toEqual([16, 16, 17, 255])
   })
 })
 
@@ -61,8 +86,8 @@ describe('a title on its way to its chat', () => {
       '<header><div class="yl-thread__title">A chat</div><i>website</i></header>'
     await frame()
     await frame()
-    // One copy as the band has it, one as the chat has it: the second is there at the end.
-    expect(document.querySelectorAll('.f-home-flight')).toHaveLength(2)
+    // One title on its way, never two over each other.
+    expect(document.querySelectorAll('.f-home-flight')).toHaveLength(1)
     await settle()
     expect(find('.f-home-flight')).toBeNull()
   })
