@@ -8,10 +8,18 @@ const opening = vi.hoisted(() => ({
   fails: undefined as string | undefined,
   most: undefined as number | undefined,
 }))
+/** Set: this name is a file of its own, as on a disk that tells upper case from lower. */
+const apart = vi.hoisted(() => ({ name: undefined as string | undefined }))
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>()
   return {
     ...real,
+    lstat: async (...asked: Parameters<typeof real.lstat>) => {
+      const info = await real.lstat(...asked)
+      return apart.name && String(asked[0]).endsWith(apart.name)
+        ? Object.assign(info, { ino: 0n })
+        : info
+    },
     open: async (...asked: Parameters<typeof real.open>) => {
       if (opening.fails) throw Object.assign(new Error(opening.fails), { code: opening.fails })
       const handle = await real.open(...asked)
@@ -187,7 +195,22 @@ describe('renaming to another case', () => {
     expect(await readFile(at('README.md'), 'utf8')).toBe('one')
   })
 
-  it('never writes over another file', async ({ skip }) => {
+  it('is refused where the new name is another file', async () => {
+    await writeFile(at('readme.md'), 'one')
+    await writeFile(at('README.md'), 'one')
+    apart.name = 'README.md'
+    try {
+      expect(await renameEntry(at('readme.md'), at('README.md'))).toEqual({
+        ok: false,
+        error: 'exists',
+      })
+    } finally {
+      apart.name = undefined
+    }
+    expect(await readdir(dir)).toContain('readme.md')
+  })
+
+  it('never writes over another file on a disk that tells case apart', async ({ skip }) => {
     await writeFile(at('readme.md'), 'one')
     await writeFile(at('README.md'), 'two')
     if ((await readdir(dir)).length < 2) skip('this disk ignores case')
