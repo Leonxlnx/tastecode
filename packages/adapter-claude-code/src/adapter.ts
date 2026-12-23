@@ -2077,9 +2077,10 @@ function approvalRequest(
       : ('permissions' as const)
   const pathValue = options.blockedPath ?? input['file_path'] ?? input['path']
   const explanation = options.title ?? options.description ?? options.decisionReason
+  // The input whole, as a command's text is: the user answers for all of it.
   const reason =
     kind === 'permissions'
-      ? [toolName, explanation, JSON.stringify(input)].filter(Boolean).join('\n').slice(0, 2_000)
+      ? [toolName, explanation, JSON.stringify(input)].filter(Boolean).join('\n')
       : explanation
   return {
     id,
