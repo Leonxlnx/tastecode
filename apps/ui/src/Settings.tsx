@@ -80,8 +80,8 @@ import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { ReadingSetting } from './features/reading/ReadingSetting'
 import { Gallery } from './features/themes/Gallery'
-import { useBand } from './features/home/slot'
 import './styles/features/strip.css'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
@@ -1105,6 +1105,7 @@ export function Settings({
             <>
               <Gallery />
               <Backdrop />
+              <ReadingSetting />
             </>
           )}
           {section === 'agents' && <Agents />}

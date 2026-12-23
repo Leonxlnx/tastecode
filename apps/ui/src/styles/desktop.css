@@ -4646,6 +4646,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-wrap: pretty;
 }
 
+/* A switch of a setting of its own is a thing to press; in a menu it is only the row's sign. */
+.yl-set .yl-switch {
+  width: 36px;
+  height: 20px;
+  border-radius: calc(10px * var(--th-round, 1));
+}
+
+.yl-set .yl-switch::after {
+  width: 16px;
+  height: 16px;
+  border-radius: calc(8px * var(--th-round, 1));
+}
+
+.yl-set .yl-switch[data-on]::after {
+  translate: 16px 0;
+}
+
 .yl-set__toggle .yl-switch {
   margin-left: 0;
 }
@@ -5874,6 +5891,22 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
+/* How its checks went stands on the title's line, the review's word under it where that word does. */
+.yl-pr__stand {
+  align-self: start;
+  justify-content: flex-start;
+  gap: 3px;
+  margin-top: 10px;
+}
+
+.yl-pr__stand > .yl-pr__word {
+  padding-left: 18px;
+}
+
+.yl-pr__stand > .yl-pr__word:first-child {
+  padding-top: 1px;
+}
+
 .yl-pr__from {
   display: flex;
   align-items: center;
@@ -5891,22 +5924,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-pr__who {
-/* How its checks went stands on the title's line, the review's word under it where that word does. */
-.yl-pr__stand {
-  align-self: start;
-  justify-content: flex-start;
-  gap: 3px;
-  margin-top: 10px;
-}
-
-.yl-pr__stand > .yl-pr__word {
-  padding-left: 18px;
-}
-
-.yl-pr__stand > .yl-pr__word:first-child {
-  padding-top: 1px;
-}
-
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
@@ -5971,6 +5988,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .yl-pr__branch {
     display: none;
   }
+
+  .yl-prlead {
+    flex-wrap: wrap;
+    padding: 20px;
+  }
 }
 
 .yl-pr__ghost {
@@ -5988,11 +6010,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-pr__ghost > span,
 .yl-prd__ghost > span {
   display: block;
-
-  .yl-prlead {
-    flex-wrap: wrap;
-    padding: 20px;
-  }
   height: 9px;
   border-radius: 5px;
   background: var(--yl-menu-hover);
@@ -6846,23 +6863,33 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* TasteCode's: search across Settings (settings/SettingsSearch.tsx). */
+/* The app's one search field: soft, with its glass (Pull requests, the Files panel's filter). */
 .yl-set__find {
   position: relative;
   flex: 1;
   max-width: 320px;
   margin: 0;
+  color: var(--nd-text-3);
+}
+
+.yl-set__find > svg {
+  position: absolute;
+  top: 9px;
+  left: 11px;
+  pointer-events: none;
 }
 
 .yl-set__search {
+  display: block;
   width: 100%;
-  height: 28px;
-  padding: 0 10px;
-  border: 0.5px solid var(--yl-card-line);
+  height: 32px;
+  padding: 0 10px 0 34px;
+  border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--yl-menu-tray);
+  background: var(--yl-menu-hover);
   color: var(--nd-text);
-  font: 400 13px / 16px var(--font-ui);
+  font: 400 14px / 18px var(--font-ui);
   user-select: text;
 }
 

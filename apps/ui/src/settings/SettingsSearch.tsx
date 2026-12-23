@@ -11,6 +11,7 @@
  * where the list names one.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { SearchIcon } from '../icons'
 import type { SettingsSection } from '../Settings'
 
 export type SearchEntry = {
@@ -60,6 +61,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       words: 'chat wallpaper gradient quiet background',
       behind: 'New chat page',
     },
+    { label: 'Text size', words: 'chats font bigger larger smaller reading zoom code' },
     { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
     {
       label: 'Fine tuning',
@@ -286,6 +288,7 @@ export function SettingsSearch({
         if (!box.current?.contains(e.relatedTarget as Node | null)) setOpen(false)
       }}
     >
+      <SearchIcon size={14} />
       <input
         className="yl-set__search"
         type="text"

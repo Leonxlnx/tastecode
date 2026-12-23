@@ -105,8 +105,14 @@
 
 /* ── the gallery ── */
 
+/* The page has one left edge: its headings, its pictures and the names of its settings (a card's
+   4 px and the 14 px of its rows). The controls end 16 px inside the card, beside a heading too. */
 .yl-set__content:has(.yl-themes) > .yl-set__heading {
-  padding: 0;
+  padding: 0 16px 0 18px;
+}
+
+.yl-themes__card {
+  padding: 18px;
 }
 
 .yl-themes__do {
@@ -124,13 +130,12 @@
 
 .yl-themes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   gap: 20px 16px;
-  margin-top: 12px;
 }
 
 .yl-themes__title {
-  margin: 14px 0 -2px;
+  margin: 0 0 12px;
   color: var(--nd-text);
   font: 500 13px / 18px var(--font-ui);
 }
@@ -206,7 +211,7 @@
 
 .yl-theme[data-on] .yl-theme__frame {
   box-shadow:
-    0 0 0 3px var(--nd-main-bg),
+    0 0 0 3px var(--yl-paper),
     0 0 0 5px var(--th-action, var(--nd-text));
 }
 
@@ -216,7 +221,7 @@
 
 .yl-theme__tile:focus-visible .yl-theme__frame {
   box-shadow:
-    0 0 0 3px var(--nd-main-bg),
+    0 0 0 3px var(--yl-paper),
     0 0 0 5px var(--nd-text);
 }
 

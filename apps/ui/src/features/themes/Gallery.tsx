@@ -128,19 +128,23 @@ export function Gallery() {
           {failed}
         </p>
       )}
-      {own.length > 0 && (
-        <>
-          <h3 className="yl-themes__title">Yours</h3>
-          {group('Your themes', own)}
-          <h3 className="yl-themes__title">Included</h3>
-        </>
-      )}
-      {group('Included themes', shipped)}
-      {turns && (
-        <p className="yl-themes__note">
-          {`${nameOf(selection.dark)} while the system is dark, ${nameOf(selection.light)} while it is light.`}
-        </p>
-      )}
+      <div className="yl-set__sheet">
+        <div className="yl-set__card yl-themes__card">
+          {own.length > 0 && (
+            <>
+              <h3 className="yl-themes__title">Yours</h3>
+              {group('Your themes', own)}
+              <h3 className="yl-themes__title">Included</h3>
+            </>
+          )}
+          {group('Included themes', shipped)}
+          {turns && (
+            <p className="yl-themes__note">
+              {`${nameOf(selection.dark)} while the system is dark, ${nameOf(selection.light)} while it is light.`}
+            </p>
+          )}
+        </div>
+      </div>
     </>
   )
 }
