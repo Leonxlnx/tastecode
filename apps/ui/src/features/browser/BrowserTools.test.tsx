@@ -209,9 +209,19 @@ describe('find in page', () => {
     el.stopFindInPage = vi.fn()
     return el
   }
-  function Find({ el, onClose }: { el: PageView; onClose: () => void }) {
+  function Find({
+    el,
+    onClose,
+    open = true,
+    ask = 1,
+  }: {
+    el: PageView
+    onClose: () => void
+    open?: boolean
+    ask?: number
+  }) {
     const view = useRef<PageView | null>(el)
-    return <FindBar view={view} open ask={1} onClose={onClose} />
+    return <FindBar view={view} open={open} ask={ask} onClose={onClose} />
   }
   const type = (field: HTMLInputElement, value: string) => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
@@ -248,6 +258,32 @@ describe('find in page', () => {
     act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(el.stopFindInPage).toHaveBeenCalledWith('keepSelection')
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('searches again for the word left in the field when it is opened again', () => {
+    const el = page()
+    const show = (open: boolean, ask: number) =>
+      act(() => root.render(<Find el={el} onClose={vi.fn()} open={open} ask={ask} />))
+    show(true, 1)
+    const field = host.querySelector('input')!
+    const enter = (key: string) =>
+      act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    act(() => type(field, 'total'))
+    enter('Escape')
+    show(false, 1)
+    vi.mocked(el.findInPage).mockClear()
+    show(true, 2)
+    expect(field.value).toBe('total')
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: true })
+    enter('Enter')
+    expect(el.findInPage).toHaveBeenLastCalledWith('total', { forward: true, findNext: false })
+    // Asked for once more while it is open: the search goes on.
+    show(true, 3)
+    expect(el.findInPage).toHaveBeenCalledTimes(2)
+    // An emptied field ends it; the next word starts another.
+    act(() => type(field, ''))
+    act(() => type(field, 'sum'))
+    expect(el.findInPage).toHaveBeenLastCalledWith('sum', { forward: true, findNext: true })
   })
 
   it('says when nothing matches and clears the page when the field is emptied', () => {

@@ -487,6 +487,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       setGuest(null)
       setLoading(false)
       setNav({ back: false, forward: false })
+      setFind((was) => ({ ...was, open: false }))
       mounts.current += 1
       setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
     } else if (real && view.current) {
@@ -1061,6 +1062,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
       <NotesBar on={notesOn} round={round} images={images} said={said} onDone={endNotes} />
       {real && (
         <FindBar
+          key={page?.mount}
           view={view}
           open={find.open && !!first}
           ask={find.ask}

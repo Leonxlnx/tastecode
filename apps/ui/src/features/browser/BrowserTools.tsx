@@ -337,11 +337,15 @@ export function FindBar({
   const field = useRef<HTMLInputElement>(null)
   const [text, setText] = useState('')
   const [found, setFound] = useState<{ at: number; of: number } | null>(null)
+  // A search is running in the page: Enter steps on in it. Without one the page answers no step.
+  const running = useRef(false)
 
   useEffect(() => {
     if (!open) return
     field.current?.focus()
     field.current?.select()
+    // Opened again with the last word still in the field.
+    if (text && !running.current) search(text)
   }, [open, ask])
 
   useEffect(() => {
@@ -360,14 +364,17 @@ export function FindBar({
     if (!el) return
     if (!value) {
       el.stopFindInPage('clearSelection')
+      running.current = false
       setFound(null)
       return
     }
-    el.findInPage(value, { forward, findNext: !again })
+    el.findInPage(value, { forward, findNext: !again || !running.current })
+    running.current = true
   }
 
   const close = () => {
     view.current?.stopFindInPage('keepSelection')
+    running.current = false
     setFound(null)
     onClose()
   }
