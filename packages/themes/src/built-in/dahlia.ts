@@ -49,7 +49,10 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   float many = 17.0;
   float slice = 3.14159 / many;
   float most = mix(0.62, 0.86, bloom);
+  // What a shadow takes away: by day it stays pink, never grey.
+  vec3 dim = dark ? vec3(0.62) : vec3(0.13, 0.34, 0.24);
   vec3 colour = base;
+  float flower = 0.0;
   for (int i = 0; i < 15; i++) {
     float n = float(i);
     float in_ = n / 14.0;
@@ -65,21 +68,23 @@ vec3 paint(vec2 uv, vec2 px, float t) {
     if (u > 1.25) continue;
     // Round shoulders and a small point: how wide the petal is, as a part of its slice.
     float shape = 1.03 * pow(clamp(1.0 - pow(clamp(u, 0.0, 1.0), 5.5), 0.0, 1.0), 0.62);
-    float v = side / (slice * max(shape, 0.001));
+    float v = clamp(side / (slice * max(shape, 0.001)), -1.0, 1.0);
     float edge = (abs(side) - slice * shape) * r;
-    float past = max(edge, r - long_);
+    vec2 out_ = vec2(edge, r - long_);
+    float past = length(max(out_, 0.0)) + min(max(out_.x, out_.y), 0.0);
     float soft = 0.0011;
-    // What lies under it is in its shadow, which is shorter under a short petal.
-    colour *= 1.0 - (dark ? 0.62 : 0.26) * smoothstep(min(0.045, 0.24 * long_), 0.0, past);
+    // The petals under it are in its shadow, which is shorter under a short one; the page is not.
+    colour *= 1.0 - dim * flower * smoothstep(min(0.045, 0.24 * long_), 0.0, past);
     float inside = smoothstep(soft, -soft, past);
     if (inside <= 0.0) continue;
+    flower = max(flower, inside);
     vec2 way = q / max(r, 0.001);
     float lit = 0.62 + 0.38 * dot(way, sun);
     float cup = 1.0 - 0.34 * v * v - 0.16 * smoothstep(0.10, 0.0, abs(v)) + 0.20 * v * dot(vec2(-way.y, way.x), sun);
     float rise = smoothstep(0.30, 1.0, u);
     vec3 petal = mix(deep, body, smoothstep(0.42, 0.88, u));
     petal = mix(petal, tip, rise * rise * rise * (dark ? 0.62 : 0.86) + 0.10 * own * rise);
-    petal *= mix(1.0, cup * mix(0.55, 1.12, lit), dark ? 1.0 : 0.42);
+    petal *= 1.0 - (dark ? vec3(1.0) : dim * 1.5) * (1.0 - cup * mix(0.55, 1.12, lit));
     petal *= 0.96 + 0.06 * noise(vec2(v * 9.0, u * 3.0 + n));
     colour = mix(colour, petal, inside);
   }
