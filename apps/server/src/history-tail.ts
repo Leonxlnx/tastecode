@@ -37,8 +37,6 @@ export const HISTORY_STATE_EVENT_TYPES: ReadonlySet<DomainEvent['type']> = new S
 /** The turn and item an event names, as the history index stores them. */
 export function historyIndexKeys(event: DomainEvent): string[] {
   const keys: string[] = []
-  // A check of a finished turn runs on beside later ones: it joins none of them on a page.
-  if ('item' in event && event.item.subagent?.check) return keys
   const turn = historyTurnKey(event)
   if (turn !== undefined) keys.push(`t:${turn}`)
   const item = historyItemId(event)
@@ -418,13 +416,15 @@ class PageReader {
     this.#counts.push(this.#seen.size)
     this.#bytes.push((this.#bytes[index - 1] ?? 0) + this.#weights.of(entry.event))
 
-    const item = historyItemId(row.event)
+    // A check of a finished turn runs on beside later ones: it joins none of them on a page.
+    const check = 'item' in row.event && row.event.item.subagent?.check === true
+    const item = check ? undefined : historyItemId(row.event)
     const itemBegan = (item === undefined ? undefined : firstSeqs.get(`i:${item}`)) ?? row.seq
     const others = this.#inOrder || turn === newer ? this.#itemsBegan[index - 1] : undefined
     this.#itemsBegan.push(Math.min(others ?? itemBegan, itemBegan))
     if (this.#inOrder) {
       // A row the index never saw could name anything older.
-      for (const key of historyIndexKeys(row.event))
+      for (const key of check ? [] : historyIndexKeys(row.event))
         this.#began = Math.min(this.#began, firstSeqs.get(key) ?? 0)
       if (turn !== undefined && this.#began >= row.seq) this.#boundary = index
     }

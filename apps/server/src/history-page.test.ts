@@ -13,7 +13,7 @@ import {
   encodeHistoryCursor,
 } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { readHistoryPage } from './history-tail.js'
+import { readHistoryItem, readHistoryPage } from './history-tail.js'
 import { Store } from './store.js'
 
 type Entry = { seq: number; event: DomainEvent }
@@ -159,6 +159,7 @@ describe('history pages', () => {
         turnId: 'turn-1',
         type: 'tool_call',
         status: 'completed',
+        createdAt: 0,
         subagent: { id: 'a1', state, check: true },
       },
     })
@@ -184,6 +185,10 @@ describe('history pages', () => {
       ['prompt-2', 'reply-2', 'check'],
       ['prompt-1', 'reply-1'],
     ])
+    // Asked for by itself, it is as it ended.
+    await expect(readHistoryItem(store, 'thread', 'check')).resolves.toMatchObject({
+      subagent: { state: 'completed' },
+    })
   })
 
   it('carries unanswered requests and the latest usage into the newest page only', async () => {
