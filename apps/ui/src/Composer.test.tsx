@@ -372,6 +372,19 @@ describe('a command’s name in a sentence', () => {
     expect(field.textContent).toBe('tidy up ')
     expect(said()).toEqual([])
   })
+
+  it('is a word again in the next message, once the one it was put into has gone', async () => {
+    await draw()
+    await type('tidy up /ren')
+    await press('Enter')
+    await press('Enter')
+    expect(said()).toEqual(['tidy up /rename '])
+    // In one go, as a paste puts it in.
+    await type('please add a /rename command to the CLI')
+    await press('Enter')
+    expect(said()).toEqual(['tidy up /rename ', 'please add a /rename command to the CLI'])
+    expect(sent.some((one) => one.type === 'chat.rename')).toBe(false)
+  })
 })
 
 describe('a model or a level that isn’t there', () => {

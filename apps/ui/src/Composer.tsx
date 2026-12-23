@@ -816,6 +816,7 @@ export function Composer({
     shown.current.clear()
     field.current?.replaceChildren()
     caret.current = null
+    put.current = null
     setParts([])
     setMention(null)
     return files
@@ -1026,8 +1027,7 @@ export function Composer({
     const ran = !goalText && !planned && words.startsWith('/') && runOwn(words)
     if (ran === 'kept') return
     if (ran) {
-      box.replaceChildren()
-      setParts([])
+      letGo(clearBox())
       setSlash(null)
       return
     }
