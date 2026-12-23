@@ -19,7 +19,7 @@ vi.mock('../../host', () => ({
 }))
 vi.mock('../../Settings', () => ({
   Heading: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Toggle: ({ label }: { label: string }) => <button aria-label={label} />,
+  Toggle: ({ label }: { label: string }) => <button data-switch="">{label}</button>,
   Segments: ({
     label,
     value,
@@ -140,6 +140,25 @@ describe('the background under a theme', () => {
       ['Rain', '0', '2'],
     )
     expect(slider.value).toBe('1')
+    expect(page.querySelector('.yl-bg__value')?.textContent).toBe('50 %')
+    const move = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          slider,
+          value,
+        )
+        slider.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    await move('2')
+    expect(slider.value).toBe('2')
+    // A double click takes it back to where the theme has it.
+    await act(async () => void slider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(slider.value).toBe('1')
+  })
+
+  it('moves and stands behind chats by the same two switches as any other background', () => {
+    const labels = [...page.querySelectorAll('[data-switch]')].map((one) => one.textContent)
+    expect(labels).toEqual(['Motion', 'Behind chats'])
   })
 
   it('says in a sentence when it is not drawn', async () => {

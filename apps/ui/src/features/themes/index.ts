@@ -14,6 +14,7 @@ export {
   chooseTheme,
   deleteTheme,
   duplicateTheme,
+  resetSliders,
   restoreSelection,
   saveTheme,
   setOwnBackground,

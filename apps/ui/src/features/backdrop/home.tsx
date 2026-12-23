@@ -37,7 +37,7 @@ function OwnBackdrop() {
   // The gradient lives unless it is set still or Dither redraws it (awake.ts: never with reduced
   // motion, hidden, unfocused or left alone).
   const alive = gradient && !cfg.still && cfg.effect !== 'dither'
-  const moving = useBackdropAwake(drift || alive)
+  const moving = useBackdropAwake((drift && !cfg.still) || alive)
   const pictureUrl = usePictureUrl()
   if (cfg.source === 'gradient' || cfg.source === 'picture') {
     return (
@@ -73,20 +73,32 @@ function OwnBackdrop() {
 }
 
 /**
- * Behind a chat (Settings › Appearance › Behind chats, off by default): the same gradient, very
- * quiet and still, so a long read stays calm. It only answers the work cues (a glow while an agent
- * works). Nothing is drawn unless the gradient is the background and the switch is on.
+ * Behind a chat (Settings › Appearance › Behind chats, off by default): the background of the New
+ * chat page, whichever it is, very quiet and still, so a long read stays calm. Only the gradient
+ * answers the work cues (a glow while an agent works). Nothing is drawn while the switch is off.
  */
 export function ChatBackdrop() {
   const cfg = useBackdrop()
-  // The app's gradient belongs to its own background, not under a theme's wallpaper.
   const { used } = useThemeWallpaper()
-  const on = cfg.source === 'gradient' && cfg.behindChats && !used
-  if (!on) return null
+  const picture = usePictureUrl()
+  if (!cfg.behindChats) return null
+  const kind = used ? 'theme' : cfg.source
+  const what = {
+    theme: () => <ThemeBackdrop still />,
+    gradient: () => (
+      <>
+        <GradientBackdrop look={cfg.look} />
+        <GroundCues on />
+      </>
+    ),
+    pattern: () => cfg.amount > 0 && <Backdrop surface="chat" />,
+    picture: () => picture && <PictureBackdrop url={picture} />,
+    off: () => null,
+  }[kind]()
+  if (!what) return null
   return (
-    <div className="yl-backdrop-chat" aria-hidden>
-      <GradientBackdrop look={cfg.look} />
-      <GroundCues on />
+    <div className="yl-backdrop-chat" data-kind={kind} aria-hidden>
+      <Suspense fallback={null}>{what}</Suspense>
     </div>
   )
 }

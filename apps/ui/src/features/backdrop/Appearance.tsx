@@ -5,14 +5,14 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
-  type CSSProperties,
   type ReactNode,
 } from 'react'
+import { PhotoIcon } from '../../icons'
 import { Heading, Segments, Toggle } from '../../Settings'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { SwapText } from '../../pages/SwapText'
 import {
-  BACKDROP_PRESETS,
+  PRESET_CHOICES,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
   presetOf,
@@ -40,8 +40,10 @@ import {
 import { BackdropEffect } from './BackdropEffect'
 import { GRADIENT_PICTURES, GradientBackdrop } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import { inWords, Range } from './Range'
 import { useEditing } from '../themes/editor'
 import {
+  resetSliders,
   setOwnBackground,
   setSlider,
   useShownLook,
@@ -68,19 +70,28 @@ export function Appearance() {
   const on = cfg.source === 'pattern' && cfg.amount > 0
   // A theme with a wallpaper of its own is one more choice, and the one that stands until the
   // person takes another.
-  const { wallpaper, used } = useThemeWallpaper()
+  const { theme, wallpaper, used } = useThemeWallpaper()
   // Its editor has the same sliders, beside this page.
   const editing = useEditing()
   const stoppedFor = useStoppedWallpaper()
   const source = used ? 'theme' : on || cfg.source !== 'pattern' ? cfg.source : 'off'
   const effect = cfg.source === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect
+  const { picture } = useKeptPicture()
+  const shown = source !== 'off' && (source !== 'picture' || picture !== undefined)
+  /** What moves by itself; a picture only drifts when it is told to. */
+  const moves =
+    source === 'gradient' ||
+    source === 'pattern' ||
+    (source === 'theme' && wallpaper?.kind === 'program') ||
+    (source === 'picture' && shown && effect === 'drift')
+  const moved = useMovedSliders()
   return (
     <>
       <Heading title="Background">
         <button
           className="yl-set__btn"
-          disabled={used || sameBackdrop(cfg, DEFAULT_BACKDROP)}
-          onClick={() => setBackdrop(DEFAULT_BACKDROP)}
+          disabled={used ? !moved : sameBackdrop(cfg, DEFAULT_BACKDROP)}
+          onClick={() => (used ? resetSliders(theme.id) : setBackdrop(DEFAULT_BACKDROP))}
         >
           Reset
         </button>
@@ -117,7 +128,7 @@ export function Appearance() {
           {source === 'gradient' && <LookTiles value={cfg.look} />}
           {source === 'picture' && <PicturePreview cfg={cfg} />}
           {source === 'picture' && <PictureRows />}
-          {(source === 'gradient' || source === 'picture') && (
+          {shown && (source === 'gradient' || source === 'picture') && (
             <Row label="Effect">
               <Segments<EffectKind>
                 label="Effect"
@@ -133,22 +144,30 @@ export function Appearance() {
               />
             </Row>
           )}
-          {(source === 'gradient' || source === 'picture') && effect !== 'none' && (
+          {shown && (source === 'gradient' || source === 'picture') && effect !== 'none' && (
             <Slider
               label="Effect amount"
               value={cfg.effectAmount}
+              first={DEFAULT_BACKDROP.effectAmount}
               onChange={(effectAmount) => setBackdrop({ effectAmount })}
             />
           )}
-          {source === 'gradient' && (
+          {source === 'pattern' && <Preview cfg={cfg} />}
+          {source === 'pattern' && <Presets cfg={cfg} />}
+          {/* The same two for every background, in the same place. */}
+          {moves && (
             <Toggle
               label="Motion"
-              detail="The light breathes and answers your agents."
+              detail={
+                source === 'gradient'
+                  ? 'The light breathes and answers your agents.'
+                  : 'It moves while you are here.'
+              }
               on={!cfg.still}
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
-          {source === 'gradient' && (
+          {shown && !(source === 'theme' && wallpaper?.kind === 'colour') && (
             <Toggle
               label="Behind chats"
               detail="A quiet version of it behind every chat."
@@ -156,8 +175,6 @@ export function Appearance() {
               onChange={(behindChats) => setBackdrop({ behindChats })}
             />
           )}
-          {source === 'pattern' && <Preview cfg={cfg} />}
-          {source === 'pattern' && <Presets cfg={cfg} />}
           {source === 'pattern' && <FineTuning cfg={cfg} />}
         </div>
       </div>
@@ -193,7 +210,7 @@ function FineTuning({ cfg }: { cfg: BackdropConfig }) {
           onChange={(style) => setBackdrop({ style })}
           options={[
             { id: 'dither', label: 'Dither' },
-            { id: 'ascii', label: 'ASCII' },
+            { id: 'ascii', label: 'Letters' },
             { id: 'halftone', label: 'Halftone' },
             { id: 'soft', label: 'Soft' },
           ]}
@@ -205,6 +222,7 @@ function FineTuning({ cfg }: { cfg: BackdropConfig }) {
           value={cfg.colour}
           onChange={(colour) => setBackdrop({ colour })}
           options={[
+            { id: 'theme', label: 'Theme' },
             { id: 'ember', label: 'Ember' },
             { id: 'iris', label: 'Iris' },
             { id: 'mint', label: 'Mint' },
@@ -454,9 +472,9 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
         <Backdrop surface="preview" config={cfg} />
       </Suspense>
       <div className="yl-bg__mini" aria-hidden>
-        <i className="yl-bg__mini-title" />
         <i className="yl-bg__mini-box" />
       </div>
+      {showFocus && <span className="yl-bg__drag">Drag to move the light</span>}
       {showFocus && (
         <button
           ref={handle}
@@ -483,7 +501,7 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
 function Presets({ cfg }: { cfg: BackdropConfig }) {
   return (
     <div className="yl-bg__presets" role="radiogroup" aria-label="Presets">
-      {BACKDROP_PRESETS.map((p) => {
+      {PRESET_CHOICES.map((p) => {
         const on = presetOf(cfg)?.id === p.id
         return (
           <button
@@ -530,6 +548,7 @@ function PictureRows() {
   const picker = useRef<HTMLInputElement>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [over, setOver] = useState(false)
 
   const take = async (file: File | undefined) => {
     if (!file) return
@@ -547,11 +566,58 @@ function PictureRows() {
     }
   }
 
+  const file = (
+    <input
+      ref={picker}
+      type="file"
+      accept={PICTURE_TYPES.join(',')}
+      hidden
+      aria-label="Background picture"
+      onChange={(e) => {
+        void take(e.target.files?.[0])
+        e.target.value = ''
+      }}
+    />
+  )
+
+  // Nothing to set until there is one: the whole card is the place to put it.
+  if (!picture)
+    return (
+      <>
+        <button
+          type="button"
+          className="yl-bg__drop"
+          data-over={over || undefined}
+          disabled={busy}
+          onClick={() => picker.current?.click()}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            setOver(true)
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            setOver(false)
+            void take(e.dataTransfer.files[0])
+          }}
+        >
+          <PhotoIcon size={20} />
+          <span className="yl-set__label">Drop a picture here, or choose one</span>
+          <span className="yl-set__about" role={problem ? 'alert' : undefined}>
+            {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
+          </span>
+        </button>
+        {file}
+      </>
+    )
+
   return (
     <>
       <div className="yl-bg__row">
         <span className="yl-set__words">
-          <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
+          <span className="yl-set__label">Your picture</span>
           <span className="yl-set__about" role={problem ? 'alert' : undefined}>
             {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
           </span>
@@ -564,23 +630,21 @@ function PictureRows() {
             disabled={busy}
             onClick={() => picker.current?.click()}
           >
-            {picture ? 'Change…' : 'Choose…'}
+            Change…
           </button>
-          {picture && (
-            <button
-              type="button"
-              className="yl-set__btn"
-              data-soft=""
-              disabled={busy}
-              onClick={() => {
-                setProblem(null)
-                savePicture(null)
-                setBackdrop({ source: 'off' })
-              }}
-            >
-              Remove
-            </button>
-          )}
+          <button
+            type="button"
+            className="yl-set__btn"
+            data-soft=""
+            disabled={busy}
+            onClick={() => {
+              setProblem(null)
+              savePicture(null)
+              setBackdrop({ source: 'off' })
+            }}
+          >
+            Remove
+          </button>
         </span>
       </div>
       <Slider
@@ -593,17 +657,7 @@ function PictureRows() {
         value={look.blur}
         onChange={(blur) => setPictureLook({ blur })}
       />
-      <input
-        ref={picker}
-        type="file"
-        accept={PICTURE_TYPES.join(',')}
-        hidden
-        aria-label="Background picture"
-        onChange={(e) => {
-          void take(e.target.files?.[0])
-          e.target.value = ''
-        }}
-      />
+      {file}
     </>
   )
 }
@@ -623,6 +677,16 @@ function useStoppedWallpaper(): string | undefined {
     : 'Your theme’s wallpaper has a mistake in it, so its plain colour is shown.'
 }
 
+/** Whether the person moved a slider of the theme on the page. */
+function useMovedSliders(): boolean {
+  const { theme, wallpaper } = useThemeWallpaper()
+  const values = useSliderValues(theme, useShownLook())
+  return (
+    wallpaper?.kind === 'program' &&
+    wallpaper.sliders.some((one) => (values[one.name] ?? one.value) !== one.value)
+  )
+}
+
 /** The numbers a theme's wallpaper program lets people move. */
 function ThemeSliders() {
   const { theme, wallpaper } = useThemeWallpaper()
@@ -636,7 +700,7 @@ function ThemeSliders() {
       min={one.min}
       max={one.max}
       step={one.step}
-      unit=""
+      first={one.value}
       onChange={(value) => setSlider(theme.id, one.name, value === one.value ? undefined : value)}
     />
   ))
@@ -651,7 +715,6 @@ function PicturePreview({ cfg }: { cfg: BackdropConfig }) {
       <PictureBackdrop url={url} />
       <BackdropEffect effect={cfg.effect} amount={cfg.effectAmount} src={url} fit="cover" />
       <div className="yl-bg__mini">
-        <i className="yl-bg__mini-title" />
         <i className="yl-bg__mini-box" />
       </div>
     </div>
@@ -666,7 +729,7 @@ function Slider({
   min = 0,
   max = 100,
   step = 1,
-  unit = ' %',
+  first,
 }: {
   label: string
   value: number
@@ -674,26 +737,15 @@ function Slider({
   min?: number
   max?: number
   step?: number
-  unit?: string
+  first?: number
 }) {
+  const at = { value, min, max, step }
   return (
     <div className="yl-bg__row">
       <span className="yl-set__label">{label}</span>
       <span className="yl-bg__slide">
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          aria-label={label}
-          style={{ '--yl-slide': (value - min) / (max - min) } as CSSProperties}
-          onChange={(e) => onChange(Number(e.currentTarget.value))}
-        />
-        <span className="yl-bg__value">
-          {Number(value.toFixed(3))}
-          {unit}
-        </span>
+        <Range {...at} label={label} first={first} onChange={onChange} />
+        <span className="yl-bg__value">{inWords(at)}</span>
       </span>
     </div>
   )

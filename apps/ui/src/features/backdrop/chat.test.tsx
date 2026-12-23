@@ -4,7 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./GroundCues', () => ({ GroundCues: () => null }))
-vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
+vi.mock('./Backdrop', () => ({
+  Backdrop: ({ surface }: { surface: string }) => <div data-field={surface} />,
+}))
 vi.mock('./GradientBackdrop', () => ({
   GradientBackdrop: ({ look }: { look: string }) => <div data-ground={look} />,
   GRADIENT_PICTURES: {},
@@ -32,7 +34,14 @@ async function show(stored: object) {
 describe('the wallpaper behind a chat', () => {
   it('is nothing until Behind chats is on', async () => {
     expect((await show({ source: 'gradient' })).html).toBe('')
+    // Or while there is no picture, or no background at all.
     expect((await show({ source: 'picture', behindChats: true })).html).toBe('')
+    expect((await show({ source: 'off', behindChats: true })).html).toBe('')
+  })
+
+  it('is the background there is, whichever', async () => {
+    const { html } = await show({ source: 'pattern', amount: 20, behindChats: true })
+    expect(html).toContain('data-field="chat"')
   })
 
   it('draws the chosen framing quietly once it is on', async () => {
