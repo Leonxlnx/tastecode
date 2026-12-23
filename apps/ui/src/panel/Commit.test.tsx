@@ -929,6 +929,57 @@ describe('one folder in the Changes of two window tabs', () => {
     expect(field().value).toBe('fix: keep the thing')
     expect(document.activeElement).toBe(field())
   })
+
+  it('says what failed while another tool was in front, also after a chat elsewhere', async () => {
+    engine.answers['repo.read'] = state({
+      branch: 'feature',
+      push: { ahead: 1, upstream: 'origin/feature' },
+    })
+    let refuse = () => {}
+    engine.answers['repo.push'] = () =>
+      new Promise((resolve) => (refuse = () => resolve({ error: 'The remote hung up.' })))
+    const alert = () => inFront('[role=alert]')?.textContent
+    await drawTwo(null)
+    for (const again of [false, true]) {
+      await click(button(/^Push/))
+      await drawTwo(null, { active: false })
+      await act(async () => refuse())
+      await settle()
+      await drawTwo(null, null)
+      await drawTwo(null, { active: false })
+      await drawTwo(null)
+      expect(alert(), `asked again: ${again}`).toBe('The remote hung up.')
+    }
+    // Read now: another tool in front changes nothing, a chat of another folder ends it.
+    await drawTwo(null, { active: false })
+    await drawTwo(null)
+    expect(alert()).toBe('The remote hung up.')
+    await drawTwo(null, null)
+    await drawTwo(null)
+    expect(alert()).toBeUndefined()
+  })
+
+  it('goes on saying what failed, and opens its pull request, once the other tab is closed', async () => {
+    engine.answers['repo.read'] = state({ branch: 'feature', create: { branch: 'feature' } })
+    engine.answers['repo.commit'] = () => ({ error: 'There is nothing to commit.' })
+    engine.answers['repo.pr'] = () => ({
+      pr: { repo: 'owner/app', number: 12, url: 'https://x.test/12' },
+    })
+    const asked: unknown[] = []
+    const stop = onPullRequestAsk(() => asked.push(true))
+    await drawTwo({ active: false })
+    await type(field(), 'Fix')
+    await press(field(), 'Enter', { ctrlKey: true })
+    await settle()
+    await drawTwo(null)
+    expect(inFront('[role=alert]')?.textContent).toBe('There is nothing to commit.')
+    await click(button('Create PR'))
+    await type($<HTMLInputElement>('.f-commit-title')!, 'A title')
+    await click($('.f-commit-form button[aria-label="Create"]'))
+    await settle()
+    expect(asked).toHaveLength(1)
+    stop()
+  })
 })
 
 describe('a commit or push that takes long', () => {

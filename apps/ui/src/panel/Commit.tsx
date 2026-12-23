@@ -24,6 +24,7 @@ import {
   boxDrawn,
   footOf,
   isDrawn,
+  resultSeen,
   setFoot,
   useFoot,
   type PullRequestText,
@@ -167,6 +168,9 @@ export function CommitBox({
   const place = { path, ...(chat ? { inChat: chat } : {}) }
 
   useEffect(() => boxDrawn(path), [path])
+  useEffect(() => {
+    if (active && (error || done)) resultSeen(path)
+  }, [active, path, error, done])
 
   useEffect(() => {
     alive.current = true

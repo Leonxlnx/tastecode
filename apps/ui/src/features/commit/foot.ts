@@ -85,6 +85,8 @@ const { read, write } = perChat<Typed>(
 )
 
 const feet = new Map<string, Foot>()
+/** The folders whose `error` or `done` was on screen. */
+const seen = new Set<string>()
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
@@ -104,6 +106,8 @@ export function setFoot(path: string, change: Partial<Foot>) {
   const was = footOf(path)
   const foot = { ...was, ...change }
   feet.set(path, foot)
+  if ((foot.error && foot.error !== was.error) || (foot.done && foot.done !== was.done))
+    seen.delete(path)
   if (was.message !== foot.message || was.form !== foot.form || was.ship !== foot.ship)
     keep(path, foot)
   for (const listener of listeners) listener()
@@ -126,23 +130,33 @@ function keep(path: string, { message, drafted, form, ship }: Foot) {
 
 export const useFoot = (path: string) => useSyncExternalStore(subscribe, () => footOf(path))
 
-/** The folders whose box is drawn. */
-const drawn = new Set<string>()
+/** How many boxes a folder has: each window tab whose Changes was opened keeps its own, in front
+    or not. */
+const drawn = new Map<string, number>()
 
-/** The box of a folder is drawn; returns what to do when it goes: how something ended has been
-    read by then, and is not said again. What ends without a box waits for the next one. */
+/** A box of a folder is drawn; returns what to do when it goes. With the folder's last one goes
+    how something ended, if it was on screen: it is not said again. What nobody has seen yet
+    waits for the next box. */
 export function boxDrawn(path: string) {
-  drawn.add(path)
+  drawn.set(path, (drawn.get(path) ?? 0) + 1)
   return () => {
-    drawn.delete(path)
+    const left = (drawn.get(path) ?? 1) - 1
+    if (left > 0) drawn.set(path, left)
+    else drawn.delete(path)
     queueMicrotask(() => {
-      if (!drawn.has(path)) setFoot(path, { error: null, done: null })
+      if (!drawn.has(path) && seen.delete(path)) setFoot(path, { error: null, done: null })
     })
   }
 }
 
-/** Whether the folder's box is on screen now. */
+/** The box in front shows how something ended. */
+export const resultSeen = (path: string) => void seen.add(path)
+
+/** Whether the folder has a box: a chat of it is on the card. */
 export const isDrawn = (path: string) => drawn.has(path)
 
 /** Forgets every folder, as a restart would (for the tests). */
-export const forgetFeet = () => feet.clear()
+export const forgetFeet = () => {
+  feet.clear()
+  seen.clear()
+}
