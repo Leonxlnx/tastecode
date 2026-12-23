@@ -1793,6 +1793,55 @@ describe('OpenCode adapter', () => {
       }
     })
 
+    it('asks the fields a form can do without one by one, and leaves out what is skipped', async () => {
+      const { mock, adapter, events } = await running()
+      const words = () => asked(events).map(({ questions }) => questions.map((one) => one.question))
+      try {
+        mock.broadcast(
+          mcpForm('frm_open', [
+            { key: 'mail', type: 'string', title: 'Email', format: 'email' },
+            { key: 'name', type: 'string', title: 'Name', required: true, default: 'main' },
+            {
+              key: 'size',
+              type: 'string',
+              title: 'Size',
+              options: [
+                { value: 's', label: 'Small' },
+                { value: 'l', label: 'Large' },
+              ],
+              default: 's',
+            },
+            { key: 'keep', type: 'boolean', title: 'Keep it?', default: false },
+            {
+              key: 'days',
+              type: 'integer',
+              title: 'Days',
+              required: true,
+              // Not a shape this app knows: the form is shown without it.
+              default: { of: 'another shape' },
+              when: [{ key: 'keep', op: 'eq', value: true }],
+            },
+          ]),
+        )
+        await expect.poll(words).toEqual([['Set it up\nName\nDefault: main']])
+        adapter.respondToUserInput(asked(events)[0]!.id, { name: ['Atlas'] })
+        await expect.poll(() => words()[1]).toEqual(['Email\nAn email address.\nOptional.'])
+        adapter.respondToUserInput(asked(events)[1]!.id, {})
+        await expect.poll(() => words()[2]).toEqual(['Size\nOptional.\nDefault: Small'])
+        adapter.respondToUserInput(asked(events)[2]!.id, { size: ['Large'] })
+        await expect.poll(() => words()[3]).toEqual(['Keep it?\nOptional.\nDefault: No'])
+        adapter.respondToUserInput(asked(events)[3]!.id, { keep: ['Yes'] })
+        await expect.poll(() => words()[4]).toEqual(['Days\nA whole number.'])
+        adapter.respondToUserInput(asked(events)[4]!.id, { days: ['3'] })
+        const reply = await mock.waitFor('/api/session/global/form/frm_open/reply')
+        expect(reply.body).toEqual({ answer: { name: 'Atlas', size: 'l', keep: true, days: 3 } })
+        expect(asked(events)).toHaveLength(5)
+        await expect.poll(() => new Set(resolved(events)).size).toBe(5)
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
     it('cancels a form with a reason when it is skipped or cannot be shown', async () => {
       const { mock, adapter, events } = await running()
       const page = (id: string): OpenCodeV2Event => ({

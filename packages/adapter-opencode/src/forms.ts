@@ -33,6 +33,8 @@ const FormFieldSchema = z.object({
   /** Whether words other than the options are taken. */
   custom: z.boolean().optional(),
   format: z.string().optional(),
+  /** What its asker takes for an open field; one of another shape is not shown. */
+  default: FormValueSchema.optional().catch(undefined),
   minimum: z.number().optional(),
   maximum: z.number().optional(),
   /** The page an `external` field sends the user to. */
@@ -96,12 +98,17 @@ export class OpenCodeForm {
 
   /**
    * What to ask together. A field with a condition waits until the fields it names are
-   * answered, since OpenCode refuses an answer to a field that does not apply.
+   * answered, since OpenCode refuses an answer to a field that does not apply. What the form
+   * cannot do without comes first; every other field is asked alone, because a card takes an
+   * answer to all of its questions or to none. The agent's own questions stay together.
    */
   #next(): FormField[] {
-    return this.#form.fields.filter(
+    const open = this.#form.fields.filter(
       (field) => !this.#asked.has(field.key) && applies(field, this.#answer),
     )
+    if (this.#isQuestion) return open
+    const needed = open.filter(isNeeded)
+    return needed.length > 0 ? needed : open.slice(0, 1)
   }
 
   /** The questions to put to the user now; empty once nothing is left to ask. */
@@ -118,8 +125,11 @@ export class OpenCodeForm {
       const value = valueOf(field, given[field.key] ?? [])
       if (value !== undefined) answer[field.key] = value
     }
-    // Skipped: there is no more to ask.
-    const ends = this.#round.every((field) => answer[field.key] === undefined)
+    // Skipped: a field the form can do without stays open and the next one is asked, else
+    // there is no more to ask.
+    const ends =
+      this.#round.every((field) => answer[field.key] === undefined) &&
+      (this.#isQuestion || this.#round.some(isNeeded))
     const asked = ends ? this.#form.fields : this.#round
     return new OpenCodeForm(
       this.#form,
@@ -132,9 +142,7 @@ export class OpenCodeForm {
   answer(): FormAnswer | undefined {
     const missing = this.#form.fields.some(
       (field) =>
-        (field.required || field.type === 'external') &&
-        applies(field, this.#answer) &&
-        this.#answer[field.key] === undefined,
+        isNeeded(field) && applies(field, this.#answer) && this.#answer[field.key] === undefined,
     )
     if (missing || (Object.keys(this.#answer).length === 0 && !this.#isQuestion)) return undefined
     return this.#answer
@@ -154,6 +162,8 @@ export class OpenCodeForm {
       description,
       field.type === 'external' ? `Open ${field.url ?? ''}` : undefined,
       hint(field),
+      this.#isQuestion || isNeeded(field) ? undefined : 'Optional.',
+      defaultOf(field),
     ]
     const options = optionsOf(field)
     return {
@@ -166,6 +176,11 @@ export class OpenCodeForm {
       ...(field.type === 'multiselect' ? { multiSelect: true } : {}),
     }
   }
+}
+
+/** Whether the form cannot be answered without it. */
+function isNeeded(field: FormField): boolean {
+  return field.required === true || field.type === 'external'
 }
 
 function applies(field: FormField, answer: FormAnswer): boolean {
@@ -201,6 +216,17 @@ function hint(field: FormField): string | undefined {
   if (minimum !== undefined) return `${kind}, ${minimum} or more.`
   if (maximum !== undefined) return `${kind}, ${maximum} or less.`
   return `${kind}.`
+}
+
+function defaultOf(field: FormField): string | undefined {
+  const values = Array.isArray(field.default) ? field.default : [field.default]
+  const shown = values.flatMap((value) => {
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+    const option = field.options?.find((one) => one.value === value)
+    return option ? labelOf(option) : (value ?? [])
+  })
+  const words = shown.join(', ').trim()
+  return words ? `Default: ${words}` : undefined
 }
 
 /** What the user gave, as the field takes it. Words that are no number go out as they are:
