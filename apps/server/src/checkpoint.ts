@@ -682,6 +682,51 @@ export async function changedSince(repoPath: string, commit: string): Promise<st
 }
 
 /**
+ * What was edited since a restore, of the files undoing it would write over: `files`, or
+ * the whole folder without them. `restored` is the state the restore put back and `undone`
+ * the one its Undo brings back. A file either of them holds counts although Git ignores it now.
+ */
+export async function changedSinceRestore(
+  repoPath: string,
+  restored: string,
+  undone: string,
+  files: readonly string[] | undefined,
+): Promise<string[]> {
+  assertCommit(restored)
+  assertCommit(undone)
+  if (files?.length === 0) return []
+  const root = canonicalCheckoutRoot(repoPath)
+  const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  const keys = files && new Set(files.map(fileKey))
+  const listed = (names: string) =>
+    names
+      .split('\0')
+      .filter((file) => file !== '' && (!keys || keys.has(fileKey(file))))
+      .map((file) => `${file}\0`)
+      .join('')
+  let now = await takeSnapshot(repoPath)
+  const ignored = new Set([
+    ...(await ignoredSinceCheckpoint(root, restored, now.commit, scope, listed)),
+    ...(await ignoredSinceCheckpoint(root, undone, now.commit, scope, listed)),
+  ])
+  if (ignored.size > 0) now = await takeSnapshot(repoPath, { ignoredFiles: [...ignored] })
+  const out = await git(root, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    // A restore leaves submodules as they are, and so does its Undo.
+    '--ignore-submodules=all',
+    restored,
+    now.commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (out === undefined) throw new Error('could not read what changed since the restore')
+  return listed(out).split('\0').filter(Boolean)
+}
+
+/**
  * How `files` (relative to `repoPath`) changed since a snapshot, as one patch.
  * Empty when they did not change; undefined when git cannot say. In a project
  * that is a subfolder of its repository, paths are absolute, as Codex writes

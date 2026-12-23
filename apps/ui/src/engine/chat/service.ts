@@ -52,7 +52,7 @@ import { createCheckpoints } from './checkpoints'
 import { marksOf, type ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
 import { fenced } from './fenced'
-import { createLocal } from './local'
+import { createLocal, LOCAL_KEYS } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import { createReview } from './review'
@@ -104,9 +104,12 @@ export const NOT_PINNED = 'Couldn’t pin that chat.'
 export const NOT_UNPINNED = 'Couldn’t unpin that chat.'
 export const NOT_ARCHIVED = 'Couldn’t archive that chat.'
 export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
+export const DISK_FULL = 'Your disk is full. Chats can’t be saved until there is space again.'
 export const NOT_DELETED = 'Couldn’t delete that chat.'
 export const NOT_DELETED_WORK =
   'That chat wasn’t deleted: its own checkout has changes that aren’t committed.'
+export const NOT_DELETED_UNCHECKED =
+  'That chat wasn’t deleted: its own checkout couldn’t be checked for changes that aren’t committed.'
 
 /** Without the places service (a test): only a chat you put away is put away. */
 const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
@@ -147,6 +150,7 @@ const modeOf = (approval: ApprovalMode | undefined): ChatMode =>
 
 /** Why a delete stopped short: the chat's own checkout has work in it. */
 const UNCOMMITTED = 'uncommitted work in its checkout'
+const UNCHECKED = 'its checkout could not be checked'
 
 const why = (error: unknown) =>
   (error instanceof Error ? error.message : typeof error === 'string' ? error : '') || NO_REASON
@@ -249,6 +253,8 @@ type Open = {
   moving?: Promise<void> | undefined
   /** Messages of yours held here (not on the server's queue) until the chat has moved. */
   held: Set<string>
+  /** Deleted here, perhaps while it was still being started: nothing more is sent to it. */
+  removed?: boolean
 }
 
 export function createChatService(deps: {
@@ -417,6 +423,13 @@ export function createChatService(deps: {
   function working(threadId: string, on: boolean) {
     if (sending(lives, threadId, on)) tellList()
   }
+
+  // Another window started a side chat, or read or marked a chat: this one's list says so too.
+  deps.kept.onWritten?.((key) => {
+    if (key !== null && !LOCAL_KEYS.has(key)) return
+    local.reload()
+    tellList()
+  })
 
   // Settled chats by themselves count as put away, or not (the sidebar's mode changed).
   places.subscribe(tellList)
@@ -727,6 +740,8 @@ export function createChatService(deps: {
     chat.mirror.patchInfo({ setup: setupOf(chat, projects.session(threadId)) })
     schedule(chat)
   })
+
+  connection.on('storage.full', () => emit({ type: 'engine.notice', text: DISK_FULL }))
 
   // A provider's own app wrote to a chat's saved conversation: what's here may be behind.
   connection.on('providerHistory.changed', ({ threadIds }) => {
@@ -1216,8 +1231,13 @@ export function createChatService(deps: {
     }
   }
 
-  /** Makes the chat on the server: its folder first, then the chat itself. */
-  async function start(chat: Open, setup: ChatSetup, parts: ChatPart[]): Promise<string> {
+  /** Makes the chat on the server: its folder first, then the chat itself. Nothing for a chat
+      deleted meanwhile, which goes from the server too should it have been made there. */
+  async function start(
+    chat: Open,
+    setup: ChatSetup,
+    parts: ChatPart[],
+  ): Promise<string | undefined> {
     const source = sourceFor(setup)
     const ref = source ? parseSourceId(source) : undefined
     if (!source || !ref) throw new Error('No agent is set up to run this chat.')
@@ -1227,8 +1247,21 @@ export function createChatService(deps: {
     if (!chat.folder) {
       chat.folder = workspacePath
       chat.mirror.useFolder(workspacePath)
-    } else if (!projects.projects().some((project) => project.path === chat.cwd))
+    } else if (
+      // A chat's own checkout, for a side chat beside it, is no project of its own.
+      !projects
+        .projects()
+        .some(
+          (project) =>
+            project.path === chat.cwd ||
+            project.sessions.some((session) => session.worktreePath === chat.cwd),
+        )
+    )
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
+    if (chat.removed) {
+      if (chat.cwd === '') void request('projects.remove', { path: workspacePath }).catch(() => {})
+      return undefined
+    }
     const merged = { ...setup, ...chat.later }
     chat.later = undefined
     // Carrying on an earlier chat: the server gives the new one its conversation.
@@ -1249,6 +1282,10 @@ export function createChatService(deps: {
       ...(earlier ? { continueFrom: earlier } : {}),
     })
     where.delete(chat.ui)
+    if (chat.removed) {
+      await deleteThread(threadId)
+      return undefined
+    }
     chat.thread = threadId
     threads.set(threadId, chat)
     local.alias(chat.ui, threadId)
@@ -1397,8 +1434,10 @@ export function createChatService(deps: {
     // Whether the server was asked to take it: before that (its pictures, a move) a lost
     // connection leaves it certainly not sent.
     let asked = false
+    if (chat.removed && !chat.thread) return
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
+      if (!threadId) return
       // A new chat counted as working from its own row; from here its thread does. A later
       // message waited for the one before it, whose end put the chat at rest.
       if (chat.written > chat.stopTo) working(threadId, true)
@@ -1467,6 +1506,8 @@ export function createChatService(deps: {
           if (number >= chat.stopTo && stopping(lives, started, false)) tellList()
         }
       }
+      // Deleted meanwhile, so the server refused it: there is no box for it to go back to.
+      if (chat.removed && chat.thread) return
       // It may have got there: the reconnect says.
       if (isIndeterminate(error) && asked) {
         chat.unsure.set(id, parts)
@@ -1504,6 +1545,8 @@ export function createChatService(deps: {
       void request('projects.remove', { path: chat.folder }).catch(() => {})
       chat.folder = ''
     }
+    // Deleted while it was being started: it doesn't come back, and neither do its words.
+    if (chat.removed) return
     const row = fresh.get(chat.ui)
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
@@ -1842,10 +1885,20 @@ export function createChatService(deps: {
   async function remove(ui: string) {
     const chat = chats.get(ui)
     const threadId = chat?.thread ?? threadOf(ui)
-    if (chat) forget(chat)
+    if (chat) {
+      chat.removed = true
+      forget(chat)
+    }
     fresh.delete(ui)
     failedStarts.forget(ui)
+    // Still being started: `start` sees that it was deleted.
     if (!threadId) return tellList()
+    if (!(await deleteThread(threadId)) && chat) chat.removed = false
+  }
+
+  /** Deletes a chat the server has; whether it is gone. */
+  async function deleteThread(threadId: string): Promise<boolean> {
+    let gone = true
     projects.remove(threadId)
     lives.delete(threadId)
     try {
@@ -1853,6 +1906,7 @@ export function createChatService(deps: {
       // by itself when nothing in it is uncommitted: your work is never thrown away from here.
       const work = await request('thread.unsavedWork', { threadId })
       if (work.isolated) {
+        if (work.unchecked) throw new Error(UNCHECKED)
         if (work.uncommitted) throw new Error(UNCOMMITTED)
         await request('thread.discardWorktree', { threadId })
       }
@@ -1860,11 +1914,21 @@ export function createChatService(deps: {
       local.forget(threadId)
     } catch (error) {
       // Not deleted: it comes back, and the sidebar says why.
+      gone = false
       projects.remove(threadId, true)
-      const work = error instanceof Error && error.message === UNCOMMITTED
-      emit({ type: 'engine.notice', text: work ? NOT_DELETED_WORK : NOT_DELETED })
+      const reason = why(error)
+      emit({
+        type: 'engine.notice',
+        text:
+          reason === UNCOMMITTED
+            ? NOT_DELETED_WORK
+            : reason === UNCHECKED
+              ? NOT_DELETED_UNCHECKED
+              : `${NOT_DELETED} ${reason}`,
+      })
     }
     void projects.refresh()
+    return gone
   }
 
   /** Pins a chat on the server (every client shows it), or takes its pin away. */

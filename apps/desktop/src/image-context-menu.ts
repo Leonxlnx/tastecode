@@ -1,6 +1,24 @@
 import { clipboard, Menu, shell, type BrowserWindow, type WebContents } from 'electron'
 
 /**
+ * The native menu of a terminal in the interface's page. The page asks for it (it knows what is
+ * selected there); copying and pasting go to the terminal, which has the keyboard.
+ */
+export function showTerminalMenu(
+  contents: WebContents,
+  window: BrowserWindow | null,
+  selected: boolean,
+): void {
+  const act = (what: 'copy' | 'paste') => () => {
+    if (!contents.isDestroyed()) contents[what]()
+  }
+  Menu.buildFromTemplate([
+    { label: 'Copy', enabled: selected, click: act('copy') },
+    { label: 'Paste', click: act('paste') },
+  ]).popup(window ? { window } : {})
+}
+
+/**
  * The native menu of a link or a picture. `openInTab`: where the window's own page opens a web
  * address in a top tab of its own (the interface's Browser tab); given for the window's page
  * only, never for a web page shown in its Browser.

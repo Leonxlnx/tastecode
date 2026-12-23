@@ -120,6 +120,8 @@ export interface Transport {
   ensureHealthy(timeoutMs?: number): Promise<void>
   onState(listener: (state: ConnectionState) => void): () => void
   onSequenceGap(listener: (expected: number, received: number) => void): () => void
+  /** A request was given up although the connection is there: the server may have done it since. */
+  onLostAnswer?(listener: () => void): () => void
   /** Why this window has no server of its own, or undefined once it has one. */
   onMissingServer?(listener: (reason: MissingServer | undefined) => void): () => void
   on<C extends ChannelName>(channel: C, listener: (data: DataOf<C>) => void): () => void
@@ -182,16 +184,13 @@ function checkoutsWaitedFor(method: MethodName, params: unknown): number {
   }
 }
 
-/** How long an answer is waited for: longer than the server gives git or gh for that work, so
-    its own words arrive. */
+/** How long an answer is waited for: a little longer than the server works on it at most, so
+    that its answer or its reason still arrives. */
 function timeoutOf(method: MethodName, params: unknown): number {
-  if (method === 'workspace.push') return TRANSPORT_LIMITS.pushTimeoutMs
-  if (method === 'workspace.commit' || method === 'pullRequests.create')
-    return TRANSPORT_LIMITS.checkoutTimeoutMs
-  return (
-    checkoutsWaitedFor(method, params) * TRANSPORT_LIMITS.checkoutTimeoutMs ||
-    TRANSPORT_LIMITS.requestTimeoutMs
-  )
+  const work =
+    checkoutsWaitedFor(method, params) * TRANSPORT_LIMITS.checkoutTimeoutMs +
+    (SLOW_REQUEST_MS[method] ?? 0)
+  return Math.max(TRANSPORT_LIMITS.requestTimeoutMs, work)
 }
 
 /**
@@ -209,6 +208,33 @@ export const HEALTHY_TRAFFIC_MS = 5_000
  * reconnects without this check.
  */
 export const HEALTH_CHECK_TIMEOUT_MS = 10_000
+
+/** The simulator's first setup may install for ten minutes, and a device then boot for three. */
+const DEVICE_TIMEOUT_MS = 15 * 60_000
+/** An agent may take three minutes to start before the server says that it did not. */
+const AGENT_START_TIMEOUT_MS = 4 * 60_000
+
+type SlowRequests = { readonly [Method in MethodName]?: number }
+
+/** Requests the server works on for longer than `requestTimeoutMs`, whole checkouts apart. */
+const SLOW_REQUEST_MS: SlowRequests = {
+  'thread.start': AGENT_START_TIMEOUT_MS,
+  'thread.sendTurn': AGENT_START_TIMEOUT_MS,
+  'thread.changeProvider': AGENT_START_TIMEOUT_MS,
+  // Git with the person's hooks and network (COMMIT_TIMEOUT_MS and PUSH_TIMEOUT_MS in the
+  // server's workspace-git.ts).
+  'workspace.commit': TRANSPORT_LIMITS.checkoutTimeoutMs,
+  'workspace.push': TRANSPORT_LIMITS.pushTimeoutMs,
+  'pullRequests.create': TRANSPORT_LIMITS.checkoutTimeoutMs,
+  'simulator.configure': DEVICE_TIMEOUT_MS,
+  'simulator.list': DEVICE_TIMEOUT_MS,
+  'simulator.open': DEVICE_TIMEOUT_MS,
+  'simulator.newOptions': DEVICE_TIMEOUT_MS,
+  'simulator.create': DEVICE_TIMEOUT_MS,
+  'simulator.shutdown': DEVICE_TIMEOUT_MS,
+  // A download of up to ten minutes, then an SDK install of up to twenty.
+  'simulator.installAndroid': 45 * 60_000,
+}
 
 /**
  * Offered before this window's own protocol, `tastecode.<token>`: a server that
@@ -273,6 +299,7 @@ class WebSocketTransport implements Transport {
   #stateListeners = new Set<(s: ConnectionState) => void>()
   #sequenceGapListeners = new Set<(expected: number, received: number) => void>()
   #answerListeners = new Set<() => void>()
+  #lostAnswerListeners = new Set<() => void>()
   #channelListeners = new Map<string, Set<(data: unknown) => void>>()
 
   constructor(
@@ -436,6 +463,28 @@ class WebSocketTransport implements Transport {
     return () => this.#sequenceGapListeners.delete(listener)
   }
 
+  onLostAnswer(listener: () => void): () => void {
+    this.#lostAnswerListeners.add(listener)
+    return () => this.#lostAnswerListeners.delete(listener)
+  }
+
+  /**
+   * One request got no answer in time. That alone does not mean the socket is dead, and to
+   * replace it fails every other request on it: only one that has gone silent is replaced.
+   */
+  async #afterLostAnswer(): Promise<void> {
+    const socket = this.#socket
+    await this.ensureHealthy()
+    if (this.#closedByUs || this.#socket !== socket || this.#state !== 'open') return
+    for (const listener of this.#lostAnswerListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.error('[transport] lost answer listener failed', error)
+      }
+    }
+  }
+
   beforeAnswer(listener: () => void): () => void {
     this.#answerListeners.add(listener)
     return () => this.#answerListeners.delete(listener)
@@ -475,7 +524,6 @@ class WebSocketTransport implements Transport {
     }
     const sequence = String(this.#nextId++)
     const id = scope ? `${scope}/${sequence}` : sequence
-    const timeoutMs = timeoutOf(method, params)
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return
@@ -490,16 +538,19 @@ class WebSocketTransport implements Transport {
       }
       this.#pending.set(id, {
         sent: false,
-        timer: setTimeout(() => {
-          const sent = this.#pending.get(id)?.sent
-          this.#removePending(id)
-          const message = sent
-            ? 'The server did not reply. The operation may have completed; refresh before trying again.'
-            : 'The request expired before it could be sent. Try again when connected.'
-          this.#announceAnswer()
-          reject(sent ? new IndeterminateRequestError(message) : new Error(message))
-          if (sent && !this.#closedByUs) this.#restartSocket()
-        }, timeoutMs),
+        timer: setTimeout(
+          () => {
+            const sent = this.#pending.get(id)?.sent
+            this.#removePending(id)
+            const message = sent
+              ? 'The server did not reply. The operation may have completed; refresh before trying again.'
+              : 'The request expired before it could be sent. Try again when connected.'
+            this.#announceAnswer()
+            reject(sent ? new IndeterminateRequestError(message) : new Error(message))
+            if (sent && !this.#closedByUs) void this.#afterLostAnswer()
+          },
+          timeoutOf(method, params),
+        ),
         resolve: (value) => {
           if (method === 'projects.list') reportStartupMilestone('projects-frame-parsed')
           const startupResult = parseStartupMethodResult(method, value)

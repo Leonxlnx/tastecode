@@ -76,7 +76,7 @@ import {
   type WindowChord,
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
-import { configureImageContextMenu } from './image-context-menu.js'
+import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
 import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
@@ -482,6 +482,29 @@ async function openCrashLog(): Promise<void> {
   if ((await shell.openPath(file)) !== '') shell.showItemInFolder(file)
 }
 
+/** The host (terminals, files, Git) keeps ending: started again, or its pages told that it stays off. */
+function showHostFailureNotice(): void {
+  void diagnostics?.record('host', 'The host process keeps exiting')
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return luneriHost?.leaveStopped()
+  void dialog
+    .showMessageBox(window, {
+      type: 'error',
+      title: nativeAppName,
+      message: 'Terminals, files and Git stopped working.',
+      detail: 'Restart them to try again. If this keeps happening, reinstall the app.',
+      buttons: ['Restart', 'Not now'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    .then(({ response }) => response === 0)
+    .catch(() => false)
+    .then((again) => {
+      if (appIsQuitting) return
+      if (again) luneriHost?.restart()
+      else luneriHost?.leaveStopped()
+    })
+}
 let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
 let updateProgressWindow: UpdateProgressWindowController | undefined
@@ -860,6 +883,8 @@ function startOwnedServer(): boolean {
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => showComputerUse(using),
+    // A checkout is about to be deleted: on Windows a shell in it would keep its folder.
+    onEndTerminals: (folder: string) => luneriHost?.endTerminals(folder) ?? Promise.resolve(),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -1275,7 +1300,7 @@ function startLuneriHost(): void {
         hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true },
       ),
     onLog: (line) => console.warn('[host]', line),
-    onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
+    onGaveUp: showHostFailureNotice,
   })
   luneriHost.start()
 }
@@ -1329,6 +1354,9 @@ function launchLuneriHost() {
     postMessage: (message: unknown, transfer?: unknown[]) =>
       child.postMessage(message, transfer as Electron.MessagePortMain[] | undefined),
     kill: () => child.kill(),
+    onMessage: (listener: (message: unknown) => void) => {
+      child.on('message', listener)
+    },
     onExit: (listener: (code: number) => void) => {
       child.on('exit', listener)
     },
@@ -1415,6 +1443,8 @@ registerLuneriIpc({
   protectedDirectory: productDataPath,
   homeDirectory: os.homedir(),
   popOut: openSideChatWindow,
+  terminalMenu: (contents, selected) =>
+    showTerminalMenu(contents, BrowserWindow.fromWebContents(contents), selected),
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,

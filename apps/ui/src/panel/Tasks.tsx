@@ -124,7 +124,9 @@ function TaskRow({
 
   const when =
     task.status === 'running'
-      ? span(now - task.started)
+      ? task.stopping
+        ? 'Stopping…'
+        : span(now - task.started)
       : task.status === 'failed'
         ? `Exit ${task.code} · ${ago(now - (task.ended ?? now))}`
         : task.status === 'stopped'
@@ -146,6 +148,16 @@ function TaskRow({
             <span className="yl-task__meta">
               <span className="yl-task__from">{task.from}</span>
               <span className="yl-task__when">{when}</span>
+              {task.problem && (
+                <span
+                  className="yl-task__from yl-prun__where"
+                  role="alert"
+                  data-tone="bad"
+                  title={task.problem}
+                >
+                  {task.problem}
+                </span>
+              )}
             </span>
           </span>
         </button>

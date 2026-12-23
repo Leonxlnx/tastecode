@@ -183,6 +183,43 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('a second window of the app', () => {
+  it('lists a side chat the other one started as a side chat, under the same id', async () => {
+    const kept = memory()
+    const heard: ((key: string | null) => void)[] = []
+    const main = engine({}, { ...kept, onWritten: (listener) => void heard.push(listener) })
+    main.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      main
+        .of('chat.list')
+        .at(-1)
+        ?.chats.map((chat) => chat.id),
+    ).toContain('th-2')
+
+    const side = engine(
+      { 'thread.start': () => ({ threadId: 'th-2' }), 'thread.sendTurn': () => ({}) },
+      kept,
+    )
+    side.service.handle({ type: 'chat.watch' })
+    await wait()
+    side.service.handle({
+      type: 'chat.send',
+      chat: 'ui-side',
+      parts: [{ text: 'What is this folder?' }],
+      setup: { agent: 'codex', model: 'gpt-5.5', effort: 'low', mode: 'ask' },
+      cwd: 'E:/work/app',
+      kind: 'side',
+    })
+    await wait()
+    for (const listener of heard) listener('tastecode.ui.chatKinds')
+    await wait()
+    const chats = main.of('chat.list').at(-1)!.chats
+    expect(chats.find((chat) => chat.id === 'ui-side')?.kind).toBe('side')
+    expect(chats.some((chat) => chat.id === 'th-2')).toBe(false)
+  })
+})
+
 describe('chat.watch', () => {
   it('lists the server’s chats, newest first, once the projects are known', async () => {
     const { service, of } = engine()
@@ -855,6 +892,41 @@ describe('chat.open', () => {
 
 describe('chat.send', () => {
   const setup = { agent: 'codex', model: '', effort: '', mode: 'auto' as const }
+
+  it('starts a side chat in another chat’s checkout without making that a project', async () => {
+    const checkout = 'E:/data/trees/th-1'
+    const [app, ...rest] = PROJECTS
+    const [first, ...others] = app!.sessions
+    const { service, asked } = engine({
+      'projects.list': () => ({
+        projects: [
+          {
+            ...app!,
+            sessions: [
+              { ...first!, worktreeBranch: 'tastecode/th-1', worktreePath: checkout },
+              ...others,
+            ],
+          },
+          ...rest,
+        ],
+      }),
+      'thread.start': () => ({ threadId: 'th-side' }),
+      'thread.sendTurn': () => ({}),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-side',
+      parts: [{ text: 'What does this do?' }],
+      setup,
+      cwd: checkout,
+      kind: 'side',
+    })
+    await wait()
+    expect(asked('projects.add')).toEqual([])
+    expect(asked('thread.start')[0]).toMatchObject({ workspacePath: checkout })
+  })
 
   it('starts a chat with no folder under the window’s id', async () => {
     const { service, of, asked, kept } = engine({
@@ -1720,6 +1792,77 @@ describe('a chat being started', () => {
         .at(-1)
         ?.chats.some((chat) => chat.id === 'ui-1'),
     ).toBe(false)
+  })
+
+  it('deletes a chat that is still being started, and sends it nothing', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const { service, of, asked } = engine({
+      'projects.createChatFolder': folder,
+      'thread.start': () => new Promise((resolve) => (answer = resolve)),
+      'thread.unsavedWork': () => ({ isolated: true, uncommitted: false }),
+      'thread.discardWorktree': () => ({}),
+      'thread.delete': () => ({}),
+      'thread.sendTurn': () => ({ queued: false }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const send = (words: string) =>
+      service.handle({
+        type: 'chat.send',
+        chat: 'ui-1',
+        parts: [{ text: words }],
+        setup,
+        cwd: '',
+      })
+    send('go')
+    send('and then this')
+    await wait(FLUSH_MS)
+    expect(asked('thread.start')).toHaveLength(1)
+    service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    await wait()
+    answer({ threadId: 'th-new' })
+    await wait(FLUSH_MS)
+    // Its checkout goes first, then the chat; the messages never reach the agent.
+    expect(asked('thread.discardWorktree')).toEqual([{ threadId: 'th-new' }])
+    expect(asked('thread.delete')).toEqual([{ threadId: 'th-new' }])
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(asked('thread.start')).toHaveLength(1)
+    expect(of('chat.draft')).toEqual([])
+    const ids = of('chat.list')
+      .at(-1)
+      ?.chats.map((chat) => chat.id)
+    expect(ids).not.toContain('ui-1')
+    expect(ids).not.toContain('th-new')
+  })
+
+  it('does not bring back a chat deleted before its start failed', async () => {
+    let refuse: (error: Error) => void = () => {}
+    const { service, of, asked } = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => new Promise((_, reject) => (refuse = reject)),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    refuse(new Error('Codex is not installed.'))
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toEqual([])
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1'),
+    ).toBe(false)
+    // The empty folder made for it goes as after any refused start.
+    expect(asked('projects.remove')).toHaveLength(1)
   })
 
   it('keeps two failed starts apart, each message in its own chat', async () => {

@@ -261,7 +261,8 @@ export type ClientMessage =
   | ParallelClientMessage
 
 export type HostMessage =
-  | { type: 'ready'; platform: string; shell: string }
+  /** `windowsBuild`: the build of Windows, which a terminal's screen has to know. */
+  | { type: 'ready'; platform: string; shell: string; windowsBuild?: number }
   | { type: 'pty.data'; id: string; data: string }
   | { type: 'pty.exit'; id: string; code: number }
   | {
@@ -502,7 +503,8 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
-  /** The chat's own checkout (a private git worktree of its project, on `branch`): the
+  /** The chat's own checkout (a private git worktree of its project, on `branch`), or the one
+      of the chat it was started beside (a side chat's; no `branch` then): the
       folder its agent works in, and the one its files, changes, terminals and commits are
       in. Absent when it works in `cwd` itself (or in `work`). */
   checkout?: string
@@ -782,6 +784,8 @@ export type DesktopBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
+  terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
   frame: {
     minimize(): void

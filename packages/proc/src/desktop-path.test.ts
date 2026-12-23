@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  applyTerminalLocale,
   expireWindowsPath,
   parseRegistryPath,
   refreshWindowsPath,
@@ -345,3 +346,27 @@ function commandOnPath(
     child.on('exit', (code) => resolve(code === 0))
   })
 }
+
+describe('the locale of a terminal', () => {
+  const known = (name: string) => ['de_DE.UTF-8', 'zh_CN.UTF-8'].includes(name)
+  const given = (env: NodeJS.ProcessEnv, system: string, platform: NodeJS.Platform = 'darwin') => {
+    applyTerminalLocale(env, { platform, system: () => system, known })
+    return env
+  }
+
+  it.each([
+    ['de_DE\n', 'de_DE.UTF-8'],
+    ['zh-Hans_CN\n', 'zh_CN.UTF-8'],
+    ['en_DE@currency=EUR\n', 'en_US.UTF-8'],
+    ['', 'en_US.UTF-8'],
+  ])('on a Mac set to %j is %s when the app was given none', (system, lang) => {
+    expect(given({ LANG: '' }, system)).toEqual({ LANG: lang })
+  })
+
+  it('is left as the environment says, and on other systems', () => {
+    expect(given({ LC_CTYPE: 'UTF-8' }, 'de_DE')).toEqual({ LC_CTYPE: 'UTF-8' })
+    expect(given({ LC_ALL: 'C' }, 'de_DE')).toEqual({ LC_ALL: 'C' })
+    expect(given({ LANG: 'fr_FR.UTF-8' }, 'de_DE')).toEqual({ LANG: 'fr_FR.UTF-8' })
+    expect(given({}, 'de_DE', 'linux')).toEqual({})
+  })
+})

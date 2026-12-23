@@ -6,8 +6,9 @@
  * A schedule's agent and model are the window's setup, as a new chat's are: the chat service
  * says what the server starts a chat with for it (`serverSetup`), and the server's source is
  * named back by the window's agent id. A schedule saved again on the model it had keeps what
- * the window doesn't show of it: its effort, its tier and its account. A server that predates schedules answers the first
- * read with an unknown method: Settings then says there's nowhere to keep them.
+ * the window doesn't show of it: its effort, its tier and its account. A server that predates
+ * schedules answers the first read with an unknown method: Settings then says there's nowhere
+ * to keep them.
  */
 import type { ClientMessage, ScheduledChat, ScheduleDraft, SchedulesState } from '@yolren/contracts'
 import type { Schedule } from '../core/dev'

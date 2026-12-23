@@ -192,8 +192,9 @@ export function summaryOf(
     title: session.title,
     cwd: alone ? '' : project.path,
     ...(session.worktreeBranch ? { branch: session.worktreeBranch } : {}),
-    // Its own checkout: where its files, changes and terminals are, not the project folder.
-    ...(session.worktreeBranch && session.worktreePath ? { checkout: session.worktreePath } : {}),
+    // Its own checkout, or the one of the chat it was started beside: where its files, changes
+    // and terminals are, not the project folder.
+    ...(session.worktreePath ? { checkout: session.worktreePath } : {}),
     agent: sourceId(session),
     created: session.createdAt,
     updated: session.lastActiveAt ?? session.createdAt,

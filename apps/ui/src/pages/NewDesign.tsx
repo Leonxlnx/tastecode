@@ -1332,7 +1332,7 @@ export function NewDesign() {
               {kind?.id === 'terminal' && (
                 <section className="yl-pane yl-tabpane" data-on="" aria-label="Terminal">
                   <Suspense fallback={null}>
-                    <TerminalPane active={on && !(panel.open && panel.wide)} />
+                    <TerminalPane active={on && !(panel.open && panel.wide)} chat={null} />
                   </Suspense>
                 </section>
               )}
@@ -1409,6 +1409,7 @@ export function NewDesign() {
       <RightPanel
         ref={panelColumn}
         owner={pages.on}
+        chat={chat}
         held={pages.tabs.map((tab) => ({ owner: tab.id, tabs: tab.panel?.tabs ?? [] }))}
         open={panel.open}
         shown={panelShown}

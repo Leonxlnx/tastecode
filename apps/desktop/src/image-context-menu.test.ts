@@ -1,6 +1,6 @@
 import type { BrowserWindow, ContextMenuParams, WebContents } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { configureImageContextMenu } from './image-context-menu.js'
+import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
 
 const { buildFromTemplate, popup } = vi.hoisted(() => ({
   buildFromTemplate: vi.fn(),
@@ -48,6 +48,22 @@ describe('native image context menu', () => {
     contents.isDestroyed.mockReturnValue(true)
     buildFromTemplate.mock.calls[0]![0][0].click()
     expect(contents.copyImageAt).not.toHaveBeenCalled()
+  })
+
+  it('copies and pastes in a terminal, and copies only what is selected', () => {
+    const window = {} as BrowserWindow
+    const contents = { isDestroyed: () => false, copy: vi.fn(), paste: vi.fn() }
+    showTerminalMenu(contents as unknown as WebContents, window, true)
+    const [copy, paste] = buildFromTemplate.mock.calls[0]![0]
+    expect([copy.label, copy.enabled, paste.label]).toEqual(['Copy', true, 'Paste'])
+    copy.click()
+    paste.click()
+    expect(contents.copy).toHaveBeenCalledOnce()
+    expect(contents.paste).toHaveBeenCalledOnce()
+    expect(popup).toHaveBeenCalledWith({ window })
+
+    showTerminalMenu(contents as unknown as WebContents, window, false)
+    expect(buildFromTemplate.mock.calls[1]![0][0].enabled).toBe(false)
   })
 
   describe('of a link', () => {

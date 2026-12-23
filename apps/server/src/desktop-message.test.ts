@@ -13,6 +13,16 @@ describe('desktop messages', () => {
     expect(desktopMessage('harness:shutdown')).toBeUndefined()
   })
 
+  it('reads that the terminals of a request have ended, exactly', () => {
+    expect(desktopMessage({ type: 'harness:terminalsEnded', seq: 2 })).toEqual({
+      type: 'terminalsEnded',
+      seq: 2,
+    })
+    expect(desktopMessage({ type: 'harness:terminalsEnded' })).toBeUndefined()
+    expect(desktopMessage({ type: 'harness:terminalsEnded', seq: '2' })).toBeUndefined()
+    expect(desktopMessage({ type: 'harness:terminalsEnded', seq: 2, folder: 'x' })).toBeUndefined()
+  })
+
   it("reads the desktop's answer about the computer-use pill, exactly", () => {
     expect(desktopMessage({ type: 'harness:computerUseShown', seq: 3, shown: true })).toEqual({
       type: 'computerUseShown',

@@ -45,6 +45,7 @@ import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-us
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
+import { DesktopTerminals, type EndTerminals } from './desktop-terminals.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -118,6 +119,7 @@ import {
   SIMULATOR_MCP_SERVER_ID,
   SimulatorMcpServer,
 } from './simulator/mcp.js'
+import { unlistCheckoutProjects } from './checkout-owner.js'
 import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { LoopGuard } from './loop-guard.js'
@@ -253,7 +255,7 @@ export function startServer(
      * Sends to the desktop process over its private channel (the utility process's parent
      * port, or Node IPC); only a server the desktop app started has one.
      */
-    toDesktop?: (notice: IndicatorNotice) => void
+    toDesktop?: (notice: IndicatorNotice | EndTerminals) => void
   } = {},
 ) {
   applyDesktopPath()
@@ -282,6 +284,7 @@ export function startServer(
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
   const toDesktop = options.toDesktop
   const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
+  const desktopTerminals = toDesktop ? new DesktopTerminals(toDesktop) : undefined
   let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
   let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
@@ -521,6 +524,9 @@ export function startServer(
       }
     },
     agentTools: true,
+    ...(desktopTerminals
+      ? { endDesktopTerminals: (folder: string) => desktopTerminals.endIn(folder) }
+      : {}),
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
@@ -561,6 +567,7 @@ export function startServer(
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
     onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
+    onDiskFull: () => push.broadcast('storage.full', {}),
     onLog: (line) => console.log(`[agent] ${line}`),
     onLogin: (provider, result, accountId) => {
       push.broadcast('auth.event', { provider, ...(accountId ? { accountId } : {}), ...result })
@@ -665,6 +672,7 @@ export function startServer(
       interrupt: (threadId) => orchestrator.interrupt(threadId),
       failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
       folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
+      whileIdle: (folder, work) => orchestrator.whileCheckoutIdle(folder, work),
     },
     {
       // Keep's byte copies of the files it changes, beside the database so a restart finds them.
@@ -1058,6 +1066,9 @@ export function startServer(
   // starts instead of failing with a message about our own leftovers. Before the saved
   // chats: reading those takes minutes on some computers.
   startWork.add('tidying worktrees', () => orchestrator.recoverWorktrees())
+  startWork.add('taking checkouts off the project list', () => {
+    if (unlistCheckoutProjects(store)) announceListChange()
+  })
   startWork.add(READING_SAVED_CHATS, () => startProviderHistory())
   startWork.add(
     'protecting checkpoints',
@@ -2160,7 +2171,7 @@ export function startServer(
         // from the sidebar — so the worktree and its branch would survive
         // with nothing left able to reach them. Refuse instead, naming what
         // the user has to deal with first.
-        const isolated = store.threads(p.path).filter((thread) => thread.worktreePath)
+        const isolated = store.threads(p.path).filter((thread) => thread.worktreeBranch)
         if (isolated.length > 0) {
           throw new Error(
             `${isolated.length} isolated session${isolated.length === 1 ? '' : 's'} in this project still ` +
@@ -2290,7 +2301,7 @@ export function startServer(
 
       case 'thread.delete': {
         const p = parseParams(method, params)
-        if (store.thread(p.threadId)?.worktreePath) {
+        if (store.thread(p.threadId)?.worktreeBranch) {
           throw new Error('discard the isolated session checkout before deleting it')
         }
         // Closing ends a running turn, so nothing the provider still writes can
@@ -2619,9 +2630,12 @@ export function startServer(
       case 'thread.unsavedWork': {
         const p = parseParams(method, params)
         const stored = store.thread(p.threadId)
+        const work = await orchestrator.unsavedWork(p.threadId)
         return {
-          isolated: stored?.worktreePath !== undefined,
-          uncommitted: await orchestrator.hasUnsavedWork(p.threadId),
+          // One that works in another chat's checkout has none of its own to lose.
+          isolated: stored?.worktreePath !== undefined && stored.worktreeBranch !== undefined,
+          uncommitted: work !== 'clean',
+          ...(work === 'unknown' ? { unchecked: true as const } : {}),
         }
       }
 
@@ -2642,7 +2656,7 @@ export function startServer(
         // Each run starts and takes the prompt the way thread.start and
         // thread.sendTurn do, so a run is an ordinary chat everywhere else.
         const group = await runGroups.start(p, {
-          startChat: async ({ projectPath, baseRef, approval, setup }) => {
+          startChat: async ({ projectPath, baseRef, approval, setup, name }) => {
             const started = (await route(
               socket,
               'thread.start',
@@ -2655,11 +2669,17 @@ export function startServer(
               },
               requestId,
             )) as { threadId: string }
+            store.renameThread(started.threadId, name)
             announceListChange()
             return started.threadId
           },
-          sendPrompt: async (threadId, prompt) => {
-            await route(socket, 'thread.sendTurn', { threadId, text: prompt }, requestId)
+          sendPrompt: async (threadId, prompt, submission) => {
+            await route(
+              socket,
+              'thread.sendTurn',
+              { threadId, text: prompt, clientSubmissionId: submission },
+              requestId,
+            )
           },
         })
         return { group }
@@ -2668,7 +2688,7 @@ export function startServer(
       case 'runGroups.list': {
         if (!runGroupsEnabled()) throw new UnknownMethodError(method)
         const p = parseParams(method, params)
-        return { groups: await runGroups.list(p.projectPath) }
+        return { groups: await runGroups.list(p.projectPath, p.groupIds) }
       }
 
       case 'runGroups.stop': {
@@ -3005,6 +3025,10 @@ export function startServer(
     /** The desktop process's answer: it shows (or cannot show) the pill for notice `seq`. */
     computerUseShown: (seq: number, shown: boolean) => {
       computerIndicator?.confirm(seq, shown)
+    },
+    /** The desktop process's answer: the terminals of request `seq` have ended. */
+    terminalsEnded: (seq: number) => {
+      desktopTerminals?.ended(seq)
     },
     close: async () => {
       // First: no scheduled run may start or prompt an agent while the app quits.
