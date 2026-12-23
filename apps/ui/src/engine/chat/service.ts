@@ -1455,11 +1455,26 @@ export function createChatService(deps: {
     })
   }
 
+  /** Your answer to an ask whose chat is not open here: only the server is told, and the ask goes
+      from the list when it says so. One that has ended meanwhile is not answered. */
+  function answerUnopened(ui: string, approvalId: string, allow: boolean) {
+    const threadId = threadOf(ui)
+    if (!threadId || !waiting.of(threadId)?.some((one) => one.id === approvalId)) return
+    request('thread.respondToApproval', {
+      threadId,
+      approvalId,
+      decision: allow ? 'approve' : 'deny',
+    }).catch((error: unknown) => emit({ type: 'engine.notice', text: notAnswered(why(error)) }))
+  }
+
   function answer(message: Extract<ChatClientMessage, { type: 'chat.answer' }>) {
     const chat = chats.get(message.chat)
+    const own = message.ask === undefined ? undefined : chat?.mirror.rowOfApproval(message.ask)
+    if (message.ask !== undefined && own === undefined)
+      return answerUnopened(message.chat, message.ask, message.allow === true)
     const threadId = chat?.thread
     if (!chat || !threadId) return
-    const row = String(message.item)
+    const row = own ?? String(message.item)
     const allow = message.allow === true
     const approvalId = chat.mirror.approvalOf(row)
     if (approvalId !== undefined) {

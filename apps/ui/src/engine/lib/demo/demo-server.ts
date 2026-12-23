@@ -667,6 +667,23 @@ export class DemoServer {
     if (run) this.#finishTurn(thread, run, 'interrupted')
   }
 
+  /** The arranged ask is answered: its chat works on, or its turn ends. */
+  #answer(thread: DemoThread, approvalId: string, allow: boolean): void {
+    if (thread.at !== 'approval') return
+    this.#record(thread, { type: 'approval.resolved', id: approvalId })
+    thread.lastActiveAt = this.#now()
+    if (allow) thread.at = 'working'
+    else {
+      delete thread.at
+      this.#record(thread, {
+        type: 'turn.completed',
+        turnId: 'demo-busy-ask',
+        status: 'interrupted',
+        completedAt: thread.lastActiveAt,
+      })
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Lookups
 
@@ -1182,6 +1199,10 @@ export class DemoServer {
         }
       },
       'thread.sendTurn': (params) => this.#submit(params),
+      'thread.respondToApproval': ({ threadId, approvalId, decision }) => {
+        this.#answer(this.#thread(threadId), approvalId, decision !== 'deny')
+        return {}
+      },
       'thread.interrupt': ({ threadId }) => {
         this.#interrupt(threadId)
         return {}

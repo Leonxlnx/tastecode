@@ -54,6 +54,30 @@ const planText = (turnId: string, text: string): DomainEvent => ({
 })
 
 describe('what waits in a chat', () => {
+  it('says when a command\u2019s one line is all there is to it', () => {
+    const whole = (
+      request: Partial<Extract<DomainEvent, { type: 'approval.requested' }>['request']>,
+    ) => {
+      const waiting = createWaiting({ cwdOf: () => '/work/app' })
+      waiting.heard('th', {
+        type: 'approval.requested',
+        request: { id: 'a', kind: 'command', createdAt: 1, ...request },
+      })
+      return waiting.of('th')?.[0]?.whole === true
+    }
+    expect(whole({ command: 'pnpm test --filter sidebar' })).toBe(true)
+    expect(whole({ command: 'pnpm test', cwd: '/work/app' })).toBe(true)
+    // Something of it would not be seen: another folder, a second line, its end, a hidden letter.
+    expect(whole({ command: 'pnpm test', cwd: '/' })).toBe(false)
+    expect(whole({ command: 'pnpm test\nrm -rf .' })).toBe(false)
+    expect(whole({ command: `echo ${'x'.repeat(100)}` })).toBe(false)
+    expect(whole({ command: 'echo \u202e hi' })).toBe(false)
+    expect(whole({ command: ' ' })).toBe(false)
+    // What it touches is more than its name says.
+    expect(whole({ kind: 'file_change', path: '/work/app/a.ts' })).toBe(false)
+    expect(whole({ kind: 'permissions', reason: 'Read the web' })).toBe(false)
+  })
+
   it('lists an ask and a question until each is resolved, oldest first', () => {
     const waiting = createWaiting({})
     expect(waiting.heard('th', asked('q1', 20))).toBe(true)
