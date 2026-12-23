@@ -10,7 +10,7 @@ import type {
   ProviderHistorySource,
   ProviderLiveSession,
 } from '@harness/contracts'
-import { toolKind } from './events.js'
+import { callText, exitCode, toolKind } from './events.js'
 
 /**
  * OpenCode's chats live in `opencode.db`. 2.x writes `session_v2` and
@@ -101,7 +101,7 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   )
 }
 
-function hasTable(db: DatabaseSync, name: string): boolean {
+export function hasTable(db: DatabaseSync, name: string): boolean {
   return (
     db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !==
     undefined
@@ -465,6 +465,7 @@ function toolItem(
       status,
       command: text(input['command']) ?? text(input['cmd']) ?? name,
       ...(output ? { text: output } : {}),
+      ...exitCode(state['metadata']),
       createdAt,
     }
   }
@@ -483,7 +484,7 @@ function toolItem(
     turnId,
     type: 'tool_call',
     status,
-    text: `${name}\n${JSON.stringify(input)}${output ? `\n${output}` : ''}`,
+    text: callText(name, input, output),
     createdAt,
   }
 }

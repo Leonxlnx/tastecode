@@ -408,6 +408,8 @@ describe('durable history ownership', () => {
       expect(store.reclaimUnusedSpace(64 * 1024)).toBe(false)
       merge('r2', [['k0', filler + 0]])
       expect(store.reclaimUnusedSpace()).toBe(false)
+      // Too much kept: the rewrite would hold the start up for too long.
+      expect(store.reclaimUnusedSpace(64 * 1024, 1024)).toBe(false)
       const before = statSync(location).size
       expect(store.reclaimUnusedSpace(64 * 1024)).toBe(true)
       expect(statSync(location).size).toBeLessThan(before / 2)

@@ -131,8 +131,14 @@ it('opens the work at its line, not at its end thousands of steps down', async (
 
 it('says what it waits for while there is nothing to show', async () => {
   expect(column().textContent).toBe('No messages in this chat')
-  await history([], { failed: 'The saved session file is damaged.' })
-  expect(column().textContent).toContain('The saved session file is damaged.')
+  const note = { id: 'note:load', kind: 'notice', text: 'Not read' } as ChatItem
+  await history([note, said('New.')], { failed: 'The saved session file is damaged.' })
+  // What came in since stands under a line that the rest couldn't be read.
+  expect(column().textContent).toBe('Not readNew.')
+  await history([note], { failed: 'The saved session file is damaged.' })
+  expect(column().textContent).toBe(
+    'This chat couldn’t be readThe saved session file is damaged.Retry',
+  )
   await act(async () => column().querySelector<HTMLElement>('.yl-button')!.click())
   expect(column().textContent).toBe('Reading this chat…')
   // An agent at work says so itself.

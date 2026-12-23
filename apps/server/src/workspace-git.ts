@@ -1,7 +1,5 @@
-import { captureCli, spawnCli } from '@harness/proc/cli'
-import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { GitError, runGit } from '@harness/proc/git'
 import { ownershipRefusal } from './git-ownership.js'
-import { gitEnvironment } from './git-environment.js'
 
 const HEADS = 'refs/heads/'
 const READ_TIMEOUT_MS = 10_000
@@ -18,43 +16,37 @@ export type GitCommandResult = { code: number; stdout: string; stderr: string }
 export type GitCommand = (
   cwd: string,
   args: string[],
-  options?: { stdin?: string; timeoutMs?: number; env?: Record<string, string | undefined> },
+  options?: {
+    stdin?: string
+    timeoutMs?: number
+    env?: Record<string, string | undefined>
+    /** The user asked for this command, so the repository's hooks and settings apply. */
+    userAction?: boolean
+  },
 ) => Promise<GitCommandResult>
-
-/**
- * The environment for one git command: the server's own, `env` on top, where an
- * entry set to undefined removes that variable (names compared without case,
- * as Windows does).
- */
-function commandEnvironment(env: Record<string, string | undefined> = {}) {
-  const unset = Object.keys(env)
-    .filter((name) => env[name] === undefined)
-    .map((name) => name.toUpperCase())
-  const full = gitEnvironment({ ...env, GIT_TERMINAL_PROMPT: '0' })
-  if (unset.length === 0) return { env: full, replaceEnv: false }
-  // spawnCli would merge the server's environment back in, so hand it the whole one.
-  applyDesktopPath(full)
-  for (const name of Object.keys(full)) if (unset.includes(name.toUpperCase())) delete full[name]
-  return { env: full, replaceEnv: true }
-}
 
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
   try {
-    // A credential prompt has no terminal to answer it; fail instead of waiting.
-    const child = spawnCli('git', args, { cwd, ...commandEnvironment(options.env) })
-    const captured = captureCli(child, options.timeoutMs ?? READ_TIMEOUT_MS, OUTPUT_LIMIT)
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(options.stdin)
-    const { code, stdout, stderr } = await captured
-    return { code: code ?? -1, stdout, stderr }
+    const { stdout, stderr } = await runGit(args, {
+      cwd,
+      timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
+      maxBuffer: OUTPUT_LIMIT,
+      stopAtExit: true,
+      ...(options.stdin === undefined ? {} : { input: options.stdin }),
+      ...(options.env ? { env: options.env } : {}),
+      ...(options.userAction ? { userAction: true } : {}),
+    })
+    return { code: 0, stdout, stderr }
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
+    if (error instanceof GitError && typeof error.code === 'number')
+      return { code: error.code, stdout: error.stdout, stderr: error.stderr }
     return {
       code: -1,
       stdout: '',
-      stderr: /could not start/i.test(message)
-        ? 'Git could not start. Check that it is installed.'
-        : 'Git did not finish in time.',
+      stderr:
+        error instanceof GitError && error.code === 'ENOENT'
+          ? 'Git could not start. Check that it is installed.'
+          : 'Git did not finish in time.',
     }
   }
 }
@@ -86,15 +78,14 @@ export async function commitCheckout(
   const staged = await git(
     cwd,
     ['add', request.includeUntracked ? '--all' : '--update', ...scope],
-    {
-      timeoutMs: WRITE_TIMEOUT_MS,
-    },
+    { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
   )
   if (staged.code !== 0) throw gitError(staged, 'Git could not stage the changes.')
 
   const committed = await git(cwd, ['commit', '--quiet', '--file=-', ...scope], {
     stdin: request.message,
     timeoutMs: WRITE_TIMEOUT_MS,
+    userAction: true,
   })
   if (committed.code !== 0) {
     if (/nothing (?:added )?to commit|no changes added to commit/i.test(output(committed))) {
@@ -166,7 +157,7 @@ export async function pushCheckout(
   const pushed = await git(
     cwd,
     ['push', '--set-upstream', '--end-of-options', remote, `${ref}:${ref}`],
-    { timeoutMs: WRITE_TIMEOUT_MS },
+    { timeoutMs: WRITE_TIMEOUT_MS, userAction: true },
   )
   if (pushed.code !== 0) {
     if (/\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/.test(pushed.stderr)) {
@@ -212,7 +203,7 @@ export async function createCheckoutBranch(
   ])
   if (existing.code === 0) throw new Error(`A branch named ${name} already exists.`)
 
-  const switched = await git(cwd, ['switch', '--quiet', '--create', name])
+  const switched = await git(cwd, ['switch', '--quiet', '--create', name], { userAction: true })
   if (switched.code !== 0) throw gitError(switched, `Git could not start the branch ${name}.`)
   return { branch: name }
 }

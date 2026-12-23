@@ -97,7 +97,10 @@ vi.mock('./credentials.js', () => ({
   hasCredential: (reference: string) => state.credentials.has(reference),
   removeCredential: (reference: string) => state.credentials.delete(reference),
 }))
-vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
+vi.mock('@harness/proc/desktop-path', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@harness/proc/desktop-path')>()),
+  applyDesktopPath: () => undefined,
+}))
 vi.mock('./store.js', () => ({
   Store: class {
     #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
@@ -266,6 +269,9 @@ vi.mock('./orchestrator.js', () => ({
       return { available: true, enabled: false, controlling: [] }
     }
     async protectStoredCheckpoints() {}
+    checkpointRelease() {
+      return async () => {}
+    }
     refreshLifecycle() {}
     async recoverWorktrees() {
       state.recovered += 1

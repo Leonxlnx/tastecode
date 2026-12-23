@@ -146,6 +146,10 @@ export const risk = (level: string) => `Risk: ${level}`
     (ui/Approval.tsx: "Grant extra access?"), as a row's name. */
 export const EXTRA_ACCESS = 'Grant extra access'
 
+/** Under a tool's input that did not come whole, on an ask: "… and more" (a step's cut output,
+    items.tsx) alone would read as shown elsewhere. New. */
+export const INPUT_CUT = "… and more that isn't shown"
+
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
 /** The yes on a card about a step of the app's Browser whose yes the server extends to the
@@ -194,6 +198,8 @@ export const notSent = (why: string) => `That message wasn't sent: ${why}`
 export const MAYBE_NOT_SENT =
   "That message may not have been sent: the connection was lost. Send it again if it isn't here."
 /** A chat whose messages couldn't be read from the server. New. */
+/** The row that says so. */
+export const NOT_READ = 'note:load'
 export const notRead = (why: string) => `This chat couldn't be read: ${why}`
 /** An answer to an ask or a question the server didn't take. New. */
 export const notAnswered = (why: string) => `That answer didn't go through: ${why}`

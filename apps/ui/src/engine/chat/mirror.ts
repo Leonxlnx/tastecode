@@ -43,7 +43,9 @@ import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
 import {
   askedTool,
+  askedWith,
   clip,
+  commandWords,
   describe,
   oneLine,
   samePath,
@@ -61,6 +63,7 @@ import {
   ALWAYS,
   doingOf,
   EXTRA_ACCESS,
+  INPUT_CUT,
   risk,
   TOOL,
   turnScoped,
@@ -90,12 +93,14 @@ function turnWide(row: ToolRow, request: ApprovalRequest): ToolRow {
 }
 
 /** Whether a tool call is the one an ask names: the same tool, and the same input when both
-    carry it (a streamed call starts with none). */
+    carry it (a streamed call starts with none), or the start of it where the ask's was cut. */
 function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): boolean {
   if (item.type !== 'tool_call' || item.subagent) return false
   const own = parseToolCall(item.text)
   if (own.name !== call.name) return false
-  return !own.args || !call.args || JSON.stringify(own.args) === JSON.stringify(call.args)
+  if (!own.args) return true
+  const input = JSON.stringify(own.args)
+  return call.args ? input === JSON.stringify(call.args) : input.startsWith(call.cut ?? '')
 }
 
 /** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
@@ -232,6 +237,8 @@ export class ChatMirror {
   private readonly askRows = new Map<string, string>()
   private readonly questions = new Map<string, Question>()
   private readonly questionRows = new Map<string, string>()
+  /** Your messages shown as this window sent them, until the server says them (`unsaid`). */
+  private readonly sent = new Set<string>()
   /** Your messages waiting for the turn under way to end, by row. */
   private readonly waiting = new Set<string>()
   /** Those of them the server's own list had, the last time it said. */
@@ -540,6 +547,7 @@ export class ChatMirror {
     const shown = this.rowAt(item.id)
     this.devs.set(item.id, { row: item.id, item, seen: this.now() })
     this.waiting.delete(item.id)
+    this.sent.delete(item.id)
     this.put({
       id: item.id,
       kind: 'user',
@@ -632,13 +640,35 @@ export class ChatMirror {
     }
   }
 
-  /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
+  /** A row as it stands while an ask about it is open: asking, with all that it wants to be
+      allowed and "don't ask again". Every way a row is told again goes through here, so what
+      stands over Allow doesn't change with what the step says meanwhile. */
   private asking(row: ToolRow): ToolRow {
     const ask = this.asks.get(this.askRows.get(row.id) ?? '')
     if (!ask) return row
-    if (ask.state === 'open') return { ...row, state: 'asking', always: ALWAYS }
+    if (ask.state === 'open') {
+      const { request } = ask
+      const all = this.wants(request, row)
+      return turnWide({ ...row, ...all, state: 'asking', always: ALWAYS }, request)
+    }
     if (ask.state === 'denied') return { ...row, state: 'denied' }
     return row
+  }
+
+  /** What an ask about a tool call wants to be allowed, as far as its row doesn't say it: the
+      call's input, from the ask or, where that came without it or cut, from the call's own
+      step. With neither whole, the ask's text as it came, and that there is more. */
+  private wants(request: ApprovalRequest, row: ToolRow): { full?: string } {
+    const call = askedCall(request)
+    if (!call) return {}
+    const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
+    const own = step?.type === 'tool_call' ? parseToolCall(step.text).args : undefined
+    const args = call.args ?? (Array.isArray(own) ? undefined : own)
+    if (args) return askedWith(args, row.detail, this.cwd)
+    const full = [call.rest, call.cut ? INPUT_CUT : '', request.command?.trim() ?? '']
+      .filter(Boolean)
+      .join('\n')
+    return full ? { full } : {}
   }
 
   /** Tools whose output streamed since they were last told: told again, once each. */
@@ -929,15 +959,19 @@ export class ChatMirror {
     // An ask about one tool call reads as that call's row will: what it does, to what.
     const call = askedCall(request)
     if (call) {
-      const said = describe(call.name, call.args, this.cwd)
-      return { id, kind: 'tool', name: call.name, ...said, state: 'asking', always: ALWAYS }
+      return {
+        id,
+        kind: 'tool',
+        name: call.name,
+        ...describe(call.name, call.args, this.cwd),
+        state: 'asking',
+        always: ALWAYS,
+      }
     }
     const detail =
-      request.kind === 'command'
-        ? oneLine(request.command ?? '')
-        : request.kind === 'file_change'
-          ? shown(request.path ?? '', this.cwd)
-          : oneLine(request.reason ?? '') || shown(request.path ?? '', this.cwd)
+      request.kind === 'file_change'
+        ? shown(request.path ?? '', this.cwd)
+        : oneLine(request.reason ?? '') || shown(request.path ?? '', this.cwd)
     return {
       id,
       kind: 'tool',
@@ -949,12 +983,28 @@ export class ChatMirror {
           : request.kind === 'file_change'
             ? TOOL.edit
             : EXTRA_ACCESS,
-      ...(detail ? { detail } : {}),
+      ...(request.kind === 'command'
+        ? commandWords(request.command)
+        : {
+            ...(detail ? { detail } : {}),
+            // All that a request for more access asks for, and its reason when that was cut.
+            ...(request.kind === 'permissions' ? this.accessOf(request, detail) : {}),
+          }),
       state: 'asking',
       always: ALWAYS,
       // Why the agent says it needs it, in its words.
       ...(request.kind !== 'permissions' ? clip(request.reason) : {}),
     }
+  }
+
+  /** All that a request for more access says: what it asks for, after its reason when the row
+      shows only the reason's start. */
+  private accessOf(request: ApprovalRequest, detail: string): { full?: string } {
+    const reason = request.reason?.trim() ?? ''
+    const full = [reason === detail ? '' : reason, request.command?.trim() ?? '']
+      .filter(Boolean)
+      .join('\n')
+    return full ? { full } : {}
   }
 
   /** The folder a new chat's agent works in, once the server made it (a chat with no project
@@ -980,9 +1030,7 @@ export class ChatMirror {
     this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
     this.askRows.set(row, request.id)
     const item = step === undefined ? undefined : this.rowAt(step)
-    if (item?.kind === 'tool')
-      this.put(turnWide({ ...item, state: 'asking', always: ALWAYS }, request))
-    else this.put(turnWide(this.ownRow(row, request), request))
+    this.put(this.asking(item?.kind === 'tool' ? item : this.ownRow(row, request)))
   }
 
   private showOpenAsks(): void {
@@ -1116,6 +1164,7 @@ export class ChatMirror {
 
   /** A message of yours, shown at once; the server's copy takes its place under the same id. */
   addUser(id: string, parts: ShownPart[], at: number, queued: boolean): void {
+    if (!this.devs.has(id)) this.sent.add(id)
     if (queued) this.waiting.add(id)
     this.put({ id, kind: 'user', at, parts, ...(queued ? { queued } : {}) })
   }
@@ -1178,6 +1227,7 @@ export class ChatMirror {
     this.items.splice(index, 1)
     this.given.delete(id)
     this.waiting.delete(id)
+    this.sent.delete(id)
     this.open.delete(id)
     this.reindex()
     return true
@@ -1195,7 +1245,7 @@ export class ChatMirror {
     let start = index
     while (start > 0) {
       const before = this.items[start - 1]!
-      if (before.kind !== 'user' || this.confirmed(before.id) || this.waiting.has(before.id)) break
+      if (!this.sent.has(before.id) || this.waiting.has(before.id)) break
       start -= 1
     }
     if (start === index) return
@@ -1291,10 +1341,11 @@ export class ChatMirror {
   whole(id: string, item: Item): void {
     const row = this.rowAt(id)
     if (row?.kind !== 'tool' || !row.more) return
-    const { more: _more, output: _output, cut: _cut, hunks: _hunks, ...rest } = row
-    const { output, cut, hunks } = toolRow(id, item, this.cwd)
+    const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = row
+    const { output, cut, hunks, full } = toolRow(id, item, this.cwd)
     this.put({
       ...rest,
+      ...(full === undefined ? {} : { full }),
       ...(output === undefined ? {} : { output }),
       ...(cut === undefined ? {} : { cut }),
       ...(hunks === undefined ? {} : { hunks }),
@@ -1375,7 +1426,7 @@ export class ChatMirror {
     if (allow === null) {
       ask.state = 'open'
       const item = this.rowAt(row)
-      if (item?.kind === 'tool') this.put({ ...item, state: 'asking', always: ALWAYS })
+      if (item?.kind === 'tool') this.put(this.asking(item))
       return
     }
     ask.state = allow ? 'allowed' : 'denied'
@@ -1424,11 +1475,20 @@ export class ChatMirror {
     return this.devs.has(id)
   }
 
-  /** The message that holds some found words: one of yours or the agent's, for search. */
-  find(words: string): { id: string; who: 'you' | 'agent' } | undefined {
-    const needle = words.replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase()
+  /** The message of a turn that holds some found words: one of yours or the agent's, for
+      search, whose words come with an ellipsis where they were cut. */
+  find(words: string, turnId: string): { id: string; who: 'you' | 'agent' } | undefined {
+    const needle = words
+      .replace(/\s+/g, ' ')
+      .replace(/^ ?… | … ?$/g, '')
+      .trim()
+      .slice(0, 60)
+      .toLowerCase()
     if (!needle) return undefined
-    for (const item of this.items) {
+    // A turn's rows end with its own; the turn under way has none yet.
+    const end = this.at.get(`turn:${turnId}`) ?? this.items.length
+    const before = this.items.findLastIndex((item, at) => at < end && item.kind === 'turn')
+    for (const item of this.items.slice(before + 1, end)) {
       const text =
         item.kind === 'text'
           ? item.text
@@ -1441,10 +1501,13 @@ export class ChatMirror {
     return undefined
   }
 
-  /** Your messages shown here that the server hasn't said yet (sent, on their way). */
-  unsaid(): UserRow[] {
+  /** Your messages this window sent that the server hasn't said yet (on their way). Not one of
+      an earlier page (`prepend`), and one of the server's queue only when asked for: those are
+      the server's own to say. */
+  unsaid(queued = false): UserRow[] {
     return this.items.filter(
-      (item): item is UserRow => item.kind === 'user' && !this.devs.has(item.id),
+      (item): item is UserRow =>
+        item.kind === 'user' && (this.sent.has(item.id) || (queued && this.waiting.has(item.id))),
     )
   }
 

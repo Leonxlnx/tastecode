@@ -1,9 +1,19 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { accessSync, constants, realpathSync, statSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { applyDesktopPath, desktopPath } from './desktop-path.js'
+import { applyDesktopPath } from './desktop-path.js'
 import { killTree, leaveRunning, spawnOwned } from './kill.js'
+import {
+  invalidateCommandCache,
+  isFileAsync,
+  resolveExecutable,
+  resolveWindowsExecutable,
+  resolveWindowsExecutableAsync,
+  systemProgram,
+} from './locate.js'
+
+export { invalidateCommandCache } from './locate.js'
 
 const commandOverrides = new Map<string, string>()
 
@@ -51,6 +61,9 @@ export function commandEnvironment(command: string): NodeJS.ProcessEnv | undefin
  *
  * Native executables bypass the shell. Batch shims need both Windows argv
  * quoting and cmd escaping; Node's default argv quoting alone is not enough.
+ *
+ * Neither the command nor a program its shim names is ever taken from `cwd`
+ * (see locate.ts), which is usually a project the user opened.
  */
 export function spawnCli(
   command: string,
@@ -80,10 +93,10 @@ export function spawnCli(
     if (/\.(?:exe|com)$/i.test(executable)) return spawnOwned(executable, args, spawnOptions)
     const batch = /\.(?:cmd|bat)$/i.test(executable)
     const shellCommand = windowsCliCommand(executable, args, batch)
-    return spawnOwned('cmd.exe', ['/d', '/s', '/v:off', '/c', `"${shellCommand}"`], {
+    // By its full path: a bare cmd.exe would be looked for in cwd first.
+    return spawnOwned(systemProgram('cmd'), ['/d', '/s', '/v:off', '/c', `"${shellCommand}"`], {
       ...spawnOptions,
-      // cmd.exe searches cwd for a name it could not find on PATH either.
-      ...(resolved
+      ...(resolved && !shadowsShim(resolved, options.cwd ?? process.cwd(), spawnOptions.env)
         ? {}
         : {
             env: { ...(spawnOptions.env ?? process.env), NoDefaultCurrentDirectoryInExePath: '1' },
@@ -92,6 +105,43 @@ export function spawnCli(
     })
   }
   return spawnOwned(command, args, spawnOptions)
+}
+
+/**
+ * Whether `cwd` holds a program that a .cmd shim names, such as the `node` most shims start.
+ *
+ * cmd.exe looks for a name in its working folder before PATH unless
+ * NoDefaultCurrentDirectoryInExePath is set. The CLI and every shell it opens inherit that
+ * variable, and there it would stop scripts that work in the user's own terminal
+ * (`cd android && gradlew assembleDebug`), so it is set only for a folder where the shim
+ * itself could start the wrong program.
+ */
+function shadowsShim(shim: string, cwd: string, environment = process.env): boolean {
+  const pathExt = Object.entries(environment).find(([key]) => key.toUpperCase() === 'PATHEXT')?.[1]
+  const extensions = (pathExt ?? '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';')
+  let programs: string[]
+  try {
+    programs = readdirSync(cwd)
+      .map((name) => path.win32.parse(name.toLowerCase()))
+      .filter(({ ext }) => ext !== '' && extensions.includes(ext))
+      .map(({ name }) => name)
+  } catch {
+    // No such folder: the start fails by itself.
+    return false
+  }
+  if (programs.length === 0) return false
+  try {
+    const words = new Set(
+      readFileSync(shim, 'utf8')
+        .toLowerCase()
+        .split(/[^\w.+-]+/),
+    )
+    return programs.some(
+      (name) => words.has(name) || extensions.some((ext) => words.has(name + ext)),
+    )
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -144,160 +194,9 @@ export function quoteCmdArgument(value: string, batch = false): string {
   return batch ? escapeCmdToken(escaped) : escaped
 }
 
-// The same few CLIs start dozens of times a session, and one PATH × PATHEXT walk
-// is hundreds of synchronous stats (35-77 ms measured) on the server's only
-// thread. A found command costs one stat to reuse. A missing one is looked up
-// again after a few seconds, so a CLI installed meanwhile shows up.
-const FOUND_COMMAND_TTL_MS = 5 * 60_000
-const MISSING_COMMAND_TTL_MS = 5_000
-const COMMAND_CACHE_LIMIT = 256
-const commandCache = new Map<string, { path: string | undefined; expiresAt: number }>()
-
-/** Forget every command lookup, for example after an install or update finished. */
-export function invalidateCommandCache(): void {
-  commandCache.clear()
-  folderListings.clear()
-}
-
-type WindowsLookup = { key: string; candidates: () => Generator<string> }
-
-function windowsLookup(
-  command: string,
-  environment: NodeJS.ProcessEnv,
-  cwd: string,
-): WindowsLookup {
-  const envValue = (name: string) =>
-    Object.entries(environment).find(([key]) => key.toUpperCase() === name)?.[1]
-  const searchPath = envValue('PATH') ?? ''
-  const pathExt = envValue('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD'
-  const relative = /[\\/]/.test(command)
-  return {
-    // cwd only matters to a command that names a directory.
-    key: [command, searchPath, pathExt, relative ? cwd : ''].join('\0'),
-    candidates: () => windowsCandidates(command, searchPath, pathExt, relative, cwd),
-  }
-}
-
-function cachedLookup(key: string): { path: string | undefined } | undefined {
-  const cached = commandCache.get(key)
-  return cached && cached.expiresAt > Date.now() ? cached : undefined
-}
-
-function rememberLookup(key: string, found: string | undefined): string | undefined {
-  // Re-inserting keeps the oldest lookup first for the size limit below.
-  commandCache.delete(key)
-  commandCache.set(key, {
-    path: found,
-    expiresAt: Date.now() + (found ? FOUND_COMMAND_TTL_MS : MISSING_COMMAND_TTL_MS),
-  })
-  if (commandCache.size > COMMAND_CACHE_LIMIT) {
-    const oldest = commandCache.keys().next().value
-    if (oldest !== undefined) commandCache.delete(oldest)
-  }
-  return found
-}
-
-function resolveWindowsExecutable(
-  command: string,
-  environment: NodeJS.ProcessEnv = process.env,
-  cwd = process.cwd(),
-): string | undefined {
-  const lookup = windowsLookup(command, environment, cwd)
-  const cached = cachedLookup(lookup.key)
-  if (cached && (cached.path === undefined || isFile(cached.path))) return cached.path
-  for (const candidate of lookup.candidates()) {
-    // Match Windows PATH/PATHEXT order without launching the candidate.
-    if (isFile(candidate)) return rememberLookup(lookup.key, candidate)
-  }
-  return rememberLookup(lookup.key, undefined)
-}
-
-/**
- * The same lookup without blocking the event loop. One directory listing per
- * PATH entry replaces hundreds of stats, and a burst of lookups shares them.
- */
-async function resolveWindowsExecutableAsync(
-  command: string,
-  environment: NodeJS.ProcessEnv,
-  cwd = process.cwd(),
-): Promise<string | undefined> {
-  const lookup = windowsLookup(command, environment, cwd)
-  const cached = cachedLookup(lookup.key)
-  if (cached && (cached.path === undefined || (await isFileAsync(cached.path)))) {
-    return cached.path
-  }
-  const candidates = [...lookup.candidates()]
-  const folder = (candidate: string) => path.win32.dirname(candidate).toLowerCase()
-  const folders = [...new Set(candidates.map(folder))]
-  const listings = new Map(
-    await Promise.all(folders.map(async (name) => [name, await folderNames(name)] as const)),
-  )
-  for (const candidate of candidates) {
-    const names = listings.get(folder(candidate))
-    if (!names?.has(path.win32.basename(candidate).toLowerCase())) continue
-    if (await isFileAsync(candidate)) return rememberLookup(lookup.key, candidate)
-  }
-  return rememberLookup(lookup.key, undefined)
-}
-
-/** Every path Windows would try for `command`, in PATH, then PATHEXT, order. */
-function* windowsCandidates(
-  command: string,
-  searchPath: string,
-  pathExt: string,
-  relative: boolean,
-  cwd: string,
-): Generator<string> {
-  const extensions = path.win32.extname(command) ? [''] : pathExt.split(';')
-  // A bare command is searched on PATH only, never in cwd: cwd is usually the
-  // user's workspace, and a checked-in `git.cmd` must not shadow the real tool.
-  // Empty PATH entries are skipped because they would resolve to cwd as well.
-  const directories = relative
-    ? [cwd]
-    : searchPath
-        .split(';')
-        .map((directory) => directory.replace(/^"|"$/g, ''))
-        .filter(Boolean)
-  for (const directory of directories) {
-    for (const extension of extensions) {
-      yield path.win32.resolve(cwd, directory, command + extension)
-    }
-  }
-}
-
-// Detection asks for a dozen commands at once; they share one listing per folder.
-const FOLDER_LISTING_TTL_MS = 2_000
-const folderListings = new Map<string, { names: Promise<Set<string> | undefined>; at: number }>()
-
-function folderNames(folder: string): Promise<Set<string> | undefined> {
-  const cached = folderListings.get(folder)
-  if (cached && Date.now() - cached.at < FOLDER_LISTING_TTL_MS) return cached.names
-  if (folderListings.size > COMMAND_CACHE_LIMIT) folderListings.clear()
-  const names = readdir(folder).then(
-    (entries) => new Set(entries.map((entry) => entry.toLowerCase())),
-    () => undefined,
-  )
-  folderListings.set(folder, { names, at: Date.now() })
-  return names
-}
-
-function isFile(candidate: string): boolean {
-  try {
-    return statSync(candidate).isFile()
-  } catch {
-    return false
-  }
-}
-
-function isFileAsync(candidate: string): Promise<boolean> {
-  return stat(candidate).then(
-    (entry) => entry.isFile(),
-    () => false,
-  )
-}
-
 /**
  * Where a command would be found on the desktop-safe PATH, without running it.
+ * `outside` names a folder the program must not come from: the project it runs in.
  *
  * On Windows this is the same PATH × PATHEXT lookup spawnCli launches from, and
  * it fills the same cache, so detection and launching agree, the working
@@ -306,12 +205,14 @@ function isFileAsync(candidate: string): Promise<boolean> {
 export function locateCommand(
   command: string,
   environment: NodeJS.ProcessEnv = process.env,
+  outside?: string,
 ): Promise<string | undefined> {
   command = commandOverride(command) ?? command
-  if (process.platform !== 'win32') return Promise.resolve(resolveExecutable(command, environment))
+  if (process.platform !== 'win32')
+    return Promise.resolve(resolveExecutable(command, environment, outside))
   const env = { ...environment }
   applyDesktopPath(env)
-  return resolveWindowsExecutableAsync(command, env)
+  return resolveWindowsExecutableAsync(command, env, outside)
 }
 
 /**
@@ -435,28 +336,6 @@ async function spawnCommandVersion(
   } catch {
     return undefined
   }
-}
-
-function resolveExecutable(
-  command: string,
-  environment: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-  const candidates = command.includes(path.sep)
-    ? [command]
-    : desktopPath(environment.PATH ?? '', { env: environment })
-        .split(path.delimiter)
-        .map((directory) => path.join(directory || '.', command))
-
-  for (const candidate of candidates) {
-    try {
-      accessSync(candidate, constants.X_OK)
-      // X_OK also holds for a directory, such as one named after the CLI.
-      if (statSync(candidate).isFile()) return candidate
-    } catch {
-      // Continue in PATH order, matching normal command resolution.
-    }
-  }
-  return undefined
 }
 
 /**

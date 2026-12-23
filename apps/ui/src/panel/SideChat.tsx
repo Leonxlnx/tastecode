@@ -40,6 +40,7 @@ import { nowWord } from '../chat/words'
 import {
   deleteChat,
   folderOf,
+  isBlank,
   openChat,
   sendMessage,
   stopChat,
@@ -325,6 +326,7 @@ export function SideChatPane({
 
   const writing = last?.kind === 'text' && last.live
   const doing = data.info?.doing
+  const unread = data.failed !== undefined && isBlank(data)
 
   return (
     <>
@@ -414,8 +416,8 @@ export function SideChatPane({
               </div>
             ) : (
               <div className="yl-side__rows">
-                {data.failed !== undefined && <Nothing chat={chat.id} data={data} />}
-                {rows.map((row, i) => {
+                {unread && <Nothing chat={chat.id} data={data} />}
+                {(unread ? [] : rows).map((row, i) => {
                   const style = {
                     '--i': opened?.id === chat.id && i < opened.count ? Math.min(i, 8) : 0,
                   } as CSSProperties
@@ -570,7 +572,7 @@ export function SideChatPane({
                 aria-label="Search side chats"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
+                  if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
                   e.preventDefault()
                   if (query) setQuery('')
                   else setHistory(false)

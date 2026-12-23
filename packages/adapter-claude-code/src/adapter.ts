@@ -36,7 +36,11 @@ import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
 import { ClaudeMcpRedactor, prepareClaudeMcpServers } from './mcp.js'
-import { activateClaudeMcpServers, createClaudeMcpBootstrap } from './mcp-bootstrap.js'
+import {
+  activateClaudeMcpServers,
+  ClaudeMcpServersFailed,
+  createClaudeMcpBootstrap,
+} from './mcp-bootstrap.js'
 import { startClaudeMcpSignIn, type ClaudeMcpOAuthResult } from './mcp-auth.js'
 import {
   ClaudeEventSchema,
@@ -580,7 +584,12 @@ export type ClaudeAdapterEvents = {
   backgroundTasksChanged: []
   /** A run was refused because the account is signed out or its sign-in ran out. */
   signedOut: []
+  /** Claude Code moved the session to another model by itself, and stays on it. */
+  modelSwitched: [SwitchedClaudeModel]
 }
+
+/** A model by Claude Code's own id, with the lineage a model list row has (`claudeLineage`). */
+export type SwitchedClaudeModel = { id: string } & Pick<Model, 'family' | 'generation'>
 
 const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
 /** The bounds of a background task in the contract (BackgroundTaskSchema: id 200, description 2000). */
@@ -593,19 +602,27 @@ const BACKGROUND_TASK_DESCRIPTION_MAX = 2000
  * refuse the whole list: a longer one is cut on a character boundary and ends in an ellipsis.
  */
 export function boundedTaskDescription(text: string): string {
-  if (text.length <= BACKGROUND_TASK_DESCRIPTION_MAX) return text
-  let end = BACKGROUND_TASK_DESCRIPTION_MAX - 1
+  return cutText(text, BACKGROUND_TASK_DESCRIPTION_MAX)
+}
+
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text
+  let end = max - 1
   // Never half of a surrogate pair.
   const last = text.charCodeAt(end - 1)
   if (last >= 0xd800 && last <= 0xdbff) end -= 1
   return `${text.slice(0, end)}…`
 }
+/** The longest line of Claude Code's own the chat shows. */
+const NOTICE_MAX = 1000
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 /** How long a started session waits for the MCP servers it was given before it takes turns
     without them; they keep connecting meanwhile. */
 export const MCP_ACTIVATE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
+/** How long a start that goes on without some servers may ask which ones. */
+const MCP_STATUS_MS = 2_000
 type McpSettling = { timer?: ReturnType<typeof setTimeout> | undefined }
 
 export type ClaudeStartOptions = {
@@ -812,7 +829,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #configDir: string
   readonly #startupTimeoutMs: number
   readonly #mcpActivateMs: number
-  #mcpStartIssue: { servers: string[]; why: string } | undefined
+  /** `refused`: Claude Code said that one of them cannot connect; otherwise they are slow. */
+  #mcpStartIssue: { servers: string[]; why: string; refused?: true } | undefined
   /** Whether the chat was told which servers it started without (once, at the next turn). */
   #mcpIssueTold = true
   /** The servers handed over again before each turn while some are missing. */
@@ -845,6 +863,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #activeTurnId: string | undefined
   /** The latest turn, running or not: a question asked between turns belongs to it. */
   #lastTurnId: string | undefined
+  /** The turn showed an answer or a line of Claude Code's own, so its result says nothing new. */
+  #turnSpoke = false
+  /** What Claude Code said about a refused request, until the run it ended is over. */
+  #refusal: { id: string; text: string } | undefined
+  /** The errors the turn has had, as the chat shows them. */
+  #turnErrors: string[] = []
   /** The live query runs in plan mode: set by a plan turn, until a turn without it. */
   #planMode = false
   #interruptRequested = false
@@ -860,7 +884,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #turnSteers = new Map<string, boolean>()
   /** The CLI reports each prompt's lifecycle (`msg_lifecycle_v1`). */
   #messageLifecycle = false
-  /** A run ended while a steer of the turn waited to start; the status that run ended with. */
+  /**
+   * The turn's prompt while no message shows that the CLI took it up. A run Claude starts by
+   * itself, such as its report on a finished background task, can still come before it.
+   * `queued`: the CLI said that it holds the prompt back.
+   */
+  #waitingPrompt: { uuid: string; queued: boolean } | undefined
+  /** This CLI names the prompt a message answers, so one it leaves out is not answered yet. */
+  #namesPrompts = false
+  /** A run ended while the turn's prompt or a steer waited to start; that run's status. */
   #heldTurnStatus: 'completed' | 'failed' | 'interrupted' | undefined
   /** A stop left steers queued: the SDK runs them next, still inside the turn they steered. */
   #steersOutliveRun = false
@@ -1071,7 +1103,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
       throw new Error('Claude prompt preparation was interrupted')
     queue.push(message)
-    return this.#startTurn()
+    const turnId = this.#startTurn()
+    if (message.uuid) this.#waitingPrompt = { uuid: message.uuid, queued: false }
+    return turnId
   }
 
   async #applyTurnOptions(threadId: string, options: ClaudeTurnOptions): Promise<void> {
@@ -1107,8 +1141,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#activeTurnId = turnId
     this.#steerPreparation = Promise.resolve()
     this.#lastTurnId = turnId
+    this.#turnSpoke = false
+    this.#refusal = undefined
+    this.#turnErrors = []
     this.#interruptRequested = false
     this.#turnSteers.clear()
+    this.#waitingPrompt = undefined
     this.#steersOutliveRun = false
     this.#heldTurnStatus = undefined
     this.emit('event', {
@@ -1125,41 +1163,76 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!issue || this.#mcpIssueTold) return
     this.#mcpIssueTold = true
     const names = issue.servers.map((id) => this.#mcpNames.get(id) ?? id)
+    this.#emitNotice(`${turnId}-mcp-missing`, turnId, startedWithoutText(names, issue.refused))
+  }
+
+  #emitNotice(id: string, turnId: string, text: string): void {
     this.emit('event', {
       type: 'item.completed',
-      item: {
-        id: `${turnId}-mcp-missing`,
-        turnId,
-        type: 'notice',
-        status: 'completed',
-        text: startedWithoutText(names),
-        createdAt: Date.now(),
-      },
+      item: { id, turnId, type: 'notice', status: 'completed', text, createdAt: Date.now() },
     })
   }
 
-  /** Before a turn: servers still missing are handed over again; connected ones are done. */
+  /** Shows a line Claude Code wrote for the user itself, in the turn it belongs to. */
+  #showNotice(id: string, text: string): void {
+    const turnId = this.#activeTurnId ?? this.#lastTurnId
+    // A hook's reason repeats the whole prompt after it, which stands right above.
+    const own = text.replace(/\n+Original prompt:[\s\S]*$/, '').trim()
+    const shown = cutText(this.#redactor.redact(own), NOTICE_MAX)
+    if (!turnId || !shown) return
+    this.#turnSpoke = true
+    this.#emitNotice(`${id}-notice`, turnId, shown)
+  }
+
+  /** Shows why a request was refused, unless an error of the turn already says it. */
+  #tellRefusal(): void {
+    const refusal = this.#refusal
+    this.#refusal = undefined
+    if (!refusal || this.#turnErrors.some((error) => error.includes(refusal.text))) return
+    this.#showNotice(refusal.id, refusal.text)
+  }
+
+  /** Before a turn: servers still missing are tried again; connected ones are done. */
   #retryMcp(): void {
     const retry = this.#mcpRetry
     if (!retry || retry.query !== this.#query || !this.#mcpStartIssue) return
-    const missing = this.#mcpStartIssue.servers
-    void retry.query
-      .mcpServerStatus()
-      .then((statuses) => {
-        if (retry.query !== this.#query) return
-        const up = missing.every((id) =>
-          statuses.some((status) => status.name === id && status.status === 'connected'),
-        )
-        if (up) {
-          this.#mcpStartIssue = undefined
-          this.#mcpRetry = undefined
-          return
-        }
-        return retry.query.setMcpServers(retry.servers).then(() => undefined)
-      })
-      .catch((error: unknown) => {
-        this.#log(`Claude MCP retry failed: ${this.#redactor.redact(String(error))}`)
-      })
+    void this.#retryMissingMcp(retry.query, retry.servers).catch((error: unknown) => {
+      this.#log(`Claude MCP retry failed: ${this.#redactor.redact(String(error))}`)
+    })
+  }
+
+  async #retryMissingMcp(
+    query: ClaudeQueryRuntime,
+    servers: Parameters<typeof activateClaudeMcpServers>[2],
+  ): Promise<void> {
+    const statuses = await query.mcpServerStatus()
+    const issue = this.#mcpStartIssue
+    if (query !== this.#query || !issue) return
+    const statusOf = (id: string) => statuses.find((status) => status.name === id)?.status
+    const missing = issue.servers.filter((id) => statusOf(id) !== 'connected')
+    if (missing.length === 0) {
+      this.#mcpStartIssue = undefined
+      this.#mcpRetry = undefined
+      return
+    }
+    this.#mcpStartIssue = { ...issue, servers: missing }
+    // One that failed connects again by itself. Handing servers over replaces the whole set,
+    // so it takes all of them, and only one Claude Code does not know yet needs it.
+    const failed = missing.filter((id) => ![undefined, 'pending'].includes(statusOf(id)))
+    if (failed.length < missing.length || !query.reconnectMcpServer) {
+      await query.setMcpServers(servers)
+      return
+    }
+    const errors: string[] = []
+    for (const id of failed) {
+      try {
+        await query.reconnectMcpServer(id)
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error))
+      }
+    }
+    if (query === this.#query) this.emit('mcpChanged')
+    if (errors.length > 0) throw new Error(errors.join('; '))
   }
 
   async steer(threadId: string, text: string, attachments: string[] = []): Promise<void> {
@@ -1431,9 +1504,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * Ask the installed Claude runtime for its live model inventory without
    * sending a prompt. With `refresh`, the caller already holds a list it keeps
    * when this fails, so a discovery that cannot answer rejects instead of
-   * answering with the catalog.
+   * answering with the catalog. `notLive` hears of an answer that is not the
+   * runtime's own, so the caller asks again soon.
    */
-  async listModels(options: { refresh?: boolean } = {}): Promise<Model[]> {
+  async listModels(
+    options: { refresh?: boolean; notLive?: (() => void) | undefined } = {},
+  ): Promise<Model[]> {
     const abort = new AbortController()
     const query = this.#createQuery({
       prompt: waitForAbort(abort.signal),
@@ -1451,12 +1527,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       const previous = lastDiscoveredClaudeModels.get(discoveryKey)
       if (previous) {
         this.#log(`Claude model discovery kept the last live list: ${reason}`)
+        options.notLive?.()
         return previous
       }
       // The caller's list may come from an earlier launch with the live alias
       // ids, which the catalog's versioned ids would replace.
       if (options.refresh) throw new Error(`Claude model discovery did not answer: ${reason}`)
       this.#log(`Claude model discovery fell back to known values: ${reason}`)
+      options.notLive?.()
       return CLAUDE_MODELS
     }
     // Settled outside the try, so a refresh that rejects is not caught as a
@@ -2002,8 +2080,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /**
    * Hands the session its MCP servers (the app's own tools, the person's) and waits for them, at
    * most MCP_ACTIVATE_MS. One that is slow or fails does not fail the start: the chat goes on
-   * without waiting, the servers are handed over anyway so they can still connect, and the log
-   * names them. Only a session that closed meanwhile, or a server id that something else took
+   * without it, the servers are handed over anyway so a slow one can still connect, and the log
+   * names those that are missing. Only a session that closed meanwhile, or a server id that something else took
    * (the reservation check), still ends the start.
    */
   async #activateMcp(
@@ -2028,21 +2106,56 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (signal.aborted) throw error
       const message = error instanceof Error ? error.message : String(error)
       if (MCP_RESERVATION_FAILURE.test(message)) throw error
+      const missing = await this.#missingMcp(query, bootstrap, Object.keys(servers))
+      signal.throwIfAborted()
+      if (missing.length === 0) return
       const why = late
         ? `not connected after ${describeDuration(this.#mcpActivateMs)}`
         : this.#redactor.redact(message)
-      this.#mcpStartIssue = { servers: Object.keys(servers), why }
+      this.#mcpStartIssue = { servers: missing, why, ...(late ? {} : { refused: true }) }
       this.#mcpIssueTold = false
       this.#mcpRetry = { query, servers }
-      this.#log(
-        `Claude MCP servers ${Object.keys(servers).join(', ')}: ${why}; the chat starts without waiting`,
-      )
+      this.#log(`Claude MCP servers ${missing.join(', ')}: ${why}; the chat starts without waiting`)
+      if (error instanceof ClaudeMcpServersFailed) return
       // Handed over anyway: a slow server still connects when it can.
       void query.setMcpServers(servers).catch((handover: unknown) => {
         this.#log(`Claude MCP handover failed: ${this.#redactor.redact(String(handover))}`)
       })
     } finally {
       waiting.abort()
+    }
+  }
+
+  /**
+   * Which of the servers are not connected, or all of them when Claude Code does not say. One
+   * that still points at the bootstrap was never handed over, whatever its status.
+   */
+  async #missingMcp(
+    query: ClaudeQueryRuntime,
+    bootstrap: Parameters<typeof activateClaudeMcpServers>[1],
+    ids: string[],
+  ): Promise<string[]> {
+    try {
+      const statuses = await withTimeout(
+        query.mcpServerStatus(),
+        Math.min(this.#mcpActivateMs, MCP_STATUS_MS),
+        'late',
+      )
+      return ids.filter((id) => {
+        const placeholder = bootstrap[id]
+        return !statuses.some(
+          ({ name, status, config }) =>
+            name === id &&
+            status === 'connected' &&
+            !(
+              config?.type === 'http' &&
+              placeholder?.type === 'http' &&
+              config.url === placeholder.url
+            ),
+        )
+      })
+    } catch {
+      return ids
     }
   }
 
@@ -2156,6 +2269,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #onMessage(message: SDKMessage): void {
     const sessionId = 'session_id' in message ? message.session_id : undefined
     if (sessionId) this.#sessionId = sessionId
+    if (this.#waitingPrompt && this.#answersPrompt(message, this.#waitingPrompt.uuid))
+      this.#promptStarted()
 
     if ((message as { type: string }).type === 'command_lifecycle') {
       this.#onCommandLifecycle(message)
@@ -2182,6 +2297,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       // Output that no turn waits for, such as a steer that outlived its turn, gets its own.
       const turnId = this.#activeTurnId ?? this.#startTurn()
+      this.#turnSpoke = true
       const event = parsed.data
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name)
@@ -2204,6 +2320,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             }
           : event
       const events = toDomainEvents(filtered, turnId, this.#toolCalls)
+      if (message.error)
+        for (const block of event.message?.content ?? [])
+          if (block.type === 'text' && block.text)
+            this.#turnErrors.push(readableApiError(block.text))
       // Claude Code puts a request the API refused into a made-up assistant message that
       // names the error (claude 2.1.332: `isApiErrorMessage`, `error`, model `<synthetic>`).
       // Its run then ends on it, and the `success` result says is_error, which the CLI sets
@@ -2282,6 +2402,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // without an answer (claude 2.1.333): Stop, a run cut short, or a reply that never
       // came. It is its own telemetry, which its own clients never show.
       const errors = ('errors' in message ? message.errors : undefined) ?? []
+      // A run Claude started by itself came before the prompt's: the turn waits for its own.
+      const promptWaits = this.#waitingPrompt !== undefined && this.#isOwnRun(message)
       const shown = errors.filter(
         (error) => typeof error !== 'string' || !error.startsWith('[ede_diagnostic]'),
       )
@@ -2296,22 +2418,37 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         if (this.#interruptRequested) this.#log(`Claude stopped turn: ${text}`)
         else if (shown.length === 0) {
           this.#log(`Claude ended the turn (${message.terminal_reason ?? 'no reason'}): ${text}`)
-          if (!cutShort)
+          if (!cutShort && !promptWaits)
             this.emit('event', {
               type: 'thread.error',
               threadId: this.#threadId,
               message: 'Claude Code ended the turn without an answer.',
             })
         } else {
-          this.emit('event', {
-            type: 'thread.error',
-            threadId: this.#threadId,
-            message: this.#redactor.redact(shown.join('\n')),
-          })
+          // The error ended a run of Claude's own; as the chat's error it would end the turn.
+          if (promptWaits) this.#log(`Claude's own run failed: ${text}`)
+          else {
+            this.#turnErrors.push(shown.join('\n'))
+            this.emit('event', {
+              type: 'thread.error',
+              threadId: this.#threadId,
+              message: this.#redactor.redact(shown.join('\n')),
+            })
+          }
           if (shown.some((error) => typeof error === 'string' && signedOutError(error)))
             this.emit('signedOut')
         }
       }
+      this.#tellRefusal()
+      // A prompt that never reached the model, such as one a hook blocked, has only its result.
+      if (
+        message.subtype === 'success' &&
+        !message.is_error &&
+        message.num_turns === 0 &&
+        !promptWaits &&
+        !this.#turnSpoke
+      )
+        this.#showNotice(message.uuid, message.result ?? '')
       const status =
         this.#interruptRequested || cutShort
           ? 'interrupted'
@@ -2325,13 +2462,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#messageLifecycle && [...this.#turnSteers.values()].some((started) => !started)
       // A held API error is the turn's error once a run failed on it and nothing carries the
       // turn on; a steer's run may still, and a run that did not fail went on from it.
-      const steered = steerWaits || this.#steersOutliveRun
-      if (!steered || status !== 'failed') this.#settleHeldApiError(status === 'failed')
+      const goesOn = promptWaits || steerWaits || this.#steersOutliveRun
+      if (!goesOn || status !== 'failed') this.#settleHeldApiError(status === 'failed')
       // Only the stopped run ended. The steers it left queued run next, and their answer
       // and result belong to the turn they steered, not to whichever prompt comes after.
-      if (steerWaits || this.#steersOutliveRun) {
+      if (goesOn) {
         // Without lifecycle reports the next result is the steers' own.
-        if (steerWaits) this.#heldTurnStatus = status
+        if (promptWaits || steerWaits) this.#heldTurnStatus = status
         else this.#turnSteers.clear()
         this.#steersOutliveRun = false
       } else {
@@ -2342,7 +2479,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         })
         this.#activeTurnId = undefined
       }
-      this.#interruptRequested = false
+      // A Stop holds for the prompt that comes next (see #promptStarted), and so does its limit.
+      if (promptWaits && this.#interruptRequested && this.#query)
+        void this.#awaitStoppedRun(this.#query, turnId)
+      else this.#interruptRequested = false
+      if (!promptWaits) this.#waitingPrompt = undefined
       // A background agent runs on after the turn that started it, and so do its requests.
       this.#settlePending('Claude turn ended before the request was answered.', 'main')
       this.#reannounceAgentRequests(status)
@@ -2371,6 +2512,41 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (message.type === 'system' && message.subtype === 'commands_changed') {
       // The SDK keeps supportedCommands() current with this push.
       this.emit('commandsChanged')
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'informational') {
+      // Hook feedback above all, such as why a prompt was blocked. 'info' is for transcripts,
+      // and the tag marks a hint about Claude Code's own settings files.
+      if (message.level === 'info' || message.tag === 'settings_not_in_effect') return
+      if (typeof message.content === 'string')
+        this.#showNotice(message.tool_use_id ?? message.uuid, message.content)
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'model_refusal_fallback') {
+      // 'local': one answer of a helper or side question; the session's model is unchanged.
+      if (message.scope === 'local' || typeof message.fallback_model !== 'string') return
+      const model = message.fallback_model
+      this.#showNotice(
+        message.uuid,
+        message.content || `Claude goes on with ${versionedClaudeModelName(model) ?? model}.`,
+      )
+      // The session runs on this model from now on, so asking for the earlier one is a change.
+      this.#options = { ...this.#options, model }
+      this.emit('modelSwitched', { id: model, ...claudeLineage(model) })
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'model_refusal_no_fallback') {
+      // No other model takes over, so the run ends on an API error. Its message and this one
+      // come in either order and may say the same: the end of the run tells what is missing.
+      this.#tellRefusal()
+      const text = [message.content, message.api_refusal_explanation]
+        .map((words) => (typeof words === 'string' ? words.trim() : ''))
+        .find(Boolean)
+      if (text) this.#refusal = { id: message.uuid, text }
+      if (!this.#activeTurnId) this.#tellRefusal()
       return
     }
 
@@ -2462,25 +2638,71 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #onCommandLifecycle(message: unknown): void {
     const parsed = CommandLifecycleSchema.safeParse(message)
     const turnId = this.#activeTurnId
-    if (!parsed.success || !turnId || !this.#turnSteers.has(parsed.data.command_uuid)) return
+    if (!parsed.success || !turnId) return
     const { command_uuid: uuid, state } = parsed.data
+    const prompt = this.#waitingPrompt?.uuid === uuid ? this.#waitingPrompt : undefined
+    if (!prompt && !this.#turnSteers.has(uuid)) return
+    if (state === 'queued' && prompt) prompt.queued = true
     if (state === 'started') {
-      this.#turnSteers.set(uuid, true)
+      if (prompt) this.#promptStarted()
+      else this.#turnSteers.set(uuid, true)
       this.#heldTurnStatus = undefined
       return
     }
     if (state !== 'completed' && state !== 'cancelled') return
-    this.#turnSteers.delete(uuid)
-    // A held turn is between runs. A steer that ends without a run of its own, cancelled or
-    // folded into a run that already reported, may leave it nothing more to wait for.
-    const status = this.#heldTurnStatus
-    if (!status || [...this.#turnSteers.values()].some((started) => !started)) return
+    if (prompt) this.#waitingPrompt = undefined
+    else this.#turnSteers.delete(uuid)
+    // A held turn is between runs. A prompt or steer that ends without a run of its own,
+    // cancelled or folded into a run that already reported, may leave it nothing more to wait for.
+    if (!this.#heldTurnStatus || this.#waitingPrompt) return
+    if ([...this.#turnSteers.values()].some((started) => !started)) return
+    const status = prompt && state === 'cancelled' ? 'interrupted' : this.#heldTurnStatus
     this.#heldTurnStatus = undefined
+    this.#interruptRequested = false
     this.#clearStopDeadline()
     this.#settleHeldApiError(status === 'failed')
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
     this.#reannounceAgentRequests(status)
+  }
+
+  /**
+   * Whether a message says that the CLI took a prompt up: the first messages of a run and its
+   * result name every prompt the run answers, also one it took in midway.
+   */
+  #answersPrompt(message: SDKMessage, uuid: string): boolean {
+    // SAFETY: both fields are optional on the messages that carry them and checked here.
+    const named = message as { user_message_uuid?: unknown; user_message_uuids?: unknown }
+    if (named.user_message_uuid === undefined && named.user_message_uuids === undefined)
+      return false
+    this.#namesPrompts = true
+    return (
+      named.user_message_uuid === uuid ||
+      (Array.isArray(named.user_message_uuids) && named.user_message_uuids.includes(uuid))
+    )
+  }
+
+  /**
+   * Whether a result that came while the prompt waits belongs to a run Claude started by
+   * itself. Only where this CLI says which prompt a run answers: an older one may have
+   * answered the prompt within that run, and no other result would follow.
+   */
+  #isOwnRun(result: Extract<SDKMessage, { type: 'result' }>): boolean {
+    if (this.#waitingPrompt?.queued) return true
+    const origin = result.origin?.kind
+    return (
+      (this.#messageLifecycle || this.#namesPrompts) && origin !== undefined && origin !== 'human'
+    )
+  }
+
+  /** The CLI took up the turn's prompt: what follows is its answer. */
+  #promptStarted(): void {
+    // A Stop ended the run before this one, and it meant the turn: it holds for the prompt too.
+    const stopped = this.#interruptRequested && this.#heldTurnStatus !== undefined
+    this.#waitingPrompt = undefined
+    this.#heldTurnStatus = undefined
+    if (stopped)
+      this.interrupt().catch((error: unknown) => this.#log(`Claude Stop failed: ${String(error)}`))
   }
 
   #onStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>): void {
@@ -2874,6 +3096,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.emit('log', message)
       return
     }
+    this.#tellRefusal()
     // The run ended on a held API error and the process went before its result: that error
     // is the turn's one error, as saved history shows it, not the session's end after it.
     const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
@@ -2961,9 +3184,10 @@ function approvalRequest(
       : ('permissions' as const)
   const pathValue = options.blockedPath ?? input['file_path'] ?? input['path']
   const explanation = options.title ?? options.description ?? options.decisionReason
+  // The input whole, as a command is: what is cut here is allowed without having been seen.
   const reason =
     kind === 'permissions'
-      ? [toolName, explanation, JSON.stringify(input)].filter(Boolean).join('\n').slice(0, 2_000)
+      ? [toolName, explanation, JSON.stringify(input)].filter(Boolean).join('\n')
       : explanation
   return {
     id,
@@ -3288,12 +3512,13 @@ function claudeStartError(
 }
 
 /** The line a chat shows when its session started without some of its MCP servers. */
-export function startedWithoutText(names: string[]): string {
+export function startedWithoutText(names: string[], refused = false): string {
   const list =
     names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`
+  const why = refused ? 'could not connect' : 'did not answer in time'
   return names.length === 1
-    ? `Started without ${list}: it did not answer in time. It is tried again with your next message.`
-    : `Started without ${list}: they did not answer in time. They are tried again with your next message.`
+    ? `Started without ${list}: it ${why}. It is tried again with your next message.`
+    : `Started without ${list}: they ${why}. They are tried again with your next message.`
 }
 
 function claudeStartupTimeoutMessage(timeoutMs: number): string {

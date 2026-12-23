@@ -3,6 +3,7 @@ import type {
   AgentSession,
   ProviderRuntime,
   SavedSession,
+  SwitchedModel,
   StartOptions,
   TurnOptions,
 } from './adapters.js'
@@ -89,4 +90,11 @@ export async function verifyCustomHarness(
   return (await loadAdapters()).verifyCustomHarness(harness, workspacePath, onLog)
 }
 
-export type { AgentSession, ProviderRuntime, SavedSession, StartOptions, TurnOptions }
+export type {
+  AgentSession,
+  ProviderRuntime,
+  SavedSession,
+  StartOptions,
+  SwitchedModel,
+  TurnOptions,
+}

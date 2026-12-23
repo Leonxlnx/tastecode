@@ -53,6 +53,10 @@ class FakeAcpRpc implements AcpRpc {
   prompts: unknown[] = []
   methods: string[] = []
   configOptions: unknown[] = []
+  /** Methods this agent does not answer until `answer`. */
+  silent = new Set<string>()
+  #unanswered = new Map<string, () => void>()
+  disposed = false
   /** Client-to-agent notifications and permission answers, in wire order. */
   wire: string[] = []
 
@@ -88,6 +92,14 @@ class FakeAcpRpc implements AcpRpc {
       'result' in options ? options.result.parse(value) : value
     this.methods.push(method)
     if (method === 'session/set_config_option') this.configOptions.push(params)
+    if (this.silent.has(method)) {
+      this.silent.delete(method)
+      return new Promise<void>((resolve) => this.#unanswered.set(method, resolve)).then(() =>
+        'result' in options
+          ? this.request(method, params, options)
+          : this.request(method, params, options),
+      )
+    }
     if (method === 'initialize') {
       return Promise.resolve(
         parse({
@@ -113,7 +125,13 @@ class FakeAcpRpc implements AcpRpc {
   notify(method: string): void {
     this.wire.push(method)
   }
-  dispose(): void {}
+  dispose(): void {
+    this.disposed = true
+  }
+
+  answer(method: string): void {
+    this.#unanswered.get(method)?.()
+  }
 
   sessionUpdate(update: { [key: string]: JsonRpcValue }): void {
     this.#onNotification('session/update', { sessionId: 'sess-1', update })
@@ -558,6 +576,49 @@ describe('ACP approval lifecycle', () => {
   })
 })
 
+describe('what an ACP permission request asks', () => {
+  const asked = (events: DomainEvent[]) =>
+    events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+
+  // The card and the list of waiting asks read a command ask's words from `command` alone.
+  it.each(['fetch', 'other', 'switch_mode', 'read', 'search', 'think', 'execute'] as const)(
+    'puts the words of a %s ask where a command card reads them',
+    async (kind) => {
+      const { adapter, events } = await startedAdapter('ask')
+      void activeRpc().requestPermission(kind, { title: 'Fetch: https://example.com' })
+      expect(asked(events)).toEqual([
+        expect.objectContaining({ kind: 'command', command: 'Fetch: https://example.com' }),
+      ])
+      await adapter.dispose()
+    },
+  )
+
+  it.each(['edit', 'delete', 'move'] as const)('names the file of a %s ask', async (kind) => {
+    const { adapter, events } = await startedAdapter('ask')
+    void activeRpc().requestPermission(kind, { title: 'notes.txt' })
+    expect(asked(events)).toEqual([
+      expect.objectContaining({ kind: 'file_change', path: 'notes.txt' }),
+    ])
+    await adapter.dispose()
+  })
+
+  it('takes kind and title from the call when the request repeats neither', async () => {
+    const { adapter, events } = await startedAdapter('ask')
+    activeRpc().sessionUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-1',
+      title: 'npm publish',
+      kind: 'execute',
+      status: 'pending',
+    })
+    void activeRpc().requestPermission('execute', { title: null, kind: null })
+    expect(asked(events)).toEqual([
+      expect.objectContaining({ kind: 'command', command: 'npm publish' }),
+    ])
+    await adapter.dispose()
+  })
+})
+
 describe('ACP spec-valid null fields', () => {
   it('asks about a permission request whose optional tool fields are null', async () => {
     const { adapter, events } = await startedAdapter('ask')
@@ -632,17 +693,76 @@ describe('ACP spec-valid null fields', () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'item.completed',
-        item: expect.objectContaining({ id: 'tc-2', type: 'file_change', status: 'completed' }),
-      }),
-    )
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'diff.updated',
-        turnId,
-        diff: expect.stringContaining('-old\n+new\n'),
+        item: expect.objectContaining({
+          id: 'tc-2',
+          turnId,
+          type: 'file_change',
+          status: 'completed',
+          path: 'notes.txt',
+          text: expect.stringContaining('-old\n+new'),
+        }),
       }),
     )
     await adapter.dispose()
+  })
+})
+
+describe('an ACP agent that does not answer while a chat starts', () => {
+  const resuming = (silent: string) => {
+    const current = adapter()
+    const remote = activeRpc()
+    remote.loadSession = true
+    remote.silent.add(silent)
+    return { remote, resumed: current.resumeThread('acp-grok-sess-1', 'C:\\repo') }
+  }
+
+  it.each(['initialize', 'session/load'])('ends one stuck in %s and says so', async (method) => {
+    vi.useFakeTimers()
+    try {
+      const { remote, resumed } = resuming(method)
+      const failed = expect(resumed).rejects.toThrow('Grok did not answer in time. Try again.')
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(remote.disposed).toBe(false)
+      await vi.advanceTimersByTimeAsync(80_000)
+      await failed
+      expect(remote.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ends one stuck while a new chat opens', async () => {
+    vi.useFakeTimers()
+    try {
+      const current = adapter()
+      const remote = activeRpc()
+      remote.silent.add('session/new')
+      const failed = expect(current.startThread('C:\\repo')).rejects.toThrow(
+        'Grok did not answer in time. Try again.',
+      )
+      await vi.advanceTimersByTimeAsync(130_000)
+      await failed
+      expect(remote.disposed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits as long as one still replays a long chat', async () => {
+    vi.useFakeTimers()
+    try {
+      const { remote, resumed } = resuming('session/load')
+      for (let minute = 0; minute < 10; minute++) {
+        await vi.advanceTimersByTimeAsync(60_000)
+        remote.sessionUpdate({ sessionUpdate: 'user_message_chunk' })
+      }
+      remote.answer('session/load')
+      await expect(resumed).resolves.toMatchObject({ id: 'acp-grok-sess-1' })
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(remote.disposed).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -713,6 +833,25 @@ describe('ACP launch-only settings', () => {
       ),
     )
     expect(spawnCli).toHaveBeenCalledOnce()
+  })
+
+  it('does not relaunch a session that was closed while its old process ended', async () => {
+    const current = launch(true)
+    await current.startThread('C:\\repo', {})
+    let ended = () => {}
+    const ending = vi
+      .spyOn(rpc!, 'dispose')
+      .mockReturnValue(new Promise<void>((resolve) => (ended = resolve)))
+    vi.mocked(spawnCli).mockClear()
+
+    const sending = expect(
+      current.sendTurn('acp-grok-sess-1', 'go', [], { model: 'b' }),
+    ).rejects.toThrow('stopped while it was starting')
+    await vi.waitFor(() => expect(ending).toHaveBeenCalled())
+    void current.dispose()
+    ended()
+    await sending
+    expect(spawnCli).not.toHaveBeenCalled()
   })
 
   it('refuses a change it cannot apply instead of ignoring it', async () => {

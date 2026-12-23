@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Agent, ChatInfo, ChatSummary } from '@yolren/contracts'
+import type { Agent, ChatInfo, ChatMode, ChatSummary } from '@yolren/contracts'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -64,6 +64,15 @@ const neverAsks = {
   modes: ['auto', 'full'],
 } as Agent
 
+/** An agent that declares it can't ask in any mode: it runs commands under Auto-approve too. */
+const neverAsksAtAll = {
+  ...neverAsks,
+  id: 'cursor',
+  name: 'Grok Build',
+  models: [{ id: 'auto-model', name: 'Auto', default: true, efforts: ['high'] }],
+  can: { ask: false },
+} as Agent
+
 const summaryOn = (agent: string): ChatSummary => ({
   id: `chat-${agent}`,
   title: 'A chat',
@@ -74,9 +83,9 @@ const summaryOn = (agent: string): ChatSummary => ({
   state: 'idle',
   unread: false,
 })
-const infoOn = (agent: string, model: string) =>
+const infoOn = (agent: string, model: string, mode: ChatMode = 'ask') =>
   ({
-    setup: { agent, model, effort: 'high', mode: 'ask' },
+    setup: { agent, model, effort: 'high', mode },
     tasks: [],
     files: [],
     turns: 1,
@@ -117,6 +126,36 @@ describe('Ask first on an agent that cannot ask', () => {
     expect(notes()).toEqual(['Grok can’t ask first. It runs without asking.'])
     // The chip shows the mode the chat runs in.
     expect(host.textContent).toContain('Auto-approve')
+  })
+
+  // Its menu line reads "asks before commands", which this agent never does.
+  it('says so under Auto-approve too, and not under Full access', async () => {
+    const show = (mode: ChatMode) =>
+      act(async () =>
+        root.render(
+          <Composer
+            key={mode}
+            chat={summaryOn('cursor')}
+            info={infoOn('cursor', 'auto-model', mode)}
+          />,
+        ),
+      )
+    await show('auto')
+    await tell({ type: 'agents.state', complete: true, agents: [asks, neverAsks, neverAsksAtAll] })
+    await flush()
+    expect(notes()).toEqual(['Grok Build can’t ask first. It runs without asking.'])
+    await show('full')
+    await flush()
+    expect(notes()).toEqual([])
+  })
+
+  it('says nothing under Auto-approve where commands are asked for', async () => {
+    await act(async () =>
+      root.render(<Composer chat={summaryOn('grok')} info={infoOn('grok', 'grok-4', 'auto')} />),
+    )
+    await tell({ type: 'agents.state', complete: true, agents: [asks, neverAsks, neverAsksAtAll] })
+    await flush()
+    expect(notes()).toEqual([])
   })
 
   it('keeps Ask first, and says nothing, where the agent can ask', async () => {

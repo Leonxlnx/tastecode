@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Folds, Steps, Turn, Work, type Tool } from './items'
 import { CHUNK, FEW, LongRows, chunksOf } from './LongRows'
 import type { ChatItem } from '@yolren/contracts'
@@ -60,7 +60,7 @@ const near = (at: number, isIntersecting: boolean, height = 500) =>
   })
 
 /** The chat's column, which keeps what is open. */
-function Column({ children }: { children: React.ReactNode }) {
+function Column({ children, searching }: { children: React.ReactNode; searching?: boolean }) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const set = (id: string, open: boolean) =>
     setOpened((was) => {
@@ -69,7 +69,7 @@ function Column({ children }: { children: React.ReactNode }) {
       else next.delete(id)
       return next
     })
-  return <Folds value={{ opened, set }}>{children}</Folds>
+  return <Folds value={{ opened, set, searching: searching === true }}>{children}</Folds>
 }
 
 const step = (n: number, more: Partial<Tool> = {}): Tool => ({
@@ -144,6 +144,34 @@ describe('the rows of a long list', () => {
     chunk(3).getBoundingClientRect = box(-200, CHUNK * 29 + 100)
     near(3, true)
     expect(host.scrollTop).toBe(5100)
+  })
+
+  it('are all there for Find, some with each frame, and go again after it', () => {
+    vi.useFakeTimers()
+    const show = (searching: boolean) =>
+      act(() =>
+        root.render(
+          <Column searching={searching}>
+            <LongRows count={3000}>{(at) => <p key={at}>{at}</p>}</LongRows>
+          </Column>,
+        ),
+      )
+    const rows = () => host.querySelectorAll('p').length
+    try {
+      show(false)
+      show(true)
+      act(() => vi.advanceTimersToNextFrame())
+      expect(rows()).toBeGreaterThan(2 * CHUNK)
+      expect(rows()).toBeLessThan(10 * CHUNK)
+      act(() => vi.advanceTimersByTime(3000))
+      expect(rows()).toBe(3000)
+      chunk(7).getBoundingClientRect = () => ({ height: 700 }) as DOMRect
+      show(false)
+      expect(rows()).toBe(2 * CHUNK)
+      expect(chunk(7).style.height).toBe('700px')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('are put together by what they weigh, never split', () => {

@@ -118,11 +118,12 @@ it('says why a side chat could not be read', async () => {
   await tell({
     type: 'chat.history',
     chat: 's1',
-    items: [],
+    items: [{ id: 'note:load', kind: 'notice', text: 'This chat could not be read' }],
     info: { setup: {}, tasks: [] },
     failed: 'The saved session file is damaged.',
   })
-  expect(host.querySelector('.yl-side__rows')!.textContent).toContain(
-    'The saved session file is damaged.',
+  // Once, with a way to try again.
+  expect(host.querySelector('.yl-side__rows')!.textContent).toBe(
+    'This chat couldn’t be readThe saved session file is damaged.Retry',
   )
 })

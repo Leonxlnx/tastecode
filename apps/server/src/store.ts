@@ -1,6 +1,6 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { carriesContextWindow, countsTokens } from './history-replay.js'
+import { carriesContextWindow, countsTokens, readsContextOnly } from './history-replay.js'
 import {
   closeSync,
   existsSync,
@@ -64,7 +64,12 @@ import {
   type HistoryRange,
 } from './history-order.js'
 import type { HistoryCarry } from './history-page.js'
-import { profileStats, type ProfileThread } from './profile-stats.js'
+import {
+  profileStats,
+  threadTokens,
+  type ProfileThread,
+  type ThreadTokens,
+} from './profile-stats.js'
 import type { WriteEvent } from './restore-scope.js'
 import { historyIndexKeys, HISTORY_STATE_EVENT_TYPES, type HistoryRows } from './history-tail.js'
 import { BackgroundCheckpoints, type Written } from './background-checkpoints.js'
@@ -72,6 +77,7 @@ import { orderedTurnId } from './provider-history-order.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
+import { SupersededEvents, type SupersededCounts } from './superseded-events.js'
 import { THREAD_DELETIONS_TABLE, THREAD_ROW_TABLES, ThreadDeletes } from './thread-deletes.js'
 import {
   affectsInboxProjection,
@@ -105,6 +111,13 @@ const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const CLI_VERSIONS_SETTING = 'cli-versions'
+/**
+ * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
+ * chats imported as archived and by releases before that. A chat the app settled on its own,
+ * for inactivity or a merged change request, is not put away.
+ */
+const ARCHIVED_AT = `COALESCE(closed_at, CASE
+  WHEN lifecycle_state = 'settled' AND lifecycle_reason = 'manual' THEN lifecycle_at END)`
 const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
   mode: 'automatic',
@@ -472,6 +485,7 @@ CREATE TABLE IF NOT EXISTS threads (
   closed_at    INTEGER,
   worktree_path   TEXT,
   worktree_branch TEXT,
+  worktree_removal TEXT,
   lifecycle_state  TEXT NOT NULL DEFAULT 'active'
     CHECK (lifecycle_state IN ('active', 'settled', 'snoozed')),
   lifecycle_at     INTEGER,
@@ -760,6 +774,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'worktree_path', definition: 'TEXT' },
   { table: 'threads', column: 'worktree_branch', definition: 'TEXT' },
+  // The checkout whose removal began, so a removal that got stuck can be finished.
+  { table: 'threads', column: 'worktree_removal', definition: 'TEXT' },
   {
     table: 'threads',
     column: 'lifecycle_state',
@@ -1168,6 +1184,12 @@ export class Store {
   /** What deleted chats left behind, removed in bounded batches. */
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
+  #superseded: SupersededEvents
+  /** Each chat's tokens as last added up, with the usage rows it had then. */
+  #threadTokens = new Map<string, { revision: string; tokens: ThreadTokens }>()
+  /** Usage reports a provider changed after they were imported: their rows keep their places. */
+  #usageRewrites = 0
+  #dropPassedRestoreUndo: StatementSync
   #closed = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
@@ -1516,6 +1538,11 @@ export class Store {
       }
     }
     this.#threadDeletes = new ThreadDeletes(this.#db)
+    this.#superseded = new SupersededEvents(this.#db)
+    // Once the chat goes on, its restore cannot be undone, and what it removed is not needed.
+    this.#dropPassedRestoreUndo = this.#db.prepare(
+      'DELETE FROM restore_undos WHERE thread_id = ? AND checkpoint_seq < ?',
+    )
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
        ON CONFLICT (path) DO NOTHING`,
@@ -2105,9 +2132,28 @@ export class Store {
     return this.#hasImportedChat.get(id) !== undefined
   }
 
+  /** The folder whose removal began and has not finished, if there is one. */
+  worktreeRemoval(threadId: string): string | undefined {
+    const row = sqliteRow<{ worktree_removal: string | null }>(
+      this.#db.prepare('SELECT worktree_removal FROM threads WHERE id = ?'),
+      threadId,
+    )
+    return row?.worktree_removal ?? undefined
+  }
+
+  /** Undefined takes the note back: the removal did not begin after all. */
+  noteWorktreeRemoval(threadId: string, folder: string | undefined): void {
+    this.#db
+      .prepare('UPDATE threads SET worktree_removal = ? WHERE id = ?')
+      .run(folder ?? null, threadId)
+  }
+
   forgetWorktree(threadId: string): void {
     this.#db
-      .prepare(`UPDATE threads SET worktree_path = NULL, worktree_branch = NULL WHERE id = ?`)
+      .prepare(
+        `UPDATE threads SET worktree_path = NULL, worktree_branch = NULL, worktree_removal = NULL
+         WHERE id = ?`,
+      )
       .run(threadId)
     this.#updateCachedThread(threadId, (thread) => {
       if (thread.worktreePath === undefined && thread.worktreeBranch === undefined) return thread
@@ -2794,7 +2840,11 @@ export class Store {
     this.#db.prepare('UPDATE events SET at = ?, payload = ? WHERE seq = ?').run(at, payload, seq)
     this.#db.prepare('DELETE FROM session_search WHERE rowid = ?').run(seq)
     this.#indexEvent(seq, threadId, at, event)
-    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload, true)
+    if (event.type === 'usage.updated') {
+      this.#indexUsageEvent(seq, threadId, at, payload, true)
+      this.#threadTokens.delete(threadId)
+      this.#usageRewrites += 1
+    }
     if (event.type === 'turn.started') this.#historyOrder.moveStart(threadId, seq, at)
   }
 
@@ -3873,6 +3923,14 @@ export class Store {
     }
   }
 
+  /**
+   * Removes the turn patches an earlier build kept beside the newest one, in short transactions
+   * with a `pause` after each. A quit in between leaves the rest to the next start.
+   */
+  async cleanUpSupersededEvents(pause: () => Promise<void>): Promise<void> {
+    while (!this.#closed && this.#superseded.cleanUpSlice()) await pause()
+  }
+
   /** Whether the chat was deleted and its rows are still being removed. */
   #deleting(threadId: string): boolean {
     return this.#threadDeletes.pending.has(threadId)
@@ -3889,7 +3947,9 @@ export class Store {
         count('SELECT freelist_count AS count FROM pragma_freelist_count') *
         count('SELECT page_size AS count FROM pragma_page_size'),
       threads: count('SELECT count(*) AS count FROM threads'),
-      closedThreads: count('SELECT count(*) AS count FROM threads WHERE closed_at IS NOT NULL'),
+      closedThreads: count(
+        `SELECT count(*) AS count FROM threads WHERE ${ARCHIVED_AT} IS NOT NULL`,
+      ),
       events: count(
         this.#threadDeletes.pending.size === 0
           ? 'SELECT count(*) AS count FROM events'
@@ -3903,12 +3963,13 @@ export class Store {
     this.#transaction(() => this.#writeHistoryArchive(destination))
   }
 
-  /** No automatic retention: preview the exact eligible closed tasks before applying. */
+  /** No automatic retention: preview the exact eligible archived tasks before applying. */
   historyCleanupCandidates(before: number): string[] {
     if (!Number.isFinite(before) || before <= 0) throw new Error('cleanup requires a valid date')
     return sqliteRows<{ id: string }>(
       this.#db.prepare(
-        'SELECT id FROM threads WHERE closed_at < ? AND worktree_path IS NULL ORDER BY closed_at, id',
+        `SELECT id FROM threads WHERE ${ARCHIVED_AT} < ? AND worktree_path IS NULL
+         ORDER BY ${ARCHIVED_AT}, id`,
       ),
       before,
     ).map((row) => row.id)
@@ -3975,6 +4036,14 @@ export class Store {
     this.#queuedThreadIdsCache = undefined
     this.#invalidateSidebarThreads()
     return closed
+  }
+
+  /**
+   * Explicit maintenance: remove the turn patches and the sub-agent rows that a newer one
+   * repeats whole. The transcript reads the newest, so it is unchanged.
+   */
+  removeSupersededEvents(): SupersededCounts {
+    return this.#superseded.removeAll()
   }
 
   /**
@@ -4569,6 +4638,8 @@ export class Store {
       if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
       if (turnDiffId !== undefined) this.#indexTurnDiff(seq, threadId, turnDiffId)
       if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, serializedEvent)
+      this.#superseded.added(seq, threadId, event)
+      if (event.type === 'turn.started') this.#dropPassedRestoreUndo.run(threadId, seq)
       this.#db.exec('COMMIT')
       return seq
     } catch (error) {
@@ -4662,6 +4733,8 @@ export class Store {
     // A restart ends what this server left running, never what a provider saved.
     const recovery = imported ? undefined : recoveryMutation(event)
     if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, payload)
+    this.#superseded.added(seq, threadId, event)
+    if (event.type === 'turn.started') this.#dropPassedRestoreUndo.run(threadId, seq)
     return seq
   }
 
@@ -5752,8 +5825,14 @@ export class Store {
     }
   }
 
-  /** Read indexed usage rows rather than scanning every streamed event. */
-  usageEvents(): StoredUsageEvent[] {
+  /**
+   * Read indexed usage rows rather than scanning every streamed event. `without` leaves out
+   * accounts whose usage is counted elsewhere: a long history has 100,000 rows and more.
+   */
+  usageEvents(without?: ReadonlyMap<ProviderId, ReadonlySet<AccountId>>): StoredUsageEvent[] {
+    const left = [...(without ?? [])].flatMap(([provider, accounts]) =>
+      [...accounts].map((account) => `${provider}/${account}`),
+    )
     const rows = sqliteRows<{
       thread_id: string
       at: SqliteInteger
@@ -5766,24 +5845,77 @@ export class Store {
                 COALESCE(u.provider, t.provider) AS provider,
                 CASE WHEN u.provider IS NULL THEN t.account_id ELSE u.account_id END AS account_id
          FROM usage_events u JOIN threads t ON t.id = u.thread_id
+         WHERE COALESCE(u.provider, t.provider) || '/' ||
+               COALESCE(CASE WHEN u.provider IS NULL THEN t.account_id ELSE u.account_id END, ?)
+               NOT IN (SELECT value FROM json_each(?))
          ORDER BY u.thread_id, u.event_seq`,
       ),
+      DEFAULT_ACCOUNT_ID,
+      JSON.stringify(left),
     )
     const events: StoredUsageEvent[] = []
     for (const row of rows) {
       const provider = toProviderId(row.provider)
       if (!provider) continue
-      const event = parseDomainEvent(row.payload, `usage history for thread ${row.thread_id}`)
-      if (event?.type !== 'usage.updated') continue
+      const usage = storedUsage(row.payload, `usage history for thread ${row.thread_id}`)
+      if (!usage) continue
       events.push({
         threadId: row.thread_id,
         provider,
         ...(row.account_id === null ? {} : { accountId: row.account_id }),
         at: Number(row.at),
-        usage: event.usage,
+        usage,
       })
     }
     return events
+  }
+
+  /** Changes whenever `usageEvents` may, without reading its rows. */
+  usageRevision(): string {
+    const row = requiredSqliteRow<Record<'rows' | 'last' | 'threads', SqliteInteger | null>>(
+      this.#db.prepare(
+        `SELECT (SELECT COUNT(*) FROM usage_events) AS rows,
+                (SELECT MAX(event_seq) FROM usage_events) AS last,
+                (SELECT COUNT(*) FROM threads) AS threads`,
+      ),
+    )
+    return [row.rows, row.last, row.threads, this.#usageRewrites].join('/')
+  }
+
+  /**
+   * What each chat's usage reports add up to. A chat's rows are read again only once it has
+   * more or other ones: the profile page asks after every turn, over the whole history.
+   */
+  #tokensByThread(): Map<string, ThreadTokens> {
+    const known = this.#threadTokens
+    const current: typeof known = new Map()
+    const read = this.#db.prepare(
+      `SELECT thread_id, payload FROM usage_events WHERE thread_id = ? ORDER BY event_seq`,
+    )
+    for (const row of sqliteRows<{
+      thread_id: string
+      rows: SqliteInteger
+      last: SqliteInteger
+    }>(
+      this.#db.prepare(
+        `SELECT thread_id, COUNT(*) AS rows, MAX(event_seq) AS last
+         FROM usage_events GROUP BY thread_id ORDER BY thread_id`,
+      ),
+    )) {
+      const threadId = row.thread_id
+      const revision = `${row.rows}/${row.last}`
+      const before = known.get(threadId)
+      if (before?.revision === revision) {
+        current.set(threadId, before)
+        continue
+      }
+      const reports = sqliteRows<ThreadPayloadRow>(read, threadId).flatMap(
+        ({ payload }) => storedUsage(payload, `profile of thread ${threadId}`) ?? [],
+      )
+      current.set(threadId, { revision, tokens: threadTokens(reports) })
+    }
+    this.#threadTokens = current
+    return new Map([...current].map(([threadId, { tokens }]) => [threadId, tokens]))
   }
 
   /**
@@ -5834,11 +5966,8 @@ export class Store {
       ),
     ))
       messages.set(row.thread_id, Number(row.sent))
-    const usage = this.usageEvents().map((event) => ({
-      threadId: event.threadId,
-      usage: event.usage,
-    }))
-    return profileStats({ threads, turns, messages, usage, now, timeZone })
+    const tokens = this.#tokensByThread()
+    return profileStats({ threads, turns, messages, tokens, now, timeZone })
   }
 
   /**
@@ -5862,10 +5991,8 @@ export class Store {
     // needs this thread's rows, and "today" only needs rows since midnight —
     // across every provider, because the user's day is not provider-scoped.
     const parseUsage = (payload: string, owner: string): UsageSample | undefined => {
-      const event = parseDomainEvent(payload, `usage summary for thread ${owner}`)
-      return event?.type === 'usage.updated'
-        ? { total: withoutContext(event.usage), cumulative: event.usage.cumulative === true }
-        : undefined
+      const usage = storedUsage(payload, `usage summary for thread ${owner}`)
+      return usage && { total: withoutContext(usage), cumulative: usage.cumulative === true }
     }
 
     let session = emptyUsage()
@@ -6314,6 +6441,14 @@ export class Store {
       this.#db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  /** Whether the chat's last restore can still be undone: it has not gone on since. */
+  hasRestoreUndo(threadId: string): boolean {
+    return (
+      this.#db.prepare('SELECT 1 FROM restore_undos WHERE thread_id = ?').get(threadId) !==
+      undefined
+    )
   }
 
   #countRestore(threadId: string): void {
@@ -6995,13 +7130,7 @@ function withoutContext(usage: Usage): UsageTotal {
   // ACP can report context occupancy and cumulative cost without end-turn
   // token accounting. Keep the cost, but don't turn "tokens currently in
   // context" into tokens processed by the session summary.
-  return usage.contextWindow &&
-    total.inputTokens === 0 &&
-    total.cachedInputTokens === 0 &&
-    total.outputTokens === 0 &&
-    total.reasoningTokens === 0
-    ? { ...total, totalTokens: 0 }
-    : total
+  return readsContextOnly(usage) ? { ...total, totalTokens: 0 } : total
 }
 
 function addUsage(left: UsageTotal, right: UsageTotal): UsageTotal {
@@ -7120,6 +7249,45 @@ function parseDomainEvent(serialized: string, context: string): DomainEvent | un
       (typeof type === 'string' ? ` (type '${type}')` : ''),
   )
   return undefined
+}
+
+const USAGE_COUNTERS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'outputTokens',
+  'reasoningTokens',
+  'totalTokens',
+] as const
+const USAGE_DETAILS = {
+  model: 'string',
+  cumulative: 'boolean',
+  inputIncludesCached: 'boolean',
+  costUsd: 'number',
+  contextWindow: 'number',
+} as const
+
+/**
+ * The usage of a stored `usage.updated` row. The rows were checked when they were written and
+ * are read by the ten thousand, so only their shape is looked at again; one that is off goes
+ * through the whole schema, which says so in the log.
+ */
+function storedUsage(payload: string, context: string): Usage | undefined {
+  try {
+    const event = JSON.parse(payload) as { type?: unknown; usage?: Record<string, unknown> } | null
+    const usage = event?.type === 'usage.updated' ? event.usage : undefined
+    if (
+      usage &&
+      USAGE_COUNTERS.every((key) => typeof usage[key] === 'number') &&
+      Object.entries(USAGE_DETAILS).every(
+        ([key, type]) => usage[key] === undefined || typeof usage[key] === type,
+      )
+    )
+      return usage as Usage
+  } catch {
+    // Reported below.
+  }
+  const event = parseDomainEvent(payload, context)
+  return event?.type === 'usage.updated' ? event.usage : undefined
 }
 
 /**

@@ -14,7 +14,11 @@ const state = vi.hoisted(() => ({
 const nothing = vi.hoisted(() => () => ({ list: async () => [], read: async () => [] }))
 
 // The real server, history service and store, without user data, key chain or agents.
-vi.mock('./data-location.js', () => ({ storeLocation: () => ':memory:' }))
+vi.mock('./data-location.js', () => ({
+  storeLocation: () => ':memory:',
+  // No such folder: the chat needs none, and the user's own is not looked at.
+  dataFolder: () => path.join(os.tmpdir(), 'history-rest-no-data'),
+}))
 vi.mock('./data-lease.js', () => ({ acquireDataLease: () => () => undefined }))
 vi.mock('./credentials.js', () => ({
   readCredential: () => {

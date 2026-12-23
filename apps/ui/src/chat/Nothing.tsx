@@ -1,4 +1,4 @@
-import { retryChat, useChat } from './store'
+import { openChat, useChat } from './store'
 
 /** What a chat's column says while there is no message in it: that the chat is still being read
     (an old chat from another app can take seconds), why it couldn't be read, or that it is empty. */
@@ -8,7 +8,7 @@ export function Nothing({ chat, data }: { chat: string; data: ReturnType<typeof 
       <div className="yl-empty" role="alert">
         <p className="yl-empty__title">This chat couldn’t be read</p>
         <p className="yl-empty__detail">{data.failed}</p>
-        <button className="yl-button" onClick={() => retryChat(chat)}>
+        <button className="yl-button" onClick={() => openChat(chat)}>
           Retry
         </button>
       </div>

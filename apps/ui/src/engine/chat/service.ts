@@ -68,6 +68,7 @@ import {
   NO_REASON,
   notAnswered,
   notChanged,
+  NOT_READ,
   notRead,
   notSent,
   notStopped,
@@ -170,14 +171,15 @@ type Open = {
   folder: string
   /** Its log is being read: live events wait in `buffer`. */
   loading: boolean
-  /** Its log couldn't be read, and nothing of it is here: opening it again reads it again. */
-  failed: boolean
   /** That read, while it's under way: a read that has to come after it waits for it. */
   reading?: Promise<void>
   buffer: Entry[]
   /** The server's newest list of its waiting messages heard while its log was read, and when
       (`heardQueue`): the read's own answer may be older. */
   queueWhileRead?: Heard
+  /** The last read of its log failed, and why: what's here is what was read before and what
+      came since. It is read again when the window opens it, and after a reconnect. */
+  unread: string | undefined
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
   /** The window asked for it (`chat.open`). */
@@ -192,6 +194,10 @@ type Open = {
   older: string | null
   /** Earlier turns are being read. */
   paging: boolean
+  /** The steps being read whole (`chat.whole`). */
+  readingWhole: Set<string>
+  /** All of its earlier turns were asked for and aren't here yet. */
+  wantAll: boolean
   /** The source it runs on. */
   source: SourceId
   /** Its setup as the server keeps it. */
@@ -202,9 +208,16 @@ type Open = {
   account: string | undefined
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
-  /** Stop was pressed before the server had the chat, or while a message to it was on its
-      way with no turn running: it's sent once the server has the message. */
-  stop: boolean
+  /** How many messages the window has sent to it: the newest one's number. */
+  written: number
+  /** The number of the newest message a Stop was pressed for before the server had the chat, or
+      while it was on its way with no turn running: the Stop goes right behind the message. One
+      written after it isn't stopped. */
+  stopTo: number
+  /** The server was asked to take a message and hasn't answered yet. */
+  asking: boolean
+  /** That Stop, once the server was asked for it: done when it answered. */
+  stopAsked?: Promise<void> | undefined
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
@@ -492,8 +505,8 @@ export function createChatService(deps: {
       cwd,
       folder,
       loading: false,
-      failed: false,
       buffer: [],
+      unread: undefined,
       sent: false,
       wanted: false,
       shown: true,
@@ -501,12 +514,16 @@ export function createChatService(deps: {
       timer: undefined,
       older: null,
       paging: false,
+      readingWhole: new Set(),
+      wantAll: false,
       source: setup.agent,
       settings: {},
       move: undefined,
       account: undefined,
       chain: Promise.resolve(),
-      stop: false,
+      written: 0,
+      stopTo: 0,
+      asking: false,
       onTheWay: 0,
       later: undefined,
       unsure: new Set(),
@@ -534,7 +551,12 @@ export function createChatService(deps: {
     // What's queued is in the history itself.
     chat.mirror.drain()
     chat.sent = true
-    emit({ type: 'chat.history', chat: chat.ui, ...chat.mirror.history() })
+    emit({
+      type: 'chat.history',
+      chat: chat.ui,
+      ...chat.mirror.history(),
+      ...(chat.unread === undefined ? {} : { failed: chat.unread }),
+    })
   }
 
   function flush(chat: Open) {
@@ -708,16 +730,15 @@ export function createChatService(deps: {
 
   /* ---------- Opening ---------- */
 
-  /** The steps being read whole (`chat.whole`). */
-  const readingWhole = new Set<string>()
-
   function open(ui: string) {
     const known = chats.get(ui)
     if (known) {
       known.wanted = true
-      if (known.failed) void load(known)
       // Being read, or being started: it's sent when there's something to send.
-      if (!known.loading) sendHistory(known)
+      if (!known.loading) {
+        if (known.unread !== undefined) void load(known)
+        else sendHistory(known)
+      }
       looked(known, true)
       return
     }
@@ -830,21 +851,23 @@ export function createChatService(deps: {
       // What happened while the log was read: only what's after it counts.
       mirror.replay(chat.buffer)
       chat.buffer = []
-      // Your messages still on their way stay where they were shown.
-      for (const said of chat.mirror.unsaid())
+      // Your messages still on their way stay where they were shown, and those that wait on
+      // the server too when it didn't say its queue just now.
+      for (const said of chat.mirror.unsaid(!queue))
         if (!mirror.has(said.id)) mirror.addUser(said.id, said.parts, said.at, said.queued === true)
       chat.mirror = mirror
+      chat.unread = undefined
       chat.settings = settings
       chat.older = olderCursor
       settle(chat, history)
       if (queue) chat.mirror.setQueue(queue.items)
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       chat.loading = false
-      chat.failed = false
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
       if (chat.stale) behind(chat)
+      if (chat.wantAll) askOlder(chat, true)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -864,18 +887,10 @@ export function createChatService(deps: {
         })
       }
       // What was read before stays, with a line that the rest couldn't be. With nothing here
-      // the chat says why in its place, and opening it again reads it again.
-      if (chat.mirror.items.length > 0) {
-        chat.mirror.note('note:load', notRead(why(error)))
-        return sendHistory(chat)
-      }
-      chat.failed = true
-      emit({
-        type: 'chat.history',
-        chat: chat.ui,
-        ...chat.mirror.history(),
-        failed: why(error),
-      })
+      // that line is all there is, until something new comes in under it.
+      chat.unread = why(error)
+      chat.mirror.note(NOT_READ, notRead(chat.unread))
+      sendHistory(chat)
     }
   }
 
@@ -940,7 +955,8 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
-    if (cursor === undefined || lost || chat.stale === 'whole') return load(chat)
+    if (cursor === undefined || lost || chat.unread !== undefined || chat.stale === 'whole')
+      return load(chat)
     chat.loading = true
     chat.stale = false
     chat.queueWhileRead = undefined
@@ -962,6 +978,7 @@ export function createChatService(deps: {
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
       if (chat.stale) behind(chat)
+      if (chat.wantAll) askOlder(chat, true)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -979,22 +996,39 @@ export function createChatService(deps: {
     }
   }
 
-  /** More of a long chat's earlier turns, or all of them. */
-  async function older(chat: Open, all: boolean): Promise<void> {
+  /** Asks for more of a chat's earlier turns, or for all of them. */
+  function askOlder(chat: Open, all: boolean) {
+    // Kept until they are here: asked for while a page is on its way or the chat is read, all
+    // of them come after that.
+    if (all) chat.wantAll = true
+    older(chat).catch(() => {
+      // The page could not be read. After a reconnect the rest comes; else it's asked for again.
+      if (connection.state === 'open') chat.wantAll = false
+    })
+  }
+
+  async function older(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading || chat.paging) return
     chat.paging = true
     try {
       while (chat.older !== null) {
+        const { mirror } = chat
+        const all = chat.wantAll
         const page = await request('thread.history', {
           threadId,
           page: { before: chat.older, turnLimit: all ? PAGE_MAX : OLDER_TURNS },
         })
+        // Read again while the page was on its way: it goes before rows that are gone. The end
+        // of a read still under way asks for the rest.
+        if (chat.loading) return
+        if (chat.mirror !== mirror) continue
         // The conversation changed under the paging: read it again from its end.
         if (page.reset) return void load(chat)
         chat.older = join(chat, chat.mirror, page)
-        if (!all) break
+        if (!chat.wantAll) break
       }
+      if (chat.older === null) chat.wantAll = false
       chat.mirror.patchInfo({ older: chat.older !== null })
       flush(chat)
     } finally {
@@ -1002,14 +1036,30 @@ export function createChatService(deps: {
     }
   }
 
+  /** Nothing about it is only here: reading it again shows the same chat. */
+  const settled = (chat: Open) =>
+    chat.thread !== undefined &&
+    !chat.loading &&
+    !chat.paging &&
+    chat.readingWhole.size === 0 &&
+    !chat.mirror.running &&
+    !chat.mirror.planWasChosen &&
+    chat.mirror.unsaid(true).length === 0 &&
+    chat.onTheWay === 0 &&
+    chat.unsure.size === 0 &&
+    chat.held.size === 0 &&
+    chat.atRest.length === 0 &&
+    // A Stop the server has not answered: refused, the chat says why.
+    lives.get(chat.thread)?.stopping !== true &&
+    !(chat.moving || chat.move || chat.account || chat.later)
+
   /** Reads the steps behind a row that was opened, where the log gave only a part of them. */
   async function whole(chat: Open, id: string, file: string | undefined): Promise<void> {
     const threadId = chat.thread
     if (!threadId) return
     for (const { row, item } of chat.mirror.shortened(id, file)) {
-      const key = `${threadId}:${item}`
-      if (readingWhole.has(key)) continue
-      readingWhole.add(key)
+      if (chat.readingWhole.has(item)) continue
+      chat.readingWhole.add(item)
       try {
         const step = await request('thread.item', { threadId, itemId: item })
         chat.mirror.whole(row, step.item)
@@ -1017,7 +1067,7 @@ export function createChatService(deps: {
       } catch {
         // The row keeps the part it has, and asks again the next time it's opened.
       } finally {
-        readingWhole.delete(key)
+        chat.readingWhole.delete(item)
       }
     }
   }
@@ -1288,18 +1338,19 @@ export function createChatService(deps: {
     id: string,
     parts: ChatPart[],
     setup: ChatSetup,
+    /** Its number among the chat's messages. */
+    number: number,
     steer = false,
   ) {
     let started: string | undefined = chat.thread
     let owed = true
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
-      // A new chat counted as working from its own row; from here its thread does.
-      if (!started) {
-        working(threadId, true)
-        // Stopped while it was being made: at rest, and its turn stopped as it starts.
-        if (chat.stop && stopping(lives, threadId, true)) tellList()
-      }
+      // A new chat counted as working from its own row; from here its thread does. A later
+      // message waited for the one before it, whose end put the chat at rest.
+      if (chat.written > chat.stopTo) working(threadId, true)
+      // Stopped while it was being made, or waited: at rest, and its turn stopped as it starts.
+      else if (stopping(lives, threadId, true)) tellList()
       started = threadId
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
@@ -1314,7 +1365,7 @@ export function createChatService(deps: {
         }
       }
       const { text, attachments } = await outgoing(chat, parts)
-      const result = await request('thread.sendTurn', {
+      const sent = request('thread.sendTurn', {
         threadId,
         text,
         clientSubmissionId: id,
@@ -1324,6 +1375,11 @@ export function createChatService(deps: {
         // than the message running as one that may change files.
         ...(setup.plan ? { plan: true } : {}),
       })
+      chat.asking = true
+      chat.stopAsked = undefined
+      if (number <= chat.stopTo) void askStop(chat, threadId)
+      const result = await sent
+      chat.asking = false
       owed = false
       chat.onTheWay--
       chat.mirror.setQueued(id, result.queued)
@@ -1338,25 +1394,23 @@ export function createChatService(deps: {
       // waits its turn, as the classic client's).
       if (steer && result.queued && waitList.canSteer(chat))
         await waitList.steer(chat, result.queuedTurn.id)
-      if (chat.stop) {
-        chat.stop = false
+      if (number <= chat.stopTo) {
         // The server ends the stopped turn before it answers (Stopped by you); refused, the
         // chat shows its turn running again and says why.
-        await request('thread.interrupt', { threadId }).catch((error: unknown) =>
-          note(chat, notStopped(why(error))),
-        )
-        if (stopping(lives, threadId, false)) tellList()
+        await askStop(chat, threadId)
+        // Stopped too, the next one keeps the chat at rest.
+        if (number === chat.stopTo && stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {
       if (owed) {
+        chat.asking = false
         chat.onTheWay--
         // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
-        // nothing to stop.
-        if (chat.onTheWay === 0) chat.stop = false
+        // nothing to stop. One written behind it is on its way still.
         if (started) {
-          working(started, false)
-          if (chat.onTheWay === 0 && stopping(lives, started, false)) tellList()
+          if (chat.onTheWay === 0) working(started, false)
+          if (number >= chat.stopTo && stopping(lives, started, false)) tellList()
         }
       }
       // It may have got there: the reconnect says.
@@ -1494,26 +1548,43 @@ export function createChatService(deps: {
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)
     target.onTheWay++
+    const number = ++target.written
     // Working from now: the agent may take seconds to start (a new chat's own row says so).
-    if (target.thread) working(target.thread, true)
+    // Also behind a message that is being stopped, whose Stop isn't for this one.
+    if (target.thread) {
+      if (stopping(lives, target.thread, false)) tellList()
+      working(target.thread, true)
+    }
     const steer = message.steer === true
-    target.chain = target.chain.then(() => deliver(target, id, parts, setup, steer))
+    target.chain = target.chain.then(() => deliver(target, id, parts, setup, number, steer))
   }
 
   /* ---------- What else the window asks ---------- */
 
+  /** Sends the Stop pressed for a message on its way, once. The server lets it wait for the
+      messages it got before, and ends an agent that never answers one. */
+  function askStop(chat: Open, threadId: string): Promise<void> {
+    chat.stopAsked ??= request('thread.interrupt', { threadId }).then(
+      () => undefined,
+      (error: unknown) => note(chat, notStopped(why(error))),
+    )
+    return chat.stopAsked
+  }
+
   function stop(ui: string) {
     const chat = chats.get(ui)
-    // Not made on the server yet, or a message on its way with no turn running: stopped as
-    // soon as the server has the message. A Stop sent before it could find nothing to stop
-    // (the agent still starting) and be lost, and the turn would run.
+    // Not made on the server yet, or a message on its way with no turn running: the Stop goes
+    // right behind the message. Sent before it, it could find nothing to stop (the agent still
+    // starting) and be lost, and the turn would run. Kept until the server has answered the
+    // message, it would never go to an agent that doesn't answer.
     const busy = chat?.thread
       ? lives.get(chat.thread)?.running === true || chat.mirror.running
       : false
     if (chat && (!chat.thread || (chat.onTheWay > 0 && !busy))) {
-      chat.stop = true
+      chat.stopTo = chat.written
       // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
       if (chat.thread && stopping(lives, chat.thread, true)) tellList()
+      if (chat.thread && chat.asking) void askStop(chat, chat.thread)
       return
     }
     const threadId = chat?.thread ?? threadOf(ui)
@@ -1801,12 +1872,14 @@ export function createChatService(deps: {
           if (count >= 3) continue
           perChat.set(result.threadId, count + 1)
           const text = result.snippet.map((part) => part.text).join('')
-          const found = threads.get(result.threadId)?.mirror.find(text)
+          const found = threads.get(result.threadId)?.mirror.find(text, result.turnId)
           hits.push({
             chat: local.uiId(result.threadId),
             item: found?.id ?? '',
             who: found?.who ?? 'agent',
             text: text.replace(/\s+/g, ' ').trim(),
+            turn: result.turnId,
+            ...(result.resultId ? { result: result.resultId } : {}),
           })
           if (hits.length >= 30) break
         }
@@ -1870,7 +1943,12 @@ export function createChatService(deps: {
         return open(message.chat)
       case 'chat.older': {
         const chat = chats.get(message.chat)
-        if (chat) void older(chat, message.all === true).catch(() => undefined)
+        if (chat) askOlder(chat, message.all === true)
+        return
+      }
+      case 'chat.close': {
+        const chat = chats.get(message.chat)
+        if (chat && settled(chat)) forget(chat)
         return
       }
       case 'chat.whole': {

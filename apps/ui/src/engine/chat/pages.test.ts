@@ -253,6 +253,24 @@ describe('a step whose text came shortened', () => {
     expect(chat.drain().events).toHaveLength(2)
   })
 
+  it('says so of a long command too, which its row shows in full', () => {
+    const chat = mirror()
+    const command = `node -e "\n${'run()\n'.repeat(1_000)}"`
+    const cut = `${command.slice(0, 1_500)}\n… 4,000 more characters …\n"`
+    const ran = item('run', 't1', {
+      command: cut,
+      text: 'done',
+      shortened: { command: command.length },
+    })
+    chat.replay([at(1, started('t1')), at(2, ran), at(3, completed('t1'))])
+    expect(chat.items[0]).toMatchObject({ detail: 'node -e " …', full: cut, more: true })
+
+    const { shortened: _shortened, ...whole } = (ran as { item: Item }).item
+    chat.whole('run', { ...whole, command })
+    expect(chat.items[0]).toMatchObject({ full: command, output: 'done' })
+    expect(chat.items[0]).not.toHaveProperty('more')
+  })
+
   it('keeps saying so when its end comes without a text', () => {
     const chat = mirror()
     const running = { ...long, type: 'item.started' as const } as DomainEvent

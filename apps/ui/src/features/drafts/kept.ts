@@ -5,12 +5,15 @@
  * `harness.composerDrafts.v1`). Only the words are kept; attachments are not, but a file
  * mentioned with @ is kept as the words it would go as (@ and its path in the chat's folder).
  *
- * Kept in the window's storage under `yolren.drafts`: `{ [chat]: { text, at } }`, New chat's
- * box under the key ''. The classic client's drafts are taken over once (read only: its key
- * is never changed, so going back to 0.5.1 still finds them), never over a draft made here.
+ * Kept in the window's storage under `yolren.drafts`: `{ [chat]: { text, at } }`. New chat's
+ * boxes have no chat yet: each is kept under the key its tab has for it (PageTabs.tsx), so two
+ * New chat tabs don't write over each other. '' is the one they all shared before, where the
+ * classic client's is taken over to; the first New chat tab without a key takes it. The classic
+ * client's drafts are taken over once (read only: its key is never changed, so going back to
+ * 0.5.1 still finds them), never over a draft made here.
  */
 import { useEffect, useLayoutEffect, type RefObject } from 'react'
-import { partsOf, type Part } from '../../message'
+import { partsOf, type Attachment, type Part } from '../../message'
 import { perChat } from './per-chat'
 
 const KEY = 'yolren.drafts'
@@ -59,7 +62,14 @@ export function takeClassicDrafts() {
   }
 }
 
-/** The draft kept for a chat's box (`null`: New chat's). */
+/** What a box held when it went, files and all, by the same keys as the drafts: they last as
+    long as the window does, and the box takes them back as it is drawn again (Composer.tsx). */
+export const boxes = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
+
+/** Whether words or files are kept for a box that isn't drawn. */
+export const holdsDraft = (key: string) => boxes.has(key) || keptDraft(key) !== ''
+
+/** The draft kept for a chat's box (`null`: the one New chat tabs shared). */
 export function keptDraft(chat: string | null): string {
   takeClassicDrafts()
   return read()[chat ?? '']?.text ?? ''

@@ -1,15 +1,23 @@
+import { execFileSync } from 'node:child_process'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tool } from './tools'
 
-type Done = (error: Error | null, stdout: string, stderr: string) => void
 type Ran = { code: number | null; stdout: string; stderr: string }
 
-const { execFile, locateCommand, tools } = vi.hoisted(() => ({
-  execFile: vi.fn<(file: string, args: string[], options: object, done: Done) => void>(),
-  locateCommand: vi.fn<(name: string, env?: NodeJS.ProcessEnv) => Promise<string | undefined>>(),
+const { runGit, gitFile, tools } = vi.hoisted(() => ({
+  runGit: vi.fn<typeof import('@harness/proc/git').runGit>(),
+  gitFile: vi.fn<typeof import('@harness/proc/git').gitFile>(),
   tools: {
     locate: vi.fn<(name: string) => Promise<Tool | null>>(),
     runTool: vi.fn<(tool: Tool, args: string[], options?: object) => Promise<Ran>>(),
@@ -18,94 +26,36 @@ const { execFile, locateCommand, tools } = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('node:child_process', () => ({ execFile }))
-vi.mock('@harness/proc/cli', () => ({ locateCommand }))
+vi.mock('@harness/proc/git', async (original) => ({
+  ...(await original<typeof import('@harness/proc/git')>()),
+  runGit,
+  gitFile,
+}))
 vi.mock('./tools', () => tools)
 
-const { forgetGitForTests, gitFile, gitGuardEnvironment, guardedArgs, runGit } =
-  await import('./git')
-const { listAllFiles, readChanges, readPatch, startRepository } = await import('./panel')
+const git = await vi.importActual<typeof import('@harness/proc/git')>('@harness/proc/git')
+const { listAllFiles, readBranches, readChanges, readPatch, startRepository } =
+  await import('./panel')
 const { cloneProject } = await import('./projects')
 const { checkoutPullRequest } = await import('./github')
 
-const answer = (_file: string, _args: string[], _options: object, done: Done) => {
-  done(null, 'out\n', '')
-}
-
-const GIT = path.resolve('/tools/git/bin/git.exe')
 const project = path.resolve('/work/opened')
+const notARepository = new git.GitError('not a git repository', 128, 'fatal: not a git repository')
+const missing = new git.GitError('git isn’t installed (not found on PATH)', 'ENOENT')
 
 beforeEach(() => {
-  forgetGitForTests()
-  execFile.mockReset()
-  execFile.mockImplementation(answer)
-  locateCommand.mockReset()
+  runGit.mockReset()
+  gitFile.mockReset()
+  gitFile.mockResolvedValue(path.resolve('/tools/git'))
 })
 
-describe('host git', () => {
-  it('starts git by the full path found on PATH, never by its bare name', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    await expect(runGit(['status'], { cwd: project, timeout: 1000 })).resolves.toEqual({
-      stdout: 'out\n',
-      stderr: '',
-    })
-    expect(locateCommand).toHaveBeenCalledWith('git', expect.any(Object))
-    expect(execFile).toHaveBeenCalledOnce()
-    const [file, , options] = execFile.mock.calls[0]!
-    expect(file).toBe(GIT)
-    expect(options).toMatchObject({ cwd: project, windowsHide: true })
-  })
-
-  it('looks git up once', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    await runGit(['status'], { cwd: project, timeout: 1000 })
-    await runGit(['branch'], { cwd: project, timeout: 1000 })
-    expect(locateCommand).toHaveBeenCalledOnce()
-    expect(execFile.mock.calls.map((call) => call[0])).toEqual([GIT, GIT])
-  })
-
-  it.runIf(process.platform === 'win32')('on Windows only counts a program as git', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    await gitFile()
-    const env = locateCommand.mock.calls[0]![1]!
-    const pathExt = Object.entries(env).filter(([key]) => key.toUpperCase() === 'PATHEXT')
-    expect(pathExt).toEqual([['PATHEXT', '.COM;.EXE']])
-  })
-
-  it('fails as a missing git always did, without running anything, when git is not found', async () => {
-    locateCommand.mockResolvedValue(undefined)
-    await expect(runGit(['status'], { cwd: project, timeout: 1000 })).rejects.toMatchObject({
-      code: 'ENOENT',
-      stdout: '',
-      stderr: '',
-    })
-    expect(execFile).not.toHaveBeenCalled()
-  })
-
-  it('refuses a relative answer instead of running it from the folder', async () => {
-    locateCommand.mockResolvedValue('git.exe')
-    await expect(gitFile()).resolves.toBeUndefined()
-    await expect(runGit(['status'], { cwd: project, timeout: 1000 })).rejects.toMatchObject({
-      code: 'ENOENT',
-    })
-    expect(execFile).not.toHaveBeenCalled()
-  })
-
-  it('looks again after git was not found', async () => {
-    locateCommand.mockResolvedValueOnce(undefined).mockResolvedValue(GIT)
-    await expect(gitFile()).resolves.toBeUndefined()
-    await expect(gitFile()).resolves.toBe(GIT)
-  })
-
-  it('degrades the panel the way it already does without git', async () => {
-    locateCommand.mockResolvedValue(undefined)
-    await expect(readChanges(project)).resolves.toMatchObject({ repo: false, files: [] })
-    await expect(listAllFiles(path.join(project, 'missing'))).resolves.toEqual({ files: [] })
-    expect(execFile).not.toHaveBeenCalled()
+describe('without git', () => {
+  beforeEach(() => {
+    runGit.mockRejectedValue(missing)
+    gitFile.mockResolvedValue(undefined)
   })
 
   it('tells Changes that git is missing rather than that the folder has no repository', async () => {
-    locateCommand.mockResolvedValue(undefined)
     await expect(readChanges(project)).resolves.toEqual({
       repo: false,
       root: project,
@@ -115,173 +65,231 @@ describe('host git', () => {
     })
   })
 
-  it('says nothing about git for a folder outside any repository', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    execFile.mockImplementation((_file, _args, _options, done) => {
-      done(Object.assign(new Error('not a git repository'), { code: 128 }), '', 'fatal')
+  it('still lists files', async () => {
+    await expect(listAllFiles(path.join(project, 'missing'))).resolves.toEqual({ files: [] })
+  })
+})
+
+it('says nothing about git for a folder outside any repository', async () => {
+  runGit.mockRejectedValue(notARepository)
+  await expect(readChanges(project)).resolves.toEqual({
+    repo: false,
+    root: project,
+    branch: null,
+    files: [],
+  })
+})
+
+describe('when git gives no answer', () => {
+  const nothing = { repo: false, root: project, branch: null, files: [], git: 'failed' }
+
+  it('never calls a folder committed because git status ran out of time', async () => {
+    runGit.mockImplementation(async (args) => {
+      if (args.includes('--show-toplevel')) return { stdout: `${project}\n`, stderr: '' }
+      if (args[0] === 'status') throw new git.GitError('too slow', null, '', ' M a.txt\0', true)
+      return { stdout: '', stderr: '' }
     })
-    await expect(readChanges(project)).resolves.toEqual({
-      repo: false,
-      root: project,
-      branch: null,
-      files: [],
-    })
+    await expect(readChanges(project)).resolves.toEqual(nothing)
   })
 
-  it('runs every panel git command by its full path', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    execFile.mockImplementation((_file, args, _options, done) => {
-      done(null, args.includes('--show-toplevel') ? `${project}\n` : '', '')
+  it('tells a folder git refuses from one that has no repository, in git’s words', async () => {
+    const words = "fatal: detected dubious ownership in repository at '/work/opened'\nTo add an"
+    runGit.mockRejectedValue(new git.GitError('refused', 128, words))
+    await expect(readChanges(project)).resolves.toEqual({
+      ...nothing,
+      error: "detected dubious ownership in repository at '/work/opened'",
     })
-    await readChanges(project)
-    expect(execFile.mock.calls.length).toBeGreaterThan(3)
-    for (const [file] of execFile.mock.calls) expect(file).toBe(GIT)
+    await expect(startRepository(tmpdir())).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining('dubious ownership'),
+    })
+    expect(runGit.mock.calls.some(([args]) => args.includes('init'))).toBe(false)
   })
 })
 
 describe('starting a repository from Changes', () => {
-  const notARepository = Object.assign(new Error('not a git repository'), { code: 128 })
   let folder = ''
   beforeEach(async () => {
     folder = await mkdtemp(path.join(tmpdir(), 'host-git-init-'))
     return () => rm(folder, { recursive: true, force: true })
   })
 
-  it('runs git init on main in the folder, guarded, by git’s full path', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    execFile.mockImplementation((_file, args, _options, done) => {
-      if (args.includes('rev-parse')) done(notARepository, '', '')
-      else done(null, '', '')
+  it('runs git init on main in the folder', async () => {
+    runGit.mockImplementation(async (args) => {
+      if (args[0] === 'rev-parse') throw notARepository
+      return { stdout: '', stderr: '' }
     })
     await expect(startRepository(folder)).resolves.toEqual({ ok: true })
-    const init = execFile.mock.calls.at(-1)!
-    expect(init[0]).toBe(GIT)
-    expect(init[1].slice(4)).toEqual(['init', '-b', 'main'])
-    expect(init[2]).toMatchObject({ cwd: folder, windowsHide: true })
+    expect(runGit).toHaveBeenLastCalledWith(
+      ['init', '-b', 'main'],
+      expect.objectContaining({ cwd: folder }),
+    )
   })
 
   it('falls back to a plain init on a git without -b', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    execFile.mockImplementation((_file, args, _options, done) => {
-      if (args.includes('rev-parse') || args.includes('-b')) done(notARepository, '', 'unknown')
-      else done(null, '', '')
+    runGit.mockImplementation(async (args) => {
+      if (args[0] === 'rev-parse' || args.includes('-b')) throw notARepository
+      return { stdout: '', stderr: '' }
     })
     await expect(startRepository(folder)).resolves.toEqual({ ok: true })
-    expect(execFile.mock.calls.at(-1)![1].slice(4)).toEqual(['init'])
+    expect(runGit).toHaveBeenLastCalledWith(['init'], expect.objectContaining({ cwd: folder }))
   })
 
   it('starts nothing inside a repository, without git, or in a folder that is gone', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    execFile.mockImplementation((_file, _args, _options, done) => done(null, `${folder}\n`, ''))
+    runGit.mockResolvedValue({ stdout: `${folder}\n`, stderr: '' })
     await expect(startRepository(folder)).resolves.toMatchObject({ ok: false })
-    expect(execFile.mock.calls.some((call) => call[1].includes('init'))).toBe(false)
 
-    forgetGitForTests()
-    locateCommand.mockResolvedValue(undefined)
+    gitFile.mockResolvedValue(undefined)
     await expect(startRepository(folder)).resolves.toEqual({
       ok: false,
       error: 'Git isn’t installed.',
     })
     await expect(startRepository(path.join(folder, 'gone'))).resolves.toMatchObject({ ok: false })
-    expect(execFile.mock.calls.some((call) => call[1].includes('init'))).toBe(false)
+    expect(runGit.mock.calls.some(([args]) => args.includes('init'))).toBe(false)
   })
 })
 
-describe('host git guards', () => {
-  const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
-  const GUARD = ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${NULL_DEVICE}`]
+describe('a repository that arrives with its own config', () => {
+  let root = ''
+  let repo = ''
+  const plain = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true })
+  const ran = () => readdirSync(root).filter((name) => name.startsWith('ran-'))
 
-  it('runs every command with the folder’s fsmonitor and hooks turned off', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    await runGit(['status', '--porcelain'], { cwd: project, timeout: 1000 })
-    expect(execFile.mock.calls[0]![1]).toEqual([...GUARD, 'status', '--porcelain'])
+  beforeEach(() => {
+    runGit.mockImplementation(git.runGit)
+    gitFile.mockImplementation(git.gitFile)
+    root = mkdtempSync(path.join(tmpdir(), 'host-git-'))
+    repo = path.join(root, 'project')
+    mkdirSync(repo)
+    plain('init', '-q', '-b', 'main')
+    plain('config', 'user.email', 'test@example.com')
+    plain('config', 'user.name', 'Test')
+    plain('config', 'core.autocrlf', 'false')
+    writeFileSync(path.join(repo, 'a.txt'), 'one\n')
+    writeFileSync(path.join(repo, '.gitattributes'), '*.txt filter=x diff=x\n')
+    plain('add', '.')
+    plain('commit', '-q', '-m', 'first')
   })
+  afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
 
-  it('shows diffs without an external diff program or textconv', () => {
-    expect(guardedArgs(['diff', '-M', 'HEAD', '--', 'a'])).toEqual([
-      ...GUARD,
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '-M',
-      'HEAD',
-      '--',
-      'a',
+  it('starts nothing its config names when Changes reads it', async () => {
+    const mark = (name: string) =>
+      `echo ran >> '${path.join(root, `ran-${name}`).replaceAll('\\', '/')}'`
+    plain('config', 'core.fsmonitor', mark('fsmonitor'))
+    plain('config', 'filter.x.clean', `${mark('clean')}; cat`)
+    plain('config', 'diff.external', mark('external'))
+    plain('config', 'diff.x.textconv', `${mark('textconv')}; cat`)
+    // Same size and an old time: git has to read the file to see that it changed.
+    writeFileSync(path.join(repo, 'a.txt'), 'two\n')
+    utimesSync(path.join(repo, 'a.txt'), 1_600_000_000, 1_600_000_000)
+
+    const changes = await readChanges(repo)
+    expect(changes.files).toEqual([{ file: 'a.txt', status: 'modified', added: 1, removed: 1 }])
+    const { patch } = await readPatch(changes.root, changes.files[0]!)
+    expect(patch).toContain('+two')
+    await listAllFiles(repo)
+    expect(ran()).toEqual([])
+  }, 60_000)
+
+  it('lists the opened folder’s own files, the ones a commit from there takes', async () => {
+    const opened = path.join(repo, 'apps', 'web')
+    mkdirSync(opened, { recursive: true })
+    writeFileSync(path.join(opened, 'page.txt'), 'one\n')
+    writeFileSync(path.join(repo, 'move.txt'), 'a file that moves into the folder\n')
+    plain('add', '.')
+    plain('commit', '-q', '-m', 'web')
+    plain('config', 'diff.relative', 'true')
+    writeFileSync(path.join(opened, 'page.txt'), 'one\ntwo\n')
+    writeFileSync(path.join(opened, 'new.txt'), 'new\n')
+    writeFileSync(path.join(repo, 'a.txt'), 'changed outside\n')
+    plain('mv', 'move.txt', 'apps/web/move.txt')
+
+    const listed = await readChanges(opened)
+    expect(listed.files).toEqual([
+      { file: 'apps/web/move.txt', status: 'added', added: 1, removed: 0 },
+      { file: 'apps/web/new.txt', status: 'untracked', added: 1, removed: 0 },
+      { file: 'apps/web/page.txt', status: 'modified', added: 1, removed: 0 },
     ])
-    expect(guardedArgs(['show', 'HEAD'])).toEqual([
-      ...GUARD,
-      'show',
-      '--no-ext-diff',
-      '--no-textconv',
-      'HEAD',
-    ])
-    expect(guardedArgs(['branch'])).toEqual([...GUARD, 'branch'])
-  })
-
-  it('guards every git command the Changes panel runs, diffs included', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    execFile.mockImplementation((_file, args, _options, done) => {
-      done(null, args.includes('--show-toplevel') ? `${project}\n` : '', '')
+    expect(path.resolve(listed.root)).toBe(
+      path.resolve(plain('rev-parse', '--show-toplevel').trim()),
+    )
+    // As the server commits it.
+    execFileSync('git', ['add', '--all', '--', '.'], { cwd: opened, windowsHide: true })
+    execFileSync('git', ['commit', '-q', '-m', 'done', '--', '.'], {
+      cwd: opened,
+      windowsHide: true,
     })
-    await readChanges(project)
-    await readPatch(project, { file: 'a.ts', status: 'modified', added: 1, removed: 0 })
-    const calls = execFile.mock.calls.map((call) => call[1])
-    for (const args of calls) expect(args.slice(0, 4)).toEqual(GUARD)
-    const diffs = calls.filter((args) => args[4] === 'diff')
-    expect(diffs).toHaveLength(2)
-    for (const args of diffs) expect(args.slice(5, 7)).toEqual(['--no-ext-diff', '--no-textconv'])
-  })
+    const committed = plain('show', '--no-relative', '--no-renames', '--name-only', '--format=')
+    expect(committed.trim().split('\n').sort()).toEqual(listed.files.map((one) => one.file))
+    expect((await readChanges(opened)).files).toEqual([])
+  }, 60_000)
 
-  it('guards a clone too', async () => {
-    locateCommand.mockResolvedValue(GIT)
-    const parent = await mkdtemp(path.join(tmpdir(), 'host-git-'))
-    try {
-      const address = 'https://github.com/example/repo.git'
-      await expect(cloneProject(parent, address)).resolves.toEqual({
-        path: path.join(parent, 'repo'),
-      })
-      expect(execFile.mock.calls[0]![1]).toEqual([
-        ...GUARD,
-        'clone',
-        '--',
-        address,
-        path.join(parent, 'repo'),
-      ])
-    } finally {
-      await rm(parent, { recursive: true, force: true })
-    }
-  })
+  it('leaves out a submodule the repository says to ignore, which no commit takes', async () => {
+    const library = path.join(root, 'library')
+    execFileSync('git', ['clone', '-q', repo, library], { windowsHide: true })
+    plain('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'lib')
+    plain('commit', '-q', '-m', 'library')
+    writeFileSync(path.join(repo, 'lib', 'a.txt'), 'built\n')
+    expect((await readChanges(repo)).files.map((one) => one.file)).toEqual(['lib'])
 
-  it('hands gh the same settings for the git it runs when checking out a pull request', async () => {
-    const gh = { file: path.resolve('/tools/gh.exe'), env: {}, shim: false }
-    tools.locate.mockResolvedValue(gh)
-    tools.runTool.mockResolvedValue({ code: 0, stdout: '', stderr: '' })
-    await expect(checkoutPullRequest(project, 'owner/repo', 7)).resolves.toBeNull()
-    expect(tools.runTool.mock.calls[0]![2]).toMatchObject({
-      cwd: project,
-      env: {
-        GIT_CONFIG_COUNT: '2',
-        GIT_CONFIG_KEY_0: 'core.fsmonitor',
-        GIT_CONFIG_VALUE_0: 'false',
-        GIT_CONFIG_KEY_1: 'core.hooksPath',
-        GIT_CONFIG_VALUE_1: NULL_DEVICE,
-      },
+    plain('config', '-f', '.gitmodules', 'submodule.lib.ignore', 'dirty')
+    plain('commit', '-q', '-a', '-m', 'ignore')
+    expect(plain('status', '--porcelain')).toBe('')
+    expect((await readChanges(repo)).files).toEqual([])
+  }, 60_000)
+
+  it('names only real branches, as git switch takes them', async () => {
+    plain('branch', 'release')
+    plain('tag', 'release')
+    await expect(readBranches(repo)).resolves.toEqual({
+      branch: 'main',
+      branches: ['main', 'release'],
     })
-  })
-
-  it('adds its settings after any the environment already has', () => {
-    expect(
-      gitGuardEnvironment({
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'user.name',
-        GIT_CONFIG_VALUE_0: 'x',
-      }),
-    ).toEqual({
-      GIT_CONFIG_COUNT: '3',
-      GIT_CONFIG_KEY_1: 'core.fsmonitor',
-      GIT_CONFIG_VALUE_1: 'false',
-      GIT_CONFIG_KEY_2: 'core.hooksPath',
-      GIT_CONFIG_VALUE_2: NULL_DEVICE,
+    plain('switch', '-q', 'release')
+    expect((await readBranches(repo)).branch).toBe('release')
+    // A commit checked out instead of a branch: git's own list then starts with "(no branch)".
+    plain('checkout', '-q', '--detach')
+    await expect(readBranches(repo)).resolves.toEqual({
+      branch: null,
+      branches: ['main', 'release'],
     })
+  }, 60_000)
+
+  it('leaves the index file alone, so an agent’s own git never finds it locked', async () => {
+    const index = path.join(repo, '.git', 'index')
+    const saved = readFileSync(index)
+    // Only the time changed: a plain diff would write the new time into the index.
+    utimesSync(path.join(repo, 'a.txt'), 1_600_000_000, 1_600_000_000)
+    expect((await readChanges(repo)).files).toEqual([])
+    await readPatch(repo, { file: 'a.txt', status: 'modified', added: 1, removed: 0 })
+    expect(readFileSync(index).equals(saved)).toBe(true)
+  }, 60_000)
+})
+
+it('clones by the address and folder it was given', async () => {
+  runGit.mockResolvedValue({ stdout: '', stderr: '' })
+  const parent = await mkdtemp(path.join(tmpdir(), 'host-git-clone-'))
+  try {
+    const address = 'https://github.com/example/repo.git'
+    const target = path.join(parent, 'repo')
+    await expect(cloneProject(parent, address)).resolves.toEqual({ path: target })
+    expect(runGit).toHaveBeenCalledExactlyOnceWith(['clone', '--', address, target], {
+      cwd: parent,
+      timeoutMs: 600_000,
+    })
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+it('hands gh the guards for the git it runs when checking out a pull request', async () => {
+  const gh = { file: path.resolve('/tools/gh.exe'), env: {}, shim: false }
+  tools.locate.mockResolvedValue(gh)
+  tools.runTool.mockResolvedValue({ code: 0, stdout: '', stderr: '' })
+  await expect(checkoutPullRequest(project, 'owner/repo', 7)).resolves.toBeNull()
+  expect(tools.runTool.mock.calls[0]![2]).toMatchObject({
+    cwd: project,
+    env: git.gitGuardEnvironment({}),
   })
 })

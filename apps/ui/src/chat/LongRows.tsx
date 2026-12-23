@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Folds } from './folds'
 
 /** About as many rows as are made, and taken away, together. */
@@ -7,6 +7,8 @@ export const CHUNK = 20
 export const FEW = 80
 /** How far beyond the view's edges the rows are there. */
 const NEAR_PX = 600
+/** How many chunks come in with each frame while Find looks for words. */
+const FILL = 3
 /** A row with its gap (a step's, chat.css), until it was measured. */
 const ROW_PX = 29
 
@@ -76,13 +78,17 @@ function Chunks({
   children: (chunk: number) => ReactNode
 }) {
   // Which rows are open is kept by the chat's column (Folds): there, rows can go and come back.
-  const canLeave = useContext(Folds) !== null
+  const folds = useContext(Folds)
+  const canLeave = folds !== null
+  const searching = folds?.searching === true
   const count = weights.length
   const root = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLElement | null>(null)
   const [near, setNear] = useState<Near>(() => ({ made: new Set([0]), heights: new Map() }))
+  /** For Find, which reads the page: the chunks before this one are there wherever you are. */
+  const [filled, setFilled] = useState(0)
   // The last chunk always is: a run that still grows shows its newest rows at once.
-  const isMade = (chunk: number) => chunk === count - 1 || near.made.has(chunk)
+  const isMade = (chunk: number) => chunk === count - 1 || near.made.has(chunk) || chunk < filled
   const spaceOf = (chunk: number) => near.heights.get(chunk) ?? weights[chunk]! * ROW_PX
 
   useLayoutEffect(() => {
@@ -114,24 +120,52 @@ function Chunks({
     return () => watch.disconnect()
   }, [count, canLeave])
 
+  // Some with each frame: thousands of rows at once would hold up the letters being typed.
+  useEffect(() => {
+    if (!searching) return
+    const el = root.current
+    let made = 0
+    let frame = requestAnimationFrame(function fill() {
+      made += FILL
+      const whole = made >= (el?.children.length ?? 0)
+      setFilled(whole ? Infinity : made)
+      if (!whole) frame = requestAnimationFrame(fill)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      // They go again, and what you see stays where it is: each box keeps its height.
+      const tall = [...(el?.children ?? [])].map((box) => box.getBoundingClientRect().height)
+      setNear((was) => ({
+        made: was.made,
+        heights: new Map([
+          ...was.heights,
+          ...tall.flatMap((height, chunk) => (height > 0 ? [[chunk, height] as const] : [])),
+        ]),
+      }))
+      setFilled(0)
+    }
+  }, [searching])
+
   // Rows that come in above what you see can be taller than the space that stood for them (a
   // text of many lines, a row that was opened): what you see stays where it is. Those that come
   // in under the ones that stay move nothing, so scrolling down reads no layout here.
-  const drawn = useRef(near)
+  const drawn = useRef({ near, filled })
   useLayoutEffect(() => {
     const before = drawn.current
-    drawn.current = near
+    drawn.current = { near, filled }
     const el = root.current
     const box = scroller.current
-    if (!el || !box || before === near) return
-    const stay = [...near.made].filter((chunk) => before.made.has(chunk))
-    const until = stay.length ? Math.max(...stay) : count - 1
-    if (![...near.made].some((chunk) => chunk < until && !before.made.has(chunk))) return
+    if (!el || !box || (before.near === near && before.filled === filled)) return
+    const chunks = weights.map((_, chunk) => chunk)
+    const was = new Set(chunks.filter((at) => before.near.made.has(at) || at < before.filled))
+    const now = chunks.filter((at) => near.made.has(at) || at < filled)
+    const until = now.findLast((chunk) => was.has(chunk)) ?? count - 1
+    const came = now.filter((chunk) => chunk < until && !was.has(chunk))
+    if (came.length === 0) return
     const top = box.getBoundingClientRect().top
     let grew = 0
     let above = 0
-    for (let chunk = 0; chunk < until; chunk++) {
-      if (!near.made.has(chunk) || before.made.has(chunk)) continue
+    for (const chunk of came) {
       const { height, bottom } = el.children[chunk]!.getBoundingClientRect()
       grew += height - spaceOf(chunk)
       if (bottom - grew <= top) above = grew

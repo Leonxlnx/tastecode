@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import { shortenDiff, shortenEvent } from './history-shorten.js'
+import { limitTurnDiff } from './turn-diff-limit.js'
 
 const step = (item: Partial<Item>): DomainEvent => ({
   type: 'item.completed',
@@ -62,6 +63,34 @@ describe('a step on a history page', () => {
     expect(kept.content.length).toBeLessThan(1_500)
   })
 
+  it('sends what a step that still runs was given whole: it may wait to be allowed', () => {
+    const running = (item: Partial<Item>) => {
+      const event = shortenEvent({
+        type: 'item.started',
+        item: {
+          id: 'step',
+          turnId: 'turn',
+          type: 'command',
+          createdAt: 0,
+          ...item,
+          status: 'started',
+        },
+      })
+      if (event.type !== 'item.started') throw new Error('not a step')
+      return event.item
+    }
+    const text = `Write\n${JSON.stringify({ file_path: '/repo/a.ts', content: 'line\n'.repeat(9_000) })}`
+    expect(running({ type: 'tool_call', text })).toMatchObject({ text })
+    expect(running({ type: 'tool_call', text })).not.toHaveProperty('shortened')
+    const command = `node -e "${'run();'.repeat(2_000)}"`
+    expect(running({ command })).toMatchObject({ command })
+    // What it wrote so far is still only the first and last part.
+    const wrote = running({ type: 'tool_call', text: `${text}\n${'out '.repeat(50_000)}` })
+    expect(wrote.text!.startsWith(text)).toBe(true)
+    expect(wrote.text!.length).toBeLessThan(text.length + 4_200)
+    expect(running({ command, text: 'out '.repeat(50_000) }).text!.length).toBeLessThan(4_200)
+  })
+
   it('keeps a JSON answer JSON', () => {
     const answer = { content: [{ type: 'text', text: 'row\n'.repeat(50_000) }] }
     const item = shortened({ type: 'tool_call', text: `query\n{"q":1}\n${JSON.stringify(answer)}` })
@@ -96,6 +125,17 @@ describe('a long diff', () => {
       ],
     })
     expect(event.diff.length).toBeLessThan(4_300)
+  })
+
+  it('names a file whose lines were too many for the chat to keep', () => {
+    const whole = `${file('a.ts', 4)}${file('huge.ts', 20_000)}${file('c.ts', 2_000)}`
+    const diff = limitTurnDiff(whole, 60_000)
+    expect(diff).toContain('Lines left out: +10000 -10000')
+    expect(shortenDiff(diff, 3_000, 1_000).files).toEqual([
+      { path: 'a.ts', added: 2, removed: 2 },
+      { path: 'huge.ts', added: 10_000, removed: 10_000 },
+      { path: 'c.ts', added: 1_000, removed: 1_000 },
+    ])
   })
 
   it('stays a diff whose last part has its own header and line numbers', () => {

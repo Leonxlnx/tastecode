@@ -5,4 +5,7 @@ import { createContext } from 'react'
 export const Folds = createContext<{
   opened: ReadonlySet<string>
   set: (id: string, open: boolean) => void
+  /** Find in chat has words to look for: what a closed fold says is drawn too (FindBar.tsx
+      reads the page, and opens the folds around a match it stands on by their `data-fold`). */
+  searching?: boolean
 } | null>(null)

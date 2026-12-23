@@ -673,13 +673,31 @@ size or modification time changes.
 tools users already trust, identical across every engine. Non-git directories fall back to a
 content-addressed snapshot of touched files only.
 
-Every git command the server starts carries `safe.bareRepository=explicit` (`gitEnvironment`,
-through `GIT_CONFIG_COUNT`). An agent that writes files without asking could otherwise turn a
-project folder that is not a repository into an implicit bare repository (`HEAD`, `objects/`,
-`refs/`, a `config` naming `core.fsmonitor`), and the checkpoint at the next turn start would
-run that command. With `explicit`, git refuses such a folder; checkouts, linked worktrees and
-submodules are found through `.git` and are unaffected. It is not set process-wide, so agents
-and terminals keep their own git behaviour.
+**Git is started in one place** (`packages/proc/src/git.ts`), by the server and the desktop
+shell alike. A folder the user merely opened may bring its own `.git/config`, hooks and
+attributes, or programs named `git`, so a command the app runs for itself trusts none of them:
+
+- git and every other program are looked up on PATH as a full path, without PATH entries that
+  are relative or inside the opened folder (`locate.ts`).
+- Settings of the repository that name a program (`core.fsmonitor`, hooks, `diff.external`,
+  text converters, clean and smudge filters, `core.sshCommand`, credential helpers and the like)
+  go back to the user's own value or to a neutral one; submodules count as repositories of
+  their own. Filters of Git LFS and git-crypt stay when they are the tools on PATH.
+- `safe.bareRepository=explicit`, because an agent that writes files without asking could turn
+  a plain folder into an implicit bare repository whose config names commands.
+- Reads take no optional locks, so they never fail an agent's own `git add` or commit.
+- When the repository's settings cannot be read in full, the command fails; it never runs without
+  the guard.
+- A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
+  `reset --hard`), because a conditional include can name other settings there.
+- A timeout ends git's whole process tree before the caller hears of it.
+
+Commit, push and switching a branch are the user's own actions (`userAction`): there the
+repository's hooks, filters and settings apply as in a terminal. Agents and terminals keep their
+own git behaviour. `git-callers.test.ts` fails when a new direct start of git appears.
+_Rejected:_ guard arguments at each call (callers forgot them) · setting them process-wide
+(agents and terminals would inherit them) · ignoring the repository's config file as a whole
+(remotes, line endings and sparse checkouts are read from it).
 
 A snapshot stages the working tree into a temporary index seeded from a copy of the
 checkout's own index, reset to HEAD with `read-tree --reset -i`, so `add -A` re-reads only
@@ -798,9 +816,19 @@ last read took have passed (a minute at most); the poll then tells the clients t
 A turn and the end of that run read at once. Every trigger goes through this one rule in
 `ProviderHistory.load`, because any other way back to a read makes a long session read all the time.
 
-**Streamed turn diffs are stored only when they change.** Providers can resend the same
-working-tree diff many times during one turn. The orchestrator skips an identical repeat for the
-running turn; the latest stored diff is unchanged.
+**Streamed turn diffs are stored only when they change, and only the newest stays.** Providers can
+resend the same working-tree diff many times during one turn. The orchestrator skips an identical
+repeat for the running turn. A changed one repeats the whole patch, so its row replaces the turn's
+previous row in the same transaction; a sub-agent's row, sent whole at every step, replaces the
+previous one too, but the first stays because it holds the row's place. An older row stays when a
+checkpoint lies between it and the next, or when it belongs to a provider's own history
+(`superseded-events.ts`). Rows an earlier release kept go in the background after a start, a few
+milliseconds at a time, with the place reached saved in `app_settings`. The file itself shrinks with
+`history compact`, or by itself at a start when at least 512 MB of it are unused and at most 128 MB
+are kept (`Store.reclaimUnusedSpace`); the rewrite holds the start up, so a larger history keeps its
+file size. In a patch over 4 MB the largest files keep their names and line counts but not their
+lines (`turn-diff-limit.ts`): the turn's card still lists them, going back to before the turn still
+puts them back, and Undo refuses such a turn, since it could take only a part of it back.
 
 |             | Windows                     | macOS                                      |
 | ----------- | --------------------------- | ------------------------------------------ |
@@ -814,12 +842,12 @@ overwriting an existing TasteCode file.
 Config is human-readable and hand-editable on purpose. It is never where secrets go.
 
 History retention is user controlled. The local `history` command reports storage size,
-exports records, previews eligible closed tasks, and archives them before explicit cleanup.
-Cleanup retains active tasks and private checkouts, then reclaims unused database pages.
+exports records, previews the tasks the user archived, and archives them before explicit cleanup.
+Cleanup retains all other tasks and private checkouts, then reclaims unused database pages.
 There is no automatic history expiry. Explicit compaction also removes streamed text fragments
 that a later completed event of the same item already holds in full; replay reads the completed
-text, so transcripts stay identical. This maintenance command is the only path that removes
-event rows without removing their task. See [History maintenance](./HISTORY.md).
+text, so transcripts stay identical. Apart from the superseded rows above, this maintenance command
+is the only path that removes event rows without removing their task. See [History maintenance](./HISTORY.md).
 
 Checkpoint and undo commits have database-scoped Git refs. Worktree cleanup combines all
 retained commits by Git common directory before removing unused refs. Its identity is the
@@ -1318,4 +1346,5 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |

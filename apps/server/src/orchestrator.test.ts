@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -313,6 +314,12 @@ class FakeSession implements AgentSession {
     this.emitSignedOut = listener
   }
 
+  /** The agent moved the session to another model by itself. */
+  emitModelSwitched: Parameters<NonNullable<AgentSession['onModelSwitched']>>[0] = () => {}
+  onModelSwitched(listener: typeof this.emitModelSwitched): void {
+    this.emitModelSwitched = listener
+  }
+
   onMcpOAuth(listener: Parameters<NonNullable<AgentSession['onMcpOAuth']>>[0]): void {
     this.emitMcpOAuth = listener
   }
@@ -467,6 +474,7 @@ function harness(
   const usageChanges: ProviderId[] = []
   const mcpChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
+  const modelSwitches: Array<{ threadId: string; model: string }> = []
   const backgroundTaskPushes: string[][] = []
   const queueNotificationError: QueueNotificationError = {}
   const lifecycleHook: LifecycleHook = {}
@@ -556,6 +564,7 @@ function harness(
     onUsageChanged: (provider) => usageChanges.push(provider),
     onMcpChanged: (provider, projectPath) => mcpChanges.push({ provider, projectPath }),
     onCommandsChanged: (provider, projectPath) => commandChanges.push({ provider, projectPath }),
+    onModelSwitched: (threadId, model) => modelSwitches.push({ threadId, model }),
     onBackgroundTasks: (tasks) =>
       backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`)),
     mcpConfig: temporaryMcpConfig(),
@@ -596,6 +605,7 @@ function harness(
     usageChanges,
     mcpChanges,
     commandChanges,
+    modelSwitches,
     backgroundTaskPushes,
     queueNotificationError,
     lifecycleHook,
@@ -669,7 +679,7 @@ describe('deleted chat path ownership', () => {
     'releases file paths on deletion of the %s',
     async (kind) => {
       const { orchestrator, sessions, store } = harness()
-      const paths: WeakRef<Set<unknown>>[] = []
+      const paths: WeakRef<Map<unknown, unknown>>[] = []
       try {
         for (let i = 0; i < 5; i++) {
           const { id } = await orchestrator.startThread('codex', '/repo')
@@ -688,11 +698,11 @@ describe('deleted chat path ownership', () => {
           const session = sessions.at(-1)!
           const turnId = session.id + '-turn'
           const marker = `owned-${i}-0.txt`
-          const add = Set.prototype.add
+          const set = Map.prototype.set
           try {
-            Set.prototype.add = function (value) {
+            Map.prototype.set = function (key, value) {
               if (value === marker) paths.push(new WeakRef(this))
-              return add.call(this, value)
+              return set.call(this, key, value)
             }
             for (let j = 0; j < 100; j++) {
               const file = `owned-${i}-${j}.txt`
@@ -709,7 +719,7 @@ describe('deleted chat path ownership', () => {
               })
             }
           } finally {
-            Set.prototype.add = add
+            Map.prototype.set = set
           }
           if (kind !== 'unfinished child')
             session.emit({ type: 'turn.completed', turnId, status: 'completed' })
@@ -1864,6 +1874,47 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it('settles the turn and the approval a removed project left open', async () => {
+    const store = new Store(':memory:')
+    const { orchestrator, sessions } = harness(undefined, store)
+    const project = process.cwd()
+    try {
+      store.addProject(project)
+      const thread = await orchestrator.startThread('codex', project)
+      const session = sessions[0]!
+      await orchestrator.submitTurn(thread.id, 'run the tests')
+      session.emit({
+        type: 'turn.started',
+        turn: { id: 's1-turn', threadId: thread.id, status: 'running', createdAt: 1 },
+      })
+      session.emit({
+        type: 'approval.requested',
+        request: { id: 'approval-1', kind: 'command', command: 'npm test', createdAt: 1 },
+      })
+      expect(orchestrator.inboxStatus(thread.id)).toBe('approval')
+
+      // What projects.remove does.
+      await Promise.all(store.threads(project).map((t) => orchestrator.stopThread(t.id)))
+      orchestrator.forgetProject(project)
+      store.removeProject(project)
+      store.addProject(project)
+
+      const events = store.history(thread.id).map(({ event }) => event)
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: 'approval.resolved', id: 'approval-1' }),
+      )
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn.completed',
+        turnId: 's1-turn',
+        status: 'interrupted',
+      })
+      expect(orchestrator.inboxStatus(thread.id)).not.toBe('approval')
+      expect(() => orchestrator.settleThread(thread.id)).not.toThrow()
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('keeps a saved Design run when its project is removed', async () => {
     const store = new Store(':memory:')
     const { orchestrator } = harness(undefined, store)
@@ -2157,6 +2208,37 @@ describe('structured user input', () => {
     expect(sessions[0]?.userInputs).toEqual([
       { requestId: 'brief-1', answers: { palette: ['Decide for me'] } },
     ])
+  })
+})
+
+describe('an agent that moves a chat to another model', () => {
+  it('names the row of the model list that shows it, and nothing outside that list', async () => {
+    const row = (id: string, family: string, generation: string) => ({
+      id,
+      displayName: id,
+      isDefault: false,
+      reasoningEfforts: [],
+      serviceTiers: [],
+      family,
+      generation,
+    })
+    const { orchestrator, sessions, models, modelSwitches } = harness()
+    models.push(row('deep', 'deep', '5'), row('quick', 'quick', '5.5'))
+    const thread = await orchestrator.startThread('codex', process.cwd())
+    const lineage = { family: 'quick', generation: '5.5' }
+    // Before the list is read there is no row to name.
+    sessions[0]!.emitModelSwitched({ id: 'vendor-quick-5-5', ...lineage })
+    expect(modelSwitches).toEqual([])
+
+    await orchestrator.listModels('codex')
+    sessions[0]!.emitModelSwitched({ id: 'vendor-quick-5-5', ...lineage })
+    sessions[0]!.emitModelSwitched({ id: 'deep' })
+    sessions[0]!.emitModelSwitched({ id: 'vendor-other-1', family: 'other', generation: '1' })
+    expect(modelSwitches).toEqual([
+      { threadId: thread.id, model: 'quick' },
+      { threadId: thread.id, model: 'deep' },
+    ])
+    await orchestrator.disposeAll()
   })
 })
 
@@ -3510,7 +3592,9 @@ describe('queued Side-chat channel', () => {
       expect(wake.queued).toBe(true)
       await vi.waitFor(() => expect(restarted.sessions[0]?.sent).toEqual(['Side queued.']))
 
-      expect(sideUserTexts(restarted.sideReceived)).toContain('Side queued.')
+      await vi.waitFor(() =>
+        expect(sideUserTexts(restarted.sideReceived)).toContain('Side queued.'),
+      )
       expect(restarted.received.some(({ threadId }) => threadId === side.id)).toBe(false)
       expect(restarted.resumedIds).toContain(side.id)
 
@@ -4338,7 +4422,7 @@ describe('history replay', () => {
 })
 
 describe('turn diff recording', () => {
-  it('records each changed turn patch and skips unchanged repeats', async () => {
+  it('sends each changed turn patch, skips unchanged repeats and keeps the newest', async () => {
     const { orchestrator, sessions, store, received } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
     sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
@@ -4354,16 +4438,33 @@ describe('turn diff recording', () => {
       events.flatMap((event) =>
         event.type === 'diff.updated' ? [`${event.turnId}:${event.diff}`] : [],
       )
-    const recorded = [
+    expect(diffs(received.map(({ event }) => event))).toEqual([
       'turn-1:patch-a',
       'turn-1:patch-b',
       'turn-1:patch-a',
       'turn-2:patch-a',
       'turn-2:patch-a',
-    ]
-    expect(diffs(store.history(thread.id).map(({ event }) => event))).toEqual(recorded)
-    expect(diffs(received.map(({ event }) => event))).toEqual(recorded)
+    ])
+    expect(diffs(store.history(thread.id).map(({ event }) => event))).toEqual([
+      'turn-1:patch-a',
+      'turn-2:patch-a',
+    ])
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('patch-a')
+  })
+
+  it('keeps only the names of the largest files of a patch too large to keep', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', '/repo')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    const small = 'diff --git a/a.ts b/a.ts\n+one\n'
+    const huge = `diff --git a/huge.json b/huge.json\n${'+line\n'.repeat(800_000)}`
+    sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: small + huge })
+    const named = 'diff --git a/huge.json b/huge.json\nLines left out: +800000 -0\n'
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(small + named)
+    // Alone it must not read as changes that were undone, as an empty patch does.
+    sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: huge })
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(named)
+    await orchestrator.disposeAll()
   })
 })
 
@@ -7023,6 +7124,92 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it.each(['ends no turn', 'refuses the Stop'] as const)(
+      'keeps a prompt that was being steered for the user when the agent %s',
+      async (failure) => {
+        const { orchestrator, sessions, store } = harness(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          20,
+        )
+        try {
+          const thread = await orchestrator.startThread('codex', '/repo')
+          const session = sessions[0]!
+          await orchestrator.submitTurn(thread.id, 'running', [], {}, 'running')
+          session.emit({
+            type: 'turn.started',
+            turn: { id: 's1-turn', threadId: thread.id, status: 'running', createdAt: 1 },
+          })
+          const queued = await orchestrator.submitTurn(thread.id, 'steer this', [], {}, 'steer')
+          if (!queued.queued) throw new Error('expected the prompt to queue')
+          // The agent hangs: it neither answers the steer nor ends the turn it was told to stop.
+          let refuseSteer!: (error: Error) => void
+          session.steerBarriers.push(new Promise<void>((_, reject) => (refuseSteer = reject)))
+          const steering = orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+          const refused = expect(steering).rejects.toThrow('transport disposed')
+          await vi.waitFor(() => expect(session.steered).toEqual(['steer this']))
+          if (failure === 'refuses the Stop') session.interruptError = new Error('Stop failed')
+
+          await orchestrator.interrupt(thread.id)
+          await vi.waitFor(() => expect(session.disposed).toBe(true))
+          refuseSteer(new Error('transport disposed'))
+          await refused
+          await new Promise((resolve) => setTimeout(resolve, 20))
+
+          // Back in the queue, and held: nothing goes out on its own after a Stop.
+          expect(orchestrator.queue(thread.id)).toMatchObject({
+            items: [{ text: 'steer this' }],
+            held: true,
+          })
+          expect(store.queuedThreadIds().has(thread.id)).toBe(true)
+          expect(sessions).toHaveLength(1)
+
+          await orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+          expect(sessions[1]!.sent).toEqual(['steer this'])
+        } finally {
+          await orchestrator.disposeAll()
+        }
+      },
+    )
+
+    it('holds a prompt whose steer the agent turned down after the Stop', async () => {
+      const { orchestrator, sessions } = harness()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        await orchestrator.submitTurn(thread.id, 'running', [], {}, 'running')
+        session.emit({
+          type: 'turn.started',
+          turn: { id: 's1-turn', threadId: thread.id, status: 'running', createdAt: 1 },
+        })
+        const queued = await orchestrator.submitTurn(thread.id, 'steer this', [], {}, 'steer')
+        if (!queued.queued) throw new Error('expected the prompt to queue')
+        let refuseSteer!: (error: Error) => void
+        session.steerBarriers.push(new Promise<void>((_, reject) => (refuseSteer = reject)))
+        const steering = orchestrator.steerQueuedTurn(thread.id, queued.queuedTurn.id)
+        const refused = expect(steering).rejects.toThrow('no active turn')
+        await vi.waitFor(() => expect(session.steered).toEqual(['steer this']))
+
+        await orchestrator.interrupt(thread.id)
+        session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'interrupted' })
+        refuseSteer(new Error('no active turn'))
+        await refused
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+        expect(session.sent).toEqual(['running'])
+        expect(orchestrator.queue(thread.id)).toMatchObject({
+          items: [{ text: 'steer this' }],
+          held: true,
+        })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
     it('ends the agent process when the agent refuses the Stop', async () => {
       const { orchestrator, thread, session, logs, confirm, stopping } =
         await stoppedWhileUnconfirmed()
@@ -7034,6 +7221,118 @@ describe('several sessions at once', () => {
       expect(logs).toContainEqual(expect.stringMatching(/refused Stop \(Stop failed\).*ending/))
       expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
       await orchestrator.disposeAll()
+    })
+  })
+
+  describe('a Stop while the agent has not answered the turn start', () => {
+    const quickSettle = () =>
+      harness(undefined, undefined, undefined, undefined, undefined, undefined, 20)
+
+    it('ends the agent at the deadline and fails the prompt', async () => {
+      const { orchestrator, sessions, logs } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        // The process is alive and answers nothing, also not once it is ended.
+        session.release = () => {}
+        const sending = orchestrator.submitTurn(thread.id, 'anyone there?', [], {}, 'first')
+        const failed = expect(sending).rejects.toThrow('stopped before the agent answered')
+        await vi.waitFor(() => expect(session.sent).toEqual(['anyone there?']))
+        expect(orchestrator.inboxStatus(thread.id)).toBe('starting')
+
+        await expect(orchestrator.interrupt(thread.id)).resolves.toBeUndefined()
+
+        await failed
+        expect(session.disposed).toBe(true)
+        expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
+        expect(orchestrator.inboxStatus(thread.id)).not.toBe('starting')
+        expect(logs).toContainEqual(expect.stringMatching(/did not answer a turn's start.*ending/))
+
+        // The next prompt runs in a new process, and its Stop does not wait for the lost one.
+        await expect(orchestrator.submitTurn(thread.id, 'again')).resolves.toMatchObject({
+          queued: false,
+        })
+        expect(sessions[1]!.sent).toEqual(['again'])
+        await orchestrator.interrupt(thread.id)
+        expect(sessions[1]!.interrupted).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('ends a turn the agent began without answering, and counts its prompt as sent', async () => {
+      const { orchestrator, sessions, store } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        session.release = () => {}
+        const sending = orchestrator.submitTurn(thread.id, 'go', [], {}, 'first')
+        await vi.waitFor(() => expect(session.sent).toEqual(['go']))
+        session.emit({
+          type: 'turn.started',
+          turn: { id: 'begun', threadId: thread.id, status: 'running', createdAt: 1 },
+        })
+
+        await orchestrator.interrupt(thread.id)
+
+        await expect(sending).resolves.toEqual({ queued: false, turnId: 'begun' })
+        expect(session.disposed).toBe(true)
+        expect(store.hasUserSubmission(thread.id, 'first')).toBe(true)
+        expect(store.history(thread.id).at(-1)?.event).toMatchObject({
+          type: 'turn.completed',
+          turnId: 'begun',
+          status: 'interrupted',
+        })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('puts back a queued prompt the agent never took, held for the user', async () => {
+      const { orchestrator, sessions } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        await orchestrator.submitTurn(thread.id, 'running', [], {}, 'running')
+        await orchestrator.submitTurn(thread.id, 'next', [], {}, 'next')
+        session.release = () => {}
+        session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        await vi.waitFor(() => expect(session.sent).toEqual(['running', 'next']))
+
+        await orchestrator.interrupt(thread.id)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+        expect(session.disposed).toBe(true)
+        expect(orchestrator.queue(thread.id)).toMatchObject({
+          items: [{ text: 'next' }],
+          held: true,
+        })
+        expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('waits on for an agent whose chat could not resume without it', async () => {
+      const { orchestrator, sessions } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('claude-code', '/repo')
+        const session = sessions[0]!
+        session.release = () => {}
+        const sending = orchestrator.submitTurn(thread.id, 'slow start', [], {}, 'first')
+        await vi.waitFor(() => expect(session.sent).toEqual(['slow start']))
+        const stopping = orchestrator.interrupt(thread.id)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        expect(session.disposed).toBe(false)
+        expect(session.interrupted).toBe(false)
+
+        session.release()
+        await expect(sending).resolves.toMatchObject({ queued: false })
+        await stopping
+        expect(session.interrupted).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+      }
     })
   })
 
@@ -7089,7 +7388,7 @@ describe('several sessions at once', () => {
   })
 
   it('cancels a prompt at Stop while its slow resume is still under way', async () => {
-    const { sessions, orchestrator, store, resumeBarriers } = harness()
+    const { sessions, orchestrator, store, resumeBarriers, resumedOptions } = harness()
     store.addProject('/repo')
     store.addThread({
       id: 'persisted-thread',
@@ -7106,6 +7405,8 @@ describe('several sessions at once', () => {
       // (Without the fix this waits for finishResume below and the test times out.)
       await expect(sending).rejects.toThrow('turn cancelled while resuming')
       expect(sessions).toHaveLength(0)
+      // The agent that is still starting hears it too: one that never answers ends now.
+      expect(resumedOptions[0]!.cancel?.aborted).toBe(true)
 
       // Sent again before the cancelled resume ended: it waits for that one, then resumes.
       const again = orchestrator.submitTurn('persisted-thread', 'send this', [], {}, 'next')
@@ -7115,6 +7416,7 @@ describe('several sessions at once', () => {
       expect(sessions[0]!.disposed).toBe(true)
       expect(sessions[0]!.sent).toEqual([])
       expect(sessions[1]!.sent).toEqual(['send this'])
+      expect(resumedOptions[1]!.cancel?.aborted).toBe(false)
       expect(store.hasUserSubmission('persisted-thread', 'stopped')).toBe(false)
     } finally {
       await orchestrator.disposeAll()
@@ -8502,6 +8804,50 @@ describe('session-owned subagent snapshots', () => {
     }
   })
 
+  it('records a background subagent that finishes while a Stop settles', async () => {
+    const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['launch-turn', 'stopped-turn']
+      const reviewer = (
+        state: 'running' | 'completed',
+        details: { summary?: string; tokens?: number } = {},
+      ): DomainEvent => ({
+        type: 'item.completed',
+        item: {
+          id: 'reviewer',
+          turnId: 'launch-turn',
+          type: 'tool_call',
+          status: 'completed',
+          text: 'Reviewer launched',
+          createdAt: 1,
+          subagent: { id: 'reviewer', state, background: true, ...details },
+        },
+      })
+      await orchestrator.sendTurn(thread.id, 'Review the design in the background')
+      session.emit(reviewer('running'))
+      session.emit({ type: 'turn.completed', turnId: 'launch-turn', status: 'completed' })
+      await orchestrator.sendTurn(thread.id, 'Explore the repo')
+      await orchestrator.interrupt(thread.id)
+
+      // The agent has not ended the stopped turn yet, and reports the sub-agent's end only once.
+      session.emit(reviewer('completed', { summary: 'Looks good', tokens: 1200 }))
+      const shown = () =>
+        reduceEventLog(emptyThread, store.history(thread.id)).items.find(
+          ({ id }) => id === 'reviewer',
+        )?.subagent
+      expect(shown()).toMatchObject({ state: 'completed', summary: 'Looks good', tokens: 1200 })
+
+      // Nothing of it is left to settle when the runtime goes.
+      session.emit({ type: 'turn.completed', turnId: 'stopped-turn', status: 'interrupted' })
+      await orchestrator.stopThread(thread.id)
+      expect(shown()).toMatchObject({ state: 'completed', summary: 'Looks good' })
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it("marks the end of a turn the user's Stop ended, so a failure before it stays real", async () => {
     const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))
     try {
@@ -8667,6 +9013,10 @@ describe('queued turns', () => {
         await vi.waitFor(() => expect(restarted.sessions[0]?.sent).toEqual(['Repeat.']))
         expect(restarted.sessions[0]?.sentAttachments[0]).toEqual(['C:\\private\\c.png'])
         expect(restarted.sessions[0]?.sentOptions[0]).toEqual({ model: 'model-c' })
+        // Its turn has started once the prompt has left the queue.
+        await vi.waitFor(() =>
+          expect(restarted.orchestrator.queue(thread.id).items).toHaveLength(2),
+        )
 
         restarted.sessions[0]!.emit({
           type: 'turn.completed',
@@ -9923,6 +10273,146 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     expect(existsSync(store.thread(thread.id)!.worktreePath!)).toBe(true)
   })
 
+  it('finishes a removal that got stuck, once whatever held the folder is gone', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+    const worktree = store.thread(thread.id)!.worktreePath!
+    // What git leaves when a file was still open: the folder, no longer known to git.
+    execFileSync('git', ['worktree', 'remove', '--force', worktree], {
+      cwd: repo,
+      windowsHide: true,
+    })
+    mkdirSync(worktree, { recursive: true })
+    writeFileSync(path.join(worktree, 'held.log'), 'left over\n')
+
+    // Nothing says a removal began, so this could be anyone's work.
+    expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(true)
+    await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+    await expect(orchestrator.discardWorktree(thread.id, true)).rejects.toThrow()
+    expect(existsSync(path.join(worktree, 'held.log'))).toBe(true)
+
+    // The user has said that this folder may go, and git no longer knows it.
+    expect(realpathSync(store.worktreeRemoval(thread.id)!)).toBe(realpathSync(worktree))
+    expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(false)
+    await orchestrator.discardWorktree(thread.id)
+    expect(existsSync(worktree)).toBe(false)
+    expect(store.thread(thread.id)?.worktreePath).toBeUndefined()
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+  })
+
+  it('lets git drop the saved states that only a deleted chat had', async () => {
+    const { store, orchestrator } = harness(trees)
+    const kept = await orchestrator.startThread('codex', repo)
+    const deleted = await orchestrator.startThread('codex', repo)
+    const retainIn = store.checkpointNamespace
+    const shared = await checkpoint.takeSnapshot(repo, { retainIn })
+    writeFileSync(path.join(repo, 'private.txt'), 'never committed\n')
+    const own = await checkpoint.takeSnapshot(repo, { retainIn })
+    const save = (threadId: string, commit: string) =>
+      store.addCheckpoint({ threadId, seq: 0, commit, label: 'a prompt' })
+    save(kept.id, shared.commit)
+    save(deleted.id, shared.commit)
+    save(deleted.id, own.commit)
+
+    const release = orchestrator.checkpointRelease(deleted.id)
+    store.beginThreadDelete(deleted.id)
+    await release()
+
+    const refs = execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+      cwd: repo,
+      windowsHide: true,
+      encoding: 'utf8',
+    })
+    expect(refs).not.toContain(own.commit)
+    expect(refs.trim().split('\n').sort()).toEqual([
+      `refs/harness/checkpoints/${retainIn}/${shared.commit}`,
+      `refs/harness/snapshots/${shared.commit}`,
+    ])
+  })
+
+  it('lets git drop the saved states a restore leaves to nobody', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    const save = async (seq: number, text: string) => {
+      writeFileSync(path.join(repo, 'file.txt'), text)
+      const { commit } = await checkpoint.takeSnapshot(repo, {
+        retainIn: store.checkpointNamespace,
+      })
+      return store.addCheckpoint({ threadId: thread.id, seq, commit, label: 'a prompt' })
+    }
+    const refs = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+        cwd: repo,
+        windowsHide: true,
+        encoding: 'utf8',
+      })
+    const first = await save(0, 'one\n')
+    const second = await save(1, 'two\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'three\n')
+
+    await orchestrator.restoreCheckpoint(thread.id, first.id)
+    // Undo would bring the later prompt back, with its saved state.
+    expect(refs()).toContain(second.commit)
+
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+    await vi.waitFor(() => expect(refs()).not.toContain(second.commit), 20_000)
+    const replaced = store.restoreUndo(thread.id, undo)!.commit
+    expect(refs()).toContain(replaced)
+    await orchestrator.undoRestore(thread.id, undo)
+    await vi.waitFor(() => expect(refs()).not.toContain(replaced), 20_000)
+    expect(refs()).toContain(first.commit)
+    await orchestrator.disposeAll()
+  })
+
+  it('lets git drop what only the undo of a restore kept once the chat goes on', async () => {
+    const { store, orchestrator, sessions } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    const save = async (seq: number, text: string) => {
+      writeFileSync(path.join(repo, 'file.txt'), text)
+      const { commit } = await checkpoint.takeSnapshot(repo, {
+        retainIn: store.checkpointNamespace,
+      })
+      return store.addCheckpoint({ threadId: thread.id, seq, commit, label: 'a prompt' })
+    }
+    const refs = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+        cwd: repo,
+        windowsHide: true,
+        encoding: 'utf8',
+      })
+    const first = await save(0, 'one\n')
+    const second = await save(1, 'two\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'three\n')
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+    const replaced = store.restoreUndo(thread.id, undo)!.commit
+    expect(refs()).toContain(second.commit)
+    expect(refs()).toContain(replaced)
+
+    sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'after', threadId: thread.id, status: 'running', createdAt: 1 },
+    })
+    expect(store.restoreUndo(thread.id, undo)).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(refs()).not.toContain(second.commit)
+      expect(refs()).not.toContain(replaced)
+    }, 20_000)
+    expect(refs()).toContain(first.commit)
+    await orchestrator.disposeAll()
+  })
+
+  it('does not count a removal git refused as begun', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+    const worktree = store.thread(thread.id)!.worktreePath!
+    execFileSync('git', ['worktree', 'lock', worktree], { cwd: repo, windowsHide: true })
+
+    await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/locked/)
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+    expect(existsSync(path.join(worktree, 'file.txt'))).toBe(true)
+  })
+
   it('stops a live agent before discarding its checkout', async () => {
     const { store, orchestrator, sessions } = harness(trees)
     const thread = await orchestrator.startThread('codex', repo, { isolate: true })
@@ -10235,6 +10725,44 @@ describe('rolling a session back', () => {
     await orchestrator.disposeAll()
   })
 
+  it('leaves an edit that was refused out of a turn diff built from its checkpoint', async () => {
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('claude-code', repo)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.sendTurn(thread.id, 'change both files')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    const refused = (type: 'item.started' | 'item.completed', status: 'started' | 'failed') =>
+      sessions[0]!.emit({
+        type,
+        item: {
+          id: 'edit-refused',
+          turnId: 'turn-1',
+          type: 'file_change',
+          status,
+          path: 'notes.txt',
+          createdAt: 0,
+        },
+      })
+    refused('item.started', 'started')
+    refused('item.completed', 'failed')
+    // The agent never wrote it: what stands there is the user's own work.
+    writeFileSync(path.join(repo, 'notes.txt'), 'user work\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit(fileEdit('file.txt', 'turn-1'))
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    await vi.waitFor(() => expect(store.turnDiff(thread.id, 'turn-1')).toBeTruthy(), {
+      timeout: 15_000,
+    })
+    const diff = store.turnDiff(thread.id, 'turn-1')!
+    expect(diff).toContain('diff --git a/file.txt b/file.txt')
+    expect(diff).not.toContain('notes.txt')
+
+    await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('user work\n')
+    await orchestrator.disposeAll()
+  })
+
   it("keeps an agent's own turn diff", async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('claude-code', repo)
@@ -10331,6 +10859,44 @@ describe('rolling a session back', () => {
     expect(readFileSync(path.join(repo, 'unrelated.txt'), 'utf8')).toBe('user work\n')
     expect(text(store.history(thread.id))).toEqual(['Done with the requested edit.'])
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('')
+  })
+
+  it('refuses to undo a turn whose patch was cut, and still restores the file left out', async () => {
+    const original = 'line\n'.repeat(900_000)
+    writeFileSync(path.join(repo, 'huge.txt'), original)
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: repo,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+      })
+    git('add', '.')
+    git('commit', '-m', 'a large file')
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', repo)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.sendTurn(thread.id, 'delete the large file')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    // By a command, so only the turn's patch names the files.
+    rmSync(path.join(repo, 'huge.txt'))
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: git('diff', '--no-color') })
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    const diff = store.turnDiff(thread.id, 'turn-1')!
+    expect(diff).toContain('+agent change')
+    await expect(orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)).rejects.toThrow(
+      'huge.txt changed too much to undo here.',
+    )
+    // Nothing half undone, and nothing that says it was undone.
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('agent change\n')
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(diff)
+
+    await orchestrator.restoreCheckpoint(thread.id, orchestrator.checkpoints(thread.id)[0]!.id)
+    expect(readFileSync(path.join(repo, 'huge.txt'), 'utf8') === original).toBe(true)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    await orchestrator.disposeAll()
   })
 
   it('puts the files back and drops the conversation that described them', async () => {

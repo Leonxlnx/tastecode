@@ -1271,9 +1271,12 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* An opened step's whole command, path or query (its row shows the first words). */
 .yl-tl__full {
+  max-height: 300px;
   margin: 2px 8px 6px 32px;
+  overflow: auto;
   color: var(--nd-text-2);
   font: 400 12.5px / 18px var(--font-ui);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
 }

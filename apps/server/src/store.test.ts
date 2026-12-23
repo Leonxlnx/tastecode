@@ -2471,6 +2471,7 @@ describe('events', () => {
       turnId: 'turn-1',
       diff: 'first patch',
     })
+    store.addCheckpoint({ threadId: 't1', seq: firstSeq, commit: 'abc', label: 'Before the rest' })
     store.append('t1', { type: 'diff.updated', turnId: 'turn-1', diff: 'final patch' })
     store.append('t1', { type: 'diff.updated', turnId: 'turn-2', diff: 'other patch' })
 
