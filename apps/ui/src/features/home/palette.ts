@@ -71,8 +71,12 @@ export const INK = {
   dark: { title: [1, 0.96, 0.9, 0.84, 0.78], small: 0.82, loud: 0.96 },
   light: { title: [1, 0.97, 0.92, 0.88, 0.84], small: 0.82, loud: 0.9 },
 } as const
-/** The furthest a chat that waits may go, so that its words are read: light on it, or dark. */
-const LOUD = { dark: { flat: 0.14, lit: 0.162 }, light: { flat: 0.3, lit: 0.27 } } as const
+/** The furthest a band's flat colour may go in luminance, so that its words are read: light on it,
+    or dark. A chat that waits has stronger small print, and goes further. */
+const LIMIT = {
+  dark: { waits: { flat: 0.14, lit: 0.162 }, other: { flat: 0.1, lit: 0.126 } },
+  light: { waits: { flat: 0.3, lit: 0.27 }, other: { flat: 0.38, lit: 0.32 } },
+} as const
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
@@ -158,10 +162,9 @@ export function bandSteps(
     chroma = C * (dark ? 1 : 1.02)
   }
   flat += way * (RAISE[tone] + (lit ? LIT : 0))
-  if (tone === 'waiting') {
-    const most = LOUD[dark ? 'dark' : 'light'][lit ? 'lit' : 'flat']
-    while ((luminance(toRgb(flat, chroma, hue)) - most) * way > 0) flat -= way * 0.01
-  }
+  const limit = LIMIT[dark ? 'dark' : 'light'][tone === 'waiting' ? 'waits' : 'other']
+  while ((luminance(toRgb(flat, chroma, hue)) - limit[lit ? 'lit' : 'flat']) * way > 0)
+    flat -= way * 0.005
   const pure = Math.min(flat - 0.03, Math.max(PURE, L))
   const stops: [at: number, L: number, C: number][] = dark
     ? [

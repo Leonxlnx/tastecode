@@ -72,7 +72,7 @@ describe('New chat’s leaving', () => {
     expect(covered(3, false)).toBeLessThan(covered(3, true))
     // The last picture is the plain page.
     expect(covered(FRAMES - 1, true) + covered(FRAMES - 1, false)).toBe(columns * rows)
-    expect([...pixels.slice(-4)]).toEqual([16, 16, 17, 255])
+    expect(Array.from(pixels.slice(-4))).toEqual([16, 16, 17, 255])
   })
 })
 

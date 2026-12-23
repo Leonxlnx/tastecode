@@ -200,20 +200,20 @@ describe('the light in a band', () => {
         : null,
     )
   const drawn = stepsOf(picture)
-  const stepAt = (x: number, y: number): number | null => {
+  const stepAt = (x: number, y: number, from = drawn): number | null => {
     const column = Math.floor(x / band.cell)
     const row = picture.over + Math.floor(-y / band.cell)
-    return drawn[row * picture.columns + column] ?? null
+    return from[row * picture.columns + column] ?? null
   }
   /** The mean step around a place given by its way along the bend and across the band. */
-  const mean = (p: number, v: number) => {
+  const mean = (p: number, v: number, from = drawn) => {
     const d = band.inner + v * (band.outer - band.inner)
     let sum = 0
     let count = 0
     for (let i = -4; i < 4; i++)
       for (let j = -4; j < 4; j++) {
         const angle = (p * Math.PI) / 2
-        const step = stepAt(d * Math.sin(angle) + i * 4, d * Math.cos(angle) + j * 4)
+        const step = stepAt(d * Math.sin(angle) + i * 4, d * Math.cos(angle) + j * 4, from)
         if (step !== null) {
           sum += step
           count++
@@ -320,8 +320,13 @@ describe('the light in a band', () => {
     const still = pictureAt(RUN_STILL)
     expect(still.pixels).toEqual(paintBand(band, RUN_STILL).pixels)
     expect(first.pixels).not.toEqual(still.pixels)
-    // Its light is brighter than any a band at rest has.
-    const top = Math.max(...stepsOf(still).map((step) => step ?? 0))
-    expect(top).toBeGreaterThan(Math.max(...drawn.map((step) => step ?? 0)))
+  })
+
+  it('is seen where it is: brighter there than a band at rest, darker away from it', () => {
+    const moment = stepsOf(paintBand(band, RUN_STILL))
+    for (const v of [0.3, 0.5, 0.7])
+      expect(mean(RUN_STILL, v, moment)).toBeGreaterThan(mean(RUN_STILL, v) + 1.5)
+    const gone = stepsOf(paintBand(band, 1.6))
+    expect(mean(RUN_STILL, 0.3, gone)).toBeLessThan(mean(RUN_STILL, 0.3))
   })
 })
