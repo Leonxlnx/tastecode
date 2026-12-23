@@ -139,6 +139,27 @@ export function setAgentDrivenGuest(webContentsId: number, driven: boolean): voi
   else agentDrivenGuests.delete(webContentsId)
 }
 
+/** The clicks and key presses on each page (guardBrowserContents). */
+const presses = new WeakMap<object, PopupGate>()
+
+/**
+ * What a page may do because the user just pressed something on it: a "Copy" button writes to
+ * the clipboard, a video's button fills the window. Never by itself (a page could swap what the
+ * user is about to paste), and never in a tab an agent drives.
+ */
+function allowedByPress(
+  contents: WebContents | null,
+  permission: string,
+  isMainFrame: boolean | undefined,
+): boolean {
+  if (!contents || agentDrivenGuests.has(contents.id)) return false
+  if (!presses.get(contents)?.recent(Date.now())) return false
+  // Another site's frame on the page writes nothing.
+  if (permission === 'clipboard-sanitized-write') return isMainFrame !== false
+  // Within the app's window, where the Browser says how to leave it; a pop-up window can't.
+  return permission === 'fullscreen' && contents.getType() === 'webview'
+}
+
 /** Pages the user leaves without saving, and until when they are not held back. */
 const leaving = new WeakMap<object, number>()
 /** How long after Leave the user can press the page's own link or button again. */
@@ -212,6 +233,8 @@ export function configureEmbeddedBrowser(
     webPreferences.safeDialogs = true
     webPreferences.safeDialogsMessage = NO_MORE_DIALOGS
     webPreferences.disableDialogs = webPreferences.partition === AGENT_BROWSER_PARTITION
+    // A page in full screen fills the app's window, not the whole screen (main.ts has the same).
+    webPreferences.disableHtmlFullscreenWindowResize = true
 
     // A chat's own page (project-pages.ts) only in the user's own tab, never the agent's.
     const userTab = webPreferences.partition === BROWSER_PARTITION
@@ -264,6 +287,7 @@ export function guardBrowserContents(
   // runs in another process. A pop-up window still needs an input-event (`gate`). Keys reach
   // `pressed` from before-input-event only, so its key-downs and key-ups name keys the same way.
   const pressed = new PopupGate(LINK_GESTURE_MS, KEY_HELD_MS)
+  presses.set(contents, pressed)
   contents.on('input-event', (_event, input) => {
     const now = Date.now()
     gate.noteInput(input, now)
@@ -591,25 +615,31 @@ export function configureBrowserSession(
     return
   }
   const permissions = services.permissions
-  browserSession.setPermissionCheckHandler((contents, permission, origin, details) =>
-    permissions
-      ? permissions.check(
-          permission,
-          origin,
-          { mediaType: details?.mediaType },
-          !contents || agentDrivenGuests.has(contents.id),
-        )
-      : false,
+  browserSession.setPermissionCheckHandler(
+    (contents, permission, origin, details) =>
+      allowedByPress(contents, permission, details?.isMainFrame) ||
+      (permissions
+        ? permissions.check(
+            permission,
+            origin,
+            { mediaType: details?.mediaType },
+            !contents || agentDrivenGuests.has(contents.id),
+          )
+        : false),
   )
   browserSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    if (!permissions) {
-      callback(false)
-      return
-    }
     const media = details as {
       mediaTypes?: string[]
       requestingUrl?: string
       isMainFrame?: boolean
+    }
+    if (allowedByPress(contents, permission, media?.isMainFrame)) {
+      callback(true)
+      return
+    }
+    if (!permissions) {
+      callback(false)
+      return
     }
     void permissions
       .request(permission, media, {

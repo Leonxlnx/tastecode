@@ -460,6 +460,74 @@ describe('embedded browser guest', () => {
     })
   })
 
+  describe('what a page may do after a press on it', () => {
+    const tab = (type = 'webview') => {
+      const owner = ownerHarness()
+      const session = {
+        webRequest: { onBeforeRequest: vi.fn() },
+        setPermissionCheckHandler: vi.fn(),
+        setPermissionRequestHandler: vi.fn(),
+        on: vi.fn(),
+      }
+      configureEmbeddedBrowser(owner.contents, { userSession: () => session as never })
+      const listeners = new Map<string, (...args: any[]) => void>()
+      const guest = {
+        id: 77,
+        getType: () => type,
+        getURL: () => 'https://docs.test/',
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: (name: string, listener: (...args: any[]) => void) => listeners.set(name, listener),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      }
+      owner.listener('did-attach-webview')({}, guest)
+      const may = (permission: string, isMainFrame = true) => {
+        const callback = vi.fn()
+        session.setPermissionRequestHandler.mock.calls[0]![0](guest, permission, callback, {
+          isMainFrame,
+        })
+        return callback.mock.calls[0]![0] as boolean
+      }
+      return { may, click: () => listeners.get('before-mouse-event')!({}, { type: 'mouseDown' }) }
+    }
+
+    it('copies and fills the window from a button, never by itself', () => {
+      vi.useFakeTimers({ now: 1_000 })
+      try {
+        const { may, click } = tab()
+        expect(may('clipboard-sanitized-write')).toBe(false)
+        expect(may('fullscreen')).toBe(false)
+        click()
+        expect(may('clipboard-sanitized-write')).toBe(true)
+        expect(may('fullscreen')).toBe(true)
+        // Reading the clipboard stays refused, and another site's frame writes nothing.
+        expect(may('clipboard-read')).toBe(false)
+        expect(may('clipboard-sanitized-write', false)).toBe(false)
+        vi.advanceTimersByTime(60_000)
+        expect(may('clipboard-sanitized-write')).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('fills no window in a pop-up, and does nothing in a tab an agent drives', () => {
+      const popup = tab('window')
+      popup.click()
+      expect(popup.may('clipboard-sanitized-write')).toBe(true)
+      expect(popup.may('fullscreen')).toBe(false)
+      const { may, click } = tab()
+      click()
+      setAgentDrivenGuest(77, true)
+      try {
+        expect(may('clipboard-sanitized-write')).toBe(false)
+        expect(may('fullscreen')).toBe(false)
+      } finally {
+        setAgentDrivenGuest(77, false)
+      }
+    })
+  })
+
   describe('a page with unsaved changes', () => {
     /** A tab's page that asks before it is left, in the user's session or the agent's. */
     const tab = (agents = false) => {

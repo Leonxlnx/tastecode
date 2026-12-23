@@ -3,6 +3,7 @@ import {
   appZoom,
   Downloads,
   FindBar,
+  FullScreenNote,
   nextZoom,
   PageBar,
   useBrowserKeys,
@@ -784,6 +785,12 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     }
   }, [real, first, page?.mount])
 
+  // A page that fills the window gives it back when another tab or chat comes up.
+  useEffect(() => {
+    if (!active && view.current && document.fullscreenElement === view.current)
+      void document.exitFullscreen().catch(() => {})
+  }, [active])
+
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
     setWasLoading(loading)
@@ -1088,6 +1095,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
         {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
       </div>
       {real && <Downloads />}
+      {real && <FullScreenNote view={view} />}
     </>
   )
 }

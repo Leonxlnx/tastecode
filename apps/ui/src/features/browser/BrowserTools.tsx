@@ -229,6 +229,38 @@ export function PageBar({ says }: { says: PageWords | null }) {
   )
 }
 
+/* ---------- Full screen ---------- */
+
+/** How long the way out of full screen is said. */
+const FULL_SAID_MS = 4_000
+
+/** Says how to leave full screen when the page fills the window, over the page. */
+export function FullScreenNote({ view }: { view: RefObject<HTMLElement | null> }) {
+  const note = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let timer = 0
+    const onChange = () => {
+      clearTimeout(timer)
+      const full =
+        document.fullscreenElement !== null && document.fullscreenElement === view.current
+      note.current?.togglePopover(full)
+      if (full) timer = window.setTimeout(() => note.current?.togglePopover(false), FULL_SAID_MS)
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('fullscreenchange', onChange)
+    }
+  }, [view])
+  return (
+    <div ref={note} popover="manual" className="yl-dd yl-zoom f-bpage-full" role="status">
+      <div className="yl-dd__card yl-zoom__card">
+        <span className="f-bpage-full__words">Press Esc to leave full screen</span>
+      </div>
+    </div>
+  )
+}
+
 /* ---------- Zoom ---------- */
 
 /**

@@ -6,6 +6,7 @@ import {
   downloadStatus,
   Downloads,
   FindBar,
+  FullScreenNote,
   nextZoom,
   useBrowserKeys,
   useBrowserPageState,
@@ -104,6 +105,38 @@ describe('the page zoom', () => {
     expect(host.textContent).toBe('125 %')
     act(() => host.querySelector('button')!.click())
     expect(reset).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a page that fills the window', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('says how to leave it, for a few seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const page = document.createElement('div')
+    let full: Element | null = null
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full })
+    const said: (boolean | undefined)[] = []
+    HTMLElement.prototype.togglePopover = (on) => {
+      said.push(on as boolean)
+      return on === true
+    }
+    const change = (to: Element | null) => {
+      full = to
+      act(() => void document.dispatchEvent(new Event('fullscreenchange')))
+    }
+    act(() => root.render(<FullScreenNote view={{ current: page }} />))
+    expect(host.textContent).toBe('Press Esc to leave full screen')
+    // Something of the app's own in full screen is none of its business.
+    change(document.body)
+    expect(said).toEqual([false])
+    change(page)
+    expect(said).toEqual([false, true])
+    act(() => void vi.advanceTimersByTime(5_000))
+    expect(said).toEqual([false, true, false])
+    change(null)
+    expect(said.at(-1)).toBe(false)
+    Reflect.deleteProperty(document, 'fullscreenElement')
   })
 })
 

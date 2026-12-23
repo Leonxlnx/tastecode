@@ -1060,6 +1060,8 @@ function luneriWebPreferences(): Electron.WebPreferences {
     webSecurity: true,
     // The right panel's Browser is a <webview>, hardened by configureEmbeddedBrowser.
     webviewTag: true,
+    // A Browser page in full screen fills this window; the window itself stays as it is.
+    disableHtmlFullscreenWindowResize: true,
     spellcheck: false,
     preload: path.join(here, 'preload.cjs'),
     additionalArguments: [
