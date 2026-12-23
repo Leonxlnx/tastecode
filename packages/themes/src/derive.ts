@@ -35,7 +35,7 @@ export const BODY = 4.5
 export const OFF = 3.5
 export const QUIET = 3
 /** Contrast of what lies behind a changed line against the code around it. */
-export const SEEN = 1.3
+export const SEEN = 1.24
 /** Contrast of the prompt bar's edge against the page: a picture may lie behind it. */
 const EDGE = 1.5
 /** Contrast of the chosen row against the sidebar, and of the person's own words against the page. */
