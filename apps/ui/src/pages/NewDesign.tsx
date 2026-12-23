@@ -144,12 +144,7 @@ import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
 import { homeLeaves } from '../features/home/flight'
 import { Home } from '../features/home/Home'
-import {
-  editorView,
-  resumeEditor,
-  useEditing,
-  usePageCovered,
-} from '../features/themes/editor'
+import { editorView, resumeEditor, useEditing, usePageCovered } from '../features/themes/editor'
 import { LeavingTheme } from '../features/themes/LeavingTheme'
 import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
