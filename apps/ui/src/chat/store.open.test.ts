@@ -93,6 +93,16 @@ describe('a chat left because the server kept stopping', () => {
     // What the engine still says about it is not for this window.
     act(() => history('a', [answer('late')]))
     expect(store.chatNow('a').data).toBeUndefined()
+    // The pointer on its row reads it no more than a reconnect does.
+    act(() =>
+      hear({
+        type: 'chat.list',
+        chats: [{ id: 'a', title: 'a', state: 'idle', unread: false }],
+      } as unknown as HostMessage),
+    )
+    sent.length = 0
+    store.readAhead('a')
+    expect(sent).toEqual([])
     act(() => store.setCurrentChat('a'))
     expect(sent.at(-1)).toEqual({ type: 'chat.open', chat: 'a' })
     act(() => history('a', [answer('m2')]))

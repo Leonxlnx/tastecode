@@ -398,6 +398,8 @@ const readers = new Map<string, number>()
 const outOfSight = new Set<string>()
 /** Let go of: what the engine still says about one is not for this window. */
 const closed = new Set<string>()
+/** Left because the server kept stopping with it in front: not read ahead, only opened. */
+const crashing = new Set<string>()
 
 /** Whether a chat can be read again as it is: at rest, with nothing of it only here. */
 function settled(id: string): boolean {
@@ -452,7 +454,10 @@ function drop(gone: string[], talks: string[] = []) {
     way in it, and read again only when it is opened again. */
 export function leaveCrashedChat(id: string) {
   outOfSight.delete(id)
+  ahead.delete(id)
+  away.delete(id)
   closed.add(id)
+  crashing.add(id)
   const { [id]: _left, ...open } = state.open
   set({ open })
   send({ type: 'chat.close', chat: id, crashed: true })
@@ -555,6 +560,7 @@ export function askCommands(cwd: string) {
 export function openChat(id: string) {
   const held = state.open[id]
   ahead.delete(id)
+  crashing.delete(id)
   // Asked for by something that isn't a view (yet): it starts as the newest out of sight.
   if (!readers.has(id)) {
     outOfSight.delete(id)
@@ -588,7 +594,7 @@ export function readAhead(id: string) {
   nextAhead = null
   const summary = state.chats.find((chat) => chat.id === id)
   if (!host.engine || !summary || summary.state === 'running') return
-  if (state.open[id] || pending.has(id)) return
+  if (state.open[id] || pending.has(id) || crashing.has(id)) return
   if (readingAhead && Date.now() - readingAhead.at < AHEAD_WAIT_MS) {
     nextAhead = id
     return
