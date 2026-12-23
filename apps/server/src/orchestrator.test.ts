@@ -6563,6 +6563,27 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('go out after a prompt sent ahead of them, which a running turn does not let past', async () => {
+      const { orchestrator, thread, session, store } = await stoppedWithQueue()
+      const ahead = (text: string) =>
+        orchestrator.submitTurn(thread.id, text, [], {}, undefined, 'desktop', true)
+
+      await ahead('Continue.')
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'Continue.']))
+      // The user holds nothing back any more: it waits its turn, as any other.
+      await ahead('later')
+      expect(orchestrator.queue(thread.id).items.map((item) => item.text)).toEqual([
+        'sent by accident',
+        'later',
+      ])
+      // As the next start reads them.
+      expect(store.queuedTurns(thread.id).map((item) => item.text)).toEqual([
+        'sent by accident',
+        'later',
+      ])
+      await orchestrator.disposeAll()
+    })
+
     describe('tell clients whether they are held', () => {
       it('held after the Stop, and no longer once the user sends again', async () => {
         const { orchestrator, thread, session, queueHelds } = await stoppedWithQueue()
@@ -9213,6 +9234,33 @@ describe('queued turns', () => {
         await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['Second.']))
         expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
           'submission-first',
+        ])
+      } finally {
+        await close()
+      }
+    })
+
+    it('sends a prompt that continues the cut turn before them, and they follow it in order', async () => {
+      const { orchestrator, sessions, thread, close } = await restartedWithTwo()
+      try {
+        await orchestrator.submitTurn(
+          thread.id,
+          'Continue where you left off.',
+          [],
+          {},
+          'submission-continue',
+          'desktop',
+          true,
+        )
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['Continue where you left off.']))
+        // Its turn has started once the prompt has left the queue.
+        await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toHaveLength(2))
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        await vi.waitFor(() =>
+          expect(sessions[0]?.sent).toEqual(['Continue where you left off.', 'First.']),
+        )
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-second',
         ])
       } finally {
         await close()

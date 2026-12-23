@@ -4368,6 +4368,8 @@ export class Orchestrator {
      * the chat's computer-use permission when the prompt starts as a turn.
      */
     origin: ApprovalClient = 'unknown',
+    /** Before the prompts that wait for the user, not behind them (`thread.sendTurn`). */
+    ahead = false,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     // The user prompted a sub-agent's chat from the Agents tab: its run may reopen.
     // Read from the store, since a released child is not attached until it resumes.
@@ -4378,14 +4380,20 @@ export class Orchestrator {
     // An agent whose program exits before it has started (or resumed) is named, with where
     // to look; the chat's agent is read when it fails, as a move may have changed it.
     const submit = () =>
-      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId, origin).catch(
-        (error: unknown) => {
-          const stored = this.#store.thread(threadId)
-          throw stored
-            ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
-            : error
-        },
-      )
+      this.#submitTurn(
+        threadId,
+        text,
+        attachments,
+        options,
+        clientSubmissionId,
+        origin,
+        ahead,
+      ).catch((error: unknown) => {
+        const stored = this.#store.thread(threadId)
+        throw stored
+          ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
+          : error
+      })
     return this.trackSubmission(threadId, () => {
       const signIn =
         thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
@@ -4439,6 +4447,7 @@ export class Orchestrator {
     options: TurnOptions,
     clientSubmissionId: string | undefined,
     origin: ApprovalClient = 'unknown',
+    ahead = false,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
@@ -4455,6 +4464,7 @@ export class Orchestrator {
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
+    const first = ahead && this.#queueWaitsForUser(threadId)
     if (!sentBeforeAStop) this.#releaseHeldQueue(threadId, 'a new prompt')
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
@@ -4550,7 +4560,13 @@ export class Orchestrator {
       }
       this.#store.enqueueQueuedTurn({ ...queuedTurn, threadId })
       // Where it came from is what this server saw on this request, never the id it carries.
-      queue.push(origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn)
+      const entry: QueuedTurnEntry =
+        origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn
+      if (first) {
+        // In the database too: the next start reads the order from there.
+        for (const _waiting of queue) this.#store.moveQueuedTurn(threadId, queuedTurn.id, 'up')
+        queue.unshift(entry)
+      } else queue.push(entry)
       this.#retainQueueEntries(threadId, queue)
       this.#notifyQueue(threadId)
       if (!this.#activeTurns.has(threadId) && !this.#startingTurns.has(threadId)) {

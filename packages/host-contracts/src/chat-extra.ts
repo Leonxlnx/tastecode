@@ -37,4 +37,7 @@ export type ChatSendExtras = {
       as another of your accounts to carry a chat on (`from`) when its own is full. Absent:
       the account the backend picks. A chat that exists keeps the account it started on. */
   account?: string
+  /** It carries on the work that was cut off (Continue): where messages wait until you send
+      again (`chat.queue`'s `held`), it goes before them. Anywhere else it takes its turn. */
+  ahead?: boolean
 }

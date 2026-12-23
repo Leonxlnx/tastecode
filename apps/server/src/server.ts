@@ -2739,6 +2739,7 @@ export function startServer(
             },
             p.clientSubmissionId,
             origin,
+            p.ahead,
           )
         })
         // A client that names its model sent with that setup; the others follow it.
