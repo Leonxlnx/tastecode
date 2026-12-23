@@ -1497,9 +1497,11 @@ export function createClaudeHistorySource(
           if (!info) continue
           try {
             // Reimport saved transcripts that previously exposed machine notifications
-            // or Stop markers, were listed without their access level, or showed a slash
-            // command as raw command tags beside the prompt it echoes.
-            const revision = `5:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+            // or Stop markers, were listed without their access level, showed a slash
+            // command as raw command tags beside the prompt it echoes, or showed the JSON of a
+            // document, what an editor said about its open file, the tags of a "!" command, or
+            // a finished turn as stopped.
+            const revision = `6:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
             const id = path.basename(locator).slice(0, -6)
             const index = byId.get(id)
             // A sessions index entry can name a session without its transcript changing.

@@ -75,6 +75,9 @@ const folds = (row: Row) =>
   isAnswer(row) ||
   (row.kind === 'item' && row.item.kind === 'question' && row.item.state !== 'open')
 
+/** Whether another app's saved chat had no times for the turn. */
+export const isUntimed = (end: TurnEnd) => end.elsewhere === true && end.ms <= 0
+
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
@@ -82,6 +85,7 @@ const folds = (row: Row) =>
  * notice, a question still open) is not folded: it follows the work's line, in its order,
  * over the answer. A turn whose last words had more steps after them (it was cut off, or it
  * tidied up last) keeps those words in sight the same way: they are all the answer there is.
+ * Where the line would have nothing to say (no times and no steps), every text stays in sight.
  * Only the turn's tail moves (its answer), and a turn already folded is handed back as the
  * same row when its rows are the same objects (items are never changed in place): a settled
  * turn costs a comparison per row while an answer streams under it, no new arrays.
@@ -104,15 +108,17 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
   const inner = rows.slice(from, to) as Row[]
   const answered = (rows.slice(to) as Row[]).some(hasWords) || inner.some(isPlan)
   const words = answered ? undefined : inner.findLast(hasWords)
-  const kept = inner.filter((one) => one === words || !folds(one))
-  // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
-  // only thought has nothing to open.
-  const shown = inner.filter(
-    (one) =>
-      one !== words &&
-      folds(one) &&
-      (one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool')),
+  // Thinking alone draws no step (Steps shows tools): a turn that only thought has nothing to
+  // open.
+  const drawn = inner.filter(
+    (one) => one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool'),
   )
+  const wordless =
+    isUntimed(end) && end.state !== 'stopped' && drawn.every((one) => one.kind !== 'steps')
+  const stays = (one: Row) => wordless || one === words || !folds(one)
+  const kept = drawn.filter(stays)
+  // What the work opens to.
+  const shown = drawn.filter((one) => !stays(one))
   const row: WorkRow = {
     kind: 'work',
     id: `work:${end.id}`,

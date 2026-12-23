@@ -226,6 +226,26 @@ describe('chatRowsOf', () => {
       expect(before.rows.map(name)).toEqual(['u1', 'work[x1,steps:1,steps:1]', 'x2', 'turn1'])
     })
 
+    it('keeps every text in sight where no line could say what is folded', () => {
+      const thought = { id: 'th1', kind: 'thinking', text: 'Hm' } as unknown as ChatItem
+      const untimed = (over: object) =>
+        ({ ...turn('turn1'), ms: 0, elsewhere: true, ...over }) as ChatItem
+      const chat = (end: ChatItem, ...more: ChatItem[]) =>
+        chatRowsOf([
+          user('u1'),
+          text('x0', 'First, the important warning.'),
+          thought,
+          ...more,
+          text('x1', 'Done.'),
+          end,
+        ]).rows.map(name)
+      expect(chat(untimed({}))).toEqual(['u1', 'work[]', 'x0', 'x1', 'turn1'])
+      // Its steps, its time or that it was stopped is something to say.
+      expect(chat(untimed({}), tool('t1'))).toEqual(['u1', 'work[x0,steps:2]', 'x1', 'turn1'])
+      expect(chat(untimed({ ms: 5000 }))).toEqual(['u1', 'work[x0]', 'x1', 'turn1'])
+      expect(chat(untimed({ state: 'stopped' }))).toEqual(['u1', 'work[x0]', 'x1', 'turn1'])
+    })
+
     it('shows only the line of its work where it wrote nothing', () => {
       expect(
         chatRowsOf([user('u1'), tool('t1'), text('x1', ' '), ended('stopped')]).rows.map(name),

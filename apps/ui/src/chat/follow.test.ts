@@ -7,6 +7,8 @@ import { stalls } from './reveal-clock'
 const resized = new Set<() => void>()
 /** Animation frames asked for: run by the test, one frame at a time. */
 let frames: FrameRequestCallback[] = []
+/** The number the first of them was given. */
+let first = 1
 let clock = 0
 
 beforeEach(() => {
@@ -29,9 +31,11 @@ beforeEach(() => {
   )
   vi.stubGlobal('requestAnimationFrame', (then: FrameRequestCallback) => {
     frames.push(then)
-    return frames.length
+    return first + frames.length - 1
   })
-  vi.stubGlobal('cancelAnimationFrame', () => {})
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    frames = frames.map((then, at) => (first + at === id ? () => {} : then))
+  })
 })
 
 afterEach(() => {
@@ -61,6 +65,7 @@ const layout = () => {
 }
 const frame = () => {
   const now = frames
+  first += frames.length
   frames = []
   clock += 16
   for (const then of now) then(clock)
@@ -143,6 +148,37 @@ describe('followEnd', () => {
     box.dispatchEvent(new Event('scroll'))
     size.top = 500
     box.dispatchEvent(new Event('scroll'))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    follower.stop()
+  })
+
+  it('follows again once what was opened at the end is closed', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const far: number[] = []
+    const follower = followEnd(box, inner, (px) => far.push(px))
+    follower.hold()
+    // It opens over some frames, and closes over some: the view never moves for it.
+    for (const tall of [1010, 1200, 3000]) {
+      size.tall = tall
+      layout()
+      frame()
+      frame()
+      expect(size.top).toBe(500)
+    }
+    // Text that comes in meanwhile is far below, and that is said.
+    expect(far.at(-1)).toBe(2000)
+    for (const tall of [1200, 1020, 1000]) {
+      size.tall = tall
+      layout()
+      frame()
+      expect(size.top).toBe(500)
+    }
+    frame()
+    frame()
+    expect(far.at(-1)).toBe(0)
     size.tall += 30
     layout()
     for (let i = 0; i < 60; i++) frame()

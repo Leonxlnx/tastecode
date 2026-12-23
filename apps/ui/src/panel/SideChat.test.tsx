@@ -160,17 +160,22 @@ describe('the side chat’s model', () => {
   })
 })
 
-it('says why a side chat could not be read', async () => {
+it('says that a side chat is being read, why it could not be, and that it is empty', async () => {
   const chat = { id: 's1', title: 'Aside', cwd: '', agent: 'codex', created: 0, updated: 0 }
-  await tell({
-    type: 'chat.list',
-    chats: [{ ...chat, state: 'idle', unread: false, kind: 'side' }],
-  })
+  const list = (state: 'idle' | 'running') =>
+    tell({ type: 'chat.list', chats: [{ ...chat, state, unread: false, kind: 'side' }] })
+  await list('idle')
   localStorage.setItem(
     'yolren.sidechat.out',
     JSON.stringify({ thread: 's1', draft: '', at: Date.now() }),
   )
   await act(async () => root.render(<SideChatPane active close={() => {}} windowed />))
+  const said = () => host.querySelector('.yl-side__rows')!.textContent
+  expect(said()).toBe('Reading this chat…')
+  // An agent at work says so itself.
+  await list('running')
+  expect(said()).not.toContain('Reading')
+  await list('idle')
   await tell({
     type: 'chat.history',
     chat: 's1',
@@ -179,7 +184,7 @@ it('says why a side chat could not be read', async () => {
     failed: 'The saved session file is damaged.',
   })
   // Once, with a way to try again.
-  expect(host.querySelector('.yl-side__rows')!.textContent).toBe(
-    'This chat couldn’t be readThe saved session file is damaged.Retry',
-  )
+  expect(said()).toBe('This chat couldn’t be readThe saved session file is damaged.Retry')
+  await tell({ type: 'chat.history', chat: 's1', items: [], info: { setup: {}, tasks: [] } })
+  expect(said()).toBe('No messages in this chat')
 })

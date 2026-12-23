@@ -44,7 +44,8 @@ export function readFrom(el: Element): boolean {
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
-      scroll away from it does. */
+      scroll away from it does. What was opened there closed again, the view can be back at the
+      end without a scroll: then it follows it again. */
   hold: () => void
   stop: () => void
 }
@@ -66,6 +67,9 @@ export function followEnd(
   let sent = false
   // The column got shorter under the view: the scroll event the browser sends for it is ours.
   let clamped = false
+  // Not following since `hold`, and the frame it looks in whether the view is at the end again.
+  let held = false
+  let settling = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -108,6 +112,7 @@ export function followEnd(
   const toEnd = (anyway = false) => {
     if (anyway) {
       stuck = true
+      held = false
       sent = true
     }
     if (!stuck) return
@@ -136,7 +141,16 @@ export function followEnd(
     }
     const far = end() - box.scrollTop
     stuck = far < NEAR
-    if (!stuck) walks.held = false
+    if (stuck) held = false
+    else walks.held = false
+    onFar?.(far)
+  }
+  const settle = () => {
+    const far = end() - box.scrollTop
+    if (!held || far >= NEAR) return
+    held = false
+    stuck = true
+    at = put = Math.round(box.scrollTop)
     onFar?.(far)
   }
   const onGrew = (event: Event) => {
@@ -146,7 +160,20 @@ export function followEnd(
   // above it walking to its new height, the box getting shorter because the dock grew) is
   // followed in this same frame, so the newest line is never drawn under the chat box; new text
   // at the end is glided to.
+  let bottom = end()
   const watch = new ResizeObserver(() => {
+    const was = bottom
+    bottom = end()
+    if (held) {
+      onFar?.(bottom - box.scrollTop)
+      cancelAnimationFrame(settling)
+      // Only once it stands still for a frame: following a fold that still closes, the view
+      // would go down with the end and up again.
+      if (bottom < was)
+        settling = requestAnimationFrame(() => {
+          settling = requestAnimationFrame(settle)
+        })
+    }
     if (stuck && put > end() + 0.5) {
       clamped = true
       at = put = Math.round(box.scrollTop)
@@ -180,6 +207,7 @@ export function followEnd(
     toEnd,
     hold: () => {
       stuck = false
+      held = true
       sent = false
       walks.held = false
       cancelAnimationFrame(frame)
@@ -192,6 +220,7 @@ export function followEnd(
       inner.removeEventListener(GREW, onGrew)
       box.removeEventListener('scroll', onScroll)
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(settling)
     },
   }
 }
