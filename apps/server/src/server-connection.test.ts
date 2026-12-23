@@ -152,13 +152,15 @@ vi.mock('./store.js', () => ({
     deleteThread(threadId: string, options?: { keepSessionOut?: boolean }) {
       state.handled.push(`store.deleteThread(${threadId}, ${JSON.stringify(options)})`)
     }
+    // This store's own list: an earlier test's server may still be finishing its start.
+    #importCleanUp = state.importCleanUp
     async returnHiddenImports(returned: (threadId: string) => void) {
       for (const threadId of state.hiddenImports) returned(threadId)
       await new Promise((resolve) => setTimeout(resolve, 5))
-      state.importCleanUp.push('returned')
+      this.#importCleanUp.push('returned')
     }
     async removeReplacedImports() {
-      state.importCleanUp.push('removed')
+      this.#importCleanUp.push('removed')
       return 0
     }
     close() {}
@@ -448,7 +450,7 @@ afterEach(async () => {
   state.prewarmed = 0
   state.recovered = 0
   state.hiddenImports.length = 0
-  state.importCleanUp.length = 0
+  state.importCleanUp = []
   state.historyScans.clear()
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
