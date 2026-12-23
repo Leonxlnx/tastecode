@@ -200,6 +200,7 @@ function elsewhere(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /** Commands that change nothing, whatever follows them. */
 const READS = new Set([
   'cat-file',
+  'check-ignore',
   'check-ref-format',
   'diff',
   'for-each-ref',
@@ -210,6 +211,7 @@ const READS = new Set([
   'rev-list',
   'rev-parse',
   'show',
+  'show-ref',
   'status',
 ])
 
@@ -223,6 +225,8 @@ export function onlyReads(args: readonly string[]): boolean {
   if (command === 'symbolic-ref')
     return words.length < 2 && !rest.some((arg) => arg === '-d' || arg === '--delete')
   if (command === 'remote') return words.length === 0 || words[0] === 'get-url'
+  if (command === 'worktree') return words[0] === 'list'
+  if (command === 'hash-object') return !rest.includes('-w')
   return READS.has(command)
 }
 

@@ -346,6 +346,10 @@ describe('git that hangs at its start', () => {
       ['config', '--get', 'remote.origin.url'],
       ['symbolic-ref', '-q', '--short', 'HEAD'],
       ['remote', 'get-url', 'origin'],
+      ['check-ignore', '--', 'dist'],
+      ['show-ref', '--verify', '--quiet', 'refs/heads/main'],
+      ['worktree', 'list', '--porcelain'],
+      ['hash-object', '-t', 'tree', '--stdin'],
     ])
       expect(onlyReads(args), args.join(' ')).toBe(true)
     for (const args of [
@@ -354,7 +358,9 @@ describe('git that hangs at its start', () => {
       ['symbolic-ref', '-d', 'HEAD'],
       ['remote', 'add', 'origin', 'x'],
       ['commit', '-m', 'x'],
-      ['worktree', 'list'],
+      ['worktree', 'prune'],
+      ['worktree', 'add', '--no-checkout', 'list'],
+      ['hash-object', '-w', '--stdin'],
       [],
     ])
       expect(onlyReads(args), args.join(' ')).toBe(false)
