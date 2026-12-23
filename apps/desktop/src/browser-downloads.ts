@@ -76,7 +76,8 @@ type Entry = {
   item: DownloadItemLike
   path: string
   embedder: DownloadEmbedder
-  finished: boolean
+  /** Says how it ended, once it has. */
+  finished?: () => void
 }
 
 export class BrowserDownloads {
@@ -105,22 +106,23 @@ export class BrowserDownloads {
     item.setSavePath(target)
     if (!embedder) return
     const id = randomUUID()
-    const entry: Entry = { item, path: target, embedder, finished: false }
+    const entry: Entry = { item, path: target, embedder }
     this.reserved.add(target)
     this.entries.set(id, entry)
     this.trim()
 
     const shownName = path.basename(target)
-    const report = (state: BrowserDownloadState) => {
-      if (embedder.isDestroyed()) return
-      embedder.send('harness:browserDownload', {
-        id,
-        name: shownName,
-        state,
-        received: item.getReceivedBytes(),
-        total: item.getTotalBytes(),
-      })
+    const send = (message: BrowserDownloadMessage) => {
+      if (!embedder.isDestroyed()) embedder.send('harness:browserDownload', message)
     }
+    const messageOf = (state: BrowserDownloadState): BrowserDownloadMessage => ({
+      id,
+      name: shownName,
+      state,
+      received: item.getReceivedBytes(),
+      total: item.getTotalBytes(),
+    })
+    const report = (state: BrowserDownloadState) => send(messageOf(state))
     let last = 0
     item.on('updated', (_event, state) => {
       const at = now()
@@ -129,16 +131,19 @@ export class BrowserDownloads {
       report(state)
     })
     item.on('done', (_event, state) => {
-      entry.finished = true
+      // Kept as it was: Electron's item can't be asked any more once it is done.
+      const ended = messageOf(state)
+      entry.finished = () => send(ended)
       this.reserved.delete(target)
-      report(state)
+      entry.finished()
     })
     report('progressing')
   }
 
   /**
-   * Shows a finished download in its folder, or cancels one still running. Only the window that
-   * was told about a download may act on it.
+   * Shows a finished download in its folder, or cancels one still running (a finished one says
+   * again how it ended: the window that asks missed it). Only the window that was told about a
+   * download may act on it.
    */
   act(
     id: unknown,
@@ -152,7 +157,8 @@ export class BrowserDownloads {
     const entry = this.entries.get(id)
     if (!entry || entry.embedder !== from) throw new Error('Unknown download')
     if (action === 'cancel') {
-      if (!entry.finished) entry.item.cancel()
+      if (entry.finished) entry.finished()
+      else entry.item.cancel()
       return
     }
     const exists = this.options.exists ?? existsSync

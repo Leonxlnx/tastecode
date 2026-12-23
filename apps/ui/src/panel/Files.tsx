@@ -210,7 +210,7 @@ function unsavedOver(path: string, view: FileView) {
   return undefined
 }
 
-export function FilesPane({ active, paneId }: PaneProps) {
+export function FilesPane({ active, place: paneId }: PaneProps) {
   const folder = useFolder()
   const root = folder.path
   const [tree, setTree] = useState<Record<string, Listing>>({})

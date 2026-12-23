@@ -1,5 +1,6 @@
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { agentLoadFailed } from './agent-browser-answer.js'
+import { takeAgentDialogs, type AgentDialog } from './agent-browser-dialogs.js'
 import { browserGuestUrl, isAgentSessionGuest, setAgentDrivenGuest } from './embedded-browser.js'
 
 /**
@@ -115,13 +116,19 @@ export function handleAgentBrowserIpc(
   })
 }
 
+/** The boxes the page showed since the last answer, if any. */
+function dialogsOf(guest: Guest): { dialogs?: AgentDialog[] } {
+  const dialogs = takeAgentDialogs(guest)
+  return dialogs.length ? { dialogs } : {}
+}
+
 /** Runs one checked act on the agent's page. */
 export async function runAgentAct(guest: Guest, act: AgentBrowserAct): Promise<unknown> {
   switch (act.kind) {
     case 'page':
-      return { url: guest.getURL(), title: guest.getTitle() }
+      return { url: guest.getURL(), title: guest.getTitle(), ...dialogsOf(guest) }
     case 'settled':
-      return settledPage(guest)
+      return { ...(await settledPage(guest)), ...dialogsOf(guest) }
     case 'script':
       return guest.executeJavaScript(act.code)
     case 'isolated':

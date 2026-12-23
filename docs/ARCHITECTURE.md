@@ -320,6 +320,15 @@ change and a protocol round trip for data no other client reads; and Chromium's 
 guest partition, which Electron exposes only as each guest's back and forward list, gone with
 the tab.
 
+**The user's page is never taken away without a word** _(2026-12-23)._ An agent works in a Browser
+tab of its own beside the user's; a link of a chat opens in the user's tab. What main refuses, or
+turns into a download, it says to the window that shows the page (`browser-page-notice.ts`), and so
+does a page with unsaved changes: the question is drawn by the window, because a native box would
+stop every window. A page may write to the clipboard or fill the app's window only right after a
+click or key press on it. A page of the chat's folder keeps its opaque origin, so it gets
+`localStorage` in memory instead of `allow-same-origin`, which would let it read its folder. Its
+address rests while the tab shows the web and works again only for that tab's own way back.
+
 ### Desktop update assets
 
 The desktop updater finds releases in `Leonxlnx/tastecode` through the public release Atom
@@ -1413,3 +1422,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |
 | 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
 | 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
+| 2026-12-23 | Gave the agent's Browser tab a place beside the user's, and had main tell the window what a Browser page was refused, downloaded or would lose.                                                                                                                                                           |

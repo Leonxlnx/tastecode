@@ -28,7 +28,7 @@ import {
   TasksIcon,
   TerminalIcon,
 } from './icons'
-import { useAgentBrowserPanel } from './panel/AgentBrowser'
+import { browserHolds, useAgentBrowserPanel, type BrowserHolds } from './panel/AgentBrowser'
 import { paneKey } from './panel/leave'
 import { serverDevices, useDevicesPanel } from './panel/server-devices'
 import { reducedMotion } from './pages/motion'
@@ -58,14 +58,15 @@ const RunsPane = lazy(() => import('./panel/Runs').then((m) => ({ default: m.Run
 const MAC = navigator.userAgent.includes('Mac')
 
 /** What every tool is given: whether it's the one up in an open panel, a way to close its
-    own tab (the side chat's pop out), and one to open another tool by its id (Info's
-    Review changes). */
+    own tab (the side chat's pop out), one to open another tool by its id (Info's
+    Review changes), and which tab of the panel it is. */
 export type PaneProps = {
   active: boolean
   close?: () => void
   open?: (tool: string) => void
-  /** Its own tab, by which it is asked before that closes (panel/leave.ts). */
-  paneId?: string
+  /** By it the Browser says what it has (panel/AgentBrowser.ts), and a tab is asked before it
+      closes (panel/leave.ts). */
+  place?: string
 }
 
 type Keys = { key: string; shift?: boolean } | { code: string; fallback: string }
@@ -202,6 +203,31 @@ export function tabForTool(tabs: TabId[], tool: PaneId, another: boolean): TabId
     if (!tabs.includes(tab)) return tab
   }
 }
+
+const browsersOf = (tabs: TabId[]) => tabs.filter((tab) => toolOfTab(tab) === 'browser')
+
+/**
+ * The Browser an agent's command is for: the one with its page (the one up first). A command
+ * that opens a page also takes an empty Browser, or a new one; never one the user has a page in.
+ */
+export function agentTab(
+  tabs: TabId[],
+  pane: TabId | null,
+  opens: boolean,
+  holds: (tab: TabId) => BrowserHolds,
+): TabId | null {
+  const all = browsersOf(tabs)
+  const browsers = pane && all.includes(pane) ? [pane, ...all] : all
+  const own = browsers.find((tab) => holds(tab) === 'agent')
+  if (own || !opens) return own ?? null
+  return (
+    browsers.find((tab) => holds(tab) === 'nothing') ?? tabForTool(tabs, 'browser', all.length > 0)
+  )
+}
+
+/** The Browser a chat's link opens in: the first one, but not the one the agent has. */
+export const linkTab = (tabs: TabId[], holds: (tab: TabId) => BrowserHolds): TabId =>
+  browsersOf(tabs).find((tab) => holds(tab) !== 'agent') ?? tabForTool(tabs, 'browser', true)
 
 let layout: { get(code: string): string | undefined } | null = null
 const layoutListeners = new Set<() => void>()
@@ -375,13 +401,20 @@ export function RightPanel({
   tabs: TabId[]
   pane: TabId | null
   onPane: (tab: TabId) => void
-  onOpen: (tool: PaneId, another?: boolean) => void
+  /** `tab`: which one of the tool's tabs, when it isn't the first. */
+  onOpen: (tool: PaneId, another?: boolean, tab?: TabId) => void
   onClose: (tab: TabId) => void
   onMove: (tab: TabId, to: number) => void
 }) {
   useKeyboardLabels()
-  useAgentBrowserPanel(onOpen)
-  usePanelAsks(onOpen)
+  const holds = (tab: TabId) => browserHolds(paneKey(owner, tab))
+  useAgentBrowserPanel((opens) => {
+    const tab = agentTab(tabs, pane, opens, holds)
+    if (!tab) return null
+    onOpen('browser', false, tab)
+    return paneKey(owner, tab)
+  })
+  usePanelAsks((tool) => onOpen(tool, false, tool === 'browser' ? linkTab(tabs, holds) : undefined))
   useDevicesPanel(onOpen)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
   const plus = useRef<HTMLButtonElement>(null)
@@ -620,11 +653,11 @@ export function RightPanel({
                   <Suspense fallback={null}>
                     <Pane
                       active={open && on}
-                      paneId={key}
                       close={() => onClose(tab)}
                       open={(tool) => {
                         if (isTool(tool)) onOpen(tool)
                       }}
+                      place={key}
                     />
                   </Suspense>
                 </section>

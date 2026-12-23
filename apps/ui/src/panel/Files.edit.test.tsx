@@ -97,7 +97,7 @@ let place: HTMLDivElement
 const settle = (ms = 0) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)))
 function Panel() {
   usePanelAsks(() => {})
-  return <FilesPane active paneId="t1 files" />
+  return <FilesPane active place="t1 files" />
 }
 const draw = async () => {
   await act(async () => root.render(<Panel />))

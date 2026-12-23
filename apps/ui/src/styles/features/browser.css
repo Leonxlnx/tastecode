@@ -48,6 +48,18 @@
   color: var(--nd-text);
 }
 
+/* A line about the page (features/browser/BrowserTools.tsx, PageBar): its buttons stand together
+   at the end, and words too long for a narrow panel are cut before them. */
+.f-browser-agent__stop + .f-browser-agent__stop {
+  margin-left: 0;
+}
+
+.f-browser-agent[data-page] .f-browser-agent__words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- Notes on the page (features/browser/PageNotes.tsx) ----------
    A layer over the page while notes are taken: it takes the pointer, so the page under it
    gets no clicks. The element under the pointer gets a thin outline in the window's

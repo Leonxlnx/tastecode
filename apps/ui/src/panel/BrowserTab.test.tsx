@@ -372,4 +372,15 @@ describe('Open in a tab on the panel’s Browser', () => {
     expect(span?.hasAttribute('data-shown')).toBe(false)
     expect(span?.hasAttribute('inert')).toBe(true)
   })
+
+  it('is not offered for a file of the chat’s folder, whose address only this view can show', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('http://127.0.0.1:4941/page')
+    const offered = () => !button('Open in a tab')!.parentElement!.hasAttribute('inert')
+    expect(offered()).toBe(true)
+    await fire('did-navigate', { url: `syntax-page://${'a'.repeat(32)}/report.html` })
+    expect(offered()).toBe(false)
+    await fire('did-navigate', { url: 'http://127.0.0.1:4941/page' })
+    expect(offered()).toBe(true)
+  })
 })

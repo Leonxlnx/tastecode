@@ -358,6 +358,65 @@ describe('closing the tab in front with its key', () => {
     )
   })
 })
+
+describe('the close key with the panel’s Browser up', () => {
+  const panelBrowser = () => host.querySelector('.yl-panel .stub-browser')
+  const open = async () => {
+    await start()
+    await press('t')
+    await press('b', { shiftKey: true })
+    await vi.waitFor(() => expect(panelBrowser()).toBeTruthy())
+  }
+
+  it('closes it, not the chat’s tab, when what had the focus in it is gone', async () => {
+    await open()
+    const field = panelBrowser()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      field.blur()
+    })
+    expect(document.activeElement).toBe(document.body)
+    await press('w')
+    expect(panelBrowser()).toBeNull()
+    expect(labels()).toEqual(['New chat', 'New chat'])
+  })
+
+  it('closes the chat’s tab once the user is back in the chat', async () => {
+    await open()
+    await act(async () => {
+      panelBrowser()!.querySelector('input')!.focus()
+      ;(document.activeElement as HTMLElement).blur()
+      host
+        .querySelector('.yl-page[data-on]')!
+        .dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    })
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+  })
+
+  it.each([
+    ['the focus fell to the body', true],
+    ['the hidden tool still holds the focus', false],
+  ])('closes the tab switched to by key, not its panel’s tool, when %s', async (_name, blurred) => {
+    await open()
+    await press('Tab')
+    await press('b', { shiftKey: true })
+    const shown = () => host.querySelector('.yl-panel .yl-pane[data-on] .stub-browser')
+    await vi.waitFor(() => expect(shown()).toBeTruthy())
+    const field = shown()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      if (blurred) field.blur()
+    })
+    await press('Tab')
+    expect(document.querySelectorAll('.yl-panel .yl-ptab[data-on]')).toHaveLength(1)
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    // The tab left behind still has its tool: the key closed no tool.
+    expect(shown()).toBeTruthy()
+  })
+})
+
 describe('a Browser tab among the others', () => {
   it('takes its title from its page and saves its address', async () => {
     await start()
