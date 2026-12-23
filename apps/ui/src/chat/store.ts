@@ -189,6 +189,9 @@ export async function testNotification() {
 }
 
 function notify(was: ChatSummary[], now: ChatSummary[]) {
+  // The popped-out side chat holds the same list: the main window says it, once, and knows
+  // whether you are looking at it.
+  if (location.hash.startsWith('#side-chat')) return
   if (!state.known || document.hasFocus()) return
   const level = notifyLevel()
   if (level === 'off') return
@@ -425,6 +428,17 @@ function letGo() {
     send({ type: 'chat.close', chat: id })
   }
   set({ open })
+}
+
+/** The server kept stopping with this chat in front (NewDesign): it is let go of whatever is under
+    way in it, and read again only when it is opened again. */
+export function leaveCrashedChat(id: string) {
+  outOfSight.delete(id)
+  away.delete(id)
+  closed.add(id)
+  const { [id]: _left, ...open } = state.open
+  set({ open })
+  send({ type: 'chat.close', chat: id, crashed: true })
 }
 
 /** Counts a view of a chat until the answer is called. */

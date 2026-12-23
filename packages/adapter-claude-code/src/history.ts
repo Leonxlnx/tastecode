@@ -5,7 +5,6 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import type {
   ApprovalMode,
   DomainEvent,
@@ -810,6 +809,9 @@ async function conversation(
       if (visible(row) && !row.isCompactSummary) result.push(row)
     }
   }
+  // Loaded by the first read, in the thread that reads: listing saved chats needs none of its
+  // megabyte, which held the server while a start loaded it.
+  const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk')
   await collect(rows.length)
   return result
 }

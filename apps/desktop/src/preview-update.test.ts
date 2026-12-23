@@ -87,6 +87,7 @@ function provider(options: {
   previewFetch: ReleaseFetch
   edition: 'dev' | 'release'
   token?: string | undefined
+  platform?: 'darwin' | 'win32'
 }) {
   const readToken = vi.fn(async () => options.token)
   const preview = previewFeedFor(options.edition, readToken)
@@ -98,7 +99,10 @@ function provider(options: {
       ...(preview ? { preview } : {}),
     },
     { currentVersion: new SemVer(options.installed) } as AppUpdater,
-    { platform: 'win32', isUseMultipleRangeRequest: false } as unknown as ProviderRuntimeOptions,
+    {
+      platform: options.platform ?? 'win32',
+      isUseMultipleRangeRequest: false,
+    } as unknown as ProviderRuntimeOptions,
   )
   return { instance, readToken }
 }
@@ -253,6 +257,79 @@ describe('the private preview channel', () => {
     })
     expect((await instance.getLatestVersion()).version).toBe('0.5.1')
     expect(authorizedUrls(pub)).toEqual([])
+  })
+
+  it.each([
+    [
+      'the connection failed',
+      () => {
+        throw new TypeError(`fetch failed for Bearer ${TOKEN}`)
+      },
+      'GitHub could not be reached to check for updates.',
+    ],
+    [
+      'GitHub had an outage',
+      () => new Response('', { status: 502 }),
+      'GitHub answered the update check with HTTP 502.',
+    ],
+    [
+      'GitHub limits this account',
+      () => new Response('', { status: 403, headers: { 'retry-after': '120' } }),
+      /GitHub is limiting update checks/,
+    ],
+    [
+      'the answer was cut off',
+      () => new Response('[{"tag_name":'),
+      'GitHub returned an invalid release list.',
+    ],
+  ])('does not say "up to date" when %s', async (_case, answer, message) => {
+    const pub = publicFetch()
+    const { instance } = provider({
+      installed: '0.6.1',
+      fetch: pub,
+      previewFetch: privateFetch(answer),
+      edition: 'dev',
+      token: TOKEN,
+    })
+    const failure = await instance.getLatestVersion().then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    )
+    expect(failure?.message).toMatch(message)
+    expect(String(failure?.stack) + String(failure?.cause)).not.toContain(TOKEN)
+  })
+
+  it('passes over a preview build that is not for this computer', async () => {
+    const mac = `mac-${process.arch}`
+    const both = previewRelease('0.6.2')
+    const name = `TasteCode-0.6.2-${mac}.dmg`
+    both.assets.push({
+      ...both.assets[0]!,
+      name,
+      browser_download_url: `https://github.com/${PREVIEW}/releases/download/v0.6.2/${name}`,
+    })
+    const ask = async (releases: unknown[], installed: string) => {
+      const pub = publicFetch()
+      const { instance } = provider({
+        installed,
+        fetch: pub,
+        previewFetch: privateFetch(() => Response.json(releases)),
+        edition: 'dev',
+        token: TOKEN,
+        platform: 'darwin',
+      })
+      return { info: await instance.getLatestVersion(), pub }
+    }
+    // 0.6.3 has a Windows installer only.
+    const older = await ask([previewRelease('0.6.3'), both], '0.6.1')
+    expect(older.info).toMatchObject({ version: '0.6.2', asset: { name } })
+    expect(older.pub).not.toHaveBeenCalled()
+    // The Mac that has 0.6.2 is up to date.
+    expect((await ask([previewRelease('0.6.3'), both], '0.6.2')).info.version).toBe('0.6.2')
+    // None at all: the public feed decides, instead of an error at every check.
+    const none = await ask([previewRelease('0.6.3')], '0.6.1')
+    expect(none.info.version).toBe('0.6.1')
+    expect(none.pub).toHaveBeenCalled()
   })
 
   it('never asks gh or the private feed in a release build', async () => {

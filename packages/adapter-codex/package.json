@@ -24,6 +24,10 @@
       "types": "./dist/voice.d.ts",
       "default": "./dist/voice.js"
     },
+    "./history": {
+      "types": "./dist/history.d.ts",
+      "default": "./dist/history.js"
+    },
     "./updates": {
       "types": "./dist/updates.d.ts",
       "default": "./dist/updates.js"

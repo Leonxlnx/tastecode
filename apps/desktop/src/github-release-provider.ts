@@ -57,6 +57,13 @@ export class UpdateCheckDeferredError extends Error {
   }
 }
 
+/** The private feed was asked and gave no answer; `reason` is what the person may read. */
+class PreviewFeedUnansweredError extends Error {
+  constructor(readonly reason: Error) {
+    super(reason.message)
+  }
+}
+
 // GitHub's rate limit windows last an hour at most.
 const MAX_DEFERRAL = 60 * 60 * 1000
 
@@ -105,14 +112,56 @@ export function newerTags(tags: string[], current: string): string[] {
   return [...newer.keys()].sort(rcompare).map((version) => newer.get(version)!)
 }
 
-export function selectLatestRelease(rows: unknown[]): Release {
-  const releases = rows
+/** Published releases of the app, highest version first. */
+function publishedReleases(rows: unknown[]): Release[] {
+  return rows
     .map((row) => releaseSchema.parse(row))
     .filter((release) => !release.draft && release.published_at && versionFromTag(release.tag_name))
-  releases.sort((a, b) => rcompare(versionFromTag(a.tag_name)!, versionFromTag(b.tag_name)!))
-  const latest = releases[0]
+    .sort((a, b) => rcompare(versionFromTag(a.tag_name)!, versionFromTag(b.tag_name)!))
+}
+
+export function selectLatestRelease(rows: unknown[]): Release {
+  const latest = publishedReleases(rows)[0]
   if (!latest) throw new Error(`No published ${PRODUCT_NAME} release is available.`)
   return latest
+}
+
+/** The installer of one version for one computer, as the release build names it. */
+function installerName(version: string, platform: string, arch: string): string {
+  const target = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : undefined
+  if (!target) throw new Error('App updates are supported on Windows and macOS.')
+  return `TasteCode-${version}-${target}-${arch}.${target === 'mac' ? 'dmg' : 'exe'}`
+}
+
+function hasAsset(release: Release, matches: (name: string) => boolean): boolean {
+  return release.assets.some(
+    (asset) =>
+      typeof asset === 'object' &&
+      asset !== null &&
+      'name' in asset &&
+      typeof asset.name === 'string' &&
+      matches(asset.name),
+  )
+}
+
+/**
+ * The newest preview release for this computer. The team often builds for one system first, so
+ * a release that carries only another system's installer is passed over. Undefined when none has
+ * one for this computer. A newest release without any installer is broken, not passed over.
+ */
+function latestPreviewFor(rows: unknown[], platform: string, arch: string): Release | undefined {
+  const releases = publishedReleases(rows)
+  const own = releases.find((release) =>
+    hasAsset(
+      release,
+      (name) => name === installerName(versionFromTag(release.tag_name)!, platform, arch),
+    ),
+  )
+  const newest = releases[0]
+  if (own || !newest) return own
+  return hasAsset(newest, (name) => /-(?:mac|win)-\w+\.(?:dmg|exe)$/.test(name))
+    ? undefined
+    : newest
 }
 
 export function releaseUpdateInfo(
@@ -123,10 +172,7 @@ export function releaseUpdateInfo(
 ): AssetUpdateInfo {
   const version = versionFromTag(release.tag_name)
   if (!version || !release.published_at) throw new Error('Invalid release version or date.')
-  const target = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : undefined
-  if (!target) throw new Error('App updates are supported on Windows and macOS.')
-  const extension = target === 'mac' ? 'dmg' : 'exe'
-  const name = `TasteCode-${version}-${target}-${arch}.${extension}`
+  const name = installerName(version, platform, arch)
   const matches = release.assets.filter(
     (asset) =>
       typeof asset === 'object' && asset !== null && 'name' in asset && asset.name === name,
@@ -245,14 +291,26 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
   }
 
   async getLatestVersion(): Promise<UpdateInfo> {
-    return (await this.previewLatest()) ?? this.publicLatest()
+    let missed: unknown
+    const preview = await this.previewLatest().catch((error: unknown) => {
+      if (!(error instanceof PreviewFeedUnansweredError)) throw error
+      missed = error.reason
+      return undefined
+    })
+    if (preview) return preview
+    const latest = await this.publicLatest()
+    // The feed this build follows did not answer, so nobody can say that it is up to date.
+    // Saying so would also throw away a download that waits to be installed.
+    if (missed !== undefined && !gt(latest.version, this.installed.currentVersion.version))
+      throw missed
+    return latest
   }
 
   /**
    * The private feed's answer, or undefined when this build has no preview
-   * feed, no token came back, or the feed did not answer with a release. Once
-   * it has answered, its newest release decides alone: a preview build never
-   * "updates" to an older public release.
+   * feed, no token came back, the token may not read it, or it has nothing for
+   * this computer. Once it has answered, its newest release decides alone: a
+   * preview build never "updates" to an older public release.
    */
   private async previewLatest(): Promise<UpdateInfo | undefined> {
     this.#previewToken = undefined
@@ -262,12 +320,13 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
     if (!token) return undefined
     const rows = await this.previewReleases(feed.repository, token)
     if (!rows) return undefined
-    let latest: Release
+    let latest: Release | undefined
     try {
-      latest = selectLatestRelease(rows)
+      latest = latestPreviewFor(rows, this.platform, process.arch)
     } catch {
       return undefined
     }
+    if (!latest) return undefined
     const current = this.installed.currentVersion.version
     const version = versionFromTag(latest.tag_name)!
     if (!gt(version, current))
@@ -287,7 +346,7 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
     return preview
   }
 
-  /** Every release row of the private repository, or undefined for any failure. */
+  /** Every release row of the private repository, or undefined for a token that may not read it. */
   private async previewReleases(repository: string, token: string): Promise<unknown[] | undefined> {
     const rows: unknown[] = []
     for (let page = 1; page <= 10; page++) {
@@ -306,14 +365,24 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
           },
         )
       } catch {
-        return undefined
+        // The cause stays out: nothing from a request that carried the token travels on.
+        throw new PreviewFeedUnansweredError(
+          new Error('GitHub could not be reached to check for updates.'),
+        )
       }
       if (!response.ok) {
+        const retryAt = deferredUntil(response)
         await response.body?.cancel().catch(() => {})
-        return undefined
+        if (retryAt !== undefined)
+          throw new PreviewFeedUnansweredError(new UpdateCheckDeferredError(retryAt))
+        if (response.status < 500) return undefined
+        throw new PreviewFeedUnansweredError(
+          new Error(`GitHub answered the update check with HTTP ${response.status}.`),
+        )
       }
       const pageRows: unknown = await response.json().catch(() => undefined)
-      if (!Array.isArray(pageRows)) return undefined
+      if (!Array.isArray(pageRows))
+        throw new PreviewFeedUnansweredError(new Error('GitHub returned an invalid release list.'))
       rows.push(...pageRows)
       if (pageRows.length < 100) return rows
     }

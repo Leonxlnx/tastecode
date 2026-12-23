@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   closeTab,
   goTo,
   inView,
+  leaveChat,
+  leftChatOut,
   loadPages,
   moveTab,
   openTab,
@@ -177,6 +179,48 @@ describe('what a New chat tab keeps its unsent words under', () => {
     const [first, second] = drafts(loadPages())
     expect(first).toBe('')
     expect(second).toMatch(/^new:/)
+  })
+})
+
+describe('the top tabs after repeated crashes', () => {
+  const shell = window as unknown as { harness?: { crashedRepeatedly: boolean } }
+  afterEach(() => {
+    delete shell.harness
+  })
+
+  it('put New chat in front instead of the chat that was up, and keep its tab', () => {
+    localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
+    shell.harness = { crashedRepeatedly: true }
+    const pages = loadPages()
+    expect(pageOn(pages)).toBe('new-chat')
+    expect(pagesOf(pages)).toEqual(['chat:a', 'new-chat'])
+    expect(leftChatOut()).toBe(true)
+  })
+
+  it('come back as they were when another page was up, or after a single crash', () => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ tabs: [{ page: 'chat:a' }, { page: 'settings' }], on: 1 }),
+    )
+    shell.harness = { crashedRepeatedly: true }
+    expect(pageOn(loadPages())).toBe('settings')
+    expect(leftChatOut()).toBe(false)
+
+    localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
+    delete shell.harness
+    expect(pageOn(loadPages())).toBe('chat:a')
+    expect(leftChatOut()).toBe(false)
+  })
+
+  it('do the same with the window up, and only when a chat is in front', () => {
+    const pages = openTab(openTab(loadPages(), 'settings', true), 'chat:a', true)
+    const left = leaveChat(pages)
+    expect(pageOn(left)).toBe('new-chat')
+    expect(pagesOf(left)).toEqual(pagesOf(pages))
+    // Left once, it changes nothing more; nor with any other page up.
+    expect(leaveChat(left)).toBe(left)
+    const other = goTo(pages, 'settings')
+    expect(leaveChat(other)).toBe(other)
   })
 })
 

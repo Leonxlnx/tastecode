@@ -23,6 +23,8 @@ export type UpdateState = {
   version?: string
   progress?: number
   error?: string
+  /** With `ready`: this version was being installed when the app last ended, and is not here. */
+  installFailed?: boolean
 }
 
 /** What a chat is doing, as the shell's notifications care (apps/desktop/src/chat-attention.ts). */
@@ -38,6 +40,10 @@ type Off = () => void
 /** The calls this interface makes, each one possibly missing. */
 export type ShellBridge = {
   isDesktop?: true
+  /** The app kept crashing with the last chat open: this page starts without it. */
+  crashedRepeatedly?: boolean
+  /** The server kept crashing while this page was up. */
+  onCrashedRepeatedly?: (listener: () => void) => Off
   getUpdateState?: () => Promise<UpdateState>
   checkForUpdates?: () => Promise<UpdateState>
   installUpdate?: () => Promise<boolean>

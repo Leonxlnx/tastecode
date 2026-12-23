@@ -120,8 +120,10 @@ export type ClientMessage =
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
-  /** The window let go of a chat out of sight: `chat.open` reads it again. */
-  | { type: 'chat.close'; chat: string }
+  /** The window let go of a chat out of sight: `chat.open` reads it again. With `crashed` (the
+      server kept stopping while it was in front) nothing else does, also with a turn under way
+      in it: not the reconnect either. */
+  | { type: 'chat.close'; chat: string; crashed?: true }
   /** A row whose text came shortened (`more`) is opened: it's answered with the row again,
       whole. With `file`, `item` is a turn's line and one of its files is opened: every step of
       the turn that changed the file. */
