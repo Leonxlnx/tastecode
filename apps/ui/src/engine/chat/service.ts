@@ -22,7 +22,7 @@ import type {
   ChatSummary,
   ChatWhere,
 } from '@yolren/contracts'
-import { CREATIFY_PATH } from '@yolren/contracts'
+import { CREATIFY_MESSAGE_PREFIX, CREATIFY_PATH } from '@yolren/contracts'
 import {
   ATTACHED_FILES_HEADING,
   isIndeterminate,
@@ -1068,7 +1068,14 @@ export function createChatService(deps: {
                   ? { thumb: part.image.thumb }
                   : {}),
               }
-            : { file: part.file.name, ...(part.file.path ? { path: part.file.path } : {}) },
+            : {
+                file: part.file.name,
+                ...(part.file.path
+                  ? { path: part.file.path }
+                  : part.file.text
+                    ? { pasted: part.file.text }
+                    : {}),
+              },
       )
 
   const titleOf = (parts: ChatPart[]) =>
@@ -1506,7 +1513,9 @@ export function createChatService(deps: {
     }
     // The server reads what the user asked for out of their messages, not out of these words.
     const passedOn = parts.some((part) => 'text' in part && part.passedOn)
-    const id = `${passedOn ? PASSED_ON_PREFIX : 'local:'}${crypto.randomUUID()}`
+    const creatify = parts.some((part) => 'file' in part && part.file.path === CREATIFY_PATH)
+    const kind = passedOn ? PASSED_ON_PREFIX : creatify ? CREATIFY_MESSAGE_PREFIX : 'local:'
+    const id = `${kind}${crypto.randomUUID()}`
     const target = chat
     // Sent again in a chat whose start failed: it starts anew, and the list says so.
     const again = fresh.get(target.ui)

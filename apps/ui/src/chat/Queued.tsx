@@ -21,6 +21,7 @@
  */
 import { useRef, useState, useSyncExternalStore } from 'react'
 import type { ChatItem, ChatPart } from '@yolren/contracts'
+import { IMAGE_NOT_ATTACHED } from '../engine/chat/words'
 import { handedBack } from '../features/answers/drafts'
 import { host, request } from '../host'
 import { PencilIcon, SendIcon } from '../icons'
@@ -154,10 +155,12 @@ export async function unqueue(chat: string, item: string): Promise<boolean> {
   return ok
 }
 
-/** Whether Edit can put all of a waiting message back in the box: its words, and its
-    pictures and files by where they are. One known by its name only can't go back. */
+/** Whether Edit can put all of a waiting message back in the box: its words, its pictures and
+    files by where they are, and a pasted one by its text. One known by its name only can't. */
 export const editable = (item: Said) =>
-  item.parts.every((part) => 'text' in part || Boolean(part.path))
+  item.parts.every(
+    (part) => 'text' in part || Boolean(part.path) || ('file' in part && part.pasted !== undefined),
+  )
 
 /** A message's parts as they are sent (and as the box takes a message handed back,
     DraftBack.tsx): each picture read from where it was saved, or, where it can't be read, by
@@ -167,11 +170,20 @@ export async function draftOf(chat: string, item: Said): Promise<ChatPart[]> {
     item.parts.map(async (part): Promise<ChatPart> => {
       if ('text' in part) return { text: part.text }
       if (!('image' in part))
-        return { file: { name: part.file, ...(part.path ? { path: part.path } : {}) } }
-      const url = part.path ? await pictureOf(chat, part.path) : null
+        return {
+          file: {
+            name: part.file,
+            ...(part.path ? { path: part.path } : {}),
+            ...(part.pasted === undefined ? {} : { text: part.pasted }),
+          },
+        }
+      // Without a path it is all there is of it (a chat from another app), or it never went:
+      // then its agent takes no pictures, and the message says that again.
+      const url = part.path ? await pictureOf(chat, part.path).catch(() => null) : part.thumb
       const data = url ? /^data:([^;,]+);base64,(.*)$/.exec(url) : null
       if (data) return { image: { name: part.image, mime: data[1]!, data: data[2]! } }
-      return { file: { name: part.image, ...(part.path ? { path: part.path } : {}) } }
+      if (!part.path) return { text: ` [${part.image}] ${IMAGE_NOT_ATTACHED} ` }
+      return { file: { name: part.image, path: part.path } }
     }),
   )
 }

@@ -1,17 +1,25 @@
 /**
  * What Try again does under a turn that failed. An agent that never got to work (its session
  * didn't start, its service refused) has not seen your message or did nothing about it: it gets
- * the same message again, with what was attached. Where the agent can go back, it goes back to
- * before it, so the message isn't there twice. Once it had begun, it is asked in a few words to
- * go on from there: sent whole again, the message would have it start over.
+ * the same message again, with what was attached and with Creatify if it was on. Where the agent
+ * can go back, it goes back to before it, so the message isn't there twice. Once it had begun, it
+ * is asked in a few words to go on from there: sent whole again, the message would have it start
+ * over.
  */
-import type { ChatInfo, ChatItem } from '@yolren/contracts'
-import { draftOf, editable } from './Queued'
+import {
+  CREATIFY_MESSAGE_PREFIX,
+  type ChatInfo,
+  type ChatItem,
+  type ChatPart,
+} from '@yolren/contracts'
+import { PASSED_ON_PREFIX } from '../engine/core/dev'
+import { withCreatify } from '../features/composer/creatify'
+import { draftOf } from './Queued'
 import { sendMessage } from './store'
 
 export const TRY_AGAIN = 'Try that again.'
 
-type Said = Extract<ChatItem, { kind: 'user' }>
+export type Said = Extract<ChatItem, { kind: 'user' }>
 
 /** Your messages of the failed turn that ended with the item `turn`, if the agent said and did
     nothing in it. */
@@ -28,17 +36,31 @@ export function unanswered(items: ChatItem[], turn: string): Said[] {
   return mine
 }
 
+/** Messages of yours as they were sent, for sending them again as one. */
+export async function asSent(chat: string, messages: Said[]): Promise<ChatPart[]> {
+  const each = await Promise.all(messages.map((item) => draftOf(chat, item)))
+  const parts = each.flatMap((one, n) => (n > 0 ? [{ text: '\n\n' }, ...one] : one))
+  const sentAs = (prefix: string) => messages.some((item) => item.id.startsWith(prefix))
+  // A log you sent on is no wish of yours the second time either.
+  const said = sentAs(PASSED_ON_PREFIX)
+    ? parts.map((part) => ('text' in part ? { ...part, passedOn: true as const } : part))
+    : parts
+  return sentAs(CREATIFY_MESSAGE_PREFIX) ? withCreatify(said) : said
+}
+
+/** Chats whose message is being put together: a second press meanwhile sends nothing. */
+const underWay = new Set<string>()
+
 export async function tryAgain(chat: string, items: ChatItem[], turn: string, info: ChatInfo) {
   const mine = unanswered(items, turn)
-  if (mine.length === 0 || !mine.every(editable))
-    return void sendMessage(chat, [{ text: TRY_AGAIN }], info.setup)
-  const parts = await Promise.all(mine.map((item) => draftOf(chat, item)))
-  const back = info.can?.edit !== false && mine.length === 1 ? mine[0]!.id : undefined
-  sendMessage(
-    chat,
-    parts.flatMap((one, n) => (n > 0 ? [{ text: '\n\n' }, ...one] : one)),
-    info.setup,
-    undefined,
-    back,
-  )
+  if (mine.length === 0) return void sendMessage(chat, [{ text: TRY_AGAIN }], info.setup)
+  if (underWay.has(chat)) return
+  underWay.add(chat)
+  try {
+    const parts = await asSent(chat, mine)
+    const back = info.can?.edit !== false && mine.length === 1 ? mine[0]!.id : undefined
+    sendMessage(chat, parts, info.setup, undefined, back)
+  } finally {
+    underWay.delete(chat)
+  }
 }

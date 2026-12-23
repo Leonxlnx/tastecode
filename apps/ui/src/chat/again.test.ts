@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
-import type { ChatInfo, ChatItem } from '@yolren/contracts'
+import {
+  CREATIFY_MESSAGE_PREFIX,
+  CREATIFY_PATH,
+  type ChatInfo,
+  type ChatItem,
+} from '@yolren/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const request = vi.hoisted(() => vi.fn())
 vi.mock('../host', () => ({
   host: { available: false, engine: false, send: () => {}, on: () => () => {} },
-  request: vi.fn(),
+  request,
 }))
 const sendMessage = vi.hoisted(() => vi.fn())
 vi.mock('./store', async (actual) => ({
@@ -12,6 +18,7 @@ vi.mock('./store', async (actual) => ({
   sendMessage,
 }))
 
+const { PASSED_ON_PREFIX } = await import('../engine/core/dev')
 const { TRY_AGAIN, tryAgain } = await import('./again')
 
 const info = (can: Partial<NonNullable<ChatInfo['can']>> = {}) =>
@@ -58,14 +65,61 @@ describe('Try again under a failed turn', () => {
     expect(sendMessage.mock.lastCall?.[4]).toBeUndefined()
   })
 
-  it('asks in a few words once the agent had begun, or what was attached is not known', async () => {
+  it('asks in a few words once the agent had begun', async () => {
     const again = ['c1', [{ text: TRY_AGAIN }], { agent: 'codex' }]
     await tryAgain('c1', [user('u1', { text: 'Go' }), words, failed('t1')], 't1', info())
     expect(sendMessage).toHaveBeenLastCalledWith(...again)
-    const pasted = user('u1', { file: 'notes.txt' }, { text: 'Go' })
-    await tryAgain('c1', [pasted, failed('t1')], 't1', info())
-    expect(sendMessage).toHaveBeenLastCalledWith(...again)
     await tryAgain('c1', [failed('t1')], 't1', info())
     expect(sendMessage).toHaveBeenLastCalledWith(...again)
+  })
+
+  const resent = async (message: ChatItem) => {
+    await tryAgain('c1', [message, failed('t1')], 't1', info())
+    return sendMessage.mock.lastCall?.[1]
+  }
+
+  it('sends a file that was pasted in with its text', async () => {
+    expect(await resent(user('u1', { text: 'Go' }, { file: 'notes.txt', pasted: 'a\nb' }))).toEqual(
+      [{ text: 'Go' }, { file: { name: 'notes.txt', text: 'a\nb' } }],
+    )
+    // One that could not go the first time says so again.
+    expect(await resent(user('u1', { text: 'Go' }, { file: 'big.bin' }))).toEqual([
+      { text: 'Go' },
+      { file: { name: 'big.bin' } },
+    ])
+  })
+
+  it('sends a picture the agent did not take as the words it went as', async () => {
+    expect(await resent(user('u1', { text: 'Look' }, { image: 'a.png' }))).toEqual([
+      { text: 'Look' },
+      { text: ' [a.png] (not attached: this agent takes no images here) ' },
+    ])
+  })
+
+  it('has Creatify on again when it was, whatever the box says now', async () => {
+    expect(await resent(user(`${CREATIFY_MESSAGE_PREFIX}1`, { text: 'A poster' }))).toEqual([
+      { text: 'A poster' },
+      { file: { name: 'Creatify', path: CREATIFY_PATH } },
+    ])
+  })
+
+  it('keeps a log that was passed on from counting as your wish', async () => {
+    expect(await resent(user(`${PASSED_ON_PREFIX}1`, { text: 'Codex failed' }))).toEqual([
+      { text: 'Codex failed', passedOn: true },
+    ])
+  })
+
+  it('sends one message for two presses while a picture is still read', async () => {
+    let answer = (_: unknown) => {}
+    request.mockReturnValueOnce(new Promise((done) => (answer = done)))
+    const items = [user('u1', { image: 'a.png', path: '/tmp/again-a.png' }), failed('t1')]
+    const first = tryAgain('c1', items, 't1', info())
+    await tryAgain('c1', items, 't1', info())
+    answer({ url: 'data:image/png;base64,UElD' })
+    await first
+    expect(sendMessage).toHaveBeenCalledOnce()
+    expect(sendMessage.mock.lastCall?.[1]).toEqual([
+      { image: { name: 'a.png', mime: 'image/png', data: 'UElD' } },
+    ])
   })
 })

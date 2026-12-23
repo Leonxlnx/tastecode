@@ -942,7 +942,7 @@ describe('chat.send', () => {
   })
 
   it('keeps the text of a pasted file apart from your words, whatever fences it holds', async () => {
-    const { service, asked } = engine({
+    const { service, asked, of } = engine({
       'thread.start': () => ({ threadId: 'th-new' }),
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
     })
@@ -960,6 +960,11 @@ describe('chat.send', () => {
         text: 'Read this\n\nAttached files:\n- notes.md, its text:\n````\n```\ncode\n```\n````',
       },
     ])
+    // The window keeps its text, for sending the message again as it was.
+    service.handle({ type: 'chat.open', chat: 'ui-1' })
+    expect(of('chat.history').at(-1)?.items[0]).toMatchObject({
+      parts: [{ text: 'Read this' }, { file: 'notes.md', pasted: '```\ncode\n```' }],
+    })
   })
 
   it('asks for a plan turn in plan mode, and for an ordinary one out of it', async () => {

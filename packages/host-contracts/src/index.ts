@@ -615,7 +615,9 @@ export type ChatItem =
       parts: (
         | { text: string }
         | { image: string; thumb?: string; path?: string }
-        | { file: string; path?: string }
+        /** `pasted`: the text of one that was pasted in and is no file on the disk, as long as
+            this window has it. */
+        | { file: string; path?: string; pasted?: string }
       )[]
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean

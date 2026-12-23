@@ -73,3 +73,7 @@ export type ComposerHostMessage =
     puts a note behind the message's words naming the creative skills TasteCode ships, so the
     agent uses the one that fits (apps/server `creatify.ts` knows the same path). */
 export const CREATIFY_PATH = 'tastecode://creatify-v1'
+
+/** How the id of a message starts that was sent with Creatify on. The server keeps a message's
+    id and not the marker, so the id says it when the message is sent again. */
+export const CREATIFY_MESSAGE_PREFIX = 'local:creatify:'
