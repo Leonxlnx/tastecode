@@ -1081,7 +1081,7 @@ export function UserMessage({
               ) : (
                 <span key={i} className="yl-msg__chip" title={part.file}>
                   <FileIcon size={13} />
-                  {part.file}
+                  <span className="yl-msg__name">{part.file}</span>
                 </span>
               ),
             )}

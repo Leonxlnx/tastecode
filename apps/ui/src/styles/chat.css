@@ -676,6 +676,7 @@ html[data-render='soft'] .yl-thread__scroll {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: calc(100% - 2px);
   height: 22px;
   margin: 0 1px;
   padding: 0 7px 0 4px;
@@ -685,6 +686,17 @@ html[data-render='soft'] .yl-thread__scroll {
   font: 500 12.5px / 1 var(--font-ui);
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.yl-msg__chip > .nd-icon {
+  flex: none;
+}
+
+.yl-msg__name {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 18px;
+  text-overflow: ellipsis;
 }
 
 .yl-msg__chip img {

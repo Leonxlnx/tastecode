@@ -1240,7 +1240,7 @@ export function ChatView({
                               </span>
                             ) : (
                               <span key={i} className="yl-msg__chip" title={part.file}>
-                                {part.file}
+                                <span className="yl-msg__name">{part.file}</span>
                               </span>
                             ),
                           )
