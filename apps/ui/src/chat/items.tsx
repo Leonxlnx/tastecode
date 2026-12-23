@@ -1301,9 +1301,10 @@ export function isLongPrompt(text: string): boolean {
 
 /** An open question's card, answered from the keyboard of the page it's on (features/waiting). */
 export type QuestionKeys = {
-  /** The nth option of the first question without an answer; with all answered, of the last. */
+  /** The nth option of the question the digits go to (`Question`, `current`). */
   pick: (nth: number) => void
-  /** What was picked, once every question has an answer. */
+  /** What was picked, once every question has an answer; until then the digits go on to the next
+      question without one. */
   send: () => void
   skip: () => void
 }
@@ -1319,17 +1320,18 @@ export function Question({
 }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
+  /** The question picked in last: the digits stay on it while it takes several answers. */
+  const [last, setLast] = useState<string | null>(null)
   const done = item.state !== 'open'
   useImperativeHandle(keys, () => ({
     pick: (nth) => {
-      if (done) return
-      const open = item.questions.find((one) => !answeredAll([one], picked, own))
-      const one = open ?? item.questions.at(-1)
-      const option = one?.options[nth]
-      if (one && option) pick(one.question, option.label, one.multi)
+      const option = done ? undefined : current?.options[nth]
+      if (current && option) pick(current.question, option.label, current.multi)
     },
     send: () => {
-      if (!done && complete) send(picked)
+      if (done) return
+      if (complete) send(picked)
+      else setLast(null)
     },
     skip: () => {
       if (!done) answerAsk(chat, item.id, false)
@@ -1406,7 +1408,15 @@ export function Question({
     answerAsk(chat, item.id, true, { answers: answers(from) })
   const quick = item.questions.length === 1 && !item.questions[0]!.multi
   const complete = answeredAll(item.questions, picked, own)
+  // The question the digits go to: the first without an answer. One that takes several answers
+  // keeps them until A, or its second tick would land in the next question.
+  const held = item.questions.find((one) => one.question === last)
+  const current =
+    held && (held.multi || complete)
+      ? held
+      : (item.questions.find((one) => !answeredAll([one], picked, own)) ?? item.questions.at(-1))
   const pick = (question: string, label: string, multi: boolean) => {
+    setLast(question)
     setOwn(afterPick(question, multi, own))
     const was = picked[question] ?? []
     const next = {
@@ -1422,9 +1432,15 @@ export function Question({
   }
   return (
     <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
-      <div className="yl-q__card">
+      <div className="yl-q__card" data-keys={(keys && item.questions.length > 1) || undefined}>
         {item.questions.map((one) => (
-          <div key={one.question} className="yl-q__one" role="group" aria-label={one.question}>
+          <div
+            key={one.question}
+            className="yl-q__one"
+            role="group"
+            aria-label={one.question}
+            aria-current={(keys && one === current) || undefined}
+          >
             <p className="yl-q__ask">{one.question}</p>
             {one.options.map((option) => (
               <button

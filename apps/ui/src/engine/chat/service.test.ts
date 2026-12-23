@@ -2659,6 +2659,54 @@ describe('a chat left because the server kept stopping', () => {
     expect(asked('thread.history')).toHaveLength(1)
   })
 
+  it('is not read again when it was only read ahead as the server stopped', async () => {
+    let fail: (error: Error) => void = () => {}
+    const { service, asked, transport, of } = engine({
+      'thread.history': () => new Promise((_, reject) => (fail = reject)),
+    })
+    const stops = async () => {
+      transport.emitState('reconnecting')
+      fail(new Error('Connection to the server was lost.'))
+      await wait()
+      transport.emitState('open')
+      await wait(FLUSH_MS)
+    }
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1', ahead: true })
+    await wait()
+    await stops()
+    expect(asked('thread.history')).toHaveLength(1)
+    // The window hears of it, so that it lets go of the chat.
+    expect(of('chat.history').at(-1)).toMatchObject({ chat: 'th-1', failed: true })
+    // Opened, it is read again, and then after a reconnect like any other.
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    await stops()
+    expect(asked('thread.history')).toHaveLength(3)
+  })
+
+  it('is given up when a reconnect reads what was read ahead and the server stops', async () => {
+    let fail: ((error: Error) => void) | undefined
+    const answer = paged(1)
+    const { service, asked, transport } = engine({
+      'thread.history': (params: never) =>
+        'afterSeq' in (params as object)
+          ? new Promise((_, reject) => (fail = reject))
+          : answer(params),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1', ahead: true })
+    await wait()
+    await back(transport)
+    expect(asked('thread.history')).toHaveLength(2)
+    transport.emitState('reconnecting')
+    fail!(new Error('Connection to the server was lost.'))
+    await wait()
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(asked('thread.history')).toHaveLength(2)
+  })
+
   it('still has a message that was on its way when it is opened again', async () => {
     const { service, transport, of } = engine({
       'thread.history': paged(1),

@@ -43,8 +43,50 @@ describe('the page a command serves', () => {
     expect(of('Network: http://192.168.0.4:5173/ running')).toBeUndefined()
     expect(of('Error: server refused http://localhost:3000/')).toBeUndefined()
     expect(of('fetching http://localhost:3000/api/users')).toBeUndefined()
-    expect(of('server at http://localhost:3000/', 'curl -v http://localhost:3000')).toBeUndefined()
     expect(of('open http://localhost/ in a browser')).toBeUndefined()
     expect(of('all tests pass')).toBeUndefined()
+  })
+
+  const README = 'Open [http://localhost:3000](http://localhost:3000) with your browser.'
+
+  it.each([
+    'cat README.md',
+    "sed -n '1,80p' playwright.config.ts",
+    'cd site && cat README.md | head -40',
+    'rg -n "localhost|127.0.0.1" .',
+    "grep -rn 'http://\\|https://' src; echo done",
+    'git diff HEAD~1 2>&1',
+    'git show HEAD:README.md',
+    'type docs\\README.md',
+    'Get-Content .\\README.md -TotalCount 40',
+    `bash -lc 'cat README.md'`,
+    `/bin/zsh -lc "cd site && sed -n 1,80p README.md"`,
+    `bash -lc 'rg '"'"'open|visit'"'"' README.md'`,
+    '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "Get-Content README.md"',
+    'cmd.exe /d /s /c "type README.md"',
+    'LC_ALL=C sudo cat README.md',
+    '(cat README.md)',
+    'curl -v http://localhost:3000',
+    'sleep 2 && curl -s http://localhost:3000',
+    '/usr/bin/curl.exe http://localhost:3000',
+  ])('is none for %s, which serves nothing', (command) => {
+    expect(of(README, command)).toBeUndefined()
+  })
+
+  it.each([
+    'npm run dev > dev.log 2>&1 & sleep 3; cat dev.log',
+    'cd site && PORT=3000 pnpm dev | head -20',
+    `bash -lc 'cat .env && npm start'`,
+    '& "C:\\tools\\node.exe" server.js',
+    'python -m http.server 3000',
+    'npx http-server -p 3000',
+    './serve.sh',
+    'bash dev.sh',
+  ])('is found for %s', (command) => {
+    expect(of(README, command)).toBe('http://localhost:3000/')
+  })
+
+  it('is found for a command nobody named', () => {
+    expect(servedPage(undefined, README)).toBe('http://localhost:3000/')
   })
 })

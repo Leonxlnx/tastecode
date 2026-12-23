@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { access, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { AppUpdater } from 'electron-updater'
+import electronUpdater, { type AppUpdater, type CancellationToken } from 'electron-updater'
 import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseFetch } from './github-release-provider.js'
@@ -14,7 +14,13 @@ vi.mock('electron-updater/out/electronHttpExecutor.js', () => ({
   ElectronHttpExecutor: class {},
 }))
 vi.mock('./dmg-update.js', () => ({ prepareDmgUpdate: mocks.prepare }))
-import { downloadRelease, installOnce, type ReleaseDownloads } from './release-updater.js'
+import {
+  callOffDownload,
+  downloadRelease,
+  ExeUpdater,
+  installOnce,
+  type ReleaseDownloads,
+} from './release-updater.js'
 
 const bytes = Buffer.from('trusted installer fixture')
 const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -265,6 +271,106 @@ describe('release download and installation', () => {
     await expect(downloadRelease(updater, input, vi.fn(), downloads)).rejects.toThrow(
       'Update download was cancelled.',
     )
+  })
+})
+
+describe('a newer update on Windows while one is ready', () => {
+  const older = Buffer.from('installer of 0.6.1')
+  const newer = Buffer.from('installer of 0.6.2')
+  let base: string
+  beforeEach(async () => {
+    base = await mkdtemp(path.join(os.tmpdir(), 'tastecode-updater-'))
+  })
+  afterEach(() => rm(base, { recursive: true, force: true, maxRetries: 3 }))
+
+  /** electron-updater's own Windows updater, with a copy that can be held in the middle. */
+  async function windows() {
+    const config = path.join(base, 'app-update.yml')
+    await writeFile(config, 'updaterCacheDirName: updates\n')
+    const exe = new ExeUpdater(null, downloads, {
+      version: '0.6.0',
+      name: 'app',
+      isPackaged: true,
+      appUpdateConfigPath: config,
+      userDataPath: base,
+      baseCachePath: base,
+      whenReady: async () => {},
+      relaunch: () => {},
+      quit: () => {},
+      onQuit: () => {},
+    })
+    exe.logger = null
+    const copy = { begun: vi.fn(), goesOn: Promise.resolve() }
+    Reflect.set(exe, 'httpExecutor', {
+      download: (url: URL, file: string, { cancellationToken }: { cancellationToken: Token }) =>
+        cancellationToken.createPromise<void>((resolve, reject) => {
+          const write = async () => {
+            await writeFile(file, 'half')
+            copy.begun()
+            await copy.goesOn
+            await writeFile(file, Buffer.from(await (await fetch(url)).arrayBuffer()))
+          }
+          write().then(resolve, reject)
+        }),
+    })
+    const get = (version: string, content: Buffer) => {
+      const { updateInfoAndProvider } = options()
+      const info = updateInfoAndProvider.info as unknown as { asset: object }
+      fetchAsset.mockImplementationOnce(async () => new Response(new Uint8Array(content)))
+      Reflect.set(exe, 'updateInfoAndProvider', {
+        info: {
+          ...info,
+          version,
+          asset: {
+            ...info.asset,
+            size: content.length,
+            digest: `sha256:${createHash('sha256').update(content).digest('hex')}`,
+          },
+        },
+        provider: {},
+      })
+      return exe.downloadUpdate(new electronUpdater.CancellationToken())
+    }
+    const installer = () => readFile(Reflect.get(exe, 'installerPath') as string)
+    return { exe, copy, get, installer }
+  }
+  type Token = CancellationToken
+
+  it('leaves one to install when it is called off as the newer one is put in its place', async () => {
+    const { exe, copy, get, installer } = await windows()
+    await get('0.6.1', older)
+    expect(exe.installProblem()).toBeUndefined()
+
+    let goOn!: () => void
+    copy.goesOn = new Promise((resolve) => (goOn = resolve))
+    copy.begun.mockClear()
+    const coming = get('0.6.2', newer)
+    await vi.waitFor(() => expect(copy.begun).toHaveBeenCalled(), 10_000)
+    callOffDownload(exe)
+    expect(exe.installProblem()).toBeUndefined()
+    expect(await installer()).toEqual(older)
+    goOn()
+    await coming
+    expect(await installer()).toEqual(newer)
+  })
+
+  it('stops while the newer one is still fetched, and keeps the ready one', async () => {
+    const { exe, get, installer } = await windows()
+    await get('0.6.1', older)
+    const coming = get('0.6.2', newer)
+    callOffDownload(exe)
+    await expect(coming).rejects.toThrow(/cancelled/)
+    expect(await installer()).toEqual(older)
+  })
+
+  it('stops the copy when nothing was ready before', async () => {
+    const { exe, copy, get } = await windows()
+    copy.goesOn = new Promise(() => {})
+    const coming = get('0.6.1', older)
+    await vi.waitFor(() => expect(copy.begun).toHaveBeenCalled(), 10_000)
+    callOffDownload(exe)
+    await expect(coming).rejects.toThrow(/cancelled/)
+    expect(exe.installProblem()).toBeDefined()
   })
 })
 

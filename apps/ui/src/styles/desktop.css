@@ -8417,6 +8417,11 @@ button.yl-usage__use {
   padding: 6px 0 10px;
 }
 
+/* It has the focus only while no row is there to take it, for the page's keys. */
+.yl-waiting .yl-prs__rows {
+  outline: none;
+}
+
 .yl-waiting__open {
   display: flex;
   justify-content: flex-end;
