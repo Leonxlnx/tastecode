@@ -5,6 +5,7 @@ import {
   type WebContents,
 } from 'electron'
 import {
+  POPUP_EMPTY_MS,
   POPUP_MAX_SIZE,
   POPUP_MIN_SIZE,
   popupBounds,
@@ -55,6 +56,10 @@ export function createBrowserPopupWindows(
   }
   /** The document the opener's main frame shows (its site is the pop-up's first title). */
   const openerUrl = (opener: WebContents) => opener.mainFrame?.url ?? ''
+  const isBlank = (url: string) => /^about:blank(?:[?#]|$)/.test(url)
+  /** An empty document belongs to the site that opened or wrote it, which its origin names. */
+  const siteOf = (contents: WebContents, url: string) =>
+    isBlank(url) ? (contents.mainFrame?.origin ?? '') : url
 
   return {
     options(opener, url, features) {
@@ -135,13 +140,25 @@ export function createBrowserPopupWindows(
       keepTitle()
       window.on('page-title-updated', (event) => event.preventDefault())
       window.on('resize', keepTitle)
+      // Opened empty and still so after a while: no address came and nothing was written into it.
+      let waiting: NodeJS.Timeout | undefined
+      const closeEmpty = async () => {
+        if (window.isDestroyed() || window.webContents.isLoadingMainFrame()) return
+        const empty = await window.webContents
+          .executeJavaScript('!document.body?.hasChildNodes()')
+          .catch(() => false)
+        if (empty === true) destroy(window)
+      }
       window.webContents.on('did-navigate', (_event, url) => {
-        shown = url
+        shown = siteOf(window.webContents, url)
         keepTitle()
+        clearTimeout(waiting)
+        if (isBlank(url)) waiting = setTimeout(() => void closeEmpty(), POPUP_EMPTY_MS)
       })
+      window.once('closed', () => clearTimeout(waiting))
       window.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
         if (!isMainFrame) return
-        shown = url
+        shown = siteOf(window.webContents, url)
         keepTitle()
       })
       // The page's window.moveTo / resizeTo / resizeBy: its size was set when it opened; where

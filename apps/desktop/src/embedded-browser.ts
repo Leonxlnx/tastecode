@@ -269,7 +269,7 @@ export function configureEmbeddedBrowser(
 /**
  * The guards every page of the Browser gets, a tab's and a pop-up's alike: the Chromium user
  * agent, the navigation rules, and what it may open. A pop-up (window.open asking for a window,
- * right after a real input on the page, http or https only) opens as a child window through
+ * right after a real input on the page, http or https, or empty at first) opens as a child window through
  * `services.popups` in the opener's session and gets these same guards; anything else a page opens
  * right after an input on it (a link's target=_blank, a middle-click) loads in the page itself.
  * Without an input (a page's timer or script on its own) a page in the user's session opens
@@ -373,7 +373,10 @@ export function guardBrowserContents(
   }
 
   contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
-    if (!isBrowserGuestUrl(url)) {
+    // An empty pop-up that gets its address a moment later (many "Sign in" buttons): a window of
+    // its own or nothing. Loaded in the page it would replace the page that asked.
+    const blank = url === 'about:blank'
+    if (!blank && !isBrowserGuestUrl(url)) {
       // A script's own address (javascript:, about:) was never a page to go to.
       if (pressed.recent(Date.now()) && !/^(?:javascript|about):/i.test(url)) refused(url)
       return { action: 'deny' }
@@ -424,6 +427,7 @@ export function guardBrowserContents(
       // script clicks, never input events.
       return { action: 'deny' }
     }
+    if (blank) return { action: 'deny' }
     const navigation = postBody
       ? contents.loadURL(url, {
           postData: postBody.data,

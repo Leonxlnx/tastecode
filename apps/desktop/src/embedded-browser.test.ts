@@ -1170,6 +1170,24 @@ describe('embedded browser guest', () => {
 
     const nextTick = () => new Promise<void>((resolve) => process.nextTick(resolve))
 
+    it('opens a pop-up that starts empty, but never empties the page that asked for it', () => {
+      const { guest, popup, input, popups, mount, agentSession } = setup()
+      const blank = { url: 'about:blank' }
+      input({ type: 'mouseDown' })
+      expect(popup(blank)).toMatchObject({ action: 'allow', outlivesOpener: false })
+      // The click is used; then no click at all, a new tab, no window for it, an agent's page.
+      expect(popup(blank)).toEqual({ action: 'deny' })
+      input({ type: 'mouseDown' })
+      expect(popup({ ...blank, disposition: 'foreground-tab' })).toEqual({ action: 'deny' })
+      popups.options.mockReturnValueOnce(undefined as never)
+      expect(popup(blank)).toEqual({ action: 'deny' })
+      const agents = mount(agentSession)
+      input({ type: 'mouseDown' }, agents)
+      expect(popup(blank, agents)).toEqual({ action: 'deny' })
+      expect(guest.loadURL).not.toHaveBeenCalled()
+      expect(agents.loadURL).not.toHaveBeenCalled()
+    })
+
     it('closes a pop-up that is not in its opener’s session', async () => {
       const { createWindow, popups, agentSession } = setup()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

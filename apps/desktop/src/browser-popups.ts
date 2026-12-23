@@ -30,6 +30,9 @@ export const KEY_HELD_MS = 3_000
 /** At most this many pop-up windows of one page are open at once ("Sign in" needs one; a second
     covers a site that opens a new one before the old one has closed). */
 export const MAX_OPEN_POPUPS = 2
+/** How long a pop-up opened empty may wait for its address or its content ("Sign in" libraries
+    open the window first, then ask their server where it goes). */
+export const POPUP_EMPTY_MS = 30_000
 /** The choice a page's alert or confirm box offers from its second on. */
 export const NO_MORE_DIALOGS = 'Show no more messages from this page until it is closed'
 export const POPUP_DEFAULT_SIZE = { width: 500, height: 600 }

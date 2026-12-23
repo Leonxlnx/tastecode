@@ -44,7 +44,7 @@ const electron = await vi.hoisted(async () => {
 vi.mock('electron', () => ({ BrowserWindow: electron.BrowserWindow, screen: electron.screen }))
 
 const { createBrowserPopupWindows } = await import('./browser-popup-windows.js')
-const { POPUP_MAX_SIZE, popupMinWidth } = await import('./browser-popups.js')
+const { POPUP_EMPTY_MS, POPUP_MAX_SIZE, popupMinWidth } = await import('./browser-popups.js')
 
 const appWindow = {
   isDestroyed: () => false,
@@ -162,6 +162,40 @@ describe('pop-up windows', () => {
     window.webContents.emit('did-navigate', {}, 'about:blank')
     expect(window.destroy).toHaveBeenCalledOnce()
     expect(window.close).not.toHaveBeenCalled()
+  })
+
+  it('opened empty it names the site that opened it, and closes when it stays empty', async () => {
+    vi.useFakeTimers()
+    try {
+      /** A pop-up that opened empty; `page` is what it does and shows after a while. */
+      const opened = (page: { loading?: boolean; empty?: boolean } = {}) => {
+        const window = popupWindow()
+        Object.assign(window.webContents, {
+          mainFrame: { origin: 'https://a.example' },
+          isLoadingMainFrame: () => page.loading === true,
+          executeJavaScript: vi.fn(async () => page.empty !== false),
+        })
+        createBrowserPopupWindows().created(window as never, tab('https://a.example/x') as never)
+        window.webContents.emit('did-navigate', {}, 'about:blank')
+        window.webContents.emit('did-navigate-in-page', {}, 'about:blank#', true)
+        expect(window.title).toBe('https://a.example')
+        expect(window.destroy).not.toHaveBeenCalled()
+        return window
+      }
+      const empty = opened()
+      const written = opened({ empty: false })
+      const slow = opened({ loading: true })
+      const signIn = opened()
+      signIn.webContents.emit('did-navigate', {}, 'https://id.example.com/signin')
+      expect(signIn.title).toBe('https://id.example.com')
+      await vi.advanceTimersByTimeAsync(POPUP_EMPTY_MS - 1)
+      expect(empty.destroy).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(empty.destroy).toHaveBeenCalledOnce()
+      for (const window of [written, slow, signIn]) expect(window.destroy).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('refuses the page’s window.moveTo and resizeTo', () => {
