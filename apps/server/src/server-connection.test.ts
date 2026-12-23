@@ -56,6 +56,9 @@ const state = vi.hoisted(() => ({
   phoneAccessState: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
+  /** Chats whose hidden turns the start brings back. */
+  hiddenImports: [] as string[],
+  importCleanUp: [] as string[],
 }))
 const temporary: string[] = []
 
@@ -148,6 +151,15 @@ vi.mock('./store.js', () => ({
     }
     deleteThread(threadId: string, options?: { keepSessionOut?: boolean }) {
       state.handled.push(`store.deleteThread(${threadId}, ${JSON.stringify(options)})`)
+    }
+    async returnHiddenImports(returned: (threadId: string) => void) {
+      for (const threadId of state.hiddenImports) returned(threadId)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      state.importCleanUp.push('returned')
+    }
+    async removeReplacedImports() {
+      state.importCleanUp.push('removed')
+      return 0
     }
     close() {}
   },
@@ -435,6 +447,8 @@ afterEach(async () => {
   state.historyChanged.clear()
   state.prewarmed = 0
   state.recovered = 0
+  state.hiddenImports.length = 0
+  state.importCleanUp.length = 0
   state.historyScans.clear()
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
@@ -1677,6 +1691,31 @@ describe('background startup work', () => {
     }
     expect(state.historySources).toHaveLength(1)
     expect(state.historyLoads).toEqual(['external:codex:s'])
+  })
+
+  it('tells every client about returned turns, and only then removes replaced ones', async () => {
+    state.hiddenImports.push('external:codex:moved')
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      expect(state.importCleanUp).toEqual([])
+      client.send(JSON.stringify({ id: 'projects', method: 'projects.list', params: {} }))
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            channel: 'providerHistory.changed',
+            data: { threadIds: ['external:codex:moved'] },
+          }),
+        ),
+      )
+      expect(state.invalidated).toEqual(['external:codex:moved'])
+      await vi.waitFor(() => expect(state.importCleanUp).toEqual(['returned', 'removed']))
+    } finally {
+      client.terminate()
+    }
   })
 
   it('never starts once the server closed', async () => {
