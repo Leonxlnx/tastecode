@@ -639,6 +639,46 @@ describe('resumable provider setup', () => {
     await failed
     expect(constructed.at(-1)?.disposed).toBe(true)
   })
+
+  it.each([
+    ['grok', {}, 'acp-grok-session'],
+    ['acp', { agent: 'gemini' }, 'acp-gemini-session'],
+    ['antigravity', {}, 'acp-antigravity-session'],
+  ] as const)(
+    'ends a %s agent that never answers its resume when the resume is cancelled',
+    async (provider, options, threadId) => {
+      const adapter = provider === 'antigravity' ? FakeAntigravityAdapter : FakeAcpAdapter
+      const resume = vi
+        .spyOn(adapter.prototype, 'resumeThread')
+        .mockImplementation(() => new Promise(() => {}))
+      const cancel = new AbortController()
+      const resuming = expect(
+        providerRuntime(provider, () => {}).resume!(threadId, '/repo', {
+          ...options,
+          cancel: cancel.signal,
+        }),
+      ).rejects.toThrow('cancelled')
+      // The adapter is loaded first, which takes seconds on a busy PC.
+      await vi.waitFor(() => expect(resume).toHaveBeenCalled(), 30_000)
+      expect(turnAdapters.at(-1)!.disposed).toBe(false)
+
+      cancel.abort()
+      await resuming
+      expect(turnAdapters.at(-1)!.disposed).toBe(true)
+    },
+  )
+
+  it('starts no agent for a resume that was cancelled before it began', async () => {
+    const resume = vi.spyOn(FakeAntigravityAdapter.prototype, 'resumeThread')
+    resume.mockClear()
+    await expect(
+      providerRuntime('antigravity', () => {}).resume!('acp-antigravity-session', '/repo', {
+        cancel: AbortSignal.abort(),
+      }),
+    ).rejects.toThrow('cancelled')
+    expect(resume).not.toHaveBeenCalled()
+    expect(turnAdapters.at(-1)!.disposed).toBe(true)
+  })
 })
 
 describe('Pi runtime setup', () => {

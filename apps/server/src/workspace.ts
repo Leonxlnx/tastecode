@@ -226,15 +226,8 @@ export async function workspaceChanges(
     // One process reports the branch and the changes.
     // Not trimmed: the first entry's status can begin with a space.
     ;({ stdout: status } = await runGit(
-      [
-        'status',
-        '--porcelain=v1',
-        '--branch',
-        '-z',
-        '--ignore-submodules=none',
-        '--untracked-files=normal',
-      ],
-      { cwd: path, timeoutMs: READ_TIMEOUT_MS },
+      ['status', '--porcelain=v1', '--branch', '-z', '--untracked-files=normal'],
+      { cwd: path, timeoutMs: READ_TIMEOUT_MS, submodules: 'configured' },
     ))
   } catch {
     return undefined

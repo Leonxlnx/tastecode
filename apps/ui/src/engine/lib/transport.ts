@@ -157,26 +157,41 @@ export const TRANSPORT_LIMITS = {
   checkoutTimeoutMs: 11 * 60_000,
   /** A little over the hour it gives a push that goes on. */
   pushTimeoutMs: 61 * 60_000,
+  /** The most runs a group holds, each with a checkout of its own (RUN_GROUP_MAX_RUNS). */
+  groupCheckouts: 8,
 } as const
 
-/** Requests that wait for a whole checkout; a large repository takes minutes for that. */
-function waitsForCheckout(method: MethodName, params: unknown): boolean {
-  if (method === 'thread.start') {
-    const { isolate, baseRef } = params as ParamsOf<'thread.start'>
-    return isolate === true || baseRef !== undefined
+/** How many whole checkouts a request waits for; a large repository takes minutes for each. */
+function checkoutsWaitedFor(method: MethodName, params: unknown): number {
+  switch (method) {
+    case 'thread.start': {
+      const { isolate, baseRef } = params as ParamsOf<'thread.start'>
+      return isolate === true || baseRef !== undefined ? 1 : 0
+    }
+    case 'workspace.switchBranch':
+    case 'thread.discardWorktree':
+    case 'runGroups.removeCheckout':
+      return 1
+    // The server makes them one after another, and a Keep removes them one after another.
+    case 'runGroups.start':
+      return (params as ParamsOf<'runGroups.start'>).runs.length
+    case 'runGroups.keep':
+      return TRANSPORT_LIMITS.groupCheckouts
+    default:
+      return 0
   }
-  return method === 'workspace.switchBranch' || method === 'thread.discardWorktree'
 }
 
 /** How long an answer is waited for: longer than the server gives git or gh for that work, so
     its own words arrive. */
 function timeoutOf(method: MethodName, params: unknown): number {
   if (method === 'workspace.push') return TRANSPORT_LIMITS.pushTimeoutMs
-  return method === 'workspace.commit' ||
-    method === 'pullRequests.create' ||
-    waitsForCheckout(method, params)
-    ? TRANSPORT_LIMITS.checkoutTimeoutMs
-    : TRANSPORT_LIMITS.requestTimeoutMs
+  if (method === 'workspace.commit' || method === 'pullRequests.create')
+    return TRANSPORT_LIMITS.checkoutTimeoutMs
+  return (
+    checkoutsWaitedFor(method, params) * TRANSPORT_LIMITS.checkoutTimeoutMs ||
+    TRANSPORT_LIMITS.requestTimeoutMs
+  )
 }
 
 /**

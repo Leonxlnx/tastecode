@@ -19,6 +19,7 @@ import {
   parseProjectsListResult,
 } from './transport-validation.js'
 import { parseProvidersListResult } from './transport-startup-validation.js'
+import { RUN_GROUP_MAX_RUNS } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const RequestFrameSchema = z.object({ id: z.string() })
@@ -228,35 +229,64 @@ describe('Transport', () => {
     transport.close()
   })
 
-  it('waits for git to write a whole checkout before it gives a request up', async () => {
-    const transport = new Transport('ws://127.0.0.1:4311')
-    transport.connect()
-    const socket = FakeSocket.instances.at(-1)!
-    socket.open()
-    // The server is there and answers everything else: only the checkout takes its time.
-    const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
-    socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
-    const givenUp = vi.fn()
-    const start = { provider: 'codex', workspacePath: '/repo' } as const
-    for (const request of [
-      transport.request('thread.start', { ...start, isolate: true }),
-      transport.request('thread.start', { ...start, baseRef: 'next' }),
-      transport.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
-      transport.request('thread.discardWorktree', { threadId: 'thread' }),
-      transport.request('workspace.commit', {
-        projectPath: '/repo',
-        message: 'x',
-        includeUntracked: true,
-      }),
-    ])
-      void request.catch(givenUp)
+  const start = { provider: 'codex', workspacePath: '/repo' } as const
+  const group = { projectPath: '/repo', prompt: 'Go' }
+  const run = { groupId: 'group', threadId: 'thread' }
+  const checkouts: Array<[string, number, (transport: Transport) => Promise<unknown>]> = [
+    ['a private chat', 1, (to) => to.request('thread.start', { ...start, isolate: true })],
+    ['a chat on a branch', 1, (to) => to.request('thread.start', { ...start, baseRef: 'next' })],
+    [
+      'a switch of branches',
+      1,
+      (to) => to.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
+    ],
+    ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
+    ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
+    [
+      'a commit, with its hooks',
+      1,
+      (to) =>
+        to.request('workspace.commit', {
+          projectPath: '/repo',
+          message: 'x',
+          includeUntracked: true,
+        }),
+    ],
+    [
+      'three runs, made one after another',
+      3,
+      (to) => {
+        const runs = Array.from({ length: 3 }, () => ({ provider: 'codex' }) as const)
+        return to.request('runGroups.start', { ...group, runs })
+      },
+    ],
+    [
+      'a Keep, which removes every run',
+      RUN_GROUP_MAX_RUNS,
+      (to) => to.request('runGroups.keep', run),
+    ],
+  ]
+  it.each(checkouts)(
+    'waits for git to write or delete whole checkouts: %s',
+    async (_name, count, request) => {
+      const transport = new Transport('ws://127.0.0.1:4311')
+      transport.connect()
+      const socket = FakeSocket.instances.at(-1)!
+      socket.open()
+      // The server is there and answers everything else: only the checkouts take their time.
+      const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+      socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+      const givenUp = vi.fn()
+      void request(transport).catch(givenUp)
 
-    await vi.advanceTimersByTimeAsync(10 * 60_000)
-    expect(givenUp).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.checkoutTimeoutMs - 10 * 60_000)
-    expect(givenUp).toHaveBeenCalledTimes(5)
-    transport.close()
-  })
+      // The server gives git ten minutes for each.
+      await vi.advanceTimersByTimeAsync(count * 10 * 60_000)
+      expect(givenUp).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(count * TRANSPORT_LIMITS.checkoutTimeoutMs)
+      expect(givenUp).toHaveBeenCalledTimes(1)
+      transport.close()
+    },
+  )
 
   it('waits longer for a push than the server lets one go on', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')

@@ -225,6 +225,8 @@ export type ClientMessage =
   | { type: 'project.where' }
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  /** Calls off the project being made or cloned under that id: git ends and its folder goes. */
+  | { type: 'project.cancel'; id: string }
   | ImageClientMessage
   | PhoneClientMessage
   | RepoClientMessage

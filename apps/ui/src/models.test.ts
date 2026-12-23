@@ -2,7 +2,7 @@
 import type { Agent } from '@yolren/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { commandsFor, ownCommand } from './chat/commands'
-import { canRun, carryEffort, effortName, findModel, modelKey, parseModelKey } from './models'
+import { canRun, carryEffort, effortName, modelKey, modelsNamed, parseModelKey } from './models'
 import type { Model } from './models'
 
 // models.ts reads the agents store, and that store (through the chat store) starts the
@@ -77,11 +77,12 @@ describe('the picker’s models', () => {
 
   it('finds a model by its id, its name, or a part only it has', () => {
     const codex = agent()
-    expect(findModel(codex, 'gpt-5.6-sol')?.id).toBe('gpt-5.6-sol')
-    expect(findModel(codex, 'GPT-5.6 Terra')?.id).toBe('gpt-5.6-terra')
-    expect(findModel(codex, 'terra')?.id).toBe('gpt-5.6-terra')
-    expect(findModel(codex, 'gpt')).toBeUndefined()
-    expect(findModel(codex, '  ')).toBeUndefined()
+    const named = (typed: string) => modelsNamed(codex, typed).map((one) => one.id)
+    expect(named('gpt-5.6-sol')).toEqual(['gpt-5.6-sol'])
+    expect(named('GPT-5.6 Terra')).toEqual(['gpt-5.6-terra'])
+    expect(named('terra')).toEqual(['gpt-5.6-terra'])
+    expect(named('gpt').length).toBeGreaterThan(1)
+    expect(named('  ')).toEqual([])
   })
 
   it('counts an agent as usable while its sign-in is being read', () => {

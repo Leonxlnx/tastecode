@@ -1071,7 +1071,7 @@ export function startServer(
       importsAfterInitialScan.add(threadId)
       return
     }
-    const loading = loadProviderHistory(threadId)
+    const loading = loadProviderHistory(threadId, { toShow: true })
     if (!store.hasImportedHistory(threadId)) {
       await loading
       return
@@ -1093,8 +1093,11 @@ export function startServer(
     )
   }
 
-  /** Whether the chat's transcript changed. */
-  async function loadProviderHistory(threadId: string): Promise<boolean> {
+  /** Whether the chat's transcript changed. `toShow`: see ProviderHistory.load. */
+  async function loadProviderHistory(
+    threadId: string,
+    options: { toShow?: boolean } = {},
+  ): Promise<boolean> {
     // An imported chat or a turn needs the scan now, not after the start delay.
     startBackgroundWork()
     historySchedule.activity()
@@ -1123,7 +1126,7 @@ export function startServer(
     // which took 30-180 s on a large Claude history.
     const provider = historyProvider(threadId)
     if (provider) await history.scanned(provider)
-    const changed = await history.load(threadId)
+    const changed = await history.load(threadId, options)
     if (changed) orchestrator.invalidateImportedHistory(threadId)
     return changed
   }

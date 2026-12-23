@@ -356,6 +356,27 @@ export function moved<T>(items: T[], at: number, to: number): T[] {
 
 const DRAG_FROM = 4
 
+/**
+ * Where a dragged tab goes among all of them. `shown` are the tabs drawn in the strip, and `to`
+ * how many of them stand before it now; tabs folded into the menu aren't drawn, so that isn't
+ * its place in `order`. Answers its index with itself left out (as `moved` takes it), or null
+ * when it stays.
+ */
+export function dropIndex(
+  order: readonly string[],
+  shown: readonly string[],
+  id: string,
+  to: number,
+): number | null {
+  const at = shown.indexOf(id)
+  if (at < 0 || to === at || !order.includes(id)) return null
+  const all = order.filter((one) => one !== id)
+  const drawn = shown.filter((one) => one !== id)
+  // To the right it goes just after the tab it passed, to the left just before the one it passed.
+  const next = to > at ? all.indexOf(drawn[to - 1] ?? '') + 1 : all.indexOf(drawn[to] ?? '')
+  return next < 0 ? null : next
+}
+
 export function useTabDrag(
   list: RefObject<HTMLDivElement | null>,
   mark: RefObject<HTMLSpanElement | null>,
@@ -422,13 +443,15 @@ export function useTabDrag(
     const right = left + tab.offsetWidth
     const at = order.current.indexOf(now.id)
     const mid = (one: HTMLElement) => one.offsetLeft + one.offsetWidth / 2
-    const to = all
+    const passed = all
       .filter((one) => one !== tab)
       .filter((one) => {
         const before = order.current.indexOf(one.dataset['tab']!) < at
         return mid(one) < (before ? left : right)
       }).length
-    if (at < 0 || to === at) return
+    const shown = all.map((one) => one.dataset['tab']!)
+    const to = dropIndex(order.current, shown, now.id, passed)
+    if (to === null) return
     now.before = new Map(all.map((one) => [one.dataset['tab']!, one.getBoundingClientRect().left]))
     moveTo.current(now.id, to)
   }

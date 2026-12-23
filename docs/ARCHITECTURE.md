@@ -686,6 +686,10 @@ attributes, or programs named `git`, so a command the app runs for itself trusts
 - `safe.bareRepository=explicit`, because an agent that writes files without asking could turn
   a plain folder into an implicit bare repository whose config names commands.
 - Reads take no optional locks, so they never fail an agent's own `git add` or commit.
+- When the repository's settings cannot be read in full, the command fails; it never runs without
+  the guard.
+- A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
+  `reset --hard`), because a conditional include can name other settings there.
 - A timeout ends git's whole process tree before the caller hears of it.
 
 Commit, push and switching a branch are the user's own actions (`userAction`): there the
@@ -748,44 +752,69 @@ share one delegated listener set instead of installing listeners on every visibl
 without parsing the event log. When a few newer events exist, the server reads only those events,
 folds them over the prior compact replay, and replaces the snapshot. History rewrites delete the
 snapshot first, so a stale branch can never survive a restore. Snapshots duplicate the log, so
-disk keeps only the 64 most recently written ones, and closing a thread deletes its snapshot. An
-older or closed thread rebuilds its replay from the log when it is opened again.
+disk keeps only the 64 most recently written ones, and closing a thread deletes its snapshot. Only
+a `thread.history` request without `page` and `afterSeq` is answered with a replay; an older or
+closed thread then rebuilds its replay from the log.
 
-**Thread history is paged by whole turns.** A `thread.history` request with `page` cuts the
-cached compact replay: the newest page holds the last turns plus the latest usage and the
-approvals and questions older turns left open (a thread error closes them, as in the renderer),
-and `olderCursor` walks back. A page ends only where every turn inside it has emitted its last
-event, so a prompt recorded before its provider's turn start or a late tool completion never
-straddles a cursor; one oversized block may exceed the requested size. Cursors are opaque,
-thread-scoped and name the boundary turn and the replay's sequence. An older page is answered
-from the replay saved at that sequence while it still exists, so a streaming turn never makes a
-page re-compact or rewrite the snapshot; any rewrite of older history deletes that replay. The
-answer is `reset` with the newest page when the boundary turn is gone (a restore removed it), when
-the replay now ends before the cursor's sequence (a truncation with nothing written since), or
-when provider history gained events after that sequence. A truncation that keeps the boundary turn
-and has newer events after it does not reset: the older turns are unchanged. A provider rewrite
-that only retires events is detected only through the re-recorded thread start: the merge records
-`thread.started` again whenever it retires rows. Requests without `page` keep
-the full and `afterSeq` responses.
+**Thread history is paged by turns and by size.** One turn can hold thousands of steps with whole
+files and logs in them (a page of whole turns was 93 MB), so a `thread.history` page ends after the
+turns asked for or at 800 kB on the wire, whichever comes first. Where it can, it ends between
+turns: at a row that no turn and no item of the page began before, so a prompt recorded before its
+provider's turn start, a late tool completion and overlapping turns stay together. A page that
+grew too big ends inside a turn instead. It then repeats that turn's `turn.started` first and
+carries the turn's prompt in `page.opening`; the prompt's own place is on an older page, and a
+client shows it above everything until that page is loaded. An item whose rows lie on both sides
+of a cut is on both pages, whole on the newer one, so a client joins pages by item and never
+assumes that a page holds whole turns. The newest page also carries the latest usage and the
+approvals and questions older rows left open (a thread error closes them, as in the renderer).
 
-**A cold open reads only the end of the event log.** When no current replay is parsed in memory,
-the newest page is read newest first from the log itself, bounded before compaction (#1363's
-plan). The page must equal the one cut from the compacted whole log, so the reader grows its
-tail until no turn or item in it also occurs in an older row; compacting such a tail alone gives
-the same events, and its blocks after the first are the whole log's blocks. A derived index makes
-that check cheap: `history_keys` stores, per thread, the first row naming each turn and item, and
-`history_state_events` lists the usage, request, answer, turn-end and error rows that decide what
-older rows leave open. Both are written in the event's own transaction; a run of deltas writes
-its keys once, so the per-delta path stays one insert. A thread is trusted only with a complete
-mark: new threads get it at creation, older ones when a full read indexes them, and a start
-that finds rows newer than the recorded watermark (written by a build without the index, or
-just before a crash) drops the mark of those threads. Removed or retired rows leave entries that
-only make the reader read further back. A tail that compaction would leave unchanged says
-nothing about the rows before it, so the reader keeps reading. It falls back to the full read for
-imported provider turns, which display in time order rather than log order, and when it would
-read the whole log anyway; that read also saves the replay older pages are cut from. The
-reader saves no replay itself: the first older page compacts the whole log once.
-On the 10,375-event benchmark a cold newest page takes about 9 ms instead of about 40 ms.
+`olderCursor` walks back. Cursors are opaque, thread-scoped and name the row the page begins with,
+its turn and the log's end at that read. The answer is `reset` with the newest page when that row
+is gone or belongs to another turn (a restore removed it, an import replaced it) or when the log
+now ends before the cursor's end. Rows written since do not reset: the older ones are unchanged.
+An `afterSeq` request gets what was written since, within the same size; more than that, or a
+history rewritten behind it, is answered with `reset` and the newest page.
+
+**Pages send long texts shortened.** A row shows one line of a step until it is opened, so pages
+and `afterSeq` answers send the first and last part of a long text with a line between them that
+says how much is left out: 4,000 characters of an output, an edit or a turn's diff, 2,000 of a
+command, 16,000 of a thought, 200,000 of a message (`history-shorten.ts`). `shortened` on the item
+or the diff names the whole lengths. Every client that opens a step or a diff has to read it whole
+then, with `thread.item` or `thread.turnDiff`; without that the opened text has a gap. The log and
+live events always hold the whole text.
+
+**Pages are read from the end of the event log.** A page is read newest row first and only as far
+back as it goes (`history-tail.ts`), in slices of about 12 ms with other requests answered between
+them; a read whose rows went meanwhile starts again. Three derived tables make that possible.
+`history_keys` stores, per thread, the first row naming each turn and item, which tells where a
+page may end. `history_state_events` lists the usage, plan, request, answer, turn-end and error rows
+that decide what older rows leave open. `history_runs` stores where each run of rows of one turn
+begins and when that turn ran: imported turns are shown in time order rather than log order, and
+the sorted runs give that order without reading an event. All three are written in the event's own
+transaction; a run of deltas writes its keys once, so the per-delta path stays one insert. A
+thread's index is trusted only with its two complete marks, one of them for the runs, which older
+builds do not write. New threads get both at creation, and older threads are indexed after the
+start, a few rows at a time, or when they are opened before that. A start that finds rows newer
+than the recorded watermark (written by a build without the index, or just before a crash) drops
+the marks of those threads. Until an imported chat has its index, the ends of its turns tell the
+order and every row read is checked against it; a row that does not fit makes the server index the
+chat first. Removed or retired rows leave keys that only make the reader read further back.
+
+_Rejected, both used before 2026-12-22:_ cutting pages from the cached compact replay (building it
+read and sorted the whole log, 310 MB for one chat) · pages of whole turns however large they are.
+
+**A saved session is merged in slices, and one that still grows is read with rests.** The merge
+runs in short transactions with other requests between them. It stops when the chat gets a turn
+here, is closed or is restored between two of them; the loaded revision is recorded only at the
+end, so the next read merges the rest. A provider keeps the turns a restore took out of a chat in its
+session. They are left out by their time; for a provider that saves no times, by the restore note on
+the next prompt sent from here, or by `withdrawn_prompts`, which holds the prompts a restore took
+out. A chat that already has rows is shown with them after
+250 ms, and what the read adds is announced with `providerHistory.changed`. While a chat runs in
+its provider's own app, a read made only to show it is put off until four times as long as the
+last read took have passed (a minute at most); the poll then tells the clients that there is more.
+A turn and the end of that run read at once. Every trigger goes through this one rule in
+`ProviderHistory.load`, because any other way back to a read makes a long session read all the time.
 
 **Streamed turn diffs are stored only when they change, and only the newest stays.** Providers can
 resend the same working-tree diff many times during one turn. The orchestrator skips an identical
@@ -1318,3 +1347,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
+| 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |

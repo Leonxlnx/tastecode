@@ -430,6 +430,53 @@ describe('Settings › Import chats', () => {
     expect([...fake.started.at(-1)!].sort()).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })
 
+  // The card stayed on "Bringing in" with a Stop that did nothing until the page was left.
+  it('goes back to choosing when the server refuses, with the reason under the card', async () => {
+    await draw()
+    await click(agent('Codex'))
+    await click(button('Bring in 1 chat'))
+    expect(button('Stop')).toBeTruthy()
+    await act(async () => setImports({ ...SCANNED }))
+    expect(button('Stop')).toBeTruthy()
+    await act(async () =>
+      setImports({ ...SCANNED, failed: 'None of the chosen chats can be imported.' }),
+    )
+    expect(text()).toContain('None of the chosen chats can be imported.')
+    expect(button('Stop')).toBeUndefined()
+    // The choice still stands, to send again.
+    expect(bringWords()).toBe('Bring in 1 chat')
+    await click(button('Bring in 1 chat'))
+    expect(fake.started).toHaveLength(2)
+    expect(button('Stop')).toBeTruthy()
+  })
+
+  it('ends on what came in when the import was cut off, also one started before the list', async () => {
+    const job = { done: 2, total: 5, imported: 2, failed: 0, projects: [] }
+    fake.imports = { ...SCANNED, job: { ...job, state: 'running' } }
+    await draw()
+    expect(button('Stop')).toBeTruthy()
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        scanning: true,
+        job: { ...job, state: 'finished', stopped: true },
+        failed: 'The import was interrupted.',
+      }),
+    )
+    expect(text()).toContain('Stopped. 2 chats are in your chat list')
+    expect(text()).toContain('The import was interrupted.')
+    // Not while the list is still being read: what is left isn't known yet.
+    expect(button('Bring in the rest').hasAttribute('disabled')).toBe(true)
+    await act(async () =>
+      setImports({ ...SCANNED, job: { ...job, state: 'finished', stopped: true } }),
+    )
+    // Which chats that run had isn't known here: they are chosen again.
+    await click(button('Bring in the rest'))
+    expect(fake.started).toEqual([])
+    expect(agents()).toHaveLength(2)
+    expect(bringWords()).toBe('Bring in')
+  })
+
   it('says none were found, not none are left, when nothing was ever brought in', async () => {
     fake.imports = { ...SCANNED, chats: [] }
     await draw()

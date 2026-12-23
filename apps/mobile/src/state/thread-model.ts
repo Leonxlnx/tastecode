@@ -152,6 +152,22 @@ export class ThreadModel {
     this.#model ??= older.#model
   }
 
+  item(id: string): Item | undefined {
+    const index = this.#index.get(id)
+    return index === undefined ? undefined : this.#items[index]
+  }
+
+  /** A step read whole, in place of the part of it that history sent. */
+  showWhole(whole: Item): void {
+    const index = this.#index.get(whole.id)
+    if (index === undefined || !this.#items[index]!.shortened) return
+    const { shortened: _part, ...known } = this.#items[index]!
+    const { shortened: _cut, ...rest } = whole
+    this.#view = undefined
+    // A step its turn ended without completing stays settled.
+    this.#items[index] = { ...known, ...rest, status: known.status }
+  }
+
   /** The prompt the phone just sent, shown before the computer confirms it. */
   addLocalMessage(id: string, text: string, attachments: string[]): void {
     this.#view = undefined
@@ -268,6 +284,24 @@ export class ThreadModel {
   #reindex(): void {
     this.#index = new Map(this.#items.map((item, position) => [item.id, position]))
   }
+}
+
+/** Whether a step read whole is still the one that history sends this part of. */
+export function isWholeOf(whole: Item, part: Item): boolean {
+  const lengths: NonNullable<Item['shortened']> = {
+    text: whole.text?.length,
+    command: whole.command?.length,
+    description: whole.subagent?.description?.length,
+    summary: whole.subagent?.summary?.length,
+    ...whole.shortened,
+  }
+  const { text, command, description, summary } = part.shortened ?? {}
+  return (
+    (text === undefined || text === lengths.text) &&
+    (command === undefined || command === lengths.command) &&
+    (description === undefined || description === lengths.description) &&
+    (summary === undefined || summary === lengths.summary)
+  )
 }
 
 export type HistoryEntry = { seq: number; event: DomainEvent }

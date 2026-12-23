@@ -111,6 +111,7 @@ describe('OpenCode history', () => {
               status: 'completed',
               input: { command: 'pnpm test' },
               content: [{ type: 'text', text: 'passed' }],
+              metadata: { truncated: false, exit: 0 },
             },
           },
           {
@@ -150,7 +151,13 @@ describe('OpenCode history', () => {
     expect(items(events)).toMatchObject([
       { type: 'message', role: 'user', text: 'Fix the footer' },
       { type: 'reasoning', text: 'Looking at it' },
-      { type: 'command', command: 'pnpm test', text: 'passed', status: 'completed' },
+      {
+        type: 'command',
+        command: 'pnpm test',
+        text: 'passed',
+        exitCode: 0,
+        status: 'completed',
+      },
       { type: 'file_change', path: 'src/footer.tsx' },
       { type: 'tool_call', status: 'failed', text: 'grep\n{"pattern":"footer"}\nno matches' },
       { type: 'message', role: 'assistant', text: 'Fixed it.' },
@@ -179,7 +186,12 @@ describe('OpenCode history', () => {
       JSON.stringify({
         type: 'tool',
         tool: 'bash',
-        state: { status: 'completed', input: { command: 'ls' }, output: 'src' },
+        state: {
+          status: 'completed',
+          input: { command: 'ls' },
+          output: 'src',
+          metadata: { exit: 2 },
+        },
       }),
     )
     part.run('p4', 'm2', 'ses_a', '{"type":"text","text":"Done."}')
@@ -189,7 +201,7 @@ describe('OpenCode history', () => {
     const [session] = await source.list()
     expect(items(await source.read(session!))).toMatchObject([
       { type: 'message', role: 'user', text: 'Fix the footer' },
-      { type: 'command', command: 'ls', text: 'src' },
+      { type: 'command', command: 'ls', text: 'src', exitCode: 2 },
       { type: 'message', role: 'assistant', text: 'Done.' },
     ])
   })

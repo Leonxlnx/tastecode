@@ -89,7 +89,7 @@ export class ProviderHistory {
    * `grown`: asked for by a run that goes on, whose clients are told to read it.
    */
   #liveReads = new Map<string, { retry: boolean; grown?: true }>()
-  /** Chats that grew elsewhere since their clients were last told; see `#toldToRead`. */
+  /** Chats running elsewhere with more to read than their clients know of; see `#toldToRead`. */
   #untold = new Set<string>()
   /** When each chat that runs elsewhere was last read, and how long that took. */
   #lastReads = new Map<string, { ended: number; took: number }>()
@@ -307,24 +307,33 @@ export class ProviderHistory {
    * at every poll, the clients that show it would have the server read all the time.
    */
   #toldToRead(changed: ReadonlySet<string>): string[] {
-    const now = performance.now()
     return [...this.#untold].filter((threadId) => {
+      const entry = this.#byThread.get(threadId)
       // Announced as changed, over, or read since by a client that opened it.
       if (
         changed.has(threadId) ||
         !this.#elsewhere.has(threadId) ||
-        !this.#liveReads.has(threadId)
+        !entry ||
+        !this.#needsRead(entry)
       ) {
         this.#untold.delete(threadId)
         return false
       }
       // A read under way can predate this write, and a client would only join it.
-      if (this.#reading.has(threadId)) return false
-      const last = this.#lastReads.get(threadId)
-      if (last && now < last.ended + Math.min(last.took * READ_REST, READ_REST_MAX_MS)) return false
+      if (this.#reading.has(threadId) || this.#resting(threadId)) return false
       this.#untold.delete(threadId)
       return true
     })
+  }
+
+  /** Whether a chat that runs elsewhere was read so lately that showing it reads nothing. */
+  #resting(threadId: string): boolean {
+    const last = this.#lastReads.get(threadId)
+    return (
+      last !== undefined &&
+      this.#elsewhere.has(threadId) &&
+      performance.now() < last.ended + Math.min(last.took * READ_REST, READ_REST_MAX_MS)
+    )
   }
 
   /** The providers that have a saved-session source. */
@@ -773,7 +782,13 @@ export class ProviderHistory {
     return entry.loadedRevision !== entry.session.revision || this.#liveReads.has(entry.threadId)
   }
 
-  async load(threadId: string): Promise<boolean> {
+  /**
+   * Reads what the chat's session saved since it was last read. `toShow`: only to show the
+   * chat, for which its rows will do while it rests from the last read. Whatever has clients
+   * ask again (a poll, a listing, the end of a read they did not wait for) ends up here, so
+   * the rest is kept here; the next poll after it tells them that there is more.
+   */
+  async load(threadId: string, options: { toShow?: boolean } = {}): Promise<boolean> {
     if (this.#closed || this.hooks.isBusy(threadId)) return false
     const pending = this.#reading.get(threadId)
     if (pending) return pending
@@ -785,6 +800,10 @@ export class ProviderHistory {
       return false
     }
     if (!entry || entry.session.internal || !thread || !this.#needsRead(entry)) return false
+    if (options.toShow && this.#resting(threadId) && this.store.lastSeq(threadId) > 0) {
+      this.#untold.add(threadId)
+      return false
+    }
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
@@ -865,6 +884,7 @@ export class ProviderHistory {
           source.history.timesEstimated
             ? {
                 stored: await this.store.importedTimes(id),
+                withdrawn: this.store.withdrawnPrompts(id),
                 createdAt: current.session.createdAt,
                 updatedAt: current.session.updatedAt,
               }
@@ -911,8 +931,8 @@ export class ProviderHistory {
           duplicate && duplicateLocal.length === 0 && !this.store.thread(duplicateId)?.worktreePath
         // The canonical merge records the loaded revision that stops later repairs,
         // so a duplicate holding real replies is repaired first.
-        if (duplicate && !mirror)
-          await this.store.mergeProviderHistoryInSlices(
+        if (duplicate && !mirror) {
+          const repaired = await this.store.mergeProviderHistoryInSlices(
             duplicateId,
             current.session.revision,
             await keepPictures(
@@ -925,6 +945,8 @@ export class ProviderHistory {
             ),
             { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
+          if (!repaired.finished) return changed
+        }
         if (!proceed()) return changed
         const merged = await this.store.mergeProviderHistoryInSlices(
           threadId,
@@ -942,14 +964,19 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
-        // A run elsewhere can save more during every read slower than the poll gap. This
-        // read is over after one pass; a later poll tells the clients about the rest.
+        // A run elsewhere can save more, and a listing find it, during every read slower than
+        // the poll gap. This read is over after one pass, unless the run started or ended
+        // meanwhile; a later poll tells the clients about the rest.
+        const asked = this.#liveReads.get(threadId)
         if (
-          entry === current &&
-          current.loadedRevision === current.session.revision &&
-          this.#liveReads.get(threadId)?.grown
-        )
+          entry?.session.id === current.session.id &&
+          this.#needsRead(entry) &&
+          this.#elsewhere.has(threadId) &&
+          (!asked || asked.grown)
+        ) {
+          this.#untold.add(threadId)
           break
+        }
       }
       return changed
     })().finally(() => {
@@ -1192,6 +1219,8 @@ function turnId(event: DomainEvent): string | undefined {
 /** For a source that saves no times: the ones the chat's rows have, and the chat's own. */
 export type EstimatedTimes = {
   stored: ReadonlyMap<string, number>
+  /** The prompts that restores took out of the chat, oldest first. */
+  withdrawn: readonly Item[]
   createdAt: number
   updatedAt: number
 }
@@ -1300,7 +1329,8 @@ function* importSteps(
     const mine = new Map(
       users.flatMap((item) => (echoed.has(item.turnId) ? [] : [[item.id, item] as const])),
     )
-    for (const [item, native] of yield* samePromptsInOrder([...mine.values()], saved)) {
+    const pairs = yield* samePromptsInOrder([...mine.values()], saved)
+    for (const [item, native] of pairs) {
       echoed.add(native.turnId)
       own.set(
         native.turnId,
@@ -1308,6 +1338,25 @@ function* importSteps(
       )
     }
     for (const [id, startedAt] of localTurnStarts) if (echoed.has(id)) own.set(id, startedAt)
+    const shown = (id: string) => estimated.stored.has(`start:import:${id}`)
+    const { withdrawn, since } = withdrawnTurns(events, echoed)
+    for (const id of withdrawn) if (!shown(id)) echoed.add(id)
+    // Where no prompt of ours follows the restore, what it took out tells the withdrawn ones:
+    // a turn from elsewhere by the id it had here, one of ours by its words.
+    let last = 0
+    for (const [item] of pairs) last = Math.max(last, item.createdAt)
+    for (const item of users) if (echoed.has(item.turnId)) last = Math.max(last, item.createdAt)
+    const taken = estimated.withdrawn.filter((item) => item.createdAt > last)
+    if (taken.length) {
+      const read = new Set(taken.map((item) => item.turnId))
+      for (const id of since) if (!shown(id) && read.has(`import:${id}`)) echoed.add(id)
+      const open = new Set(since.filter((id) => !shown(id) && !echoed.has(id)))
+      const again = yield* samePromptsInOrder(
+        taken.filter((item) => !item.turnId.startsWith('import:')),
+        saved.filter((item) => open.has(item.turnId)),
+      )
+      for (const [, native] of again) echoed.add(native.turnId)
+    }
   } else {
     const candidates = saved
       .flatMap((native) =>
@@ -1409,10 +1458,39 @@ function* importSteps(
   return [...result].map(([key, event]) => ({ key, event }))
 }
 
+/** Ids of saved turns. `since`: those after our last prompt, which can be withdrawn or new. */
+type WithdrawnTurns = { withdrawn: string[]; since: string[] }
+
+/**
+ * The saved turns a restore took out of the chat, for a session that has no times to compare:
+ * those between the last prompt of ours before the restore and the one sent after it, which
+ * carries the note of it. A turn from elsewhere that the chat shows is among them when it was
+ * read before a restore that was undone, or since.
+ */
+function withdrawnTurns(events: readonly DomainEvent[], ours: ReadonlySet<string>): WithdrawnTurns {
+  const withdrawn: string[] = []
+  let since: string[] = []
+  for (const event of events) {
+    if (event.type !== 'item.completed' || event.item.role !== 'user') continue
+    if (!ours.has(event.item.turnId)) {
+      since.push(event.item.turnId)
+      continue
+    }
+    if (followsRestore(event.item)) withdrawn.push(...since)
+    since = []
+  }
+  return { withdrawn, since }
+}
+
+function followsRestore(prompt: Item): boolean {
+  return withoutRestoreNotice(prompt.text) !== prompt.text
+}
+
 /**
  * Pairs our own prompts with the saved ones for a session that has no times to compare: both
  * sides in their order, as many pairs as there can be. What is left of the saved ones was
- * written elsewhere.
+ * written elsewhere, or withdrawn by a restore: a withdrawn prompt that was sent again is
+ * saved twice, and the one with the note of the restore is ours.
  */
 function* samePromptsInOrder(
   local: readonly Item[],
@@ -1424,26 +1502,40 @@ function* samePromptsInOrder(
     sent[theirs]!.includes(words[mine]) &&
     sameNamedFiles(local[mine]!.attachments ?? [], saved[theirs]!.attachments ?? [])
   const pairs: Array<[Item, Item]> = []
+  const notes = saved.flatMap((item, index) => (followsRestore(item) ? [index] : []))
   // Mostly the chat ran here from its first prompt on, and nothing is left to compare.
   let first = 0
-  while (first < local.length && first < saved.length && same(first, first)) {
+  while (!notes.length && first < local.length && first < saved.length && same(first, first)) {
     pairs.push([local[first]!, saved[first]!])
     first += 1
   }
   const rows = local.length - first
   const columns = saved.length - first
   if (rows === 0 || columns === 0) return pairs
-  // The most pairs from each two prompts on.
-  const most = Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1))
+  // One pair more counts for more than any choice among the noted prompts. Of those the later
+  // one is ours; the last always is, as nothing was withdrawn since.
+  const pair = (notes.length * (notes.length + 1)) / 2 + 1
+  const worth = saved.map(() => pair)
+  notes.forEach((index, nth) => (worth[index] = pair + nth + 1))
+  if (notes.length) worth[notes.at(-1)!] = pair * (Math.min(rows, columns) + 1)
+  // The most the prompts from each two on are worth.
+  const most = Array.from({ length: rows + 1 }, () => new Float64Array(columns + 1))
   for (let row = rows - 1; row >= 0; row -= 1) {
     yield
     for (let column = columns - 1; column >= 0; column -= 1)
-      most[row]![column] = same(first + row, first + column)
-        ? most[row + 1]![column + 1]! + 1
-        : Math.max(most[row + 1]![column]!, most[row]![column + 1]!)
+      most[row]![column] = Math.max(
+        most[row + 1]![column]!,
+        most[row]![column + 1]!,
+        same(first + row, first + column)
+          ? most[row + 1]![column + 1]! + worth[first + column]!
+          : 0,
+      )
   }
   for (let row = 0, column = 0; row < rows && column < columns;) {
-    if (same(first + row, first + column)) {
+    if (
+      same(first + row, first + column) &&
+      most[row]![column] === most[row + 1]![column + 1]! + worth[first + column]!
+    ) {
       pairs.push([local[first + row]!, saved[first + column]!])
       row += 1
       column += 1
