@@ -570,7 +570,7 @@ describe('a picture for an agent that takes none', () => {
     expect(note()).toBe('')
     await paste([png()])
     expect(note()).toBe('Pi takes no pictures here. It gets only their names.')
-    await press('Backspace')
+    await act(async () => chips()[0]!.querySelector<HTMLElement>('.yl-inline__remove')!.click())
     await wait(20)
     expect(note()).toBe('')
   })
