@@ -1469,8 +1469,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* A large window has the room for whole names. */
 @media (width >= 1600px) {
-  .nd,
-  [data-platform='darwin'] .nd,
+  .nd.nd,
   [data-platform='darwin'][data-fullscreen] .nd {
     --nd-rail-w: 280px;
   }
@@ -5587,7 +5586,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-prs__rows {
   width: var(--yl-pr-col);
   margin: 0 auto;
-  padding: 6px 0 56px;
+  padding: 16px 0 56px;
   animation: yl-prs-rows 220ms ease-out backwards;
 }
 
@@ -5611,7 +5610,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__group + .yl-prs__group {
-  margin-top: 10px;
+  margin-top: 18px;
+}
+
+/* Its name begins where the titles under it do. */
+.yl-prs .yl-cgroup {
+  gap: 12px;
 }
 
 .yl-prs .yl-cgroup:disabled {
@@ -5775,6 +5779,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-pr__check[data-checks='passing'] > .nd-icon {
   color: var(--yl-add);
+}
+
+.yl-pr__check > .yl-mark-failed {
+  color: inherit;
 }
 
 .yl-pr__check .yl-run {
@@ -6614,11 +6622,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr) auto;
   column-gap: 28px;
-  padding: 0 0 0 14px;
+  padding: 0;
 }
 
+/* The search stands on the edge of what it searches, the title on that of the list's icons. */
 .yl-set__head > .yl-set__title {
-  margin-right: -14px;
+  padding-left: 9px;
 }
 
 .yl-set__layout {
@@ -6626,7 +6635,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   grid-template-columns: 196px minmax(0, 1fr);
   gap: 28px;
   align-items: start;
-  margin-top: 24px;
+  margin-top: 32px;
 }
 
 .yl-set__nav {
@@ -7026,10 +7035,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 @media (width < 860px) {
   .yl-set__head {
     grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
-  .yl-set__head > .yl-set__title {
-    margin-right: 0;
   }
 
   .yl-set__layout {

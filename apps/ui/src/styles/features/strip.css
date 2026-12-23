@@ -59,7 +59,8 @@
 }
 
 .yl-set__head > .yl-strip {
-  left: 14px;
+  top: calc(100% + 10px);
+  left: 9px;
 }
 
 /* Under the name of the tab that is up. */
