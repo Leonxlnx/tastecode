@@ -1499,8 +1499,8 @@ function FileRow({
   turn,
   file,
   hunks,
-  alone = false,
-  ends = false,
+  alone,
+  ends,
 }: {
   id: string
   /** The only file changed: its row is the card's head. */
