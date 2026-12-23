@@ -108,6 +108,9 @@ export function WallpaperPicture({
     <span className="yl-tp__wall" style={{ background: wallpaper.still }}>
       {wallpaper.kind === 'program' && (
         <Program
+          // A new slider keeps the picture there is until the next is drawn; the night's may not
+          // stand in a light frame meanwhile.
+          key={look}
           shown={shotKey({ theme, look, sliders })}
           theme={theme}
           look={look}

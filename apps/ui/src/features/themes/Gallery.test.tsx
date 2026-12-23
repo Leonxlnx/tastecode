@@ -94,6 +94,14 @@ describe('the gallery', () => {
     expect(tile('Syntax').getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('does not leave the night’s picture in a tile that shows the day', async () => {
+    const app = await open()
+    const canvas = () => tile('Pines').querySelector('canvas')!
+    canvas().dataset['ready'] = ''
+    act(() => app.setThemeChoice('light'))
+    expect(canvas().dataset['ready']).toBeUndefined()
+  })
+
   it('makes a theme of one’s own from the one that is on, and opens it', async () => {
     const app = await open()
     await press(tile('Pixel'))
