@@ -1073,8 +1073,8 @@ export function createChatService(deps: {
   function giveUpAhead(chat: Open, error: unknown): void {
     if (!chat.ahead) return
     chat.left = true
-    chat.unread = true
-    chat.mirror.note('note:load', notRead(why(error)))
+    chat.unread = why(error)
+    chat.mirror.note(NOT_READ, notRead(chat.unread))
     sendHistory(chat)
   }
 

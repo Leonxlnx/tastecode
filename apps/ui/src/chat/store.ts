@@ -659,7 +659,7 @@ export function readAhead(id: string) {
 function cameAhead(id: string) {
   // One that could not be read isn't kept, and it's asked for again only when it is opened: the
   // server may have gone down over it, and would each time the pointer rests on its row.
-  if (ahead.has(id) && state.open[id]?.failed) leaveCrashedChat(id)
+  if (ahead.has(id) && state.open[id]?.failed !== undefined) leaveCrashedChat(id)
   for (const one of ahead) {
     if (!state.open[one]) ahead.delete(one)
     else if (ahead.size > AHEAD && settled(one)) drop([one])

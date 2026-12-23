@@ -2677,7 +2677,11 @@ describe('a chat left because the server kept stopping', () => {
     await stops()
     expect(asked('thread.history')).toHaveLength(1)
     // The window hears of it, so that it lets go of the chat.
-    expect(of('chat.history').at(-1)).toMatchObject({ chat: 'th-1', failed: true })
+    expect(of('chat.history').at(-1)).toMatchObject({
+      chat: 'th-1',
+      failed: 'Connection to the server was lost.',
+      items: [{ id: 'note:load' }],
+    })
     // Opened, it is read again, and then after a reconnect like any other.
     service.handle({ type: 'chat.open', chat: 'th-1' })
     await wait()

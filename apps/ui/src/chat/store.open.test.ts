@@ -239,7 +239,7 @@ describe('reading a chat ahead', () => {
     store.readAhead('a')
     store.readAhead('b')
     sent.length = 0
-    act(() => history('a', [answer('note:load')], { failed: true }))
+    act(() => history('a', [answer('note:load')], { failed: 'The server stopped.' }))
     expect(sent).toEqual([
       { type: 'chat.close', chat: 'a', crashed: true },
       { type: 'chat.open', chat: 'b', ahead: true },
@@ -279,7 +279,7 @@ describe('reading a chat ahead', () => {
     for (const id of ids) {
       store.readAhead(id)
       if (id === 'c') act(() => store.openChat('c'))
-      act(() => history(id, [answer('m')], id === 'b' ? { failed: true } : {}))
+      act(() => history(id, [answer('m')], id === 'b' ? { failed: 'The server stopped.' } : {}))
     }
     // b was not read, c was opened: of the others all four are held.
     expect(closes()).toEqual(['b'])
