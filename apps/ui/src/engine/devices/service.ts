@@ -10,7 +10,13 @@
  * A server without devices (its `simulator.*` unknown) says so once: the tool then says
  * there's nothing here to run.
  */
-import type { ClientMessage, Device, DeviceAction, DevicesState } from '@yolren/contracts'
+import type {
+  ClientMessage,
+  Device,
+  DeviceAction,
+  DevicePlatform,
+  DevicesState,
+} from '@yolren/contracts'
 import type { SimulatorState } from '../core/dev-devices'
 import type { Connection, Emit } from '../core/types'
 
@@ -28,6 +34,13 @@ const unknownMethod = (error: unknown) => /unknown method|method not found/i.tes
 const keyOf = (device: SimulatorState['devices'][number]) =>
   device.platform === 'android' && !device.physical ? `avd:${device.name}` : device.id
 
+/** A start or a shutdown that failed. */
+type NotDone = {
+  action: NonNullable<Device['doing']>
+  platform: DevicePlatform | undefined
+  error: string
+}
+
 export function createDevicesService(deps: {
   connection: Connection
   emit: Emit
@@ -43,9 +56,26 @@ export function createDevicesService(deps: {
   const failed = new Map<DeviceAction, string>()
   // Both by `keyOf`.
   const doing = new Map<string, NonNullable<Device['doing']>>()
-  const notDone = new Map<string, string>()
+  const notDone = new Map<string, NotDone>()
   let watching = false
   let queued = false
+
+  /** What failed is said until the device is where it was asked to be after all: a start that
+      took too long comes through later, or someone else starts the device. */
+  const forgetReached = () => {
+    if (!server) return
+    for (const [key, { action, platform }] of notDone) {
+      const on = server.devices.some((device) => device.booted && keyOf(device) === key)
+      // A device can be missing because the server couldn't read them all.
+      const unread = platform !== undefined && server.incompletePlatforms?.includes(platform)
+      if (action === 'start' ? on : !on && !unread) notDone.delete(key)
+    }
+  }
+
+  const take = (next: SimulatorState) => {
+    server = next
+    forgetReached()
+  }
 
   const stateOf = (): DevicesState => {
     const last = [...failed].at(-1)
@@ -95,7 +125,7 @@ export function createDevicesService(deps: {
       })),
       devices: server.devices.map((device) => {
         const now = doing.get(keyOf(device))
-        const error = notDone.get(keyOf(device))
+        const error = notDone.get(keyOf(device))?.error
         return {
           id: device.id,
           name: device.name,
@@ -129,7 +159,7 @@ export function createDevicesService(deps: {
     say()
     try {
       const next = await run()
-      if (next) server = next
+      if (next) take(next)
     } catch (error) {
       if (action === 'read' && unknownMethod(error)) missing = true
       else failed.set(action, message(error))
@@ -153,9 +183,10 @@ export function createDevicesService(deps: {
     say()
     try {
       await run()
-      server = await request('simulator.state', {})
+      take(await request('simulator.state', {}))
     } catch (error) {
-      notDone.set(key, message(error))
+      notDone.set(key, { action, platform: device?.platform, error: message(error) })
+      forgetReached()
     } finally {
       doing.delete(key)
       say()
@@ -165,14 +196,14 @@ export function createDevicesService(deps: {
   const read = () =>
     ask('read', async () => {
       const state = await request('simulator.state', {})
-      server = state
+      take(state)
       say()
       // Set up: the server looks for devices again (the hub may have to start for it).
       return state.enabled && state.onboardingCompleted ? request('simulator.list', {}) : state
     })
 
   connection.on('simulator.changed', (state) => {
-    server = state
+    take(state)
     say()
   })
 
@@ -202,10 +233,7 @@ export function createDevicesService(deps: {
           return
         case 'devices.setup':
           void ask('setup', async () => {
-            server = await request('simulator.configure', {
-              enabled: true,
-              onboardingCompleted: true,
-            })
+            take(await request('simulator.configure', { enabled: true, onboardingCompleted: true }))
             say()
             return request('simulator.list', {})
           })

@@ -245,6 +245,40 @@ describe('the devices half of the engine', () => {
     expect(t.last().failed).toBeUndefined()
   })
 
+  it('says it no longer once the device is where it was asked to be', async () => {
+    const error = 'It took too long.'
+    let state = ON
+    const t = setup((method) => {
+      if (method === 'simulator.open' || method === 'simulator.shutdown') throw new Error(error)
+      return state
+    })
+    const hears = async (devices: SimulatorState['devices'], more?: Partial<SimulatorState>) => {
+      state = { ...ON, devices, revision: state.revision + 1, ...more }
+      t.transport.emit('simulator.changed', state)
+      await settle()
+      return t.last().devices
+    }
+    const running = { ...PIXEL, id: 'emulator-5554', booted: true }
+    t.devices.handle({ type: 'devices.watch' })
+    await settle()
+    t.devices.handle({ type: 'devices.start', device: PIXEL.id })
+    await settle()
+    expect((await hears([PIXEL]))[0]).toMatchObject({ failed: error })
+    // It came up a little later, under its serial, and is off again.
+    expect((await hears([running]))[0]).not.toHaveProperty('failed')
+    expect((await hears([PIXEL]))[0]).not.toHaveProperty('failed')
+
+    await hears([running])
+    t.devices.handle({ type: 'devices.stop', device: running.id })
+    await settle()
+    expect((await hears([running]))[0]).toMatchObject({ failed: error })
+    // Not listed as the devices could not be read: it may still run.
+    await hears([], { incompletePlatforms: ['android'] })
+    expect((await hears([running]))[0]).toMatchObject({ failed: error })
+    await hears([PIXEL])
+    expect((await hears([running]))[0]).not.toHaveProperty('failed')
+  })
+
   it('goes on saying a device starts while the devices are read, and starts it once', async () => {
     let up = () => {}
     const booting = new Promise<void>((resolve) => (up = resolve))

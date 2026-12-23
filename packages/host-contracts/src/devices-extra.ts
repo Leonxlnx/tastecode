@@ -23,7 +23,8 @@ export type Device = {
   agent?: boolean
   /** It is being started or shut down now. */
   doing?: 'start' | 'stop'
-  /** Why it did not start or shut down, in the server's words, until it is asked again. */
+  /** Why it did not start or shut down, in the server's words, until it is asked again or did
+      after all. */
   failed?: string
 }
 
