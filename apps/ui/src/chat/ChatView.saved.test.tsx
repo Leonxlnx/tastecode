@@ -130,6 +130,16 @@ it('shows all of a turn with no times and no steps', async () => {
   // What it thought opens from its own row; a thought without words draws none.
   expect(column().textContent).toBe('Rename itOn it.ThoughtFirst, the important warning.Done.')
   expect(column().querySelector('.yl-work')).toBeNull()
+  // What it thought before its first words stays over them.
+  await history([
+    asked,
+    thought('th3', { text: 'Hm' }),
+    said('On it.'),
+    thought('th4', { text: 'So' }),
+    said('Done.'),
+    saved('done', { ms: 0 }),
+  ])
+  expect(column().textContent).toBe('Rename itThoughtOn it.ThoughtDone.')
 })
 
 it('opens the work at its line, not at its end thousands of steps down', async () => {

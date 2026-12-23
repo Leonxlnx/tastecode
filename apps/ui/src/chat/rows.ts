@@ -279,10 +279,11 @@ export const isUntimed = (end: TurnEnd) => end.elsewhere === true && end.ms <= 0
  * under it, over the line, and its reply to one sent meanwhile right under that one. A turn
  * whose last words had more steps after them (it was cut off, or it tidied up last) keeps those
  * words in sight the same way: they are all the answer there is. Where the line would have
- * nothing to say (no times and no steps), all it wrote and thought stays in sight. Only the
- * turn's tail moves (its answer), and a turn already folded is handed back as the same row when
- * its rows are the same objects (items are never changed in place): a settled turn costs a
- * comparison per row while an answer streams under it, no new arrays.
+ * nothing to say (no times and no steps), all it wrote and thought stays in sight, in its
+ * order: no reply is lifted over a thought that came before it. Only the turn's tail moves
+ * (its answer), and a turn already folded is handed back as the same row when its rows are the
+ * same objects (items are never changed in place): a settled turn costs a comparison per row
+ * while an answer streams under it, no new arrays.
  */
 function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) {
   const from = afterMessage(rows, start)
@@ -299,7 +300,9 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
     return
   }
   const inner = rows.slice(from, to) as Row[]
-  const first = from > start ? replyAt(rows, from, to) : -1
+  // Its line is then not drawn (headOf in items.tsx), so nothing folded could be opened.
+  const wordless = isUntimed(end) && end.state !== 'stopped' && !inner.some(hasTool)
+  const first = !wordless && from > start ? replyAt(rows, from, to) : -1
   const reply = first < 0 ? [] : [rows[first] as Row]
   const rest = inner.filter((one) => !reply.includes(one))
   const answered = (rows.slice(to) as Row[]).some(hasWords) || inner.some(isPlan)
@@ -307,8 +310,6 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const staying = stays(rest)
   // A turn that only thought, and didn't say what, has nothing to open.
   const drawn = rest.filter((one) => !drawsNothing(one))
-  // Its line is then not drawn (headOf in items.tsx), so nothing folded could be opened.
-  const wordless = isUntimed(end) && end.state !== 'stopped' && !drawn.some(hasTool)
   const kept = drawn.filter((one) => wordless || one === words || staying.includes(one))
   const shown = drawn.filter((one) => !kept.includes(one))
   const row: WorkRow = {

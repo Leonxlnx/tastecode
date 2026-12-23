@@ -382,7 +382,7 @@ describe('chatRowsOf', () => {
           text('x2', 'Done.'),
           end,
         ]).rows.map(name)
-      expect(chat(untimed({}))).toEqual(['u1', 'x0', 'work[]', 'steps:1', 'x1', 'x2', 'turn1'])
+      expect(chat(untimed({}))).toEqual(['u1', 'work[]', 'x0', 'steps:1', 'x1', 'x2', 'turn1'])
       // Its steps, its time or that it was stopped is something to say.
       const line = ['u1', 'x0', 'work[steps:1,x1]', 'x2', 'turn1']
       expect(chat(untimed({ ms: 5000 }))).toEqual(line)
@@ -394,6 +394,22 @@ describe('chatRowsOf', () => {
         'x2',
         'turn1',
       ])
+      // A thought from before its first words stays over them.
+      const thoughtFirst = [
+        user('u1'),
+        thought('th1', { text: 'Hm' }),
+        text('x1', 'On it.'),
+        thought('th2', { text: 'So' }),
+        text('x2', 'Done.'),
+        untimed({}),
+      ]
+      const { rows } = chatRowsOf(thoughtFirst)
+      const drawn = rows.flatMap((row) => (row.kind === 'work' ? row.rows : [row]))
+      expect(
+        drawn.map((row) => (row.kind === 'item' ? row.item.id : row.kind === 'steps' && row.id)),
+      ).toEqual(['u1', 'th1', 'x1', 'th2', 'x2', 'turn1'])
+      // Folded before, the same rows come back.
+      expect(chatRowsOf([...thoughtFirst, user('u2')]).rows.slice(0, -1)).toEqual(rows)
     })
 
     it('shows only the line of its work where it wrote nothing', () => {
