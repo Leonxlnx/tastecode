@@ -92,6 +92,21 @@ describe('a title on its way to its chat', () => {
     expect(find('.f-home-flight')).toBeNull()
   })
 
+  it('takes its band along, in one colour from end to end, until that has closed', async () => {
+    find('.f-home__stage')!.innerHTML = `
+      <div class="f-home__shape" style="background: linear-gradient(90deg, rgb(20, 30, 40) 800px, transparent 800px)"></div>
+      <div data-slot="0"><div class="f-home__words"><b class="f-home__title">A chat</b></div></div>`
+    flyTitle(find('.f-home__title')!)
+    expect(find('.nd > .f-home-carry')!.style.background).toBe('rgb(20, 30, 40)')
+    find('.nd-body')!.innerHTML =
+      '<header class="yl-thread__head"><div class="yl-thread__title">A chat</div></header>'
+    await frame()
+    await frame()
+    await settle()
+    expect(find('.f-home-carry')).toBeNull()
+    expect(find('.f-home-flight')).toBeNull()
+  })
+
   it('leaves the band its title, also when the page stays where it is', async () => {
     const title = find('.f-home__title')!
     find('.nd')!.insertAdjacentHTML(
