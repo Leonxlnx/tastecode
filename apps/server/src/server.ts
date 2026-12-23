@@ -45,6 +45,7 @@ import {
 import { readCredential, writeCredential } from './credentials.js'
 import type { PushSocket } from './push-bus.js'
 import { isNetworkOrDevicePath, showsImage } from './markdown-images.js'
+import { staysOnThisComputer } from './network-links.js'
 import { imageFileName, materializeAttachment, readAttachmentImage } from './uploaded-attachment.js'
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
@@ -1359,26 +1360,35 @@ export function startServer(
         // Only a picture this chat's messages attached, or one its replies
         // show as a Markdown image (agents show screenshots that way); never
         // any file by name. What the user attached may lie on a network drive;
-        // a path a tool or a reply named has to be on this computer.
+        // a path a tool or a reply named has to be on this computer, also when
+        // it goes through a link.
         await loadProviderHistoryForRead(p.threadId)
         const history = await orchestrator.history(p.threadId)
-        const named = history.some(({ event }) => {
-          if (event.type !== 'item.started' && event.type !== 'item.completed') return false
+        let attached = false
+        let named = false
+        for (const { event } of history) {
+          if (event.type !== 'item.started' && event.type !== 'item.completed') continue
           const { item } = event
-          if (
-            item.attachments?.includes(p.path) &&
-            (item.role === 'user' || !isNetworkOrDevicePath(p.path))
-          ) {
-            return true
+          if (item.attachments?.includes(p.path)) {
+            if (item.role === 'user') {
+              attached = true
+              break
+            }
+            named ||= !isNetworkOrDevicePath(p.path)
           }
-          return (
+          named ||=
             event.type === 'item.completed' &&
             item.type === 'message' &&
             item.role === 'assistant' &&
             showsImage(item.text ?? '', p.path)
-          )
-        })
-        if (!named) throw new Error('This chat has no such image.')
+        }
+        if (!attached) {
+          const thread = store.thread(p.threadId)
+          const opened = thread && resolveWorkspacePath(thread.worktreePath ?? thread.projectPath)
+          if (!named || !(await staysOnThisComputer(p.path, opened))) {
+            throw new Error('This chat has no such image.')
+          }
+        }
         return readAttachmentImage(p.path)
       }
 
