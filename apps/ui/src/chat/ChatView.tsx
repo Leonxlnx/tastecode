@@ -290,15 +290,32 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const at = tasks.findIndex((task) => task.state === 'running')
   const current = tasks[at]
   // A long list scrolls in its card (chat.css): as the agent goes on to another task, that one
-  // is brought into it. The list's own scroll only, so the chat above it never moves.
+  // is brought to its middle if it isn't in it. The list's own scroll only, so the chat above it
+  // never moves. While the card unfolds the list grows from nothing, so the task is kept in the
+  // middle of whatever height there is, until you scroll the list yourself.
   const list = useRef<HTMLOListElement>(null)
   useEffect(() => {
     const box = list.current
-    const row = box?.children[at]
-    if (!open || !box || !(row instanceof HTMLElement)) return
-    const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
-    if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight)
-      box.scrollTop = top - (box.clientHeight - row.offsetHeight) / 2
+    if (!open || at < 0 || !box) return
+    let bring = false
+    const place = () => {
+      const row = box.children[at]
+      if (!(row instanceof HTMLElement)) return
+      const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
+      const room = box.clientHeight - row.offsetHeight
+      bring ||= top < box.scrollTop || top > box.scrollTop + room
+      if (bring) box.scrollTop = top - Math.max(0, room / 2)
+    }
+    place()
+    const sizes = new ResizeObserver(place)
+    const leave = () => sizes.disconnect()
+    sizes.observe(box)
+    const byHand = ['wheel', 'pointerdown', 'keydown'] as const
+    for (const kind of byHand) box.addEventListener(kind, leave, { passive: true })
+    return () => {
+      leave()
+      for (const kind of byHand) box.removeEventListener(kind, leave)
+    }
   }, [at, open])
   return (
     <section className="yl-plan" aria-label="Tasks">
@@ -1055,6 +1072,8 @@ export function ChatView({
       className="yl-thread"
       onKeyDown={(e) => {
         if (!working || !freeEscape(e.nativeEvent)) return
+        // Pressed in the text (a step just clicked) with Find open, it closes Find first.
+        if (finding && scroller.current?.contains(e.target as Node)) return
         e.preventDefault()
         stopChat(id)
       }}
@@ -1072,8 +1091,6 @@ export function ChatView({
               className="yl-thread__chip yl-hov"
               aria-label={`Folder: ${folderOf(summary.cwd)}`}
               onClick={() => revealEntry(summary.cwd)}
-        // Pressed in the text (a step just clicked) with Find open, it closes Find first.
-        if (finding && scroller.current?.contains(e.target as Node)) return
             >
               <FolderIcon size={14} />
               <span className="yl-thread__name">{folderOf(summary.cwd)}</span>
