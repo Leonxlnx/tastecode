@@ -14,11 +14,15 @@ export interface SavedPromptsHost {
 /** The user's saved prompts: a small list in the settings store, in the order they were made. */
 export class SavedPrompts {
   readonly #host: SavedPromptsHost
-  #list: SavedPrompt[]
+  /** Read when something first asks for them, not while the server starts. */
+  #kept: SavedPrompt[] | undefined
 
   constructor(host: SavedPromptsHost) {
     this.#host = host
-    this.#list = stored(host.read())
+  }
+
+  get #list(): SavedPrompt[] {
+    return (this.#kept ??= stored(this.#host.read()))
   }
 
   list(): SavedPrompt[] {
@@ -48,7 +52,7 @@ export class SavedPrompts {
 
   #keep(list: SavedPrompt[]): void {
     this.#host.write(JSON.stringify(list))
-    this.#list = list
+    this.#kept = list
     this.#host.changed(this.list())
   }
 }
