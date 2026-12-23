@@ -46,7 +46,6 @@ import {
   switchGitHub,
 } from './github'
 import { programFolders, systemProgram } from '@harness/proc/locate'
-import { runGit } from './git'
 import { projectScripts, terminalCommand } from './scripts'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
