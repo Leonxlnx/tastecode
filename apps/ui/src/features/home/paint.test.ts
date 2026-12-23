@@ -118,6 +118,23 @@ describe('a band’s colours', () => {
         }
   })
 
+  it('can still be read while the page steps back for what is typed', () => {
+    const shares = (name: string) =>
+      [...CSS.matchAll(new RegExp(`${name}: ([\\d.]+);`, 'g'))].map(([, share]) => Number(share))
+    const [veil] = shares('--f-veil')
+    const [dark, light] = shares('--f-back')
+    for (const [colours, ink, how] of THEMES)
+      for (const tone of ['rest', 'news', 'running', 'start'] as const)
+        for (let index = 0; index < 5; index++) {
+          const band = over(colours.ground, veil!, bandSteps(colours, index, tone)[0]!)
+          const strength =
+            (tone === 'news' ? 1 : how.title[index]!) * (how === INK.dark ? dark! : light!)
+          const name = `${colours.name} ${tone} ${index}`
+          expect(contrast(over(ink, strength, band), band), name).toBeGreaterThan(4.5)
+          expect(contrast(over(ink, strength * how.small, band), band), name).toBeGreaterThan(3.9)
+        }
+  })
+
   it('are told apart where they are only flat, and from the page', () => {
     for (const [colours] of THEMES) {
       const flats = Array.from({ length: 5 }, (_, index) => bandSteps(colours, index)[0]!)

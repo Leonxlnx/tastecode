@@ -164,6 +164,10 @@
 .f-home {
   --f-ink: 255 255 255;
   --f-on-ink: #170d16;
+  /* While the page steps back: how much of the ground lies over a band, and what is left of the
+     words. Dark words on a pale band need more of themselves to be read. */
+  --f-veil: 0.52;
+  --f-back: 0.72;
   /* The page has a face of its own, for its titles and for what stands under them. */
   --home-title: var(--font-geist);
   position: absolute;
@@ -178,6 +182,7 @@
 :root[data-theme='light'] .f-home {
   --f-ink: 20 20 24;
   --f-on-ink: #fff;
+  --f-back: 0.8;
 }
 
 /* The drawing and the words on it. They go up together for a chat box that grew, as they are. */
@@ -245,21 +250,24 @@
   .f-home__shape:not([data-tone='waiting'])::after,
 .nd-body:has(> .yl-chat [aria-expanded='true']) > .f-home .f-home__shape::after,
 .f-home[data-busy] .f-home__shape:not([data-active])::after {
-  opacity: 0.52;
+  opacity: var(--f-veil);
 }
 
 .nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
   > .f-home
   .f-home__list
-  > li:not(:hover, :focus-within, :has([data-reason='waiting']))
+  > li:not(:hover, :focus-within, [data-gone], :has([data-reason='waiting']))
   .f-home__words,
 .nd-body:has(> .yl-chat [aria-expanded='true'])
   > .f-home
   .f-home__list
-  > li:not(:focus-within)
+  > li:not(:focus-within, [data-gone])
   .f-home__words,
-.f-home[data-busy] .f-home__chat:not([data-menu], [data-naming]) > .f-home__words {
-  opacity: 0.64;
+.f-home[data-busy]
+  li:not([data-gone])
+  > .f-home__chat:not([data-menu], [data-naming])
+  > .f-home__words {
+  opacity: var(--f-back);
 }
 
 /* One chat: its whole band is the button, so the pointer finds it anywhere on it. */
@@ -891,7 +899,7 @@ button.f-home__act[data-fill]:hover {
 }
 
 .f-home[data-look='quiet'][data-busy] .f-home__row:not([data-menu], [data-naming]) {
-  opacity: 0.5;
+  opacity: var(--f-back);
 }
 
 .f-home__quiet .f-home__naming {
