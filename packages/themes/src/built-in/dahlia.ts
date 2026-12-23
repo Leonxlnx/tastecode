@@ -18,7 +18,7 @@ export const DAHLIA: BuiltInSource = {
       text: '#f4e6ee',
       accent: '#ff9ec4',
       colors: { sidebar: '#130812', selected: '#46203a', bubble: '#4f2340', tray: '#271524' },
-      wallpaper: { ...WALLPAPER, still: '#1c0f1a', shade: 34 },
+      wallpaper: { ...WALLPAPER, still: '#1c0f1a', shade: 16 },
     },
     light: {
       base: '#fff8fb',
@@ -43,7 +43,7 @@ vec3 paint(vec2 uv, vec2 px, float t) {
   float r = length(q);
   float turn = atan(q.y, q.x) + 0.10 * sin(t * breath * 0.05);
   vec3 deep = dark ? vec3(0.20, 0.03, 0.13) : vec3(0.70, 0.13, 0.38);
-  vec3 body = dark ? vec3(0.68, 0.16, 0.40) : vec3(0.95, 0.46, 0.66);
+  vec3 body = dark ? vec3(0.72, 0.12, 0.40) : vec3(0.95, 0.46, 0.66);
   vec3 tip = dark ? vec3(1.0, 0.72, 0.80) : vec3(1.0, 0.86, 0.91);
   vec2 sun = normalize(vec2(-0.45, 0.90));
   float many = 17.0;
@@ -69,8 +69,8 @@ vec3 paint(vec2 uv, vec2 px, float t) {
     float edge = (abs(side) - slice * shape) * r;
     float past = max(edge, r - long_);
     float soft = 0.0011;
-    // What lies under it is in its shadow.
-    colour *= 1.0 - (dark ? 0.62 : 0.26) * smoothstep(0.045, 0.0, past) * step(u, 1.25);
+    // What lies under it is in its shadow, which is shorter under a short petal.
+    colour *= 1.0 - (dark ? 0.62 : 0.26) * smoothstep(min(0.045, 0.24 * long_), 0.0, past);
     float inside = smoothstep(soft, -soft, past);
     if (inside <= 0.0) continue;
     vec2 way = q / max(r, 0.001);
