@@ -10,6 +10,7 @@ import type {
   ProviderHistorySource,
   ProviderId,
 } from '@harness/contracts'
+import { READ_START_KEY } from './moved-imports.js'
 import { Store, type ProviderHistoryListing } from './store.js'
 import { projectHistoryItems, withoutContinuationContext } from './side-chat.js'
 import { DESIGN_PHASE_NOTICE, RESTORE_CONTEXT_NOTICE } from './provider-session.js'
@@ -669,7 +670,7 @@ export function importedEvents(
       mapped.type === 'usage.updated'
         ? `usage:${currentTurn}:${usageCounts.get(currentTurn) ?? 0}`
         : mapped.type === 'thread.started'
-          ? 'thread'
+          ? READ_START_KEY
           : mapped.type === 'turn.started'
             ? `start:${mapped.turn.id}`
             : mapped.type === 'item.completed' || mapped.type === 'item.started'

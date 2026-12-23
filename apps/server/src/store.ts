@@ -43,6 +43,7 @@ import type {
 } from '@harness/contracts'
 import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
+import { oneTurn, STEP_MS, type Pause } from './clean-up-steps.js'
 import { canonicalDataPath } from './data-lease.js'
 import type { HistoryCarry } from './history-page.js'
 import {
@@ -50,6 +51,7 @@ import {
   HISTORY_STATE_EVENT_TYPES,
   type HistoryTailRows,
 } from './history-tail.js'
+import { HiddenImports, READ_START_KEY } from './moved-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
 import {
@@ -321,6 +323,12 @@ const MOVED_CHATS = `SELECT id FROM threads WHERE id IN (
   SELECT thread_id FROM left_provider_sessions
   UNION SELECT session_id FROM left_provider_sessions
   UNION SELECT 'external:' || provider || ':' || session_id FROM left_provider_sessions)`
+// Chats that had moved when this build first opened the database and were not searched for
+// hidden turns yet: a JSON list of ids, empty once all are done. See `returnHiddenImports`.
+const UNSEARCHED_MOVES_SETTING = 'unsearched_moves_v1'
+/** The key of an imported row that is known to be replaced, in a chat that moved. */
+const REPLACED_IMPORT_KEY = 'replaced'
+const IMPORT_PAGE_ROWS = 2_000
 const SEARCH_RESULT_KEY_SETTING = 'search_result_key_v1'
 const SEARCH_SNAPSHOT_TTL_MS = 5 * 60 * 1_000
 // The renderer owns one active search. Keep a few recently used cursors for
@@ -1048,6 +1056,12 @@ export class Store {
   #searchRevision = 0
   /** Keeps the streamed-event path from querying SQLite just to skip search indexing. */
   #ephemeralThreads = new Set<string>()
+  #closed = false
+  #unsearchedMovesCache: Set<string> | undefined
+  /** Searches of moved chats under way, one step at a time. */
+  #hiddenImportRuns = new Map<string, Generator<void, void>>()
+  /** Chats that show more than before and whose windows were not told yet. */
+  #returnedImports = new Set<string>()
   /** Sub-agent runs: what each chat started, and where its result stands. */
   readonly subagents: SubagentRunTable
   /**
@@ -1622,6 +1636,7 @@ export class Store {
   }
 
   close(): void {
+    this.#closed = true
     this.#searchSnapshots.clear()
     try {
       // Every row so far was indexed as it landed. A failed write only costs
@@ -2106,6 +2121,199 @@ export class Store {
   }
 
   /**
+   * Gives chats back the turns that moving to another provider hid, once: in builds up to 0.5.1
+   * the first read of the new session took everything out that was imported before the move.
+   * Works in steps of a few milliseconds with a `pause` after each, and calls `returned` for each
+   * chat that shows more now. A quit in between leaves the rest to the next start.
+   */
+  async returnHiddenImports(
+    returned: (threadId: string) => void,
+    pause: Pause = oneTurn,
+  ): Promise<void> {
+    const tell = () => {
+      for (const id of this.#returnedImports) {
+        this.#returnedImports.delete(id)
+        returned(id)
+      }
+    }
+    for (const threadId of this.#unsearchedMoves()) {
+      try {
+        while (!this.#closed && this.#searchHiddenImports(threadId)) await pause()
+      } catch (error) {
+        console.error(`[store] hidden turns of chat ${threadId} were not returned`, error)
+      }
+      if (this.#closed) return
+      tell()
+    }
+    // A chat that was opened first is done already.
+    tell()
+  }
+
+  #unsearchedMoves(): Set<string> {
+    if (this.#unsearchedMovesCache) return this.#unsearchedMovesCache
+    const saved = sqliteRow<StringValueRow>(this.#readAppSetting, UNSEARCHED_MOVES_SETTING)?.value
+    const moves = new Set(
+      saved === undefined
+        ? sqliteRows<{ id: string }>(this.#db.prepare(MOVED_CHATS)).map(({ id }) => id)
+        : z.array(z.string()).parse(JSON.parse(saved)),
+    )
+    if (saved === undefined) this.#saveUnsearchedMoves(moves)
+    return (this.#unsearchedMovesCache = moves)
+  }
+
+  #saveUnsearchedMoves(moves: ReadonlySet<string>): void {
+    this.#writeAppSetting.run(UNSEARCHED_MOVES_SETTING, JSON.stringify([...moves]))
+  }
+
+  /** One step of a chat's search; false once it is done. */
+  #searchHiddenImports(threadId: string): boolean {
+    if (!this.#unsearchedMoves().has(threadId)) return false
+    let run = this.#hiddenImportRuns.get(threadId)
+    if (!run) this.#hiddenImportRuns.set(threadId, (run = this.#hiddenImportSteps(threadId)))
+    try {
+      if (!run.next().done) return true
+    } catch (error) {
+      this.#hiddenImportRuns.delete(threadId)
+      throw error
+    }
+    this.#hiddenImportRuns.delete(threadId)
+    return false
+  }
+
+  /**
+   * Ends the chat's search before anything changes the rows it goes by. Returns whether the
+   * chat shows more now.
+   */
+  #finishHiddenImports(threadId: string): boolean {
+    if (!this.#unsearchedMoves().has(threadId)) return false
+    while (this.#searchHiddenImports(threadId));
+    return this.#returnedImports.has(threadId)
+  }
+
+  *#hiddenImportSteps(threadId: string): Generator<void, void> {
+    const found = new HiddenImports()
+    const page = this.#db.prepare(
+      `SELECT p.event_seq, p.event_key, p.active,
+              CASE WHEN p.event_key = '${READ_START_KEY}' THEN
+                (SELECT json_extract(CASE WHEN json_valid(payload) THEN payload END,
+                                     '$.thread.provider')
+                 FROM events WHERE seq = p.event_seq) END AS provider
+       FROM provider_history_events p
+       WHERE p.thread_id = ? AND p.event_seq < ? AND p.event_key <> '${REPLACED_IMPORT_KEY}'
+       ORDER BY p.event_seq DESC LIMIT ?`,
+    )
+    for (let before = Number.MAX_SAFE_INTEGER; ;) {
+      const rows = sqliteRows<{
+        event_seq: SqliteInteger
+        event_key: string
+        active: SqliteInteger
+        provider: string | null
+      }>(page, threadId, before, IMPORT_PAGE_ROWS)
+      for (const row of rows)
+        found.add({
+          seq: Number(row.event_seq),
+          key: row.event_key,
+          active: Number(row.active) === 1,
+          provider: row.provider ?? undefined,
+        })
+      if (rows.length < IMPORT_PAGE_ROWS) break
+      before = Number(rows.at(-1)!.event_seq)
+      yield
+    }
+    // First, so that a search cut short cannot take an older version of an entry for the newest
+    // once that one is no longer among the imported rows.
+    const mark = this.#db.prepare(
+      `UPDATE provider_history_events SET event_key = '${REPLACED_IMPORT_KEY}'
+       WHERE thread_id = ? AND event_seq = ? AND active = 0`,
+    )
+    yield* this.#inSteps(found.replaced, (seq) => mark.run(threadId, seq))
+    yield* this.#inSteps(
+      found.hidden,
+      (seq) => this.#returnImport(threadId, seq),
+      () => this.#announceReturnedImports(threadId),
+    )
+    const moves = new Set(this.#unsearchedMoves())
+    moves.delete(threadId)
+    this.#saveUnsearchedMoves(moves)
+    this.#unsearchedMovesCache = moves
+  }
+
+  /** Works through the rows in transactions of a few milliseconds; `end` closes the last one. */
+  *#inSteps(
+    seqs: readonly number[],
+    work: (seq: number) => void,
+    end?: () => void,
+  ): Generator<void, void> {
+    for (let at = 0; at < seqs.length;) {
+      this.#transaction(() => {
+        const began = performance.now()
+        do work(seqs[at++]!)
+        while (at < seqs.length && performance.now() - began < STEP_MS)
+        if (at === seqs.length) end?.()
+      })
+      yield
+    }
+  }
+
+  /** Makes a hidden row the chat's own, as a move does now, and finds it again in every index. */
+  #returnImport(threadId: string, seq: number): void {
+    const unlinked = this.#db
+      .prepare(
+        'DELETE FROM provider_history_events WHERE thread_id = ? AND event_seq = ? AND active = 0',
+      )
+      .run(threadId, seq)
+    const row = sqliteRow<EventRow>(
+      this.#db.prepare('SELECT seq, thread_id, at, payload FROM events WHERE seq = ?'),
+      seq,
+    )
+    if (Number(unlinked.changes) === 0 || !row) return
+    this.#returnedImports.add(threadId)
+    const event = parseDomainEvent(row.payload, `returned history for thread ${threadId}`)
+    if (!event) return
+    const at = Number(row.at)
+    this.#indexHistory(seq, threadId, event)
+    this.#db.prepare('DELETE FROM session_search WHERE rowid = ?').run(seq)
+    this.#indexEvent(seq, threadId, at, event)
+    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, row.payload)
+    const userSubmissionId = userSubmissionItemId(event)
+    if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
+    if (event.type === 'diff.updated') this.#indexTurnDiff(seq, threadId, event.turnId)
+  }
+
+  /**
+   * Drops the saved replay without the returned turns, and tells windows that show it: they
+   * reload a chat whose newest imported row is newer than what they have, so the beginning of the
+   * last read is stored once more.
+   */
+  #announceReturnedImports(threadId: string): void {
+    this.#searchRevision += 1
+    this.#deleteReplaySnapshot.run(threadId)
+    this.#deleteCachedReplaySnapshot(threadId)
+    const start = sqliteRow<EventRow>(
+      this.#db.prepare(
+        `SELECT e.seq, e.thread_id, e.at, e.payload
+         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.event_key = '${READ_START_KEY}'
+         ORDER BY p.active DESC, p.event_seq DESC LIMIT 1`,
+      ),
+      threadId,
+    )
+    const event = start && parseDomainEvent(start.payload, `last read of thread ${threadId}`)
+    if (!event) return
+    this.#db
+      .prepare(
+        'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_seq = ?',
+      )
+      .run(threadId, start.seq)
+    const seq = this.#appendEventPayload(threadId, event, Number(start.at), start.payload)
+    this.#db
+      .prepare(
+        'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
+      )
+      .run(threadId, READ_START_KEY, seq)
+  }
+
+  /**
    * Whether the chat holds rows of a session it left that count as read from the one it runs on
    * now, whose first read this is, and that one does not hold them. Two moves leave it so: one
    * made by a build up to 0.5.1, and one that carried the session on as a copy when the copy
@@ -2143,6 +2351,7 @@ export class Store {
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
+    const returned = this.#finishHiddenImports(threadId)
     // Those rows are the chat's own; taken for the new session's, this read would retire them.
     if (this.#lacksEarlierImports(threadId, entries))
       this.#db
@@ -2159,7 +2368,7 @@ export class Store {
     const link = this.#db.prepare(
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
-    let changed = false
+    let changed = returned
     this.#transaction(() => {
       const keys = JSON.stringify(entries.map(({ key }) => key))
       const retired = this.#db
@@ -4742,6 +4951,7 @@ export class Store {
   ): void {
     const current = this.thread(threadId)
     if (!current) throw new Error('thread not found')
+    this.#finishHiddenImports(threadId)
     this.#transaction(() => {
       const left = current.providerSessionId ?? current.id
       if (left !== next.providerSessionId || current.provider !== next.provider) {
@@ -4827,6 +5037,7 @@ export class Store {
 
   /** Save and remove the conversation tail so a restore remains reversible. */
   saveRestoreUndo(threadId: string, seq: number, commit: string): string {
+    this.#finishHiddenImports(threadId)
     const token = randomUUID()
     const events = sqliteRows<
       EventRow & { event_key: string | null; active: SqliteInteger | null }

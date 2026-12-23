@@ -68,6 +68,9 @@ const SERVER_VERSION = '0.0.0'
 const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5183'
 /** When no client has asked for its projects by then, background work starts anyway. */
 const BACKGROUND_WORK_DELAY_MS = 1_500
+/** Between two steps of a clean-up after the start; a step takes less, so requests go first. */
+const CLEAN_UP_PAUSE_MS = 20
+const cleanUpPause = () => new Promise<void>((resolve) => setTimeout(resolve, CLEAN_UP_PAUSE_MS))
 /**
  * The newest items a native sub-agent transcript reply carries. Its detail asks again
  * every few seconds while the agent runs, and one agent can save thousands of steps.
@@ -540,6 +543,16 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    // Turns that moving an imported chat to another provider hid in builds up to 0.5.1.
+    void store
+      .returnHiddenImports((threadId) => {
+        if (historyClosing) return
+        orchestrator.invalidateImportedHistory(threadId)
+        push.broadcast('providerHistory.changed', { threadIds: [threadId] })
+      }, cleanUpPause)
+      .catch((error: unknown) => {
+        if (!historyClosing) console.error(`[server] hidden turns: ${messageOf(error)}`)
+      })
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */
