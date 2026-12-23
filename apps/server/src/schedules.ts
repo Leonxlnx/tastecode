@@ -116,13 +116,32 @@ function parseDate(date: string) {
  * since it was stored, and the stored time would skip days. A one-time schedule keeps its time.
  */
 function soonerDue(
-  entry: { schedule: { rule: ScheduleRule }; dueAt?: number | undefined },
+  entry: Pick<Entry, 'schedule' | 'dueAt' | 'cameDueOn'>,
   now: number,
   zone: string,
 ): number | undefined {
   if (entry.schedule.rule.kind === 'once' || entry.dueAt === undefined) return undefined
-  const next = nextDueAfter(entry.schedule.rule, now, zone)
+  const next = nextDueOf(entry, now, zone)
   return next !== undefined && next < entry.dueAt ? next : undefined
+}
+
+/** The day an instant falls on in the zone. */
+function dayOf(instant: number, zone: string): string {
+  const { year, month, day } = wallParts(zone, instant)
+  return `${year}-${month}-${day}`
+}
+
+/** An entry's next time. The day it came due on last is over, also when the clock went back. */
+function nextDueOf(
+  entry: Pick<Entry, 'schedule' | 'cameDueOn'>,
+  now: number,
+  zone: string,
+): number | undefined {
+  const { rule } = entry.schedule
+  const next = nextDueAfter(rule, now, zone)
+  return next !== undefined && dayOf(next, zone) === entry.cameDueOn
+    ? nextDueAfter(rule, next, zone)
+    : next
 }
 
 export function nextDueAfter(rule: ScheduleRule, after: number, zone: string): number | undefined {
@@ -320,6 +339,9 @@ const StoredEntrySchema = z.object({
   schedule: ScheduleSchema,
   /** The pending due time; absent while paused and after a one-time schedule's turn. */
   dueAt: z.number().int().nonnegative().optional(),
+  /** The day (in the zone of then) it last came due by itself, so a clock or a time zone that
+      goes back does not start that day's run again. */
+  cameDueOn: z.string().optional(),
   /** The chat of the newest started run, so a run never overlaps the one before. */
   threadId: z.string().min(1).optional(),
 })
@@ -409,9 +431,7 @@ export class ScheduleBook {
     const entry = this.#entry(id)
     const { dueAt: _dueAt, ...rest } = entry
     // Resuming does not catch up on the runs a pause skipped.
-    const dueAt = paused
-      ? undefined
-      : nextDueAfter(entry.schedule.rule, this.#host.now(), this.#host.timeZone())
+    const dueAt = paused ? undefined : nextDueOf(entry, this.#host.now(), this.#host.timeZone())
     const next: Entry = {
       ...rest,
       schedule: { ...entry.schedule, paused },
@@ -460,7 +480,11 @@ export class ScheduleBook {
       const newest = newestDue(entry.schedule.rule, entry.dueAt, now, zone)
       const nextDue = nextDueAfter(entry.schedule.rule, now, zone)
       const { dueAt: _dueAt, ...rest } = entry
-      const advanced: Entry = { ...rest, ...(nextDue === undefined ? {} : { dueAt: nextDue }) }
+      const advanced: Entry = {
+        ...rest,
+        cameDueOn: dayOf(newest, zone),
+        ...(nextDue === undefined ? {} : { dueAt: nextDue }),
+      }
       this.#entries.set(entry.schedule.id, advanced)
       changed = true
       if (now - newest > this.#lateLimitMs) {

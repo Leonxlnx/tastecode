@@ -586,6 +586,34 @@ describe('a clock that went back', () => {
     expect(host.starts).toHaveLength(before + 1)
   })
 
+  it('runs once on a day whose time comes again, also after a restart and a run by hand', async () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    const { id } = book.save({ setup })
+    host.clock = berlin('2026-12-18', '09:00')
+    await book.check()
+    await book.runNow(id)
+    expect(host.starts).toHaveLength(2)
+    // The clock was ahead at the start of the computer and is put right.
+    host.clock = berlin('2026-12-18', '08:10')
+    await book.check()
+    expect(only(book).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    const again = new ScheduleBook(host)
+    expect(only(again).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    again.setPaused(id, true)
+    expect(again.setPaused(id, false).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    host.clock = berlin('2026-12-18', '09:00')
+    await again.check()
+    expect(host.starts).toHaveLength(2)
+    host.clock = berlin('2026-12-19', '09:00')
+    await again.check()
+    expect(host.starts).toHaveLength(3)
+    // A changed time is another plan for the day.
+    host.clock = berlin('2026-12-19', '10:00')
+    const later = again.save({ id, setup: { ...setup, rule: { kind: 'daily', time: '11:00' } } })
+    expect(later.nextRunAt).toBe(berlin('2026-12-19', '11:00'))
+  })
+
   it('follows a change of time zone, and keeps a one-time run where it was', async () => {
     const host = new FakeHost()
     host.clock = berlin('2026-12-17', '23:00')
