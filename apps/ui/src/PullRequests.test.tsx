@@ -66,8 +66,11 @@ let place: HTMLElement
 
 /** Lets everything asked be answered, and `ms` pass. */
 const settle = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
-const draw = async () => {
-  await act(async () => root.render(<PullRequests onChat={() => {}} onSettings={() => {}} />))
+/** `active`: the page is in front; else it stays mounted behind another. */
+const draw = async (active = true) => {
+  await act(async () =>
+    root.render(<PullRequests active={active} onChat={() => {}} onSettings={() => {}} />),
+  )
   await settle(1)
 }
 const $ = <T extends Element = HTMLElement>(selector: string) => place.querySelector<T>(selector)
@@ -342,6 +345,22 @@ describe('a page left open', () => {
     expect(words()).toContain('All checks passed')
   })
 
+  it('asks nothing behind another page, and at once when it is in front again', async () => {
+    const pr = fakePr({ number: 1, checks: build('pending') })
+    await draw()
+    await openRow(pr)
+    await draw(false)
+    const asked = () => github.sent.filter((one) => /^prs?\./.test(one.type)).length
+    const before = asked()
+    pr.checks = build('passing')
+    await settle(10 * MINUTE)
+    await focusWindow()
+    expect(asked()).toBe(before)
+    await draw()
+    expect(title()).toBe('Change 1')
+    expect(words()).toContain('All checks passed')
+  })
+
   it('asks no more once it is merged, or left', async () => {
     const pr = fakePr({ number: 1, checks: build('passing') })
     await draw()
@@ -489,6 +508,18 @@ describe('the list, left showing', () => {
     await settle(MINUTE)
     expect(count('prs.list')).toBe(first + 2)
   })
+
+  it('rests behind another page, and is read when it is in front again', async () => {
+    fakePr({ number: 1, checks: [{ name: 'build', state: 'pending' }] })
+    await draw()
+    await draw(false)
+    const before = count('prs.list')
+    await settle(10 * MINUTE)
+    await focusWindow()
+    expect(count('prs.list')).toBe(before)
+    await draw()
+    expect(count('prs.list')).toBe(before + 1)
+  })
 })
 
 describe('one asked for from Changes', () => {
@@ -540,6 +571,13 @@ describe('one asked for from Changes', () => {
     expect($('.yl-prs__pane .yl-prd__error')?.textContent).toContain('network is unreachable')
     await click(button('Open on GitHub'))
     expect(said.links).toEqual([urlOf(pr)])
+    // It is tried again while its page is up, and no more once you are back at the list.
+    const before = count('prs.detail')
+    await settle(RUNNING_MS)
+    expect(count('prs.detail')).toBe(before + 1)
+    await click(button('Pull requests'))
+    await settle(30 * MINUTE)
+    expect(count('prs.detail')).toBe(before + 1)
   })
 })
 

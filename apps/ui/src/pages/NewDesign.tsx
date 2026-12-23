@@ -1260,6 +1260,7 @@ export function NewDesign() {
               {tab.page === 'pull-requests' && (
                 <Suspense fallback={null}>
                   <PullRequests
+                    active={on && !(panel.open && panel.wide)}
                     onChat={(sent) => turn(`chat:${sent}`)}
                     onSettings={() => openSettings('github')}
                   />

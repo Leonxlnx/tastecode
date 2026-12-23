@@ -525,10 +525,13 @@ function Reading() {
     those that concern you, and is behind on one just opened. */
 function Opening({
   asked,
+  active,
   onBack,
   onRow,
 }: {
   asked: AskedPullRequest
+  /** The page is up: tried again by itself. */
+  active: boolean
   onBack: () => void
   onRow: (row: PullRequest) => void
 }) {
@@ -552,7 +555,9 @@ function Opening({
       live = false
     }
   }, [asked, asks])
-  useReadAgain(failed && retryIn(failed.times), failed?.times ?? 0, () => setAsks((n) => n + 1))
+  useReadAgain(active && failed ? retryIn(failed.times) : null, failed?.times ?? 0, () =>
+    setAsks((n) => n + 1),
+  )
   return (
     <article className="yl-prd">
       <PageNav url={asked.url} place={null} onBack={onBack} onStep={() => {}} />
@@ -880,9 +885,12 @@ function Reviewers({ detail }: { detail: PullRequestDetail }) {
 }
 
 export function PullRequests({
+  active,
   onChat,
   onSettings,
 }: {
+  /** This page is in front. Behind another it stays mounted, and asks GitHub nothing. */
+  active: boolean
   onChat: (chat: string) => void
   onSettings: () => void
 }) {
@@ -954,9 +962,9 @@ export function PullRequests({
       void read()
   }
 
-  const onFocus = useRef(readOld)
+  const onFocus = useRef(() => {})
   useEffect(() => {
-    onFocus.current = readOld
+    onFocus.current = active ? readOld : () => {}
   })
   useEffect(() => {
     const focus = () => onFocus.current()
@@ -968,18 +976,18 @@ export function PullRequests({
     }
   }, [])
 
-  // As the page comes up, and when another account or project does.
+  // As the page comes to the front, and when another account or project does.
   useEffect(() => {
     if (cache?.account !== account) {
       forget()
       setAnswer(null)
     }
-    readOld()
-  }, [account, where])
+    if (active) readOld()
+  }, [account, where, active])
 
   // Again by itself while the list is what shows.
   useReadAgain(
-    opened || loading ? null : listAgainIn(answer?.prs ?? [], trouble !== null),
+    !active || opened || loading ? null : listAgainIn(answer?.prs ?? [], trouble !== null),
     reads,
     () => void read(),
   )
@@ -1333,6 +1341,7 @@ export function PullRequests({
               <div className="yl-prs__paper" key={`asked:${asked.url}`}>
                 <Opening
                   asked={asked}
+                  active={active && opened}
                   onBack={back}
                   onRow={(row) => {
                     const folder = folderOf(row.repo, asked.folder)
@@ -1345,7 +1354,7 @@ export function PullRequests({
               <div className="yl-prs__paper" key={current.url}>
                 <Detail
                   pr={current}
-                  active={opened}
+                  active={active && opened}
                   now={now}
                   busy={busy === current.url}
                   place={place}
