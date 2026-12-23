@@ -270,6 +270,8 @@ function ReadOut({ lines, cut }: { lines: ReadLine[]; cut: boolean }) {
   )
 }
 
+const NO_TOOLS: Tool[] = []
+
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
@@ -519,6 +521,14 @@ const GATHER_WAIT_MS = 400
 export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
   `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
 
+/** What the line over a turn's answer says: how long it worked or when it stopped, and what
+    it did where the app it ran in saved no times. */
+function headOf(end: Of<'turn'>, tools: Tool[]) {
+  const timed = !end.elsewhere || end.ms > 0
+  if (end.state === 'stopped') return timed ? `Stopped after ${took(end.ms)}` : 'Stopped'
+  return timed ? workedFor(end) : summary(tools)
+}
+
 /**
  * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
  * the short texts the agent wrote on the way and its steps, in order, each step opening again.
@@ -528,11 +538,14 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
 export function Work({
   id,
   end,
+  tools = NO_TOOLS,
   gather,
   children,
 }: {
   id: string
   end: Of<'turn'>
+  /** Its steps, for a line that can't say how long it worked. */
+  tools?: Tool[]
   gather: boolean
   children: ReactNode
 }) {
@@ -558,6 +571,8 @@ export function Work({
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
+  const head = headOf(end, tools)
+  if (!head) return null
   return (
     <div className="yl-work" data-open={open || undefined}>
       <button
@@ -571,7 +586,7 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
-        <span className="yl-tl__detail">{workedFor(end)}</span>
+        <span className="yl-tl__detail">{head}</span>
       </button>
       {has && (
         <Fold open={open}>
@@ -1445,9 +1460,9 @@ export function Turn({
                 </button>
               )}
             </>
-          ) : item.state === 'stopped' ? (
+          ) : folded ? null : item.state === 'stopped' ? (
             `Stopped after ${took(item.ms)}`
-          ) : folded ? null : (
+          ) : (
             workedFor(item)
           )}
           {(said || onFork || more) && (

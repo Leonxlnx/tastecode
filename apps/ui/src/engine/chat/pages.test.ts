@@ -145,6 +145,76 @@ describe('a turn that is on several pages of a chat', () => {
   })
 })
 
+describe('a turn of a saved chat with no recorded end', () => {
+  const said = (id: string, turnId: string, createdAt: number) =>
+    item(id, turnId, { type: 'message', role: 'assistant', text: id, createdAt })
+
+  it('ends with its last step where the next one begins, so it folds like the others', () => {
+    const { chat } = opened({
+      events: [
+        at(1, started('import:a')),
+        at(2, prompt('ask-a', 'import:a')),
+        at(3, said('answer-a', 'import:a', 2500)),
+        at(4, item('step-a', 'import:a', { createdAt: 3000 }, 'started')),
+        at(5, started('import:b', 90_000)),
+        at(6, prompt('ask-b', 'import:b')),
+        at(7, said('answer-b', 'import:b', 91_000)),
+        at(8, completed('import:b', 92_000)),
+      ],
+    })
+    expect(chat.items.map((row) => row.id)).toEqual([
+      'ask-a',
+      'answer-a',
+      'step-a',
+      'turn:import:a',
+      'ask-b',
+      'answer-b',
+      'turn:import:b',
+    ])
+    expect(chat.items.find((row) => row.id === 'turn:import:a')).toMatchObject({
+      state: 'stopped',
+      ms: 2000,
+      elsewhere: true,
+    })
+    expect(chat.items.find((row) => row.id === 'step-a')).not.toMatchObject({ state: 'running' })
+    expect(chat.items.at(-1)).toMatchObject({ state: 'done', elsewhere: true })
+  })
+
+  it('ends at the end of its page when the page after it begins with another turn', () => {
+    const { chat } = opened(
+      { events: [at(5, started('import:b', 90_000)), at(6, completed('import:b', 92_000))] },
+      { events: [at(1, started('import:a')), at(3, said('answer-a', 'import:a', 2500))] },
+    )
+    expect(chat.items.map((row) => row.id)).toEqual(['answer-a', 'turn:import:a', 'turn:import:b'])
+  })
+
+  it('goes on over the pages it is on, and worked until its last step when it is over', () => {
+    const { chat } = opened(
+      {
+        events: [at(1, started('import:a')), at(9, said('last', 'import:a', 7000))],
+        opening: [at(2, prompt('ask', 'import:a'))],
+      },
+      {
+        events: [
+          at(1, started('import:a')),
+          at(2, prompt('ask', 'import:a')),
+          at(3, item('first', 'import:a')),
+        ],
+      },
+    )
+    expect(chat.items.map((row) => row.id)).toEqual(['ask', 'first', 'last'])
+    chat.stopped()
+    expect(chat.items.at(-1)).toMatchObject({ id: 'turn:import:a', state: 'stopped', ms: 6000 })
+  })
+
+  it('leaves a turn made here open: it may still run', () => {
+    const { chat } = opened({
+      events: [at(1, started('a')), at(2, item('step', 'a')), at(3, started('b'))],
+    })
+    expect(chat.items.map((row) => row.id)).toEqual(['step'])
+  })
+})
+
 describe('a step whose text came shortened', () => {
   const long = item('log', 't1', {
     text: 'first\n… 9 more characters …\nlast',

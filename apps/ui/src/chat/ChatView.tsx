@@ -963,7 +963,7 @@ export function ChatView({
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
-        folded={item?.kind === 'turn' && folded}
+        folded={item?.kind === 'turn' && folded && item.state !== 'failed'}
         gather={row.kind === 'work' && row.end.id === lastTurn && sawWorking === id}
       />
     )

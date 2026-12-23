@@ -644,6 +644,9 @@ export type ChatItem =
       /** Stopped by the account reaching a usage limit: the newest such turn says so, and when
           it's back. */
       limit?: boolean
+      /** It ran in another app, whose saved chat this is read from: its steps are folded
+          however it ended, for nobody here saw them happen. */
+      elsewhere?: boolean
     }
 
 export type ChatInfo = {
