@@ -223,6 +223,22 @@ describe('a pull request’s page, once the list no longer has it', () => {
     await key('Escape')
     expect(up()).toBe(false)
   })
+
+  it('reads one you step past and back to, though its answer came in between', async () => {
+    const first = fakePr({ number: 1, body: 'What it does.' })
+    fakePr({ number: 2 })
+    await draw()
+    // It changed since the list was read.
+    pushTo(first)
+    github.hold = 'prs.detail'
+    await openRow(first)
+    await key('j')
+    letGo()
+    await settle(1)
+    await key('k')
+    expect(title()).toBe('Change 1')
+    expect($('.yl-prs__pane')?.textContent).toContain('What it does.')
+  })
 })
 
 describe('a list that couldn’t be read again', () => {

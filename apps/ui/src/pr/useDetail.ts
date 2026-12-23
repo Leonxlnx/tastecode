@@ -43,8 +43,9 @@ export function useDetail(
 
   useEffect(() => {
     if (!active) return
-    // Read a moment ago, to open this page: that counts as its first.
-    const known = opening.current && justRead(pr)
+    // Read a moment ago, to open this page: that counts as its first. Not when that read found
+    // it changed since the list had it: then there is nothing to draw from it here yet.
+    const known = opening.current && looked.detail !== null && justRead(pr)
     opening.current = false
     if (known) return setReads((n) => n + 1)
     let live = true
