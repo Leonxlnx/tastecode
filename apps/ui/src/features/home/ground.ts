@@ -63,9 +63,9 @@ export function behindChats({
   HomeGround['behind'],
   'bands' | 'off'
 > | null {
-  const { source, wallpaper, own, look } = from
+  const { source, wallpaper, own } = from
   if (wallpaper && !own) return wallpaper.kind === 'colour' ? null : 'theme'
-  if (source === 'off' && (own || look === 'quiet')) return null
+  if (source === 'off') return null
   const { behind } = groundOf(from)
   // The app's own bands have a picture of their colours; a theme that has no wallpaper has none.
   if (behind === 'bands' || behind === 'off') return theme === BUILT_IN_THEME_ID ? 'gradient' : null

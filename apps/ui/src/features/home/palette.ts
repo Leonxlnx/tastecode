@@ -69,15 +69,22 @@ export const isDark = (ground: Rgb) => toLab(ground)[0] < 0.5
  * title as a share of that: further ones are quieter, and all of them hold 4.5 to 1. On a chat that
  * waits the title has its full strength, and the small line (`loud`) nearly so.
  */
-export const INK = {
+const INK = {
   dark: { title: [1, 0.96, 0.9, 0.84, 0.78], small: 0.82, loud: 0.96 },
   light: { title: [1, 0.97, 0.92, 0.88, 0.84], small: 0.82, loud: 0.9 },
+  // In a theme of black and white everything holds 7 to 1 (`firm`).
+  firm: { title: [1, 1, 0.98, 0.97, 0.96], small: 0.95, loud: 1 },
 } as const
+/** How strong the words are in these colours. */
+export const inkSharesOf = ({ ground, firm }: Pick<HomeColours, 'ground' | 'firm'>) =>
+  INK[firm ? 'firm' : isDark(ground) ? 'dark' : 'light']
 /** The furthest a band's flat colour may go in luminance, so that its words are read: light on it,
     or dark. A chat that waits has stronger small print, and goes further. */
 const LIMIT = {
   dark: { waits: { flat: 0.14, lit: 0.162 }, other: { flat: 0.1, lit: 0.126 } },
   light: { waits: { flat: 0.3, lit: 0.27 }, other: { flat: 0.38, lit: 0.32 } },
+  darkFirm: { waits: { flat: 0.095, lit: 0.099 }, other: { flat: 0.065, lit: 0.076 } },
+  lightFirm: { waits: { flat: 0.38, lit: 0.36 }, other: { flat: 0.47, lit: 0.43 } },
 } as const
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -90,6 +97,14 @@ export interface HomeColours {
   light: Rgb
   /** How large the cells of the dither are against the app's own; 1 by itself. */
   grain?: number
+  /** The theme is as good as black and white: its words hold 7 to 1 here too. */
+  firm?: boolean
+}
+
+/** Whether a theme's own words are as strong as words can be. */
+export const isFirm = (text: Rgb, ground: Rgb) => {
+  const [a, b] = [luminance(text) + 0.05, luminance(ground) + 0.05]
+  return Math.max(a / b, b / a) >= 20
 }
 
 const rgbOf = (colour: string): Rgb => {
@@ -104,6 +119,7 @@ export const homeColoursOf = (colours: ThemeColours, grain = 1): HomeColours => 
   ),
   light: rgbOf(colours['band-light']),
   grain,
+  firm: isFirm(rgbOf(colours.text), rgbOf(colours.base)),
 })
 
 /** The side of a cell on a page of this width, in whole pixels of the screen. */
@@ -146,7 +162,7 @@ const LIT = 0.04
 /** On a page as dark as black the stair begins here: below it no two steps are told apart. */
 const DARK_FOOT = 0.17
 /** On a paler one the stair is lower, so that its top is still dark enough for white words. */
-const DARK_TOP = 0.462
+const DARK_TOP = { firm: 0.37, other: 0.462 } as const
 /** Ways to begin beside real chats: the same stair, a good deal closer to the page's ground. */
 const START = {
   dark: [0.15, 0.112, 0.076, 0.056, 0.038],
@@ -178,7 +194,8 @@ export function bandSteps(
   const at = Math.min(index, 4)
   const level = tone === 'start' ? START[dark ? 'dark' : 'light'] : stair.light
   const foot = dark ? Math.max(ground[0], DARK_FOOT) : ground[0]
-  const steep = dark ? Math.min(1, (DARK_TOP - foot) / stair.light[0]) : 1
+  const top = DARK_TOP[colours.firm ? 'firm' : 'other']
+  const steep = dark ? Math.min(1, (top - foot) / stair.light[0]) : 1
   let flat = tone === 'bare' ? ground[0] : foot + way * steep * level[at]!
   let chroma = C * stair.chroma[at]! * (tone === 'start' ? 0.62 : tone === 'news' ? 1.1 : 1)
   if (tone === 'bare') chroma = Math.min(C, Math.hypot(ground[1], ground[2]))
@@ -190,7 +207,9 @@ export function bandSteps(
     chroma = C * (dark ? 1 : 1.02)
   }
   flat += way * (RAISE[tone] + (lit ? LIT : 0))
-  const limit = LIMIT[dark ? 'dark' : 'light'][tone === 'waiting' ? 'waits' : 'other']
+  const sort = dark ? 'dark' : 'light'
+  const limit =
+    LIMIT[colours.firm ? (`${sort}Firm` as const) : sort][tone === 'waiting' ? 'waits' : 'other']
   while ((luminance(toRgb(flat, chroma, hue)) - limit[lit ? 'lit' : 'flat']) * way > 0)
     flat -= way * 0.005
   const pure = Math.min(flat - 0.03, Math.max(PURE, L))

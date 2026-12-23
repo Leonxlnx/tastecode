@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { onLook, shownLook } from '../../theme'
-import type { HomeColours, Rgb } from './palette'
+import { isFirm, type HomeColours, type Rgb } from './palette'
 
 /** What the page has where no custom property can be read (a test, a page without its styles). */
 const FALLBACK: Record<'dark' | 'light', HomeColours> = {
@@ -68,11 +68,13 @@ function coloursAt(el: Element): HomeColours {
   const none = FALLBACK[shownLook()]
   const style = getComputedStyle(el)
   const colour = (name: string) => parseColour(style.getPropertyValue(name))
+  const ground = colour('--nd-main-bg') ?? none.ground
   return {
-    ground: colour('--nd-main-bg') ?? none.ground,
+    ground,
     bands: none.bands.map((own, i) => colour(`--home-${i + 1}`) ?? own),
     light: colour('--home-light') ?? none.light,
     grain: parseFloat(style.getPropertyValue('--home-grain')) || 1,
+    firm: isFirm(colour('--nd-text') ?? none.light, ground),
   }
 }
 

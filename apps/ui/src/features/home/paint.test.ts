@@ -18,8 +18,8 @@ import {
   bandSteps,
   cellOf,
   homeColoursOf,
-  INK,
   inkOf,
+  inkSharesOf,
   rampOf,
   spreadOf,
   STEPS,
@@ -95,7 +95,7 @@ const THEMES = [...builtInThemes(), ...WRITTEN].flatMap((theme) =>
       ...homeColoursOf(paint.colours, paint.grain),
       name: `${theme.name} ${look}`,
     }
-    return [[colours, inkOf(colours), INK[look]] as const]
+    return [[colours, inkOf(colours), inkSharesOf(colours)] as const]
   }),
 )
 const TONES: readonly Tone[] = ['start', 'rest', 'running', 'news', 'waiting']
@@ -140,6 +140,26 @@ describe('a band’s colours', () => {
         }
   })
 
+  it('carry them at 7 to 1 in a theme of black and white', () => {
+    const firm = THEMES.filter(([{ firm }]) => firm)
+    expect(firm.map(([{ name }]) => name)).toEqual([
+      'High contrast dark',
+      'High contrast light',
+      'Own 1 dark',
+    ])
+    for (const [colours, ink, how] of firm)
+      for (const tone of TONES)
+        for (let index = 0; index < 5; index++)
+          for (const lit of [false, true]) {
+            const flat = bandSteps(colours, index, tone, lit)[0]!
+            const wants = tone === 'news' || tone === 'waiting'
+            const share =
+              (wants || lit ? 1 : how.title[index]!) * (tone === 'waiting' ? how.loud : how.small)
+            const name = `${colours.name} ${tone} ${index}`
+            expect(contrast(over(ink, share, flat), flat), name).toBeGreaterThan(7)
+          }
+  })
+
   it('can still be read while the page steps back for what is typed', () => {
     const shares = (name: string) =>
       [...CSS.matchAll(new RegExp(`${name}: ([\\d.]+);`, 'g'))].map(([, share]) => Number(share))
@@ -150,7 +170,8 @@ describe('a band’s colours', () => {
         for (let index = 0; index < 5; index++) {
           const band = over(colours.ground, veil!, bandSteps(colours, index, tone)[0]!)
           const strength =
-            (tone === 'news' ? 1 : how.title[index]!) * (how === INK.dark ? dark! : light!)
+            (tone === 'news' ? 1 : how.title[index]!) *
+            (colours.name.endsWith('dark') ? dark! : light!)
           const name = `${colours.name} ${tone} ${index}`
           expect(contrast(over(ink, strength, band), band), name).toBeGreaterThan(4.5)
           expect(contrast(over(ink, strength * how.small, band), band), name).toBeGreaterThan(4.5)

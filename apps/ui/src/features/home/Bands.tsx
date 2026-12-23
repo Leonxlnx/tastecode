@@ -26,9 +26,8 @@ import type { PaintBand } from './paint'
 import {
   bandSteps,
   css,
-  INK,
   inkOf,
-  isDark,
+  inkSharesOf,
   rampOf,
   STEPS,
   type HomeColours,
@@ -196,7 +195,7 @@ export function Bands({
   const [warm, setWarm] = useState(false)
   // Bands that go up need more of their way down: in large pieces, so they are seldom drawn again.
   const foot = height + BELOW + Math.ceil(lift / 396) * 396
-  const ink = INK[isDark(colours.ground) ? 'dark' : 'light']
+  const ink = inkSharesOf(colours)
   const chats = !!entries?.some((one) => one.kind === 'chat')
 
   const pictureFor = (band: HomeBand, tone: Tone, lit = false): PaintBand => ({
