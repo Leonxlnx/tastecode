@@ -474,7 +474,9 @@
 }
 
 .yl-bg__preset[aria-checked='true'] .yl-bg__swatch {
-  box-shadow: 0 0 0 1.5px var(--th-action, var(--nd-text));
+  box-shadow:
+    0 0 0 2px var(--yl-paper),
+    0 0 0 4px var(--th-action, var(--nd-text));
 }
 
 .yl-bg__preset-name {
@@ -620,12 +622,12 @@
   margin-top: 8px;
 }
 
-/* The gradient's framings as pictures of themselves (LookTiles): three small tiles, the chosen one
-   ringed in the text colour as the designer's swatches are. */
+/* The gradient's framings as pictures of themselves (LookTiles): three small tiles. Chosen looks the
+   same on the whole page: the accent, 2px, 3px away from the picture. */
 .yl-bg__looks {
   display: flex;
-  gap: 10px;
-  padding: 4px 14px 12px;
+  gap: 16px;
+  padding: 6px 14px 12px;
 }
 
 .yl-bg__look {
@@ -670,8 +672,8 @@
 
 .yl-bg__look[aria-checked='true'] .yl-bg__look-picture {
   box-shadow:
-    0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3px var(--th-action, var(--nd-text));
+    0 0 0 3px var(--yl-paper),
+    0 0 0 5px var(--th-action, var(--nd-text));
 }
 
 .yl-bg__look:focus-visible {
@@ -680,20 +682,8 @@
 
 .yl-bg__look:focus-visible .yl-bg__look-picture {
   box-shadow:
-    0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3px var(--nd-text);
-}
-
-/* Change… and Remove: the designer's quiet secondary (a faint fill, the text in full). */
-.yl-set__btn[data-soft] {
-  height: 28px;
-  padding: 0 12px;
-  background: rgb(var(--yl-fg) / 5%);
-  color: var(--nd-text);
-}
-
-.yl-set__btn[data-soft]:hover {
-  background: rgb(var(--yl-fg) / 8%);
+    0 0 0 3px var(--yl-paper),
+    0 0 0 5px var(--nd-text);
 }
 
 /* Behind a chat (ChatBackdrop): the background at a fifth of its strength over the chat's own ground,

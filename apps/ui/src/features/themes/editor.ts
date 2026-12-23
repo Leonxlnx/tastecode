@@ -188,6 +188,10 @@ export const useEditor = (): EditorView | undefined => useSyncExternalStore(subs
 /** The theme that is being edited, for the shell: it makes room beside the page. */
 export const useEditing = (): string | undefined => useSyncExternalStore(subscribe, () => view?.id)
 
+/** An example stands over the New chat page: what is under it takes no key and no word. */
+export const usePageCovered = (): boolean =>
+  useSyncExternalStore(subscribe, () => view !== undefined && view.scene !== 'start')
+
 const filesOf = (theme: Theme) => JSON.stringify([theme.source, theme.programs, theme.pictures])
 const stepOf = (theme: Theme, file: ThemeFile, look: Look): Step => ({
   file,

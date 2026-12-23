@@ -70,6 +70,7 @@ export function Appearance() {
   const look = useHomeLook()
   const { behind } = useHomeGround(look)
   const { theme, wallpaper, own, used } = useThemeWallpaper()
+  const moved = useMovedSliders()
   // Its editor has the same sliders, beside this page.
   const editing = useEditing()
   const stoppedFor = useStoppedWallpaper()
@@ -78,6 +79,7 @@ export function Appearance() {
   // says off then. Taking the amount down to 0 turns it off and keeps the strength it had, which
   // turning it on brings back; a 0 kept from before comes back at the default strength.
   const source = behind === 'bands' ? 'theme' : behind
+  const differs = look !== 'bands' || own || moved || !sameBackdrop(cfg, DEFAULT_BACKDROP)
   // Without a wallpaper the chats' bands have the page to themselves: off would change nothing.
   const leads = wallpaper !== undefined && wallpaper.kind !== 'colour' && wallpaper.leads !== false
   const effect = source === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect
@@ -89,7 +91,6 @@ export function Appearance() {
     source === 'pattern' ||
     (behind === 'theme' && wallpaper?.kind === 'program') ||
     (source === 'picture' && shown && effect === 'drift')
-  const moved = useMovedSliders()
   const quietly = useBehindChats()
   const choose = (next: BackdropSource | 'theme') => {
     setOwnBackground(next !== 'theme')
@@ -101,18 +102,20 @@ export function Appearance() {
   return (
     <>
       <Heading title="New chat page">
-        <button
-          className="yl-set__btn"
-          disabled={look === 'bands' && !own && !moved && sameBackdrop(cfg, DEFAULT_BACKDROP)}
-          onClick={() => {
-            setHomeLook('bands')
-            setOwnBackground(false)
-            resetSliders(theme.id)
-            setBackdrop(DEFAULT_BACKDROP)
-          }}
-        >
-          Reset
-        </button>
+        {differs && (
+          <button
+            className="yl-set__btn"
+            data-soft=""
+            onClick={() => {
+              setHomeLook('bands')
+              setOwnBackground(false)
+              resetSliders(theme.id)
+              setBackdrop(DEFAULT_BACKDROP)
+            }}
+          >
+            Reset
+          </button>
+        )}
       </Heading>
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
@@ -174,8 +177,8 @@ export function Appearance() {
               label="Motion"
               detail={
                 source === 'gradient'
-                  ? 'Moves slowly, and shows when an agent starts or finishes.'
-                  : 'It moves while you are here.'
+                  ? 'The background moves slowly, and shows when an agent starts or finishes.'
+                  : 'The background moves while the New chat page is open.'
               }
               on={!cfg.still}
               onChange={(moving) => setBackdrop({ still: !moving })}
@@ -184,11 +187,7 @@ export function Appearance() {
           {quietly && (
             <Toggle
               label="Behind chats"
-              detail={
-                source === 'theme' && quietly !== 'theme'
-                  ? 'A quiet version of the app’s colours behind every chat.'
-                  : 'A quiet version of it behind every chat.'
-              }
+              detail="A faint version of the background shows behind every chat."
               on={cfg.behindChats}
               onChange={(behindChats) => setBackdrop({ behindChats })}
             />

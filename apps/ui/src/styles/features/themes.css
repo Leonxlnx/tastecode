@@ -105,14 +105,6 @@
 
 /* ── the gallery ── */
 
-/* Settings grows to the right for the pictures; its left edge stays where every section has it. */
-.yl-set:has(.yl-themes) {
-  --set-left: max(32px, (100% - 820px) / 2);
-
-  width: min(100% - var(--set-left) - 32px, 1060px);
-  margin-left: var(--set-left);
-}
-
 .yl-set__content:has(.yl-themes) > .yl-set__heading {
   padding: 0;
 }
@@ -123,9 +115,16 @@
   gap: 8px;
 }
 
+.yl-themes__make {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 9px;
+}
+
 .yl-themes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
   gap: 20px 16px;
   margin-top: 12px;
 }
@@ -207,8 +206,8 @@
 
 .yl-theme[data-on] .yl-theme__frame {
   box-shadow:
-    0 0 0 2px var(--nd-main-bg),
-    0 0 0 4px var(--th-action, var(--nd-text));
+    0 0 0 3px var(--nd-main-bg),
+    0 0 0 5px var(--th-action, var(--nd-text));
 }
 
 .yl-theme__tile:focus-visible {
@@ -217,8 +216,8 @@
 
 .yl-theme__tile:focus-visible .yl-theme__frame {
   box-shadow:
-    0 0 0 2px var(--nd-main-bg),
-    0 0 0 3.5px var(--th-outline, var(--nd-text-2));
+    0 0 0 3px var(--nd-main-bg),
+    0 0 0 5px var(--nd-text);
 }
 
 .yl-theme__tile:disabled {
@@ -412,10 +411,10 @@
   line-height: 21px;
 }
 
-/* Over the page it turns, where no page has anything of its own. */
+/* Over the page it turns, in the middle of the strip above the first band. */
 .yl-sample__turn {
   position: absolute;
-  top: 18px;
+  top: 9px;
   left: 50%;
   z-index: 4;
   padding: 3px;
@@ -568,7 +567,7 @@
   min-height: 0;
   padding: 6px 16px 28px;
   overflow-y: auto;
-  mask-image: linear-gradient(to top, transparent, #000 20px);
+  mask-image: linear-gradient(to top, transparent, #000 32px);
   scrollbar-width: thin;
 }
 
@@ -577,12 +576,28 @@
 }
 
 /* In the dark the page's own colour sinks into the track; the chosen one is the lighter of the two. */
-:root[data-theme='dark'] :is(.yl-tune__body, .yl-bg__row, .yl-set__heading) > .yl-seg {
+:root[data-theme='dark']
+  :is(
+    .yl-tune__body,
+    .yl-tune__row,
+    .yl-sample__turn,
+    .yl-bg__row,
+    .yl-set__heading,
+    .yl-themes__do
+  )
+  > .yl-seg {
   background: rgb(var(--yl-fg) / 5%);
 }
 
 :root[data-theme='dark']
-  :is(.yl-tune__body, .yl-bg__row, .yl-set__heading)
+  :is(
+    .yl-tune__body,
+    .yl-tune__row,
+    .yl-sample__turn,
+    .yl-bg__row,
+    .yl-set__heading,
+    .yl-themes__do
+  )
   > .yl-seg
   > .yl-seg__pill {
   background: rgb(var(--yl-fg) / 12%);
@@ -611,7 +626,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 34px;
+  min-height: 36px;
   margin: 0;
 }
 
@@ -669,7 +684,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 34px;
+  min-height: 36px;
   border-radius: calc(8px * var(--th-round, 1));
   color: var(--nd-text-2);
   list-style: none;
@@ -737,6 +752,8 @@
 
 .yl-col__value {
   width: 84px;
+  /* Its last letter stands where every other value of the panel ends. */
+  margin-right: -8px;
   padding: 4px 8px;
   border: 0;
   border-radius: calc(8px * var(--th-round, 1));
@@ -871,7 +888,7 @@
 .yl-walls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 8px;
+  gap: 12px 10px;
   margin-bottom: 10px;
 }
 
@@ -938,8 +955,8 @@
 
 .yl-walls__one[aria-pressed='true'] .yl-walls__frame {
   box-shadow:
-    0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3.5px var(--th-action, var(--nd-text));
+    0 0 0 2px var(--nd-main-bg),
+    0 0 0 4px var(--th-action, var(--nd-text));
 }
 
 .yl-walls__one:focus-visible {

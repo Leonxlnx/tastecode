@@ -68,18 +68,25 @@ const SEEDS = [
 ] as const satisfies readonly { seed: Seed; label: string }[]
 /** The colours a theme works out itself that somebody may want to set; the rest is in its file. */
 const MORE = [
-  { name: 'band-1', label: 'Band 1', scene: 'start' },
+  { name: 'band-1', label: 'Band 1 (lowest)', scene: 'start' },
   { name: 'band-2', label: 'Band 2', scene: 'start' },
   { name: 'band-3', label: 'Band 3', scene: 'start' },
   { name: 'band-4', label: 'Band 4', scene: 'start' },
-  { name: 'band-5', label: 'Band 5', scene: 'start' },
+  { name: 'band-5', label: 'Band 5 (top)', scene: 'start' },
   { name: 'sidebar', label: 'Sidebar', scene: 'chat' },
   { name: 'bubble', label: 'Your messages', scene: 'chat' },
-  { name: 'code-keyword', label: 'Code, words', scene: 'code' },
-  { name: 'code-string', label: 'Code, texts', scene: 'code' },
-  { name: 'code-number', label: 'Code, numbers', scene: 'code' },
-  { name: 'code-type', label: 'Code, names', scene: 'code' },
+  { name: 'code-keyword', label: 'Code: keywords', scene: 'code' },
+  { name: 'code-string', label: 'Code: strings', scene: 'code' },
+  { name: 'code-number', label: 'Code: numbers', scene: 'code' },
+  { name: 'code-type', label: 'Code: types', scene: 'code' },
 ] as const satisfies readonly { name: ColourName; label: string; scene: Scene }[]
+
+/** The dots' slider: half their size at one end, three times at the other, and as they come in the
+    middle, where the corners' slider has its own first value. */
+const GRAINS = 8
+const grainAt = (place: number) =>
+  Math.round((1 + (place * (place < 0 ? 0.5 : 2)) / GRAINS) * 100) / 100
+const placeOf = (grain: number) => Math.round(((grain - 1) * GRAINS) / (grain < 1 ? 0.5 : 2))
 
 export default function Editor({
   onAsk,
@@ -284,15 +291,15 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
           />
           <Slide
             label="Dots"
-            value={theme.grain ?? 1}
-            min={0.5}
-            max={3}
-            step={0.25}
-            first={1}
-            said={(value) => `${Math.round(value * 100)} %`}
-            onChange={(value) => {
+            value={placeOf(theme.grain ?? 1)}
+            min={-GRAINS}
+            max={GRAINS}
+            step={1}
+            first={0}
+            said={(place) => `${Math.round(grainAt(place) * 100)} %`}
+            onChange={(place) => {
               turnToScene('start', true)
-              change((step) => ({ file: withGrain(step.file, value) }), 'grain')
+              change((step) => ({ file: withGrain(step.file, grainAt(place)) }), 'grain')
             }}
           />
           <FontRow kind="interface" label="Font" name={theme.fonts.interface} />
@@ -493,7 +500,7 @@ function Slide({
   return (
     <div className="yl-tune__row yl-bg__slide">
       <span>{label}</span>
-      <Range {...at} label={label} first={first} onChange={onChange} />
+      <Range {...at} label={label} first={first} said={said?.(at.value)} onChange={onChange} />
       <span className="yl-bg__value">{said?.(at.value) ?? inWords(at)}</span>
     </div>
   )
@@ -747,9 +754,9 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
       )}
       {wallpaper && wallpaper.kind !== 'colour' && (
         <div className="yl-tune__row">
-          <span>New chat shows</span>
+          <span>New chat</span>
           <Segments<'wallpaper' | 'bands'>
-            label="New chat shows"
+            label="New chat"
             value={wallpaper.leads === false ? 'bands' : 'wallpaper'}
             onChange={(next) => {
               turnToScene('start', true)
@@ -758,8 +765,8 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
               }))
             }}
             options={[
-              { id: 'wallpaper', label: 'Wallpaper' },
-              { id: 'bands', label: 'Bands' },
+              { id: 'wallpaper', label: 'Bands over it' },
+              { id: 'bands', label: 'Bands only' },
             ]}
           />
         </div>
