@@ -861,9 +861,11 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
 
   // The page goes up to a top tab of its own and leaves this Browser: it is shown once, in the
   // tab (a page can't move between views, so the tab loads its address again), in the session
-  // it ran in here: an agent's page stays the agent's there.
+  // it ran in here: an agent's page stays the agent's there. A file of the chat's folder has an
+  // address for this one view only: it can't be moved, and has no button for it.
+  const movable = !!first && /^https?:\/\//i.test(url)
   const moveToTab = () => {
-    if (!first || !/^https?:\/\//i.test(url)) return
+    if (!movable) return
     if (askTab({ page: 'browser', state: { url, session, ...(title ? { title } : {}) } }))
       closePage()
   }
@@ -1007,7 +1009,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
           </span>
         )}
         {!tab && canAskTab() && (
-          <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
+          <span className="yl-browser__close" data-shown={movable || undefined} inert={!movable}>
             <Tool label="Open in a tab" onClick={moveToTab}>
               <NewTabIcon />
             </Tool>
