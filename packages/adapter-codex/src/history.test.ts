@@ -1001,6 +1001,109 @@ describe('native Codex history', () => {
     expect(parsed.some((text) => text.includes('<user_action>'))).toBe(false)
   })
 
+  describe('a session Codex continued in a second rollout', () => {
+    const turnOf = (id: string, text: string, when: string) => [
+      record('event_msg', { type: 'task_started', turn_id: id }, when),
+      record(
+        'event_msg',
+        {
+          type: 'item_completed',
+          turn_id: id,
+          item: { type: 'AgentMessage', id: `${id}-m`, content: [{ type: 'Text', text }] },
+        },
+        when,
+      ),
+      record('event_msg', { type: 'task_complete', turn_id: id }, when),
+    ]
+    async function split(first: unknown[], second: unknown[]) {
+      const { root, file } = await store([])
+      await rm(file)
+      const directory = path.dirname(file)
+      const names = [
+        'rollout-2026-09-11T21-50-48-native-session.jsonl',
+        'rollout-2026-09-17T22-37-00-native-session.jsonl',
+      ]
+      for (const [at, records] of [first, second].entries())
+        await writeFile(
+          path.join(directory, names[at]!),
+          [
+            record('session_meta', {
+              id: 'native-session',
+              cwd: '/project',
+              timestamp: `2026-09-1${at === 0 ? 1 : 7}T20:00:00.000Z`,
+            }),
+            ...records,
+          ]
+            .map((line) => JSON.stringify(line))
+            .join('\n') + '\n',
+        )
+      return { root, files: names.map((name) => path.join(directory, name)) }
+    }
+    const texts = (events: DomainEvent[]) => items(events).map((item) => item.text)
+
+    it('lists one chat and reads both parts in order, whichever file was touched last', async () => {
+      const { root, files } = await split(
+        turnOf('t1', 'first', '2026-09-11T20:01:00.000Z'),
+        turnOf('t2', 'second', '2026-09-17T20:38:00.000Z'),
+      )
+      const seen = new Set<string>()
+      for (const [older, newer] of [
+        [1_000, 2_000],
+        [2_000, 1_000],
+        [1_000, 1_000],
+      ] as const) {
+        await utimes(files[0]!, older, older)
+        await utimes(files[1]!, newer, newer)
+        const source = createCodexHistorySource({ codexHome: root })
+        const sessions = await source.list()
+        expect(sessions).toHaveLength(1)
+        expect(sessions[0]!.locator).toBe(files[1])
+        const events = await source.read(sessions[0]!)
+        expect(texts(events)).toEqual(['first', 'second'])
+        expect(events.filter((entry) => entry.type === 'thread.started')).toHaveLength(1)
+        seen.add(JSON.stringify(events.map((entry) => entry.type)))
+      }
+      expect(seen.size).toBe(1)
+    })
+
+    it('keeps its revision while nothing changes and changes it when either part does', async () => {
+      const { root, files } = await split(
+        turnOf('t1', 'first', '2026-09-11T20:01:00.000Z'),
+        turnOf('t2', 'second', '2026-09-17T20:38:00.000Z'),
+      )
+      const source = createCodexHistorySource({ codexHome: root })
+      const [before] = await source.list()
+      const [again] = await source.list()
+      expect(again).toBe(before)
+      await writeFile(
+        files[1]!,
+        turnOf('t3', 'third', '2026-09-18T08:00:00.000Z')
+          .map((line) => JSON.stringify(line))
+          .join('\n') + '\n',
+        { flag: 'a' },
+      )
+      const [after] = await source.list()
+      expect(after!.revision).not.toBe(before!.revision)
+      expect(texts(await source.read(after!))).toEqual(['first', 'second', 'third'])
+    })
+
+    it('shows a turn both files hold once, as the later file has it', async () => {
+      const { root } = await split(
+        [
+          ...turnOf('t1', 'first', '2026-09-11T20:01:00.000Z'),
+          ...turnOf('t2', 'cut off', '2026-09-11T21:00:00.000Z'),
+        ],
+        [
+          ...turnOf('t2', 'whole', '2026-09-11T21:00:00.000Z'),
+          ...turnOf('t3', 'third', '2026-09-17T20:38:00.000Z'),
+        ],
+      )
+      const source = createCodexHistorySource({ codexHome: root })
+      const [session] = await source.list()
+      expect(texts(await source.read(session!))).toEqual(['first', 'whole', 'third'])
+    })
+  })
+
   it('keeps late native activities in their completed turn without duplicating the turn', async () => {
     const { source } = await store([
       event({ type: 'task_started', turn_id: 'turn-one' }),

@@ -26,6 +26,8 @@ type SavedTurn = {
 export function parseCodexHistory(
   records: ReadonlyArray<{ index: number; record: RecordValue }>,
   session: ProviderHistorySession,
+  /** Names turns without an id of their own; each further rollout of a session has another. */
+  turnPrefix = session.id,
 ): DomainEvent[] {
   const turns: SavedTurn[] = []
   const nativeTurns = new Map<string, SavedTurn>()
@@ -46,13 +48,13 @@ export function parseCodexHistory(
     }
     if (current && !nativeId) return current
     if (current && !current.status) {
-      if (nativeId && current.id.startsWith(`${session.id}:turn:`)) {
+      if (nativeId && current.id.startsWith(`${turnPrefix}:turn:`)) {
         current.id = nativeId
         nativeTurns.set(nativeId, current)
       }
       if (!nativeId || current.id === nativeId) return current
     }
-    current = { id: nativeId ?? `${session.id}:turn:${turns.length}`, createdAt, entries: [] }
+    current = { id: nativeId ?? `${turnPrefix}:turn:${turns.length}`, createdAt, entries: [] }
     if (nativeId) nativeTurns.set(nativeId, current)
     turns.push(current)
     return current
