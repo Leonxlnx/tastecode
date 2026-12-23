@@ -158,6 +158,10 @@
 }
 
 .nd-body:has(> .f-agentset-welcome) > .f-home {
+  display: none;
+}
+
+.f-home {
   --f-ink: 255 255 255;
   --f-on-ink: #170d16;
   /* The page has a face of its own, for its titles and for what stands under them. */
