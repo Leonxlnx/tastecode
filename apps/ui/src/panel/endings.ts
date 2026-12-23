@@ -6,13 +6,16 @@
  * Not `EditorState.lineSeparator`: with it, pasted or inserted text that breaks its lines another
  * way stays inside one line, and a file's mixed line breaks are unified by the first save.
  */
+import { invertedEffects } from '@codemirror/commands'
 import {
+  MapMode,
   RangeSet,
   RangeSetBuilder,
   RangeValue,
   StateEffect,
   StateField,
   type EditorState,
+  type Range,
 } from '@codemirror/state'
 
 export type LineEnding = '\n' | '\r\n' | '\r'
@@ -59,14 +62,42 @@ export function endingsOf(text: string): Endings {
 
 export const setEndings = StateEffect.define<Endings>()
 
+/** The odd line breaks that an undone change brings back. */
+const bringBack = StateEffect.define<readonly Range<OddBreak>[]>({
+  map: (breaks, changes) =>
+    breaks.flatMap(({ from, value }) => {
+      const at = changes.mapPos(from, 1, MapMode.TrackAfter)
+      return at === null ? [] : [value.range(at, at + 1)]
+    }),
+})
+
 export const endings = StateField.define<Endings>({
   create: () => ({ usual: '\n', odd: RangeSet.empty }),
   update(value, tr) {
     for (const effect of tr.effects) if (effect.is(setEndings)) return effect.value
-    return tr.docChanged && value.odd.size > 0
-      ? { ...value, odd: value.odd.map(tr.changes) }
-      : value
+    let { odd } = value
+    if (tr.docChanged && odd.size > 0) odd = odd.map(tr.changes)
+    for (const effect of tr.effects) {
+      if (!effect.is(bringBack)) continue
+      const back = new Set(effect.value.map((one) => one.from))
+      odd = odd.update({ add: effect.value, sort: true, filter: (from) => !back.has(from) })
+    }
+    return odd === value.odd ? value : { ...value, odd }
   },
+  // Undo and redo know the text alone: what a deleted line break was goes along with it. Only
+  // that, not all endings as they were: the file may have been written with others since.
+  provide: (field) =>
+    invertedEffects.of((tr) => {
+      const { odd } = tr.startState.field(field)
+      if (!tr.docChanged || odd.size === 0) return []
+      const lost: Range<OddBreak>[] = []
+      tr.changes.iterChangedRanges((from, to) =>
+        odd.between(from, to, (at, end, value) => {
+          if (at >= from && end <= to) lost.push(value.range(at, end))
+        }),
+      )
+      return lost.length > 0 ? [bringBack.of(lost)] : []
+    }),
 })
 
 /** The document as it goes to the file. */

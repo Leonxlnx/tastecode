@@ -1422,6 +1422,14 @@ function Viewer({
 
   const reload = async () => {
     const fresh = await readFile(path)
+    // Nothing to edit here any more (it has grown past the limit, or isn't text now): it opens
+    // again as that. In the editor, the next save would leave only the part that was read.
+    if (fresh.truncated || (fresh.kind !== 'text' && fresh.kind !== 'missing')) {
+      // Closed meanwhile: there is nothing to open again.
+      if (!editor.current) return
+      drop()
+      return onRetry()
+    }
     if (fresh.kind === 'text') {
       editor.current?.load(fresh.text ?? '')
       onDisk(fresh)
