@@ -5,6 +5,7 @@ import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
 import { host, windowsPty } from './host'
 import { PRODUCT_NAME } from './product'
+import { copiesByKey, terminalMenu } from './terminalCopy'
 import { onLook, shownLook, type Look } from './theme'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
@@ -136,7 +137,7 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     windowsPty: windowsPty() ?? {},
   })
   // false: xterm skips the key and it goes on to the window's own shortcuts.
-  term.attachCustomKeyEventHandler((e) => !leftToApp(e))
+  term.attachCustomKeyEventHandler((e) => !leftToApp(e) && !copiesByKey(term, e))
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.open(container)
@@ -159,9 +160,11 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
   const stopLook = onLook((look) => {
     term.options.theme = THEMES[look]
   })
+  const stopMenu = terminalMenu(term, container)
 
   const teardown = () => {
     stopLook()
+    stopMenu()
     cancelAnimationFrame(frame)
     resizeObserver.disconnect()
     term.dispose()

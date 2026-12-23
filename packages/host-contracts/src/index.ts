@@ -759,6 +759,8 @@ export type DesktopBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
+  terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
   frame: {
     minimize(): void

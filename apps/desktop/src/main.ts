@@ -75,7 +75,7 @@ import {
   type WindowChord,
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
-import { configureImageContextMenu } from './image-context-menu.js'
+import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
@@ -1297,6 +1297,8 @@ registerLuneriIpc({
   protectedDirectory: productDataPath,
   homeDirectory: os.homedir(),
   popOut: openSideChatWindow,
+  terminalMenu: (contents, selected) =>
+    showTerminalMenu(contents, BrowserWindow.fromWebContents(contents), selected),
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,
