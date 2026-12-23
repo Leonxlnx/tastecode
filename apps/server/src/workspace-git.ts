@@ -298,14 +298,32 @@ function output(result: GitCommandResult): string {
   return `${result.stderr}\n${result.stdout}`
 }
 
-/** Git's own explanation, without hints, and never a credential embedded in a remote URL. */
+/** What git says of its work on the way, which explains no failure. */
+const PROGRESS =
+  /^(?:remote: )?(?:(?:Enumerating|Counting|Compressing|Writing) objects:|Resolving deltas:|Delta compression using|Total \d+ \(delta )/
+
+/**
+ * Git's own explanation, without hints and progress, and never a credential embedded in a
+ * remote URL. The end of a long one: a hook's output comes in the order of its work, so the
+ * reason it failed stands last.
+ */
 export function gitError(result: GitCommandResult, fallback: string): Error {
-  const lines = output(result)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !/^hint:/i.test(line) && !/^To \S+$/.test(line))
-  const text = withoutCredentials(lines.slice(0, ERROR_LINES).join('\n'))
-  return new Error(text.slice(0, ERROR_LENGTH) || fallback)
+  const lines = withoutCredentials(stripVTControlCharacters(`${result.stdout}\n${result.stderr}`))
+    .split('\n')
+    // A line that was written over shows as it ended.
+    .map((line) => line.trimEnd().split('\r').at(-1)!.trim())
+    .filter(
+      (line) => line && !/^hint:/i.test(line) && !/^To \S+$/.test(line) && !PROGRESS.test(line),
+    )
+  const kept: string[] = []
+  let room = ERROR_LENGTH
+  for (const line of lines.slice(-ERROR_LINES).reverse()) {
+    if (kept.length > 0 && line.length > room) break
+    kept.unshift(line.slice(0, ERROR_LENGTH))
+    room -= line.length + 1
+  }
+  if (kept.length < lines.length) kept.unshift('…')
+  return new Error(kept.join('\n') || fallback)
 }
 
 function withoutCredentials(text: string): string {

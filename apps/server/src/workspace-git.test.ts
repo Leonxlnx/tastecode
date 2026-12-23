@@ -362,4 +362,46 @@ describe('git error text', () => {
       'fallback',
     )
   })
+
+  it('keeps the end of a hook’s output, where the reason stands', () => {
+    const steps = Array.from({ length: 300 }, (_, at) => `[STARTED] Step ${at}`)
+    const message = gitError(
+      {
+        code: 1,
+        stdout: 'On branch main\n',
+        stderr: [
+          ...steps,
+          '\u001b[31mapp.ts:3 error Unexpected var\u001b[39m',
+          'husky: failed',
+        ].join('\r\n'),
+      },
+      'fallback',
+    ).message
+    expect(message.split('\n')).toHaveLength(21)
+    expect(message.startsWith('…\n[STARTED] Step 282\n')).toBe(true)
+    expect(message.endsWith('\napp.ts:3 error Unexpected var\nhusky: failed')).toBe(true)
+  })
+
+  it('leaves out a push’s progress, and keeps the end of very long lines’ output', () => {
+    const stderr = [
+      'Enumerating objects: 5, done.',
+      'Counting objects:  20% (1/5)\rCounting objects: 100% (5/5), done.',
+      'Delta compression using up to 8 threads',
+      'Writing objects: 100% (3/3), 300 bytes | 300.00 KiB/s, done.',
+      'Total 3 (delta 0), reused 0 (delta 0), pack-reused 0',
+      'remote: Resolving deltas: 100% (1/1), done.',
+      'remote: error: File big.bin is 120.00 MB; this exceeds the file size limit',
+      ' ! [remote rejected] main -> main (pre-receive hook declined)',
+    ].join('\n')
+    expect(gitError({ code: 1, stdout: '', stderr }, 'fallback').message).toBe(
+      [
+        'remote: error: File big.bin is 120.00 MB; this exceeds the file size limit',
+        '! [remote rejected] main -> main (pre-receive hook declined)',
+      ].join('\n'),
+    )
+    const long = `${'x'.repeat(5000)}\n${'y'.repeat(1500)}\nthe reason`
+    expect(gitError({ code: 1, stdout: '', stderr: long }, 'fallback').message).toBe(
+      `…\n${'y'.repeat(1500)}\nthe reason`,
+    )
+  })
 })
