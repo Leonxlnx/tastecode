@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,18 +49,25 @@ const drawn = vi.hoisted(() => ({
   config: [] as unknown[],
   renders: 0,
   svg: '',
+  /** Called while Mermaid draws, with the element it draws in. */
+  during: null as ((desk: Element) => void) | null,
 }))
 
 vi.mock('mermaid', () => ({
   default: {
     initialize: (config: unknown) => drawn.config.push(config),
     parse: async (source: string) => !source.includes('broken'),
-    render: async () => {
+    render: async (_id: string, _source: string, desk: Element) => {
       drawn.renders++
+      drawn.during?.(desk)
       return { svg: drawn.svg }
     },
   },
 }))
+
+type HappyWindow = {
+  happyDOM: { settings: { device: { prefersReducedMotion: string } } }
+}
 
 describe('clean', () => {
   it('takes out everything that could run, load or link, and keeps the drawing', () => {
@@ -279,6 +289,46 @@ describe('a mermaid block in a reply', () => {
     expect(page.querySelectorAll('.yl-math:not(.yl-math--source)').length).toBeGreaterThanOrEqual(2)
     expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
     expect(page.textContent).toContain('Done.')
+  })
+
+  it('is drawn where a shape is in its place at once, under reduced motion too', async () => {
+    const css = (file: string) =>
+      readFileSync(
+        path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles', file),
+        'utf8',
+      )
+    const sheet = document.createElement('style')
+    sheet.textContent = css('tokens.css') + css('features/code.css')
+    document.head.append(sheet)
+    const device = (window as unknown as HappyWindow).happyDOM.settings.device
+    const before = device.prefersReducedMotion
+    device.prefersReducedMotion = 'reduce'
+    let onDesk = ''
+    let elsewhere = ''
+    drawn.during = (desk) => {
+      const styleIn = (parent: Element) => {
+        const shape = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+        parent.append(shape)
+        const { transitionProperty: property, transitionDuration: duration } =
+          getComputedStyle(shape)
+        shape.remove()
+        return { property, duration }
+      }
+      onDesk = styleIn(desk).property
+      elsewhere = styleIn(document.body).duration
+    }
+    try {
+      await show('```mermaid\ngraph LR\n  Resize-->Rewrap\n```')
+    } finally {
+      drawn.during = null
+      device.prefersReducedMotion = before
+      sheet.remove()
+    }
+    // What reduced motion gives everything else: a shape measured then is not yet in its place.
+    expect(elsewhere).toBe('0.01ms')
+    expect(onDesk).toBe('none')
+    expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
+    expect(document.querySelector('.f-mermaid-desk')).toBeNull()
   })
 
   it('leaves a plain code block with an ASCII drawing as it is', async () => {

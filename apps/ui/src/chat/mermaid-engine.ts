@@ -504,6 +504,11 @@ export function drawDiagram(
     const again = keptDiagram(look, source)
     if (again) return again
     const id = `yl-mermaid-${++made}`
+    // Mermaid measures what it draws, so it draws in the page: on a desk where nothing moves
+    // (code.css), as it measures a shape in the same breath it puts it in its place.
+    const desk = document.createElement('div')
+    desk.className = 'f-mermaid-desk'
+    document.body.append(desk)
     try {
       const mermaid = await load()
       mermaid.initialize(configFor(look, inks, width))
@@ -512,7 +517,7 @@ export function drawDiagram(
         keep(key, 'failed')
         return 'failed'
       }
-      const { svg } = await mermaid.render(id, handed)
+      const { svg } = await mermaid.render(id, handed, desk)
       const drawn = clean(svg)
       keep(key, drawn ?? 'failed')
       return drawn ? (drawn.cloneNode(true) as SVGSVGElement) : 'failed'
@@ -520,9 +525,8 @@ export function drawDiagram(
       keep(key, 'failed')
       return 'failed'
     } finally {
-      // Mermaid leaves its scratch box behind when a drawing throws.
-      document.getElementById(`d${id}`)?.remove()
-      document.getElementById(id)?.remove()
+      // With whatever Mermaid left on it when a drawing throws.
+      desk.remove()
     }
   })
   turn = job.catch(() => {})
