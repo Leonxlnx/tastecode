@@ -30,6 +30,7 @@ import {
   listed,
   loadChats,
   loadView,
+  marked,
   organize,
   pinsOf,
   projectGroupOf,
@@ -483,6 +484,7 @@ export function ChatList({
   // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
   const menuReady = useChatReady(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   const { agents } = useAgents()
+  const marks = menuOf && marked(menuOf)
   const chatChoices: Choice[] = menuOf
     ? [
         ...(menuOf.id === selected
@@ -494,25 +496,23 @@ export function ChatList({
           icon: <PinIcon pinned={pinned.includes(menuOf.id)} />,
         },
         { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
-        ...(menuOf.status === 'ready' || menuOf.status === 'idle'
+        ...(marks
           ? [
               {
                 id: 'read',
-                label: menuOf.status === 'ready' ? 'Mark as read' : 'Mark as unread',
+                label: marks === 'read' ? 'Mark as read' : 'Mark as unread',
                 icon: <UnreadIcon />,
               },
             ]
           : []),
         ...(menuReady ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }] : []),
-        // Archive: where the server keeps it, and not a chat that's pinned, working or
-        // waiting for you (the classic client's rule; the server turns those down).
+        // Archive: where the server keeps it, and not a chat that's pinned, in a turn or
+        // waiting for you (`archivable`).
         ...(menuOf.archived === undefined
           ? []
           : menuOf.archived
             ? [{ id: 'archive', label: 'Unarchive', icon: <UnarchiveIcon /> }]
-            : !pinned.includes(menuOf.id) &&
-                menuOf.status !== 'running' &&
-                menuOf.status !== 'waiting'
+            : archivable(menuOf, pinned.includes(menuOf.id))
               ? [{ id: 'archive', label: 'Archive', icon: <ArchiveIcon /> }]
               : []),
       ]
@@ -531,7 +531,7 @@ export function ChatList({
     } else if (choice === 'read') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)
-      setStatus(menuOf.id, menuOf.status === 'ready' ? 'idle' : 'ready')
+      setStatus(menuOf.id, marks === 'read' ? 'idle' : 'ready')
     } else if (choice === 'archive') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)

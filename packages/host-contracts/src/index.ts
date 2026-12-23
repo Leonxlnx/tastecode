@@ -489,6 +489,14 @@ export type ChatSummary = {
   unread: boolean
   /** At rest after its last turn was cut when the app closed: it reads as stopped. */
   stopped?: boolean
+  /** What its agent goes on with outside its turn. Absent when nothing does, and from a host
+      that doesn't say. */
+  background?: ChatBackground
+  /** Background work of its agent that was lost (the app closed, the agent's process ended), and
+      that the agent hears of with your next message: how much, and what the first of it was. */
+  lost?: { count: number; names: string[] }
+  /** The other chats that change files in the folder this one changes files in, right now. */
+  beside?: string[]
   kind?: ChatKind
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
@@ -501,6 +509,22 @@ export type ChatSummary = {
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]
 } & ChatSummaryPlaces
+
+/**
+ * Work a chat's agent goes on with outside its turn (`ChatSummary.background`): helpers, and
+ * commands left running. `busy`: it counts as the chat's own work, which a helper always does
+ * and a command only while it is young: an old one is most likely a local server, which never
+ * ends by itself.
+ */
+export type ChatBackground = {
+  agents: number
+  commands: number
+  /** When the oldest of it started. */
+  since: number
+  /** When the newest command started. */
+  newestCommandAt?: number
+  busy: boolean
+}
 
 /** One thing a chat waits for you on (`ChatSummary.waiting`). */
 export type ChatWaiting = {

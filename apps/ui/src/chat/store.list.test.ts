@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, renderHook } from '@testing-library/react'
 import type { ChatSummary, HostMessage } from '@yolren/contracts'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let hear: (message: HostMessage) => void = () => {}
 
@@ -81,5 +81,82 @@ describe('a chat list that says nothing new', () => {
     list(chat('c'), chat('a', { waiting: [{ kind: 'input', id: 'w' }] }))
     const a = store.chatNow('a').summary as unknown as { waiting: { kind: string }[] }
     expect(a.waiting[0]?.kind).toBe('input')
+  })
+})
+
+describe('the notification of a finished chat', () => {
+  const helpers = { background: { agents: 2, commands: 0, since: 1, busy: true } }
+  const running = { state: 'running', waiting: undefined }
+
+  /** The window in the background, and what it was told to show. */
+  async function away() {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    const store = await import('./store')
+    const said: string[] = []
+    ;(window as unknown as { yolren?: unknown }).yolren = {
+      notify: ({ body }: { body: string }) => said.push(body),
+    }
+    return { said, settle: () => vi.advanceTimersByTime(store.HELPERS_SETTLE_MS) }
+  }
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    delete (window as unknown as { yolren?: unknown }).yolren
+  })
+
+  it('waits for the helpers that go on after the turn', async () => {
+    const { said, settle } = await away()
+    list(chat('a', running))
+    list(chat('a', helpers))
+    settle()
+    expect(said).toEqual([])
+    list(chat('a'))
+    expect(said).toEqual([])
+    settle()
+    expect(said).toEqual(['Finished'])
+    // Once.
+    list(chat('a', { updated: 2 }))
+    settle()
+    expect(said).toEqual(['Finished'])
+  })
+
+  it('leaves the word to the turn the agent begins once its helpers are done', async () => {
+    const { said, settle } = await away()
+    list(chat('a', running))
+    list(chat('a', helpers))
+    list(chat('a'))
+    list(chat('a', running))
+    settle()
+    expect(said).toEqual([])
+    list(chat('a'))
+    expect(said).toEqual(['Finished'])
+    settle()
+    expect(said).toEqual(['Finished'])
+  })
+
+  it('comes at once when only a command goes on, and names it', async () => {
+    const { said } = await away()
+    list(chat('a', running))
+    list(chat('a', { background: { agents: 0, commands: 1, since: 1, busy: true } }))
+    expect(said).toEqual(['Finished, 1 background task still running'])
+  })
+
+  it('says that the helpers stopped when they were lost before they finished', async () => {
+    const { said, settle } = await away()
+    list(chat('a', running))
+    list(chat('a', helpers))
+    list(chat('a', { lost: { count: 2, names: ['Read the parser', 'Review the tests'] } }))
+    settle()
+    expect(said).toEqual(['2 background tasks stopped before they finished'])
+  })
+
+  it('says that a helper needs you after the turn', async () => {
+    const { said, settle } = await away()
+    list(chat('a', running))
+    list(chat('a', helpers))
+    list(chat('a', { ...helpers, state: 'waiting' }))
+    settle()
+    expect(said).toEqual(['Needs you'])
   })
 })

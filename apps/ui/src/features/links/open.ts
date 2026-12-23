@@ -31,6 +31,9 @@ export type PanelAsk =
   | ({ tool: 'files' } & FileAsk)
   /** The groups of parallel runs, just after one started. */
   | { tool: 'runs' }
+  /** What a chat goes on with after its turn: its helpers, its background tasks. */
+  | { tool: 'helpers' }
+  | { tool: 'tasks' }
 
 type Tool = PanelAsk['tool']
 

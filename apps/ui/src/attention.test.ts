@@ -2,6 +2,7 @@ import type { ChatActivity, ChatSummary } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   attentionReport,
+  awakeCount,
   createChatSignals,
   modeOf,
   reportedState,
@@ -10,6 +11,7 @@ import {
   WORKING_REPEAT_MS,
   workingCount,
 } from './attention'
+import { COMMAND_AWAKE_MS } from './engine/shell/background'
 import type { ChatNotificationMode } from './shell'
 
 const chat = (
@@ -98,6 +100,47 @@ describe('which chats count', () => {
   it('counts only agents at work as working: not one waiting on you, not a queue', () => {
     // a, b and the side chat.
     expect(workingCount(chats)).toBe(3)
+  })
+
+  it('counts what goes on after a turn: a restart would end it, and it keeps the computer awake', () => {
+    const now = 10 * COMMAND_AWAKE_MS
+    const helpers = chat('a', undefined, {
+      background: { agents: 2, commands: 0, since: 1, busy: true },
+    })
+    const command = (newestCommandAt: number, busy: boolean) =>
+      chat('b', undefined, {
+        background: { agents: 0, commands: 1, since: 1, newestCommandAt, busy },
+      })
+    const young = command(now, true)
+    const older = command(now - COMMAND_AWAKE_MS + 1, false)
+    const old = command(now - COMMAND_AWAKE_MS, false)
+    expect([helpers, young, older, old].map((one) => runningCount([one]))).toEqual([1, 1, 0, 0])
+    expect([helpers, young, older, old].map((one) => awakeCount([one], now))).toEqual([1, 1, 1, 0])
+    // No agent is in a turn: nothing plays the sounds and marks of one.
+    expect(workingCount([helpers, young])).toBe(0)
+    // The chat is at work while its helpers are; a command left running says nothing of it.
+    expect([helpers, young].map(reportedState)).toEqual(['working', undefined])
+  })
+
+  it('lets the computer sleep while a chat waits on you, unless more helpers go on than ask', () => {
+    const now = 10 * COMMAND_AWAKE_MS
+    const ask = (id: string) => ({ id, kind: 'approval' as const, text: 'pnpm test', since: 1 })
+    const helpers = (agents: number, activity: ChatActivity, asks: number) =>
+      chat('a', activity, {
+        background: { agents, commands: 0, since: 1, busy: true },
+        waiting: Array.from({ length: asks }, (_, at) => ask(`w${at}`)),
+      })
+    // The only helper asks, or all of them do.
+    expect(awakeCount([helpers(1, 'approval', 1)], now)).toBe(0)
+    expect(awakeCount([helpers(1, 'input', 0)], now)).toBe(0)
+    expect(awakeCount([helpers(2, 'approval', 2)], now)).toBe(0)
+    // One asks and two work on.
+    expect(awakeCount([helpers(3, 'approval', 1)], now)).toBe(1)
+    // A turn waits beside a command that is still young.
+    const command = { agents: 0, commands: 1, since: 1, newestCommandAt: now, busy: true }
+    expect(awakeCount([chat('a', 'approval', { background: command })], now)).toBe(0)
+    // A restart would still end what goes on.
+    expect(runningCount([helpers(1, 'approval', 1)])).toBe(1)
   })
 
   it('leaves side chats and the editor’s agent out of the notifications', () => {
@@ -220,6 +263,27 @@ describe('reporting', () => {
     await settle()
     vi.advanceTimersByTime(WORKING_REPEAT_MS * 3)
     expect(bridge.reportWorkingAgents.mock.calls).toEqual([[2], [2], [2], [0]])
+  })
+
+  it('lets the computer sleep once a command that goes on after the turn grew old', async () => {
+    vi.useFakeTimers()
+    const { bridge, signals } = shell()
+    signals.list([
+      chat('a', undefined, {
+        background: {
+          agents: 0,
+          commands: 1,
+          since: 1,
+          newestCommandAt: Date.now() - COMMAND_AWAKE_MS + WORKING_REPEAT_MS * 1.5,
+          busy: false,
+        },
+      }),
+    ])
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(WORKING_REPEAT_MS)
+    expect(bridge.reportWorkingAgents.mock.calls).toEqual([[1], [1]])
+    await vi.advanceTimersByTimeAsync(WORKING_REPEAT_MS * 3)
+    expect(bridge.reportWorkingAgents.mock.calls).toEqual([[1], [1], [0]])
   })
 
   it('stops repeating once disposed', async () => {

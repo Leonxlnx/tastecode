@@ -377,6 +377,17 @@ html[data-render='soft'] .yl-thread__scroll {
   }
 }
 
+/* What goes on after the turn (GoesOn.tsx): the same line, pressed to see it in the panel. */
+.yl-now--rest {
+  max-width: 100%;
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-now--rest:hover {
+  color: var(--nd-text);
+}
+
 @container yl-now (width < 340px) {
   .yl-now__stop {
     display: none;

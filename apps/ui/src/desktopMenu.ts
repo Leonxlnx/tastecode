@@ -78,10 +78,14 @@ export function shownProjectChip(root: ParentNode | null | undefined): HTMLButto
   return chip && !chip.disabled ? chip : null
 }
 
-/** Whether the menu's Archive Chat archives this chat: when its row's menu offers Archive
-    (ChatList.tsx): the server keeps it, it isn't archived, pinned, working or waiting for you. */
-export function archivable(chat: Pick<Chat, 'archived' | 'status'> | undefined, pinned: boolean) {
-  return (
-    chat?.archived === false && !pinned && chat.status !== 'running' && chat.status !== 'waiting'
-  )
+/** Whether a chat can be archived, for its row's menu (ChatList.tsx) and the menu's Archive Chat:
+    the server keeps it, it isn't archived, pinned, in a turn or waiting for you (the server
+    turns those down). What goes on after its turn doesn't stand in the way. */
+export function archivable(
+  chat: Pick<Chat, 'archived' | 'status' | 'state'> | undefined,
+  pinned: boolean,
+) {
+  if (chat?.archived !== false || pinned) return false
+  const at = chat.state ?? chat.status
+  return at !== 'running' && at !== 'waiting'
 }

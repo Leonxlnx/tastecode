@@ -3,7 +3,7 @@
  * TasteCode's server, as the classic client asked it (apps/web/src/app-update-install.ts and
  * its About settings).
  *
- * - How many chats run a turn, read afresh: the sidebar's count can be a moment behind, as a
+ * - How many chats are at work, read afresh: the sidebar's count can be a moment behind, as a
  *   queued prompt starts the next turn just after the last one ended, so the server has the
  *   last word before an update installs.
  * - Stopping the running turns before an update installs, each as its own Stop would, and
@@ -16,6 +16,7 @@
 import type { ChatActivity, ShellClientMessage } from '@yolren/contracts'
 import type { ResultOf } from '../core/dev'
 import type { Connection, Emit, ServerProject } from '../core/types'
+import { holds } from './background'
 
 /** As long as the server's own Stop gives an agent; after that the restart ends its turn. */
 export const STOP_TURNS_TIMEOUT_MS = 5_000
@@ -27,12 +28,19 @@ export const STOP_TURNS_TIMEOUT_MS = 5_000
  */
 const RUNNING = new Set<ChatActivity>(['starting', 'working', 'approval', 'input'])
 
-/** Chats with a turn under way in the server's own list (`running` is its turn flag). */
-export function serverRunningCount(projects: readonly ServerProject[]): number {
+/**
+ * Chats at work in the server's own list: a turn under way (`running` is its turn flag), or work
+ * that goes on after it and would end with a restart (background.ts says which counts).
+ */
+export function serverRunningCount(projects: readonly ServerProject[], now = Date.now()): number {
   const ids = new Set<string>()
   for (const project of projects)
     for (const session of project.sessions)
-      if (session.running || (session.status && RUNNING.has(session.status as ChatActivity)))
+      if (
+        session.running ||
+        (session.status && RUNNING.has(session.status as ChatActivity)) ||
+        holds(session.background, now)
+      )
         ids.add(session.id)
   return ids.size
 }

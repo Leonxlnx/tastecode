@@ -1,5 +1,6 @@
 import type {
   Capabilities,
+  LostBackground,
   MethodName,
   ProviderId,
   ProviderRuntimeOption,
@@ -7,6 +8,7 @@ import type {
   ProviderSourceShape,
   ProviderStatus,
   ResultOf,
+  ThreadBackground,
   ThreadInboxStatus,
   ThreadLifecycle,
 } from '@harness/contracts'
@@ -170,6 +172,19 @@ const isProvider = objectValidator<ProviderStatus>({
   source: optional(isSourceShape),
 })
 type Project = ResultOf<'projects.list'>['projects'][number]
+const isBackground = objectValidator<ThreadBackground>({
+  agents: isNonnegativeInteger,
+  commands: isNonnegativeInteger,
+  since: isFiniteNumber,
+  newestCommandAt: optional(isFiniteNumber),
+})
+const isLostBackground = objectValidator<LostBackground>({
+  count: (value) => isNonnegativeInteger(value) && value > 0,
+  names: (value) =>
+    Array.isArray(value) &&
+    value.length <= 5 &&
+    value.every((name) => isString(name) && name.length <= 200),
+})
 const isSession = objectValidator<Project['sessions'][number]>({
   id: isString,
   title: isString,
@@ -185,6 +200,9 @@ const isSession = objectValidator<Project['sessions'][number]>({
   status: optional(isInboxStatus),
   unread: optional(isBoolean),
   stopped: optional(isBoolean),
+  background: optional(isBackground),
+  lostBackground: optional(isLostBackground),
+  writingBeside: optional(arrayOf(isNonEmptyString)),
   lifecycle: optional(isLifecycle),
   closedAt: optional(isFiniteNumber),
   worktreeBranch: optional(isString),

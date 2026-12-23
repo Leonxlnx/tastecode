@@ -59,6 +59,7 @@ import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror
 import { createQueue } from './queue'
 import { createReview } from './review'
 import type { PlacesService } from './places'
+import { commandHoldsUntil } from '../shell/background'
 import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
 import { createWaiting } from './waiting'
 import {
@@ -359,13 +360,20 @@ export function createChatService(deps: {
 
   /* ---------- The list ---------- */
 
+  let aging: ReturnType<typeof setTimeout> | undefined
+
   function summaries(): ChatSummary[] {
     const list: ChatSummary[] = []
+    const now = Date.now()
+    /** When the next background command grows too old to count as its chat's work. */
+    let ages: number | undefined
     for (const project of projects.projects())
       for (const session of project.sessions) {
         const kind = local.kind(session.id)
         // A side chat's or the editor's asks are answered where they were asked.
         const waits = kind ? undefined : waiting.of(session.id)
+        const until = session.background && commandHoldsUntil(session.background, now)
+        if (until !== undefined) ages = Math.min(ages ?? until, until)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
@@ -374,6 +382,8 @@ export function createChatService(deps: {
             kind,
             archived: places.archived(session),
             ...(waits ? { waiting: waits } : {}),
+            ...(session.writingBeside ? { beside: session.writingBeside.map(local.uiId) } : {}),
+            now,
           }),
         )
       }
@@ -381,6 +391,9 @@ export function createChatService(deps: {
       if (row.thread && projects.session(row.thread)) fresh.delete(ui)
       else list.push(row.summary)
     }
+    clearTimeout(aging)
+    // Nothing the server sends says so: the list is told again as that happens.
+    aging = ages === undefined ? undefined : setTimeout(tellList, ages - now + 50)
     return list.sort((a, b) => b.updated - a.updated)
   }
 

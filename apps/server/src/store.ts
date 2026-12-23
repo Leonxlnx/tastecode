@@ -112,6 +112,7 @@ const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
+const BACKGROUND_WORK_SETTING = 'background-work'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -3500,6 +3501,15 @@ export class Store {
 
   setSchedulesSnapshot(value: string): void {
     this.#writeAppSetting.run(SCHEDULES_SETTING, value)
+  }
+
+  /** What chats go on with outside their turns, and what was lost, as `BackgroundLedger` serialized it. */
+  backgroundWorkSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, BACKGROUND_WORK_SETTING)?.value
+  }
+
+  setBackgroundWorkSnapshot(value: string): void {
+    this.#writeAppSetting.run(BACKGROUND_WORK_SETTING, value)
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
