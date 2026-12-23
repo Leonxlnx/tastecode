@@ -190,11 +190,13 @@ const DEVICE_TIMEOUT_MS = 15 * 60_000
 /** An agent may take three minutes to start before the server says that it did not. */
 const AGENT_START_TIMEOUT_MS = 4 * 60_000
 
+type SlowRequests = { readonly [Method in MethodName]?: number }
+
 /**
  * Requests the server works on for longer than `requestTimeoutMs`, and how long they are waited
  * for: a little over the server's own limit, so that its answer or its reason still arrives.
  */
-const SLOW_REQUEST_MS: Partial<Record<MethodName, number>> = {
+const SLOW_REQUEST_MS: SlowRequests = {
   'thread.start': AGENT_START_TIMEOUT_MS,
   'thread.sendTurn': AGENT_START_TIMEOUT_MS,
   'thread.changeProvider': AGENT_START_TIMEOUT_MS,
@@ -520,16 +522,19 @@ class WebSocketTransport implements Transport {
       }
       this.#pending.set(id, {
         sent: false,
-        timer: setTimeout(() => {
-          const sent = this.#pending.get(id)?.sent
-          this.#removePending(id)
-          const message = sent
-            ? 'The server did not reply. The operation may have completed; refresh before trying again.'
-            : 'The request expired before it could be sent. Try again when connected.'
-          this.#announceAnswer()
-          reject(sent ? new IndeterminateRequestError(message) : new Error(message))
-          if (sent && !this.#closedByUs) void this.#afterLostAnswer()
-        }, Math.max(timeoutMs, SLOW_REQUEST_MS[method] ?? 0)),
+        timer: setTimeout(
+          () => {
+            const sent = this.#pending.get(id)?.sent
+            this.#removePending(id)
+            const message = sent
+              ? 'The server did not reply. The operation may have completed; refresh before trying again.'
+              : 'The request expired before it could be sent. Try again when connected.'
+            this.#announceAnswer()
+            reject(sent ? new IndeterminateRequestError(message) : new Error(message))
+            if (sent && !this.#closedByUs) void this.#afterLostAnswer()
+          },
+          Math.max(timeoutMs, SLOW_REQUEST_MS[method] ?? 0),
+        ),
         resolve: (value) => {
           if (method === 'projects.list') reportStartupMilestone('projects-frame-parsed')
           const startupResult = parseStartupMethodResult(method, value)
