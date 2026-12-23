@@ -376,6 +376,52 @@ describe('structured diff review', () => {
     expect(readFileSync(path.join(repo, 'unrelated.txt'), 'utf8')).toBe('keep this\n')
   })
 
+  describe('in a file that is not UTF-8', () => {
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    const old = (edits: Record<number, string> = {}) =>
+      lines({ 3: 'Gr\u00fc\u00dfe', 18: 'caf\u00e9 cr\u00e8me', ...edits }).replaceAll('\n', '\r\n')
+    const bytes = () => readFileSync(path.join(repo, 'old.ini'))
+    const oldFile = async () => {
+      const diff = await readSessionDiff(repo, 'thread-1', store)
+      return { version: diff.version, file: diff.files.find((one) => one.path === 'old.ini')! }
+    }
+    beforeEach(() => {
+      writeFileSync(path.join(repo, 'old.ini'), latin1(old()))
+      git('add', '.')
+      git('commit', '-m', 'a Windows-1252 file')
+    })
+
+    it('brings back the bytes of a line rewritten as UTF-8', async () => {
+      const [head, tail] = [old().split('\r\n').slice(0, 2), old().split('\r\n').slice(3)]
+      const rewritten = Buffer.concat([
+        latin1(`${head.join('\r\n')}\r\n`),
+        Buffer.from('Gr\u00fc\u00dfe\r\n', 'utf8'),
+        latin1(tail.join('\r\n')),
+      ])
+      writeFileSync(path.join(repo, 'old.ini'), rewritten)
+      const { version, file } = await oldFile()
+      const hunk = file.hunks[0]!.id
+      await reviewDiffHunk(repo, 'thread-1', version, 'old.ini', hunk, 'reject', store)
+      expect(bytes()).toEqual(latin1(old()))
+    })
+
+    it('brings back every letter of a file rewritten whole', async () => {
+      writeFileSync(path.join(repo, 'old.ini'), old({ 3: 'Gr\u00fc\u00dfe!' }), 'utf8')
+      const { version } = await oldFile()
+      await reviewDiffFile(repo, 'thread-1', version, 'old.ini', 'reject', store)
+      expect(bytes()).toEqual(latin1(old()))
+    })
+
+    it('takes out a change beside such letters', async () => {
+      writeFileSync(path.join(repo, 'old.ini'), latin1(old({ 17: 'an edit', 19: '\u00e4nderung' })))
+      const { version, file } = await oldFile()
+      const shown = file.hunks[0]!
+      expect(shown.lines.map((line) => line.text)).toContain('\ufffdnderung\r')
+      await reviewDiffHunk(repo, 'thread-1', version, 'old.ini', shown.id, 'reject', store)
+      expect(bytes()).toEqual(latin1(old()))
+    })
+  })
+
   it("keeps Git's own reason as the cause when a patch no longer applies", async () => {
     writeFileSync(path.join(repo, 'file.txt'), lines({ 2: 'agent change' }))
     const patch = absolutePatch(git('diff', '--binary', '--no-color', '--', 'file.txt'))

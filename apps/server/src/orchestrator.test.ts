@@ -10718,6 +10718,70 @@ describe('rolling a session back', () => {
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('')
   })
 
+  describe('undoing a turn in a file that is not UTF-8', () => {
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    const original = latin1('eins\nGr\u00fc\u00dfe\ncaf\u00e9\nvier\n')
+    /** One turn that rewrites the file. Its patch arrives as text, as an agent sends it. */
+    const turn = async (now: string | Buffer, changed: string) => {
+      writeFileSync(path.join(repo, 'old.ini'), original)
+      const { orchestrator, sessions, store } = harness()
+      const thread = await orchestrator.startThread('codex', repo)
+      sessions[0]!.turnIds.push('turn-1')
+      await orchestrator.sendTurn(thread.id, 'change the file')
+      sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+      writeFileSync(path.join(repo, 'old.ini'), now)
+      const diff = [
+        'diff --git a/old.ini b/old.ini',
+        '--- a/old.ini',
+        '+++ b/old.ini',
+        '@@ -1,4 +1,4 @@',
+        ' eins',
+        changed,
+        ' vier',
+        '',
+      ].join('\n')
+      sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff })
+      sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+      return { orchestrator, store, thread, diff }
+    }
+    const now = () => readFileSync(path.join(repo, 'old.ini'))
+
+    it('brings back the original bytes, never committed ones too', async () => {
+      const { orchestrator, thread, diff } = await turn(
+        'eins\nGr\u00fc\u00dfe!\ncaf\u00e9\nvier\n',
+        '-Gr\ufffd\ufffde\n-caf\ufffd\n+Gr\u00fc\u00dfe!\n+caf\u00e9',
+      )
+      await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+      expect(now()).toEqual(original)
+      await orchestrator.disposeAll()
+    })
+
+    it('takes out a change beside its letters', async () => {
+      const { orchestrator, thread, diff } = await turn(
+        latin1('eins\nGr\u00fc\u00dfe\nth\u00e9\nvier\n'),
+        ' Gr\ufffd\ufffde\n-caf\ufffd\n+th\ufffd',
+      )
+      await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
+      expect(now()).toEqual(original)
+      await orchestrator.disposeAll()
+    })
+
+    it('changes nothing when the original is nowhere any more', async () => {
+      const rewritten = 'eins\nGr\u00fc\u00dfe\ncaf\u00e9\nvier\n'
+      const { orchestrator, store, thread, diff } = await turn(
+        rewritten,
+        '-Gr\ufffd\ufffde\n-caf\ufffd\n+Gr\u00fc\u00dfe\n+caf\u00e9',
+      )
+      vi.spyOn(store, 'checkpoints').mockReturnValue([])
+      await expect(orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)).rejects.toThrow(
+        'Some letters in these files can\u2019t be put back',
+      )
+      expect(now().toString('utf8')).toBe(rewritten)
+      expect(store.turnDiff(thread.id, 'turn-1')).toBe(diff)
+      await orchestrator.disposeAll()
+    })
+  })
+
   it('puts the files back and drops the conversation that described them', async () => {
     const { sessions, store, orchestrator } = harness()
 

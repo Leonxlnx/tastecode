@@ -3945,6 +3945,18 @@ export class Store {
     return event?.type === 'diff.updated' ? event.diff : undefined
   }
 
+  /** Where a turn's first patch stands among the chat's events. */
+  firstTurnDiffSeq(threadId: string, turnId: string): number | undefined {
+    const row = sqliteRow<MaxSequenceRow>(
+      this.#db.prepare(
+        `SELECT MIN(event_seq) AS seq FROM turn_diff_events WHERE thread_id = ? AND turn_id = ?`,
+      ),
+      threadId,
+      turnId,
+    )
+    return row === undefined || row.seq === null ? undefined : Number(row.seq)
+  }
+
   searchSessions(options: SessionSearchOptions): SessionSearchPage {
     const requestedLimit = options.limit ?? 25
     const limit = Number.isSafeInteger(requestedLimit)

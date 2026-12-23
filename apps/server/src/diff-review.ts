@@ -1,11 +1,12 @@
 import type { DiffDecision, DiffFile, DiffHunk, DiffLine, SessionDiff } from '@harness/contracts'
 import { createHash } from 'node:crypto'
-import { GitError, runGit } from '@harness/proc/git'
+import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
+import { decodePatch, encodePatch, patchedFile, shownPatch } from './patch-bytes.js'
 import type { Store } from './store.js'
 
 type ParsedHunk = { value: DiffHunk; patch: string }
@@ -49,7 +50,7 @@ export async function reviewDiffHunk(
   const hunk = file?.hunks.find((entry) => entry.value.id === hunkId)
   if (!file || !hunk) throw new Error('diff hunk not found')
 
-  if (decision === 'reject') await reverseUnifiedDiff(repoPath, hunk.patch)
+  if (decision === 'reject') await reversePatch(repoPath, hunk.patch)
   store.setDiffDecision(threadId, hunkTarget(hunkId), decision)
   return readSessionDiff(repoPath, threadId, store)
 }
@@ -66,7 +67,7 @@ export async function reviewDiffFile(
   const file = diff.files.find((entry) => entry.value.path === filePath)
   if (!file) throw new Error('diff file not found')
 
-  if (decision === 'reject') await reverseUnifiedDiff(repoPath, file.patch)
+  if (decision === 'reject') await reversePatch(repoPath, file.patch)
   store.setDiffDecision(threadId, fileTarget(file.targetId), decision)
   return readSessionDiff(repoPath, threadId, store)
 }
@@ -109,7 +110,7 @@ async function parseDiff(
     file: Awaited<ReturnType<typeof changedFiles>>[number],
   ): Promise<ParsedFile> {
     const paths = file.previousPath ? [file.previousPath, file.path] : [file.path]
-    const patch = await git(repoPath, [
+    const patch = await gitPatch(repoPath, [
       'diff',
       '--binary',
       '--no-color',
@@ -219,7 +220,7 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
     const rawLines = lines.slice(start, end)
     while (rawLines.at(-1) === '') rawLines.pop()
     const raw = `${rawLines.join('\n')}\n`
-    const header = rawLines[0] ?? ''
+    const header = shownPatch(rawLines[0] ?? '')
     const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header)
     if (!match) throw new Error(`could not parse diff hunk: ${header}`)
 
@@ -235,12 +236,12 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
           kind: 'context',
           oldLine: oldLine++,
           newLine: newLine++,
-          text: line.slice(1),
+          text: shownPatch(line.slice(1)),
         })
       } else if (line.startsWith('+')) {
-        values.push({ kind: 'addition', newLine: newLine++, text: line.slice(1) })
+        values.push({ kind: 'addition', newLine: newLine++, text: shownPatch(line.slice(1)) })
       } else if (line.startsWith('-')) {
-        values.push({ kind: 'deletion', oldLine: oldLine++, text: line.slice(1) })
+        values.push({ kind: 'deletion', oldLine: oldLine++, text: shownPatch(line.slice(1)) })
       }
     }
 
@@ -262,8 +263,136 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
   })
 }
 
-/** Reverse one provider or Git-generated patch without touching unrelated work. */
-export async function reverseUnifiedDiff(repoPath: string, patch: string): Promise<void> {
+/** Lines a patch would bring back hold letters it only has as U+FFFD: nothing was written. */
+export class LostLettersError extends Error {
+  constructor() {
+    super('Some letters in these files can’t be put back as they were, so nothing was changed.')
+    this.name = 'LostLettersError'
+  }
+}
+
+/**
+ * Reverse a turn's patch without touching unrelated work. It is kept as text, in which a letter
+ * of a file that is not UTF-8 is lost: those lines are taken from `before`, the commit that
+ * holds the files as they were before the turn.
+ */
+export async function reverseUnifiedDiff(
+  repoPath: string,
+  patch: string,
+  before?: string,
+): Promise<void> {
+  return reversePatch(repoPath, patch, { commit: before })
+}
+
+/** `patch` with the files' own bytes in the lines that lost some (see decodePatch). */
+async function withOwnLetters(
+  repoPath: string,
+  patch: string,
+  commit: string | undefined,
+): Promise<string> {
+  if (!patch.includes('\ufffd')) return patch
+  const root = canonicalCheckoutRoot(repoPath)
+  const scope = gitPath(path.relative(root, realpathSync(repoPath)))
+  const read = new Map<string, Promise<Buffer[]>>()
+  const linesOf = (from: string, load: () => Promise<Buffer>) => {
+    const lines =
+      read.get(from) ??
+      load().then(
+        (bytes) => splitLines(bytes),
+        () => [],
+      )
+    read.set(from, lines)
+    return lines
+  }
+  /** The file's own line `at`, when it is the one the patch shows; the patch's line ending. */
+  const own = async (file: string | undefined, old: boolean, at: number, line: string) => {
+    if (file === undefined || (old && commit === undefined)) return undefined
+    const plainLine = line.replace(/\r$/, '')
+    // Paths from the project folder and from the repository's top both occur.
+    for (const name of new Set([scope === '' ? file : `${scope}/${file}`, file])) {
+      const lines = await linesOf(`${old}\0${name}`, () =>
+        old
+          ? runGitBytes(['cat-file', 'blob', `${commit}:${name}`], { cwd: root }).then(
+              ({ stdout }) => stdout,
+            )
+          : readFile(path.join(root, ...name.split('/'))),
+      )
+      const bytes = lines[at - 1]
+      if (bytes && bytes.toString('utf8') === plainLine)
+        return decodePatch(bytes) + line.slice(plainLine.length)
+    }
+    return undefined
+  }
+
+  const lines = patch.split('\n')
+  let oldName: string | undefined
+  let newName: string | undefined
+  let oldAt = 0
+  let newAt = 0
+  let oldLeft = 0
+  let newLeft = 0
+  for (const [index, line] of lines.entries()) {
+    const inHunk = oldLeft > 0 || newLeft > 0
+    if (!inHunk) {
+      const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line)
+      if (hunk) {
+        oldAt = Number(hunk[1])
+        newAt = Number(hunk[3])
+        oldLeft = Number(hunk[2] ?? 1)
+        newLeft = Number(hunk[4] ?? 1)
+        continue
+      }
+      if (line.startsWith('--- ')) {
+        oldName = patchedFile(line.slice(4))
+        newName = undefined
+      } else if (line.startsWith('+++ ')) newName = patchedFile(line.slice(4))
+      // A header that counts too few lines: the rest of them can't be placed.
+      else if (line.startsWith('-') && line.includes('\ufffd')) throw new LostLettersError()
+      continue
+    }
+    const sign = line[0] ?? ' '
+    if (line.includes('\ufffd')) {
+      const text = line.slice(1)
+      const exact =
+        (sign === '+' ? undefined : await own(oldName, true, oldAt, text)) ??
+        (sign === '-' ? undefined : await own(newName ?? oldName, false, newAt, text))
+      if (exact !== undefined) lines[index] = `${sign}${exact}`
+      // Every other line must stand in the file as it is, or git refuses the patch.
+      else if (sign === '-') throw new LostLettersError()
+    }
+    if (sign !== '+' && sign !== '\\') {
+      oldAt += 1
+      oldLeft -= 1
+    }
+    if (sign !== '-' && sign !== '\\') {
+      newAt += 1
+      newLeft -= 1
+    }
+  }
+  return lines.join('\n')
+}
+
+/** A file's lines, without their line endings. */
+function splitLines(bytes: Buffer): Buffer[] {
+  const lines: Buffer[] = []
+  for (let start = 0; start < bytes.length;) {
+    const newline = bytes.indexOf(10, start)
+    const end = newline < 0 ? bytes.length : newline
+    lines.push(bytes.subarray(start, end > start && bytes[end - 1] === 13 ? end - 1 : end))
+    start = end + 1
+  }
+  return lines
+}
+
+/**
+ * Reverse one patch without touching unrelated work. With `before` it is text from the chat's
+ * log rather than Git's own bytes (see withOwnLetters).
+ */
+async function reversePatch(
+  repoPath: string,
+  patch: string,
+  before?: { commit: string | undefined },
+): Promise<void> {
   const roots = new Set([gitPath(path.resolve(repoPath)), gitPath(await realpath(repoPath))])
   let insideContent = false
   let binary = false
@@ -329,12 +458,15 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
       return line
     })
     .join('\n')
+  const input = encodePatch(
+    before ? await withOwnLetters(repoPath, relative, before.commit) : relative,
+  )
 
   try {
     await runGit(['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', '-'], {
       cwd: repoPath,
       timeoutMs: 30_000,
-      input: relative,
+      input,
     })
   } catch (error) {
     if (!(error instanceof GitError) || typeof error.code !== 'number') throw error
@@ -400,13 +532,26 @@ async function git(cwd: string, args: string[]): Promise<string> {
   try {
     return (await runGit(args, { cwd })).stdout
   } catch (error) {
-    const said = error instanceof GitError ? error.stderr.trim() : ''
-    throw new Error(said || (error instanceof Error ? error.message : String(error)))
+    throw gitFailure(error)
   }
 }
 
+/** `git` for a patch: the files' own bytes stay in it (see decodePatch). */
+async function gitPatch(cwd: string, args: string[]): Promise<string> {
+  try {
+    return decodePatch((await runGitBytes(args, { cwd })).stdout)
+  } catch (error) {
+    throw gitFailure(error)
+  }
+}
+
+function gitFailure(error: unknown): Error {
+  const said = error instanceof GitError ? error.stderr.trim() : ''
+  return new Error(said || (error instanceof Error ? error.message : String(error)))
+}
+
 function digest(value: string): string {
-  return createHash('sha256').update(value).digest('base64url').slice(0, 22)
+  return createHash('sha256').update(encodePatch(value)).digest('base64url').slice(0, 22)
 }
 
 function hunkTarget(id: string): string {

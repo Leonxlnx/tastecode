@@ -136,6 +136,7 @@ import {
   readSessionDiff,
   reviewDiffFile,
   reviewDiffHunk,
+  LostLettersError,
   reverseUnifiedDiff,
   StaleDiffSnapshotError,
 } from './diff-review.js'
@@ -3905,8 +3906,13 @@ export class Orchestrator {
           throw new Error('This edit block changed. Reload the session and try again.')
         }
         try {
-          await reverseUnifiedDiff(this.#repoPath(threadId), diff)
+          await reverseUnifiedDiff(
+            this.#repoPath(threadId),
+            diff,
+            this.#commitBeforeTurn(threadId, turnId),
+          )
         } catch (error) {
+          if (error instanceof LostLettersError) throw error
           const reason =
             error instanceof Error && error.cause instanceof Error ? error.cause : error
           this.#onLog(`Undo of an edit block did not apply: ${errorMessage(reason)}`)
@@ -3920,6 +3926,13 @@ export class Orchestrator {
         this.#pruneIdleThreadRuntimes()
       }
     })
+  }
+
+  /** The checkpoint taken before a turn, which its patch was made against. */
+  #commitBeforeTurn(threadId: string, turnId: string): string | undefined {
+    const reported = this.#store.firstTurnDiffSeq(threadId, turnId)
+    if (reported === undefined) return undefined
+    return this.#store.checkpoints(threadId).findLast((point) => point.seq < reported)?.commit
   }
 
   async reviewHunk(
