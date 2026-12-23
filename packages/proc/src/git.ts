@@ -306,7 +306,9 @@ export async function startGit(
 
 /**
  * Run git to its end. Rejects with a GitError when it fails, is not installed, takes too long
- * or is called off; one that was stopped has ended, with everything it started, by then.
+ * or is called off. One called off, or stopped because it said nothing (`quietMs`), has ended by
+ * then, with everything it started, however long that takes: its caller removes what it wrote.
+ * One stopped at another limit is not waited for longer than `killTree` does.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -364,10 +366,14 @@ function collect(
     const stop = (error: GitError) => {
       if (settled) return
       settle()
-      void killTree(child).then(
-        () => reject(error),
-        () => reject(error),
-      )
+      const answer = () => {
+        const running = child.pid && child.exitCode === null && child.signalCode === null
+        const removed = options.signal?.aborted || quietMs !== undefined
+        // A slow taskkill outlives killTree's wait, and git writes on until it is through.
+        if (removed && running) child.once('close', () => reject(error))
+        else reject(error)
+      }
+      void killTree(child).then(answer, answer)
     }
     // Set before the limit, so of two that end together this one comes first.
     const silence =
