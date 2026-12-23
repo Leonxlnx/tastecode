@@ -6627,6 +6627,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* The search stands on the edge of what it searches, the title on that of the list's icons. */
 .yl-set__head > .yl-set__title {
+  margin: 0;
   padding-left: 9px;
 }
 
