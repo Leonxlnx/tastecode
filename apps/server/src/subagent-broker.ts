@@ -21,6 +21,7 @@ import {
 } from './agent-tools-mcp.js'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { inEveryProductName, startingText } from './earlier-product-names.js'
+import { readsContextOnly } from './history-replay.js'
 import { sliceCodeUnits } from './slice-code-units.js'
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
@@ -69,7 +70,7 @@ export type SubagentParent = {
   /** The turn that calls the tools; sub-agents count against it. */
   turnId: string
   approval: ApprovalMode
-  /** The user's newest prompt in this chat, if one was recorded. */
+  /** What the user typed last in this chat, without what they quoted (typed-words.ts). */
   prompt?: string | undefined
 }
 
@@ -558,6 +559,7 @@ export class SubagentBroker implements AgentToolsBroker {
         }
         return
       case 'usage.updated':
+        if (readsContextOnly(event.usage)) return
         live.tokens = event.usage.cumulative
           ? event.usage.totalTokens
           : live.tokens + event.usage.totalTokens
@@ -599,16 +601,21 @@ export class SubagentBroker implements AgentToolsBroker {
         this.#finish(live, state, outcome.answer)
         return
       }
-      case 'thread.error':
-        if (live.childTurnId !== undefined)
-          live.changedPaths = this.#host.outcome(threadId, live.childTurnId).changedPaths
+      case 'thread.error': {
+        // What it wrote before it was cut off, at an output limit for example, is still an answer.
+        const outcome =
+          live.childTurnId === undefined
+            ? undefined
+            : this.#host.outcome(threadId, live.childTurnId)
+        if (outcome) live.changedPaths = outcome.changedPaths
         if (this.#mayMove(live)) {
-          void this.#failOrMove(live, { error: event.message })
+          void this.#failOrMove(live, { answer: outcome?.answer, error: event.message })
           return
         }
         live.error = event.message
-        this.#finish(live, 'failed')
+        this.#finish(live, 'failed', outcome?.answer)
         return
+      }
       default:
         return
     }
@@ -644,7 +651,10 @@ export class SubagentBroker implements AgentToolsBroker {
     // Oldest first, in the order they started.
     const blocks = [...runs].reverse().map((run) => {
       const report = this.#report(run)
-      const body = run.result ?? report.error ?? run.snapshot.summary ?? 'No report.'
+      const body =
+        run.result && report.error
+          ? `${report.error}\nIts answer up to there:\n${run.result}`
+          : (run.result ?? report.error ?? run.snapshot.summary ?? 'No report.')
       const attributes = [
         `agent_id="${run.shortId}"`,
         `provider="${run.provider}"`,
@@ -994,7 +1004,8 @@ export class SubagentBroker implements AgentToolsBroker {
       ]
         .filter(Boolean)
         .join(' ')
-      this.#finish(live, 'failed')
+      // Without an error of its own, the answer is what says why, and is in the error already.
+      this.#finish(live, 'failed', failure.error ? failure.answer : undefined)
       return
     }
     const previous = live.run.threadId
@@ -1143,7 +1154,7 @@ export class SubagentBroker implements AgentToolsBroker {
         : live.inputs.size > 0
           ? 'input'
           : undefined
-    const summary = run.result ?? live.error
+    const summary = run.state === 'failed' ? (live.error ?? run.result) : (run.result ?? live.error)
     return {
       id: run.shortId,
       ...(run.name ? { name: run.name } : {}),
@@ -1211,7 +1222,8 @@ export class SubagentBroker implements AgentToolsBroker {
           : run.state
     const stored = !live && finished ? this.#runs.reportDetails(run.itemId) : undefined
     const details = live ?? stored
-    const error = details?.error ?? (run.state === 'failed' ? run.snapshot.summary : undefined)
+    const failed = run.state === 'failed'
+    const error = details?.error ?? (failed && !run.result ? run.snapshot.summary : undefined)
     const account = live?.accountLabel ?? stored?.account
     const moved = live?.moved ?? stored?.moved
     const tokens = live?.tokens ?? run.snapshot.tokens
@@ -1225,7 +1237,7 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(account ? { account } : {}),
       ...(moved ? { moved } : {}),
       ...(finished && run.result ? { result: run.result } : {}),
-      ...(finished && !run.result && error ? { error } : {}),
+      ...(finished && (failed || !run.result) && error ? { error } : {}),
       ...(finished && details?.changedPaths?.length ? { changed_paths: details.changedPaths } : {}),
       ...(run.followUp ? { user_follow_up: run.followUp } : {}),
       ...(finished && run.finishedAt !== undefined

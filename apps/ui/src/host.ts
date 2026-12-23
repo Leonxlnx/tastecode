@@ -249,17 +249,19 @@ export type Changes = {
   root: string
   branch: string | null
   files: Change[]
-  /** git couldn't be found to ask (`repo` is false then). */
-  git?: 'missing'
+  /** git couldn't be found to ask, or gave no answer: `repo` and `files` say nothing then. */
+  git?: 'missing' | 'failed'
+  /** What git said about why it failed, when it said anything. */
+  error?: string
 }
 
 export async function readChanges(path: string): Promise<Changes> {
   if (!host.available) return { repo: false, root: path, branch: null, files: [] }
-  const { repo, root, branch, files, git } = await request(
+  const { repo, root, branch, files, git, error } = await request(
     (id) => ({ type: 'git.status', id, path }),
     'git.changes',
   )
-  return git ? { repo, root, branch, files, git } : { repo, root, branch, files }
+  return { repo, root, branch, files, ...(git ? { git } : {}), ...(error ? { error } : {}) }
 }
 
 /** Starts a repository (branch main) in a folder that is in none. */

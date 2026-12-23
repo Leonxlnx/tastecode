@@ -1186,6 +1186,15 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  * single source of truth that the server routes against and the client calls.
  */
 /** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
+/**
+ * How the `clientSubmissionId` of a message starts whose words another agent wrote and the
+ * user sends on, such as what a check found. A provider named in it is no wish of the user's.
+ */
+export const PASSED_ON_PREFIX = 'local:passed-on:'
+
+/** What stands before the files a message lists at its end, with the text of those pasted in. */
+export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
+
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */
   itemId: z.string().min(1),
@@ -2362,7 +2371,11 @@ export const methods = {
   /**
    * Everything that has happened in a thread, so reopening it shows the
    * conversation rather than an empty pane. `afterSeq` asks only for the tail,
-   * which is what a client that fell behind needs.
+   * which is what a client that fell behind needs. A tail too long for one answer, or
+   * one behind a rewrite, is answered with `reset` and the newest page instead.
+   *
+   * Pages and tails send long steps shortened (`Item.shortened`, `diff.updated`'s
+   * `shortened`); `thread.item` and `thread.turnDiff` read one whole.
    */
   'thread.history': {
     params: z
@@ -2374,7 +2387,7 @@ export const methods = {
          * it does. A server that does not know it marks the chat read as before.
          */
         peek: z.boolean().optional(),
-        /** Opt in to complete-turn pages. Omit before for the newest page. */
+        /** Opt in to pages of the newest turns. Omit before for the newest page. */
         page: z
           .object({
             before: z.string().min(1).max(512).optional(),
@@ -2395,8 +2408,10 @@ export const methods = {
       /** Effective access mode used when this task resumes. */
       approval: ApprovalModeSchema.optional(),
       /** Absent on servers without paging. Cursors are opaque and thread-scoped.
-       * Pages contain whole turn lifecycles and assistant/tool pairs; a single
-       * oversized turn may exceed the normal page size. A rewrite invalidates
+       * Pages end between turns where they can. They are bounded by size as well as by
+       * turns, so a turn of many steps spans several pages; a page that begins inside a
+       * turn repeats that turn's `turn.started` first. An item whose rows lie on both
+       * sides of a cut is on both pages, whole on the newer one. A rewrite invalidates
        * cursors and returns reset instead of silently mixing history revisions.
        */
       page: z
@@ -2404,9 +2419,24 @@ export const methods = {
           olderCursor: z.string().min(1).max(512).nullable(),
           /** Stable upper bound used to reconcile live events during paging. */
           snapshotSeq: z.number().int().nonnegative(),
+          /**
+           * Set when the page begins inside a turn: that turn's prompt, if it has one. Its own
+           * place is on an older page; until that one is loaded it stands above everything shown.
+           */
+          opening: z.array(z.object({ seq: z.number(), event: DomainEventSchema })).optional(),
         })
         .optional(),
     }),
+  },
+  /** One step of a chat whole, as `thread.history` sent it shortened. */
+  'thread.item': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({ item: ItemSchema }),
+  },
+  /** A turn's whole diff, as `thread.history` sent it shortened. */
+  'thread.turnDiff': {
+    params: z.object({ threadId: z.string().min(1), turnId: z.string().min(1) }),
+    result: z.object({ diff: z.string() }),
   },
   /**
    * The sub-agents TasteCode started for a chat, newest first, including those

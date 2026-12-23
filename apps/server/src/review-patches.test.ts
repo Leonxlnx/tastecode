@@ -248,7 +248,7 @@ it('reads 200 modified files with a single patch process', async () => {
       .filter(({ event, sid }) => event === 'start' && !sid.includes('/'))
       .map(({ argv }) => argv ?? [])
   const patchCount = (starts: string[][]) =>
-    starts.filter((args) => args.includes('diff') && args.includes('--no-ext-diff')).length
+    starts.filter((args) => args.includes('diff') && !args.includes('--name-status')).length
   vi.spyOn(patches, 'readReviewPatches').mockResolvedValueOnce(new Map())
   const oldStart = performance.now()
   const before = await readWorkspaceDiff(repo)
@@ -294,7 +294,7 @@ it('recovers all files when the combined patch exceeds the real 64 MiB buffer', 
   )
   const individual = vi.spyOn(patches, 'readFilePatch')
   const actual = await parseReviewFiles(repo, 'thread', decisions, base, tree)
-  expect(String(failure)).toMatch(/maxBuffer/i)
+  expect(String(failure)).toMatch(/printed more than/)
   expect(individual).toHaveBeenCalledTimes(names.length)
   individual.mockRestore()
   expect(actual).toHaveLength(names.length)

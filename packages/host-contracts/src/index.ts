@@ -122,6 +122,14 @@ export type ClientMessage =
   | { type: 'chat.older'; chat: string; all?: boolean }
   /** The window let go of a chat out of sight: `chat.open` reads it again. */
   | { type: 'chat.close'; chat: string }
+  /** A row whose text came shortened (`more`) is opened: it's answered with the row again,
+      whole. With `file`, `item` is a turn's line and one of its files is opened: every step of
+      the turn that changed the file. */
+  | { type: 'chat.whole'; chat: string; item: string; file?: string }
+  /** Nothing on screen shows this open chat any more, or something does again. While its agent
+      runs outside the app, only a chat that's shown is read again as it goes on. A chat counts
+      as shown until this says otherwise. */
+  | { type: 'chat.shown'; chat: string; shown: boolean }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under
@@ -207,6 +215,8 @@ export type ClientMessage =
   | { type: 'project.where' }
   | { type: 'project.create'; id: string; parent: string; name: string; git: boolean }
   | { type: 'project.clone'; id: string; parent: string; url: string; name?: string }
+  /** Calls off the project being made or cloned under that id: git ends and its folder goes. */
+  | { type: 'project.cancel'; id: string }
   | ImageClientMessage
   | PhoneClientMessage
   | RepoClientMessage
@@ -443,7 +453,8 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  | { text: string }
+  /** `passedOn`: another agent's words, or a log's, which you send on (TasteCode's). */
+  | { text: string; passedOn?: true }
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
@@ -633,6 +644,9 @@ export type ChatItem =
       always?: string
       output?: string
       cut?: boolean
+      /** `output`, `hunks` and a command's `full` are only the first and last part of it:
+          `chat.whole` asks for the rest once it's looked at. */
+      more?: boolean
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string

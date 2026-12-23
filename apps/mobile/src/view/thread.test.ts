@@ -5,6 +5,7 @@ import {
   approvalView,
   buildRows,
   firstLine,
+  partlyShown,
   relative,
   rowView,
   stepRuns,
@@ -13,6 +14,7 @@ import {
   summarize,
   toolName,
   toolTitle,
+  type Row,
 } from './thread'
 
 const step = (patch: Partial<Item> & Pick<Item, 'id' | 'type'>): Item => ({
@@ -183,6 +185,40 @@ describe('thread rows', () => {
       [null, ['m']],
       ['Edited 1 file', ['c']],
     ])
+  })
+
+  it('knows which opened step shows only a part of its words', () => {
+    const cut = { shortened: { text: 90_000 } }
+    const items = [
+      step({ id: 'alone', type: 'reasoning', text: 'Look at the tests', ...cut }),
+      step({ id: 'note', type: 'message', role: 'assistant', text: 'The tests are old.' }),
+      step({ id: 'log', type: 'command', command: 'npm test', ...cut }),
+      step({ id: 'script', type: 'command', command: 'cat', shortened: { command: 9_000 } }),
+      step({ id: 'thought', type: 'reasoning', text: 'Then fix them', ...cut }),
+      step({ id: 'edit', type: 'file_change', path: '/p/a.ts', ...cut }),
+      step({
+        id: 'agent',
+        type: 'tool_call',
+        subagent: { id: 'r', name: 'Reviewer', summary: 'Fine', state: 'completed' },
+        shortened: { summary: 9_000 },
+      }),
+    ]
+    const row = { key: 'work', kind: 'steps', items, live: false, settled: true, turnId: 't1' }
+    const opened = (part: string) => partlyShown(row as Row, part)
+    expect(items.map(({ id }) => opened(`step:${id}`))).toEqual([
+      'alone',
+      undefined,
+      // Only the output is cut, which the phone does not show.
+      undefined,
+      'script',
+      'thought',
+      undefined,
+      'agent',
+    ])
+    // A run opens to its steps' lines, but a thought on its own to what it thought.
+    expect(opened('run:alone')).toBe('alone')
+    expect(opened('run:log')).toBeUndefined()
+    expect(opened('step:gone')).toBeUndefined()
   })
 
   it('names a thought by its first line and a file read as a read', () => {

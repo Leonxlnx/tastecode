@@ -1,4 +1,4 @@
-import type { DomainEvent, Item } from '@harness/contracts'
+import type { DomainEvent, Item, Usage } from '@harness/contracts'
 import { projectHistoryItems } from './side-chat.js'
 import { orderProviderHistory } from './provider-history-order.js'
 
@@ -18,8 +18,12 @@ const replayStateEvents = new Set<DomainEvent['type']>([
 export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
   if (entries.length === 0) return []
   entries = orderProviderHistory(entries.slice())
-  if (!needsHistoryCompaction(entries)) return entries.slice()
+  return needsHistoryCompaction(entries) ? compactOrderedReplay(entries) : entries.slice()
+}
 
+/** The same for part of a replay, whose rows are in the order they are shown in. */
+export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
+  if (entries.length === 0) return []
   const finalItems = new Map(projectHistoryItems(entries).map((item) => [item.id, item]))
   const firstItemEvent = new Map<string, { index: number; type: DomainEvent['type'] }>()
   let lastUsage = -1
@@ -104,13 +108,27 @@ export function countsTokens(event: DomainEvent): boolean {
   )
 }
 
+/**
+ * A usage report that says only what is in context now: its total is not tokens used. Codex and
+ * Claude Code send one beside each count, ACP agents one that is marked cumulative as well.
+ */
+export function readsContextOnly(usage: Usage): boolean {
+  return Boolean(
+    usage.contextWindow &&
+    usage.inputTokens === 0 &&
+    usage.cachedInputTokens === 0 &&
+    usage.outputTokens === 0 &&
+    usage.reasoningTokens === 0,
+  )
+}
+
 /** A usage report that sets the context meter, not only the token counts. */
 export function carriesContextWindow(event: DomainEvent): boolean {
   return event.type === 'usage.updated' && event.usage.contextWindow !== undefined
 }
 
 /** Whether compaction would change the replay at all. */
-export function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
+function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
   const itemIds = new Set<string>()
   let hasUsage = false
   let hasDiff = false

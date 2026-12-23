@@ -28,10 +28,10 @@ import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { withInstructions } from './prompt-instructions.js'
 import { grokAccountEnvironment } from './account-home.js'
-import { GROK_CAPABILITIES } from './capabilities.js'
+import { GROK_PRINT_CAPABILITIES } from './capabilities.js'
 import { GrokSubagents } from './subagents.js'
 
-export { GROK_CAPABILITIES } from './capabilities.js'
+export { GROK_CAPABILITIES, GROK_PRINT_CAPABILITIES } from './capabilities.js'
 
 /**
  * Tier 3 adapter: drives xAI's Grok Build CLI (`grok`) in headless
@@ -415,7 +415,7 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
   }
 
   get capabilities(): Capabilities {
-    return GROK_CAPABILITIES
+    return GROK_PRINT_CAPABILITIES
   }
 
   /** Grok's opaque resume identity. It is not the TasteCode thread id. */

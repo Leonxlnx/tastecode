@@ -1,5 +1,5 @@
-import { killTree, spawnOwned } from '@harness/proc/kill'
-import { gitEnvironment } from './git-environment.js'
+import { startGit } from '@harness/proc/git'
+import { killTree } from '@harness/proc/kill'
 
 // ls-files -v -z prefixes each nonempty record with its flag and a space.
 // Keep just the prefix position across pipe chunks, including a split "H ".
@@ -31,19 +31,22 @@ export class IndexFlags {
 
 /** Status can hide edits to assume-unchanged and skip-worktree entries. */
 export async function indexTrustsWorkingTree(cwd: string, timeout = 20_000): Promise<boolean> {
+  const first = await readFlags(cwd, timeout)
+  // On Windows a git process now and then hangs at its start: the next one does not.
+  return first === 'silent' ? (await readFlags(cwd, timeout)) === true : first
+}
+
+/** `silent`: git was stopped at the limit before it had said a word. */
+async function readFlags(cwd: string, timeout: number): Promise<boolean | 'silent'> {
   try {
-    // Match the native Git lookup used by the rest of the checkpoint, including on Windows.
-    const child = spawnOwned('git', ['ls-files', '-v', '-z'], {
-      cwd,
-      env: gitEnvironment(),
-      windowsHide: true,
-    })
-    return await new Promise<boolean>((resolve) => {
+    const child = await startGit(['ls-files', '-v', '-z'], { cwd })
+    return await new Promise<boolean | 'silent'>((resolve) => {
       const flags = new IndexFlags()
       let stdoutBytes = 0
       let stderrBytes = 0
       let failed = false
-      const fail = () => {
+      const fail = () => stop(false)
+      const stop = (answer: false | 'silent') => {
         if (failed) return
         failed = true
         clearTimeout(timer)
@@ -54,13 +57,16 @@ export async function indexTrustsWorkingTree(cwd: string, timeout = 20_000): Pro
         child.stdout.destroy()
         child.stderr.destroy()
         void killTree(child).then(
-          () => resolve(false),
-          () => resolve(false),
+          () => resolve(answer),
+          () => resolve(answer),
         )
       }
       // Match the former execFile limits independently on both pipes.
       const limit = 256 * 1024 * 1024
-      const timer = setTimeout(fail, timeout)
+      const timer = setTimeout(
+        () => stop(stdoutBytes + stderrBytes === 0 ? 'silent' : false),
+        timeout,
+      )
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
         stdoutBytes += Buffer.byteLength(chunk)
         if (stdoutBytes > limit) fail()

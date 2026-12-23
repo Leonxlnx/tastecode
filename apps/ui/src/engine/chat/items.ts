@@ -460,6 +460,9 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
   const row = rowOf(id, item, cwd)
+  // The log gave the first and last part of a long text. One that still runs changes anyway.
+  const { text, summary, command } = item.shortened ?? {}
+  if ((text ?? summary ?? command) !== undefined && item.status !== 'started') row.more = true
   if (row.helper) return row
   if (row.state === 'running') return { ...row, at: item.createdAt }
   if (item.durationMs !== undefined) row.ms = Math.round(item.durationMs)
@@ -530,6 +533,13 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
   }
 }
 
+/** What was attached: by its path, or as a data URL where the app the chat is from kept none. */
+function attached(path: string): ShownPart {
+  if (path.startsWith('data:'))
+    return path.startsWith('data:image/') ? { image: 'Image', thumb: path } : { file: 'File' }
+  return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path), path }
+}
+
 /**
  * A message of yours as the chat shows it, read from the server: what was attached with it,
  * then its words. The server keeps the words and the attachments apart, not where each
@@ -538,9 +548,7 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
  * sent; one set after the words moves in front of them.
  */
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
-  const parts: ShownPart[] = (item.attachments ?? []).map((path) =>
-    IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path), path },
-  )
+  const parts = (item.attachments ?? []).map(attached)
   if (item.text) parts.push({ text: item.text })
   return parts.length ? parts : [{ text: '' }]
 }

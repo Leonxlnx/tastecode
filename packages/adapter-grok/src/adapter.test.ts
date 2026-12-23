@@ -1261,6 +1261,9 @@ describe('Grok adapter', () => {
 
   it('declares the one-shot print-mode capability set', () => {
     expect(GROK_CAPABILITIES).toMatchObject({ steer: false, interrupt: true, reasoningItems: true })
+    // Grok asks over ACP; a print session answers for itself that it cannot.
+    expect(GROK_CAPABILITIES).toMatchObject({ approvals: true })
+    expect(new GrokAdapter().capabilities).toMatchObject({ approvals: false, askFirst: false })
   })
 })
 

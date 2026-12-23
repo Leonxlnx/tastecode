@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
 import type {
   ApprovalDecision,
   ApprovalMode,
@@ -13,9 +14,11 @@ import type {
   Skill,
   Thread,
   UserInputQuestion,
+  UserInputRequest,
 } from '@harness/contracts'
 import { createOpencodeClient, type Event, type OpencodeClient } from '@opencode-ai/sdk'
 import {
+  insideWorkspace,
   JsonRpcValueSchema,
   killTree,
   nativeShimTarget,
@@ -29,9 +32,18 @@ import { z } from 'zod'
 import {
   OpenCodeEventMapper,
   OpenCodeV2EventSchema,
+  toolKind,
   type OpenCodeV2Event,
   type OpenCodeWireEvent,
 } from './events.js'
+import {
+  FormCreatedSchema,
+  FormOwnerSchema,
+  FormSettledSchema,
+  GLOBAL_FORM_SESSION,
+  OpenCodeForm,
+  type FormAnswer,
+} from './forms.js'
 import { openCodePromptParts, openCodeV2Files } from './attachments.js'
 import { openCodeModels, type OpenCodeCatalogEntry } from './models.js'
 import { OPENCODE_CAPABILITIES } from './capabilities.js'
@@ -74,6 +86,12 @@ const OPENCODE_PROTOCOL_PROBE_TIMEOUT_MS = 30_000
 const OPENCODE_CATALOG_SETTLE_TIMEOUT_MS = 90_000
 /** How often the settled read is polled; two equal answers mean it is done. */
 const OPENCODE_CATALOG_POLL_MS = 1_500
+/** How long to wait before the server is asked again whose session it is that asks something. */
+const OWNER_LOOKUP_PAUSES_MS = [250, 1_000, 2_000]
+const OWNER_LOOKUP_TIMEOUT_MS = 5_000
+/** What the agent reads when a form ends without an answer. */
+const FORM_UNANSWERED = 'The user did not answer.'
+const FORM_UNREADABLE = 'This app cannot show this question. Ask it in your reply instead.'
 
 function applyOpenCodeTurnOptions(
   current: OpenCodeTurnOptions,
@@ -174,8 +192,8 @@ export function openCodeMcpConfig(servers: McpServerConfig[], credentials: Recor
  * OpenCode runs edits and commands without asking unless its config says to
  * ask, so under "Ask first" an OpenCode chat created a file without a request
  * (QA, 2026-12-09). The chat's access level is applied per request in the
- * permission handler (ask surfaces every request, auto approves edits, full
- * approves all), and it can change during the chat while this config is fixed
+ * permission handler (ask surfaces every request, auto approves edits of project
+ * files, full approves all), and it can change during the chat while this config is fixed
  * for the server's life, so OpenCode is always told to ask for both.
  *
  * Captured from opencode 1.18.13 (`GET /config`): the inline config is merged
@@ -189,6 +207,7 @@ export const OPENCODE_ASK_PERMISSIONS = {
 
 const OpenCodeV2SessionSchema = z.object({
   id: z.string(),
+  parentID: z.string().optional(),
   title: z.string().optional(),
   time: z.object({ created: z.number().optional() }).optional(),
 })
@@ -291,13 +310,23 @@ const V2RefusalSchema = z.object({ message: z.string() })
 
 /** A v2 request OpenCode refused, with its own reason when it gave one. */
 class OpenCodeV2RequestError extends Error {
+  readonly status: number
   readonly reason: string | undefined
 
   constructor(status: number, reason: string | undefined) {
     super(`OpenCode v2 request failed (${status})${reason ? `: ${reason}` : ''}`)
+    this.status = status
     this.reason = reason
   }
 }
+
+/** Whether OpenCode refused an answer because nothing waits for it any more. */
+function isSettled(error: unknown): boolean {
+  if (error instanceof OpenCodeV2RequestError) return error.status === 404 || error.status === 409
+  // The v1 client throws the refusal's body.
+  return NotFoundSchema.safeParse(error).success
+}
+const NotFoundSchema = z.object({ name: z.literal('NotFoundError') })
 
 async function v2RequestError(response: Response): Promise<OpenCodeV2RequestError> {
   const refusal = V2RefusalSchema.safeParse(await response.json().catch(() => undefined))
@@ -318,6 +347,26 @@ const V1PermissionAskedSchema = z.object({
   patterns: z.array(z.string()).optional(),
   metadata: z.record(z.string(), JsonRpcValueSchema).optional(),
 })
+/** The files a patch changes, as 1.18.31's `apply_patch` lists them in its request. */
+const PatchedFilesSchema = z.array(
+  z.object({ filePath: z.string().optional(), movePath: z.string().optional() }),
+)
+/** One permission request, read alike from each of OpenCode's wire shapes. */
+type AskedPermission = {
+  id: string
+  /** OpenCode's own name for it: `bash`, `edit`, `external_directory`, a tool's name. */
+  permission: string
+  /** What it covers: the command, or the files, folders or addresses, as patterns. */
+  covers: string[]
+  /** What the card shows, where the request says it better than its patterns do. */
+  shown?: string
+  /** The files it names outright. A pattern counts from the repository's root, which can lie
+      above the chat's folder, so a pattern alone does not say which file it is. */
+  files?: string[]
+  /** The session that asks: the chat's own, or that of a sub-agent it started. */
+  sessionId: string
+  createdAt: number
+}
 /** 1.18.31 names the request and its reply; the SDK's older shape names the permission. */
 const V1PermissionRepliedSchema = z.union([
   z.object({ requestID: z.string() }),
@@ -339,6 +388,18 @@ const QuestionAskedSchema = z.object({
     .min(1),
 })
 const QuestionSettledSchema = z.object({ requestID: z.string() })
+/** A question the user has not answered yet. */
+type PendingQuestion = {
+  request: UserInputRequest
+  /** The session that asks: the chat's own, or that of a sub-agent it started. */
+  sessionId: string
+  /** OpenCode's id for it. A form asked in steps has a request of its own for each. */
+  asked: string
+  /** Hands the user's answer on. */
+  answer: (answers: Record<string, string[]>) => Promise<void>
+  /** What to ask instead when OpenCode refused that answer for a reason. */
+  refused?: (reason: string) => UserInputQuestion[]
+}
 const SessionErrorSchema = z.object({
   error: z
     .object({
@@ -347,7 +408,26 @@ const SessionErrorSchema = z.object({
     })
     .optional(),
 })
-const SessionDataSchema = z.object({ sessionID: z.string().optional() })
+const SessionDataSchema = z.object({
+  sessionID: z.string().optional(),
+  /** `form.created` alone names it inside. */
+  form: z.object({ sessionID: z.string().optional() }).optional().catch(undefined),
+})
+/** What a session's own events say of it: a sub-agent's names the session that started it. */
+const SessionInfoSchema = z.object({
+  info: z.object({ id: z.string(), parentID: z.string().optional() }),
+})
+/** 2.x says so in `session.created` alone, beside the session's id. */
+const V2SessionCreatedSchema = z.object({
+  sessionID: z.string(),
+  parentID: z.string().optional(),
+})
+/** How 2.x says that a session's work ended, whatever ended it. */
+const V2_EXECUTION_ENDS = new Set([
+  'session.execution.succeeded',
+  'session.execution.interrupted',
+  'session.execution.failed',
+])
 const LegacySessionPropertiesSchema = z.object({
   sessionID: z.string().optional(),
   part: z.object({ sessionID: z.string().optional() }).optional(),
@@ -382,17 +462,37 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #sessionId: string | undefined
   #threadId: string | undefined
   #turnId: string | undefined
+  /** The turn a question belongs to that a sub-agent asks after its turn has ended. */
+  #lastTurnId: string | undefined
   /** Whether the server showed any session activity since the turn started. */
   #turnSawActivity = false
+  /** The assistant message the session wrote last. */
+  #lastReply: string | undefined
+  /**
+   * Why the provider refused the turn's last request as too long, while OpenCode shortens
+   * the chat and asks again. It ends the turn only when no further reply follows.
+   */
+  #overflow: { reply: string | undefined; reason: string | undefined } | undefined
   #mapper: OpenCodeEventMapper | undefined
   #eventController: AbortController | undefined
   #streamFailure: Error | undefined
   #disconnected = false
   #approval: ApprovalMode = 'ask'
-  #pendingApprovals = new Map<string, { request: ApprovalRequest; surfaced: boolean }>()
+  #pendingApprovals = new Map<
+    string,
+    { request: ApprovalRequest; surfaced: boolean; sessionId: string }
+  >()
+  /** The sessions of the sub-agents this chat's session started, and of theirs. */
+  #childSessions = new Set<string>()
+  /** The sessions a 2.x server was asked about that are none of this chat's. */
+  #otherSessions = new Set<string>()
+  /** The sessions it did not say anything about: the user answers what they ask. */
+  #unprovenSessions = new Set<string>()
+  /** What a session asks while the server is asked whose it is, in order. */
+  #heldRequests = new Map<string, OpenCodeV2Event[]>()
   #replyingApprovals = new Map<string, Promise<void>>()
-  /** Questions the turn waits on, with how many each asks. */
-  #pendingQuestions = new Map<string, number>()
+  /** Questions OpenCode waits on, by the id of the request shown for each. */
+  #pendingQuestions = new Map<string, PendingQuestion>()
   #model: string | undefined
   #effort: string | undefined
   #instructions: string | undefined
@@ -598,7 +698,9 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#effort = selection.effort
     const turnId = `${threadId}-turn-${randomUUID()}`
     this.#turnId = turnId
+    this.#lastTurnId = turnId
     this.#turnSawActivity = false
+    this.#overflow = undefined
     this.#mapper = new OpenCodeEventMapper(turnId, this.#model)
     this.emit('event', {
       type: 'turn.started',
@@ -696,11 +798,16 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     const reply = (
       this.#protocol === 'v2'
         ? this.#v2Request(
-            `/api/session/${encodeURIComponent(this.#sessionId)}/permission/${encodeURIComponent(approvalId)}/reply`,
-            { method: 'POST', body: JSON.stringify({ reply: response }) },
+            `/api/session/${encodeURIComponent(pending.sessionId)}/permission/${encodeURIComponent(approvalId)}/reply`,
+            {
+              method: 'POST',
+              // 2.0.5 renamed `reply` to `decision` and refuses a body without it; a server
+              // ignores the name it does not know.
+              body: JSON.stringify({ decision: response, reply: response }),
+            },
           )
         : this.#client!.postSessionIdPermissionsPermissionId({
-            path: { id: this.#sessionId, permissionID: approvalId },
+            path: { id: pending.sessionId, permissionID: approvalId },
             body: { response },
             throwOnError: true,
           })
@@ -715,14 +822,20 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         )
           this.emit('event', { type: 'approval.resolved', id: approvalId })
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (this.#replyingApprovals.get(approvalId) !== reply) return
         this.#replyingApprovals.delete(approvalId)
-        if (this.#pendingApprovals.get(approvalId) === pending && !pending.surfaced) {
-          pending.surfaced = true
-          this.emit('event', { type: 'approval.requested', request: pending.request })
-        }
         this.emit('log', 'OpenCode permission response failed')
+        if (this.#pendingApprovals.get(approvalId) !== pending) return
+        // Clients show it as answered, and OpenCode still waits: it is asked again, unless
+        // nothing waits any more.
+        const settled = isSettled(error)
+        if (settled) this.#pendingApprovals.delete(approvalId)
+        if (settled || pending.surfaced)
+          this.emit('event', { type: 'approval.resolved', id: approvalId })
+        if (settled) return
+        pending.surfaced = true
+        this.emit('event', { type: 'approval.requested', request: pending.request })
       })
       .finally(() => {
         if (this.#replyingApprovals.get(approvalId) === reply)
@@ -737,26 +850,56 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
 
   /** Answers an OpenCode question; each question gets the labels or text chosen for it. */
   respondToUserInput(requestId: string, answers: Record<string, string[]>): void {
-    const count = this.#pendingQuestions.get(requestId)
-    if (count === undefined || !this.#baseUrl) return
-    const directory = encodeURIComponent(this.#workspacePath)
-    void this.#v2Request(
-      `/question/${encodeURIComponent(requestId)}/reply?directory=${directory}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          answers: Array.from({ length: count }, (_, index) => answers[String(index)] ?? []),
-        }),
-      },
-    ).then(
+    const pending = this.#pendingQuestions.get(requestId)
+    if (!pending || !this.#baseUrl) return
+    void pending.answer(answers).then(
       () => this.#settleQuestion(requestId),
-      () => this.emit('log', 'OpenCode question answer failed'),
+      (error: unknown) => {
+        // Settled meanwhile, by another OpenCode client or a Stop.
+        if (this.#pendingQuestions.get(requestId) !== pending) return
+        if (isSettled(error)) {
+          this.#settleQuestion(requestId)
+          return
+        }
+        this.emit('log', 'OpenCode question answer failed')
+        // The client shows it as answered, and OpenCode still waits: it is asked again.
+        const reason = error instanceof OpenCodeV2RequestError ? error.reason : undefined
+        if (reason && pending.refused) {
+          pending.request = { ...pending.request, questions: pending.refused(reason) }
+        }
+        this.emit('event', { type: 'user_input.resolved', id: requestId })
+        this.emit('event', { type: 'user_input.requested', request: pending.request })
+      },
     )
+  }
+
+  #askQuestion(
+    id: string,
+    questions: UserInputQuestion[],
+    pending: Omit<PendingQuestion, 'request'>,
+  ) {
+    const request: UserInputRequest = {
+      id,
+      // A sub-agent can ask between turns, and one continued after a restart before any.
+      turnId: this.#turnId ?? this.#lastTurnId ?? `${this.#threadId!}-turn-${randomUUID()}`,
+      questions,
+      autoResolutionMs: null,
+      createdAt: Date.now(),
+    }
+    this.#pendingQuestions.set(id, { ...pending, request })
+    this.emit('event', { type: 'user_input.requested', request })
   }
 
   #settleQuestion(requestId: string): void {
     if (this.#pendingQuestions.delete(requestId)) {
       this.emit('event', { type: 'user_input.resolved', id: requestId })
+    }
+  }
+
+  /** The same, by OpenCode's own id for what was asked. */
+  #settleAsked(id: string): void {
+    for (const [requestId, { asked }] of this.#pendingQuestions) {
+      if (asked === id) this.#settleQuestion(requestId)
     }
   }
 
@@ -859,12 +1002,17 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#sessionId = undefined
     this.#threadId = undefined
     this.#turnId = undefined
+    this.#lastTurnId = undefined
     this.#model = undefined
     this.#effort = undefined
     this.#instructionsPending = false
     this.#pendingApprovals.clear()
     this.#replyingApprovals.clear()
     this.#pendingQuestions.clear()
+    this.#childSessions.clear()
+    this.#otherSessions.clear()
+    this.#unprovenSessions.clear()
+    this.#heldRequests.clear()
     // A new server has its own catalog; a cached read would outlive it.
     this.#v2CatalogReads.clear()
     this.#processStop = stopped
@@ -941,6 +1089,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         this.#failTurn()
         // A terminal listener may already have disposed or replaced this stream.
         if (controller.signal.aborted || controller !== this.#eventController) return
+        // What a sub-agent asked after the turn ended; no answer reaches it any more.
+        for (const event of this.#settleRequests()) this.emit('event', event)
         this.#disconnected = true
         this.emit('disconnected')
       })
@@ -1243,28 +1393,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     if (event.type === 'permission.asked') {
       const permission = PermissionAskedDataSchema.safeParse(data)
       if (!permission.success) return
-      const approvalId = permission.data.id
-      const action = permission.data.action ?? ''
-      const resources = permission.data.resources ?? []
-      const command = /bash|shell|command|execute/i.test(action)
-      const request: ApprovalRequest = {
-        id: approvalId,
-        kind: command ? 'command' : 'file_change',
-        ...(command
-          ? { command: resources.join(' ') || action }
-          : { path: resources[0] || action }),
+      this.#onPermission({
+        id: permission.data.id,
+        permission: permission.data.action ?? '',
+        covers: permission.data.resources ?? [],
+        sessionId: sessionId(event) ?? this.#sessionId!,
         createdAt: event.created ?? Date.now(),
-      }
-      const surfaced = this.#approval === 'ask' || (this.#approval === 'auto' && command)
-      this.#pendingApprovals.set(approvalId, { request, surfaced })
-      if (this.#approval === 'full' || (this.#approval === 'auto' && !command)) {
-        // A persistent engine grant would bypass a later switch back to Ask.
-        this.respondToApproval(approvalId, 'approve')
-        return
-      }
-      this.emit('event', {
-        type: 'approval.requested',
-        request,
       })
       return
     }
@@ -1274,6 +1408,16 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         const approvalId = permission.data.requestID
         this.emit('event', { type: 'approval.resolved', id: approvalId })
       }
+      return
+    }
+    if (event.type === 'form.created') {
+      this.#onForm(event)
+      return
+    }
+    if (event.type === 'form.replied' || event.type === 'form.cancelled') {
+      const settled = FormSettledSchema.safeParse(data)
+      // Answered here or by another OpenCode client, or its asker was stopped.
+      if (settled.success) this.#settleAsked(settled.data.id)
       return
     }
     if (sessionId(event) === this.#sessionId) this.#turnSawActivity = true
@@ -1287,31 +1431,223 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     }
   }
 
+  /** Puts a form's questions to the user, and answers OpenCode once there are no more. */
+  #onForm(event: OpenCodeV2Event): void {
+    const owner = FormOwnerSchema.safeParse(event.data)
+    if (!owner.success) return
+    const { id, sessionID } = owner.data.form
+    const close = (answer: FormAnswer | undefined, reason = FORM_UNANSWERED) =>
+      this.#closeForm(id, sessionID, event.location?.directory, answer, reason)
+    const created = FormCreatedSchema.safeParse(event.data)
+    if (!created.success) {
+      void close(undefined, FORM_UNREADABLE).catch(() =>
+        this.emit('log', 'OpenCode form could not be declined'),
+      )
+      return
+    }
+    const form = new OpenCodeForm(created.data.form)
+    let step = 0
+    const ask = (questions: UserInputQuestion[]): void => {
+      step += 1
+      this.#askQuestion(step === 1 ? id : `${id}:${step}`, questions, {
+        sessionId: sessionID,
+        asked: id,
+        answer: async (answers) => {
+          const more = form.take(answers) ? form.next() : []
+          if (more.length > 0) ask(more)
+          else await close(form.answer())
+        },
+        refused: (reason) => {
+          form.restart()
+          return form.next(reason)
+        },
+      })
+    }
+    ask(form.next())
+  }
+
+  /** Sends a form's answer, or cancels it with a reason that its asker reads. */
+  async #closeForm(
+    id: string,
+    session: string,
+    directory: string | undefined,
+    answer: FormAnswer | undefined,
+    reason: string,
+  ): Promise<void> {
+    const path = `/api/session/${encodeURIComponent(session)}/form/${encodeURIComponent(id)}`
+    // A form without a session is found through its folder.
+    const headers =
+      session === GLOBAL_FORM_SESSION
+        ? { 'x-opencode-directory': encodeURIComponent(directory ?? this.#workspacePath) }
+        : {}
+    await (answer
+      ? this.#v2Request(`${path}/reply`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ answer }),
+        })
+      : this.#v2Request(`${path}?message=${encodeURIComponent(reason)}`, {
+          method: 'DELETE',
+          headers,
+        }))
+  }
+
+  /** Answers a permission request by the chat's access level, or puts it to the user. */
+  #onPermission(asked: AskedPermission): void {
+    const request = permissionRequest(asked)
+    const allowed =
+      !this.#unprovenSessions.has(asked.sessionId) &&
+      (this.#approval === 'full' || (this.#approval === 'auto' && this.#staysInProject(asked)))
+    this.#pendingApprovals.set(asked.id, {
+      request,
+      surfaced: !allowed,
+      sessionId: asked.sessionId,
+    })
+    // A persistent engine grant would bypass a later switch back to Ask.
+    if (allowed) this.respondToApproval(asked.id, 'approve')
+    else this.emit('event', { type: 'approval.requested', request })
+  }
+
+  /**
+   * Auto-approve promises edits of project files without a question. An edit or a read passes
+   * only when every file it names lies in the chat's folder. The rest is asked: a command, a
+   * folder outside the project, the git directory (a hook in it runs a command later), and
+   * whatever else the user's own OpenCode config asks for.
+   */
+  #staysInProject({ permission, covers, files = [] }: AskedPermission): boolean {
+    if (toolKind(permission) !== 'file_change' && permission !== 'read') return false
+    const named = [...files, ...covers]
+    return named.length > 0 && named.every((file) => insideWorkspace(file, this.#workspacePath))
+  }
+
+  /** Notes the session of a sub-agent when OpenCode says that one of this chat started it. */
+  #noteChildSession(event: OpenCodeWireEvent): void {
+    if (event.type !== 'session.created' && event.type !== 'session.updated') return
+    if ('data' in event) {
+      const created = V2SessionCreatedSchema.safeParse(event.data)
+      if (created.success) this.#noteChild(created.data.sessionID, created.data.parentID)
+      return
+    }
+    const updated = SessionInfoSchema.safeParse(event.properties)
+    if (updated.success) this.#noteChild(updated.data.info.id, updated.data.info.parentID)
+  }
+
+  #noteChild(id: string, parentID: string | undefined): void {
+    if (parentID !== undefined && this.#isOwnSession(parentID)) this.#childSessions.add(id)
+  }
+
+  #isOwnSession(id: string): boolean {
+    return id === this.#sessionId || this.#childSessions.has(id)
+  }
+
+  /**
+   * A sub-agent that is continued after its chat was resumed sends no `session.created`, so
+   * the server is asked whose session it is before what it asks for is dropped. When that
+   * cannot be learned, the chat shows the request: nobody else can answer it, since the server
+   * works for this chat alone.
+   */
+  #holdRequest(from: string, event: OpenCodeV2Event): void {
+    const held = this.#heldRequests.get(from)
+    if (held) {
+      held.push(event)
+      return
+    }
+    if (!asksSomething(event) || this.#otherSessions.has(from)) return
+    const requests = [event]
+    this.#heldRequests.set(from, requests)
+    const signal = this.#eventController!.signal
+    void this.#findOwnerAgain(from, signal).then((own) => {
+      if (signal.aborted) return
+      // Before they are handled, so that nothing that arrives from here on is held as well.
+      this.#heldRequests.delete(from)
+      if (own === false) {
+        this.#otherSessions.add(from)
+        return
+      }
+      if (own === undefined) {
+        this.#unprovenSessions.add(from)
+        this.emit('log', 'OpenCode session lookup failed')
+      }
+      if (this.#streamFailure) return
+      for (const request of requests) this.#onSubagentRequest(from, request)
+    })
+  }
+
+  /** What a sub-agent asks, an answer to it, or the end of its work, which withdraws it. */
+  #onSubagentRequest(from: string, event: OpenCodeV2Event): void {
+    if (V2_EXECUTION_ENDS.has(event.type)) this.#withdrawRequests(from)
+    else this.#onV2Event(event)
+  }
+
+  /** Whether a session belongs to this chat; undefined when the server never said. */
+  async #findOwnerAgain(session: string, signal: AbortSignal): Promise<boolean | undefined> {
+    for (const wait of [0, ...OWNER_LOOKUP_PAUSES_MS]) {
+      try {
+        if (wait > 0) await pause(wait, undefined, { signal })
+        return await this.#findOwner(session, signal)
+      } catch {
+        if (signal.aborted) return undefined
+      }
+    }
+    return undefined
+  }
+
+  /** Follows a session to the one that started it, until it is this chat's or has no parent. */
+  async #findOwner(session: string, signal: AbortSignal): Promise<boolean> {
+    const line: string[] = []
+    let id: string | undefined = session
+    while (id !== undefined && !line.includes(id)) {
+      if (this.#isOwnSession(id)) {
+        for (const child of line) this.#childSessions.add(child)
+        return true
+      }
+      line.push(id)
+      const { data }: z.infer<typeof SessionEnvelopeSchema> = await this.#v2RequestParsed(
+        `/api/session/${encodeURIComponent(id)}`,
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(OWNER_LOOKUP_TIMEOUT_MS)]) },
+        SessionEnvelopeSchema,
+      )
+      id = data.parentID
+    }
+    return false
+  }
+
   #onEvent(event: OpenCodeWireEvent): void {
-    if (sessionId(event) !== undefined && sessionId(event) !== this.#sessionId) return
+    this.#noteChildSession(event)
+    const from = sessionId(event)
+    // A sub-agent works in a session of its own. What it does stays out of this chat, but what
+    // it asks waits for an answer without a limit, and the chat's turn waits for it.
+    const asks = /^(?:permission|question|form)\./.test(event.type)
+    // OpenCode names no session for what an MCP server asks; the server is this chat's alone.
+    if (from !== undefined && from !== this.#sessionId && from !== GLOBAL_FORM_SESSION) {
+      const ends = 'data' in event && V2_EXECUTION_ENDS.has(event.type)
+      if (!asks && !ends) return
+      // The server may know by now what it could not say for an earlier request.
+      if ('data' in event && asksSomething(event)) this.#unprovenSessions.delete(from)
+      const known = this.#childSessions.has(from) || this.#unprovenSessions.has(from)
+      if (!known || this.#heldRequests.has(from)) {
+        if ('data' in event) this.#holdRequest(from, event)
+        return
+      }
+      if ('data' in event) {
+        this.#onSubagentRequest(from, event)
+        return
+      }
+    }
     if ('data' in event) {
       this.#onV2Event(event)
       return
     }
     if (event.type === 'permission.updated') {
-      const permission = event.properties
-      const command = /bash|shell|command/i.test(permission.type)
-      const request: ApprovalRequest = {
-        id: permission.id,
-        kind: command ? 'command' : 'file_change',
-        ...(command ? { command: permission.title } : { path: permission.title }),
-        createdAt: permission.time.created,
-      }
-      const autoReply = this.#approval === 'full' || (this.#approval === 'auto' && !command)
-      this.#pendingApprovals.set(permission.id, { request, surfaced: !autoReply })
-      if (autoReply) {
-        // Session grants are reserved for an explicit user approval.
-        this.respondToApproval(permission.id, 'approve')
-        return
-      }
-      this.emit('event', {
-        type: 'approval.requested',
-        request,
+      const { id, type, pattern, title, metadata, time, sessionID } = event.properties
+      this.#onPermission({
+        id,
+        sessionId: sessionID,
+        permission: type,
+        covers: pattern === undefined ? [] : [pattern].flat(),
+        shown: title,
+        files: filesNamed(metadata),
+        createdAt: time.created,
       })
       return
     }
@@ -1319,30 +1655,18 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const asked = V1PermissionAskedSchema.safeParse(event.properties)
       if (!asked.success) return
       const { id, permission, patterns = [], metadata = {} } = asked.data
-      const command = /bash|shell|command/i.test(permission)
-      const text = (value: JsonRpcValue | undefined) => (typeof value === 'string' ? value : '')
-      const request: ApprovalRequest = {
+      const files = filesNamed(metadata)
+      const command = metadata['command']
+      const shown = typeof command === 'string' ? command : files[0]
+      this.#onPermission({
         id,
-        kind: command ? 'command' : 'file_change',
-        ...(command
-          ? { command: text(metadata['command']) || patterns.join(' ') || permission }
-          : {
-              path:
-                text(metadata['filepath']) ||
-                text(metadata['filePath']) ||
-                text(metadata['path']) ||
-                patterns[0] ||
-                permission,
-            }),
+        sessionId: from ?? this.#sessionId!,
+        permission,
+        covers: patterns,
+        ...(shown ? { shown } : {}),
+        files,
         createdAt: Date.now(),
-      }
-      const autoReply = this.#approval === 'full' || (this.#approval === 'auto' && !command)
-      this.#pendingApprovals.set(id, { request, surfaced: !autoReply })
-      if (autoReply) {
-        this.respondToApproval(id, 'approve')
-        return
-      }
-      this.emit('event', { type: 'approval.requested', request })
+      })
       return
     }
     if (event.type === 'permission.replied') {
@@ -1358,37 +1682,46 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const asked = QuestionAskedSchema.safeParse(event.properties)
       if (!asked.success || !this.#turnId) return
       const { id, questions } = asked.data
-      this.#pendingQuestions.set(id, questions.length)
-      this.emit('event', {
-        type: 'user_input.requested',
-        request: {
-          id,
-          turnId: this.#turnId,
-          questions: questions.map((question, index): UserInputQuestion => ({
-            id: String(index),
-            header: question.header?.trim() || 'Question',
-            question: question.question.trim() || question.header?.trim() || 'Question',
-            allowOther: question.custom !== false,
-            secret: false,
-            options:
-              question.options.length > 0
-                ? question.options.map((option) => ({
-                    label: option.label.trim() || 'Option',
-                    description: option.description?.trim() || option.label.trim() || 'Option',
-                  }))
-                : null,
-            ...(question.multiple ? { multiSelect: true } : {}),
-          })),
-          autoResolutionMs: null,
-          createdAt: Date.now(),
+      this.#askQuestion(
+        id,
+        questions.map((question, index): UserInputQuestion => ({
+          id: String(index),
+          header: question.header?.trim() || 'Question',
+          question: question.question.trim() || question.header?.trim() || 'Question',
+          allowOther: question.custom !== false,
+          secret: false,
+          options:
+            question.options.length > 0
+              ? question.options.map((option) => ({
+                  label: option.label.trim() || 'Option',
+                  description: option.description?.trim() || option.label.trim() || 'Option',
+                }))
+              : null,
+          ...(question.multiple ? { multiSelect: true } : {}),
+        })),
+        {
+          sessionId: from ?? this.#sessionId!,
+          asked: id,
+          answer: async (answers) => {
+            const directory = encodeURIComponent(this.#workspacePath)
+            await this.#v2Request(
+              `/question/${encodeURIComponent(id)}/reply?directory=${directory}`,
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  answers: questions.map((_, index) => answers[String(index)] ?? []),
+                }),
+              },
+            )
+          },
         },
-      })
+      )
       return
     }
     if (event.type === 'question.replied' || event.type === 'question.rejected') {
       const settled = QuestionSettledSchema.safeParse(event.properties)
       // Answered here or by another OpenCode client; either way nothing waits any more.
-      if (settled.success) this.#settleQuestion(settled.data.requestID)
+      if (settled.success) this.#settleAsked(settled.data.requestID)
       return
     }
     if (event.type === 'session.error') {
@@ -1396,7 +1729,10 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const error = failure.success ? failure.data.error : undefined
       // Stopping a turn from another OpenCode client aborts it; it did not fail.
       if (error?.name === 'MessageAbortedError') this.#finishTurn('interrupted')
-      else this.#failTurn(undefined, error?.data?.message)
+      else if (error?.name === 'ContextOverflowError') {
+        this.#turnSawActivity = true
+        this.#overflow = { reply: this.#lastReply, reason: error.data?.message }
+      } else this.#failTurn(undefined, error?.data?.message)
       return
     }
     if (
@@ -1410,22 +1746,39 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       // it here would report an empty successful turn and stall the caller.
       // Only an idle for a turn with observed session activity may finish it.
       if (!this.#turnSawActivity) return
-      this.#finishTurn('completed')
+      if (this.#overflow) this.#failTurn(undefined, this.#overflow.reason)
+      else this.#finishTurn('completed')
       return
     }
     if (sessionId(event) === this.#sessionId) this.#turnSawActivity = true
+    if (event.type === 'message.updated' && event.properties.info.role === 'assistant') {
+      this.#lastReply = event.properties.info.id
+      // The refused reply is written once more as it is closed; only a new one goes on.
+      if (this.#overflow && this.#overflow.reply !== this.#lastReply) this.#overflow = undefined
+    }
     if (!this.#mapper) return
     for (const domainEvent of this.#mapper.translate(event)) this.emit('event', domainEvent)
+  }
+
+  /**
+   * Closes what a sub-agent still asked when its work ended. A 2.x server forgets the request of
+   * a stopped sub-agent without a word, and refuses an answer to it.
+   */
+  #withdrawRequests(session: string): void {
+    for (const [id, { sessionId }] of this.#pendingApprovals) {
+      if (sessionId !== session) continue
+      this.#pendingApprovals.delete(id)
+      this.emit('event', { type: 'approval.resolved', id })
+    }
+    for (const [id, { sessionId }] of this.#pendingQuestions) {
+      if (sessionId === session) this.#settleQuestion(id)
+    }
   }
 
   #finishTurn(status: 'completed' | 'interrupted'): void {
     if (!this.#turnId) return
     const turnId = this.#turnId
-    const finishEvents = this.#mapper?.finish() ?? []
-    const approvals = [...this.#pendingApprovals.keys()]
-    this.#pendingApprovals.clear()
-    const questions = [...this.#pendingQuestions.keys()]
-    this.#pendingQuestions.clear()
+    const finishEvents = [...(this.#mapper?.finish() ?? []), ...this.#settleRequests()]
     // Live-turn state clears before any emit: the orchestrator reacts to
     // `turn.completed` synchronously inside the emit (the design flow sends
     // the next phase prompt right there), and that sendTurn must not be
@@ -1433,9 +1786,49 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#turnId = undefined
     this.#mapper = undefined
     for (const event of finishEvents) this.emit('event', event)
-    for (const id of approvals) this.emit('event', { type: 'approval.resolved', id })
-    for (const id of questions) this.emit('event', { type: 'user_input.resolved', id })
     this.emit('event', { type: 'turn.completed', turnId, status })
+    this.#reannounceRequests(status)
+  }
+
+  /**
+   * Closes what the ending turn still asks. A 2.x sub-agent works in the background, also after
+   * a Stop, so what it asks stays open until the sub-agent stops or its server is gone.
+   */
+  #settleRequests(): DomainEvent[] {
+    const settled: DomainEvent[] = []
+    const background = this.#protocol === 'v2' && !this.#streamFailure
+    for (const [id, { sessionId }] of this.#pendingApprovals) {
+      if (background && sessionId !== this.#sessionId) continue
+      this.#pendingApprovals.delete(id)
+      settled.push({ type: 'approval.resolved', id })
+    }
+    for (const [id, { sessionId }] of this.#pendingQuestions) {
+      if (background && sessionId !== this.#sessionId) continue
+      this.#pendingQuestions.delete(id)
+      settled.push({ type: 'user_input.resolved', id })
+    }
+    return settled
+  }
+
+  /**
+   * Clients drop a chat's open approvals when its turn ends. A sub-agent still waits for its
+   * own, so they are closed and asked again under the same id. A pair, because a client
+   * appends a repeated request. A question outlives a completed turn in every client, and
+   * asking again would lose what the user picked or typed, so it follows the others alone.
+   */
+  #reannounceRequests(status: 'completed' | 'interrupted' | 'failed'): void {
+    for (const [id, pending] of this.#pendingApprovals) {
+      if (!pending.surfaced) continue
+      this.emit('event', { type: 'approval.resolved', id })
+      // Answered just now: asked again only if that answer does not arrive.
+      if (this.#replyingApprovals.has(id)) pending.surfaced = false
+      else this.emit('event', { type: 'approval.requested', request: pending.request })
+    }
+    if (status === 'completed') return
+    for (const [id, { request }] of this.#pendingQuestions) {
+      this.emit('event', { type: 'user_input.resolved', id })
+      this.emit('event', { type: 'user_input.requested', request })
+    }
   }
 
   /** When `turnId` is given, no-op unless it is still the live turn — a late
@@ -1445,18 +1838,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     if (!this.#turnId || !this.#threadId) return
     const failedTurnId = this.#turnId
     const threadId = this.#threadId
-    const finishEvents = this.#mapper?.finish('failed') ?? []
-    const approvals = [...this.#pendingApprovals.keys()]
-    this.#pendingApprovals.clear()
-    const questions = [...this.#pendingQuestions.keys()]
-    this.#pendingQuestions.clear()
+    const finishEvents = [...(this.#mapper?.finish('failed') ?? []), ...this.#settleRequests()]
     // Same ordering as #finishTurn: listeners may start the next turn inside
     // these emits, so the live-turn state must already be gone.
     this.#turnId = undefined
     this.#mapper = undefined
     for (const event of finishEvents) this.emit('event', event)
-    for (const id of approvals) this.emit('event', { type: 'approval.resolved', id })
-    for (const id of questions) this.emit('event', { type: 'user_input.resolved', id })
     this.emit('log', 'OpenCode request failed')
     this.emit('event', {
       type: 'thread.error',
@@ -1464,6 +1851,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       message: reason ? `The OpenCode request failed: ${reason}` : 'The OpenCode request failed.',
     })
     this.emit('event', { type: 'turn.completed', turnId: failedTurnId, status: 'failed' })
+    this.#reannounceRequests('failed')
   }
 
   #validateApproval(approval: ApprovalMode | undefined): void {
@@ -1480,6 +1868,43 @@ function parseModel(
   const slash = value.indexOf('/')
   if (slash < 1 || slash === value.length - 1) throw new Error('OpenCode models use provider/model')
   return { providerID: value.slice(0, slash), modelID: value.slice(slash + 1) }
+}
+
+/** The files a request's details name: the one of an edit, and each one a patch changes. */
+function filesNamed(metadata: Record<string, unknown>): string[] {
+  const patched = PatchedFilesSchema.safeParse(metadata['files'])
+  return [
+    metadata['filepath'],
+    metadata['filePath'],
+    metadata['path'],
+    ...(patched.success ? patched.data.flatMap((file) => [file.filePath, file.movePath]) : []),
+  ].filter((file): file is string => typeof file === 'string' && file !== '')
+}
+
+/**
+ * What the card asks. Only an edit reads as a change to a file: a folder outside the project
+ * or a page from the web shown as an edited file hid what the user was agreeing to.
+ */
+function permissionRequest(asked: AskedPermission): ApprovalRequest {
+  const { id, permission, createdAt } = asked
+  const covers = asked.covers.join(', ')
+  const kind = toolKind(permission)
+  if (kind === 'command') {
+    return { id, kind, command: asked.shown || asked.covers.join(' ') || permission, createdAt }
+  }
+  if (kind === 'file_change')
+    return { id, kind, path: asked.shown || covers || permission, createdAt }
+  if (permission === 'external_directory') {
+    return { id, kind: 'permissions', path: covers || asked.shown || permission, createdAt }
+  }
+  const reason =
+    permission === 'doom_loop'
+      ? `Run the same step again: ${covers || 'the last one'}`
+      : permission === 'read'
+        ? `Read\n${JSON.stringify({ file_path: covers || asked.shown || '' })}`
+        : // A tool's name with its input under it, which the card reads like the call's own row.
+          `${permission || 'tool'}\n${JSON.stringify({ query: covers || asked.shown || '' })}`
+  return { id, kind: 'permissions', reason, createdAt }
 }
 
 function openCodeThread(session: OpenCodeV2Session, workspacePath: string): Thread {
@@ -1610,10 +2035,15 @@ async function readOpenCodeSse(
   }
 }
 
+/** Whether a 2.x session waits for an answer to this event. */
+function asksSomething(event: OpenCodeV2Event): boolean {
+  return event.type === 'permission.asked' || event.type === 'form.created'
+}
+
 function sessionId(event: OpenCodeWireEvent): string | undefined {
   if ('data' in event) {
     const data = SessionDataSchema.safeParse(event.data)
-    return data.success ? data.data.sessionID : undefined
+    return data.success ? (data.data.sessionID ?? data.data.form?.sessionID) : undefined
   }
   const properties = LegacySessionPropertiesSchema.safeParse(event.properties)
   return properties.success

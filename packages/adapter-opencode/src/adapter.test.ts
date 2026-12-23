@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { EventEmitter, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
-import type { DomainEvent } from '@harness/contracts'
+import type { ApprovalRequest, DomainEvent } from '@harness/contracts'
 import {
   JsonRpcValueSchema,
   MAX_PROTOCOL_FRAME_BYTES,
@@ -1002,6 +1002,92 @@ describe('OpenCode adapter', () => {
       }
     })
 
+    describe('a request the provider refuses as too long', () => {
+      // opencode 1.18.31 reports it, shortens the chat and asks again without going idle in
+      // between; with its automatic compaction off it reports the same and goes idle.
+      const refused = {
+        type: 'session.error',
+        properties: {
+          sessionID: 'session-1',
+          error: { name: 'ContextOverflowError', data: { message: 'prompt is too long' } },
+        },
+      } as OpenCodeWireEvent
+      const idle = {
+        type: 'session.idle',
+        properties: { sessionID: 'session-1' },
+      } as OpenCodeWireEvent
+      const reply = (id: string) =>
+        ({
+          type: 'message.updated',
+          properties: {
+            sessionID: 'session-1',
+            info: { id, role: 'assistant', sessionID: 'session-1', time: { created: 1 } },
+          },
+        }) as OpenCodeWireEvent
+
+      it('goes on with the reply that follows', async () => {
+        const { mock, adapter, events, thread, completed } = await capturedTurn()
+        try {
+          await adapter.sendTurn(thread.id, 'Fix it')
+          await mock.waitFor('/session/session-1/prompt_async')
+          for (const event of [
+            reply('msg-refused'),
+            refused,
+            // Closing the refused reply is no new one.
+            reply('msg-refused'),
+            reply('msg-next'),
+            {
+              type: 'message.part.updated',
+              properties: {
+                part: {
+                  id: 'part-next',
+                  messageID: 'msg-next',
+                  sessionID: 'session-1',
+                  type: 'text',
+                  text: 'I fixed it.',
+                  time: { start: 1, end: 2 },
+                },
+              },
+            } as OpenCodeWireEvent,
+            idle,
+          ])
+            mock.broadcast(event)
+
+          expect(await completed).toMatchObject({ status: 'completed' })
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'item.completed',
+              item: expect.objectContaining({ type: 'message', text: 'I fixed it.' }),
+            }),
+          )
+          expect(events.some((event) => event.type === 'thread.error')).toBe(false)
+          expect(events.filter((event) => event.type === 'turn.completed')).toHaveLength(1)
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('fails with the reason when no reply follows', async () => {
+        const { mock, adapter, events, thread, completed } = await capturedTurn()
+        try {
+          await adapter.sendTurn(thread.id, 'Fix it')
+          await mock.waitFor('/session/session-1/prompt_async')
+          for (const event of [reply('msg-refused'), refused, reply('msg-refused'), idle])
+            mock.broadcast(event)
+
+          expect(await completed).toMatchObject({ status: 'failed' })
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'thread.error',
+              message: 'The OpenCode request failed: prompt is too long',
+            }),
+          )
+        } finally {
+          await adapter.dispose()
+        }
+      })
+    })
+
     it('ends a turn stopped from another OpenCode client as interrupted', async () => {
       const { mock, adapter, events, thread, completed } = await capturedTurn()
       try {
@@ -1074,7 +1160,7 @@ describe('OpenCode adapter', () => {
       const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
       const session = protocol === 'v1' ? 'session-1' : 'session-v2'
       const replyBody = (response: string) =>
-        protocol === 'v1' ? { response } : { reply: response }
+        protocol === 'v1' ? { response } : { decision: response, reply: response }
       const replyPath = (id: string) =>
         protocol === 'v1'
           ? `/session/${session}/permissions/${id}`
@@ -1135,7 +1221,631 @@ describe('OpenCode adapter', () => {
     },
   )
 
-  it('keeps a permission retryable when the reply request fails', async () => {
+  // OpenCode's `task` tool runs a sub-agent in a session of its own, and what that one asks
+  // waits without a limit: unanswered, the chat's turn never ended.
+  describe('a sub-agent of the chat', () => {
+    const session = (id: string, parentID?: string) => ({
+      type: 'session.created' as const,
+      properties: {
+        sessionID: id,
+        info: {
+          id,
+          ...(parentID ? { parentID } : {}),
+          projectID: 'project-1',
+          directory: 'C:\\repo',
+          title: 'Child',
+          version: '1.18.31',
+          time: { created: 200, updated: 200 },
+        },
+      },
+    })
+    const asks = (id: string, sessionID: string) => ({
+      type: 'permission.asked' as const,
+      properties: {
+        id,
+        sessionID,
+        permission: 'bash',
+        patterns: ['pnpm test'],
+        metadata: { command: 'pnpm test' },
+      },
+    })
+    const started = async (approval: 'ask' | 'full') => {
+      const mock = await serveOpenCode()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('C:\\repo', { approval })
+      await adapter.sendTurn(thread.id, 'Use a sub-agent')
+      await mock.waitFor('/session/session-1/prompt_async')
+      return { mock, adapter, events, thread }
+    }
+    const requested = (events: DomainEvent[]) =>
+      events.flatMap((event) => (event.type === 'approval.requested' ? [event.request] : []))
+
+    it('is answered under Full access, also one started by a sub-agent', async () => {
+      const { mock, adapter, events } = await started('full')
+      try {
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(session('grandchild', 'child'))
+        mock.broadcast(asks('permission-child', 'child'))
+        mock.broadcast(asks('permission-grandchild', 'grandchild'))
+        for (const id of ['child', 'grandchild']) {
+          const reply = await mock.waitFor(`/session/${id}/permissions/permission-${id}`)
+          expect(reply.body).toEqual({ response: 'once' })
+        }
+        expect(requested(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks the user under Ask first, answers its session and is settled by a Stop', async () => {
+      const { mock, adapter, events, thread } = await started('ask')
+      try {
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(asks('permission-1', 'child'))
+        await expect
+          .poll(() => requested(events))
+          .toEqual([expect.objectContaining({ id: 'permission-1', command: 'pnpm test' })])
+        adapter.respondToApproval('permission-1', 'approve')
+        const reply = await mock.waitFor('/session/child/permissions/permission-1')
+        expect(reply.body).toEqual({ response: 'once' })
+
+        mock.broadcast(asks('permission-2', 'child'))
+        await expect.poll(() => requested(events)).toHaveLength(2)
+        await adapter.interrupt(thread.id)
+        expect(events).toContainEqual({ type: 'approval.resolved', id: 'permission-2' })
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks its question in the chat, and only for sub-agents of this chat', async () => {
+      const { mock, adapter, events } = await started('ask')
+      const question = (id: string, sessionID: string) => ({
+        type: 'question.asked' as const,
+        properties: {
+          id,
+          sessionID,
+          questions: [{ question: 'Which one?', options: [{ label: 'This one' }] }],
+        },
+      })
+      try {
+        mock.broadcast(session('other-child', 'other-session'))
+        mock.broadcast(asks('permission-other', 'other-child'))
+        mock.broadcast(question('question-other', 'other-child'))
+        mock.broadcast(session('child', 'session-1'))
+        mock.broadcast(question('question-1', 'child'))
+        await expect
+          .poll(() =>
+            events.flatMap((event) =>
+              event.type === 'user_input.requested' ? [event.request.id] : [],
+            ),
+          )
+          .toEqual(['question-1'])
+        expect(requested(events)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    describe('on a v2 server', () => {
+      // The fields of 2.6.7's own event: the parent stands beside the session, in no `info`.
+      const created = (sessionID: string, parentID: string): OpenCodeV2Event => ({
+        type: 'session.created',
+        data: {
+          sessionID,
+          projectID: 'project-1',
+          location: { directory: 'C:\\repo' },
+          parentID,
+          slug: 'quiet-river',
+          title: 'Child',
+          agent: 'general',
+          version: '2.6.7',
+        },
+      })
+      const asks = (id: string, sessionID: string): OpenCodeV2Event => ({
+        type: 'permission.asked',
+        data: { id, sessionID, action: 'bash', resources: ['ls'] },
+      })
+      const ended = (sessionID: string, how: 'succeeded' | 'interrupted' | 'failed') => ({
+        type: `session.execution.${how}`,
+        data: { sessionID },
+      })
+      const resumed = async (approval: 'ask' | 'full') => {
+        const mock = await serveOpenCodeV2()
+        const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+        const events: DomainEvent[] = []
+        adapter.on('event', (event) => events.push(event))
+        const thread = await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval })
+        return { mock, adapter, events, thread }
+      }
+
+      it('is answered in its own session, also one started by a sub-agent', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        try {
+          mock.broadcast(created('child', 'session-v2'))
+          mock.broadcast(created('grandchild', 'child'))
+          for (const id of ['child', 'grandchild']) {
+            mock.broadcast(asks(`permission-${id}`, id))
+            const reply = await mock.waitFor(`/api/session/${id}/permission/permission-${id}/reply`)
+            expect(reply.body).toMatchObject({ decision: 'once' })
+          }
+          expect(requested(events)).toEqual([])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('is found when it goes on after a restart, which sends no session.created', async () => {
+        const { mock, adapter, events } = await resumed('ask')
+        mock.parents.set('child', 'session-v2').set('grandchild', 'child').set('other', undefined)
+        const lookups = (id: string) =>
+          mock.requests.filter((request) => request.url === `/api/session/${id}`).length
+        try {
+          mock.broadcast(asks('permission-other', 'other'))
+          await expect.poll(() => lookups('other')).toBe(1)
+          mock.broadcast(asks('permission-1', 'grandchild'))
+          // Answered elsewhere while the server is asked whose session it is.
+          mock.broadcast({
+            type: 'permission.replied',
+            data: { sessionID: 'grandchild', requestID: 'permission-1', reply: 'once' },
+          })
+          await expect.poll(() => events).toHaveLength(2)
+          expect(events).toEqual([
+            {
+              type: 'approval.requested',
+              request: expect.objectContaining({ id: 'permission-1', command: 'ls' }),
+            },
+            { type: 'approval.resolved', id: 'permission-1' },
+          ])
+
+          mock.broadcast(asks('permission-other-2', 'other'))
+          mock.broadcast(asks('permission-2', 'child'))
+          // Stopped while the server is asked whose session it is.
+          mock.broadcast(ended('child', 'interrupted'))
+          await expect.poll(() => events).toHaveLength(4)
+          expect(requested(events)[1]).toMatchObject({ id: 'permission-2' })
+          expect(events[3]).toEqual({ type: 'approval.resolved', id: 'permission-2' })
+          expect([lookups('other'), lookups('child')]).toEqual([1, 1])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('is asked about again when the server could not say whose it is', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        mock.parents.set('child', 'session-v2')
+        mock.sessionFailures = 2
+        try {
+          mock.broadcast(asks('permission-1', 'child'))
+          const reply = await mock.waitFor('/api/session/child/permission/permission-1/reply')
+          expect(reply.body).toMatchObject({ decision: 'once' })
+          expect(requested(events)).toEqual([])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('is put to the user, also under Full access, while the server never says', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        mock.parents.set('child', 'session-v2')
+        mock.sessionFailures = 4
+        const answered = (id: string) =>
+          mock.waitFor(`/api/session/child/permission/${id}/reply`).then(({ body }) => body)
+        try {
+          for (const id of ['permission-1', 'permission-2']) mock.broadcast(asks(id, 'child'))
+          await expect.poll(() => requested(events), { timeout: 20_000 }).toHaveLength(2)
+          adapter.respondToApproval('permission-1', 'approve')
+          expect(await answered('permission-1')).toMatchObject({ decision: 'once' })
+          mock.broadcast(ended('child', 'interrupted'))
+          await expect
+            .poll(() => events.flatMap((e) => (e.type === 'approval.resolved' ? [e.id] : [])))
+            .toEqual(['permission-1', 'permission-2'])
+
+          // The next request asks the server again, which knows by now.
+          mock.broadcast(asks('permission-3', 'child'))
+          expect(await answered('permission-3')).toMatchObject({ decision: 'once' })
+          expect(requested(events)).toHaveLength(2)
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it.each(['completed', 'interrupted', 'failed'] as const)(
+        'can still be answered when the turn that started it has %s',
+        async (status) => {
+          const { mock, adapter, events, thread } = await resumed('ask')
+          try {
+            await adapter.sendTurn(thread.id, 'Use a sub-agent')
+            mock.broadcast(created('child', 'session-v2'))
+            mock.broadcast(asks('permission-child', 'child'))
+            mock.broadcast(asks('permission-parent', 'session-v2'))
+            await expect.poll(() => requested(events)).toHaveLength(2)
+            events.length = 0
+
+            if (status === 'interrupted') await adapter.interrupt(thread.id)
+            else {
+              mock.broadcast(ended('session-v2', status === 'completed' ? 'succeeded' : 'failed'))
+            }
+            await expect.poll(() => requested(events)).toHaveLength(1)
+            // Clients drop what is open when a turn ends, so the sub-agent's request follows it.
+            expect(events.filter((event) => event.type !== 'thread.error')).toEqual([
+              { type: 'approval.resolved', id: 'permission-parent' },
+              expect.objectContaining({ type: 'turn.completed', status }),
+              { type: 'approval.resolved', id: 'permission-child' },
+              {
+                type: 'approval.requested',
+                request: expect.objectContaining({ id: 'permission-child' }),
+              },
+            ])
+
+            adapter.respondToApproval('permission-child', 'approve')
+            const reply = await mock.waitFor('/api/session/child/permission/permission-child/reply')
+            expect(reply.body).toMatchObject({ decision: 'once' })
+            await expect.poll(() => events.at(-1)).toMatchObject({ type: 'approval.resolved' })
+          } finally {
+            await adapter.dispose()
+          }
+        },
+      )
+
+      it.each(['succeeded', 'interrupted', 'failed'] as const)(
+        'asks nothing any more once its own work has %s, and the turn goes on',
+        async (how) => {
+          const { mock, adapter, events, thread } = await resumed('ask')
+          try {
+            await adapter.sendTurn(thread.id, 'Use a sub-agent')
+            for (const id of ['child', 'sibling']) {
+              mock.broadcast(created(id, 'session-v2'))
+              mock.broadcast(asks(`permission-${id}`, id))
+            }
+            mock.broadcast(asks('permission-parent', 'session-v2'))
+            await expect.poll(() => requested(events)).toHaveLength(3)
+            events.length = 0
+
+            mock.broadcast(ended('child', how))
+            mock.broadcast(ended('session-v2', 'succeeded'))
+            await expect.poll(() => requested(events)).toHaveLength(1)
+            expect(events.slice(0, 3)).toEqual([
+              { type: 'approval.resolved', id: 'permission-child' },
+              { type: 'approval.resolved', id: 'permission-parent' },
+              expect.objectContaining({ type: 'turn.completed', status: 'completed' }),
+            ])
+            expect(requested(events)[0]).toMatchObject({ id: 'permission-sibling' })
+          } finally {
+            await adapter.dispose()
+          }
+        },
+      )
+
+      it('asks nothing any more once its server is gone', async () => {
+        const { mock, adapter, events, thread } = await resumed('ask')
+        try {
+          await adapter.sendTurn(thread.id, 'Use a sub-agent')
+          mock.broadcast(created('child', 'session-v2'))
+          mock.broadcast(asks('permission-child', 'child'))
+          mock.broadcast(ended('session-v2', 'succeeded'))
+          await expect.poll(() => requested(events)).toHaveLength(2)
+          events.length = 0
+          mock.endStreams()
+          await expect
+            .poll(() => events)
+            .toEqual([{ type: 'approval.resolved', id: 'permission-child' }])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+    })
+  })
+
+  // OpenCode 2.x asks through forms. The events and the answers have the fields of 2.6.7's own
+  // schema and question tool.
+  describe('a form of a v2 server', () => {
+    const question = (id: string, sessionID: string, fields: JsonRpcValue[]): OpenCodeV2Event => ({
+      type: 'form.created',
+      data: {
+        form: {
+          id,
+          sessionID,
+          title: 'Questions',
+          metadata: { kind: 'question', tool: { messageID: 'msg_1', id: 'call_1' } },
+          fields,
+        },
+      },
+    })
+    const field = (key: string, multiple = false): JsonRpcValue => ({
+      key,
+      title: 'Color',
+      description: `Which color for ${key}?`,
+      type: multiple ? 'multiselect' : 'string',
+      options: [
+        { value: 'Red', label: 'Red', description: 'A warm one' },
+        { value: 'Blue', label: 'Blue', description: '' },
+      ],
+      custom: true,
+    })
+    const asked = (events: DomainEvent[]) =>
+      events.flatMap((event) => (event.type === 'user_input.requested' ? [event.request] : []))
+    const resolved = (events: DomainEvent[]) =>
+      events.flatMap((event) => (event.type === 'user_input.resolved' ? [event.id] : []))
+    const running = async () => {
+      const mock = await serveOpenCodeV2()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.resumeThread('opencode-session-v2', 'C:\\repo')
+      const turnId = await adapter.sendTurn(thread.id, 'Ask me')
+      return { mock, adapter, events, thread, turnId }
+    }
+
+    it("asks the agent's questions and sends the answers back", async () => {
+      const { mock, adapter, events, turnId } = await running()
+      try {
+        mock.broadcast(
+          question('frm_1', 'session-v2', [field('q0'), field('q1', true), field('q2')]),
+        )
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        expect(asked(events)[0]).toMatchObject({
+          id: 'frm_1',
+          turnId,
+          questions: [
+            {
+              id: 'q0',
+              header: 'Color',
+              question: 'Which color for q0?',
+              allowOther: true,
+              secret: false,
+              options: [
+                { label: 'Red', description: 'A warm one' },
+                { label: 'Blue', description: 'Blue' },
+              ],
+            },
+            { id: 'q1', multiSelect: true },
+            { id: 'q2' },
+          ],
+        })
+
+        adapter.respondToUserInput('frm_1', {
+          q0: ['Blue'],
+          q1: ['Red', 'something green'],
+          q2: ['My own'],
+        })
+        const reply = await mock.waitFor('/api/session/session-v2/form/frm_1/reply')
+        expect(reply.body).toEqual({
+          answer: { q0: 'Blue', q1: ['Red', 'something green'], q2: 'My own' },
+        })
+        await expect.poll(() => resolved(events)).toEqual(['frm_1'])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('tells the agent that a skipped question has no answer', async () => {
+      const { mock, adapter, events } = await running()
+      try {
+        mock.broadcast(question('frm_1', 'session-v2', [field('q0')]))
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        adapter.respondToUserInput('frm_1', {})
+        const reply = await mock.waitFor('/api/session/session-v2/form/frm_1/reply')
+        expect(reply.body).toEqual({ answer: {} })
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('is settled when another client answers it or its asker is stopped', async () => {
+      const { mock, adapter, events, thread } = await running()
+      try {
+        for (const id of ['frm_1', 'frm_2', 'frm_3'])
+          mock.broadcast(question(id, 'session-v2', [field('q0')]))
+        mock.broadcast({
+          type: 'form.replied',
+          data: { id: 'frm_1', sessionID: 'session-v2', answer: { q0: 'Red' } },
+        })
+        mock.broadcast({ type: 'form.cancelled', data: { id: 'frm_2', sessionID: 'session-v2' } })
+        await expect.poll(() => resolved(events)).toEqual(['frm_1', 'frm_2'])
+
+        await adapter.interrupt(thread.id)
+        expect(resolved(events)).toEqual(['frm_1', 'frm_2', 'frm_3'])
+        expect(events.at(-1)).toMatchObject({ type: 'turn.completed', status: 'interrupted' })
+        adapter.respondToUserInput('frm_3', { q0: ['Red'] })
+        expect(mock.requests.filter(isFormAnswer)).toEqual([])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it("is asked for this chat's sub-agents alone, and outlives a Stop with them", async () => {
+      const { mock, adapter, events, thread } = await running()
+      mock.parents.set('child', 'session-v2').set('other', undefined)
+      try {
+        mock.broadcast(question('frm_other', 'other', [field('q0')]))
+        mock.broadcast(question('frm_child', 'child', [field('q0')]))
+        await expect.poll(() => asked(events).map(({ id }) => id)).toEqual(['frm_child'])
+
+        await adapter.interrupt(thread.id)
+        // Clients close what is open when a turn is stopped, so it is asked once more.
+        expect(events.slice(-3)).toMatchObject([
+          { type: 'turn.completed', status: 'interrupted' },
+          { type: 'user_input.resolved', id: 'frm_child' },
+          { type: 'user_input.requested', request: { id: 'frm_child' } },
+        ])
+        adapter.respondToUserInput('frm_child', { q0: ['Red'] })
+        const reply = await mock.waitFor('/api/session/child/form/frm_child/reply')
+        expect(reply.body).toEqual({ answer: { q0: 'Red' } })
+
+        // Asked while no turn runs, and withdrawn with the sub-agent that asked.
+        mock.broadcast(question('frm_late', 'child', [field('q0')]))
+        await expect.poll(() => asked(events).at(-1)?.id).toBe('frm_late')
+        expect(asked(events).at(-1)?.turnId).toBe(asked(events)[0]!.turnId)
+        mock.broadcast({ type: 'session.execution.interrupted', data: { sessionID: 'child' } })
+        await expect.poll(() => resolved(events).at(-1)).toBe('frm_late')
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks what an MCP server wants to know, a condition only once it holds', async () => {
+      const { mock, adapter, events } = await running()
+      try {
+        mock.broadcast({
+          type: 'form.created',
+          location: { directory: 'C:\\repo\\ä' },
+          data: {
+            form: {
+              id: 'frm_mcp',
+              sessionID: 'global',
+              title: 'docs is requesting input',
+              metadata: { kind: 'mcp-elicitation', server: 'docs', message: 'Set up the search' },
+              fields: [
+                { key: 'count', title: 'Results', type: 'integer', required: true, minimum: 1 },
+                { key: 'mail', type: 'boolean', title: 'Send a mail?', required: true },
+                {
+                  key: 'address',
+                  type: 'string',
+                  format: 'email',
+                  title: 'Address',
+                  required: true,
+                  when: [{ key: 'mail', op: 'eq', value: true }],
+                },
+                {
+                  key: 'why',
+                  type: 'string',
+                  title: 'Why not?',
+                  when: [{ key: 'mail', op: 'eq', value: false }],
+                },
+              ],
+            },
+          },
+        })
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        expect(asked(events)[0]!.questions).toEqual([
+          {
+            id: 'count',
+            header: 'docs is requesting input',
+            question: 'Set up the search\nResults\nA whole number, 1 or more.',
+            allowOther: true,
+            secret: false,
+            options: null,
+          },
+          {
+            id: 'mail',
+            header: 'docs is requesting input',
+            question: 'Send a mail?',
+            allowOther: false,
+            secret: false,
+            options: [
+              { label: 'Yes', description: 'Yes' },
+              { label: 'No', description: 'No' },
+            ],
+          },
+        ])
+        adapter.respondToUserInput('frm_mcp', { count: ['many'], mail: ['Yes'] })
+        await expect.poll(() => asked(events)).toHaveLength(2)
+        expect(asked(events)[1]!.questions.map(({ question }) => question)).toEqual([
+          'Address\nAn email address.',
+        ])
+
+        // OpenCode checks the answer: a refused one is asked again, with its reason.
+        mock.formRefusals.push({ status: 400, message: 'Expected number for form field: count' })
+        adapter.respondToUserInput(asked(events)[1]!.id, { address: ['a@example.test'] })
+        await expect.poll(() => asked(events)).toHaveLength(3)
+        expect(asked(events)[2]!.questions[0]!.question).toContain(
+          'OpenCode did not take that answer: Expected number for form field: count',
+        )
+        const again = asked(events)[2]!.id
+        adapter.respondToUserInput(again, { count: ['3'], mail: ['No'] })
+        await expect.poll(() => asked(events)).toHaveLength(4)
+        adapter.respondToUserInput(asked(events)[3]!.id, {})
+        await expect.poll(() => mock.requests.filter(isFormAnswer)).toHaveLength(2)
+        expect(mock.requests.filter(isFormAnswer)).toEqual([
+          {
+            method: 'POST',
+            url: '/api/session/global/form/frm_mcp/reply',
+            directory: encodeURIComponent('C:\\repo\\ä'),
+            body: { answer: { count: 'many', mail: true, address: 'a@example.test' } },
+          },
+          {
+            method: 'POST',
+            url: '/api/session/global/form/frm_mcp/reply',
+            directory: encodeURIComponent('C:\\repo\\ä'),
+            body: { answer: { count: 3, mail: false } },
+          },
+        ])
+        await expect
+          .poll(() => new Set(resolved(events)))
+          .toEqual(new Set(asked(events).map(({ id }) => id)))
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('cancels a form with a reason when it is skipped or cannot be shown', async () => {
+      const { mock, adapter, events } = await running()
+      const page = (id: string): OpenCodeV2Event => ({
+        type: 'form.created',
+        data: {
+          form: {
+            id,
+            sessionID: 'global',
+            title: 'docs is requesting input',
+            fields: [{ key: 'elicitation', type: 'external', url: 'https://example.test/sign-in' }],
+          },
+        },
+      })
+      const cancelled = async (path: string) => {
+        const request = await mock.waitFor(path)
+        expect(request.method).toBe('DELETE')
+        return new URL(request.url, 'http://mock').searchParams.get('message')
+      }
+      try {
+        mock.broadcast(page('frm_page'))
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        expect(asked(events)[0]!.questions[0]).toMatchObject({
+          question: 'Open https://example.test/sign-in',
+          options: [{ label: 'Done' }],
+          allowOther: false,
+        })
+        adapter.respondToUserInput('frm_page', { elicitation: ['Done'] })
+        const reply = await mock.waitFor('/api/session/global/form/frm_page/reply')
+        expect(reply.body).toEqual({ answer: { elicitation: true } })
+
+        mock.broadcast(page('frm_skipped'))
+        await expect.poll(() => asked(events)).toHaveLength(2)
+        adapter.respondToUserInput('frm_skipped', {})
+        expect(await cancelled('/api/session/global/form/frm_skipped')).toBe(
+          'The user did not answer.',
+        )
+
+        mock.broadcast(question('frm_new', 'session-v2', [{ key: 'q0', type: 'signature' }]))
+        expect(await cancelled('/api/session/session-v2/form/frm_new')).toContain('cannot show')
+        expect(asked(events)).toHaveLength(2)
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('asks again when the answer does not arrive, and not once nothing waits', async () => {
+      const { mock, adapter, events } = await running()
+      try {
+        mock.broadcast(question('frm_1', 'session-v2', [field('q0')]))
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        mock.formRefusals.push({ status: 503, message: '' }, { status: 409, message: 'settled' })
+        adapter.respondToUserInput('frm_1', { q0: ['Red'] })
+        await expect.poll(() => asked(events)).toHaveLength(2)
+        expect(resolved(events)).toEqual(['frm_1'])
+        expect(asked(events)[1]).toEqual(asked(events)[0])
+        adapter.respondToUserInput('frm_1', { q0: ['Red'] })
+        await expect.poll(() => resolved(events)).toEqual(['frm_1', 'frm_1'])
+        expect(asked(events)).toHaveLength(2)
+      } finally {
+        await adapter.dispose()
+      }
+    })
+  })
+
+  it('asks a permission again when the reply request fails', async () => {
     const mock = await serveOpenCodeV2(1)
     const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
     const requested: string[] = []
@@ -1163,10 +1873,14 @@ describe('OpenCode adapter', () => {
     adapter.respondToApproval('permission-retry', 'approve')
     await expect.poll(() => logs).toContain('OpenCode permission response failed')
     expect(mock.requests.filter(isPermissionReply)).toHaveLength(1)
+    // Clients took the card away with the answer, so it is closed and asked once more.
+    expect(resolved).toEqual(['permission-retry'])
+    expect(requested).toEqual(['permission-retry', 'permission-retry'])
     adapter.respondToApproval('permission-retry', 'approve')
 
     await expect.poll(() => mock.requests.filter(isPermissionReply)).toHaveLength(2)
-    await expect.poll(() => resolved).toEqual(['permission-retry'])
+    await expect.poll(() => resolved).toEqual(['permission-retry', 'permission-retry'])
+    expect(requested).toHaveLength(2)
     adapter.dispose()
   })
 
@@ -1194,6 +1908,110 @@ describe('OpenCode adapter', () => {
     await expect.poll(() => mock.requests.filter(isPermissionReply)).toHaveLength(2)
     await expect.poll(() => resolved).toEqual(['permission-auto'])
     adapter.dispose()
+  })
+
+  // What 1.18.31 sends for each: an edit names its file outright and as a pattern counted from
+  // the repository's root, a patch lists every file, a file elsewhere asks for its folder first.
+  it.each([
+    ['an edit in the project', 'edit', ['src/a.ts'], { filepath: 'src/a.ts' }, undefined],
+    [
+      'an edit outside the project',
+      'edit',
+      ['../.bashrc'],
+      { filepath: '../.bashrc' },
+      { kind: 'file_change', path: '../.bashrc' },
+    ],
+    [
+      'an edit in the git directory',
+      'edit',
+      ['.git/hooks/pre-commit'],
+      { filepath: '.git/hooks/pre-commit' },
+      { kind: 'file_change', path: '.git/hooks/pre-commit' },
+    ],
+    [
+      'a patch with one file elsewhere',
+      'edit',
+      ['src/a.ts', 'b.ts'],
+      { filepath: 'src/a.ts, b.ts', files: [{ filePath: 'src/a.ts' }, { filePath: '../b.ts' }] },
+      { kind: 'file_change', path: 'src/a.ts, b.ts' },
+    ],
+    ['an edit that names no file', 'edit', [], {}, { kind: 'file_change', path: 'edit' }],
+    [
+      'a folder outside the project',
+      'external_directory',
+      ['/home/dev/*'],
+      { filepath: '/home/dev/.bashrc' },
+      { kind: 'permissions', path: '/home/dev/*' },
+    ],
+    [
+      'a step repeated without end',
+      'doom_loop',
+      ['read'],
+      {},
+      { kind: 'permissions', reason: 'Run the same step again: read' },
+    ],
+    [
+      "a tool the user's config asks for",
+      'webfetch',
+      ['https://example.com'],
+      {},
+      { kind: 'permissions', reason: 'webfetch\n{"query":"https://example.com"}' },
+    ],
+  ] as const)(
+    'under Auto-approve decides %s by what it touches',
+    async (_name, permission, patterns, metadata, card) => {
+      const workspace = mkdtempSync(path.join(tmpdir(), 'opencode-auto-'))
+      const mock = await serveOpenCode()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const requested: ApprovalRequest[] = []
+      adapter.on('event', (event) => {
+        if (event.type === 'approval.requested') requested.push(event.request)
+      })
+      try {
+        await adapter.startThread(workspace, { approval: 'auto' })
+        mock.broadcast({
+          type: 'permission.asked',
+          properties: {
+            id: 'permission-1',
+            sessionID: 'session-1',
+            permission,
+            patterns: [...patterns],
+            metadata: JsonRpcValueSchema.parse(metadata),
+          },
+        })
+        if (card) {
+          await expect.poll(() => requested).toEqual([expect.objectContaining(card)])
+          expect(mock.requests.some((request) => request.url.includes('/permissions/'))).toBe(false)
+        } else {
+          const reply = await mock.waitFor('/session/session-1/permissions/permission-1')
+          expect(reply.body).toEqual({ response: 'once' })
+          expect(requested).toEqual([])
+        }
+      } finally {
+        await adapter.dispose()
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('asks for a v2 edit outside the project under Auto-approve', async () => {
+    const mock = await serveOpenCodeV2()
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const requested: string[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'approval.requested') requested.push(event.request.id)
+    })
+    await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval: 'auto' })
+    const ask = (id: string, file: string) =>
+      mock.broadcast({
+        type: 'permission.asked',
+        data: { id, sessionID: 'session-v2', action: 'edit', resources: [file] },
+      })
+    ask('permission-inside', 'src/a.ts')
+    await mock.waitFor('/api/session/session-v2/permission/permission-inside/reply')
+    ask('permission-outside', '/home/dev/.bashrc')
+    await expect.poll(() => requested).toEqual(['permission-outside'])
+    await adapter.dispose()
   })
 
   it('ignores a late reply from a disposed session with the same approval id', async () => {
@@ -1579,7 +2397,12 @@ function fakeChild() {
   return child
 }
 
-type RequestRecord = { method: string; url: string; body: JsonRpcValue | undefined }
+type RequestRecord = {
+  method: string
+  url: string
+  body: JsonRpcValue | undefined
+  directory?: string | undefined
+}
 
 function serverPort(server: Server): number {
   const address = server.address()
@@ -1721,6 +2544,12 @@ async function serveOpenCodeV2(
   broadcast(event: OpenCodeV2Event): void
   endStreams(): void
   waitFor(url: string): Promise<RequestRecord>
+  /** Further sessions the server knows, each with the one that started it. */
+  parents: Map<string, string | undefined>
+  /** Refusals for the next answers to a form, oldest first. */
+  formRefusals: { status: number; message: string }[]
+  /** How many reads of a further session fail with 500 before the server answers. */
+  sessionFailures: number
   releaseHeldPermissionReply(): Promise<void>
   /** Serve the web UI at `/config/providers`, as opencode 2.4.0 does. */
   serveUiForConfigProviders: boolean
@@ -1751,6 +2580,9 @@ async function serveOpenCodeV2(
   let catalogFailures = 0
   let holdCatalog = false
   let configProvidersStatus: number | undefined
+  const parents = new Map<string, string | undefined>()
+  const formRefusals: { status: number; message: string }[] = []
+  let sessionFailures = 0
   const session = {
     id: 'session-v2',
     title: 'TasteCode v2 session',
@@ -1772,6 +2604,7 @@ async function serveOpenCodeV2(
       method: request.method ?? 'GET',
       url: request.url ?? '',
       body: await requestBody(request),
+      directory: request.headers['x-opencode-directory']?.toString(),
     }
     requests.push(record)
     const waiter = waiters.find((entry) => record.url.startsWith(entry.url))
@@ -1892,6 +2725,16 @@ async function serveOpenCodeV2(
     if (request.method === 'GET' && request.url === '/api/session/session-v2') {
       return json(response, { data: session })
     }
+    const known = request.url?.split('/').at(-1) ?? ''
+    if (request.method === 'GET' && parents.has(known)) {
+      if (sessionFailures > 0) {
+        sessionFailures -= 1
+        response.writeHead(500, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'busy' }))
+      }
+      const parentID = parents.get(known)
+      return json(response, { data: { ...session, id: known, ...(parentID ? { parentID } : {}) } })
+    }
     if (request.method === 'POST' && request.url === '/api/session') {
       return json(response, { data: session })
     }
@@ -1915,12 +2758,22 @@ async function serveOpenCodeV2(
         response.writeHead(503)
         return response.end()
       }
+      // 2.0.5 and later, from their own route: `{ decision, message? }`.
+      if (!z.object({ decision: z.string() }).safeParse(record.body).success) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'Missing key\n  at ["decision"]' }))
+      }
       if (holdFirstPermissionReply && !heldPermissionReply) {
         heldPermissionReply = response
         return
       }
       response.writeHead(204)
       return response.end()
+    }
+    if (isFormAnswer(record)) {
+      const refusal = formRefusals.shift()
+      response.writeHead(refusal?.status ?? 204, { 'content-type': 'application/json' })
+      return response.end(refusal && JSON.stringify({ message: refusal.message }))
     }
     return json(response, true)
   })
@@ -1943,6 +2796,8 @@ async function serveOpenCodeV2(
         ? Promise.resolve(request)
         : new Promise((resolve) => waiters.push({ url, resolve }))
     },
+    parents,
+    formRefusals,
     async releaseHeldPermissionReply() {
       if (!heldPermissionReply) return
       const finished = once(heldPermissionReply, 'finish')
@@ -1968,6 +2823,9 @@ async function serveOpenCodeV2(
     set catalogFailures(value: number) {
       catalogFailures = value
     },
+    set sessionFailures(value: number) {
+      sessionFailures = value
+    },
     set holdCatalog(value: boolean) {
       holdCatalog = value
     },
@@ -1982,6 +2840,10 @@ function permissionAsked(id: string): OpenCodeV2Event {
     type: 'permission.asked',
     data: { id, sessionID: 'session-v2', action: 'bash', resources: ['pnpm test'] },
   }
+}
+
+function isFormAnswer(request: RequestRecord): boolean {
+  return request.method !== 'GET' && request.url.includes('/form/')
 }
 
 function isPermissionReply(request: RequestRecord): boolean {

@@ -107,7 +107,122 @@ describe('OpenCode local usage history', () => {
       rmSync(directory, { recursive: true, force: true })
     }
   })
+
+  it('reads what OpenCode 2.x writes, with and without the older table', async () => {
+    const day = Date.parse('2026-12-08T12:00:00Z')
+    await withRoot(async (root) => {
+      const file = path.join(root, 'opencode.db')
+      const database = open(file)
+      try {
+        createCurrent(database)
+        const insert = database.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)')
+        insert.run('msg-1', 'session-2', 'assistant', 1, day, currentMessage(0.02))
+        insert.run('msg-2', 'session-2', 'user', 2, day, '{"text":"never read"}')
+        insert.run('msg-3', 'session-2', 'compaction', 3, day, currentMessage(0.01))
+        insert.run('msg-4', 'session-2', 'assistant', 4, day, '{"content":[]}')
+      } finally {
+        database.close()
+      }
+      expect(await costs(file)).toEqual([['session-2', 'openrouter/model-2', 0.03]])
+
+      // The same file after an upgrade: the old replies are in both tables under one id, except
+      // the summary 2.x keeps without its usage.
+      const upgraded = open(file)
+      try {
+        createLegacy(upgraded)
+        const insert = upgraded.prepare('INSERT INTO message VALUES (?, ?, ?, ?)')
+        insert.run('msg-1', 'session-2', day, message(0.02))
+        insert.run('msg-summary', 'session-1', day, message(0.5))
+      } finally {
+        upgraded.close()
+      }
+      expect(await costs(file)).toEqual([
+        ['session-2', 'openrouter/model-2', 0.03],
+        ['session-1', 'openrouter/model-1', 0.5],
+      ])
+    })
+  })
+
+  it('counts a chat copied out of the preview database once', async () => {
+    const day = Date.parse('2026-12-08T12:00:00Z')
+    await withRoot(async (root) => {
+      const preview = path.join(root, 'opencode-next.db')
+      const fill = (file: string, ids: string[]) => {
+        const database = open(file)
+        try {
+          createCurrent(database)
+          const insert = database.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)')
+          for (const [seq, id] of ids.entries())
+            insert.run(id, 'session-3', 'assistant', seq, day, currentMessage(0.02))
+        } finally {
+          database.close()
+        }
+      }
+      fill(preview, ['msg-1', 'msg-2'])
+      expect(await costs(preview)).toEqual([['session-3', 'openrouter/model-2', 0.04]])
+
+      const before = (await OPENCODE_USAGE_HISTORY.discover(root)).files[0]
+      fill(path.join(root, 'opencode.db'), ['msg-1'])
+      expect(await costs(preview)).toEqual([['session-3', 'openrouter/model-2', 0.02]])
+      // The copy marks the preview file as changed, so it is read again.
+      const after = (await OPENCODE_USAGE_HISTORY.discover(root)).files.find(
+        (file) => file.path === preview,
+      )
+      expect(after?.size).toBeGreaterThan(before!.size)
+    })
+  })
 })
+
+async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'harness-opencode-usage-'))
+  try {
+    await run(root)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+function open(file: string): DatabaseSync {
+  const database = new DatabaseSync(file)
+  database.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF')
+  return database
+}
+
+function createLegacy(database: DatabaseSync): void {
+  database.exec(
+    `CREATE TABLE message (
+       id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL,
+       data TEXT NOT NULL)`,
+  )
+}
+
+/** The columns of OpenCode 2.x's table that the history reader uses too. */
+function createCurrent(database: DatabaseSync): void {
+  database.exec(
+    `CREATE TABLE session_message (
+       id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+       time_created INTEGER NOT NULL, data TEXT NOT NULL)`,
+  )
+}
+
+async function costs(file: string) {
+  return (await readOpenCodeUsageHistory(file)).map((record) => [
+    record.sessionId,
+    record.model,
+    Number(record.tokens.providerReportedCostUsd.toFixed(4)),
+  ])
+}
+
+/** A reply as 2.x saves it: the model is an object and the kind is a column of the row. */
+function currentMessage(cost: number): string {
+  return JSON.stringify({
+    agent: 'build',
+    model: { id: 'model-2', providerID: 'openrouter' },
+    content: [],
+    cost,
+    tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 2 } },
+  })
+}
 
 function message(cost: number): string {
   return JSON.stringify({

@@ -25,7 +25,7 @@ import {
 } from '@harness/proc'
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
-import { optionFor, type PermissionOption } from './approvals.js'
+import { askedFor, optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
 import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import { Streamer } from './events.js'
@@ -162,6 +162,13 @@ type AcpLaunchSpec = Pick<
 /** What a session started without a prompt says about the agent. */
 export type AcpSessionProbe = { signedIn: boolean; models: Model[] }
 
+/**
+ * How long a starting agent may say nothing before it counts as stuck. The first answer is only
+ * the program's own start, which took 36 s on a busy PC; opening a chat also starts its tools.
+ */
+const INITIALIZE_QUIET_MS = 60_000
+const SESSION_QUIET_MS = 120_000
+
 /** Longest wait for an agent to start and open a probe session. */
 const PROBE_TIMEOUT_MS = 30_000
 /**
@@ -273,6 +280,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
+  /** Goes up with every dispose, so a launch that was still waiting sees that it was given up. */
+  #generation = 0
+  /** Called for everything the agent sends while a start waits for its answer (`#answered`). */
+  #heard: (() => void) | undefined
   #preparing: AbortController | undefined
   #rpc: AcpRpc | undefined
   #initialize: InitializeResult | undefined
@@ -360,28 +371,27 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#effort = options.effort
     const rpc = await this.#connect(workspacePath, options.model)
 
-    const session = await rpc
-      .request(
+    const session = await this.#answered(
+      rpc.request(
         'session/new',
         {
           cwd: workspacePath,
           mcpServers: this.#sessionMcpServers(),
         },
         { result: NewSessionResultSchema },
-      )
-      .catch((cause) => {
-        // Agents report an expired or missing login as a bare protocol error.
-        // Passing that through gives the user two words and no way forward, so
-        // it becomes the one instruction that actually fixes it.
-        if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
-        throw cause
-      })
+      ),
+      SESSION_QUIET_MS,
+    ).catch((cause) => {
+      // Agents report an expired or missing login as a bare protocol error.
+      // Passing that through gives the user two words and no way forward, so
+      // it becomes the one instruction that actually fixes it.
+      if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
+      throw cause
+    })
     if (!session.sessionId) throw new Error(`${this.#spec.name} started no session`)
     this.#sessionId = session.sessionId
     this.#recordConfigOptions(session)
-    await this.#selectSessionModel(options.model)
-    await this.#selectSessionEffort(options.effort)
-    await this.#selectSessionMode(this.#approval)
+    await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
 
     return {
       id: `acp-${this.#spec.id}-${session.sessionId}`,
@@ -408,17 +418,18 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       await this.dispose()
       throw new Error(`${this.#spec.name} does not support session resume`)
     }
-    const loaded = await rpc.request('session/load', {
-      sessionId,
-      cwd: workspacePath,
-      mcpServers: this.#sessionMcpServers(),
-    })
+    const loaded = await this.#answered(
+      rpc.request('session/load', {
+        sessionId,
+        cwd: workspacePath,
+        mcpServers: this.#sessionMcpServers(),
+      }),
+      SESSION_QUIET_MS,
+    )
     this.#sessionId = sessionId
     const reloaded = NewSessionResultSchema.safeParse(loaded ?? {})
     this.#recordConfigOptions(reloaded.success ? reloaded.data : undefined)
-    await this.#selectSessionModel(options.model)
-    await this.#selectSessionEffort(options.effort)
-    await this.#selectSessionMode(this.#approval)
+    await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
     return {
       id: `acp-${this.#spec.id}-${sessionId}`,
       provider: this.#provider,
@@ -494,7 +505,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // the persisted turns of the process it replaced — a bare counter reset
     // to zero on every construction and merged two different turns' items.
     const turnId = `${threadId}-turn-${++this.#turnCounter}-${crypto.randomUUID().slice(0, 8)}`
-    const streamer = new Streamer(turnId, this.#workspacePath)
+    const streamer = new Streamer(turnId)
     this.#streamer = streamer
     this.#activeTurn = { threadId, turnId }
 
@@ -688,6 +699,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   dispose(): Promise<void> {
+    this.#generation += 1
     this.#preparing?.abort()
     this.#preparing = undefined
     this.#clearTurn()
@@ -737,20 +749,24 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     const sessionId = this.#sessionId!
     const previous = this.#rpc
+    const generation = this.#generation
     this.#relaunching = true
     this.#rpc = undefined
     this.#sessionId = undefined
     try {
       await previous?.dispose()
       this.#settings = next
-      const rpc = await this.#connect(this.#workspacePath, next.model)
+      const rpc = await this.#connect(this.#workspacePath, next.model, generation)
       if (!this.#loadSession)
         throw new Error(`${this.#spec.name} no longer supports session resume`)
-      await rpc.request('session/load', {
-        sessionId,
-        cwd: this.#workspacePath,
-        mcpServers: this.#sessionMcpServers(),
-      })
+      await this.#answered(
+        rpc.request('session/load', {
+          sessionId,
+          cwd: this.#workspacePath,
+          mcpServers: this.#sessionMcpServers(),
+        }),
+        SESSION_QUIET_MS,
+      )
       this.#sessionId = sessionId
       this.#model = next.model
     } catch (error) {
@@ -763,7 +779,11 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
   }
 
-  async #connect(workspacePath: string, model: string | undefined): Promise<AcpRpc> {
+  async #connect(
+    workspacePath: string,
+    model: string | undefined,
+    generation = this.#generation,
+  ): Promise<AcpRpc> {
     this.#workspacePath = workspacePath
     const args = this.#argsFor
       ? this.#argsFor(this.#settings)
@@ -773,6 +793,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // A second connect (retry after a failed resume, say) must not orphan the
     // agent process the first one spawned.
     await this.#rpc?.dispose()
+    // Ending the process before can take seconds. After a dispose nothing would end this one.
+    if (generation !== this.#generation) {
+      throw new Error(`${this.#spec.name} stopped while it was starting.`)
+    }
     const rpc = new StdioJsonRpc(
       this.#spawn(this.#spec.command, args, {
         cwd: workspacePath,
@@ -801,16 +825,25 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     )
     this.#rpc = rpc
     rpc.onStderr((text) => this.emit('log', text.trimEnd()))
-    rpc.onNotification((method, params) => this.#onNotification(method, params))
-    rpc.onServerRequest((method, params, respond) => this.#onRequest(method, params, respond))
-    const init = await rpc.request(
-      'initialize',
-      {
-        protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-        clientInfo: { name: 'tastecode', version: '0.0.0' },
-      },
-      { result: InitializeResultSchema },
+    rpc.onNotification((method, params) => {
+      this.#heard?.()
+      this.#onNotification(method, params)
+    })
+    rpc.onServerRequest((method, params, respond) => {
+      this.#heard?.()
+      this.#onRequest(method, params, respond)
+    })
+    const init = await this.#answered(
+      rpc.request(
+        'initialize',
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+          clientInfo: { name: 'tastecode', version: '0.0.0' },
+        },
+        { result: InitializeResultSchema },
+      ),
+      INITIALIZE_QUIET_MS,
     )
     this.#initialize = init
     if (init.protocolVersion !== undefined && init.protocolVersion !== PROTOCOL_VERSION) {
@@ -833,6 +866,34 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#images = init.agentCapabilities?.promptCapabilities?.image ?? false
     this.#loadSession = init.agentCapabilities?.loadSession ?? false
     return rpc
+  }
+
+  /**
+   * What a start waits for. An agent that said nothing at all for `quietMs` is not going to
+   * answer any more: its process ends and the chat says so, where it would otherwise connect
+   * for ever and keep every later prompt waiting. Whatever the agent sends meanwhile, such as
+   * a long chat it replays, gives it the full time again.
+   */
+  async #answered<T>(answer: Promise<T>, quietMs: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stuck = false
+    const quiet = new Promise<never>((_, reject) => {
+      this.#heard = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          stuck = true
+          reject(new Error(`${this.#spec.name} did not answer in time. Try again.`))
+        }, quietMs)
+      }
+    })
+    this.#heard?.()
+    try {
+      return await Promise.race([answer, quiet])
+    } finally {
+      clearTimeout(timer)
+      this.#heard = undefined
+      if (stuck) await this.dispose()
+    }
   }
 
   /**
@@ -868,6 +929,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     const modeOption = data ? modeConfigOption(data) : undefined
     this.#modeConfigId = modeOption?.id
     this.#modeValues = configOptionValues(modeOption)
+  }
+
+  async #selectStartSettings(options: AcpStartOptions): Promise<void> {
+    await this.#selectSessionModel(options.model)
+    await this.#selectSessionEffort(options.effort)
+    await this.#selectSessionMode(this.#approval)
   }
 
   async #selectSessionModel(model: string | undefined): Promise<void> {
@@ -974,7 +1041,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       respond({ outcome: { outcome: 'cancelled' } })
       return
     }
-    const call = request.toolCall ?? {}
+    let call = request.toolCall ?? {}
     // Never replace a pending responder: two requests sharing a tool call id,
     // or arriving without one in the same millisecond, left the first one
     // unanswered and the agent blocked on it.
@@ -986,14 +1053,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
     // This is the only place a permissioned call is described. Its completion
     // update carries neither kind nor title, so record them now or the finished
-    // command shows up as an anonymous "tool". A proposed edit is kept too, and
-    // reaches the turn diff only if the call completes.
+    // command shows up as an anonymous "tool". A proposed edit is kept too: its
+    // completion often no longer says what it changed.
     if (call.toolCallId) {
-      this.#streamer?.note(call.toolCallId, {
-        ...(call.kind ? { kind: call.kind } : {}),
-        ...(call.title ? { title: call.title } : {}),
-        ...(call.content ? { content: call.content } : {}),
-      })
+      // The request may name only what changed since the call started, so what an
+      // earlier frame said of the call says what is asked here too.
+      call = { ...call, ...this.#streamer.note(call.toolCallId, call) }
     }
 
     const auto = this.#autoDecision(call)
@@ -1011,21 +1076,17 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#optionsById.set(id, options)
     this.#callsById.set(id, call)
 
-    // Deletes and moves are file work, not commands — typing them as
-    // 'command' rendered an approval card with an empty command field.
-    const kind =
-      call.kind === 'execute'
-        ? ('command' as const)
-        : call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move'
-          ? ('file_change' as const)
-          : ('command' as const)
+    // Deletes and moves are file work, not commands. Everything else (a fetch, an MCP
+    // tool, a read) is asked as a command, and a card reads that kind's text from
+    // `command` alone: in `path` it stayed empty and nobody saw what they allowed.
+    const asked = askedFor(call)
     this.emit('event', {
       type: 'approval.requested',
       request: {
         id,
-        kind,
-        // The title is what the agent says it wants to do, shown verbatim.
-        ...(call.kind === 'execute' ? { command: call.title } : { path: call.title }),
+        ...(call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move'
+          ? { kind: 'file_change' as const, path: asked }
+          : { kind: 'command' as const, command: asked }),
         createdAt: Date.now(),
       },
     })

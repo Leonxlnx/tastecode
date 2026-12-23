@@ -46,6 +46,13 @@ describe('where pictures were saved', () => {
     ])
   })
 
+  it('a picture another app kept inside the message is drawn from there', () => {
+    const picture = 'data:image/png;base64,iVBOR/w0KGgo='
+    expect(
+      userParts({ text: 'look', attachments: [picture, 'data:application/pdf;base64,JVBE/Ri0='] }),
+    ).toEqual([{ image: 'Image', thumb: picture }, { file: 'File' }, { text: 'look' }])
+  })
+
   it('a message shown as it was sent takes the paths in order, its previews kept', () => {
     const shown = [
       { text: 'before ' },

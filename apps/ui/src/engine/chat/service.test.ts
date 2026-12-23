@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // protocol, so what these tests feed the engine is what the server could send.
 import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
-import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
+import { PASSED_ON_PREFIX, type DomainEvent, type MethodName, type ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
@@ -682,6 +682,159 @@ describe('chat.open', () => {
     expect(whole?.items[2]).toBe(first?.items[0])
   })
 
+  it('reads a step whole when its row is opened, once', async () => {
+    const step = (words: string, shortened?: { text: number }) => ({
+      id: 'step',
+      turnId: 't1',
+      type: 'command' as const,
+      status: 'completed' as const,
+      command: 'pnpm test',
+      text: words,
+      createdAt: 1001,
+      ...(shortened ? { shortened } : {}),
+    })
+    const { service, of, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          {
+            seq: 2,
+            event: {
+              type: 'item.completed',
+              item: step('first\n… 9 more characters …\nlast', { text: 21 }),
+            },
+          },
+          { seq: 3, event: { type: 'turn.completed', turnId: 't1', status: 'completed' } },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 3 },
+      }),
+      'thread.item': () => ({ item: step('first\nthe middle\nlast') }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items[0]).toMatchObject({ id: 'step', more: true })
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    await wait()
+    expect(asked('thread.item')).toEqual([{ threadId: 'th-1', itemId: 'step' }])
+    const [event] = of('chat.events').at(-1)!.events
+    expect(event).toMatchObject({ item: { id: 'step', output: 'first\nthe middle\nlast' } })
+    expect(event).not.toHaveProperty('item.more')
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    await wait()
+    expect(asked('thread.item')).toHaveLength(1)
+  })
+
+  it('reads a chat that goes on in its own app only while something shows it', async () => {
+    const answer = (seq: number, text: string) => ({
+      seq,
+      event: {
+        type: 'item.completed',
+        item: {
+          id: `a${seq}`,
+          turnId: 't1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text,
+          createdAt: 1000 + seq,
+        },
+      },
+    })
+    const log: unknown[] = [{ seq: 1, event: started() }, answer(2, 'One')]
+    const { service, transport, of, asked } = engine({
+      'thread.history': (params: { afterSeq?: number }) =>
+        params.afterSeq === undefined
+          ? {
+              events: [...log],
+              running: false,
+              runningElsewhere: true,
+              page: { olderCursor: null, snapshotSeq: log.length },
+            }
+          : { events: log.slice(params.afterSeq), running: false, runningElsewhere: true },
+    })
+    const grew = () => transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    log.push(answer(3, 'Two'))
+    grew()
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    for (let seq = 4; seq < 9; seq += 1) {
+      log.push(answer(seq, `Part ${seq}`))
+      grew()
+      await wait(3_000)
+    }
+    expect(asked('thread.history')).toHaveLength(2)
+
+    // Looked at again: what it missed, in one read.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(3)
+    expect(asked('thread.history').at(-1)).toEqual({ threadId: 'th-1', afterSeq: 3 })
+    const added = of('chat.events').at(-1)!.events
+    expect(added.filter((event) => 'item' in event && event.item.kind === 'text')).toHaveLength(5)
+    // Nothing new since: coming back to it reads nothing.
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(3)
+  })
+
+  it('reads a chat whole when events came on top of what it missed unseen', async () => {
+    const { service, transport, asked } = engine({
+      'thread.history': (params: { afterSeq?: number }) => ({
+        events: params.afterSeq === undefined ? [{ seq: 1, event: started() }] : [],
+        running: false,
+        ...(params.afterSeq === undefined ? { page: { olderCursor: null, snapshotSeq: 1 } } : {}),
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 9,
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+    })
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    await wait()
+    // Rows 2 to 8 are not here, and a read of what is after 9 would not bring them.
+    expect(asked('thread.history').at(-1)).toMatchObject({ page: {} })
+  })
+
+  it('reads a chat again that changed while it was being read', async () => {
+    let answer: (() => void) | undefined
+    const { service, transport, asked } = engine({
+      'thread.history': async (params: { afterSeq?: number }) => {
+        if (params.afterSeq !== undefined) return { events: [], running: false }
+        await new Promise<void>((resolve) => (answer = resolve))
+        return {
+          events: [{ seq: 1, event: started() }],
+          running: false,
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(1)
+    answer!()
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+    expect(asked('thread.history').at(-1)).toEqual({ threadId: 'th-1', afterSeq: 1 })
+  })
+
   it('says a chat the server does not have is missing', async () => {
     const { service, of } = engine()
     await wait()
@@ -764,6 +917,49 @@ describe('chat.send', () => {
     })
     await wait()
     expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
+  })
+
+  it('marks what another agent wrote, so the server takes it for no wish of the user', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Codex checked your changes.', passedOn: true }],
+      setup,
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    expect(asked('thread.sendTurn')).toMatchObject([
+      {
+        text: 'Codex checked your changes.',
+        clientSubmissionId: expect.stringMatching(new RegExp(`^${PASSED_ON_PREFIX}.`)),
+      },
+    ])
+  })
+
+  it('keeps the text of a pasted file apart from your words, whatever fences it holds', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Read this' }, { file: { name: 'notes.md', text: '```\ncode\n```' } }],
+      setup,
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    expect(asked('thread.sendTurn')).toMatchObject([
+      {
+        text: 'Read this\n\nAttached files:\n- notes.md, its text:\n````\n```\ncode\n```\n````',
+      },
+    ])
   })
 
   it('asks for a plan turn in plan mode, and for an ordinary one out of it', async () => {
@@ -1910,6 +2106,93 @@ describe('a chat the window let go of', () => {
     await wait()
     expect(asked('thread.history')).toHaveLength(1)
   })
+
+  it('is kept while a step of it is being read whole', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          {
+            seq: 2,
+            event: {
+              type: 'item.completed',
+              item: {
+                id: 'step',
+                turnId: 't1',
+                type: 'command',
+                status: 'completed',
+                command: 'pnpm test',
+                text: 'first\n… 9 more characters …\nlast',
+                shortened: { text: 21 },
+                createdAt: 1001,
+              },
+            },
+          },
+          { seq: 3, event: { type: 'turn.completed', turnId: 't1', status: 'completed' } },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 3 },
+      }),
+      'thread.item': () => new Promise(() => {}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    service.handle({ type: 'chat.close', chat: 'th-1' })
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.item')).toHaveLength(1)
+    expect(asked('thread.history')).toHaveLength(1)
+  })
+
+  it('is kept until the server has answered a Stop pressed in it', async () => {
+    let refuse: () => void = () => {}
+    const { service, asked, of, transport } = engine({
+      'thread.history': paged(1),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't9' }),
+      'thread.interrupt': () =>
+        new Promise((_, reject) => (refuse = () => reject(new Error('The agent is gone.')))),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'on its way' }],
+      setup: { agent: 'codex', model: '', effort: '', tier: '', mode: 'ask' },
+      cwd: '',
+    })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.interrupt')).toHaveLength(1)
+    // The server has the message; its turn has not started.
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 20,
+      event: {
+        type: 'item.completed',
+        item: {
+          id: turn!.clientSubmissionId,
+          turnId: 't9',
+          type: 'message',
+          role: 'user',
+          status: 'completed',
+          text: 'on its way',
+          createdAt: 1002,
+        },
+      },
+    })
+    service.handle({ type: 'chat.close', chat: 'th-1' })
+    refuse()
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(1)
+    expect(JSON.stringify(of('chat.history').at(-1))).toContain('The agent is gone.')
+  })
 })
 
 describe('what else the window asks', () => {
@@ -2450,12 +2733,13 @@ describe('a message on its way before its turn starts', () => {
     expect(stateOf(of, 'th-1')).toBe('idle')
   })
 
-  it('keeps a Stop pressed meanwhile and sends it once the server has the message', async () => {
+  it('sends a Stop pressed meanwhile right behind the message, once', async () => {
     const { service, asked, take, of, transport } = await slow()
     service.handle({ type: 'chat.stop', chat: 'th-1' })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
-    // Sent now, it could reach the server before the message and find nothing to stop.
-    expect(asked('thread.interrupt')).toEqual([])
+    // The agent may never answer the message: the server ends it for the Stop.
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
     // At rest from the click, also once the turn it stops has started.
     expect(stateOf(of, 'th-1')).toBe('idle')
     transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
@@ -2464,6 +2748,34 @@ describe('a message on its way before its turn starts', () => {
     take()
     await wait()
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('keeps a Stop until the message has gone out, so it cannot overtake it', async () => {
+    let made: () => void = () => {}
+    const { service, asked, transport } = engine({
+      'thread.changeProvider': () => new Promise((resolve) => (made = () => resolve({}))),
+      'thread.sendTurn': () => new Promise(() => {}),
+      'thread.interrupt': () => ({}),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { agent: 'claude-code' } })
+    const moving = { ...setup, agent: 'claude-code' }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'go' }], setup: moving })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.changeProvider')).toHaveLength(1)
+    expect(asked('thread.interrupt')).toEqual([])
+
+    made()
+    await wait()
+    const order = transport.requests
+      .map((request) => request.method)
+      .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
+    expect(order).toEqual(['thread.sendTurn', 'thread.interrupt'])
   })
 
   it('shows the turn running again when the kept Stop is refused', async () => {
@@ -2514,6 +2826,78 @@ describe('a message on its way before its turn starts', () => {
     service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'y' }], setup })
     await wait()
     expect(asked('thread.sendTurn')).toHaveLength(2)
-    expect(asked('thread.interrupt')).toEqual([])
+    // It went with the first message; the second one runs.
+    expect(asked('thread.interrupt')).toHaveLength(1)
+  })
+
+  /** A chat whose agent answers each message when told: `answer[0]` is the first one's. */
+  async function answering() {
+    const answer: Array<{ take: () => void; refuse: () => void }> = []
+    const run = engine({
+      'thread.sendTurn': () =>
+        new Promise((resolve, reject) => {
+          const turnId = `t${String(answer.length + 1)}`
+          answer.push({
+            take: () => resolve({ queued: false, turnId }),
+            refuse: () => reject(new Error('it was stopped before the agent answered.')),
+          })
+        }),
+      'thread.interrupt': () => ({}),
+    })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const send = (text: string) =>
+      run.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text }], setup })
+    const stop = () => run.service.handle({ type: 'chat.stop', chat: 'th-1' })
+    const calls = () =>
+      run.transport.requests
+        .map((request) => request.method)
+        .filter((method) => method === 'thread.sendTurn' || method === 'thread.interrupt')
+    return { ...run, answer, send, stop, calls }
+  }
+
+  it('does not stop a message written after the Stop of one the agent never answered', async () => {
+    const { of, answer, send, stop, calls } = await answering()
+    send('never answered')
+    await wait()
+    stop()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    // The server takes a while to end the agent; the next message waits for that.
+    send('the next one')
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    expect(calls()).toEqual(['thread.sendTurn', 'thread.interrupt'])
+
+    answer[0]!.refuse()
+    await wait()
+    expect(calls()).toEqual(['thread.sendTurn', 'thread.interrupt', 'thread.sendTurn'])
+    answer[1]!.take()
+    await wait(FLUSH_MS)
+    expect(calls()).toEqual(['thread.sendTurn', 'thread.interrupt', 'thread.sendTurn'])
+    expect(stateOf(of, 'th-1')).toBe('running')
+  })
+
+  it('stops every message that was on its way when Stop was pressed', async () => {
+    const { of, answer, send, stop, calls } = await answering()
+    send('one')
+    send('two')
+    await wait()
+    stop()
+    await wait()
+    answer[0]!.take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    answer[1]!.take()
+    await wait()
+    expect(calls()).toEqual([
+      'thread.sendTurn',
+      'thread.interrupt',
+      'thread.sendTurn',
+      'thread.interrupt',
+    ])
+    expect(stateOf(of, 'th-1')).toBe('idle')
   })
 })

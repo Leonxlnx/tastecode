@@ -54,6 +54,12 @@ export type ProviderLiveSession = {
 }
 
 export type ProviderHistorySource = {
+  /**
+   * The provider saves no times for its messages: those of `read()` only give their order.
+   * The server then finds the turns it ran itself by their order and words, and dates the
+   * others itself.
+   */
+  timesEstimated?: true
   /** Sources that ignore `options` keep working; they only re-read more. */
   list(options?: ProviderHistoryListOptions): Promise<ProviderHistorySession[]>
   /** Resolve older adapter thread IDs to the native saved-session identity. */

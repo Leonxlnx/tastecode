@@ -19,6 +19,7 @@ import {
   parseProjectsListResult,
 } from './transport-validation.js'
 import { parseProvidersListResult } from './transport-startup-validation.js'
+import { RUN_GROUP_MAX_RUNS } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const RequestFrameSchema = z.object({ id: z.string() })
@@ -227,6 +228,55 @@ describe('Transport', () => {
     expect(userFrames(socket)).toHaveLength(0)
     transport.close()
   })
+
+  const start = { provider: 'codex', workspacePath: '/repo' } as const
+  const group = { projectPath: '/repo', prompt: 'Go' }
+  const run = { groupId: 'group', threadId: 'thread' }
+  const checkouts: Array<[string, number, (transport: Transport) => Promise<unknown>]> = [
+    ['a private chat', 1, (to) => to.request('thread.start', { ...start, isolate: true })],
+    ['a chat on a branch', 1, (to) => to.request('thread.start', { ...start, baseRef: 'next' })],
+    [
+      'a switch of branches',
+      1,
+      (to) => to.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
+    ],
+    ['a removal', 1, (to) => to.request('thread.discardWorktree', { threadId: 'thread' })],
+    ['a removed run', 1, (to) => to.request('runGroups.removeCheckout', run)],
+    [
+      'three runs, made one after another',
+      3,
+      (to) => {
+        const runs = Array.from({ length: 3 }, () => ({ provider: 'codex' }) as const)
+        return to.request('runGroups.start', { ...group, runs })
+      },
+    ],
+    [
+      'a Keep, which removes every run',
+      RUN_GROUP_MAX_RUNS,
+      (to) => to.request('runGroups.keep', run),
+    ],
+  ]
+  it.each(checkouts)(
+    'waits for git to write or delete whole checkouts: %s',
+    async (_name, count, request) => {
+      const transport = new Transport('ws://127.0.0.1:4311')
+      transport.connect()
+      const socket = FakeSocket.instances.at(-1)!
+      socket.open()
+      // The server is there and answers everything else: only the checkouts take their time.
+      const handshake = RequestFrameSchema.parse(JSON.parse(socket.sent[0]!))
+      socket.onmessage?.({ data: JSON.stringify({ id: handshake.id, result: {} }) })
+      const givenUp = vi.fn()
+      void request(transport).catch(givenUp)
+
+      // The server gives git ten minutes for each.
+      await vi.advanceTimersByTimeAsync(count * 10 * 60_000)
+      expect(givenUp).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(count * TRANSPORT_LIMITS.checkoutTimeoutMs)
+      expect(givenUp).toHaveBeenCalledTimes(1)
+      transport.close()
+    },
+  )
 
   it('marks a sent mutation as uncertain after its deadline and never repeats it', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')

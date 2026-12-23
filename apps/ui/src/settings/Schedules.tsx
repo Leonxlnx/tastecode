@@ -37,7 +37,7 @@ import { PlusIcon, RunningIcon } from '../icons'
 import { ModelPicker } from '../ModelPicker'
 import { modelById, modelKey, defaultModel, parseModelKey } from '../models'
 import { ChevronIcon } from '../pages/NavIcons'
-import { PERMISSIONS } from '../places'
+import { folderName, PERMISSIONS } from '../places'
 import { Field, Heading, Segments } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
 import '../styles/features/schedules.css'
@@ -412,7 +412,11 @@ function ScheduleForm({
       <label className="yl-np__field">
         <span className="yl-np__label">Project</span>
         <select className="yl-np__input" value={cwd} onChange={(e) => setCwd(e.target.value)}>
-          {projects.length === 0 && <option value="">Open a project first</option>}
+          {projects.length === 0 && cwd === '' && <option value="">Open a project first</option>}
+          {/* Without its own row the list would show another project than the one saved. */}
+          {cwd !== '' && !projects.some((one) => one.id === cwd) && (
+            <option value={cwd}>{folderName(cwd)} (removed)</option>
+          )}
           {projects.map((one) => (
             <option key={one.id} value={one.id}>
               {one.name}

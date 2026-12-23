@@ -1150,6 +1150,8 @@ export function ChatView({
       className="yl-thread"
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || e.defaultPrevented || !working) return
+        // Escape that drops a half-typed word of an input method doesn't stop the agent.
+        if (e.nativeEvent.isComposing) return
         if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
         e.preventDefault()
         stopChat(id)
