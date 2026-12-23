@@ -891,7 +891,21 @@ button.f-home__act[data-fill]:hover {
   white-space: normal;
 }
 
-.f-home__facts {
+/* The ways to begin: their signs in one column, their names in the next, and the line under the
+   first of them in that one too. */
+.f-home__quiet .f-home__sign {
+  --f-sign: calc(var(--f-first) * 0.71);
+  width: var(--f-sign);
+  height: var(--f-sign);
+  margin-right: calc(var(--f-first) * 0.34);
+}
+
+.f-home__row:not([data-first]) .f-home__sign {
+  height: 0.95em;
+  vertical-align: -0.12em;
+}
+
+.f-home__row[data-first]:has(.f-home__sign) > .f-home__facts {
   margin-left: calc(var(--f-first) * 1.05);
 }
 
