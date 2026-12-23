@@ -129,6 +129,68 @@ describe('a change', () => {
   })
 })
 
+describe('leaving it for something else', () => {
+  const on = (app: Awaited<ReturnType<typeof open>>) => app.themesView().current.dark.id
+
+  it('closes it at once when nothing waits to be saved', async () => {
+    const app = await open()
+    app.leaveEditor(() => void app.chooseTheme('pines'))
+    await vi.waitFor(() => expect(on(app)).toBe('pines'))
+    expect(app.editorView()).toBeUndefined()
+    // Without an editor it is simply done.
+    app.leaveEditor(() => void app.chooseTheme('pixel'))
+    await vi.waitFor(() => expect(on(app)).toBe('pixel'))
+  })
+
+  it('asks while changes wait, and goes on with what the person says', async () => {
+    const app = await open()
+    app.accent('#ff8800')
+    const then = vi.fn(() => void app.chooseTheme('pines'))
+    app.leaveEditor(then)
+    expect(app.editorView()).toMatchObject({ leaving: true, dirty: true })
+    app.stayInEditor()
+    expect(app.editorView()).toMatchObject({ leaving: false, dirty: true })
+    app.leaveEditor(then)
+    expect(then).not.toHaveBeenCalled()
+    await app.finishLeaving(true)
+    expect(then).toHaveBeenCalledTimes(1)
+    expect(app.editorView()).toBeUndefined()
+    await vi.waitFor(() => expect(on(app)).toBe('pines'))
+    expect(fileOf(server().list().themes[0]!.source)).toMatchObject({ accent: '#ff8800' })
+  })
+
+  it('throws them away when told to, a new theme with them', async () => {
+    const app = await open('pixel', { saved: false })
+    app.leaveEditor(() => void app.chooseTheme('pines'))
+    await app.finishLeaving(false)
+    await vi.waitFor(() => expect(on(app)).toBe('pines'))
+    expect(server().list().themes).toEqual([])
+  })
+
+  it('asks no more once the changes are saved or taken back', async () => {
+    const app = await open()
+    const then = vi.fn()
+    app.accent('#ff8800')
+    app.leaveEditor(then)
+    await app.saveEditor()
+    expect(app.editorView()).toMatchObject({ leaving: false, dirty: false })
+    app.accent('#00ff88')
+    expect(app.editorView()).toMatchObject({ leaving: false, dirty: true })
+    expect(then).not.toHaveBeenCalled()
+  })
+
+  it('stays open, and says why, when they could not be saved', async () => {
+    const app = await open()
+    const then = vi.fn()
+    app.accent('#ff8800')
+    app.leaveEditor(then)
+    line.host!.request.mockImplementationOnce(async () => ({ error: 'The disk is full.' }))
+    await app.finishLeaving(true)
+    expect(app.editorView()).toMatchObject({ failed: 'The disk is full.', leaving: true })
+    expect(then).not.toHaveBeenCalled()
+  })
+})
+
 describe('light and dark', () => {
   it('makes the look that is missing, shows it, and gives back what the person had', async () => {
     const app = await open()

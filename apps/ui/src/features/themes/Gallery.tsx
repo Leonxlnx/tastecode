@@ -8,8 +8,8 @@ import { useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, TrashIcon } from '../../icons'
 import { Heading, Segments } from '../../Settings'
-import { setThemeChoice, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
-import { editable, editTheme, makeOwnTheme } from './editor'
+import { setThemeChoice, shownLook, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
+import { editable, editorView, editTheme, leaveEditor, makeOwnTheme } from './editor'
 import {
   chooseTheme,
   isBuiltInTheme,
@@ -21,7 +21,7 @@ import {
 } from './index'
 import { openThemeFile } from './open'
 import { problemSentence } from './problems'
-import { faultsOf } from './store'
+import { faultsOf, themesView } from './store'
 import { pictureLook, ThemePicture } from './ThemePicture'
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -40,11 +40,16 @@ export function Gallery() {
     setFailed(undefined)
     what().catch((error: unknown) => setFailed(words(error)))
   }
-  const make = (from: Theme) => {
-    if (busy) return
-    setBusy(true)
-    run(() => makeOwnTheme(from).finally(() => setBusy(false)))
-  }
+  /** The same with a theme that is edited beside this page: it is left first, and what was asked
+      for does not happen while the person goes on with it. */
+  const turnTo = (what: () => Promise<unknown>) => leaveEditor(() => run(what))
+  /** A copy of `from`, or of what is on by then: a new theme that is edited may not stay. */
+  const make = (from?: Theme) =>
+    turnTo(async () => {
+      if (busy) return
+      setBusy(true)
+      await makeOwnTheme(from ?? themesView().current[shownLook()]).finally(() => setBusy(false))
+    })
 
   /** The person's own: those with the look on the page before those without. */
   const own = themes
@@ -85,8 +90,14 @@ export function Gallery() {
           look={pictureLook(theme, shown)}
           on={theme.id === current.id}
           mark={markOf(theme)}
-          onUse={(from) => run(() => chooseTheme(theme.id, { show: true, smooth: true, from }))}
-          onEdit={() => run(() => editTheme(theme))}
+          onUse={(from) => {
+            // The one that is edited is on already.
+            if (editorView()?.id === theme.id) return
+            turnTo(() => chooseTheme(theme.id, { show: true, smooth: true, from }))
+          }}
+          onEdit={() => {
+            if (editorView()?.id !== theme.id) turnTo(() => editTheme(theme))
+          }}
           onCopy={available ? () => make(theme) : undefined}
           onOpen={(file) => run(() => openThemeFile(theme, file))}
           onDelete={() => run(() => takeThemeAway(theme))}
@@ -100,12 +111,7 @@ export function Gallery() {
       <Heading title="Theme">
         <span className="yl-themes__do">
           {available && (
-            <button
-              type="button"
-              className="yl-set__btn"
-              disabled={busy}
-              onClick={() => make(current)}
-            >
+            <button type="button" className="yl-set__btn" disabled={busy} onClick={() => make()}>
               Make your own
             </button>
           )}

@@ -156,6 +156,26 @@ describe('the gallery', () => {
     act(() => app.closeEditor())
   })
 
+  it('puts another theme on while one is edited, and asks first when that has changes', async () => {
+    const app = await open([{ ...night, name: 'Harbour' }])
+    const on = () => app.themesView().current.dark.id
+    await act(async () => app.editTheme((await app.themeById('harbour'))!))
+    await press(tile('Pixel'))
+    expect(app.editorView()).toBeUndefined()
+    expect(on()).toBe('pixel')
+    await act(async () => app.editTheme((await app.themeById('harbour'))!))
+    act(() => app.change((step) => ({ file: { ...step.file, accent: '#ff8800' } })))
+    // The one that is edited is on already.
+    await press(tile('Harbour'))
+    expect(app.editorView()).toMatchObject({ id: 'harbour', leaving: false })
+    await press(tile('Pines'))
+    expect(app.editorView()).toMatchObject({ id: 'harbour', leaving: true })
+    expect(on()).toBe('harbour')
+    await act(() => app.finishLeaving(false))
+    expect(app.editorView()).toBeUndefined()
+    expect(on()).toBe('pines')
+  })
+
   it('marks the look that is on the page while a theme is edited, and the choice again after it', async () => {
     const app = await open()
     await press(tile('Pixel'))
