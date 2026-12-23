@@ -444,7 +444,10 @@ export function NewDesign() {
   useEffect(() => {
     if (!peek) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !peekBusy()) hidePeek()
+      if (e.key !== 'Escape' || peekBusy()) return
+      // Spent on the sidebar: it stops no agent (ChatView).
+      e.preventDefault()
+      hidePeek()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -1142,7 +1145,12 @@ export function NewDesign() {
           <ChatList
             selected={chat}
             folderOver={folderDrop.over}
-            onSelect={(id, another) => (another ? inTab(`chat:${id}`) : go(`chat:${id}`))}
+            onSelect={(id, another) => {
+              if (another) inTab(`chat:${id}`)
+              else go(`chat:${id}`)
+              // Into its box, as from the palette: typing, Escape and Ctrl+F are the chat's.
+              focusShown(shownChatBox)
+            }}
             onNewChat={(project, another) => {
               void chooseProject(project)
               if (another) inTab('new-chat')

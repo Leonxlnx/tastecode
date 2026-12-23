@@ -36,6 +36,7 @@ import {
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
+import { typesText } from '../pages/focusReturn'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
@@ -711,8 +712,10 @@ export function ChatView({
       if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) || e.key.toLowerCase() !== 'f') return
       const box = scroller.current
       if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      // From the sidebar and the tabs too: the row just clicked to open this chat has the focus.
       const focus = document.activeElement
-      if (focus && focus !== document.body && !focus.closest('.nd-main')) return
+      if (focus && !focus.closest('.nd-main') && (focus.closest(OWN_FIND) || typesText(focus)))
+        return
       e.preventDefault()
       setFinding(true)
       box.closest('.yl-thread')?.querySelector<HTMLInputElement>('.yl-find__field')?.select()
@@ -720,6 +723,22 @@ export function ChatView({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
+  // Escape stops the agent from inside the chat (the thread's own onKeyDown) and with the focus
+  // nowhere, as a click into the text leaves it. On the window: what else hears Escape on the
+  // page has had it by then.
+  useEffect(() => {
+    if (!working) return
+    const onKey = (e: KeyboardEvent) => {
+      const focus = document.activeElement
+      if ((focus && focus !== document.body) || !freeEscape(e)) return
+      const box = scroller.current
+      if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      e.preventDefault()
+      stopChat(id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [id, working])
 
   // Where the view's top is for a step: below the fade at the column's top, where the chat's
   // first message sits when it's scrolled to the top.

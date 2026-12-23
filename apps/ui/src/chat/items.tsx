@@ -31,6 +31,7 @@ import {
   WarningIcon,
 } from '../icons'
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
+import { reachable, shownChatBox } from '../pages/focusReturn'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
@@ -105,6 +106,31 @@ function linesOf(hunks: ChatHunk[]): Line[] {
     }
   })
   return lines
+}
+
+/** A card that asks takes its buttons along once it is answered, and the focus with them if one
+    was pressed: the chat box gets it then, where Escape stops the agent and typing is heard. */
+function useFocusOnward(asking: boolean) {
+  const held = useRef(false)
+  useLayoutEffect(() => {
+    if (!asking) return
+    return () => {
+      if (!held.current) return
+      held.current = false
+      requestAnimationFrame(() => {
+        if (!reachable(document.activeElement))
+          shownChatBox(document)?.focus({ preventScroll: true })
+      })
+    }
+  }, [asking])
+  return {
+    onFocus: () => {
+      held.current = true
+    },
+    onBlur: () => {
+      held.current = false
+    },
+  }
 }
 
 const FIRST_LINES = 60
@@ -360,6 +386,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     if (unread) wholeStep(chat, item.id)
   }, [unread, chat, item.id])
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
+  const onward = useFocusOnward(asking)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
       <div className="yl-tl__paper">
@@ -430,7 +457,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       </div>
       {item.undo && item.state === 'done' && !card && <UndoSetting undo={item.undo} />}
       {card && (
-        <div className="yl-tl__ask" inert={!asking}>
+        <div className="yl-tl__ask" inert={!asking} {...onward}>
           <span className="yl-tl__q">{ASKS[item.tool]}</span>
           <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
             Deny
@@ -1129,6 +1156,7 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
   const done = item.state !== 'open'
+  const onward = useFocusOnward(!done)
   const root = useRef<HTMLElement>(null)
   const height = useRef(0)
   const closing = useRef<Animation | null>(null)
@@ -1214,7 +1242,7 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
     if (quick) send(next)
   }
   return (
-    <section className="yl-q" aria-label="A question from the agent" ref={root}>
+    <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
       <div className="yl-q__card">
         {item.questions.map((one) => (
           <div key={one.question} className="yl-q__one" role="group" aria-label={one.question}>
