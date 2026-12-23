@@ -271,39 +271,29 @@ describe('Find in a turn with thousands of steps', () => {
     )
   })
 
-  it('goes to the message a hit of the palette names, not to one its turn has before it', async () => {
-    const before = steps.slice(0, 100)
-    const after = steps.slice(100, 200)
+  it.each([
+    ['m1', 'The zebra I meant', '2/3'],
+    // There from the start, with rows still to come in above it.
+    ['m2', 'Done, zebra.', '3/3'],
+  ])('goes to the message a hit of the palette names (%s)', async (item, words, place) => {
     await history([
       asked('u1', 'Go'),
       ran('r-first', 'zebra in the first step'),
-      ...before,
+      ...steps.slice(0, 100),
       said('m1', 'The zebra I meant'),
-      ...after,
+      ...steps.slice(100, 200),
       said('m2', 'Done, zebra.'),
       ended(1),
     ])
     await draw()
-    await act(async () => askFind('c1', 'zebra', 'm1', 't1'))
+    await act(async () => askFind('c1', 'zebra', item, 't1'))
     // Frames that take long: more time than it waits for a message that doesn't have the words.
     for (let n = 0; n < 12; n++) {
       await act(async () => void vi.advanceTimersToNextFrame())
       await wait(120)
     }
-    expect(current()?.startContainer.nodeValue).toBe('The zebra I meant')
-    expect(count()).toBe('2/3')
-
-    // One that is there from the start, with rows still to come in above it.
-    await act(async () => $('.yl-find [aria-label="Close"]')!.click())
-    await frames(() => !$('[data-for-find]') && !$('.yl-find'))
-    await wait(400)
-    await act(async () => askFind('c1', 'zebra', 'm2', 't1'))
-    for (let n = 0; n < 12; n++) {
-      await act(async () => void vi.advanceTimersToNextFrame())
-      await wait(120)
-    }
-    expect(current()?.startContainer.nodeValue).toBe('Done, zebra.')
-    expect(count()).toBe('3/3')
+    expect(current()?.startContainer.nodeValue).toBe(words)
+    expect(count()).toBe(place)
   })
 
   it('goes to the first match of the turn where a hit names a message that is not drawn', async () => {
