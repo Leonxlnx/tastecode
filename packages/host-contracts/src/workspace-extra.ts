@@ -24,5 +24,13 @@ export type WorkspaceClientMessage =
 export type WorkspaceHostMessage =
   /** The branch the folder is on now; or why it couldn't switch (git's reason, made short). */
   | { type: 'branch.switched'; id: string; ok: boolean; branch?: string; error?: string }
-  | { type: 'checkout.state'; id: string; isolated: boolean; uncommitted: boolean; error?: string }
+  /** `unchecked`: git could not say, so `uncommitted` is true for safety. */
+  | {
+      type: 'checkout.state'
+      id: string
+      isolated: boolean
+      uncommitted: boolean
+      unchecked?: true
+      error?: string
+    }
   | { type: 'checkout.discarded'; id: string; ok: boolean; error?: string }

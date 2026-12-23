@@ -2704,10 +2704,18 @@ export const methods = {
     params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({}),
   },
-  /** Whether a session's private checkout holds work nobody has committed. */
+  /**
+   * Whether a session's private checkout holds work nobody has committed.
+   * `unchecked`: git could not say (it took too long, or failed), so `uncommitted`
+   * is true for safety, not because something was found.
+   */
   'thread.unsavedWork': {
     params: z.object({ threadId: z.string() }),
-    result: z.object({ isolated: z.boolean(), uncommitted: z.boolean() }),
+    result: z.object({
+      isolated: z.boolean(),
+      uncommitted: z.boolean(),
+      unchecked: z.literal(true).optional(),
+    }),
   },
   /**
    * Remove a session's private checkout. Fails when it holds uncommitted work

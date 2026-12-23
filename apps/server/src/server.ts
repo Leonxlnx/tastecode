@@ -2524,10 +2524,12 @@ export function startServer(
       case 'thread.unsavedWork': {
         const p = parseParams(method, params)
         const stored = store.thread(p.threadId)
+        const work = await orchestrator.unsavedWork(p.threadId)
         return {
           // One that works in another chat's checkout has none of its own to lose.
           isolated: stored?.worktreePath !== undefined && stored.worktreeBranch !== undefined,
-          uncommitted: await orchestrator.hasUnsavedWork(p.threadId),
+          uncommitted: work !== 'clean',
+          ...(work === 'unknown' ? { unchecked: true as const } : {}),
         }
       }
 

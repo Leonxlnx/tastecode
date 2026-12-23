@@ -90,7 +90,8 @@ import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread
 import {
   carryUncommittedChanges,
   createWorktree,
-  hasUncommittedChanges,
+  checkoutState,
+  type CheckoutState,
   isLeftover,
   pruneWorktrees,
   removeWorktree,
@@ -7348,8 +7349,13 @@ export class Orchestrator {
    * terms of what they would lose rather than as a routine tidy-up.
    */
   async hasUnsavedWork(threadId: string): Promise<boolean> {
+    return (await this.unsavedWork(threadId)) !== 'clean'
+  }
+
+  /** The same, with `unknown` told apart: git could not say, as on a timeout. */
+  async unsavedWork(threadId: string): Promise<CheckoutState> {
     const stored = this.#store.thread(threadId)
-    if (!stored?.worktreePath) return false
+    if (!stored?.worktreePath) return 'clean'
     const removing = this.#store.worktreeRemoval(threadId)
     // Git cannot read what is left of a half-removed checkout; its work was answered for.
     if (
@@ -7360,8 +7366,8 @@ export class Orchestrator {
         repoPath: resolveWorkspacePath(stored.projectPath),
       }))
     )
-      return false
-    return hasUncommittedChanges(privateCheckoutPath(stored.worktreePath))
+      return 'clean'
+    return checkoutState(privateCheckoutPath(stored.worktreePath))
   }
 
   /**
@@ -7413,8 +7419,8 @@ export class Orchestrator {
       await this.#terminals.closeThread(threadId)
       assertUnshared()
       const begun = removing !== undefined && (await isLeftover(worktree))
-      if (!force && !begun && (await hasUncommittedChanges(worktree.path)))
-        throw new WorktreeDirty(worktree.path)
+      const state = force || begun ? 'clean' : await checkoutState(worktree.path)
+      if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
       // The agent process works inside this checkout. Close the chat and wait
       // for that process to exit; a failed stop keeps the checkout in place.
       await this.close(threadId)

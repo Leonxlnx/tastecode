@@ -94,6 +94,8 @@ export const NOT_UNARCHIVED = 'Couldn’t bring that chat back.'
 export const NOT_DELETED = 'Couldn’t delete that chat.'
 export const NOT_DELETED_WORK =
   'That chat wasn’t deleted: its own checkout has changes that aren’t committed.'
+export const NOT_DELETED_UNCHECKED =
+  'That chat wasn’t deleted: its own checkout couldn’t be checked for changes that aren’t committed.'
 
 /** Without the places service (a test): only a chat you put away is put away. */
 const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
@@ -134,6 +136,7 @@ const modeOf = (approval: ApprovalMode | undefined): ChatMode =>
 
 /** Why a delete stopped short: the chat's own checkout has work in it. */
 const UNCOMMITTED = 'uncommitted work in its checkout'
+const UNCHECKED = 'its checkout could not be checked'
 
 const why = (error: unknown) =>
   (error instanceof Error ? error.message : typeof error === 'string' ? error : '') || NO_REASON
@@ -1805,6 +1808,7 @@ export function createChatService(deps: {
       // by itself when nothing in it is uncommitted: your work is never thrown away from here.
       const work = await request('thread.unsavedWork', { threadId })
       if (work.isolated) {
+        if (work.unchecked) throw new Error(UNCHECKED)
         if (work.uncommitted) throw new Error(UNCOMMITTED)
         await request('thread.discardWorktree', { threadId })
       }
@@ -1814,10 +1818,15 @@ export function createChatService(deps: {
       // Not deleted: it comes back, and the sidebar says why.
       gone = false
       projects.remove(threadId, true)
-      const work = error instanceof Error && error.message === UNCOMMITTED
+      const reason = why(error)
       emit({
         type: 'engine.notice',
-        text: work ? NOT_DELETED_WORK : `${NOT_DELETED} ${why(error)}`,
+        text:
+          reason === UNCOMMITTED
+            ? NOT_DELETED_WORK
+            : reason === UNCHECKED
+              ? NOT_DELETED_UNCHECKED
+              : `${NOT_DELETED} ${reason}`,
       })
     }
     void projects.refresh()

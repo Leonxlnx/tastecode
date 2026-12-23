@@ -42,10 +42,15 @@ export class NotARepository extends Error {
 }
 
 export class WorktreeDirty extends Error {
-  constructor(readonly worktreePath: string) {
+  constructor(
+    readonly worktreePath: string,
+    state: Exclude<CheckoutState, 'clean'> = 'dirty',
+  ) {
     super(
-      `${worktreePath} has uncommitted changes. Commit or discard them, ` +
-        `then remove the session again.`,
+      state === 'unknown'
+        ? `Git could not say whether ${worktreePath} has uncommitted changes, so it stays. Try again.`
+        : `${worktreePath} has uncommitted changes. Commit or discard them, ` +
+            `then remove the session again.`,
     )
     this.name = 'WorktreeDirty'
   }
@@ -190,9 +195,8 @@ export async function removeWorktree(
   begun = false,
 ): Promise<void> {
   if (begun && (await isLeftover(worktree))) return deleteFolder(worktree.path)
-  if (!force && (await hasUncommittedChanges(worktree.path))) {
-    throw new WorktreeDirty(worktree.path)
-  }
+  const state = force ? 'clean' : await checkoutState(worktree.path)
+  if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
 
   // Without it git cannot delete paths over 260 characters on Windows (node_modules/.pnpm).
   const args = ['-c', 'core.longpaths=true', 'worktree', 'remove', worktree.path]
@@ -307,18 +311,32 @@ async function hasUnpushedSubmodules(checkout: string): Promise<boolean> {
   return false
 }
 
+/** What a checkout holds that nobody committed: nothing, something, or git did not say. */
+export type CheckoutState = 'clean' | 'dirty' | 'unknown'
+
+/** `unknown` counts: a removal needs evidence that nothing is lost. */
 export async function hasUncommittedChanges(worktreePath: string): Promise<boolean> {
+  return (await checkoutState(worktreePath)) !== 'clean'
+}
+
+export async function checkoutState(worktreePath: string): Promise<CheckoutState> {
   // A checkout that is not there holds nothing to lose. Asking git about a
   // missing cwd fails, and without this the user would be warned about losing
   // work in a directory that no longer exists.
-  if (!existsSync(worktreePath)) return false
+  if (!existsSync(worktreePath)) return 'clean'
   // Work inside a submodule counts too, whatever the repository's settings hide.
-  const status = await git(worktreePath, ['status', '--porcelain', '--ignore-submodules=none'])
+  const status = await git(
+    worktreePath,
+    ['status', '--porcelain', '--ignore-submodules=none'],
+    STATUS_TIMEOUT_MS,
+  )
   // `git` swallows every other failure into undefined — a timeout, a missing
   // git, a corrupt index. Reading that as "clean" would green-light a
-  // destructive removal on no evidence, so unknown counts as dirty.
-  if (status !== '') return true
-  return hasUnpushedSubmodules(worktreePath)
+  // destructive removal on no evidence, and as "dirty" would send the person
+  // looking for work that is not there.
+  if (status === undefined) return 'unknown'
+  if (status !== '' || (await hasUnpushedSubmodules(worktreePath))) return 'dirty'
+  return 'clean'
 }
 
 /**
@@ -340,9 +358,12 @@ function short(threadId: string): string {
   return cleaned.slice(-12)
 }
 
-async function git(cwd: string, args: string[]): Promise<string | undefined> {
+/** A first status in a large repository on a cold disk reads every file's times. */
+const STATUS_TIMEOUT_MS = 60_000
+
+async function git(cwd: string, args: string[], timeoutMs = 15_000): Promise<string | undefined> {
   try {
-    const { stdout } = await runGit(args, { cwd, timeoutMs: 15_000 })
+    const { stdout } = await runGit(args, { cwd, timeoutMs })
     return stdout.trim()
   } catch {
     return undefined

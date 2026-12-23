@@ -7,6 +7,7 @@ import { DubiousOwnership } from './git-ownership.js'
 import {
   carryUncommittedChanges,
   createWorktree,
+  checkoutState,
   hasUncommittedChanges,
   isRepository,
   NotARepository,
@@ -337,6 +338,8 @@ describe('hasUncommittedChanges', () => {
     const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-notrepo-'))
     try {
       expect(await hasUncommittedChanges(plain)).toBe(true)
+      // Kept, but not called changed: nobody could look.
+      expect(await checkoutState(plain)).toBe('unknown')
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
