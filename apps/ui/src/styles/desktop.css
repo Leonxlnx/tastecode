@@ -2463,7 +2463,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   left: 2px;
   width: 10px;
   height: 10px;
-  border-radius: 50%;
+  border-radius: calc(5px * var(--th-round, 1));
   background: var(--th-knob, light-dark(#fff, #e4e4e7));
   box-shadow: 0 0.5px 1px rgb(0 0 0 / 18%);
   transition:

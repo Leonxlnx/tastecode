@@ -577,7 +577,7 @@
   width: 14px;
   height: 14px;
   margin-top: -5px;
-  border-radius: 50%;
+  border-radius: calc(7px * var(--th-round, 1));
   background: var(--nd-text);
   box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
   appearance: none;

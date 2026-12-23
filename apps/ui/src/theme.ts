@@ -154,7 +154,8 @@ export function startTheme() {
   })
 }
 
-export const useThemeChoice = () => useSyncExternalStore(onLookChoice, () => choice)
+/** The choice as a switch marks it: while a look is held, the one that is on the page. */
+export const useThemeChoice = () => useSyncExternalStore(onLookChoice, () => held ?? choice)
 
 export const themeChoice = (): ThemeChoice => choice
 
@@ -162,6 +163,7 @@ export const themeChoice = (): ThemeChoice => choice
 export function holdLook(look: Look | undefined) {
   if (held === look) return
   held = look
+  for (const listener of choiceListeners) listener()
   paint(true)
 }
 

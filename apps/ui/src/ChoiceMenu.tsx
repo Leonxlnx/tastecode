@@ -508,7 +508,13 @@ export function ChoiceMenu({
                       className="yl-dd__label"
                       style={
                         choice.font
-                          ? { fontFamily: `"${choice.font}"`, fontSize: 15, paddingLeft: 4 }
+                          ? {
+                              fontFamily: `"${choice.font}"`,
+                              fontSize: 15,
+                              // Tall enough for a font with long tails: the box cuts what is over.
+                              lineHeight: '24px',
+                              paddingLeft: 4,
+                            }
                           : undefined
                       }
                     >
