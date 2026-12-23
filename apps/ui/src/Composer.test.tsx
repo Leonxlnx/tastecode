@@ -388,6 +388,37 @@ describe('a model or a level that isn’t there', () => {
     expect(note()).toBe('Opus has no “max” level. Its levels: Low, High.')
     expect(said()).toEqual([])
   })
+
+  const picked = async (after: string) => {
+    await draw()
+    await type('write a test for /eff')
+    await press('Enter')
+    expect(field.textContent).toBe('write a test for /effort ')
+    await type(`write a test for /effort ${after}`)
+    await press('Enter')
+  }
+
+  it('is said once for one picked in a sentence, which then goes as it is written', async () => {
+    await picked('handling')
+    expect(note()).toBe('Opus has no “handling” level. Its levels: Low, High.')
+    expect(said()).toEqual([])
+    await press('Enter')
+    expect(said()).toEqual(['write a test for /effort handling'])
+    expect(field.textContent).toBe('')
+    expect(note()).toBe('')
+  })
+
+  it('runs from the sentence once it is put right', async () => {
+    await picked('lwo')
+    await type('write a test for /effort low')
+    expect(note()).toBe('')
+    await press('Enter')
+    expect(sent.find((one) => one.type === 'chat.setup')).toMatchObject({
+      setup: { effort: 'low' },
+    })
+    expect(field.textContent).toBe('write a test for ')
+    expect(said()).toEqual([])
+  })
 })
 
 describe('the menus and the caret', () => {
@@ -614,6 +645,28 @@ describe('a file that can’t be read any more', () => {
     expect(note()).toBe(
       'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
     )
+    // Sent without the picture: the note was about the message before.
+    await press('Enter')
+    expect(said().map((words) => words.trim())).toEqual(['make it like this'])
+    expect(field.textContent).toBe('')
+    expect(note()).toBe('')
+  })
+
+  it('has the words in the chat’s box also when you left the chat meanwhile', async () => {
+    await draw()
+    await type('make it like this')
+    const photo = png('shot.png')
+    let fail = (_why: Error) => {}
+    photo.arrayBuffer = () => new Promise((_resolve, reject) => (fail = reject))
+    await paste([photo])
+    await press('Enter')
+    await act(async () => root.render(null))
+    fail(new Error('NotReadableError'))
+    await wait()
+    await draw()
+    expect(field.textContent?.trim()).toBe('make it like this')
+    expect(chips()).toHaveLength(0)
+    expect(said()).toEqual([])
   })
 })
 
