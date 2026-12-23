@@ -214,7 +214,8 @@
 }
 
 /* The band's light, brighter. One band at a time has it: with the keys in use the one with the
-   focus, not also the one the pointer was left on. */
+   focus, not also the one the pointer was left on. It comes once its own light is drawn, all of it
+   at once: its ground alone would put out the light that is there. */
 .f-home__lit {
   position: absolute;
   inset: 0;
@@ -222,9 +223,13 @@
   transition: opacity 260ms ease;
 }
 
-.f-home:not([data-keys]) .f-home__list > li:hover .f-home__lit,
-.f-home__list > li:has(:focus-visible) .f-home__lit,
-.f-home__chat[data-menu] > .f-home__lit {
+.f-home__lit > .f-home__light {
+  transition: none;
+}
+
+.f-home:not([data-keys]) .f-home__list > li:hover .f-home__lit:has(> [data-drawn]),
+.f-home__list > li:has(:focus-visible) .f-home__lit:has(> [data-drawn]),
+.f-home__chat[data-menu] > .f-home__lit:has(> [data-drawn]) {
   opacity: 1;
   transition-duration: 120ms;
 }
@@ -273,8 +278,9 @@
   white-space: normal;
 }
 
-/* Too long even so, it ends in dots, after a whole word. */
-:is(.f-home__title, .f-home-flight)[data-cut] {
+/* Too long even so, it ends in dots after a whole word (words.ts). One that is too long for that is
+   cut inside. */
+:is(.f-home__title, .f-home-flight)[data-cut='letters'] {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
@@ -283,7 +289,7 @@
   white-space: normal;
 }
 
-:is(.f-home__title, .f-home-flight)[data-lines='2'][data-cut] {
+:is(.f-home__title, .f-home-flight)[data-lines='2'][data-cut='letters'] {
   -webkit-line-clamp: 2;
 }
 
@@ -408,7 +414,7 @@
   }
 }
 
-/* What was asked, or said last. Too long, it ends in dots, after a whole word. */
+/* What was asked, or said last. Too long, it ends in dots after a whole word (words.ts). */
 .f-home__line {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -418,6 +424,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
+  /* Figures of one width are for the times: a sentence is measured with its own. */
+  font-variant-numeric: normal;
 }
 
 /* A command stands on a ground of its own, a little higher than the line. Too long, it ends in dots
@@ -708,9 +716,8 @@ button.f-home__act[data-fill]:hover {
 .f-home__row {
   position: absolute;
   inset: 2px 0;
+  /* Its columns: QuietList.tsx. */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 24%) 3.2em;
-  column-gap: 1.2em;
   align-items: center;
   box-sizing: border-box;
   width: 100%;
@@ -726,11 +733,6 @@ button.f-home__act[data-fill]:hover {
   text-align: left;
   cursor: default;
   outline: none;
-}
-
-.f-home__quiet[data-tight] .f-home__row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 26%) 2.6em;
-  column-gap: 0.9em;
 }
 
 .f-home:not([data-keys]) .f-home__quiet > li:hover > .f-home__row,
@@ -752,6 +754,7 @@ button.f-home__act[data-fill]:hover {
 .f-home__name {
   overflow: hidden;
   min-width: 0;
+  font-variant-numeric: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -783,8 +786,32 @@ button.f-home__act[data-fill]:hover {
 .f-home__row[data-first] .f-home__name {
   padding-bottom: 0.14em;
   margin-bottom: -0.14em;
-  font: 560 var(--f-first) / 1.2 var(--home-title);
-  letter-spacing: -0.028em;
+  font-weight: 560;
+  line-height: 1.2;
+}
+
+.f-home__name[data-lines='2'] {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+/* The ways to begin: their signs in one column, their names in the next, and the line under the
+   first of them in that one too. */
+.f-home__quiet .f-home__sign {
+  --f-sign: calc(var(--f-first) * 0.71);
+  width: var(--f-sign);
+  height: var(--f-sign);
+  margin-right: calc(var(--f-first) * 0.34);
+}
+
+.f-home__row:not([data-first]) .f-home__sign {
+  height: 0.95em;
+  vertical-align: -0.12em;
+}
+
+.f-home__row[data-first]:has(.f-home__sign) > .f-home__facts {
+  margin-left: calc(var(--f-first) * 1.05);
 }
 
 .f-home__facts {

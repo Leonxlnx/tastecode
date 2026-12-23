@@ -53,6 +53,7 @@ const LIGHT: HomeColours = {
 }
 
 const lightness = (colour: Rgb) => toLab(colour)[0]
+const chroma = (colour: Rgb) => Math.hypot(toLab(colour)[1], toLab(colour)[2])
 
 /** WCAG's contrast of two colours. */
 function contrast(a: Rgb, b: Rgb) {
@@ -188,6 +189,20 @@ describe('a band’s colours', () => {
         )
       expect(contrast(flats.at(-1)!, colours.ground), colours.name).toBeGreaterThan(1.08)
     }
+  })
+
+  it('keep their colour where they are lighter or stand back: none looks dusty', () => {
+    for (const [colours] of THEMES)
+      for (let index = 0; index < 5; index++) {
+        const flat = (tone: Tone, lit = false) => chroma(bandSteps(colours, index, tone, lit)[0]!)
+        const name = `${colours.name} ${index}`
+        // Near white there is less colour to be had.
+        const least = name.includes('light') ? 0.45 : 0.72
+        expect(flat('start'), name).toBeGreaterThan(flat('rest') * least)
+        for (const tone of ['running', 'news'] as const)
+          expect(flat(tone), `${name} ${tone}`).toBeGreaterThan(flat('rest') * 0.98)
+        expect(flat('rest', true), name).toBeGreaterThan(flat('rest') * 0.98)
+      }
   })
 
   it('have one tone nothing else has: a chat that waits for you', () => {

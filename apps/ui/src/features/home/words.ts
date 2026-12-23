@@ -2,7 +2,7 @@
  * New chat's own words, together: they are the owner's to change. And how wide a title is, so its
  * size can be chosen before it is drawn (layout.ts, fitTitle).
  */
-import type { Letters, TitleWidths } from './layout'
+import { linesIn, type Letters, type TitleFit, type TitleWidths } from './layout'
 import type { Reason } from './order'
 
 export const HOME_WORDS = {
@@ -93,8 +93,74 @@ export function measureTitle(title: string, family: string): Measured {
   return measured
 }
 
+/** The letters some small print is set in. */
+export interface Face {
+  family: string
+  /** In px. */
+  size: number
+  weight?: number
+}
+/** The small print's tracking in em, as in styles/features/home.css. */
+const TRACKING = -0.008
+
+const lines = new Map<string, number>()
+
+/** How wide a line of small print is in px, kept for the next time. */
+export function widthOf(text: string, { family, size, weight = 400 }: Face): number {
+  const key = `${weight} ${size}px ${family}|${text}`
+  const was = lines.get(key)
+  if (was !== undefined) return was
+  if (ink === undefined) ink = document.createElement('canvas').getContext('2d')
+  if (ink) ink.font = `${weight} ${size}px ${family}`
+  // No canvas (a test): as for a title.
+  const wide = ink ? ink.measureText(text).width : text.length * 0.5 * size
+  const width = wide + text.length * TRACKING * size
+  if (lines.size > 600) lines.clear()
+  lines.set(key, width)
+  return width
+}
+
+/** A word longer than this is cut inside: left out, it would leave half of the line empty. */
+const LONG = 24
+
+/**
+ * As much of `text` as `fits`, in whole words, with dots where the rest was. The browser would put
+ * them inside a word as soon as they do not fit behind it. All of the text comes back when not one
+ * word of it fits, or the next one is very long: then the browser cuts it.
+ */
+export function wholeWords(text: string, fits: (shown: string) => boolean): string {
+  if (fits(text)) return text
+  // Each word's end, and that of each part of a word with hyphens.
+  const ends = [...text.matchAll(/\S-(?=\S)|\S(?=\s)/gu)].map((one) => one.index + one[0].length)
+  const upTo = (count: number) => `${text.slice(0, ends[count - 1]).replace(/[\s.,;:–—-]+$/u, '')}…`
+  let kept = 0
+  let above = ends.length + 1
+  while (above - kept > 1) {
+    const middle = (kept + above) >> 1
+    if (fits(upTo(middle))) kept = middle
+    else above = middle
+  }
+  const next = (ends[kept] ?? text.length) - (kept ? ends[kept - 1]! : 0)
+  return kept && next <= LONG ? upTo(kept) : text
+}
+
+/** What is shown of a line of small print in `width`. */
+export const cutTo = (text: string, width: number, face: Face) =>
+  wholeWords(text, (shown) => widthOf(shown, face) <= width)
+
+/** What is shown of a title that is too long for its lines (layout.ts, fitTitle). */
+export const titleCut = (
+  title: string,
+  { size, lines: most }: TitleFit,
+  column: number,
+  family: string,
+) => wholeWords(title, (shown) => linesIn(measureTitle(shown, family), size, column) <= most)
+
 /** Measured again once the titles' font is there. */
-export const forgetWidths = () => widths.clear()
+export const forgetWidths = () => {
+  widths.clear()
+  lines.clear()
+}
 
 /** Has the titles' font ready before they are drawn in it. Resolves without it after a moment. */
 export function titleFont(family: string): Promise<unknown> {

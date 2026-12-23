@@ -412,7 +412,13 @@ export function Home({
       >
         <h1 className="yl-sr">{HOME_WORDS.title}</h1>
         {place && painted && calm && (
-          <Quiet {...same} layout={calm} arcs={behind === 'bands'} card={open} />
+          <Quiet
+            {...same}
+            layout={calm}
+            family={place.family}
+            arcs={behind === 'bands'}
+            card={open}
+          />
         )}
         {place && painted && layout && (
           <Bands

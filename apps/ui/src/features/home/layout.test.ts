@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import {
+  AIRY,
   bandPath,
   fitSaying,
   fitTitle,
   homeLayout,
   linesIn,
   MOST,
+  QUIET_GAP,
+  QUIET_LINE,
   QUIET_MOST,
+  QUIET_SMALL,
   quietLayout,
   ringPath,
   roomFor,
@@ -245,6 +249,18 @@ describe('Quiet’s list and its arcs', () => {
   })
 })
 
+describe('Quiet’s first name on two lines', () => {
+  it('has room on its row, with its small line, and is never larger than on one', () => {
+    for (const [name, width, height] of PAGES) {
+      const quiet = quietLayout({ width, height, box: BOX, count: 7 })
+      expect(quiet.two, name).toBeLessThanOrEqual(quiet.first)
+      expect(quiet.two, name).toBeGreaterThan(quiet.name)
+      const words = 2 * quiet.two * QUIET_LINE + QUIET_GAP + QUIET_SMALL * quiet.name
+      if (quiet.bands[0]) expect(words, name).toBeLessThan(quiet.bands[0].height - 4)
+    }
+  })
+})
+
 describe('a title on its band', () => {
   const layout = at(1672, 1082)
   const [first, , third] = layout.bands
@@ -303,6 +319,17 @@ describe('a title on its band', () => {
     expect(saying(low, 1.6)).toMatchObject({ lines: 2, say: false })
     // Where both have room it is as any other.
     expect(saying(first, 1.5, 55)).toEqual(fit(first, letters(first, 1.5)))
+  })
+
+  it('says what is new on the facts’ line where a line of its own would crowd the band', () => {
+    const name = measureTitle('Hero copy variations', 'sans-serif')
+    // A chat that waits takes the room there is; one with news only what is to spare.
+    const waits = fitSaying(third!, name, third!.title)
+    const news = fitSaying(third!, name, third!.title, AIRY)
+    expect(waits).toMatchObject({ lines: 1, say: true })
+    expect(news).toEqual({ ...waits, say: false })
+    // A high band has some to spare.
+    expect(fitSaying(first!, name, first!.title, AIRY).say).toBe(true)
   })
 
   it('stays on its one line on a low band, at its size, and is cut there', () => {

@@ -163,6 +163,10 @@ const LIT = 0.04
 const DARK_FOOT = 0.17
 /** On a paler one the stair is lower, so that its top is still dark enough for white words. */
 const DARK_TOP = { firm: 0.37, other: 0.462 } as const
+/** How much of its colour a band has with a state, and more of it under the pointer: a lighter band
+    with no more colour than before looks dusty. */
+const COLOUR: Partial<Record<Tone, number>> = { start: 0.8, running: 1.07, news: 1.1 }
+const LIT_COLOUR = 1.08
 /** Ways to begin beside real chats: the same stair, a good deal closer to the page's ground. */
 const START = {
   dark: [0.15, 0.112, 0.076, 0.056, 0.038],
@@ -197,7 +201,7 @@ export function bandSteps(
   const top = DARK_TOP[colours.firm ? 'firm' : 'other']
   const steep = dark ? Math.min(1, (top - foot) / stair.light[0]) : 1
   let flat = tone === 'bare' ? ground[0] : foot + way * steep * level[at]!
-  let chroma = C * stair.chroma[at]! * (tone === 'start' ? 0.62 : tone === 'news' ? 1.1 : 1)
+  let chroma = C * stair.chroma[at]! * (COLOUR[tone] ?? 1) * (lit ? LIT_COLOUR : 1)
   if (tone === 'bare') chroma = Math.min(C, Math.hypot(ground[1], ground[2]))
   if (tone === 'waiting') {
     // A palette's own colour may be hardly further from the ground than its stair: this one is.
