@@ -1,19 +1,22 @@
 /**
- * A theme as a small picture of the app: the sidebar, two lines of a chat, the prompt bar and its
- * send button in the theme's own colours over its own wallpaper. Drawn from the same values as the
- * app itself, so a picture cannot promise what the theme does not hold.
+ * A theme as a small picture of the app: the sidebar and the New chat page, whose bands, prompt bar
+ * and wallpaper are the page's own drawing (features/home) in the theme's colours. Drawn from the
+ * same values as the app itself, so a picture cannot promise what the theme does not hold.
  */
 import type { Theme } from '@harness/contracts'
-import { BUILT_IN_THEME_ID } from '@harness/contracts'
 import { hex, paintOf, parseColour, type ThemeColours } from '@harness/themes'
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Look } from '../../theme'
-import { useBackdrop } from '../backdrop/config'
+import { shownSource, useBackdrop } from '../backdrop/config'
 import { GradientBackdrop, GRADIENT_PICTURES } from '../backdrop/GradientBackdrop'
 import { usePictureUrl } from '../backdrop/PictureBackdrop'
+import { useHomeLook } from '../home/config'
+import { groundOf } from '../home/ground'
+import { HomePicture } from '../home/HomePicture'
+import { homeColoursOf } from '../home/palette'
 import { useSliderValues } from './index'
 import { askShot, moveShot, shotKey, type Frame } from './shots'
-import { themePicture } from './store'
+import { ownBackgroundOf, themePicture } from './store'
 import '../../styles/features/themes.css'
 
 const PatternBackdrop = lazy(() =>
@@ -31,8 +34,6 @@ const NAMES = {
   '--tp-row': 'text-faint',
   '--tp-on': 'selected',
   '--tp-text': 'text',
-  '--tp-soft': 'text-soft',
-  '--tp-accent': 'accent',
   '--tp-prompt': 'prompt',
   '--tp-edge': 'prompt-edge',
 } satisfies Record<string, keyof ThemeColours>
@@ -50,10 +51,18 @@ export function ThemePicture({
   look: Look
   moving?: boolean
 }) {
+  const page = useHomeLook()
+  const source = shownSource(useBackdrop())
   const paint = paintOf(theme, look)
   const side = theme.sides[look]
   if (!paint || !side) return <span className="yl-tp" data-broken="" aria-hidden />
   const wallpaper = side.wallpaper
+  const { behind, open } = groundOf({
+    look: page,
+    source,
+    wallpaper,
+    own: ownBackgroundOf(theme.id),
+  })
   const style = {
     '--tp-round': paint.corners ?? 1,
     '--tp-shade': wallpaper && wallpaper.kind !== 'colour' ? `${wallpaper.shade}%` : '0%',
@@ -70,19 +79,14 @@ export function ThemePicture({
         <i data-short="" />
       </span>
       <span className="yl-tp__page">
-        {theme.id === BUILT_IN_THEME_ID ? (
-          <OwnBackground look={look} moving={moving} />
-        ) : (
-          <WallpaperPicture theme={theme} look={look} moving={moving} />
-        )}
-        <span className="yl-tp__chat">
-          <i data-from="you" />
-          <i />
-          <i data-short="" />
-        </span>
-        <span className="yl-tp__prompt">
-          <i className="yl-tp__send" />
-        </span>
+        {behind === 'theme' && <WallpaperPicture theme={theme} look={look} moving={moving} />}
+        {behind !== 'theme' && open && <OwnBackground look={look} moving={moving} />}
+        <HomePicture
+          look={page}
+          colours={homeColoursOf(paint.colours, paint.grain)}
+          open={open}
+          shape="beside"
+        />
       </span>
     </span>
   )
@@ -186,7 +190,7 @@ function OwnPicture({ theme, name }: { theme: Theme; name: string }) {
   return url ? <img src={url} alt="" draggable={false} data-ready="" /> : null
 }
 
-/** The app's own look has the person's own background behind it (Settings › Appearance). */
+/** The background the person took for this theme's page (Settings › Appearance). */
 function OwnBackground({ look, moving }: { look: Look; moving: boolean }) {
   const cfg = useBackdrop()
   const picture = usePictureUrl()

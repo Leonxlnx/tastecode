@@ -18,7 +18,6 @@ import {
   presetOf,
   sameBackdrop,
   setBackdrop,
-  shownSource,
   useBackdrop,
   type BackdropColour,
   type BackdropConfig,
@@ -41,6 +40,8 @@ import {
 import { BackdropEffect } from './BackdropEffect'
 import { GRADIENT_PICTURES, GradientBackdrop } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import { setHomeLook, useHomeLook } from '../home/config'
+import { useHomeGround } from '../home/ground'
 import { HomeSetting } from '../home/HomeSetting'
 import { useEditing } from '../themes/editor'
 import {
@@ -64,60 +65,67 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  */
 export function Appearance() {
   const cfg = useBackdrop()
-  // TasteCode's: an amount of 0 draws nothing (shownSource), so the switch says off then. Taking
-  // the amount down to 0 turns it off and keeps the strength it had, which turning it on
-  // brings back; a 0 kept from before comes back at the default strength.
-  // A theme with a wallpaper of its own is one more choice, and the one that stands until the
-  // person takes another.
-  const { wallpaper, used } = useThemeWallpaper()
+  const look = useHomeLook()
+  const { behind } = useHomeGround(look)
+  const { wallpaper, own, used } = useThemeWallpaper()
   // Its editor has the same sliders, beside this page.
   const editing = useEditing()
   const stoppedFor = useStoppedWallpaper()
-  const own = shownSource(cfg)
-  const source = used ? 'theme' : own
-  const effect = own === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect
+  // What the theme brings, wallpaper or bands, is the first choice and the one that stands until the
+  // person takes another. TasteCode's: an amount of 0 draws nothing (shownSource), so the switch
+  // says off then. Taking the amount down to 0 turns it off and keeps the strength it had, which
+  // turning it on brings back; a 0 kept from before comes back at the default strength.
+  const source = behind === 'bands' ? 'theme' : behind
+  // Without a wallpaper the chats' bands have the page to themselves: off would change nothing.
+  const leads = wallpaper !== undefined && wallpaper.kind !== 'colour' && wallpaper.leads !== false
+  const effect = source === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect
+  const choose = (next: BackdropSource | 'theme') => {
+    setOwnBackground(next !== 'theme')
+    if (next === 'theme') setBackdrop({ source: 'bands' })
+    else if (next === 'pattern' && cfg.amount <= 0)
+      setBackdrop({ source: next, amount: DEFAULT_BACKDROP.amount })
+    else setBackdrop({ source: next })
+  }
   return (
     <>
-      <HomeSetting />
-      <Heading title="Background">
+      <Heading title="New chat page">
         <button
           className="yl-set__btn"
-          disabled={used || sameBackdrop(cfg, DEFAULT_BACKDROP)}
-          onClick={() => setBackdrop(DEFAULT_BACKDROP)}
+          disabled={look === 'bands' && !own && sameBackdrop(cfg, DEFAULT_BACKDROP)}
+          onClick={() => {
+            setHomeLook('bands')
+            setOwnBackground(false)
+            setBackdrop(DEFAULT_BACKDROP)
+          }}
         >
           Reset
         </button>
       </Heading>
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
-          <div className="yl-bg__row yl-bg__row--choice">
+          <HomeSetting />
+          <Row label="Background">
             <Segments<BackdropSource | 'theme'>
               label="Background"
               value={source}
-              onChange={(next) => {
-                if (wallpaper) setOwnBackground(next !== 'theme')
-                if (next === 'theme') return
-                setBackdrop(
-                  next === 'pattern'
-                    ? {
-                        source: next,
-                        ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
-                      }
-                    : { source: next },
-                )
-              }}
+              onChange={choose}
               options={[
-                ...(wallpaper ? [{ id: 'theme' as const, label: 'Theme' }] : []),
-                { id: 'bands', label: 'Bands' },
+                { id: 'theme', label: 'Theme' },
                 { id: 'gradient', label: 'Gradient' },
                 { id: 'pattern', label: 'Pattern' },
                 { id: 'picture', label: 'Picture' },
-                { id: 'off', label: 'Off' },
+                ...(look === 'quiet' || leads || source === 'off'
+                  ? [{ id: 'off' as const, label: 'Off' }]
+                  : []),
               ]}
             />
-          </div>
-          {used && stoppedFor && <p className="yl-bg__hint">{stoppedFor}</p>}
-          {used && !editing && <ThemeSliders />}
+          </Row>
+          {source === 'theme' && used && behind === 'theme' && (
+            <>
+              {stoppedFor && <p className="yl-bg__hint">{stoppedFor}</p>}
+              {!editing && <ThemeSliders />}
+            </>
+          )}
           {source === 'gradient' && <LookTiles value={cfg.look} />}
           {source === 'picture' && <PicturePreview cfg={cfg} />}
           {source === 'picture' && <PictureRows />}
@@ -152,10 +160,11 @@ export function Appearance() {
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
-          {source === 'gradient' && (
+          {/* The app's own colours can stand there while no theme's wallpaper is used. */}
+          {(source === 'gradient' || (source === 'theme' && !used)) && (
             <Toggle
               label="Behind chats"
-              detail="A quiet version of it behind every chat."
+              detail="A quiet version of the app’s colours behind every chat."
               on={cfg.behindChats}
               onChange={(behindChats) => setBackdrop({ behindChats })}
             />

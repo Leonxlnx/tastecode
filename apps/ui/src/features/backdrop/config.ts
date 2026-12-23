@@ -11,7 +11,7 @@ import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
 /**
- * The quiet New chat page's own arcs (features/home/QuietList.tsx), the gradient in the logo's
+ * The New chat page's own drawing in the theme's colours (features/home), the gradient in the logo's
  * colours (GradientBackdrop), the animation, the user's picture (picture.ts), or nothing.
  */
 export type BackdropSource = 'bands' | 'gradient' | 'pattern' | 'picture' | 'off'
@@ -168,9 +168,6 @@ export const onGradient = (source: BackdropSource) => source === 'gradient' || s
 /** What really stands behind a page: a pattern of no strength is nothing. */
 export const shownSource = ({ source, amount }: BackdropConfig): BackdropSource =>
   source === 'pattern' && amount <= 0 ? 'off' : source
-
-/** Whether that is a wallpaper: a picture of some kind, not the page's own arcs. */
-export const isWallpaper = (source: BackdropSource) => source !== 'bands' && source !== 'off'
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN

@@ -119,7 +119,7 @@ afterEach(async () => {
 describe('the background under a theme', () => {
   it('is the person’s own while the theme brings none, with nothing new to choose', () => {
     expect(drawn()).toBe('own')
-    expect(options()).toEqual(['Gradient', 'Pattern', 'Picture', 'Off'])
+    expect(options()).toEqual(['Theme', 'Gradient', 'Pattern', 'Picture'])
   })
 
   it('is the theme’s wallpaper once one is used, until the person takes their own', async () => {

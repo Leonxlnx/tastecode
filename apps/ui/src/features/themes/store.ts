@@ -337,6 +337,9 @@ export async function restoreSelection(selection: ThemeSelection): Promise<void>
   setThemeChoice(selection.follow)
 }
 
+/** Whether the person has a background of their own under a theme. */
+export const ownBackgroundOf = (theme: string) => ownBackground(theme)
+
 /** Under the theme on the page: the person's own background, or the wallpaper it brings. */
 export function setOwnBackground(on: boolean) {
   keepOwnBackground(chosenTheme(shownLook()), on)

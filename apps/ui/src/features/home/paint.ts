@@ -24,6 +24,8 @@ export interface PaintBand {
   below: number
   /** A cell's side in CSS pixels. */
   cell: number
+  /** A wallpaper leads on the page: the band comes apart into it, cell by cell. */
+  open?: boolean
 }
 
 export interface BandPicture {
@@ -122,6 +124,16 @@ const SPREAD = 4
 /** The size of its patches, in cells. */
 const PATCH = 13
 
+/** Where an open band begins to come apart, and over how much of its way it is gone. */
+const OPEN_FROM = 0.02
+const OPEN_OVER = 0.56
+/** How much further its inner edge reaches than its outer one: the last of a band is a thin arc. */
+const OPEN_EDGE = 0.4
+
+/** How much of an open band is left at a place along it (`p`) and across it (`v`), 1 to 0. */
+export const remains = (p: number, v: number) =>
+  1 - smooth((p - OPEN_FROM - OPEN_EDGE * across(v) ** 3) / OPEN_OVER)
+
 /** What a picture is made of, cell by cell: what stays the same while light runs along a band. */
 interface Cells {
   columns: number
@@ -175,17 +187,21 @@ function light(cells: Cells, band: PaintBand, colour: Uint32Array, head: number 
   const { columns, rows, over, at, way, side, order } = cells
   const pixels = new Uint8ClampedArray(columns * rows * 4)
   const view = new Uint32Array(pixels.buffer)
-  const { peak } = band
+  const { peak, open = false } = band
   for (let i = 0; i < at.length; i++) {
     const p = way[i]!
     const v = side[i]!
     let reach = along(p) * across(v) * peak
+    let left = open ? remains(p, v) : 1
     if (head !== null) {
       // At rest it is a little darker than the others, so the light that runs is seen on it.
       reach *= 0.8
       const run = running(p, head) * (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 0.55)
       reach += (STEPS - 1 - reach) * run * RUN_SHARE
+      if (open) left = Math.max(left, run * 0.8)
     }
+    // The cells whose turn comes first stay longest: they are the brighter ones.
+    if (left < 1 && 1 - order[i]! >= left) continue
     const spread = 1 + (SPREAD - 1) * smooth(reach / 5)
     const step = Math.floor(reach + order[i]! * spread - (spread - 1) / 2)
     view[at[i]!] = colour[step > STEPS ? STEPS : step < 0 ? 0 : step]!

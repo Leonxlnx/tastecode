@@ -1,9 +1,11 @@
 /**
  * New chat's colours: five for the bands, from the one at the chat box outwards, and the light that
  * falls on them (`--home-1` to `--home-5` and `--home-light`, styles/features/home.css; a theme
- * sets them there). Each band's flat colour and the steps of its light are mixed from these here,
+ * sets them over those). Each band's flat colour and the steps of its light are mixed from these here,
  * in OKLab, so any five colours give a page of one material.
  */
+
+import { parseColour, type ThemeColours } from '@harness/themes'
 
 export type Rgb = readonly [number, number, number]
 type Lab = [number, number, number]
@@ -86,7 +88,27 @@ export interface HomeColours {
   /** From the band at the chat box outwards. */
   bands: readonly Rgb[]
   light: Rgb
+  /** How large the cells of the dither are against the app's own; 1 by itself. */
+  grain?: number
 }
+
+const rgbOf = (colour: string): Rgb => {
+  const { r, g, b } = parseColour(colour)!
+  return [r * 255, g * 255, b * 255].map(Math.round) as unknown as Rgb
+}
+/** What the page is drawn with in a theme, also in one that is not on it. */
+export const homeColoursOf = (colours: ThemeColours, grain = 1): HomeColours => ({
+  ground: rgbOf(colours.base),
+  bands: (['band-1', 'band-2', 'band-3', 'band-4', 'band-5'] as const).map((one) =>
+    rgbOf(colours[one]),
+  ),
+  light: rgbOf(colours['band-light']),
+  grain,
+})
+
+/** The side of a cell on a page of this width, in whole pixels of the screen. */
+export const cellOf = (width: number, scale: number, grain = 1) =>
+  Math.max(1, Math.round((width < 760 ? 3 : width < 2100 ? 4 : 5) * grain * scale)) / scale
 
 /** What the words are written with: white on dark; on light a near black of the palette's own. */
 export function inkOf({ ground, light }: Pick<HomeColours, 'ground' | 'light'>): Rgb {
@@ -219,8 +241,9 @@ export const css = ([r, g, b]: Rgb) => `rgb(${r} ${g} ${b})`
 const RAMP = 0.09
 
 /** A band's level part: its flat colour where the light begins, a little quieter at its start, so
-    that the whole band is one lit thing. */
-export function rampOf(flat: Rgb, ground: Rgb, to: number): string {
+    that the whole band is one lit thing. `open`: it ends there, and its cells go on alone. */
+export function rampOf(flat: Rgb, ground: Rgb, to: number, open = false): string {
   const from = flat.map((v, k) => Math.round(mix(v, ground[k]!, RAMP))) as unknown as Rgb
-  return `linear-gradient(90deg, ${css(from)}, ${css(flat)} ${Math.round(to)}px)`
+  const end = open ? `, transparent ${to}px` : ''
+  return `linear-gradient(90deg, ${css(from)}, ${css(flat)} ${open ? to : Math.round(to)}px${end})`
 }

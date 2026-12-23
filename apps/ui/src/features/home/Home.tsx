@@ -2,7 +2,8 @@
  * New chat: the chat box low on the left and, around it, the chats that matter now, each on a band
  * that runs under its title, turns past the box and goes down beside it. The words are real
  * buttons; the light in the bands is drawn (paint.ts). Quiet (Settings › Appearance) is the same
- * figure turned down: a list over the box and a thin arc of light for each chat, or a wallpaper.
+ * figure turned down: a list over the box and a thin arc of light for each chat. Behind either a
+ * wallpaper may lead, the theme's or the person's (ground.ts).
  *
  * The box is the page's own chat box, not a part of this: this measures it and says where it stands
  * (`--home-gap`, `--home-box` on the page; styles/features/home.css).
@@ -15,7 +16,6 @@ import { NO_FOLDER } from '../../places'
 import { askSettings } from '../../settingsAsk'
 import { openFolder, useWorkspace } from '../../workspace'
 import { useBackdropAwake } from '../backdrop/awake'
-import { isWallpaper, shownSource, useBackdrop } from '../backdrop/config'
 import { HomeBackdrop } from '../backdrop/home'
 import { askChatMenu } from '../sidebar/menuAsk'
 import { backToBox, boxLeaves, boxOn } from './bar'
@@ -24,7 +24,9 @@ import { useHomeColours } from './colours'
 import { rememberCount, rememberedCount, useHomeLook } from './config'
 import { useHomeEntries, type HomeEntry } from './data'
 import { carryOff, flyTitle, homeLeaves } from './flight'
+import { useHomeGround } from './ground'
 import { homeLayout, MOST, QUIET_MOST, quietLayout, roomFor } from './layout'
+import { cellOf } from './palette'
 import { Quiet } from './QuietList'
 import { forgetWidths, HOME_WORDS, titleFont, type StartId } from './words'
 import '../../styles/features/home.css'
@@ -235,7 +237,7 @@ export function Home({
 }) {
   const section = useRef<HTMLElement>(null)
   const look = useHomeLook()
-  const source = shownSource(useBackdrop())
+  const { behind, open } = useHomeGround(look)
   const colours = useHomeColours()
   const { place, sliding } = usePlace(section, on)
   const lettered = useTitleFont(place?.family)
@@ -248,7 +250,6 @@ export function Home({
   const [menu, setMenu] = useState<string | null>(null)
   const busy = renaming !== null || menu !== null
   const quiet = look === 'quiet'
-  const wallpaper = isWallpaper(source)
   const { known, entries } = useHomeEntries(on, held || busy, quiet ? QUIET_MOST : MOST)
   const { project } = useWorkspace()
   const [guess] = useState(() => rememberedCount() ?? 3)
@@ -271,7 +272,7 @@ export function Home({
   const calm = quiet ? quietLayout(space) : null
   const { gap, box, cx, cy, bands } = (layout ?? calm)!
   const lift = roomFor(grown, over, gap)
-  const cell = Math.max(1, Math.round((width < 760 ? 3 : width < 2100 ? 4 : 5) * scale)) / scale
+  const cell = cellOf(width, scale, colours.grain)
 
   useEffect(() => {
     arrived = true
@@ -381,12 +382,12 @@ export function Home({
   }
   return (
     <>
-      {quiet && wallpaper && <HomeBackdrop />}
+      {behind !== 'bands' && behind !== 'off' && <HomeBackdrop />}
       <section
         ref={section}
         className="f-home"
         data-look={look}
-        data-wallpaper={(quiet && wallpaper) || undefined}
+        data-wallpaper={(quiet && open) || undefined}
         data-arrive={arrive || undefined}
         data-live={live || undefined}
         data-busy={busy || undefined}
@@ -411,10 +412,17 @@ export function Home({
       >
         <h1 className="yl-sr">{HOME_WORDS.title}</h1>
         {place && painted && calm && (
-          <Quiet {...same} layout={calm} arcs={source === 'bands'} card={wallpaper} />
+          <Quiet {...same} layout={calm} arcs={behind === 'bands'} card={open} />
         )}
         {place && painted && layout && (
-          <Bands {...same} layout={layout} family={place.family} still={!on} live={live} />
+          <Bands
+            {...same}
+            layout={layout}
+            open={open}
+            family={place.family}
+            still={!on}
+            live={live}
+          />
         )}
       </section>
     </>

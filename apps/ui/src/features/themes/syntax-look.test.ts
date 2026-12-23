@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { SYNTAX_SEEDS, SYNTAX_THEME, THEME_TOKENS, themeCss } from '@harness/themes'
+import { SYNTAX_BANDS, SYNTAX_SEEDS, SYNTAX_THEME, THEME_TOKENS, themeCss } from '@harness/themes'
 import { describe, expect, it } from 'vitest'
 import {
   SCOPES,
@@ -39,7 +39,8 @@ describe('the app’s own look', () => {
 
   it('is no sheet on the page', () => {
     expect(themeCss([undefined, undefined])).toBe('')
-    expect(SYNTAX_THEME.sides.dark?.colours).toEqual({})
+    // Its picture in the gallery and a copy of it need the bands said; the page has them itself.
+    expect(SYNTAX_THEME.sides.dark?.colours).toEqual(SYNTAX_BANDS.dark)
   })
 
   it('is what a copy of it starts from', () => {

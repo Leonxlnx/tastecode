@@ -47,16 +47,14 @@
 .yl-tp__page {
   position: relative;
   isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 5cqw;
+  container-type: inline-size;
   margin: 1.8cqw 1.8cqw 1.8cqw 0;
-  padding: 0 0 4cqw;
   overflow: hidden;
   border-radius: calc(4cqw * var(--tp-round));
   background: var(--tp-page);
+  --f-mini-text: var(--tp-text);
+  --f-mini-box: var(--tp-prompt);
+  --f-mini-edge: var(--tp-edge);
 }
 
 /* The wallpaper, under the shade the theme lays behind its text (as `.yl-backdrop--theme`). */
@@ -87,62 +85,16 @@
   z-index: 0;
 }
 
-.yl-tp__page > .yl-tp__wall::after {
+:is(.yl-tp__page, .f-home-mini) > .yl-tp__wall::after {
   content: '';
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    ellipse 44% 64% at 50% 52%,
+    ellipse 50% 72% at 24% 58%,
     color-mix(in srgb, var(--tp-page) var(--tp-shade), transparent) 0%,
     color-mix(in srgb, var(--tp-page) calc(var(--tp-shade) * 0.88), transparent) 50%,
-    color-mix(in srgb, var(--tp-page) calc(var(--tp-shade) * 0.35), transparent) 100%
+    color-mix(in srgb, var(--tp-page) calc(var(--tp-shade) * 0.2), transparent) 100%
   );
-}
-
-/* What was asked, in its bubble at the right, and two lines of the answer. */
-.yl-tp__chat {
-  display: flex;
-  flex-direction: column;
-  gap: 2.8cqw;
-  width: 64%;
-}
-
-.yl-tp__chat i {
-  height: 1.8cqw;
-  border-radius: 1cqw;
-  background: var(--tp-soft);
-}
-
-.yl-tp__chat i[data-short] {
-  width: 58%;
-}
-
-.yl-tp__chat i[data-from='you'] {
-  align-self: flex-end;
-  width: 42%;
-  height: 6.4cqw;
-  margin-bottom: 1.4cqw;
-  border-radius: 3.2cqw;
-  background: var(--tp-on);
-}
-
-.yl-tp__prompt {
-  position: relative;
-  width: 72%;
-  height: 11cqw;
-  border-radius: 3.4cqw;
-  background: var(--tp-prompt);
-  box-shadow: 0 0 0 0.5px var(--tp-edge);
-}
-
-.yl-tp__send {
-  position: absolute;
-  right: 2.2cqw;
-  bottom: 2.2cqw;
-  width: 6.6cqw;
-  height: 6.6cqw;
-  border-radius: 2cqw;
-  background: var(--tp-text);
 }
 
 /* ── the gallery ── */

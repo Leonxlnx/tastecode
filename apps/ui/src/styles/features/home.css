@@ -1,143 +1,27 @@
 /* New chat (features/home/Home.tsx): the chats on bands around the chat box, or Quiet's list. */
 
-/* The palettes (features/home/config.ts): one colour for each band, from the one at the chat box
-   outwards, and the light on them. The bands' flat colours and the steps of their light are mixed
-   from these (features/home/palette.ts), so a palette is only these six. Light has its own: deeper,
-   and further apart, since they are drawn with ink on white. The root wears the chosen one; a tile
-   in Settings wears its own. */
-:root,
-[data-home='logo'] {
+/* The bands' colours, one for each from the one at the chat box outwards, and the light on them: the
+   app's own here, a theme's in its place (packages/themes, `band-1` to `band-5`, `band-light`). The
+   flat colours and the steps of the light are mixed from these six (features/home/palette.ts).
+   Light has its own: deeper, and further apart, since they are drawn with ink on white.
+   `--home-grain` is the size of the cells against the app's own. */
+:root {
   --home-1: #ea4fae;
   --home-2: #a650e4;
   --home-3: #7460ee;
   --home-4: #4f6cee;
   --home-5: #3f86d8;
   --home-light: #fff0fa;
+  --home-grain: 1;
 }
 
-[data-home='ocean'] {
-  --home-1: #2ea8f4;
-  --home-2: #3b82f0;
-  --home-3: #5168e6;
-  --home-4: #5b58c8;
-  --home-5: #5c4ea4;
-  --home-light: #dcfbff;
-}
-
-[data-home='forest'] {
-  --home-1: #62cf4a;
-  --home-2: #2fb062;
-  --home-3: #1f9f86;
-  --home-4: #2a8c9c;
-  --home-5: #3c78a0;
-  --home-light: #fbffd0;
-}
-
-[data-home='sunset'] {
-  --home-1: #ff7c42;
-  --home-2: #ee5060;
-  --home-3: #cc4890;
-  --home-4: #914eb4;
-  --home-5: #5f58bc;
-  --home-light: #fff0d4;
-}
-
-[data-home='amber'] {
-  --home-1: #f4b63a;
-  --home-2: #dc8a2c;
-  --home-3: #b96a34;
-  --home-4: #92563e;
-  --home-5: #705048;
-  --home-light: #fffbd8;
-}
-
-[data-home='rose'] {
-  --home-1: #f4638a;
-  --home-2: #d64e92;
-  --home-3: #a94c9e;
-  --home-4: #7a50a0;
-  --home-5: #565499;
-  --home-light: #fff0f2;
-}
-
-[data-home='lavender'] {
-  --home-1: #b88ef4;
-  --home-2: #917ef0;
-  --home-3: #6f7ae6;
-  --home-4: #5a80cc;
-  --home-5: #4f86ae;
-  --home-light: #f8f2ff;
-}
-
-:root[data-theme='light'],
-:root[data-theme='light'][data-home='logo'],
-:root[data-theme='light'] [data-home='logo'] {
+:root[data-theme='light'] {
   --home-1: #fa3fa9;
   --home-2: #a646ea;
   --home-3: #6d57f0;
   --home-4: #3f72f0;
   --home-5: #1f8ae0;
   --home-light: #4a1a4e;
-}
-
-:root[data-theme='light'][data-home='ocean'],
-:root[data-theme='light'] [data-home='ocean'] {
-  --home-1: #0fa0ea;
-  --home-2: #2f7cf0;
-  --home-3: #5262e8;
-  --home-4: #6a56cc;
-  --home-5: #7a56ae;
-  --home-light: #0b3350;
-}
-
-:root[data-theme='light'][data-home='forest'],
-:root[data-theme='light'] [data-home='forest'] {
-  --home-1: #45b838;
-  --home-2: #14a45a;
-  --home-3: #0f9a80;
-  --home-4: #168aa0;
-  --home-5: #3a78b4;
-  --home-light: #1c3f12;
-}
-
-:root[data-theme='light'][data-home='sunset'],
-:root[data-theme='light'] [data-home='sunset'] {
-  --home-1: #ff7a2e;
-  --home-2: #f04a52;
-  --home-3: #d03e84;
-  --home-4: #9a46b4;
-  --home-5: #6656cc;
-  --home-light: #521f10;
-}
-
-:root[data-theme='light'][data-home='amber'],
-:root[data-theme='light'] [data-home='amber'] {
-  --home-1: #f2a410;
-  --home-2: #e0801c;
-  --home-3: #c4622e;
-  --home-4: #a05444;
-  --home-5: #84565c;
-  --home-light: #46290c;
-}
-
-:root[data-theme='light'][data-home='rose'],
-:root[data-theme='light'] [data-home='rose'] {
-  --home-1: #f5487a;
-  --home-2: #d8408c;
-  --home-3: #aa429e;
-  --home-4: #7c4cb0;
-  --home-5: #5a58bc;
-  --home-light: #4c1230;
-}
-
-:root[data-theme='light'][data-home='lavender'],
-:root[data-theme='light'] [data-home='lavender'] {
-  --home-1: #9a66ec;
-  --home-2: #7a62ec;
-  --home-3: #5a68e4;
-  --home-4: #4a7cd8;
-  --home-5: #3f8cbc;
-  --home-light: #2c1c56;
 }
 
 /* The page. The chat box keeps its look and stands where Home.tsx's layout says: one distance from
@@ -242,6 +126,13 @@
   transition: opacity 280ms ease;
 }
 
+/* Where a wallpaper leads, a band ends at its bend and comes apart from there on: only the part that
+   carries words is covered, the light goes by itself. */
+.f-home__stage[data-open] .f-home__shape::after {
+  right: auto;
+  width: var(--f-level);
+}
+
 /* While there is something in the box the page steps back and the box leads: colour and words
    together, and every name can still be read. A chat that waits for you never steps back, and one
    you come near is itself again. A menu, and a title being changed, quieten all the others too. */
@@ -251,6 +142,20 @@
 .nd-body:has(> .yl-chat [aria-expanded='true']) > .f-home .f-home__shape::after,
 .f-home[data-busy] .f-home__shape:not([data-active])::after {
   opacity: var(--f-veil);
+}
+
+.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
+  > .f-home
+  [data-open]
+  .f-home__shape:not([data-tone='waiting'])
+  > .f-home__light[data-drawn],
+.nd-body:has(> .yl-chat [aria-expanded='true'])
+  > .f-home
+  [data-open]
+  .f-home__shape
+  > .f-home__light[data-drawn],
+.f-home[data-busy] [data-open] .f-home__shape:not([data-active]) > .f-home__light[data-drawn] {
+  opacity: calc(1 - var(--f-veil));
 }
 
 .nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
@@ -948,9 +853,11 @@ button.f-home__act[data-fill]:hover {
 .f-home-mini {
   position: relative;
   display: block;
+  isolation: isolate;
   overflow: hidden;
   container-type: inline-size;
   aspect-ratio: 16 / 10;
+  --tp-page: var(--nd-main-bg);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
@@ -966,47 +873,34 @@ button.f-home__act[data-fill]:hover {
   box-shadow: none;
 }
 
-/* The real page's own figure, in a window of 1600 by 1000, scaled down to the picture's width. */
+/* The real page's own figure (HomePicture.tsx), scaled down to the width of what holds it. */
 .f-home-mini__page {
   position: absolute;
   top: 0;
   left: 0;
-  width: 1600px;
-  height: 1000px;
   transform: scale(tan(atan2(100cqw, 1600px)));
   transform-origin: 0 0;
+}
+
+.f-home-mini__page[data-shape='beside'] {
+  transform: scale(tan(atan2(100cqw, 1280px)));
 }
 
 .f-home-mini__title,
 .f-home-mini__box {
   position: absolute;
+  z-index: 9;
 }
 
 .f-home-mini__title {
   border-radius: 8px;
-  background: var(--nd-text);
+  background: var(--f-mini-text, var(--nd-text));
 }
 
 .f-home-mini__box {
   border-radius: 28px;
-  background: color-mix(in srgb, var(--nd-text) 13%, var(--nd-main-bg));
-}
-
-/* A palette shows the bend alone: that is where its colours are. */
-.f-home-mini__swatch {
-  display: block;
-}
-
-.f-home-mini__swatch .f-home-mini {
-  aspect-ratio: 1;
-}
-
-.f-home-mini__page--bend {
-  transform: scale(tan(atan2(100cqw, 940px))) translate(-620px, -40px);
-}
-
-.f-home-mini__page--bend[data-look='quiet'] {
-  transform: scale(tan(atan2(100cqw, 520px))) translate(-710px, -440px);
+  background: var(--f-mini-box, color-mix(in srgb, var(--nd-text) 13%, var(--nd-main-bg)));
+  box-shadow: 0 0 0 3px var(--f-mini-edge, transparent);
 }
 
 /* The same distance all around the pictures and between them (the card has 4 px of its own). */

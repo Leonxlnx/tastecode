@@ -65,7 +65,6 @@ beforeAll(() => {
 
 beforeEach(async () => {
   localStorage.clear()
-  // The quiet New chat page: the chats' own page has no background to choose.
   localStorage.setItem('yolren.home', 'quiet')
   vi.resetModules()
   page = document.createElement('div')
@@ -136,19 +135,37 @@ describe('Settings › Appearance', () => {
     expect(named('radio', 'Drift')).toBeNull()
   })
 
-  it('has no background to choose for the chats’ own page, only what stands behind a chat', async () => {
+  it('is one group: the two pages, then what stands behind either of them', async () => {
     localStorage.removeItem('yolren.home')
     const config = await open()
-    expect(named('radiogroup', 'Background')).toBeNull()
-    expect(named('radiogroup', 'Colours')).not.toBeNull()
-    await press(named('switch', 'Behind open chats'))
+    expect(page.querySelectorAll('[data-heading]')).toHaveLength(1)
+    expect(checked('New chat page')).toBe('Colour bands')
+    expect(checked('Background')).toBe('Theme')
+    // Bands with no wallpaper under them already have the page to themselves.
+    expect(named('radio', 'Off')).toBeNull()
+    await press(named('switch', 'Behind chats'))
     expect(config.backdrop().behindChats).toBe(true)
+    await choose('Gradient')
+    expect(checked('Background')).toBe('Gradient')
+    await choose('Quiet')
+    expect(checked('Background')).toBe('Gradient')
+    await choose('Theme')
+    expect(config.backdrop().source).toBe('bands')
   })
 
-  it('offers one choice of background, the page’s own first, then the gradient with its look and one effect', async () => {
+  it('leaves the bands in full where a background was chosen before they were there', async () => {
+    localStorage.removeItem('yolren.home')
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient' }))
+    await open()
+    expect(checked('Background')).toBe('Theme')
+    await choose('Quiet')
+    expect(checked('Background')).toBe('Gradient')
+  })
+
+  it('offers one choice of background, the theme’s first, then the gradient with its look and one effect', async () => {
     const config = await open()
     expect(config.backdrop().source).toBe('bands')
-    expect(checked('Background')).toBe('Bands')
+    expect(checked('Background')).toBe('Theme')
     expect(named('radiogroup', 'Effect')).toBeNull()
     await choose('Gradient')
     expect(checked('Gradient')).toBe('Logo')
@@ -254,7 +271,7 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, which is the page’s own arcs', async () => {
+  it('resets to the default, the page as the theme has it', async () => {
     const config = await open()
     await choose('Pattern')
     await press(named('radio', 'Mint'))
@@ -264,7 +281,8 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Bands')
+    expect(checked('Background')).toBe('Theme')
+    expect(checked('New chat page')).toBe('Colour bands')
     await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })

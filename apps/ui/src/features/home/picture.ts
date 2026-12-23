@@ -10,8 +10,8 @@ const KEPT = 16
 const SMALL = 70
 const kept = new Map<string, BandPicture>()
 
-const keyOf = ({ inner, outer, peak, below, cell, steps }: PaintBand) =>
-  [inner, outer, peak, below, cell, steps.join()].join('|')
+const keyOf = ({ inner, outer, peak, below, cell, steps, open }: PaintBand) =>
+  [inner, outer, peak, below, cell, steps.join(), open ? 'open' : ''].join('|')
 
 /** `head`: where light stands that runs along the band, if it is one that works (paint.ts). */
 export function pictureOf(band: PaintBand, head: number | null = null): BandPicture {

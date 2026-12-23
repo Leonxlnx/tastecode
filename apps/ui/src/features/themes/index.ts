@@ -66,13 +66,15 @@ export function useThemeProblems(look?: Look): readonly ThemeProblem[] {
   return problems[look ?? now]
 }
 
-/** The current theme's wallpaper, unless the person keeps a background of their own. */
+/** The current theme's wallpaper, and whether the person keeps a background of their own over it
+    (`own`, which holds under a theme without a wallpaper too). */
 export function useThemeWallpaper(look?: Look) {
   const { ownBackground } = useView()
   const now = useShownLook()
   const theme = useCurrentTheme(look)
   const wallpaper = theme.sides[look ?? now]?.wallpaper
-  return { theme, wallpaper, used: wallpaper !== undefined && !ownBackground[look ?? now] }
+  const own = ownBackground[look ?? now]
+  return { theme, wallpaper, own, used: wallpaper !== undefined && !own }
 }
 
 /** The values a theme's sliders stand at: the person's, over the theme's own. */

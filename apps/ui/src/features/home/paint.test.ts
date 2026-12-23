@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { builtInThemes, paintOf, readTheme, SYNTAX_BANDS } from '@harness/themes'
 import {
   across,
   along,
   drift,
   ORDER,
   paintBand,
+  remains,
   runner,
   running,
   RUN_STILL,
@@ -14,6 +16,8 @@ import {
 } from './paint'
 import {
   bandSteps,
+  cellOf,
+  homeColoursOf,
   INK,
   inkOf,
   rampOf,
@@ -66,28 +70,46 @@ function contrast(a: Rgb, b: Rgb) {
 const over = (ink: Rgb, share: number, ground: Rgb) =>
   ink.map((v, i) => v * share + ground[i]! * (1 - share)) as unknown as Rgb
 
-/** Every palette there is, dark and light, as the page's styles have them. */
 const CSS = readFileSync(new URL('../../styles/features/home.css', import.meta.url), 'utf8')
-const THEMES = [...CSS.matchAll(/([^{}]*\[data-home='(\w+)'\]) \{([^}]*--home-1[^}]*)\}/g)].map(
-  ([, selector, name, body]) => {
-    const [a, b, c, d, e, light] = [...body!.matchAll(/#[\da-f]{6}/g)].map(
-      ([hex]) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as unknown as Rgb,
-    )
-    const pale = selector!.includes("data-theme='light'")
+/** Themes as people write them: three colours and nothing about this page. */
+const WRITTEN = [
+  { base: '#10161c', text: '#d5dee6', accent: '#6fb7c9' },
+  { base: '#000000', text: '#ffffff', accent: '#ffffff' },
+  { base: '#2b2118', text: '#f2e6d8', accent: '#e8c43a' },
+  { base: '#160a24', text: '#eadcff', accent: '#31ff6a' },
+  { look: 'light', base: '#ffffff', text: '#222222', accent: '#222222' },
+  { look: 'light', base: '#fbf3df', text: '#3b2f1c', accent: '#b0720c' },
+  { look: 'light', base: '#eef6ff', text: '#10243a', accent: '#0a63d8' },
+].map((file, i) =>
+  readTheme(
+    { id: `own-${i}`, file: 'theme.json', source: JSON.stringify({ name: `Own ${i}`, ...file }) },
+    '1',
+  ),
+)
+/** Every theme of the app and those, in every look they have, as the page draws them. */
+const THEMES = [...builtInThemes(), ...WRITTEN].flatMap((theme) =>
+  (['dark', 'light'] as const).flatMap((look) => {
+    const paint = paintOf(theme, look)
+    if (!paint) return []
     const colours = {
-      name: `${name} ${pale ? 'light' : 'dark'}`,
-      ground: pale ? LIGHT.ground : DARK.ground,
-      bands: [a!, b!, c!, d!, e!],
-      light: light!,
+      ...homeColoursOf(paint.colours, paint.grain),
+      name: `${theme.name} ${look}`,
     }
-    return [colours, inkOf(colours), pale ? INK.light : INK.dark] as const
-  },
+    return [[colours, inkOf(colours), INK[look]] as const]
+  }),
 )
 const TONES: readonly Tone[] = ['start', 'rest', 'running', 'news', 'waiting']
 
 describe('a band’s colours', () => {
-  it('are there for every palette, dark and light', () => {
-    expect(THEMES).toHaveLength(14)
+  it('come from every theme, dark and light, and the app’s own are those of its styles', () => {
+    expect(THEMES).toHaveLength(8 * 2 + WRITTEN.length)
+    for (const [at, look] of (['dark', 'light'] as const).entries()) {
+      const [, body] = [...CSS.matchAll(/\{([^}]*--home-1:[^}]*)\}/g)][at]!
+      const written = [...body!.matchAll(/--home-(\w+): (#[\da-f]{6})/g)].map(
+        ([, name, colour]) => [`band-${name}`, colour],
+      )
+      expect(Object.fromEntries(written), look).toEqual(SYNTAX_BANDS[look])
+    }
   })
 
   it('go one way: lighter on dark, deeper on light', () => {
@@ -298,6 +320,37 @@ describe('the light in a band', () => {
     expect(Math.min(...line)).toBeGreaterThanOrEqual(-1)
     line.slice(1).forEach((v, i) => expect(Math.abs(v - line[i]!)).toBeLessThan(0.45))
     expect(drift(3.2, 5.1)).toBe(drift(3.2, 5.1))
+  })
+
+  it('comes apart into a wallpaper that leads: whole at the words, gone past the bend', () => {
+    const open = paintBand({ ...band, open: true })
+    const left = stepsOf(open)
+    const share = (p: number, v: number) => {
+      const d = band.inner + v * (band.outer - band.inner)
+      const angle = (p * Math.PI) / 2
+      let there = 0
+      for (let i = -4; i < 4; i++)
+        for (let j = -4; j < 4; j++) {
+          const [x, y] = [d * Math.sin(angle) + i * 4, d * Math.cos(angle) + j * 4]
+          if (stepAt(x, y, left) !== null) there++
+        }
+      return there / 64
+    }
+    expect(share(0.05, 0.5)).toBe(1)
+    expect(share(0.45, 0.5)).toBeGreaterThan(0.1)
+    expect(share(0.45, 0.5)).toBeLessThan(0.9)
+    expect(share(0.98, 0.8)).toBe(0)
+    // Its inner edge is there longest, so what is seen last is the band's own shape.
+    expect(remains(0.5, 0)).toBeGreaterThan(remains(0.5, 0.6))
+    // What is left has the colours it has anyway.
+    expect(left.every((step, i) => step === null || step === drawn[i])).toBe(true)
+  })
+
+  it('is drawn in cells of the theme’s size, in whole pixels of the screen', () => {
+    expect(cellOf(1640, 1)).toBe(4)
+    expect(cellOf(1640, 1, 0.5)).toBe(2)
+    expect(cellOf(1640, 1.25, 2) * 1.25).toBe(10)
+    expect(cellOf(600, 1, 0.5)).toBeGreaterThanOrEqual(1)
   })
 
   it('gathers in no corner: the smallest bend is still dim where it begins', () => {

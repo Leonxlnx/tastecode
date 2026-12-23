@@ -1,6 +1,7 @@
 /**
  * New chat's colours as the page has them now, read from the custom properties a theme sets
- * (styles/features/home.css): `--home-1` to `--home-5`, `--home-light` and the page's ground.
+ * (styles/features/home.css): `--home-1` to `--home-5`, `--home-light`, the size of the dither's cells
+ * (`--home-grain`) and the page's ground.
  */
 import { useSyncExternalStore } from 'react'
 import { onLook, shownLook } from '../../theme'
@@ -62,8 +63,8 @@ export function parseColour(text: string): Rgb | null {
   return [r!, g!, b!]
 }
 
-/** The colours as they are on an element: a tile in Settings wears another palette than the page. */
-export function coloursAt(el: Element): HomeColours {
+/** The colours as they are on an element. */
+function coloursAt(el: Element): HomeColours {
   const none = FALLBACK[shownLook()]
   const style = getComputedStyle(el)
   const colour = (name: string) => parseColour(style.getPropertyValue(name))
@@ -71,6 +72,7 @@ export function coloursAt(el: Element): HomeColours {
     ground: colour('--nd-main-bg') ?? none.ground,
     bands: none.bands.map((own, i) => colour(`--home-${i + 1}`) ?? own),
     light: colour('--home-light') ?? none.light,
+    grain: parseFloat(style.getPropertyValue('--home-grain')) || 1,
   }
 }
 
@@ -96,11 +98,11 @@ let stop: (() => void) | null = null
 function subscribe(listener: () => void) {
   listeners.add(listener)
   if (!stop) {
-    // The theme and the palette (config.ts): both are set on the root.
+    // The theme and its sheet: both are said on the root.
     const watch = new MutationObserver(refresh)
     watch.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-home', 'data-backdrop', 'style', 'class'],
+      attributeFilter: ['data-theme', 'data-backdrop', 'style', 'class'],
     })
     const offLook = onLook(refresh)
     stop = () => {

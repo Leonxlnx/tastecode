@@ -186,7 +186,14 @@
       "--yl-warn-2": "#dfa449",
       "--yl-warn-3": "#e9b55c",
       "--yl-warn-fill": "#d99d2e",
-      "--yl-warn-rgb": "226 166 62"
+      "--yl-warn-rgb": "226 166 62",
+      "--home-1": "#ea4fae",
+      "--home-2": "#a650e4",
+      "--home-3": "#7460ee",
+      "--home-4": "#4f6cee",
+      "--home-5": "#3f86d8",
+      "--home-light": "#fff0fa",
+      "--home-grain": "1"
     },
     "shell": {
       "--nd-accent": "#e6e6e7",
@@ -465,7 +472,14 @@
       "--yl-warn-2": "#b7791f",
       "--yl-warn-3": "#9a6518",
       "--yl-warn-fill": "#e5a000",
-      "--yl-warn-rgb": "183 121 31"
+      "--yl-warn-rgb": "183 121 31",
+      "--home-1": "#fa3fa9",
+      "--home-2": "#a646ea",
+      "--home-3": "#6d57f0",
+      "--home-4": "#3f72f0",
+      "--home-5": "#1f8ae0",
+      "--home-light": "#4a1a4e",
+      "--home-grain": "1"
     },
     "shell": {
       "--nd-accent": "#1f1f22",

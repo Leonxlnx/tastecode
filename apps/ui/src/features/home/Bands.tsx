@@ -145,6 +145,7 @@ export function Bands({
   height,
   colours,
   cell,
+  open,
   family,
   idle,
   still,
@@ -165,6 +166,8 @@ export function Bands({
   height: number
   colours: HomeColours
   cell: number
+  /** A wallpaper leads on the page: the bands end where they turn, and come apart into it. */
+  open: boolean
   /** The titles' font. */
   family: string
   /** The first pictures of a window are drawn once the page itself is there. */
@@ -203,8 +206,12 @@ export function Bands({
     steps: bandSteps(colours, band.index, tone, lit),
     below: foot - layout.cy,
     cell,
+    open,
   })
-  const flat = (picture: PaintBand) => rampOf(picture.steps[0]!, colours.ground, layout.cx)
+  const flat = (picture: PaintBand): CSSProperties => ({
+    backgroundColor: open ? undefined : css(picture.steps[0]!),
+    backgroundImage: rampOf(picture.steps[0]!, colours.ground, layout.cx, open),
+  })
 
   const placed: Placed[] = (entries ?? []).slice(0, layout.bands.length).map((entry, i) => {
     const slot = layout.bands[i]!
@@ -297,11 +304,13 @@ export function Bands({
     <div
       ref={stage}
       className="f-home__stage"
+      data-open={open || undefined}
       style={
         {
           height: foot,
           transform: lift ? `translateY(${-lift}px)` : undefined,
           '--f-bend': `${layout.cx}px ${layout.cy}px`,
+          '--f-level': `${layout.cx}px`,
           '--f-ink': inkOf(colours).join(' '),
           '--f-small': ink.small,
           '--f-loud': ink.loud,
@@ -326,8 +335,7 @@ export function Bands({
               style={{
                 zIndex: layout.bands.length - band.index,
                 clipPath: `path("${bandPath(layout, under, foot)}")`,
-                backgroundColor: css(picture.steps[0]!),
-                backgroundImage: flat(picture),
+                ...flat(picture),
               }}
             >
               <Light
@@ -423,11 +431,7 @@ export function Bands({
                 }}
               >
                 {lit && (
-                  <span
-                    className="f-home__lit"
-                    style={{ backgroundColor: css(lit.steps[0]!), backgroundImage: flat(lit) }}
-                    aria-hidden
-                  >
+                  <span className="f-home__lit" style={flat(lit)} aria-hidden>
                     <Light
                       band={lit}
                       layout={layout}

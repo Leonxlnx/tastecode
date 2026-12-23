@@ -220,10 +220,10 @@
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    ellipse 44% 64% at 50% 52%,
+    ellipse 50% 72% at 24% 58%,
     color-mix(in srgb, var(--nd-main-bg) var(--shade), transparent) 0%,
     color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.88), transparent) 50%,
-    color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.35), transparent) 100%
+    color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.2), transparent) 100%
   );
 }
 
