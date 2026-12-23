@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CleanUpThread } from './clean-up-thread.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -365,19 +366,18 @@ describe('durable history ownership', () => {
       expect(links[0]).not.toContain('payload')
     })
 
-    it('removes rows an older build kept, in batches, and leaves current ones', async () => {
-      const { store, root, location } = setup()
-      const merge = imported(store, root)
-      merge('r1', [
-        ['a', 'current'],
-        ['b', 'also current'],
-      ])
+    /** An older build kept every replaced entry, marked inactive. */
+    function replacedRows(location: string, texts: readonly string[]) {
       const raw = new DatabaseSync(location)
       try {
-        for (let index = 0; index < 25; index += 1) {
+        for (const text of texts) {
           const seq = raw
             .prepare("INSERT INTO events (thread_id, at, payload) VALUES ('thread', 1, ?)")
-            .run(JSON.stringify(message(`replaced ${index}`))).lastInsertRowid
+            .run(JSON.stringify(message(text))).lastInsertRowid
+          raw
+            .prepare("INSERT INTO history_state_events VALUES ('thread', 'turn.completed', ?)")
+            .run(seq)
+          raw.prepare("INSERT INTO history_runs VALUES ('thread', ?, 'import:a', 3, 1)").run(seq)
           raw
             .prepare(
               "INSERT INTO provider_history_events (thread_id, event_key, event_seq, active) VALUES ('thread', 'a', ?, 0)",
@@ -387,13 +387,62 @@ describe('durable history ownership', () => {
       } finally {
         raw.close()
       }
-      expect(await store.removeReplacedImports(10)).toBe(25)
-      expect(await store.removeReplacedImports(10)).toBe(0)
+    }
+
+    it('removes rows an older build kept, and leaves current ones', async () => {
+      const { store, root, location } = setup()
+      const merge = imported(store, root)
+      merge('r1', [
+        ['a', 'current'],
+        ['b', 'also current'],
+      ])
+      replacedRows(
+        location,
+        Array.from({ length: 25 }, (_, index) => `replaced ${index}`),
+      )
+      expect(await store.removeReplacedImports()).toBe(25)
+      expect(await store.removeReplacedImports()).toBe(0)
       expect(links(location)).toEqual(['a:1', 'b:1'])
+      const raw = new DatabaseSync(location)
+      expect(raw.prepare('SELECT count(*) AS rows FROM history_state_events').get()).toEqual({
+        rows: 0,
+      })
+      const ends = raw.prepare('SELECT count(*) AS rows FROM history_runs WHERE kind = 3').get()
+      expect(ends).toEqual({ rows: 0 })
+      raw.close()
       expect(store.history('thread').map(({ event }) => event)).toEqual([
         message('current'),
         message('also current'),
       ])
+    })
+
+    it('answers others between two rows while each takes long to remove', async () => {
+      const { store, root, location } = setup()
+      imported(store, root)('r1', [['a', 'current']])
+      replacedRows(location, Array<string>(30).fill('x'.repeat(200_000)))
+      // A slow disk: every look at the clock finds that five more milliseconds went by. A
+      // hundred rows were one transaction, which held a loaded computer for up to 10 s.
+      let clock = 0
+      const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+      const thread = vi.spyOn(CleanUpThread.prototype, 'step').mockResolvedValue(undefined)
+      let pauses = 0
+      try {
+        const removed = await store.removeReplacedImports(async () => {
+          pauses += 1
+          // A quit in between leaves the rest to the next start.
+          if (pauses === 12) store.close()
+        })
+        expect(removed).toBeLessThanOrEqual(24)
+        expect(links(location)).toHaveLength(31 - removed)
+      } finally {
+        now.mockRestore()
+        thread.mockRestore()
+      }
+      stores.splice(stores.indexOf(store), 1)
+      const next = new Store(location)
+      stores.push(next)
+      expect(await next.removeReplacedImports()).toBeGreaterThan(5)
+      expect(links(location)).toEqual(['a:1'])
     })
 
     it('gives space back only once most of a large file is unused', async () => {

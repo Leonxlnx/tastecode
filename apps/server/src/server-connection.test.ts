@@ -44,6 +44,8 @@ const state = vi.hoisted(() => ({
   /** The hooks the server gave the history service. */
   historyHooks: undefined as { changed: (threadIds: string[]) => void } | undefined,
   prewarmed: 0,
+  /** How often the last of the jobs a start leaves for later ran. */
+  startWorkDone: 0,
   recovered: 0,
   historyScans: new Map<string, Promise<void>>(),
   historyCopies: new Set<string>(),
@@ -55,6 +57,7 @@ const state = vi.hoisted(() => ({
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
+  finishDeletes: undefined as Promise<void> | undefined,
   closeError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
@@ -194,6 +197,7 @@ vi.mock('./store.js', () => ({
       return state.importedHistory.has(threadId)
     }
     unindexedHistories() {
+      state.startWorkDone += 1
       return []
     }
     historyRewrittenAfter() {
@@ -226,10 +230,13 @@ vi.mock('./store.js', () => ({
     async finishThreadDeletes() {
       state.deletesFinished.push([...state.handled])
       if (state.finishDeletesError) throw state.finishDeletesError
+      await state.finishDeletes
     }
     async removeReplacedImports() {
       return 0
     }
+    async cleanUpSupersededEvents() {}
+    async removeQueuedTurnLog() {}
     reclaimUnusedSpace() {
       return false
     }
@@ -540,15 +547,15 @@ vi.mock('./provider-history.js', () => ({
     }
   },
 }))
-vi.mock('@harness/adapter-codex', () => ({ createCodexHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-claude-code', () => ({ createClaudeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-codex/history', () => ({ createCodexHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-claude-code/history', () => ({ createClaudeHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-antigravity/history', () => ({
   createAntigravityHistorySource: () => ({}),
 }))
-vi.mock('@harness/adapter-grok', () => ({
+vi.mock('@harness/adapter-grok/history', () => ({
   createGrokHistorySource: () => {
     if (state.failGrokHistory) throw new Error('grok history failed')
     return {}
@@ -606,6 +613,7 @@ afterEach(async () => {
   state.historyElsewhere.clear()
   state.turnRunning = true
   state.prewarmed = 0
+  state.startWorkDone = 0
   state.recovered = 0
   state.historyScans.clear()
   state.historyCopies.clear()
@@ -614,6 +622,7 @@ afterEach(async () => {
   state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
+  state.finishDeletes = undefined
   state.closeError = undefined
   state.accountCalls.length = 0
   state.accountList = []
@@ -643,6 +652,9 @@ async function listen(accessToken?: string, instanceToken?: string) {
   if (!address || typeof address === 'string') throw new Error('Missing listener address')
   return { listener, port: address.port }
 }
+
+/** Background work begins a moment after the first window has what it asked for. */
+const backgroundWork = (done: () => void) => vi.waitFor(done, { timeout: 10_000 })
 
 /** The renderer's first request; background startup work waits for its answer. */
 async function askForProjects(port: number) {
@@ -1544,6 +1556,7 @@ describe('server shutdown', () => {
       finishHistory = resolve
     })
     await askForProjects((await listen()).port)
+    await backgroundWork(() => expect(state.historySources).toHaveLength(1))
     const closed = running!.close()
     running = undefined
     await new Promise((resolve) => setImmediate(resolve))
@@ -1869,7 +1882,7 @@ describe('unavailable provider history', () => {
     try {
       // The first list read starts the background work, the history service with it.
       client.send(JSON.stringify({ id: 'list', method: 'projects.list', params: {} }))
-      await vi.waitFor(() => expect(state.historyHooks).toBeDefined())
+      await backgroundWork(() => expect(state.historyHooks).toBeDefined())
       const before = messages.filter((message) => message.channel === 'projects.changed').length
 
       state.historyHooks!.changed(['external:codex:found'])
@@ -2069,7 +2082,7 @@ describe('chat history during the first provider scan', () => {
     state.historyScans.set('claude-code', new Promise<void>((resolve) => (finishClaude = resolve)))
     const { port } = await listen()
     await askForProjects(port)
-    await vi.waitFor(() => expect(state.historySources).toHaveLength(1))
+    await backgroundWork(() => expect(state.historySources).toHaveLength(1))
     const viewer = await connect(port)
     const ask = (id: string, method: string, params: unknown) =>
       viewer.client.send(JSON.stringify({ id, method, params }))
@@ -2095,10 +2108,9 @@ describe('chat history during the first provider scan', () => {
     state.historyPage.mockResolvedValue(opened)
     const { port } = await listen()
     await askForProjects(port)
+    await backgroundWork(() => expect(state.startWorkDone).toBe(1))
     const reader = await connect(port)
     try {
-      // Let the already-resolved scan settle.
-      await new Promise((resolve) => setTimeout(resolve, 0))
       reader.client.send(
         JSON.stringify({
           id: 'local',
@@ -2124,21 +2136,61 @@ describe('background startup work', () => {
     expect([state.prewarmed, state.recovered]).toEqual([0, 0])
 
     await askForProjects(port)
-    await vi.waitFor(() => expect(state.historySources).toHaveLength(1))
+    await backgroundWork(() => expect(state.startWorkDone).toBe(1))
+    expect(state.historySources).toHaveLength(1)
     expect([state.prewarmed, state.recovered]).toEqual([1, 1])
 
     // Later clients do not start it again.
     await askForProjects(port)
+    await new Promise((resolve) => setTimeout(resolve, 700))
     expect(state.historySources).toHaveLength(1)
-    expect([state.prewarmed, state.recovered]).toEqual([1, 1])
+    expect([state.prewarmed, state.recovered, state.startWorkDone]).toEqual([1, 1, 1])
+  })
+
+  it('waits for the chat the window opens, and so does looking for agents', async () => {
+    let opened: (page: unknown) => void = () => {}
+    state.historyPage.mockReturnValue(new Promise((resolve) => (opened = resolve)))
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const replied: unknown[] = []
+    client.on('message', (message) => {
+      const { id } = JSON.parse(String(message)) as { id?: string }
+      if (id !== undefined) replied.push(id)
+    })
+    const ask = (id: string, method: string, params: unknown) =>
+      client.send(JSON.stringify({ id, method, params }))
+    try {
+      await once(client, 'open')
+      ask('chat', 'thread.history', { threadId: 'local', page: {} })
+      ask('agents', 'auth.status', { provider: 'claude-code' })
+      ask('projects', 'projects.list', {})
+      await vi.waitFor(() => expect(replied).toEqual(['projects']))
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      expect(state.prewarmed).toBe(0)
+      expect(replied).toEqual(['projects'])
+
+      opened({ events: [], page: { olderCursor: null, snapshotSeq: 0 } })
+      await vi.waitFor(() => expect(replied).toEqual(['projects', 'chat', 'agents']))
+      await backgroundWork(() => expect(state.prewarmed).toBe(1))
+    } finally {
+      client.terminate()
+    }
   })
 
   it('starts shortly after listening when no client asks', async () => {
     await listen()
     await new Promise((resolve) => setTimeout(resolve, 1_000))
     expect(state.historySources).toEqual([])
-    await vi.waitFor(() => expect(state.historySources).toHaveLength(1), { timeout: 2_000 })
+    await backgroundWork(() => expect(state.startWorkDone).toBe(1))
+    expect(state.historySources).toHaveLength(1)
     expect([state.prewarmed, state.recovered]).toEqual([1, 1])
+  })
+
+  it('gives the window of the desktop that started it time to come', async () => {
+    await listen(undefined, 'token')
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    expect([state.prewarmed, state.historySources]).toEqual([0, []])
   })
 
   it('starts at once for an imported chat, which needs the scan', async () => {
@@ -2371,7 +2423,7 @@ describe('chat deletes', () => {
       'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
-    // The reply comes after the store was asked to finish removing the chat's rows.
+    // By the reply the store was asked to remove the chat's rows.
     expect(
       state.deletesFinished.some((handled) =>
         handled.includes('orchestrator.forgetDeletedThread(t)'),
@@ -2392,6 +2444,20 @@ describe('chat deletes', () => {
     const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
     expect(calls).toEqual(['orchestrator.close(t)'])
   })
+
+  it('answers a delete without waiting for the rows of the chat', async () => {
+    // The rows of a chat of some gigabytes go for minutes. A window that waits two minutes for
+    // its answer brings the chat back, says that the delete failed, and connects anew.
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.finishDeletes = new Promise(() => {})
+    const { port } = await listen()
+    expect(await request(port, 'thread.delete', { threadId: 't' })).toEqual({
+      id: 'delete',
+      result: {},
+    })
+    expect(state.deletesFinished.at(-1)).toContain('orchestrator.forgetDeletedThread(t)')
+  })
+
   it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
     // The chat is gone for every reader after the hide; the rows are under a durable
     // mark and go at the next delete or start. Reporting a failure would ask for a

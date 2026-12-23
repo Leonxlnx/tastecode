@@ -5,6 +5,7 @@ import {
   createUpdates,
   INSTALL_SETTLE_MS,
   offered,
+  plainUpdateError,
   runningLabel,
   waitingLabel,
   type UpdateGate,
@@ -221,6 +222,35 @@ describe('installing', () => {
     expect(updates.install()).toEqual({ phase: 'idle' })
   })
 
+  it('offers it again when an install that had started fails after all', async () => {
+    const { updates, push, bridge } = setup()
+    await vi.runAllTimersAsync()
+    await updates.requestInstall()
+    expect(updates.install()).toEqual({ phase: 'installing' })
+    // macOS answers only after the install was accepted.
+    push({ status: 'error', currentVersion: '0.1.1', error: 'The update could not be read.' })
+    expect(updates.install()).toEqual({ phase: 'idle', failed: true })
+    // Retry fetches it again: the failure is over, and Update works as before.
+    push({ status: 'downloading', currentVersion: '0.1.1', version: '0.2.0' })
+    expect(updates.install()).toEqual({ phase: 'idle' })
+    push(READY)
+    await updates.requestInstall()
+    expect(bridge.installUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops waiting for chats when the update is gone', async () => {
+    const { updates, push, bridge } = setup()
+    await vi.runAllTimersAsync()
+    updates.reportRunningChats(1)
+    await updates.requestInstall()
+    updates.installWhenChatsFinish()
+    push({ status: 'error', currentVersion: '0.1.1', error: 'The downloaded update is gone.' })
+    updates.reportRunningChats(0)
+    await vi.runAllTimersAsync()
+    expect(updates.install()).toEqual({ phase: 'idle', failed: true })
+    expect(bridge.installUpdate).not.toHaveBeenCalled()
+  })
+
   it('puts the install off: no waiting, nothing installs', async () => {
     const { updates, bridge } = setup()
     updates.reportRunningChats(1)
@@ -256,5 +286,33 @@ describe('installing', () => {
     await pressed
     expect(bridge.installUpdate).not.toHaveBeenCalled()
     expect(updates.install()).toEqual({ phase: 'idle' })
+  })
+})
+
+describe('why an update failed', () => {
+  it.each([
+    ['ENOSPC: no space left on device, write', /disk space/],
+    ["EBUSY: resource busy or locked, open 'C:\\\\x\\\\update.exe'", /virus scanner/],
+    [
+      'Cannot update while running on a read-only volume. The application is on a read-only volume.',
+      /Applications folder/,
+    ],
+    ['The newest release is missing TasteCode-0.6.3-mac-arm64.dmg.', /no download for this/],
+    ['The downloaded update does not match the GitHub file hash or size.', /arrived damaged/],
+    ['GitHub answered the update check with HTTP 502.', /GitHub has trouble/],
+    ['fetch failed', /Check your connection/],
+    ['read ECONNRESET', /Check your connection/],
+    ['Command failed: hdiutil attach -readonly x.dmg', /couldn’t be read/],
+    ['[\n  { "code": "invalid_type" }\n]', /couldn’t be read/],
+  ])('says %s in words to act on', (error, words) => {
+    const said = plainUpdateError(error)
+    expect(said).toMatch(words)
+    expect(said).not.toMatch(/E[A-Z]{4,}|HTTP|\.dmg|\.exe/)
+  })
+
+  it('keeps a sentence that already says it', () => {
+    const limited =
+      'GitHub is limiting update checks from this network. Syntax will try again in about 9 minutes.'
+    expect(plainUpdateError(limited)).toBe(limited)
   })
 })

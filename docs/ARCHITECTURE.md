@@ -347,18 +347,33 @@ Downloads survive failures and restarts. The installer is stored in the machine'
 directory (`~/Library/Caches/TasteCode/update-downloads` on macOS, local AppData on Windows)
 under its SHA-256, and the next attempt asks for the remaining bytes with a Range request.
 A minute without data ends an attempt and keeps the bytes so far. The bytes are verified
-before use, removed once the native updater holds its own copy, and discarded when a check
-finds nothing newer. A verified download also survives a failed preparation (`ditto`,
+before use, kept until the version is installed, and discarded when a check finds nothing
+newer. An update that waits for a later start (a quit with chats running, a developer build)
+is therefore fetched once. A verified download also survives a failed preparation (`ditto`,
 `hdiutil`, `codesign`, a timeout or a Squirrel error); only proof that the package itself
 is bad (wrong signature, invalid or corrupt image) discards it, so a local failure never
 costs a silent 500 MB re-download. Removal retries and never fails an update, because
 Windows virus scanners briefly lock fresh installers.
 
+A developer build asks the team's private preview feed first. A preview release that carries
+only another system's installer is passed over; when none is for this computer, or the GitHub
+login may not read the feed, the public feed decides. A feed that did not answer is an error
+and not "up to date", which would also discard the waiting download.
+
 Background attempts never surface their failures. An offline launch, a GitHub outage or a
-dropped download falls back to the last verdict, is recorded in opt-in local diagnostics,
+dropped download falls back to the last verdict, is recorded in the opt-in diagnostics log,
 and retries after 5, 15 and 30 minutes, then hourly. A rate-limited answer waits for
 GitHub's reset. A check the user starts, and a failed install of a ready update, show the
 error. After the machine wakes, an overdue check runs within 15 seconds.
+
+Update ends the app, installs, and opens the new version by itself. On Windows the installer
+runs silently and starts as the last step of the quit: it gives the app about two seconds
+before it ends every process of it, less than the server may need to save. A ready update also
+installs at a quit with no chat running; a developer build does so only with a newer preview
+build, never with the public release, which has fewer providers. An installer runs after the
+app is gone, so the app writes down which version it was installing
+(`update-install.json`): still in the old version at the next start, it says so and does not
+try again unasked. Starting the app while it is still quitting opens it again afterwards.
 
 Installation remains owned by electron-updater's NSIS and Squirrel.Mac paths. On macOS,
 the client mounts the DMG read-only, validates its app ID, version and signature, and
@@ -381,6 +396,26 @@ release that installed clients rely on, so differential downloads are not offere
 Stable and beta channels keyed on the pre-release flag were built and removed the same day:
 with every alpha release published as a pre-release, a stable default would have blocked all
 updates. Channels need a real stable line first, at v1 at the earliest.
+
+### Crashes on the desktop
+
+The shell starts a stopped server again, up to eight times in a row, each after a longer
+pause. A server that keeps stopping then leaves its reason in the window, with Retry. Every crash of the server, the
+window or the app goes to `crashes.log` in the app's data folder (`diagnostics/text`), which is
+always on, stays on the computer and holds at most twice 128 KB: exit code, how long it ran,
+the memory at the last sample (every 30 seconds) and the error lines of the last output,
+with quoted text, secrets and home folders left out. The crash dialogs open it. The fuller
+diagnostics log stays opt-in.
+
+After two crashes within ten minutes (counted in `recent-crashes.json`, so also across starts)
+the window opens on New chat instead of the chat that was in front, because that chat may be
+the cause. A window that is up when the server goes down the second time leaves the chat in front
+the same way, without loading its page again: what was typed or attached stays, and any other
+page stays in front. The note about it waits until the server answers.
+
+A closed output is no crash: whatever started the app may be gone before it, so the app, its
+server and its host ignore a broken stdout or stderr (`packages/proc/src/output.ts`). What the
+updater says goes to the diagnostics log, with addresses cut after the host.
 
 ---
 
@@ -494,6 +529,26 @@ enable the composer. Provider Settings still asks the native protocol for rich a
 The selected source may also reuse a model catalog that the provider validated within the last five
 minutes; opening the model picker always requests live discovery. Cached models never replace the
 per-launch sign-in check.
+
+**A start serves the window first, and does the rest one after the other.** The server listens
+without loading agents, history readers or language data, and opening an unchanged database reads
+nothing that grows with its size. Once the window has its project list and the chat it opens,
+`StartWork` runs the remaining jobs in a row: schedules, the look for agents, worktrees, saved
+chats, checkpoints, the clean-ups of rows that older builds kept, and last the history index of
+chats they wrote. Between two jobs, between two steps of a clean-up and between two chats to index,
+it waits while an answer streams. New work for a start is added there, not
+started beside it. `LoopGuard` logs by name what kept the server from answering for over 250 ms.
+
+**Clean-ups delete in a thread with its own database connection** (`clean-up-thread.ts`). A step
+is one transaction of about 8 ms, one row at a time while rows are large, and reads its rows before
+it takes the write lock, so the server waits for it only when it writes at that same moment. A
+database in memory, or a thread that does not start, gets the same steps on the server's own thread,
+without reading ahead there. Deleting a chat is answered once the chat is hidden, before its rows are
+gone: a client waits two minutes for an answer, and gigabytes take longer.
+_Rejected:_ the first steps of a delete on the server's own thread, to start no thread for a short
+chat (up to 0.65 s with every request waiting) · batches of a fixed number of rows (a hundred took between 2 ms and 10 s) · short steps
+on the server's own thread, also with the rows read ahead and the log copied in threads (each still
+waited for a busy disk, up to 2.6 s, and every request with it).
 
 **Tier 3 will break** — it's coupled to someone else's output shape. Each Tier 3 adapter
 needs a declared version range, a CI contract test that runs the real binary, graceful
@@ -1348,3 +1403,6 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
+| 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |
+| 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
+| 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
