@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ChatSummary } from '@yolren/contracts'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { browserStateOf, drawableIcon, kindOf, PAGE_KINDS, shownOf } from './pageKinds'
 import {
@@ -21,7 +22,6 @@ describe('the kinds of top tab', () => {
     expect(kindOf('settings')?.id).toBe('settings')
     expect(kindOf('pull-requests')?.id).toBe('pull-requests')
     expect(kindOf('chat:')).toBeUndefined()
-    expect(kindOf(`chat:${'x'.repeat(513)}`)).toBeUndefined()
     expect(kindOf('nowhere')).toBeUndefined()
   })
 
@@ -62,19 +62,14 @@ describe('the kinds of top tab', () => {
     expect(shownOf('nowhere', undefined, []).label).toBe('New chat')
   })
 
-  it('know an imported chat, whose id is made of the other agent’s own', () => {
-    const id = 'external:claude-code:0a1b2c3d-1111-4222-8333-444455556666'
-    const long = `imported:t3-code:${'part.'.repeat(20)}end`
-    const chats = [
-      { id, title: 'Fix the login page', cwd: '', updated: 1, state: 'idle' },
-      { id: long, title: 'A chat from elsewhere', cwd: '', updated: 1, state: 'idle' },
-    ] as unknown as Parameters<typeof shownOf>[2]
-    expect(kindOf(`chat:${id}`)?.id).toBe('chat')
-    expect(shownOf(`chat:${id}`, undefined, chats).label).toBe('Fix the login page')
-    expect(shownOf(`chat:${long}`, undefined, chats).label).toBe('A chat from elsewhere')
-    // And its tab is still there after a restart.
-    savePages(goTo(loadPages(), `chat:${id}`))
-    expect(pageOn(loadPages())).toBe(`chat:${id}`)
+  it('know a chat read from another app for a chat, by its name and in its place', () => {
+    for (const id of ['external:claude-code:0b1c-2', 'imported:t3:a.b/c', 'x'.repeat(200)]) {
+      const chat = { id, title: 'Fix the login test', state: 'idle' } as unknown as ChatSummary
+      expect(kindOf(`chat:${id}`)).toMatchObject({ id: 'chat', dataPage: 'chat', stays: true })
+      expect(shownOf(`chat:${id}`, undefined, [chat]).label).toBe('Fix the login test')
+      savePages(openTab(loadPages(), `chat:${id}`))
+      expect(loadPages().tabs.at(-1)!.page).toBe(`chat:${id}`)
+    }
   })
 
   it('drop a saved state that no kind reads back', () => {
