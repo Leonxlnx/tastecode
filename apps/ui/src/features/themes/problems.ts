@@ -10,12 +10,12 @@ const inside = (reason: string) =>
 
 /**
  * What is wrong with a theme's files, as one sentence that says where; nothing for a colour that was
- * only moved until it reads. `file` is where to look, beside the theme's own.
+ * only moved until it reads. `short` is for where its name stands above it, `file` where to look.
  */
 export function problemSentence(
   theme: Pick<Theme, 'name'>,
   problems: readonly ThemeProblem[],
-): { text: string; file: string } | undefined {
+): { text: string; short: string; file: string } | undefined {
   const wrong = problems.filter((one) => one.kind === 'error')
   const first = wrong[0]
   if (!first) return undefined
@@ -32,10 +32,10 @@ export function problemSentence(
     reason = json[1]!.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())
   } else if (key?.startsWith('line ')) place = `${key} of ${file}`
   const more = wrong.length - 1
+  const said = `${reason} (${place}).${more > 0 ? ` And ${more} more.` : ''}`
   return {
-    text: `“${theme.name}” ${json ? 'cannot be read' : 'has a mistake'}: ${reason} (${place}).${
-      more > 0 ? ` And ${more} more.` : ''
-    }`,
+    text: `“${theme.name}” ${json ? 'cannot be read' : 'has a mistake'}: ${said}`,
+    short: `${said[0]!.toUpperCase()}${said.slice(1)}`,
     file,
   }
 }

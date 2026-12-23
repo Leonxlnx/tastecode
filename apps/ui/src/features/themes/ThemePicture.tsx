@@ -1,18 +1,19 @@
 /**
- * A theme as a small picture of the app: the sidebar, two lines of a chat, the prompt bar and its
- * send button in the theme's own colours over its own wallpaper. Drawn from the same values as the
- * app itself, so a picture cannot promise what the theme does not hold.
+ * A theme as a small picture of the app: the New chat page as it opens, the sidebar, the wallpaper
+ * and the prompt bar where they are in the window, and under it a line of a chat in the page's
+ * colour, the text's, the accent and two of the code's. Drawn from the same values as the app
+ * itself, so a picture cannot promise what the theme does not hold.
  */
 import type { Theme } from '@harness/contracts'
 import { BUILT_IN_THEME_ID } from '@harness/contracts'
-import { hex, paintOf, parseColour, type ThemeColours } from '@harness/themes'
+import { paintOf, type ThemeColours } from '@harness/themes'
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Look } from '../../theme'
 import { useBackdrop } from '../backdrop/config'
 import { GradientBackdrop, GRADIENT_PICTURES } from '../backdrop/GradientBackdrop'
 import { usePictureUrl } from '../backdrop/PictureBackdrop'
 import { useSliderValues } from './index'
-import { askShot, moveShot, shotKey, type Frame } from './shots'
+import { askShot, moveShot, shotKey, SMALL, type Frame } from './shots'
 import { themePicture } from './store'
 import '../../styles/features/themes.css'
 
@@ -23,7 +24,6 @@ const PatternBackdrop = lazy(() =>
 /** A pointer that only crosses a picture starts nothing. */
 const SETTLE_MS = 120
 
-const solid = (colour: string) => hex({ ...parseColour(colour)!, a: 1 })
 const NAMES = {
   '--tp-side': 'sidebar',
   '--tp-page': 'base',
@@ -31,8 +31,10 @@ const NAMES = {
   '--tp-row': 'text-faint',
   '--tp-on': 'selected',
   '--tp-text': 'text',
-  '--tp-soft': 'text-soft',
   '--tp-accent': 'accent',
+  '--tp-string': 'code-string',
+  '--tp-type': 'code-type',
+  '--tp-frame': 'frame',
   '--tp-prompt': 'prompt',
   '--tp-edge': 'prompt-edge',
 } satisfies Record<string, keyof ThemeColours>
@@ -56,9 +58,11 @@ export function ThemePicture({
   const wallpaper = side.wallpaper
   const style = {
     '--tp-round': paint.corners ?? 1,
+    // The app's own look sends with its ink (css.ts gives every other one its accent there).
+    '--tp-send': paint.colours[theme.id === BUILT_IN_THEME_ID ? 'text' : 'accent'],
     '--tp-shade': wallpaper && wallpaper.kind !== 'colour' ? `${wallpaper.shade}%` : '0%',
     ...Object.fromEntries(
-      Object.entries(NAMES).map(([token, name]) => [token, solid(paint.colours[name])]),
+      Object.entries(NAMES).map(([token, name]) => [token, paint.colours[name]]),
     ),
   } as CSSProperties
   return (
@@ -75,14 +79,15 @@ export function ThemePicture({
         ) : (
           <WallpaperPicture theme={theme} look={look} moving={moving} />
         )}
-        <span className="yl-tp__chat">
-          <i data-from="you" />
-          <i />
-          <i data-short="" />
-        </span>
         <span className="yl-tp__prompt">
           <i className="yl-tp__send" />
         </span>
+      </span>
+      <span className="yl-tp__strip">
+        <i />
+        <i data-ink="accent" />
+        <i data-ink="string" />
+        <i data-ink="type" />
       </span>
     </span>
   )
@@ -140,11 +145,12 @@ function Program({
   const put = ({ picture }: Frame) => {
     const el = canvas.current
     if (!el) return
-    if (el.width !== picture.width || el.height !== picture.height) {
-      el.width = picture.width
-      el.height = picture.height
-    }
-    el.getContext('2d')?.drawImage(picture, 0, 0)
+    // A moving one comes as large as its page.
+    if (el.width !== SMALL.width) Object.assign(el, SMALL)
+    const paint = el.getContext('2d')
+    if (!paint) return
+    paint.imageSmoothingQuality = 'high'
+    paint.drawImage(picture, 0, 0, SMALL.width, SMALL.height)
     el.dataset['ready'] = ''
   }
   // What is drawn is named by `shown`; the values themselves are new with every render.

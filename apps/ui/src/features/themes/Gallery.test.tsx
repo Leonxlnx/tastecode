@@ -51,15 +51,24 @@ async function open(own: object[] = []) {
   const store = await import('./store')
   const editor = await import('./editor')
   const { Gallery } = await import('./Gallery')
+  const { LeavingTheme } = await import('./LeavingTheme')
   look.startTheme()
   store.startThemes()
-  await act(async () => root.render(<Gallery />))
+  await act(async () =>
+    root.render(
+      <>
+        <Gallery />
+        <LeavingTheme />
+      </>,
+    ),
+  )
   return { ...look, ...store, ...editor }
 }
-const names = () => [...page.querySelectorAll('.yl-theme__name')].map((one) => one.textContent)
+const names = () =>
+  [...page.querySelectorAll('.yl-theme__name > span')].map((one) => one.textContent)
 const tile = (name: string) =>
   [...page.querySelectorAll<HTMLButtonElement>('.yl-theme__tile')].find(
-    (one) => one.textContent === name,
+    (one) => one.querySelector('.yl-theme__name > span')?.textContent === name,
   )!
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -68,10 +77,9 @@ const button = (name: string) =>
 const press = (one: HTMLElement) => act(async () => one.click())
 
 describe('the gallery', () => {
-  it('shows a tile to make one, the person’s own, then those that come with the app', async () => {
+  it('shows the person’s own, then those that come with the app', async () => {
     await open([{ ...night, name: 'Harbour' }])
     expect(names()).toEqual([
-      'Make your own',
       'Harbour',
       'Syntax',
       'Signal',
@@ -87,11 +95,48 @@ describe('the gallery', () => {
 
   it('puts a theme on, and turns to the look it has', async () => {
     const app = await open()
-    await press(tile('Paper'))
-    expect(app.themesView().selection).toMatchObject({ dark: 'syntax', light: 'paper' })
+    line.host!.themes().save({ theme: { ...night, look: 'light', base: '#fdfdff', name: 'Noon' } })
+    await act(() => vi.waitFor(() => expect(names()).toContain('Noon')))
+    await press(tile('Noon'))
+    expect(app.themesView().selection).toMatchObject({ dark: 'syntax', light: 'noon' })
     expect(app.shownLook()).toBe('light')
-    expect(tile('Paper').getAttribute('aria-pressed')).toBe('true')
+    expect(tile('Noon').getAttribute('aria-pressed')).toBe('true')
     expect(tile('Syntax').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('marks a theme with one look, puts those that fit first, and says what System does', async () => {
+    const app = await open([
+      {
+        ...night,
+        look: 'light',
+        base: '#fdfdff',
+        text: '#20242a',
+        accent: '#2255aa',
+        name: 'Noon',
+      },
+      { ...night, name: 'Harbour' },
+    ])
+    expect(names().slice(0, 2)).toEqual(['Harbour', 'Noon'])
+    const mark = (name: string) => tile(name).querySelector('.yl-theme__look')?.ariaLabel
+    expect(tile('Noon').querySelector('[aria-label="Light only"]')).not.toBeNull()
+    expect(mark('Syntax')).toBeUndefined()
+    await press(tile('Harbour'))
+    expect(page.textContent).not.toContain('while the system is dark')
+    act(() => app.setThemeChoice('system'))
+    expect(page.textContent).toContain(
+      'Harbour while the system is dark, Syntax while it is light.',
+    )
+  })
+
+  it('marks the app’s own look once the chosen theme is gone', async () => {
+    const app = await open([{ ...night, name: 'Harbour' }])
+    await press(tile('Harbour'))
+    act(() => {
+      line.host!.themes().delete({ id: 'harbour' })
+    })
+    await act(() => vi.waitFor(() => expect(names()).not.toContain('Harbour')))
+    expect(app.themesView().current.dark.id).toBe('syntax')
+    expect(tile('Syntax').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('does not leave the night’s picture in a tile that shows the day', async () => {
@@ -105,9 +150,9 @@ describe('the gallery', () => {
   it('makes a theme of one’s own from the one that is on, and opens it', async () => {
     const app = await open()
     await press(tile('Pixel'))
-    await press(tile('Make your own'))
-    expect(app.editorView()).toMatchObject({ id: 'my-pixel', dirty: false })
-    expect(names()[1]).toBe('My Pixel')
+    await press(button('Make your own'))
+    expect(app.editorView()).toMatchObject({ id: 'my-pixel', fresh: true, dirty: true })
+    expect(names()[0]).toBe('My Pixel')
     act(() => app.closeEditor())
   })
 
@@ -118,18 +163,27 @@ describe('the gallery', () => {
     expect(row.map((one) => one.textContent)).toEqual(['Edit', 'Duplicate', 'Open file', 'Delete'])
     await press(row.at(-1)!)
     expect(names()).not.toContain('Harbour')
-    expect(page.textContent).toContain('Deleted “Harbour”.')
+    expect(page.textContent).toContain('“Harbour” deleted')
     await press(button('Undo'))
     expect(names()).toContain('Harbour')
-    expect(page.textContent).not.toContain('Deleted')
+    expect(page.textContent).not.toContain('deleted')
   })
 
-  it('says in one sentence what is wrong with a file, and where', async () => {
+  it('says on the theme what is wrong with its file, and where', async () => {
     await open([{ ...night, name: 'Harbour', accent: 'bluish' }])
-    const [note, ...more] = page.querySelectorAll('.yl-themes__note')
+    const [note, ...more] = page.querySelectorAll('.yl-theme__wrong')
     expect(more).toEqual([])
-    expect(note?.textContent).toBe(
-      '“Harbour” has a mistake: “bluish” is not a colour (accent in theme.json).Open file',
-    )
+    expect(note?.textContent).toBe('“bluish” is not a colour (accent in theme.json). Open file')
+    expect(note?.closest('.yl-theme')?.querySelector('.yl-theme__warn')).not.toBeNull()
+  })
+
+  it('offers a copy of the app’s own themes from their menu', async () => {
+    const app = await open()
+    await press(button('More for Pines'))
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    expect(row.map((one) => one.textContent)).toEqual(['Duplicate and edit'])
+    await press(row[0]!)
+    expect(app.editorView()).toMatchObject({ id: 'my-pines' })
+    act(() => app.closeEditor())
   })
 })
