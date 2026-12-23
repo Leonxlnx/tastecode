@@ -879,6 +879,12 @@ export function NewDesign() {
   // Where the user was last: what had the focus can go (a page that closed itself, a bar that
   // folded away), and the keys still mean the panel then.
   const lastInPanel = useRef(false)
+  // The panel is each tab's own: another tab's tools stay mounted in it, inert, and one of them
+  // can still hold the focus right after the switch.
+  const shownFocus = () => {
+    const at = document.activeElement
+    return !at || at === document.body || at.closest('[inert]') ? null : at
+  }
   useEffect(() => {
     const note = (e: Event) => {
       lastInPanel.current = panelColumn.current?.contains(e.target as Node) ?? false
@@ -890,6 +896,9 @@ export function NewDesign() {
       document.removeEventListener('pointerdown', note, true)
     }
   }, [])
+  useEffect(() => {
+    lastInPanel.current = panelColumn.current?.contains(shownFocus()) ?? false
+  }, [pages.on])
 
   // The keys below also work while a Browser page has the focus.
   useEffect(() => windowKeysFromPages(windowChords()), [])
@@ -928,9 +937,8 @@ export function NewDesign() {
             e.preventDefault()
             return
           }
-          const at = document.activeElement
-          const inPanel =
-            !at || at === document.body ? lastInPanel.current : panelColumn.current?.contains(at)
+          const at = shownFocus()
+          const inPanel = at ? panelColumn.current?.contains(at) : lastInPanel.current
           if (panel.open && panel.pane && (inPanel || chatHidden)) {
             e.preventDefault()
             closeTool(panel.pane)

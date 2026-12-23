@@ -319,6 +319,28 @@ describe('the close key with the panel’s Browser up', () => {
     await press('w')
     expect(labels()).toEqual(['New chat'])
   })
+
+  it.each([
+    ['the focus fell to the body', true],
+    ['the hidden tool still holds the focus', false],
+  ])('closes the tab switched to by key, not its panel’s tool, when %s', async (_name, blurred) => {
+    await open()
+    await press('Tab')
+    await press('b', { shiftKey: true })
+    const shown = () => host.querySelector('.yl-panel .yl-pane[data-on] .stub-browser')
+    await vi.waitFor(() => expect(shown()).toBeTruthy())
+    const field = shown()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      if (blurred) field.blur()
+    })
+    await press('Tab')
+    expect(document.querySelectorAll('.yl-panel .yl-ptab[data-on]')).toHaveLength(1)
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    // The tab left behind still has its tool: the key closed no tool.
+    expect(shown()).toBeTruthy()
+  })
 })
 
 describe('a Browser tab among the others', () => {
