@@ -2501,22 +2501,22 @@
                   >the timer reserves space above live messages and tool rows, counts from the turn
                   start, and stops at completion; completed tool details remain in the work summary;
                   between tool calls the live row says Thinking even when the model sends no
-                  reasoning summary; a turn the user stopped settles as Stopped after with its work
-                  summary and ends with a Stopped by you marker; every turn, Design turns included,
-                  shows one breathing dot while it works (compositor-only, static under reduced
-                  motion), and live tool labels keep their shimmer; the line over the chat box names
-                  the step that started last and still runs (&quot;Editing index.html&quot;,
-                  &quot;Running npm test&quot;) and clears it when that step ends, and between steps
-                  says Writing while the agent's words arrive and Thinking otherwise (#3178), its
-                  words never cut: under 340 px of line the &quot;esc to stop&quot; hint goes first
-                  (the box's Stop and Escape still stop); in Claude Code a file being written is
-                  named while its input still streams, and the row reads Write (line Writing) for a
-                  new file from its first moment and Edit for one that exists (#3170); no bare verb
-                  and no raw tool name: a step whose command or file has not arrived yet says what
-                  it does (&quot;Run a command&quot;, line &quot;Writing a file&quot;), and the line
-                  names every kind of step in plain words (the Browser and computer tools, a
-                  question, the plan, the task list, an MCP tool as its row reads, &quot;List issues
-                  · github&quot;)</span
+                  reasoning summary; a turn that was cut settles as Stopped early after with its
+                  work summary and ends with a Stopped by you marker; every turn, Design turns
+                  included, shows one breathing dot while it works (compositor-only, static under
+                  reduced motion), and live tool labels keep their shimmer; the line over the chat
+                  box names the step that started last and still runs (&quot;Editing
+                  index.html&quot;, &quot;Running npm test&quot;) and clears it when that step ends,
+                  and between steps says Writing while the agent's words arrive and Thinking
+                  otherwise (#3178), its words never cut: under 340 px of line the &quot;esc to
+                  stop&quot; hint goes first (the box's Stop and Escape still stop); in Claude Code
+                  a file being written is named while its input still streams, and the row reads
+                  Write (line Writing) for a new file from its first moment and Edit for one that
+                  exists (#3170); no bare verb and no raw tool name: a step whose command or file
+                  has not arrived yet says what it does (&quot;Run a command&quot;, line
+                  &quot;Writing a file&quot;), and the line names every kind of step in plain words
+                  (the Browser and computer tools, a question, the plan, the task list, an MCP tool
+                  as its row reads, &quot;List issues · github&quot;)</span
                 ></span
               ></label
             >
@@ -4624,9 +4624,9 @@
                 <span class="d"
                   >The chats that matter now lie on dithered bands around the prompt bar: first the
                   one that needs you, which can be answered there, then those at work with a light
-                  that runs along the band, then what finished and the rest. A band opens its chat,
-                  and the band, its title and its colour go on into the chat. A theme gives the five
-                  colours and the size of the cells</span
+                  that runs along the band, then what finished and the rest, those of another day a
+                  step back. A band opens its chat, and the band, its title and its colour go on
+                  into the chat. A theme gives the five colours and the size of the cells</span
                 ></span
               ></label
             >
@@ -4647,6 +4647,52 @@
                   Make your own starts a copy and changes it live beside a sample chat; text that
                   could not be read is moved until it can, and says so. Files can be shared, and an
                   agent can write one</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >How large a chat is read: Small, Medium or Large
+                <span
+                  class="ui ui-yes"
+                  title="apps/ui/src/features/reading. Kept on this computer; the prompt bar and the panels keep their size."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings &gt; Appearance &gt; Chats: the words of every chat at 14, 16 or 18 px
+                  with its code, and a few lines beside the choice to see it on</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Only what changed, in the Files panel
+                <span class="ui ui-yes" title="apps/ui/src/panel/Files.tsx">new UI</span>
+                <span class="d"
+                  >Changed beside the filter turns the tree into the list of changed files with
+                  their counts, this chat's under a name of their own and the others below; in the
+                  tree this chat's files stand out from what somebody else changed</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Pull requests that need you come first
+                <span
+                  class="ui ui-yes"
+                  title="apps/ui/src/PullRequests.tsx, features/commit/needs.ts. The number is that of the last time the page was read, for a day; nothing asks GitHub for it."
+                  >new UI</span
+                >
+                <span class="d"
+                  >the review asked of you next on a band of its own, Review and Fix with agent on
+                  the rows, those that wait for their author in a group below, and how many need you
+                  beside Pull requests in the sidebar</span
                 ></span
               ></label
             >

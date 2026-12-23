@@ -1339,6 +1339,36 @@ Why: New chat had its own colour, type and signs, and everything behind it looke
 - `Composer.tsx`: "Choose model" where a chat names none. The box and its button look as before.
 - `pages/NavIcons.tsx`: `ScanSearchIcon` is gone, the sidebar's search is `SearchIcon`.
 
+### `apps/ui/src`: read, set apart and told once (2026-12-24)
+
+After two fresh looks at the whole interface.
+
+- `chat/ChatView.tsx`, `chat/items.tsx`, `styles/chat.css`: a chat is read at 16/26 on lines of at
+  most 620 px; its name is large at the start of the column (ours: `chat/ChatName.tsx`) and comes
+  into the head once that has scrolled away. A turn says how it ended ("Worked for", "Stopped early
+  after", "Failed after"), a change is one card with Undo and Review in its head, and changed words
+  are marked inside a changed line (ours: `chat/word-diff.ts`). `chat/ChatRail.tsx` says a message's
+  first words under the pointer.
+- `styles/features/strip.css`: the line under the head is a faded edge, no dotted bar.
+- `features/home/*`, `styles/features/home.css`: true quarter circles, a first band in a light
+  colour worn as it is, chats of another day a step back, 44 px answers on a chat that waits, no
+  theme picture in a page under 720 px, and an opening of 210 ms in which nothing lies over text.
+- `PullRequests.tsx`, `ModuleNav.tsx`: the first review asked of you on a band of its own, reviews
+  that wait for the author in a group of theirs, Review and Fix with agent on a row, and a count in
+  the sidebar from the list as it was read last (ours: `features/commit/needs.ts`).
+- `panel/Files.tsx`, `styles/panel.css`: Changed beside the filter lists only what changed, this
+  chat's files first; in the tree what somebody else changed stands back.
+- `features/themes/*`: the gallery stands in a card, the editor has one column for what is set and
+  the switch between its three examples in its own head.
+- `Settings.tsx`, `styles/desktop.css`: switches of 36 by 20, one search field with a glass, and how
+  large a chat is read (ours: `features/reading`).
+- `icons.tsx`, `pageKinds.tsx`, `ChatList.tsx`: Needs you, Import chats and Schedules have solid
+  icons; a tab and the open chat's own row show a running chat's sign still. The tab that is up
+  keeps its close mark.
+- Tests: `chat/items.summary.test.tsx`, `items.work.test.tsx`, `items.ask-row.test.tsx`,
+  `StepSays.test.tsx`, `TurnRepo.test.tsx`, `ChatView.note-room.test.tsx`, `ChatView.line.test.tsx`,
+  `ModuleNav.test.tsx` and `AgentChip.test.tsx` say the new words and places.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
