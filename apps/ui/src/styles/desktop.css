@@ -2014,7 +2014,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation:
     yl-swap-rise 460ms var(--nd-swap-ease) backwards,
     yl-swap-clear 250ms linear backwards;
-  animation-delay: calc(var(--i) * 22ms);
+  animation-delay: calc(var(--i) * var(--yl-swap-step, 22ms));
 }
 
 .nd .nd-swap__word[data-dir='-1']:not([data-out]) .nd-swap__ch {
@@ -2025,7 +2025,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   animation:
     yl-swap-lift 360ms var(--nd-swap-ease) both,
     yl-swap-haze 360ms var(--nd-swap-ease) both;
-  animation-delay: calc(var(--i) * 22ms);
+  animation-delay: calc(var(--i) * var(--yl-swap-step, 22ms));
 }
 
 .nd .nd-swap__word[data-out][data-dir='-1'] .nd-swap__ch {

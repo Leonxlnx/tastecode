@@ -91,3 +91,12 @@ describe('a long name', () => {
     expect(rule(panel, '.yl-chg__end')).toMatch(/flex:\s*none/)
   })
 })
+
+describe('text that swaps letter by letter', () => {
+  it('takes its pace from the box, which caps it for a long text', () => {
+    for (const css of [desktop, read('swap-text.css')]) {
+      expect(css).not.toMatch(/var\(--i\) \* 22ms/)
+      expect(css.match(/var\(--i\) \* var\(--yl-swap-step, 22ms\)/g)).toHaveLength(2)
+    }
+  })
+})

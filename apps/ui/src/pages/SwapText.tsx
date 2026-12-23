@@ -3,6 +3,12 @@ import '../styles/swap-text.css'
 
 const LETTER_MS = 460
 const STAGGER_MS = 22
+/** All the letters of a text set off within this: a chat's title of 160 letters, at a short
+    label's pace, lay over the new one for four seconds. */
+const RUN_MS = 440
+/** What the box carries while its text swaps. */
+const PROPS = ['--yl-swap-to', '--yl-swap-d', '--yl-swap-p', '--yl-swap-step']
+const stepOf = (letters: number) => Math.min(STAGGER_MS, RUN_MS / letters)
 
 export const SWAP_WIDTH_MS = 460
 
@@ -43,13 +49,13 @@ export function SwapText({
     const key = last.current.key + 1
     last.current = { text, key }
     const el = box.current
+    const longest = Math.max(text.length, was.length, 8)
     if (still) {
       if (el) {
         el.style.width = ''
         delete el.dataset['easing']
         delete el.dataset['anchor']
-        for (const name of ['--yl-swap-to', '--yl-swap-d', '--yl-swap-p'])
-          el.style.removeProperty(name)
+        for (const name of PROPS) el.style.removeProperty(name)
       }
       setItems([{ text, key, out: false, dir: 0 }])
       return
@@ -68,6 +74,7 @@ export function SwapText({
       el.style.setProperty('--yl-swap-to', `${to}px`)
       el.style.setProperty('--yl-swap-d', `${to - from.width}px`)
       el.style.setProperty('--yl-swap-p', '0')
+      el.style.setProperty('--yl-swap-step', `${stepOf(longest)}ms`)
       el.dataset['easing'] = ''
       void el.offsetWidth
       el.style.transition = ''
@@ -77,7 +84,7 @@ export function SwapText({
       ...list.filter((i) => !i.out).map((i) => ({ ...i, out: true, dir })),
       { text, key, out: false, dir },
     ])
-    const done = LETTER_MS + STAGGER_MS * Math.max(text.length, was.length, 8)
+    const done = LETTER_MS + stepOf(longest) * longest
     timers.current.push(
       window.setTimeout(() => {
         setItems((list) =>
@@ -88,8 +95,7 @@ export function SwapText({
         if (last.current.key === key && box.current) {
           box.current.style.width = ''
           delete box.current.dataset['easing']
-          for (const name of ['--yl-swap-to', '--yl-swap-d', '--yl-swap-p'])
-            box.current.style.removeProperty(name)
+          for (const name of PROPS) box.current.style.removeProperty(name)
         }
       }, done),
     )
