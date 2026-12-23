@@ -109,8 +109,11 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   const pr = checkout.available && checkout.pullRequest ? checkout.pullRequest : undefined
   // The server pushes a branch to one of its own name, whatever it tracks: a branch made from
   // origin/main tracks that one, and is on no remote yet under its own.
-  const [remote, ...tracked] = upstream?.includes('/') ? upstream.split('/') : []
-  const own = tracked.join('/') === branch
+  // A checked out pull request goes to that one's own branch ("mara:feature", "pull request #7":
+  // no branch of a remote is written so).
+  const pulled = upstream !== undefined && /[: ]/.test(upstream)
+  const [remote, ...tracked] = !pulled && upstream?.includes('/') ? upstream.split('/') : []
+  const own = pulled || tracked.join('/') === branch
   // A branch never pushed is published to origin, which only a GitHub checkout is known to
   // have; another host needs its first push from a terminal.
   const push =
