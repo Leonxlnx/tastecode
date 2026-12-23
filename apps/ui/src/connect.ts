@@ -140,6 +140,8 @@ const EXAMPLE_PRS: PullRequest[] = [
 
 const exampleDetail = (pr: PullRequest): PullRequestDetail => ({
   url: pr.url,
+  rollup: pr.checks,
+  checksTotal: pr.checks === '' ? 0 : 5,
   body:
     pr.number === 311
       ? 'The landing page waited on three web fonts and a hero video before it drew anything.\n\n- Fonts load with `font-display: swap`, the two weights we use only\n- The hero video starts after first paint\n- Images below the fold are lazy\n\nFirst paint on a mid phone goes from **2.4s to 1.1s**.'

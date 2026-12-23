@@ -39,6 +39,7 @@ import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
 import { PrActions } from './pr/Actions'
+import { checksOf, unread } from './pr/checks'
 import { PrDetailsSection } from './pr/Details'
 import { PrReview } from './pr/Review'
 import { Tip } from './Tip'
@@ -323,7 +324,16 @@ function StatusRow({
   )
 }
 
-function Checks({ checks, url }: { checks: PullRequestCheck[]; url: string }) {
+function Checks({
+  checks,
+  more,
+  url,
+}: {
+  checks: PullRequestCheck[]
+  /** How many more GitHub has. */
+  more: number
+  url: string
+}) {
   const [all, setAll] = useState(false)
   const shown = all ? checks : checks.slice(0, FIRST_CHECKS)
   return (
@@ -357,9 +367,9 @@ function Checks({ checks, url }: { checks: PullRequestCheck[]; url: string }) {
           Show all {checks.length}
         </button>
       )}
-      {checks.length === 0 && (
+      {(checks.length === 0 || (more > 0 && (all || checks.length <= FIRST_CHECKS))) && (
         <button className="yl-prd__more yl-hov" onClick={() => openLink(`${url}/checks`)}>
-          See them on GitHub
+          {checks.length === 0 ? 'See them on GitHub' : `${more} more on GitHub`}
         </button>
       )}
     </>
@@ -468,29 +478,27 @@ function Detail({
   }, [pr])
 
   const open = isOpen(pr)
-  const failing = detail?.checks.filter((check) => check.state === 'failing').length ?? 0
-  const pending = detail?.checks.filter((check) => check.state === 'pending').length ?? 0
-  const passing = detail?.checks.filter((check) => check.state === 'passing').length ?? 0
-  const ran = detail?.checks.filter((check) => check.state !== 'skipped').length ?? 0
 
   const checksRow = () => {
-    if (!detail) return null
-    if (detail.checks.length === 0 && pr.checks === '') return null
-    const [mark, high, title] =
-      failing > 0
-        ? [<FailedIcon key="m" size={14} />, true, `${plural(failing, 'check')} failing`]
-        : pending > 0
-          ? [<RunningIcon key="m" kind="chase" />, false, 'Checks are running']
-          : [<CheckDiscIcon key="m" size={14} />, false, 'All checks passed']
-    const detailLine =
-      pending > 0 && failing === 0
-        ? `${passing} of ${ran} done`
-        : failing > 0
-          ? `${passing} passed, ${failing} failed`
-          : plural(passing, 'check')
+    const checks = detail && checksOf(detail)
+    if (!checks) return null
+    const failing = checks.state === 'failing'
+    const mark = failing ? (
+      <FailedIcon size={14} />
+    ) : checks.state === 'pending' ? (
+      <RunningIcon kind="chase" />
+    ) : (
+      <CheckDiscIcon size={14} />
+    )
     return (
-      <StatusRow mark={mark} high={high} title={title} detail={detailLine} start={failing > 0}>
-        <Checks checks={detail.checks} url={pr.url} />
+      <StatusRow
+        mark={mark}
+        high={failing}
+        title={checks.title}
+        detail={checks.about}
+        start={failing}
+      >
+        <Checks checks={detail.checks} more={unread(detail)} url={pr.url} />
       </StatusRow>
     )
   }

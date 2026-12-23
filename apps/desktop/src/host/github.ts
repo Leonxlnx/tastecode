@@ -45,6 +45,17 @@ const QUERY = `query($q: String!, $n: Int!) {
   }
 }`
 
+/** The checks of a pull request's last commit, from its `commits(last: 1)`. */
+const rollupOf = (commits: unknown) =>
+  fields(fields(fields(list(commits)[0])['commit'])['statusCheckRollup'])
+
+/** GitHub's own fold of every check, in a word. */
+function checksWord(state: unknown): PullRequest['checks'] {
+  if (state === 'SUCCESS') return 'passing'
+  if (state === 'FAILURE' || state === 'ERROR') return 'failing'
+  return state === 'PENDING' || state === 'EXPECTED' ? 'pending' : ''
+}
+
 function prOf(raw: unknown): PullRequest | null {
   const node = fields(raw)
   const url = str(node['url'])
@@ -52,13 +63,6 @@ function prOf(raw: unknown): PullRequest | null {
   if (!url.startsWith('https://') || !repo) return null
   const state = str(node['state'])
   const review = str(node['reviewDecision'])
-  const rollup = str(
-    fields(
-      fields(fields((fields(node['commits'])['nodes'] as unknown[] | undefined)?.[0])['commit'])[
-        'statusCheckRollup'
-      ],
-    )['state'],
-  )
   const avatar = avatarOf(fields(node['author'])['avatarUrl'])
   return {
     ...(avatar ? { avatar } : {}),
@@ -88,14 +92,7 @@ function prOf(raw: unknown): PullRequest | null {
           : review === 'REVIEW_REQUIRED'
             ? 'required'
             : '',
-    checks:
-      rollup === 'SUCCESS'
-        ? 'passing'
-        : rollup === 'FAILURE' || rollup === 'ERROR'
-          ? 'failing'
-          : rollup === 'PENDING' || rollup === 'EXPECTED'
-            ? 'pending'
-            : '',
+    checks: checksWord(rollupOf(node['commits'])['state']),
     mine: false,
     reviewing: false,
   }
@@ -204,7 +201,7 @@ const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
       reviewRequests(first: 20) {
         nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 40) } ... on Team { name } } }
       }
-      last: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 60) { nodes {
+      last: commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl startedAt completedAt
           checkSuite { workflowRun { workflow { name } } } }
@@ -354,8 +351,9 @@ export async function pullRequestDetail(
     reviews.push({ who, state: 'requested', ...(avatar ? { avatar } : {}) })
   }
 
-  const rollup = fields(fields(fields(list(node['last'])[0])['commit'])['statusCheckRollup'])
-  const checks = list(rollup['contexts'])
+  const rollup = rollupOf(node['last'])
+  const contexts = list(rollup['contexts'])
+  const checks = contexts
     .flatMap((raw) => checkOf(raw) ?? [])
     .sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state])
 
@@ -386,6 +384,11 @@ export async function pullRequestDetail(
       mergeable:
         mergeable === 'MERGEABLE' ? 'yes' : mergeable === 'CONFLICTING' ? 'conflicts' : 'unknown',
       checks,
+      checksTotal: Math.max(
+        checks.length,
+        (Number(fields(rollup['contexts'])['totalCount']) || 0) - (contexts.length - checks.length),
+      ),
+      rollup: checksWord(rollup['state']),
       reviews,
     },
   }

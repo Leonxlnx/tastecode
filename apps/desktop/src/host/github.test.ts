@@ -25,7 +25,7 @@ const run = (name: string, conclusion: string | null, status = 'COMPLETED') => (
 })
 
 /** The pull request GitHub's GraphQL API answers, with these check contexts on its last commit. */
-function answer(contexts: object[]): Ran {
+function answer(contexts: object[], all: { state?: string; total?: number } = {}): Ran {
   const pullRequest = {
     url: 'https://github.com/o/r/pull/7',
     body: '',
@@ -38,7 +38,18 @@ function answer(contexts: object[]): Ran {
     files: { nodes: [] },
     latestReviews: { nodes: [] },
     reviewRequests: { nodes: [] },
-    last: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: contexts } } } }] },
+    last: {
+      nodes: [
+        {
+          commit: {
+            statusCheckRollup: {
+              state: all.state ?? 'SUCCESS',
+              contexts: { totalCount: all.total ?? contexts.length, nodes: contexts },
+            },
+          },
+        },
+      ],
+    },
   }
   return {
     code: 0,
@@ -65,6 +76,17 @@ describe('pull request detail checks', () => {
       { name: 'build', state: 'passing' },
     ])
     expect(detail?.checks[0]?.url).toBe('https://github.com/o/r/actions/runs/1/job/test')
+  })
+
+  it('says what all checks come to when there are more than one answer holds', async () => {
+    const first = Array.from({ length: 100 }, (_, at) => run(`matrix-${at}`, 'SUCCESS'))
+    tools.runTool.mockResolvedValue(answer(first, { state: 'FAILURE', total: 140 }))
+    const { detail } = await pullRequestDetail('o/r', 7)
+    expect(detail?.checks).toHaveLength(100)
+    expect(detail?.checksTotal).toBe(140)
+    expect(detail?.rollup).toBe('failing')
+    const asked = tools.runTool.mock.calls[0]![1].find((arg) => arg.startsWith('query='))
+    expect(asked).toMatch(/statusCheckRollup \{ state contexts\(first: 100\) \{ totalCount/)
   })
 
   it('reads every finished conclusion the way the server summary folds it', async () => {

@@ -563,7 +563,12 @@ export type PullRequestDetail = {
   }[]
   labels: string[]
   mergeable: 'yes' | 'conflicts' | 'unknown'
+  /** The first hundred of them, those that need a look first. */
   checks: PullRequestCheck[]
+  /** How many there are. */
+  checksTotal: number
+  /** What all of them come to, as GitHub folds them; '' when there are none. */
+  rollup: PullRequest['checks']
   reviews: {
     who: string
     avatar?: string
