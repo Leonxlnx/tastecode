@@ -73,6 +73,34 @@ describe('carrying a Codex thread to another home', () => {
 
     expect(await copyCodexThread(PARENT, same, same)).toEqual([PARENT])
   })
+
+  it('keeps an ancestor the other home holds more of', async () => {
+    // A chat continued from this home's PARENT ran on there after the copy it came back from.
+    const from = home()
+    const to = home()
+    saveRollout(from, '2026/10/20', PARENT)
+    const child = saveRollout(from, '2026/10/21', CHILD, PARENT)
+    const original = saveRollout(to, '2026/10/20', PARENT)
+    writeFileSync(original, '{"type":"event_msg","payload":{"turn":5}}\n', { flag: 'a' })
+    const ranOn = readFileSync(original, 'utf8')
+
+    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    expect(readFileSync(original, 'utf8')).toBe(ranOn)
+    const copy = path.join(to, path.relative(from, child))
+    expect(readFileSync(copy, 'utf8')).toBe(readFileSync(child, 'utf8'))
+  })
+
+  it('replaces an ancestor the other home holds less of', async () => {
+    const from = home()
+    const to = home()
+    const parent = saveRollout(from, '2026/10/20', PARENT)
+    writeFileSync(parent, '{"type":"event_msg","payload":{"turn":5}}\n', { flag: 'a' })
+    saveRollout(from, '2026/10/21', CHILD, PARENT)
+    const earlier = saveRollout(to, '2026/10/20', PARENT)
+
+    expect(await copyCodexThread(CHILD, from, to)).toEqual([CHILD, PARENT])
+    expect(readFileSync(earlier, 'utf8')).toBe(readFileSync(parent, 'utf8'))
+  })
 })
 
 describe('Codex fork of a saved thread', () => {
@@ -148,6 +176,33 @@ describe('Codex fork of a saved thread', () => {
       expect(
         rpc.calls.filter((call) => call.method.startsWith('thread/')).map((call) => call.method),
       ).toEqual(['thread/fork'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('forks a copied thread whose ancestor another chat holds open in this home', async () => {
+    const from = home()
+    const accountHome = home()
+    saveRollout(from, '2026/10/20', PARENT)
+    saveRollout(from, '2026/10/21', CHILD, PARENT)
+    saveRollout(accountHome, '2026/10/20', PARENT)
+    // Captured from Codex 0.163: another chat's process still holds the parent.
+    const rpc = new FakeCodexRpc((method) => {
+      if (method === 'thread/resume')
+        throw new Error(`thread-store conflict: thread ${PARENT} already has an active writer`)
+      if (method === 'thread/fork') return { thread: { id: 'forked' }, model: 'gpt-6-luna' }
+      return {}
+    })
+    peers.queued.push(rpc)
+    const adapter = new CodexAdapter({ accountHome })
+    try {
+      await adapter.start()
+      await expect(
+        adapter.forkThread('/repo', { threadId: CHILD, accountHome: from }),
+      ).resolves.toMatchObject({ id: 'forked' })
+      const calls = rpc.calls.filter((call) => call.method.startsWith('thread/'))
+      expect(calls.map((call) => call.method)).toEqual(['thread/resume', 'thread/fork'])
     } finally {
       await adapter.dispose()
     }
