@@ -12,7 +12,7 @@ import {
   type ChatItem,
   type ChatPart,
 } from '@yolren/contracts'
-import { PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX } from '../engine/core/dev'
+import { FORM_REPLY_PREFIX, PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX } from '../engine/core/dev'
 import { withCreatify } from '../features/composer/creatify'
 import { draftOf } from './Queued'
 import { sendMessage } from './store'
@@ -46,12 +46,14 @@ export async function asSent(chat: string, messages: Said[]): Promise<ChatPart[]
 }
 
 /** Parts that go in the place of messages of yours, marked as those were: with Creatify if it was
-    on, and a log you sent on, or that `/until` sent, is no wish of yours the second time either. */
+    on, and a log you sent on, or that `/until` sent, is no wish of yours the second time either,
+    nor are the labels of an agent's form. */
 export function markedAs(messages: Said[], parts: ChatPart[]): ChatPart[] {
   const sentAs = (prefix: string) => messages.some((item) => item.id.startsWith(prefix))
   const quoted = sentAs(PASSED_ON_PREFIX) || sentAs(UNTIL_PROMPT_PREFIX)
-  const said = quoted
-    ? parts.map((part) => ('text' in part ? { ...part, passedOn: true as const } : part))
+  const mark = quoted ? 'passedOn' : sentAs(FORM_REPLY_PREFIX) ? 'formReply' : undefined
+  const said = mark
+    ? parts.map((part) => ('text' in part ? { ...part, [mark]: true as const } : part))
     : parts
   return sentAs(CREATIFY_MESSAGE_PREFIX) ? withCreatify(said) : said
 }

@@ -1669,8 +1669,25 @@ export function createChatService(deps: {
     tellList()
   }
 
+  /** Words sent here that are not the user's own (`passedOn`), or not all of them are
+      (`formReply`), by what they say. A box knows no such mark: words that go back into one,
+      because they could not be sent or to be changed, are marked again as they are sent
+      unchanged. */
+  const marks = new Map<string, 'passedOn' | 'formReply'>()
+
+  function marked(parts: ChatPart[]): ChatPart[] {
+    return parts.map((part) => {
+      const words = 'text' in part && part.text.trim()
+      if (!words) return part
+      const mark = part.passedOn ? 'passedOn' : part.formReply ? 'formReply' : marks.get(words)
+      if (!mark) return part
+      marks.set(words, mark)
+      return { ...part, [mark]: true }
+    })
+  }
+
   function send(message: Extract<ChatClientMessage, { type: 'chat.send' }>) {
-    const parts = Array.isArray(message.parts) ? message.parts : []
+    const parts = marked(Array.isArray(message.parts) ? message.parts : [])
     if (parts.length === 0 || typeof message.chat !== 'string') return
     const setup: ChatSetup = { ...DEFAULT_SETUP, ...message.setup }
     let chat = chats.get(message.chat)

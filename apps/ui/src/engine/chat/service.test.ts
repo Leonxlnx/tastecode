@@ -1316,6 +1316,31 @@ describe('chat.send', () => {
     ])
   })
 
+  it("keeps the mark of a form's answers that came back unsent and go again as they were", async () => {
+    const { service, asked, of } = engine({
+      'thread.sendTurn': () => {
+        throw new Error('This chat is moving to another provider.')
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const send = async (part: { text: string; formReply?: true }) => {
+      service.handle({ type: 'chat.send', chat: 'th-1', parts: [part], setup })
+      await wait()
+    }
+    const text = 'Use Codex for the review?: No'
+    await send({ text, formReply: true })
+    expect(of('chat.draft')).toMatchObject([{ parts: [{ text }] }])
+    // The box they went back to sends its words alone.
+    await send({ text })
+    await send({ text: `${text}, ask me first` })
+    const ids = asked('thread.sendTurn').map(
+      (turn) => (turn as { clientSubmissionId: string }).clientSubmissionId,
+    )
+    expect(ids.map((id) => id.startsWith(FORM_REPLY_PREFIX))).toEqual([true, true, false])
+  })
+
   it('keeps the text of a pasted file apart from your words, whatever fences it holds', async () => {
     const { service, asked, of } = engine({
       'thread.start': () => ({ threadId: 'th-new' }),
