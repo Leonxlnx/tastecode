@@ -163,9 +163,11 @@ describe('the editor', () => {
     expect(app.themesView().current.dark.id).toBe('syntax')
   })
 
-  it('starts a copy of the app’s own look with a wallpaper', async () => {
+  it('starts a copy of the app’s own look as that look, bands and all', async () => {
     const app = await open('syntax', { saved: false })
-    expect(app.editorView()!.theme.sides.dark?.wallpaper).toMatchObject({ program: 'signal.glsl' })
+    const { wallpaper, colours } = app.editorView()!.theme.sides.dark!
+    expect(wallpaper).toBeUndefined()
+    expect(colours['band-1']).toBe('#ea4fae')
     expect(app.editorView()!.canUndo).toBe(false)
   })
 
@@ -174,10 +176,10 @@ describe('the editor', () => {
     expect(app.editorView()!.scene).toBe('start')
     await type('Page colour', '#101820')
     expect(app.editorView()!.scene).toBe('start')
-    await type('Accent colour', '#ff8800')
+    await type('Text colour', '#f0f4f8')
     expect(app.editorView()!.scene).toBe('chat')
     act(() => app.turnToScene('start'))
-    await type('Accent colour', '#ff8811')
+    await type('Text colour', '#e8f0f8')
     expect(app.editorView()!.scene).toBe('start')
   })
 

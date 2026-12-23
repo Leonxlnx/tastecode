@@ -7,6 +7,7 @@ import {
   withBothLooks,
   withCorners,
   withFont,
+  withGrain,
   withColour,
   withSeed,
   withWallpaper,
@@ -61,10 +62,17 @@ describe('a theme’s file while it is edited', () => {
 
   it('lets go of the surfaces it was copied with once the page is another one', () => {
     const pines = builtInTheme('pines')!.sides.dark!.colours
+    const bands = Object.fromEntries(
+      Object.entries(pines).filter(([name]) => name.startsWith('band-')),
+    )
     const copy: ThemeFile = { ...rain, colors: { ...pines, card: '#123456' } }
     // A colour somebody chose stays; what came with the copy was made for its page.
-    expect(withSeed(copy, 'dark', 'base', '#201010')['colors']).toEqual({ card: '#123456' })
+    expect(withSeed(copy, 'dark', 'base', '#201010')['colors']).toEqual({
+      ...bands,
+      card: '#123456',
+    })
     expect(withSeed(copy, 'dark', 'text', '#ffffff')['colors']).toEqual(copy['colors'])
+    // New chat's bands go on from the accent.
     expect(withSeed(copy, 'dark', 'accent', '#ff8800')['colors']).toEqual({
       sidebar: pines['sidebar'],
       card: '#123456',
@@ -97,6 +105,13 @@ describe('a theme’s file while it is edited', () => {
       read(withWallpaperValue(moved, 'dark', { shade: 70 })).sides.dark?.wallpaper,
     ).toMatchObject({ shade: 70, sliders: [{ name: 'rain', value: 0.9 }] })
     expect(withWallpaperValue(rain, 'dark', { slider: 'snow', value: 1 })).toBe(rain)
+  })
+
+  it('lets New chat’s bands stand in place of the wallpaper, and says nothing when it leads', () => {
+    const bands = withWallpaperValue(rain, 'dark', { leads: false })
+    expect(read(bands).sides.dark?.wallpaper).toMatchObject({ leads: false })
+    expect(withWallpaperValue(bands, 'dark', { leads: true })).toEqual(rain)
+    expect(withGrain(withGrain(rain, 2), 1)).toEqual(rain)
   })
 
   it('takes another wallpaper for every look, also from one that stood over both', () => {

@@ -4,7 +4,7 @@
  * sees of it.
  */
 import type { Theme, ThemePicture, ThemeSelection } from '@harness/contracts'
-import { builtInTheme, isBuiltInTheme, namedFiles, readTheme } from '@harness/themes'
+import { isBuiltInTheme, namedFiles, readTheme } from '@harness/themes'
 import { useSyncExternalStore } from 'react'
 import { holdLook, shownLook, type Look } from '../../theme'
 import { fileOf, wallpaperIn, withBothLooks, withWallpaper, type ThemeFile } from './file'
@@ -243,9 +243,6 @@ export function freeName(from: string, names: readonly string[]): string {
   }
 }
 
-/** The wallpaper of a new theme whose model has none. */
-const FIRST_WALLPAPER = 'signal'
-
 /** A copy of a theme, put on and opened beside the app; it stays only once it is saved. */
 export async function makeOwnTheme(from: Theme): Promise<void> {
   const { state, selection } = themesView()
@@ -253,12 +250,7 @@ export async function makeOwnTheme(from: Theme): Promise<void> {
   await editTheme(await duplicateTheme(from.id, freeName(from.name, names)))
   if (!open) return
   open.fresh = selection
-  const step = open.steps[0]!
-  if (Object.values(open.first.sides).some((side) => side?.wallpaper)) return tell()
-  // Something to look at from the start: a wallpaper in the colours it has.
-  const model = builtInTheme(FIRST_WALLPAPER)
-  if (model) open.steps = [{ ...step, ...wallpaperOf(model, step, open.first) }]
-  show()
+  tell()
 }
 
 /** The wallpaper one of the app's themes has, under every look of another theme. */
@@ -272,8 +264,9 @@ function wallpaperOf(from: Theme, step: Step, theme: Theme): Partial<Step> {
       step.file,
       (['dark', 'light'] as const).filter((look) => theme.sides[look]),
       (look) => {
-        // Its still colour was made for its own page; without one it is this page's.
-        const { still: _still, ...rest } = wallpaperIn(source, look) ?? {}
+        // Its still colour was made for its own page; without one it is this page's. Whoever takes a
+        // wallpaper wants to see it: it leads on New chat, also where its own theme lets the bands.
+        const { still: _still, leads: _leads, ...rest } = wallpaperIn(source, look) ?? {}
         return { ...rest, program: name }
       },
     ),

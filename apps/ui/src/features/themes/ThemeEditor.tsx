@@ -27,6 +27,7 @@ import {
   tryOn,
   turnTo,
   turnToScene,
+  type Scene,
   undo,
   useEditor,
   type EditorView,
@@ -40,6 +41,7 @@ import {
   withColours,
   withCorners,
   withFont,
+  withGrain,
   withSeed,
   withWallpaper,
   withWallpaperValue,
@@ -66,13 +68,18 @@ const SEEDS = [
 ] as const satisfies readonly { seed: Seed; label: string }[]
 /** The colours a theme works out itself that somebody may want to set; the rest is in its file. */
 const MORE = [
+  { name: 'band-1', label: 'Band 1', scene: 'start' },
+  { name: 'band-2', label: 'Band 2', scene: 'start' },
+  { name: 'band-3', label: 'Band 3', scene: 'start' },
+  { name: 'band-4', label: 'Band 4', scene: 'start' },
+  { name: 'band-5', label: 'Band 5', scene: 'start' },
   { name: 'sidebar', label: 'Sidebar', scene: 'chat' },
   { name: 'bubble', label: 'Your messages', scene: 'chat' },
   { name: 'code-keyword', label: 'Code, words', scene: 'code' },
   { name: 'code-string', label: 'Code, texts', scene: 'code' },
   { name: 'code-number', label: 'Code, numbers', scene: 'code' },
   { name: 'code-type', label: 'Code, names', scene: 'code' },
-] as const satisfies readonly { name: ColourName; label: string; scene: 'chat' | 'code' }[]
+] as const satisfies readonly { name: ColourName; label: string; scene: Scene }[]
 
 export default function Editor({
   onAsk,
@@ -220,7 +227,8 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
                 note={<Moved theme={theme} look={look} seed={seed} />}
                 {...field(seed)}
                 onChange={(colour) => {
-                  if (seed !== 'base') turnToScene('chat', true)
+                  // The accent is most to be seen in the bands, the words in a chat.
+                  if (seed !== 'base') turnToScene(seed === 'text' ? 'chat' : 'start', true)
                   change((step) => ({ file: withSeed(step.file, look, seed, colour) }), seed)
                 }}
               />
@@ -273,6 +281,19 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
             onChange={(value) =>
               change((step) => ({ file: withCorners(step.file, value) }), 'corners')
             }
+          />
+          <Slide
+            label="Dots"
+            value={theme.grain ?? 1}
+            min={0.5}
+            max={3}
+            step={0.25}
+            first={1}
+            said={(value) => `${Math.round(value * 100)} %`}
+            onChange={(value) => {
+              turnToScene('start', true)
+              change((step) => ({ file: withGrain(step.file, value) }), 'grain')
+            }}
           />
           <FontRow kind="interface" label="Font" name={theme.fonts.interface} />
           <FontRow kind="code" label="Code font" name={theme.fonts.code} />
@@ -723,6 +744,25 @@ function Wallpaper({ view, look }: { view: EditorView; look: Look }) {
         <button type="button" className="yl-set__btn yl-walls__dress" onClick={() => void dress()}>
           Use its colours
         </button>
+      )}
+      {wallpaper && wallpaper.kind !== 'colour' && (
+        <div className="yl-tune__row">
+          <span>New chat shows</span>
+          <Segments<'wallpaper' | 'bands'>
+            label="New chat shows"
+            value={wallpaper.leads === false ? 'bands' : 'wallpaper'}
+            onChange={(next) => {
+              turnToScene('start', true)
+              change((step) => ({
+                file: withWallpaperValue(step.file, look, { leads: next === 'wallpaper' }),
+              }))
+            }}
+            options={[
+              { id: 'wallpaper', label: 'Wallpaper' },
+              { id: 'bands', label: 'Bands' },
+            ]}
+          />
+        </div>
       )}
       {wallpaper?.kind === 'program' &&
         wallpaper.sliders.map(({ name, label, value, min, max, step }) => (

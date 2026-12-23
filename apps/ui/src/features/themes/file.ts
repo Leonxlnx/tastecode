@@ -55,6 +55,9 @@ export const valueOf = (file: ThemeFile, look: Look, key: string): unknown => {
 export const withCorners = (file: ThemeFile, corners: number) =>
   put(file, 'corners', corners === 1 ? undefined : corners)
 
+export const withGrain = (file: ThemeFile, grain: number) =>
+  put(file, 'grain', grain === 1 ? undefined : grain)
+
 export function withFont(file: ThemeFile, kind: 'interface' | 'code', name: string | undefined) {
   const fonts = put(isRow(file['fonts']) ? file['fonts'] : {}, kind, name)
   return put(file, 'fonts', Object.keys(fonts).length > 0 ? fonts : undefined)
@@ -81,7 +84,20 @@ export function withColour(
 }
 
 /** What takes some of the accent. */
-const ACCENTED = ['selected', 'bubble', 'tray', 'attention', 'focus']
+const ACCENTED: readonly string[] = [
+  'selected',
+  'bubble',
+  'tray',
+  'attention',
+  'focus',
+  // New chat's bands walk on from it.
+  'band-1',
+  'band-2',
+  'band-3',
+  'band-4',
+  'band-5',
+  'band-light',
+]
 
 /**
  * A copy of a theme brings that theme's own sidebar, cards and bubble along, made for its page and
@@ -131,16 +147,24 @@ export function withColours(
   return Object.entries(all).reduce((next, [key, value]) => withValue(next, look, key, value), file)
 }
 
-/** Another value in the wallpaper of one look: its shade, or where a slider stands. */
+/** Another value in the wallpaper of one look: its shade, whether it leads on New chat, or where a
+    slider stands. */
 export function withWallpaperValue(
   file: ThemeFile,
   look: Look,
-  change: { shade: number } | { slider: string; value: number },
+  change: { shade: number } | { leads: boolean } | { slider: string; value: number },
 ): ThemeFile {
   const wallpaper = valueOf(file, look, 'wallpaper')
   if (!isRow(wallpaper)) return file
   if ('shade' in change)
     return withValue(file, look, 'wallpaper', { ...wallpaper, shade: change.shade })
+  if ('leads' in change)
+    return withValue(
+      file,
+      look,
+      'wallpaper',
+      put(wallpaper, 'leads', change.leads ? undefined : false),
+    )
   const sliders = isRow(wallpaper['sliders']) ? wallpaper['sliders'] : {}
   const slider = sliders[change.slider]
   if (!isRow(slider)) return file
