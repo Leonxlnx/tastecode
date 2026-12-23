@@ -25,6 +25,9 @@ describe('projectFilePath', () => {
       () => projectFilePath('C:\\work\\site\\secret.txt', 'E:\\work\\site'),
       () => projectFilePath('src\\index.ts', 'E:\\work\\site'),
       () => projectFilePath('\\\\server\\share\\index.ts', 'E:\\work\\site'),
+      () => projectFilePath('/\\server\\share\\index.ts', 'E:\\work\\site'),
+      () => projectFilePath('\\??\\UNC\\server\\share\\index.ts', 'E:\\work\\site'),
+      () => projectFilePath('/net/server/index.ts', '/work/site'),
     ]
 
     for (const attempt of attempts) await expect(attempt()).rejects.toThrow()
