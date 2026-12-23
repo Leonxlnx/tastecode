@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, opendir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, opendir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +17,7 @@ const temporary: string[] = []
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, opendir: vi.fn(actual.opendir) }
+  return { ...actual, opendir: vi.fn(actual.opendir), realpath: vi.fn(actual.realpath) }
 })
 
 afterEach(async () => {
@@ -107,6 +107,28 @@ describe('workspace files', () => {
 
     await expect(listWorkspaceDirectory(root, 'linked')).rejects.toThrow('path escapes')
     await expect(readWorkspaceTextFile(root, '../outside.txt')).rejects.toThrow('path escapes')
+  })
+
+  it.skipIf(!canSymlink)('refuses a link to a network place before it looks there', async () => {
+    const root = await fixture()
+    const share =
+      process.platform === 'win32'
+        ? '\\\\no-such-host.invalid\\share'
+        : '/net/no-such-host.invalid/share'
+    await symlink(path.join(share, 'a.ts'), path.join(root, 'linked.ts'), 'file')
+    await symlink(share, path.join(root, 'linked'), 'dir')
+    await symlink('src', path.join(root, 'local'), 'dir')
+    vi.mocked(realpath).mockClear()
+
+    await expect(readWorkspaceTextFile(root, 'linked.ts')).rejects.toThrow('path escapes')
+    await expect(readWorkspaceTextFile(root, 'linked/a.ts')).rejects.toThrow('path escapes')
+    await expect(listWorkspaceDirectory(root, 'linked')).rejects.toThrow('path escapes')
+    const looked = vi.mocked(realpath).mock.calls.map(([asked]) => String(asked))
+    expect(looked.filter((asked) => asked.includes('linked'))).toEqual([])
+
+    await expect(readWorkspaceTextFile(root, 'local/main.ts')).resolves.toMatchObject({
+      path: 'src/main.ts',
+    })
   })
 
   it('projects nested protocol paths and retains restricted ancestors', async () => {

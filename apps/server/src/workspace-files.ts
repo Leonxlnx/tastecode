@@ -6,6 +6,7 @@ import {
   isCredentialWorkspace,
   isSecretWorkspaceName,
 } from './api-workspace-paths.js'
+import { staysOnThisComputer } from './network-links.js'
 
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
 const BINARY_SAMPLE_BYTES = 8 * 1024
@@ -40,7 +41,7 @@ export async function listWorkspaceDirectory(
   relativeDirectory = '',
 ): Promise<{ path: string; entries: WorkspaceFileEntry[] }> {
   const workspace = await realpath(workspacePath)
-  const directory = await containedRealPath(workspace, relativeDirectory)
+  const directory = await namedRealPath(workspace, relativeDirectory)
   if (!(await stat(directory)).isDirectory()) throw new Error('path must be a directory')
 
   const protocolDirectory = toProtocolPath(path.relative(workspace, directory))
@@ -175,7 +176,7 @@ export async function readWorkspaceTextFile(
   relativeFile: string,
 ): Promise<WorkspaceFileContents> {
   const workspace = await realpath(workspacePath)
-  const file = await containedRealPath(workspace, relativeFile)
+  const file = await namedRealPath(workspace, relativeFile)
   assertPublicWorkspaceFile(file, workspace)
   const metadata = await stat(file)
   if (!metadata.isFile()) throw new Error('path must be a file')
@@ -202,7 +203,19 @@ export async function readWorkspaceTextFile(
   }
 }
 
-async function containedRealPath(workspace: string, relativePath: string): Promise<string> {
+/**
+ * The real path of a file or folder a request names. A link in it that leads to a network place
+ * is refused before anything is looked up there. The search needs no such check: it only goes
+ * into folders it listed itself, and it lists no links.
+ */
+async function namedRealPath(workspace: string, relativePath: string): Promise<string> {
+  if (!(await staysOnThisComputer(containedPath(workspace, relativePath), workspace))) {
+    throw new Error('path escapes the workspace')
+  }
+  return containedRealPath(workspace, relativePath)
+}
+
+function containedPath(workspace: string, relativePath: string): string {
   if (relativePath.includes('\0')) {
     throw new Error('workspace path must be a string')
   }
@@ -210,7 +223,11 @@ async function containedRealPath(workspace: string, relativePath: string): Promi
 
   const candidate = path.resolve(workspace, relativePath || '.')
   assertContained(workspace, candidate)
-  const canonical = await realpath(candidate)
+  return candidate
+}
+
+async function containedRealPath(workspace: string, relativePath: string): Promise<string> {
+  const canonical = await realpath(containedPath(workspace, relativePath))
   assertContained(workspace, canonical)
   return canonical
 }
