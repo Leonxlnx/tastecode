@@ -638,6 +638,7 @@ button.f-home__act[data-fill]:hover {
   background: rgb(0 0 0 / 34%);
   color: rgb(var(--f-ink));
   font: inherit;
+  letter-spacing: inherit;
   font-family: var(--home-title);
   font-weight: 560;
   user-select: text;
@@ -825,6 +826,7 @@ button.f-home__act[data-fill]:hover {
   background: none;
   color: inherit;
   font: inherit;
+  letter-spacing: inherit;
   text-align: left;
   cursor: default;
   outline: none;
