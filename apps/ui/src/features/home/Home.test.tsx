@@ -177,12 +177,12 @@ const items = () => [...page.querySelectorAll<HTMLButtonElement>('[data-home-ite
 const names = () => items().map((one) => one.getAttribute('aria-label'))
 const order = () => items().map((one) => one.dataset['chat'])
 const box = () => page.querySelector<HTMLElement>('.yl-chat__field')!
-const press = (key: string, more: KeyboardEventInit = {}) =>
-  act(async () => {
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
-    )
-  })
+/** Answers whether the page used the key, so that the browser does nothing more with it. */
+const press = async (key: string, more: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })
+  await act(async () => void document.activeElement!.dispatchEvent(event))
+  return event.defaultPrevented
+}
 
 describe('New chat with chats', () => {
   it('shows what waits for you first, each as a button with a full name', async () => {
@@ -405,7 +405,8 @@ describe('New chat with chats', () => {
     const field = page.querySelector<HTMLInputElement>('input')!
     expect(field.value).toBe('Chat a')
     field.value = '  Better name '
-    await press('Enter')
+    // The key is used up: the button that has the focus next would take it for a click.
+    expect(await press('Enter')).toBe(true)
     expect(state.renamed).toEqual([['a', 'Better name']])
     expect(page.querySelector('input')).toBeNull()
     expect(document.activeElement).toBe(items()[0])
