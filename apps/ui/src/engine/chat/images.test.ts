@@ -56,7 +56,7 @@ describe('where pictures were saved', () => {
       { text: ' on ' },
       { image: '2.png', path: '/s/2.png' },
       { text: ', as ' },
-      { file: 'notes.txt' },
+      { file: 'notes.txt', path: '/w/notes.txt' },
       { text: ' says' },
     ])
     expect(sentWords(parts)).toBe(words)
