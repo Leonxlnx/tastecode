@@ -28,6 +28,8 @@ type Extra = {
   exits: number
   /** Claude Code's model ids, in place of the test server's. */
   claude?: string[]
+  /** The label of a third Codex account; absent: there is none. */
+  third?: string
 }
 
 /** B's test server, with what setting the agents up asks of it. */
@@ -50,6 +52,14 @@ function start(change: Partial<Extra> = {}) {
     ...change,
   }
   base.state.roster = extra.roster
+  if (extra.third)
+    base.state.accounts.push({
+      id: 'acc-5',
+      provider: 'codex',
+      label: extra.third,
+      home: 'E:/data/accounts/codex-acc-5',
+      managed: true,
+    })
   if (extra.claude) base.state.models['claude-code'] = extra.claude.map((id) => model(id))
   let terminals = 0
   const transport: TestTransport = new TestTransport((method: MethodName, params: unknown) => {
@@ -533,6 +543,17 @@ describe('agents setup', () => {
     expect(asked('accounts.rename')).toEqual([
       { provider: 'codex', accountId: 'default', label: 'Default' },
       { provider: 'codex', accountId: 'acc-2', label: expect.stringMatching(/^Account \d+$/) },
+    ])
+  })
+
+  // The server refuses a label another account has, and such a label shows nowhere.
+  it('takes a name away although an account added later has the label it was made with', async () => {
+    const { setup, asked } = start({ third: 'Account 2' })
+    await settle()
+    setup.handle({ type: 'agents.rename', id: 'ask-1', agent: 'codex', account: 'acc-2', name: '' })
+    await settle()
+    expect(asked('accounts.rename')).toEqual([
+      { provider: 'codex', accountId: 'acc-2', label: 'Account 3' },
     ])
   })
 })

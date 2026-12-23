@@ -38,9 +38,9 @@ export function givenLabel(id: string, label: string | undefined): string | unde
 
 /** What a rename to nothing sends instead (`accounts.rename` needs a label): the label the
     account would have had, which `givenLabel` doesn't count, so it goes back to its address.
-    `position` is its place among the agent's accounts, the default first. */
-export const blankLabel = (id: string, position: number) =>
-  id === DEFAULT_ACCOUNT ? DEFAULT_LABEL : accountLabel(Math.max(2, position + 1))
+    `taken` are the agent's other accounts' labels: one of theirs would be refused. */
+export const blankLabel = (id: string, taken: readonly (string | undefined)[]) =>
+  id === DEFAULT_ACCOUNT ? DEFAULT_LABEL : freeAccountLabel(taken)
 
 /**
  * Why the chat box can't send with the model it shows. The designer's note was "<model> runs

@@ -592,10 +592,15 @@ export function createSetupService(deps: {
         if (!ref || ref.agent || ref.connectionId) return
         // Nothing typed takes the account back to the label it would have had (the server
         // needs one), which goes unshown, so it goes by its address again.
-        const position = (roster.accounts?.(ref.provider) ?? []).findIndex(
-          (account) => account.id === incoming.account,
+        const others = (roster.accounts?.(ref.provider) ?? []).filter(
+          (account) => account.id !== incoming.account,
         )
-        const label = incoming.name.trim() || blankLabel(incoming.account, position)
+        const label =
+          incoming.name.trim() ||
+          blankLabel(
+            incoming.account,
+            others.map((account) => account.label),
+          )
         void done(incoming.id, async () => {
           await connection.request('accounts.rename', {
             provider: ref.provider,
