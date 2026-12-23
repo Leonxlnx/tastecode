@@ -57,7 +57,8 @@ const NEW_CHAT: PageKind = {
 
 const CHAT: PageKind = {
   id: 'chat',
-  owns: (page) => /^chat:[\w-]{1,64}$/.test(page),
+  // Any id: a chat read from another app is `external:<agent>:<its id there>`.
+  owns: (page) => Boolean(chatOf(page)),
   shown: (page, _state, chats) => {
     const id = chatOf(page)!
     const chat = chats.find((one) => one.id === id)
