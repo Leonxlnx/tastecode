@@ -1314,6 +1314,31 @@ fixed colour of his gets the same treatment.
 - `Settings.tsx`: Saved prompts under General (`settings/SavedPrompts.tsx`, ours), the Waiting
   group among the shortcuts, and a row for sending into the running turn.
 
+### `apps/ui/src`: one look from New chat into the app (2026-12-23)
+
+Why: New chat had its own colour, type and signs, and everything behind it looked like another app.
+
+- `running.ts`, `running.worker.ts`, `icons.tsx` (`RunningIcon` takes no kind), `chats.ts`
+  (`runningLook` is gone), `running-shape.ts` (removed): one running sign, the three cells of a
+  working band. All who drew one of the five marks call it without a look.
+- `features/home/slot.ts` and `styles/features/strip.css` (ours): the colour of the band a chat was
+  opened from. Read by `chat/ChatView.tsx`, `ChatList.tsx`, `PageTabs.tsx`, `PullRequests.tsx`,
+  `Profile.tsx`, `Settings.tsx`. Only a theme with bands of its own shows it.
+- `AgentChip.tsx` (was `WorkingMark.tsx`, ours): the agent at a chat's title.
+- `chat/ChatView.tsx`: the chat's title in the display face with its changes (`HeadChanges`) beside
+  it. `styles/chat.css`: headings, inline code, code blocks and diffs in clearer steps; a card with
+  one file and its diff reads as one block; pictures you sent are 72px high.
+- `chat/items.tsx`, `chat/step-text.ts`: a step says what was run or read in short paths, and a
+  stopped turn has its own sign. `chat/Counts.tsx` (ours): every +N −N.
+- `chat/ChatRail.tsx`: the rail starts at three messages, 12px apart.
+- `PullRequests.tsx`: two lines a row, the checks and the review in words, the grouping beside the
+  title.
+- `Settings.tsx`, `styles/desktop.css`: one width for every section, a quieter Done, own icons for
+  Import and Schedules.
+- `panel/Files.tsx`: a changed file says how much changed, or git's letter.
+- `Composer.tsx`: "Choose model" where a chat names none. The box and its button look as before.
+- `pages/NavIcons.tsx`: `ScanSearchIcon` is gone, the sidebar's search is `SearchIcon`.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
