@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { applyDesktopPath } from './desktop-path.js'
@@ -9,6 +9,7 @@ import {
   resolveExecutable,
   resolveWindowsExecutable,
   resolveWindowsExecutableAsync,
+  systemProgram,
 } from './locate.js'
 
 export { invalidateCommandCache } from './locate.js'
@@ -24,6 +25,9 @@ export { invalidateCommandCache } from './locate.js'
  *
  * Native executables bypass the shell. Batch shims need both Windows argv
  * quoting and cmd escaping; Node's default argv quoting alone is not enough.
+ *
+ * Neither the command nor a program its shim names is ever taken from `cwd`
+ * (see locate.ts), which is usually a project the user opened.
  */
 export function spawnCli(
   command: string,
@@ -47,10 +51,10 @@ export function spawnCli(
       escapeCmdToken(path.win32.normalize(executable)),
       ...args.map((argument) => quoteCmdArgument(argument, batch)),
     ].join(' ')
-    return spawnOwned('cmd.exe', ['/d', '/s', '/v:off', '/c', `"${shellCommand}"`], {
+    // By its full path: a bare cmd.exe would be looked for in cwd first.
+    return spawnOwned(systemProgram('cmd'), ['/d', '/s', '/v:off', '/c', `"${shellCommand}"`], {
       ...spawnOptions,
-      // cmd.exe searches cwd for a name it could not find on PATH either.
-      ...(resolved
+      ...(resolved && !shadowsShim(resolved, options.cwd ?? process.cwd(), spawnOptions.env)
         ? {}
         : {
             env: { ...(spawnOptions.env ?? process.env), NoDefaultCurrentDirectoryInExePath: '1' },
@@ -59,6 +63,43 @@ export function spawnCli(
     })
   }
   return spawnOwned(command, args, spawnOptions)
+}
+
+/**
+ * Whether `cwd` holds a program that a .cmd shim names, such as the `node` most shims start.
+ *
+ * cmd.exe looks for a name in its working folder before PATH unless
+ * NoDefaultCurrentDirectoryInExePath is set. The CLI and every shell it opens inherit that
+ * variable, and there it would stop scripts that work in the user's own terminal
+ * (`cd android && gradlew assembleDebug`), so it is set only for a folder where the shim
+ * itself could start the wrong program.
+ */
+function shadowsShim(shim: string, cwd: string, environment = process.env): boolean {
+  const pathExt = Object.entries(environment).find(([key]) => key.toUpperCase() === 'PATHEXT')?.[1]
+  const extensions = (pathExt ?? '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';')
+  let programs: string[]
+  try {
+    programs = readdirSync(cwd)
+      .map((name) => path.win32.parse(name.toLowerCase()))
+      .filter(({ ext }) => ext !== '' && extensions.includes(ext))
+      .map(({ name }) => name)
+  } catch {
+    // No such folder: the start fails by itself.
+    return false
+  }
+  if (programs.length === 0) return false
+  try {
+    const words = new Set(
+      readFileSync(shim, 'utf8')
+        .toLowerCase()
+        .split(/[^\w.+-]+/),
+    )
+    return programs.some(
+      (name) => words.has(name) || extensions.some((ext) => words.has(name + ext)),
+    )
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -105,6 +146,7 @@ export function quoteCmdArgument(value: string, batch = false): string {
 
 /**
  * Where a command would be found on the desktop-safe PATH, without running it.
+ * `outside` names a folder the program must not come from: the project it runs in.
  *
  * On Windows this is the same PATH × PATHEXT lookup spawnCli launches from, and
  * it fills the same cache, so detection and launching agree, the working
@@ -113,11 +155,13 @@ export function quoteCmdArgument(value: string, batch = false): string {
 export function locateCommand(
   command: string,
   environment: NodeJS.ProcessEnv = process.env,
+  outside?: string,
 ): Promise<string | undefined> {
-  if (process.platform !== 'win32') return Promise.resolve(resolveExecutable(command, environment))
+  if (process.platform !== 'win32')
+    return Promise.resolve(resolveExecutable(command, environment, outside))
   const env = { ...environment }
   applyDesktopPath(env)
-  return resolveWindowsExecutableAsync(command, env)
+  return resolveWindowsExecutableAsync(command, env, outside)
 }
 
 /**

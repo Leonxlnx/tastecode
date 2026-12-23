@@ -1,11 +1,107 @@
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { desktopPath } from './desktop-path.js'
 
 /**
- * Finding a program on PATH. cli.ts and kill.ts start what is found here.
+ * Finding a program on PATH. cli.ts, kill.ts and git.ts start what is found here.
+ *
+ * Programs are started in folders the user merely opened, and those hold files the user
+ * never looked at. So a program's name is never left to the system to look up: Windows
+ * tries the working folder before PATH, and every system resolves a relative or empty PATH
+ * entry inside the working folder. A program is found here, on absolute PATH entries
+ * outside the opened folder, and started by its full path.
  */
+
+/** Whether `folder` is `inside` or one of the folders above it. */
+function holds(folder: string, inside: string): boolean {
+  const style = process.platform === 'win32' ? path.win32 : path.posix
+  // macOS volumes tell names apart without case; path.win32 already compares that way.
+  const same = (value: string) => (process.platform === 'darwin' ? value.toLowerCase() : value)
+  const relative = style.relative(same(folder), same(inside))
+  return relative !== '..' && !relative.startsWith(`..${style.sep}`) && !style.isAbsolute(relative)
+}
+
+/** `folder` as it was opened, and by its own name when that was a link or a short name. */
+function spellings(folder: string): string[] {
+  try {
+    return [...new Set([folder, realpathSync.native(folder)])]
+  } catch {
+    return [folder]
+  }
+}
+
+/**
+ * The PATH entries a program may be started from: absolute ones, and none inside `outside`,
+ * the folder the program is about to run in. A folder that holds the user's home (the home
+ * folder or a whole drive opened as a project) keeps its entries, or no tool the user
+ * installed for themselves could start there.
+ */
+export function programFolders(searchPath: string, outside?: string): string[] {
+  const windows = process.platform === 'win32'
+  const style = windows ? path.win32 : path.posix
+  const opened = outside ? spellings(outside) : []
+  const project = opened.some((folder) => holds(folder, homedir())) ? [] : opened
+  return searchPath
+    .split(style.delimiter)
+    .map((entry) => (windows ? entry.replace(/^"|"$/g, '') : entry))
+    .filter(
+      (entry) =>
+        // `\\tools` and `C:tools` depend on the current drive and folder.
+        (windows ? /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(entry) : style.isAbsolute(entry)) &&
+        !project.some((folder) => holds(folder, entry)),
+    )
+}
+
+/** Windows' own folder of system programs, whatever PATH says. */
+function systemFolder(): string {
+  return path.win32.join(process.env['SystemRoot'] || 'C:\\Windows', 'System32')
+}
+
+/**
+ * The full path of a program that comes with the system: `taskkill`, `cmd` and the like on
+ * Windows, from its system folder; `ps` or `open` elsewhere, from PATH.
+ */
+export function systemProgram(name: string): string {
+  if (process.platform !== 'win32') return resolveExecutable(name) ?? `/usr/bin/${name}`
+  return path.win32.join(systemFolder(), /\.\w+$/.test(name) ? name : `${name}.exe`)
+}
+
+/**
+ * What to start for `command`. One that names a folder is the caller's own choice and stays.
+ * A bare name becomes the full path PATH has for it. When PATH has none the answer is the
+ * path it would have among the system's programs, so the start fails with ENOENT there and
+ * never falls back to a file in the working folder.
+ */
+export function programFile(
+  command: string,
+  environment: NodeJS.ProcessEnv = process.env,
+  outside?: string,
+): string {
+  if (process.platform !== 'win32') {
+    if (command.includes('/')) return command
+    return findOnPath(command, environment.PATH ?? '', outside) ?? `/usr/bin/${command}`
+  }
+  if (/[\\/]/.test(command)) return command
+  return (
+    resolveWindowsExecutable(command, nativeOnly(environment), outside) ??
+    path.win32.join(systemFolder(), command)
+  )
+}
+
+/**
+ * The environment to look up a program with that is started without a shell: only a .com or
+ * .exe can be, so a .cmd or .bat of the same name does not count.
+ */
+export function nativeOnly(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (process.platform !== 'win32') return environment
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(environment))
+    if (key.toUpperCase() !== 'PATHEXT') env[key] = value
+  env['PATHEXT'] = '.COM;.EXE'
+  return env
+}
 
 // The same few CLIs start dozens of times a session, and one PATH × PATHEXT walk
 // is hundreds of synchronous stats (35-77 ms measured) on the server's only
@@ -27,17 +123,19 @@ type WindowsLookup = { key: string; candidates: () => Generator<string> }
 function windowsLookup(
   command: string,
   environment: NodeJS.ProcessEnv,
-  cwd: string,
+  outside: string | undefined,
 ): WindowsLookup {
   const envValue = (name: string) =>
     Object.entries(environment).find(([key]) => key.toUpperCase() === name)?.[1]
-  const searchPath = envValue('PATH') ?? ''
   const pathExt = envValue('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD'
-  const relative = /[\\/]/.test(command)
+  // A command that names a directory is looked for from the working folder; a bare one on
+  // PATH only, where a checked-in `git.cmd` must not shadow the real tool.
+  const directories = /[\\/]/.test(command)
+    ? [outside ?? process.cwd()]
+    : programFolders(envValue('PATH') ?? '', outside)
   return {
-    // cwd only matters to a command that names a directory.
-    key: [command, searchPath, pathExt, relative ? cwd : ''].join('\0'),
-    candidates: () => windowsCandidates(command, searchPath, pathExt, relative, cwd),
+    key: [command, pathExt, ...directories].join('\0'),
+    candidates: () => windowsCandidates(command, directories, pathExt),
   }
 }
 
@@ -63,9 +161,9 @@ function rememberLookup(key: string, found: string | undefined): string | undefi
 export function resolveWindowsExecutable(
   command: string,
   environment: NodeJS.ProcessEnv = process.env,
-  cwd = process.cwd(),
+  outside?: string,
 ): string | undefined {
-  const lookup = windowsLookup(command, environment, cwd)
+  const lookup = windowsLookup(command, environment, outside)
   const cached = cachedLookup(lookup.key)
   if (cached && (cached.path === undefined || isFile(cached.path))) return cached.path
   for (const candidate of lookup.candidates()) {
@@ -82,9 +180,9 @@ export function resolveWindowsExecutable(
 export async function resolveWindowsExecutableAsync(
   command: string,
   environment: NodeJS.ProcessEnv,
-  cwd = process.cwd(),
+  outside?: string,
 ): Promise<string | undefined> {
-  const lookup = windowsLookup(command, environment, cwd)
+  const lookup = windowsLookup(command, environment, outside)
   const cached = cachedLookup(lookup.key)
   if (cached && (cached.path === undefined || (await isFileAsync(cached.path)))) {
     return cached.path
@@ -103,27 +201,16 @@ export async function resolveWindowsExecutableAsync(
   return rememberLookup(lookup.key, undefined)
 }
 
-/** Every path Windows would try for `command`, in PATH, then PATHEXT, order. */
+/** Every path to try for `command`, in the order of `directories`, then PATHEXT. */
 function* windowsCandidates(
   command: string,
-  searchPath: string,
+  directories: readonly string[],
   pathExt: string,
-  relative: boolean,
-  cwd: string,
 ): Generator<string> {
   const extensions = path.win32.extname(command) ? [''] : pathExt.split(';')
-  // A bare command is searched on PATH only, never in cwd: cwd is usually the
-  // user's workspace, and a checked-in `git.cmd` must not shadow the real tool.
-  // Empty PATH entries are skipped because they would resolve to cwd as well.
-  const directories = relative
-    ? [cwd]
-    : searchPath
-        .split(';')
-        .map((directory) => directory.replace(/^"|"$/g, ''))
-        .filter(Boolean)
   for (const directory of directories) {
     for (const extension of extensions) {
-      yield path.win32.resolve(cwd, directory, command + extension)
+      yield path.win32.resolve(directory, command + extension)
     }
   }
 }
@@ -159,24 +246,28 @@ export function isFileAsync(candidate: string): Promise<boolean> {
   )
 }
 
+/** Where macOS or Linux has `command`, on the desktop-safe PATH. */
 export function resolveExecutable(
   command: string,
   environment: NodeJS.ProcessEnv = process.env,
+  outside?: string,
 ): string | undefined {
-  const candidates = command.includes(path.sep)
-    ? [command]
-    : desktopPath(environment.PATH ?? '', { env: environment })
-        .split(path.delimiter)
-        .map((directory) => path.join(directory || '.', command))
+  if (command.includes(path.sep)) return isExecutable(command) ? command : undefined
+  return findOnPath(command, desktopPath(environment.PATH ?? '', { env: environment }), outside)
+}
 
-  for (const candidate of candidates) {
-    try {
-      accessSync(candidate, constants.X_OK)
-      // X_OK also holds for a directory, such as one named after the CLI.
-      if (statSync(candidate).isFile()) return candidate
-    } catch {
-      // Continue in PATH order, matching normal command resolution.
-    }
+function findOnPath(command: string, searchPath: string, outside?: string): string | undefined {
+  return programFolders(searchPath, outside)
+    .map((directory) => path.join(directory, command))
+    .find(isExecutable)
+}
+
+function isExecutable(candidate: string): boolean {
+  try {
+    accessSync(candidate, constants.X_OK)
+    // X_OK also holds for a directory, such as one named after the CLI.
+    return statSync(candidate).isFile()
+  } catch {
+    return false
   }
-  return undefined
 }

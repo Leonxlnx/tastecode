@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
 import type { IPty, spawn as NodePtySpawn } from 'node-pty'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { systemProgram } from '@harness/proc/locate'
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 10_000
 // A pane or chat close: how long each step may take, counted from its start.
@@ -695,7 +696,7 @@ const PS_COLUMNS = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'sess=', 'stat='].flatMa
 const processTable: Processes = {
   inspect(pids) {
     if (globalThis.process.platform === 'win32' || pids.length === 0) return []
-    const result = spawnSync('ps', [...PS_COLUMNS, '-p', pids.join(',')], {
+    const result = spawnSync(systemProgram('ps'), [...PS_COLUMNS, '-p', pids.join(',')], {
       encoding: 'utf8',
       timeout: 1_000,
     })
@@ -703,7 +704,7 @@ const processTable: Processes = {
   },
   async list() {
     try {
-      const { stdout } = await execFileAsync('ps', ['-A', ...PS_COLUMNS], {
+      const { stdout } = await execFileAsync(systemProgram('ps'), ['-A', ...PS_COLUMNS], {
         encoding: 'utf8',
         timeout: 1_000,
         maxBuffer: 4 * 1024 * 1024,
@@ -759,7 +760,8 @@ export function platformShell(
   platform: NodeJS.Platform = globalThis.process.platform,
   environment: NodeJS.ProcessEnv = globalThis.process.env,
 ): string {
-  if (platform === 'win32') return environment['ComSpec'] ?? environment['COMSPEC'] ?? 'cmd.exe'
+  if (platform === 'win32')
+    return environment['ComSpec'] ?? environment['COMSPEC'] ?? systemProgram('cmd')
   return environment['SHELL'] ?? '/bin/sh'
 }
 
