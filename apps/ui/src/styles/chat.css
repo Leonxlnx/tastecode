@@ -5319,8 +5319,10 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
-   its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
-.yl-work__head:has(.yl-tl__chev) {
+   its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
+   Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
+   out the styles of the whole page again. */
+.yl-work__head:not(:disabled) {
   margin-left: -22px;
 }
 

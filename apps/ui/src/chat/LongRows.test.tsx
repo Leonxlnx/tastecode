@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -204,6 +206,32 @@ describe('a turn with thousands of steps', () => {
     expect(drawn()).toBe(CHUNK)
     near(0, true)
     expect(host.querySelector('.yl-tl .yl-tl__row')!.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('holds nothing in its rows that a :has() rule looks for', () => {
+    // The browser works out the styles of the whole page again for each such part that comes in.
+    const dir = path.join(import.meta.dirname, '../styles')
+    const css = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.css'))
+      .map((file) => readFileSync(path.join(dir, file), 'utf8').replace(/\/\*[^]*?\*\//g, ''))
+      .join('\n')
+    const looked = new Set(
+      [...css.matchAll(/:has\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g)].flatMap(
+        ([, inside]) => inside!.match(/(?<=\.)[\w-]+/g) ?? [],
+      ),
+    )
+    expect(looked.size).toBeGreaterThan(10)
+    act(() =>
+      root.render(
+        <Column>
+          <Steps chat="c" items={steps(2)} live={false} flat />
+        </Column>,
+      ),
+    )
+    act(() => host.querySelector<HTMLElement>('.yl-tl__row')!.click())
+    const own = [...host.querySelectorAll('.yl-steps *')].flatMap((el) => [...el.classList])
+    expect(own).toContain('yl-tl__chev')
+    expect(own.filter((name) => looked.has(name))).toEqual([])
   })
 
   it('shows the step it is at while it runs', () => {
