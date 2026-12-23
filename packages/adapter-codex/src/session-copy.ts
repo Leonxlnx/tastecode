@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -14,9 +14,9 @@ const MAX_LINEAGE = 32
  * thread. Codex 0.163 saves a fork as a reference to the thread it was forked
  * from, so those threads' rollouts come along. The thread's own rollout
  * already in `to` is replaced: `from` is where the thread ran last. An
- * ancestor's is kept when it is at least as long: a rollout only grows, and a
- * longer one is where that thread ran on, as a chat continued from it in `to`
- * does, which may still be writing it.
+ * ancestor's is replaced only when it is the beginning of the carried one, so
+ * nothing in it is lost; one that holds more, as a chat continued from it in
+ * `to` does while it may still be writing it, or went another way, is kept.
  *
  * Resolves the thread and the threads it descends from, nearest first, or
  * undefined when `from` lacks one of their rollouts.
@@ -36,7 +36,7 @@ export async function copyCodexThread(
     if (!rollout) return undefined
     lineage.push(next)
     const copy = path.join(target, path.relative(source, rollout))
-    if (source !== target && (lineage.length === 1 || !(await holdsAsMuch(copy, rollout)))) {
+    if (source !== target && (lineage.length === 1 || (await extendedBy(copy, rollout)))) {
       await mkdir(path.dirname(copy), { recursive: true })
       // Copied beside its final name, so Codex never reads half a rollout.
       const partial = `${copy}.${randomUUID()}.partial`
@@ -53,10 +53,30 @@ export async function copyCodexThread(
   return lineage
 }
 
-/** Whether `copy` exists and is at least as long as `rollout`. */
-async function holdsAsMuch(copy: string, rollout: string): Promise<boolean> {
+const COMPARE_BYTES = 64 * 1024
+
+/** Whether `copy` is absent, or shorter than `rollout` and byte for byte its beginning. */
+async function extendedBy(copy: string, rollout: string): Promise<boolean> {
   const [held, carried] = await Promise.all([stat(copy).catch(() => undefined), stat(rollout)])
-  return held !== undefined && held.size >= carried.size
+  if (!held) return true
+  if (held.size >= carried.size) return false
+  const [heldFile, carriedFile] = await Promise.all([open(copy, 'r'), open(rollout, 'r')])
+  try {
+    const left = Buffer.alloc(COMPARE_BYTES)
+    const right = Buffer.alloc(COMPARE_BYTES)
+    for (let offset = 0; offset < held.size; offset += COMPARE_BYTES) {
+      const length = Math.min(COMPARE_BYTES, held.size - offset)
+      const [a, b] = await Promise.all([
+        heldFile.read(left, 0, length, offset),
+        carriedFile.read(right, 0, length, offset),
+      ])
+      if (a.bytesRead !== length || b.bytesRead !== length) return false
+      if (!left.subarray(0, length).equals(right.subarray(0, length))) return false
+    }
+    return true
+  } finally {
+    await Promise.all([heldFile.close(), carriedFile.close()])
+  }
 }
 
 /** A thread's rollout in a Codex home, found by the id its file name ends with. */
