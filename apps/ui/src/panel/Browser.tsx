@@ -328,6 +328,10 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     typed.current = false
     setAddress(text)
   }
+  /** The address the page itself went to: not over the words the user is typing right now. */
+  const showPageAddress = (text: string) => {
+    if (!typed.current || document.activeElement !== field.current) showAddress(text)
+  }
   const [loading, setLoading] = useState(false)
   const [line, setLine] = useState<'run' | 'done' | null>(null)
   const [runs, setRuns] = useState(0)
@@ -465,7 +469,8 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     // keeps saying so until a page answers in it.
     setTrouble((was) => (was === 'crashed' ? null : was))
     setUrl(target)
-    showAddress(shownIn(target, by))
+    if (by === 'agent') showPageAddress(shownIn(target, by))
+    else showAddress(shownIn(target, by))
     // A view main refused at attach is gone: the next address needs a new one. So does one whose
     // first page never came (still loading, stopped, or a file): it takes no address yet, and it
     // has no page that could be lost.
@@ -529,7 +534,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
   const putBack = ({ url, title, icon }: Shown) => {
     loads.current += 1
     setUrl(url)
-    showAddress(shownIn(url, session))
+    showPageAddress(shownIn(url, session))
     setTitle(title)
     setIcon(icon)
     setFailed(null)
@@ -545,7 +550,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
     setTitle(undefined)
     setIcon(undefined)
     setUrl('')
-    showAddress('')
+    showPageAddress('')
     setLoading(false)
     setFailed(null)
     setTrouble(null)
@@ -725,7 +730,7 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
         setFloodedHere(false)
       } else if (asking.current && sameUrl(asking.current.url, to)) asking.current = null
       setUrl(to)
-      showAddress(shownIn(to, session))
+      showPageAddress(shownIn(to, session))
       sync()
       // Zoom is kept per site, so another site can bring another level.
       if (ready.current) setZoom(el.getZoomFactor() / appZoom())

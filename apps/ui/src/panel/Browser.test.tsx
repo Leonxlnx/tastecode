@@ -319,21 +319,45 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(agents.loadURL).toHaveBeenCalledWith(AGENTS)
   })
 
-  it('forgets a keystroke once the page puts its own address in the field', async () => {
+  it('leaves the words being typed alone while the page moves on by itself', async () => {
     const agents = await agentPage()
     await focusField()
-    await type('x')
-    // The page (or the agent) moves on while the field has focus: its address replaces the words.
+    await type('docs.te')
+    for (const name of ['did-navigate', 'did-navigate-in-page'])
+      await act(async () =>
+        agents.dispatchEvent(
+          Object.assign(new Event(name), { url: 'https://shop.test/', isMainFrame: true }),
+        ),
+      )
+    expect(field().value).toBe('docs.te')
+    await type('docs.test')
+    await press()
+    // Another address, typed by the user: his session, as ever.
+    expect(view()).not.toBe(agents)
+    expect(view()!.getAttribute('src')).toBe('https://docs.test')
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+  })
+
+  it('puts the page’s new address back when the typing is given up', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('docs.te')
     const moved = Object.assign(new Event('did-navigate'), {
-      url: 'https://shop.test/',
+      url: 'https://shop.test/next',
       isMainFrame: true,
     })
     await act(async () => agents.dispatchEvent(moved))
+    await act(async () =>
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    expect(field().value).toBe('shop.test/next')
+    // The next navigation shows again.
+    await act(async () =>
+      agents.dispatchEvent(
+        Object.assign(new Event('did-navigate'), { url: 'https://shop.test/', isMainFrame: true }),
+      ),
+    )
     expect(field().value).toBe('shop.test')
-    await press()
-    expect(view()).toBe(agents)
-    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
-    expect(agents.loadURL).toHaveBeenLastCalledWith('https://shop.test/')
   })
 
   it.each([
