@@ -73,7 +73,12 @@ import {
 import { readCredential, writeCredential } from './credentials.js'
 import type { PushSocket } from './push-bus.js'
 import { showsImage } from './markdown-images.js'
-import { imageFileName, materializeAttachment, readAttachmentImage } from './uploaded-attachment.js'
+import {
+  imageFileName,
+  KeptAttachments,
+  readAttachmentImage,
+  temporaryAttachments,
+} from './uploaded-attachment.js'
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
@@ -457,6 +462,12 @@ export function startServer(
     }))
   const streamQuiet = new StreamQuiet()
   cliProbe.waitBeforeReads(() => streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS))
+  // The database's messages name these files, so they live and go with it.
+  const attachments = new KeptAttachments(
+    databasePath === ':memory:'
+      ? temporaryAttachments()
+      : path.join(path.dirname(databasePath), 'attachments'),
+  )
   const orchestrator = new Orchestrator(store, {
     onEvent: (threadId, event, seq, serializedEvent) => {
       if (event.type === 'item.delta') streamQuiet.noteDelta()
@@ -584,6 +595,7 @@ export function startServer(
     },
     beforeLimitRead: () => streamQuiet.whenQuiet(),
     accounts,
+    attachmentPath: (file) => attachments.find(file),
   })
   reportStartupMilestone('server-orchestrator-ready')
   // Limit-reset folders an earlier run could not remove (a process still held one): no reset
@@ -1013,6 +1025,12 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    // What earlier builds kept in the system's temp folder, before the system cleans it.
+    void attachments
+      .carryOver(() => historyClosing)
+      .catch((error: unknown) => {
+        console.error(`[server] keeping attached files failed: ${messageOf(error)}`)
+      })
     // Chats deleted before a quit or crash are already hidden; their rows go now.
     void store.finishThreadDeletes().catch((error: unknown) => {
       if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
@@ -2129,7 +2147,7 @@ export function startServer(
       case 'attachments.saveImage': {
         const p = parseParams(method, params)
         return {
-          path: await materializeAttachment({ name: imageFileName(p.mimeType), data: p.data }),
+          path: await attachments.save({ name: imageFileName(p.mimeType), data: p.data }),
         }
       }
 
@@ -2156,7 +2174,7 @@ export function startServer(
           !named &&
           orchestrator.queue(p.threadId).items.some((item) => item.attachments.includes(p.path))
         if (!named && !waiting) throw new Error('This chat has no such image.')
-        return readAttachmentImage(p.path)
+        return readAttachmentImage(attachments.find(p.path))
       }
 
       case 'thread.rename': {
@@ -2205,6 +2223,7 @@ export function startServer(
         // land in the chat; its saved session is kept out of history imports.
         await orchestrator.close(p.threadId)
         const releaseCheckpoints = orchestrator.checkpointRelease(p.threadId)
+        const attached = store.threadAttachments(p.threadId)
         store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
@@ -2216,6 +2235,13 @@ export function startServer(
         await store.finishThreadDeletes().catch((error: unknown) => {
           console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
         })
+        if (attached.length > 0) {
+          try {
+            await attachments.remove(store.unnamedAttachments(attached))
+          } catch (error) {
+            console.error(`[server] removing a chat's files failed: ${messageOf(error)}`)
+          }
+        }
         // Not waited for: the chat is gone, and git can take seconds in a large repository.
         void releaseCheckpoints().catch((error: unknown) => {
           console.error(`[server] removing old checkpoints failed: ${messageOf(error)}`)

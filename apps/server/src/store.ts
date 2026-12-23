@@ -3699,6 +3699,42 @@ export class Store {
     this.#pendingSidebarThreads = updated
   }
 
+  /** The files a chat's own messages attached, sent and waiting. */
+  threadAttachments(threadId: string): string[] {
+    const rows = sqliteRows<{ files: string }>(
+      this.#db.prepare(
+        `SELECT json_extract(e.payload, '$.item.attachments') AS files
+         FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
+         WHERE s.thread_id = ? AND json_valid(e.payload)
+           AND json_type(e.payload, '$.item.attachments') = 'array'
+         UNION ALL
+         SELECT json_extract(payload, '$.attachments') FROM queued_turns
+         WHERE thread_id = ? AND json_valid(payload)
+           AND json_type(payload, '$.attachments') = 'array'`,
+      ),
+      threadId,
+      threadId,
+    )
+    return [...new Set(rows.flatMap((row) => JSON.parse(row.files) as string[]))]
+  }
+
+  /** Those of `files` that no message of any chat names, told by their file names. */
+  unnamedAttachments(files: readonly string[]): string[] {
+    const left = new Map(files.map((file) => [path.basename(file), file]))
+    const rows = this.#db
+      .prepare(
+        `SELECT e.payload FROM user_submission_items s JOIN events e ON e.seq = s.event_seq
+         WHERE instr(e.payload, '"attachments":[')
+         UNION ALL SELECT payload FROM queued_turns WHERE instr(payload, '"attachments":[')`,
+      )
+      .iterate() as Iterable<{ payload: string }>
+    for (const { payload } of rows) {
+      if (left.size === 0) break
+      for (const name of left.keys()) if (payload.includes(name)) left.delete(name)
+    }
+    return [...left.values()]
+  }
+
   /** The sub-agent chats a chat started, oldest first. */
   ownedThreadIds(ownerThreadId: string): string[] {
     return sqliteRows<{ id: string }>(

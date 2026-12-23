@@ -1,5 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import {
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { ensurePrivateDirectory } from './safe-command-environment.js'
@@ -7,14 +18,18 @@ import { ensurePrivateDirectory } from './safe-command-environment.js'
 export const MAX_ATTACHMENT_BYTES = 25 * 1_024 * 1_024
 
 const MAX_BASE64_LENGTH = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4
-const DEFAULT_DIRECTORY = attachmentDirectory()
+/** The names `materializeAttachment` gives: no two files ever share one. */
+const GIVEN_NAME = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}-./
 
 /**
+ * Where earlier builds kept what was attached, and where a server without a data folder
+ * still does. The system cleans it at any time.
+ *
  * The Linux temp folder is shared by every local user, so a fixed name there
  * could be created first by someone who can then replace attachments before
  * the agent reads them. Windows and macOS temp folders are already per user.
  */
-function attachmentDirectory(): string {
+export function temporaryAttachments(): string {
   if (process.platform === 'win32') return path.join(os.tmpdir(), 'TasteCode', 'attachments')
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
   const leaf = uid === undefined ? 'tastecode-attachments' : `tastecode-attachments-${uid}`
@@ -23,7 +38,7 @@ function attachmentDirectory(): string {
 
 export async function materializeAttachment(
   input: { name: string; data: string },
-  directory = DEFAULT_DIRECTORY,
+  directory: string,
 ): Promise<string> {
   if (input.data.length > MAX_BASE64_LENGTH) {
     throw new Error('attachment exceeds the 25 MB limit')
@@ -41,6 +56,76 @@ export async function materializeAttachment(
   const target = path.join(directory, `${randomUUID()}-${safeFileName(input.name)}`)
   await writeFile(target, bytes, { flag: 'wx', mode: 0o600 })
   return target
+}
+
+/**
+ * The files attached to messages. They lie beside the database: a chat's history and its queue
+ * keep only their paths, and for a pasted picture this is the only copy.
+ */
+export class KeptAttachments {
+  constructor(
+    private readonly directory: string,
+    /** Where earlier builds put them, and where the paths in older chats point. */
+    private readonly earlier = temporaryAttachments(),
+  ) {}
+
+  save(input: { name: string; data: string }): Promise<string> {
+    return materializeAttachment(input, this.directory)
+  }
+
+  /** The file a message names, or its copy here once the system cleaned the first away. */
+  find(file: string): string {
+    const name = path.basename(file)
+    if (!GIVEN_NAME.test(name) || existsSync(file)) return file
+    const kept = path.join(this.directory, name)
+    return existsSync(kept) ? kept : file
+  }
+
+  /**
+   * Brings what earlier builds kept in the system's temp folder over. Each file stays there
+   * under its first name too: another copy of the app may read it by that. On one drive both
+   * names are of one file, so nothing is written twice.
+   */
+  async carryOver(stopped: () => boolean = () => false): Promise<void> {
+    if (this.earlier === this.directory) return
+    const names = (await readdir(this.earlier).catch(() => [])).filter((name) =>
+      GIVEN_NAME.test(name),
+    )
+    if (names.length === 0) return
+    ensurePrivateDirectory(this.directory, 'attachment directory')
+    const here = new Set(await readdir(this.directory))
+    for (const name of names) {
+      if (stopped()) return
+      if (here.has(name)) continue
+      const from = path.join(this.earlier, name)
+      const to = path.join(this.directory, name)
+      try {
+        await link(from, to)
+      } catch {
+        // Another drive, or one that has no second names: a copy, named once it is whole.
+        const partial = path.join(this.directory, `partial-${name}`)
+        try {
+          await copyFile(from, partial)
+          await rename(partial, to)
+        } catch (error) {
+          await rm(partial, { force: true }).catch(() => {})
+          // Cleaned away meanwhile: there is nothing to bring over.
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+        }
+      }
+    }
+  }
+
+  /** Removes the files of a deleted chat, of those paths that are files kept here. */
+  async remove(files: Iterable<string>): Promise<void> {
+    const names = [...files]
+      .filter((file) => [this.directory, this.earlier].includes(path.dirname(file)))
+      .map((file) => path.basename(file))
+      .filter((name) => GIVEN_NAME.test(name))
+    for (const name of names)
+      for (const directory of new Set([this.directory, this.earlier]))
+        await rm(path.join(directory, name), { force: true })
+  }
 }
 
 /**
