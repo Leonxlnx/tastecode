@@ -51,6 +51,26 @@ describe('openChat', () => {
   })
 })
 
+describe('a message sent again in its place', () => {
+  it('keeps what was attached in sight, and shows the new words of an edited one', async () => {
+    const store = await import('./store')
+    const setup = {} as Parameters<typeof store.sendMessage>[2]
+    const parts = [{ image: 'a.png', path: '/s/a.png' }, { text: 'Look' }]
+    store.openChat('a')
+    history('a', [
+      { id: 'u1', kind: 'user', at: 0, parts: [{ text: 'Go' }] },
+      answer('m1'),
+      { id: 'u2', kind: 'user', at: 0, parts },
+    ])
+    const last = () => store.chatNow('a').data?.items.at(-1)
+    const file = { name: 'a.png', path: '/s/a.png' }
+    store.sendMessage('a', [{ file }, { text: 'Look' }], setup, undefined, 'u2')
+    expect(last()).toMatchObject({ kind: 'user', parts })
+    store.sendMessage('a', [{ text: 'Go on' }], setup, undefined, 'u1')
+    expect(last()).toMatchObject({ kind: 'user', parts: [{ text: 'Go on' }] })
+  })
+})
+
 describe('wholeChat', () => {
   it('says when the earlier turns did not come in time', async () => {
     vi.useFakeTimers()
