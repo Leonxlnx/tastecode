@@ -231,6 +231,7 @@ import {
 import { StepTimes } from './step-times.js'
 import { isDiskFull, isStorageFailure } from './sqlite.js'
 import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
+import { LatestWrite } from './latest-write.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -716,6 +717,7 @@ export class Orchestrator {
    * can no longer expect, across runtime replacements and restarts.
    */
   #background: BackgroundLedger
+  #backgroundWrite: LatestWrite<string>
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -753,6 +755,7 @@ export class Orchestrator {
   #subagents: SubagentBroker
   /** The chats that work until a command passes. */
   #until: UntilRuns
+  #untilWrite: LatestWrite<Array<{ threadId: string; command: string }>>
   /** The chats whose newest prompt asked for a plan only. */
   #planAsked = new Set<string>()
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
@@ -1100,9 +1103,14 @@ export class Orchestrator {
     },
   ) {
     this.#store = store
+    this.#backgroundWrite = new LatestWrite({
+      name: 'the background work of the chats',
+      write: (value) => store.setBackgroundWorkSnapshot(value),
+      onLog: (message) => handlers.onLog(message),
+    })
     this.#background = new BackgroundLedger({
       read: () => store.backgroundWorkSnapshot(),
-      write: (value) => store.setBackgroundWorkSnapshot(value),
+      write: (value) => this.#backgroundWrite.write(value),
       exists: (threadId) => store.thread(threadId) !== undefined,
       changed: (threadId) => this.#chatRowChanged(threadId),
       log: (line) => handlers.onLog(line),
@@ -1224,6 +1232,11 @@ export class Orchestrator {
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     const runCheck = handlers.runUntilCheck ?? runUntilCheck
+    this.#untilWrite = new LatestWrite({
+      name: 'what the chats work towards',
+      write: (runs) => store.setUntilRuns(runs),
+      onLog: (message) => handlers.onLog(message),
+    })
     this.#until = new UntilRuns({
       stands: (threadId) => this.#standsAt(threadId),
       run: async (threadId, command, signal) => {
@@ -1234,7 +1247,8 @@ export class Orchestrator {
       prompt: (threadId, text) => this.#promptUntil(threadId, text),
       say: (threadId, text) => this.#sayInChat(threadId, text),
       changed: handlers.onUntil ?? (() => {}),
-      keep: (runs) => this.#store.setUntilRuns(runs),
+      keep: (runs) => this.#untilWrite.write(runs),
+      log: (message) => handlers.onLog(message),
       now: () => Date.now(),
     })
     this.#onBackgroundTasks = handlers.onBackgroundTasks ?? (() => {})
@@ -1338,7 +1352,7 @@ export class Orchestrator {
     }
     // What chats worked towards ended with the app's last run; each says so itself.
     const worked = store.untilRuns()
-    if (worked.length > 0) store.setUntilRuns([])
+    if (worked.length > 0) this.#untilWrite.write([])
     for (const { threadId, command } of worked) this.#sayInChat(threadId, endedByRestart(command))
   }
 
@@ -5371,13 +5385,11 @@ export class Orchestrator {
       // What its turn started carries on in the background.
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
         // A plan waits for the user's word before anything is done towards the command.
-        this.#afterSaved(() =>
-          this.#until.turnEnded(
-            threadId,
-            event.type === 'turn.completed' &&
-              event.status === 'completed' &&
-              !this.#planAsked.has(threadId),
-          ),
+        this.#until.turnEnded(
+          threadId,
+          event.type === 'turn.completed' &&
+            event.status === 'completed' &&
+            !this.#planAsked.has(threadId),
         )
         this.#afterSaved(() => this.#subagents.parentTurnEnded(threadId))
         this.#computerUse.turnEnded(threadId)
@@ -8086,6 +8098,8 @@ export class Orchestrator {
       ...providerStops,
     ])
     this.#unsavedEvents.close()
+    this.#untilWrite.close()
+    this.#backgroundWrite.close()
     this.#recordedDeltas.flushAll()
     this.#threads.clear()
     this.#runtimeThreadIdsByProject.clear()

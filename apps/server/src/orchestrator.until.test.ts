@@ -268,6 +268,29 @@ describe('a chat that works until a command passes', () => {
     await soon(() => expect(h.runs).toHaveLength(1))
   })
 
+  it('ends on a full disk as it would with space, and keeps that once there is some', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(id, 'Fix the tests', [], {})
+    h.orchestrator.setUntil(id, 'pnpm test')
+    h.session.end()
+    await soon(() => expect(h.runs).toHaveLength(1))
+    const keep = vi.spyOn(h.store, 'setUntilRuns').mockImplementation(() => {
+      throw Object.assign(new Error('database or disk is full'), { errcode: 13 })
+    })
+    h.runs[0]!.answer({ kind: 'passed' })
+    await soon(() => expect(h.said).toEqual(['“pnpm test” passes.']))
+    expect(h.heard.at(-1)).toBeNull()
+    expect(h.orchestrator.until(id)).toBeNull()
+
+    // One set meanwhile runs all the same.
+    expect(h.orchestrator.setUntil(id, 'pnpm lint')).toMatchObject({ command: 'pnpm lint' })
+    await soon(() => expect(h.runs).toHaveLength(2))
+    expect(h.store.untilRuns()).toEqual([{ threadId: id, command: 'pnpm test' }])
+    keep.mockRestore()
+    await soon(() => expect(h.store.untilRuns()).toEqual([{ threadId: id, command: 'pnpm lint' }]))
+  })
+
   it('says at the next start that it ended with the app', async () => {
     const h = await harness()
     const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })

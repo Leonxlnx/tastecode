@@ -20,15 +20,20 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
   const state = {
     stands: 'rests' as 'rests' | 'busy' | 'held',
     refuse: undefined as Error | undefined,
+    lost: undefined as Error | undefined,
   }
   const ran: string[] = []
   const signals: AbortSignal[] = []
   const prompts: string[] = []
   const said: string[] = []
   const kept: unknown[] = []
+  const logs: string[] = []
   const views: Array<ThreadUntil | null> = []
   const runs = new UntilRuns({
-    stands: async () => state.stands,
+    stands: async () => {
+      if (state.lost) throw state.lost
+      return state.stands
+    },
     run: async (threadId, command, signal) => {
       ran.push(`${threadId}: ${command}`)
       signals.push(signal)
@@ -41,6 +46,7 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
     say: (_threadId, text) => said.push(text),
     changed: (_threadId, until) => views.push(until),
     keep: (list) => kept.push(list),
+    log: (message) => logs.push(message),
     now: () => 7,
   })
   /** The agent works on what it was sent and finishes. */
@@ -49,7 +55,7 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
     runs.turnEnded('chat', well)
     await settle()
   }
-  return { runs, state, ran, signals, prompts, said, kept, views, turn }
+  return { runs, state, ran, signals, prompts, said, kept, logs, views, turn }
 }
 
 describe('working until a command passes', () => {
@@ -155,6 +161,21 @@ describe('working until a command passes', () => {
     await settle()
     expect(f.runs.view('chat')?.phase).toBe('paused')
     expect(f.said).toEqual(['“pnpm test” still fails. The agent is signed out.'])
+  })
+
+  it('logs what keeps it from going on, and goes on after the next turn', async () => {
+    let answer!: (check: UntilCheck) => void
+    const f = fixture(new Promise((resolve) => (answer = resolve)), { kind: 'passed' })
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    f.state.lost = new Error('The chat could not be restored.')
+    answer(FAILED)
+    await settle()
+    expect(f.logs).toEqual(['Could not go on with “pnpm test”: The chat could not be restored.'])
+    expect(f.views.at(-1)?.phase).toBe('paused')
+    f.state.lost = undefined
+    await f.turn()
+    expect(f.said).toEqual(['“pnpm test” passes.'])
   })
 
   it('ends when there is no such command', async () => {
