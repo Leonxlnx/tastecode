@@ -34,11 +34,13 @@ function toHex({ h, s, v }: Hsv): string {
   }
   return hex({ r: part(5), g: part(3), b: part(1), a: 1 })
 }
+const halves = (left: string, right: string) => `linear-gradient(90deg, ${left} 50%, ${right} 50%)`
 const unit = (value: number) => Math.min(1, Math.max(0, value))
 
 export function ColourField({
   label,
   value,
+  under,
   note,
   open,
   onOpen,
@@ -47,6 +49,8 @@ export function ColourField({
 }: {
   label: string
   value: string
+  /** What stands behind the words while this one is the light beside them: a band's flat part. */
+  under?: string | undefined
   note?: ReactNode
   open: boolean
   onOpen: (open: boolean) => void
@@ -78,7 +82,12 @@ export function ColourField({
           aria-expanded={open}
           onClick={() => onOpen(!open)}
         >
-          <i className="yl-col__swatch" style={{ background: value }} aria-hidden />
+          <i
+            className="yl-col__swatch"
+            style={{ background: under ? halves(under, value) : value }}
+            title={under && 'Behind the words, and its light'}
+            aria-hidden
+          />
           <span>{label}</span>
         </button>
         <input
@@ -115,7 +124,7 @@ export function ColourField({
           )}
         </Beside>
       )}
-      {note && <p className="yl-col__note">{note}</p>}
+      {note}
     </div>
   )
 }
