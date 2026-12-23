@@ -18,6 +18,7 @@ import {
   presetOf,
   sameBackdrop,
   setBackdrop,
+  shownSource,
   useBackdrop,
   type BackdropColour,
   type BackdropConfig,
@@ -72,15 +73,16 @@ const EFFECT_HINT: Record<EffectKind, string> = {
 export function Appearance() {
   const cfg = useBackdrop()
   const home = useHomeLook()
-  // TasteCode's: an amount of 0 draws nothing (home.tsx), so the switch says off then. Taking
+  // TasteCode's: an amount of 0 draws nothing (shownSource), so the switch says off then. Taking
   // the amount down to 0 turns it off and keeps the strength it had, which turning it on
   // brings back; a 0 kept from before comes back at the default strength.
-  const on = cfg.source === 'pattern' && cfg.amount > 0
+  const source = shownSource(cfg)
+  const on = source === 'pattern'
   const custom = cfg.colour === 'custom'
   const behind = onGradient(cfg.source) && (
     <Toggle
-      label="Behind chats"
-      detail="The gradient, very quiet, behind every chat."
+      label="Behind open chats"
+      detail="The app’s colours, very quiet, behind what you read."
       on={cfg.behindChats}
       onChange={(behindChats) => setBackdrop({ behindChats })}
     />
@@ -115,15 +117,15 @@ export function Appearance() {
           <div className="yl-bg__row yl-bg__row--choice">
             <Segments<BackdropSource>
               label="Background"
-              value={on || cfg.source !== 'pattern' ? cfg.source : 'off'}
-              onChange={(source) =>
+              value={source}
+              onChange={(next) =>
                 setBackdrop(
-                  source === 'pattern'
+                  next === 'pattern'
                     ? {
-                        source,
+                        source: next,
                         ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
                       }
-                    : { source },
+                    : { source: next },
                 )
               }
               options={[
@@ -135,9 +137,7 @@ export function Appearance() {
               ]}
             />
           </div>
-          <p className="yl-bg__hint yl-bg__hint--choice">
-            {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
-          </p>
+          <p className="yl-bg__hint yl-bg__hint--choice">{SOURCE_HINT[source]}</p>
           {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
           {cfg.source === 'gradient' && (
             <Toggle

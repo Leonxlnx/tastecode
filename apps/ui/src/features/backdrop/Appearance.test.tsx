@@ -134,7 +134,7 @@ describe('Settings › Appearance', () => {
     const config = await open()
     expect(named('radiogroup', 'Background')).toBeNull()
     expect(named('radiogroup', 'Colours')).not.toBeNull()
-    await press(named('switch', 'Behind chats'))
+    await press(named('switch', 'Behind open chats'))
     expect(config.backdrop().behindChats).toBe(true)
   })
 

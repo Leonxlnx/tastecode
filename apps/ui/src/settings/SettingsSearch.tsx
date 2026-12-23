@@ -58,7 +58,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       behind: 'New chat page',
     },
     {
-      label: 'Behind chats',
+      label: 'Behind open chats',
       words: 'chat wallpaper gradient quiet background',
       behind: 'New chat page',
     },

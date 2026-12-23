@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { useBackdropAwake } from './awake'
 import { BackdropEffect } from './BackdropEffect'
 import { GroundCues } from './GroundCues'
-import { onGradient, useBackdrop } from './config'
+import { onGradient, shownSource, useBackdrop } from './config'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
 
@@ -49,7 +49,7 @@ export function HomeBackdrop() {
       </>
     )
   }
-  if (cfg.source === 'off' || cfg.amount <= 0) return null
+  if (shownSource(cfg) === 'off') return null
   return (
     <Suspense fallback={null}>
       <Backdrop surface="home" />

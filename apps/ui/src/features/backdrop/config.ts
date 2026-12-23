@@ -165,6 +165,13 @@ export const DEFAULT_BACKDROP: BackdropConfig = {
 /** Whether the gradient is what stands behind a page that has no arcs: a chat, the first run. */
 export const onGradient = (source: BackdropSource) => source === 'gradient' || source === 'bands'
 
+/** What really stands behind a page: a pattern of no strength is nothing. */
+export const shownSource = ({ source, amount }: BackdropConfig): BackdropSource =>
+  source === 'pattern' && amount <= 0 ? 'off' : source
+
+/** Whether that is a wallpaper: a picture of some kind, not the page's own arcs. */
+export const isWallpaper = (source: BackdropSource) => source !== 'bands' && source !== 'off'
+
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
   if (!Number.isFinite(n)) return fallback

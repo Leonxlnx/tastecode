@@ -162,9 +162,9 @@ describe('Settings search field', () => {
   }
 
   it('brings the setting up with the found ring', async () => {
-    const marked = await broughtUp('behind chats')
+    const marked = await broughtUp('behind open chats')
     expect(marked?.classList.contains('yl-set')).toBe(false)
-    expect(marked?.closest('.yl-set__card')?.textContent).toContain('Behind chats')
+    expect(marked?.closest('.yl-set__card')?.textContent).toContain('Behind open chats')
   })
 
   it('brings up what hides a setting while that is not on its page', async () => {
