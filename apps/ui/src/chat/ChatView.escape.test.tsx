@@ -64,6 +64,7 @@ proto['animate'] ??= () => {
 }
 
 const { ChatView } = await import('./ChatView')
+const { Question } = await import('./items')
 
 const tell = (message: unknown) => act(async () => heard.forEach((listener) => listener(message)))
 const settle = () => act(async () => new Promise((done) => setTimeout(done, 40)))
@@ -198,7 +199,6 @@ describe('Escape while the agent works', () => {
     await press('Escape')
     expect(stops()).toBe(0)
   })
-})
 
   it('leaves the agent alone when a field elsewhere lets go of the focus on Escape', async () => {
     // As the Browser's address field in the right panel does: by the time the window hears the
@@ -244,6 +244,7 @@ describe('Escape while the agent works', () => {
     expect(stops()).toBe(1)
     expect(document.querySelector('.yl-find')).not.toBeNull()
   })
+})
 
 describe('an answered card that held the focus', () => {
   it('hands it to the chat box: Allow on a step, an answer to a question', async () => {
@@ -276,6 +277,27 @@ describe('an answered card that held the focus', () => {
     await tell({ type: 'chat.events', chat: 'c1', events: [{ item: step('running') }] })
     await settle()
     expect(document.activeElement?.id).toBe('row')
+  })
+
+  // The same card in the right panel: the side chat has a box of its own, a helper's view none.
+  it.each([
+    [
+      'the side chat’s own box',
+      '<div class="yl-side"><div></div><textarea class="yl-side__field" id="side"></textarea></div>',
+    ],
+    ['nothing in a helper’s view', '<div><div></div></div>'],
+  ])('outside the chat it hands the focus to %s, never to the chat’s box', async (_, html) => {
+    const panel = document.querySelector('.yl-panel')!
+    panel.innerHTML = html
+    const side = createRoot(panel.querySelector('div > div')!)
+    const draw = (state: string) =>
+      act(async () => side.render(<Question chat="s1" item={question(state) as never} />))
+    await draw('open')
+    await act(async () => panel.querySelector('button')!.focus())
+    await draw('answered')
+    await settle()
+    expect(document.activeElement).toBe(document.getElementById('side') ?? document.body)
+    await act(async () => side.unmount())
   })
 })
 
