@@ -315,6 +315,12 @@ const CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION = 'chronological_replay_snapshots_v
 const HISTORY_INDEX_THROUGH_SETTING = 'history_index_through_v1'
 // A `history_keys` row with this key marks a thread whose index covers every row.
 const HISTORY_INDEX_COMPLETE_KEY = ''
+// Chats that ran on another provider session before. Two chats can share a session, and only
+// one is recorded as having left it, so a chat that was that session itself counts too.
+const MOVED_CHATS = `SELECT id FROM threads WHERE id IN (
+  SELECT thread_id FROM left_provider_sessions
+  UNION SELECT session_id FROM left_provider_sessions
+  UNION SELECT 'external:' || provider || ':' || session_id FROM left_provider_sessions)`
 const SEARCH_RESULT_KEY_SETTING = 'search_result_key_v1'
 const SEARCH_SNAPSHOT_TTL_MS = 5 * 60 * 1_000
 // The renderer owns one active search. Keep a few recently used cursors for
@@ -2094,12 +2100,54 @@ export class Store {
     })
   }
 
+  /** Whether the chat ran on another provider session before. */
+  #hasMoved(threadId: string): boolean {
+    return this.#db.prepare(`${MOVED_CHATS} AND id = ?`).get(threadId) !== undefined
+  }
+
+  /**
+   * Whether the chat holds rows of a session it left that count as read from the one it runs on
+   * now, whose first read this is, and that one does not hold them. Two moves leave it so: one
+   * made by a build up to 0.5.1, and one that carried the session on as a copy when the copy
+   * only names the turns before it, as a Codex fork does. A copy that does hold them brings
+   * every prompt along.
+   */
+  #lacksEarlierImports(
+    threadId: string,
+    entries: ReadonlyArray<{ key: string; event: DomainEvent }>,
+  ): boolean {
+    const unread = this.#db
+      .prepare('SELECT 1 FROM provider_history WHERE thread_id = ? AND loaded_revision IS NULL')
+      .get(threadId)
+    if (!unread || !this.#hasMoved(threadId)) return false
+    const prompts = new Set(entries.map(({ event }) => promptText(event)))
+    let earlier = 0
+    for (const row of this.#db
+      .prepare(
+        `SELECT e.payload FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.active = 1`,
+      )
+      .iterate(threadId) as Iterable<{ payload: string }>) {
+      const event = parseDomainEvent(row.payload, `imported history for thread ${threadId}`)
+      const prompt = event && promptText(event)
+      if (prompt === undefined) continue
+      if (!prompts.has(prompt)) return true
+      earlier += 1
+    }
+    return earlier === 0
+  }
+
   /** Keep stable log positions so imported updates cannot invalidate local checkpoints. */
   mergeProviderHistory(
     threadId: string,
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
+    // Those rows are the chat's own; taken for the new session's, this read would retire them.
+    if (this.#lacksEarlierImports(threadId, entries))
+      this.#db
+        .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
+        .run(threadId)
     const previous = new Map(
       sqliteRows<{ event_key: string; event_seq: number; payload: string; active: number }>(
         this.#db
@@ -4723,7 +4771,7 @@ export class Store {
       this.#db.prepare('DELETE FROM provider_history WHERE thread_id = ?').run(threadId)
       // What the chat read from the session it left is its own from now on; still marked as
       // read from a provider, reading the new session would retire it. A carried session
-      // is a copy that holds those turns, so there reading it replaces them.
+      // is a copy that can hold those turns, and then reading it replaces them.
       if (!next.carried)
         this.#db
           .prepare('DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1')
@@ -4953,6 +5001,12 @@ function boundedSearchText(text: string): string {
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff
+}
+
+/** What the user wrote, of an event that holds a prompt. */
+function promptText(event: DomainEvent): string | undefined {
+  if (event.type !== 'item.started' && event.type !== 'item.completed') return undefined
+  return event.item.type === 'message' && event.item.role === 'user' ? event.item.text : undefined
 }
 
 function userSubmissionItemId(event: DomainEvent): string | undefined {

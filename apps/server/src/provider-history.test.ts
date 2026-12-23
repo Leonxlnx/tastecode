@@ -71,6 +71,13 @@ const transcript = (
   },
   { type: 'turn.completed', turnId: `${id}-turn`, status: 'completed' },
 ]
+/** The transcript with the user's words changed. */
+const withPrompt = (events: DomainEvent[], text: string): DomainEvent[] =>
+  events.map((event) =>
+    event.type === 'item.completed' && event.item.role === 'user'
+      ? { ...event, item: { ...event.item, text } }
+      : event,
+  )
 function setup(sessions = [metadata()]) {
   const source: ProviderHistorySource = {
     list: vi.fn(async () => sessions),
@@ -1815,6 +1822,94 @@ describe('provider history integration', () => {
       '**Bold**\n\n```ts\nconst x = 1\n```',
       'Go on',
       'After the fork',
+    ])
+  })
+
+  it('keeps the earlier turns of an imported chat whose carried session only names them', async () => {
+    const sessions = [metadata('orig')]
+    // Codex saves a fork with its own turns and a reference to the session with the ones before.
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) =>
+        session.id === 'fork'
+          ? withPrompt(transcript('fork', 'After the fork', 700_000), 'Go on')
+          : transcript(session.id),
+      ),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'codex',
+      providerSessionId: 'fork',
+      carried: true,
+    })
+    history.forget('external:codex:orig')
+    sessions.push({ ...metadata('fork'), createdAt: 600_000, updatedAt: 700_000 })
+    await history.refresh()
+    const texts = ['Hello', '**Bold**\n\n```ts\nconst x = 1\n```', 'Go on', 'After the fork']
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual(texts)
+
+    // A later read of the same session replaces only what came from it.
+    sessions[1] = { ...sessions[1]!, revision: '2' }
+    vi.mocked(source.read).mockResolvedValue(
+      withPrompt(transcript('fork', 'After the fork, longer', 700_000), 'Go on'),
+    )
+    await history.refresh()
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      ...texts.slice(0, 3),
+      'After the fork, longer',
+    ])
+  })
+
+  it('keeps the earlier turns of a chat an older build moved before its new session was read', async () => {
+    const codex: ProviderHistorySource = {
+      list: vi.fn(async () => [metadata('orig')]),
+      read: vi.fn(async (session) => transcript(session.id)),
+    }
+    const claudeSessions: ProviderHistorySession[] = []
+    const claude: ProviderHistorySource = {
+      list: vi.fn(async () => claudeSessions),
+      read: vi.fn(async (session) =>
+        withPrompt(transcript(session.id, 'From Claude', 90_000), 'On Claude'),
+      ),
+    }
+    const history = new ProviderHistory(
+      store,
+      [
+        { provider: 'codex', history: codex },
+        { provider: 'claude-code', history: claude },
+      ],
+      { isBusy: () => false, changed: vi.fn(), log: vi.fn() },
+    )
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    // Builds up to 0.5.1 left the rows marked as read from the provider on every move, as a
+    // carried one does today.
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'claude-code',
+      providerSessionId: 'claude-new',
+      carried: true,
+    })
+    history.forget('external:codex:orig')
+    claudeSessions.push({ ...metadata('claude-new'), createdAt: 80_000, updatedAt: 90_000 })
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'On Claude',
+      'From Claude',
     ])
   })
 
