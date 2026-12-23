@@ -27,6 +27,8 @@ export type Shown = {
   theme: Theme
   look: ThemeLook
   sliders: Readonly<Record<string, number>>
+  /** How fast it moves, 1 by itself. */
+  pace?: number | undefined
 }
 
 type Layer = { key: string; box: HTMLElement; run?: WallpaperRun; ready: boolean; end(): void }
@@ -100,6 +102,7 @@ export class Stage {
         })
       if (JSON.stringify(before?.sliders) !== JSON.stringify(next.sliders))
         layer.run?.scene({ sliders: next.sliders })
+      if (before?.pace !== next.pace) layer.run?.scene({ pace: next.pace })
     }
     this.#sync()
   }
@@ -260,7 +263,7 @@ export class Stage {
   }
 
   #scene(shown: Shown): WallpaperScene {
-    const { theme, look, sliders } = shown
+    const { theme, look, sliders, pace } = shown
     return {
       ...this.#size,
       dark: look === 'dark',
@@ -268,6 +271,7 @@ export class Stage {
       sliders,
       shade: shadeOf(shown),
       pointer: null,
+      pace,
     }
   }
 

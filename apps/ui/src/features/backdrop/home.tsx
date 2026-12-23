@@ -15,13 +15,17 @@ const ThemeBackdrop = lazy(() =>
   import('../themes/ThemeBackdrop').then((m) => ({ default: m.ThemeBackdrop })),
 )
 
-/** The New chat page's backdrop: the theme's own wallpaper, or the person's setting. */
-export function HomeBackdrop() {
+/** How fast a theme's wallpaper moves beside Quiet's list. */
+const CALM = 0.4
+
+/** The New chat page's backdrop: the theme's own wallpaper, or the person's setting. `calm`: it is
+    the neighbour of a list that is read, and takes its time. */
+export function HomeBackdrop({ calm = false }: { calm?: boolean }) {
   const { used } = useThemeWallpaper()
   if (!used) return <OwnBackdrop />
   return (
     <Suspense fallback={null}>
-      <ThemeBackdrop />
+      <ThemeBackdrop pace={calm ? CALM : 1} />
     </Suspense>
   )
 }
@@ -82,7 +86,6 @@ function OwnBackdrop() {
  */
 export function ChatBackdrop() {
   const cfg = useBackdrop()
-  const { used } = useThemeWallpaper()
   const picture = usePictureUrl()
   const kind = useBehindChats()
   if (!cfg.behindChats || !kind) return null

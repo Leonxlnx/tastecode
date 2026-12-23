@@ -108,7 +108,7 @@ const THEMES = [...builtInThemes(), ...WRITTEN].flatMap((theme) =>
     return [colours]
   }),
 )
-const TONES: readonly Tone[] = ['start', 'rest', 'running', 'news', 'waiting']
+const TONES: readonly Tone[] = ['start', 'old', 'rest', 'running', 'news', 'waiting']
 
 /** Every band beside the next one out, and the last of them on the page. */
 function told(colours: HomeColours, name: string) {
@@ -130,7 +130,7 @@ describe('a band’s colours', () => {
   })
 
   it('go one way: lighter on dark, deeper on light', () => {
-    for (const tone of ['bare', 'start', 'rest', 'running', 'news'] as const)
+    for (const tone of ['bare', 'start', 'old', 'rest', 'running', 'news'] as const)
       for (let index = 0; index < 5; index++) {
         const dark = bandSteps(DARK, index, tone).map(lightness)
         const light = bandSteps(LIGHT, index, tone).map(lightness)
@@ -215,6 +215,14 @@ describe('a band’s colours', () => {
       expect(lightness(bandSteps(colours, 1, 'news')[0]!), name).toBeLessThan(0.55)
     }
     expect(lightness(bandSteps(DARK, 0, 'news')[0]!)).toBeLessThan(0.55)
+    // One that is light by itself is worn as it is on any page, whatever its hue: never made brown.
+    for (const name of ['Dahlia dark', 'Daybreak light', 'Pixel light', 'Pines light']) {
+      const colours = THEMES.find((one) => one.name === name)!
+      const flat = bandSteps(colours, 0, 'news')[0]!
+      expect(lightness(flat), name).toBeGreaterThan(0.74)
+      expect(chroma(flat), name).toBeGreaterThan(chroma(colours.bands[0]!) * 0.9)
+      expect(lightness(inkOn(colours, 0, 'news').ink), name).toBeLessThan(0.25)
+    }
     // Black and white have one colour, and the first band has it as it is.
     const contrast_ = THEMES.find(({ name }) => name === 'High contrast dark')!
     expect(bandSteps(contrast_, 0, 'news')[0]).toEqual([255, 214, 10])
@@ -458,18 +466,16 @@ describe('the light in a band', () => {
     expect(stepOf({ grain: 1 }, 4)).toBeUndefined()
   })
 
-  it('follows a bend that is squeezed, and ends inside of it', () => {
-    const tight = paintBand({ ...band, hole: 72, squeeze: 0.6 })
-    expect(tight.columns).toBe(Math.ceil((72 + (440 - 72) * 0.6) / 4))
-    expect(tight.over).toBe(picture.over)
-    const left = stepsOf(tight)
-    const at = (x: number, y: number) =>
-      left[(tight.over + Math.floor(-y / 4)) * tight.columns + Math.floor(x / 4)]
-    // As high as it was over the box, and that much narrower beside it.
-    expect(at(2, 360)).toBe(0)
-    expect(at(2, 260)).toBeNull()
-    expect(at(72 + (360 - 72) * 0.6, -100)).toBeGreaterThan(0)
-    expect(at(72 + (262 - 72) * 0.6, -100)).toBeNull()
+  it('is there from the first cell where an arc begins as a line, and fills its whole width', () => {
+    const arc = stepsOf(paintBand({ ...band, line: 340 }))
+    // At the top there is the line, lit as an inner edge is, and nothing beside it.
+    expect(stepAt(2, 340, arc)).toBeGreaterThan(band.peak * 0.6)
+    expect(stepAt(2, 300, arc)).toBeNull()
+    expect(stepAt(2, 400, arc)).toBeNull()
+    // Beside the box it is a band as any other.
+    expect(stepAt(284, -100, arc)).toBeGreaterThan(0)
+    expect(stepAt(436, -100, arc)).not.toBeNull()
+    expect(stepAt(270, -100, arc)).toBeNull()
   })
 
   it('gathers in no corner: the smallest bend is still dim where it begins', () => {

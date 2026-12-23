@@ -4,12 +4,11 @@ import { Tip } from '../../Tip'
 import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
 import type { HomeEntry } from './data'
 import {
+  AskLine,
   askOf,
   askWidth,
-  Facts,
   factsWidth,
   lineOf,
-  Mark,
   markWidth,
   nameOf,
   Said,
@@ -17,12 +16,9 @@ import {
 } from './entry'
 import { onListKey } from './keys'
 import {
-  ACT_GAP,
-  ACT_HEIGHT,
   AIRY,
   ASK_LINE,
   bandPath,
-  besideOf,
   fitAsk,
   fitSaying,
   fitTitle,
@@ -32,6 +28,7 @@ import {
   trackingOf,
   wordsHeight,
   TITLE_LINE,
+  type AskFit,
   type HomeBand,
   type HomeLayout,
   type TitleFit,
@@ -48,6 +45,7 @@ import {
   type HomeColours,
   type Tone,
 } from './palette'
+import { pointAt } from './point'
 import { Rename } from './Rename'
 import { measureTitle, titleCut, widthOf, type Face } from './words'
 
@@ -66,13 +64,16 @@ export function toneOf(entry: HomeEntry | undefined, chats: boolean, first = fal
   if (!entry) return 'rest'
   // Ways to begin have the colours to themselves on a first start, and stand back beside chats.
   if (entry.kind === 'start') return chats ? 'start' : first ? 'news' : 'rest'
-  if (entry.reason === 'latest') return 'rest'
+  // One of another day stands back too, but where it is the first of them.
+  if (entry.reason === 'latest') return entry.old && !first ? 'old' : 'rest'
   return entry.reason === 'failed' ? 'news' : entry.reason
 }
 
 function peakOf(index: number, entry: HomeEntry | undefined, tone: Tone): number {
   const peak = PEAKS[index] ?? 12.3
-  return tone === 'start' || (entry?.kind === 'chat' && entry.away) ? peak * 0.82 : peak
+  return tone === 'start' || tone === 'old' || (entry?.kind === 'chat' && entry.away)
+    ? peak * 0.82
+    : peak
 }
 
 /** The size a first title has when its chat only is there. */
@@ -116,10 +117,9 @@ export function answering(
   return { acts: 1, brief: !sees(1, false) }
 }
 
-/** A chat that waits on a band high enough for its name, what it asks and the answers, one under the
-    other: how high they are together, and how large what it asks is. */
-interface Asking {
-  height: number
+/** A chat that waits on a band high enough for its name, who asks, what it asks and the answers, one
+    under the other: how high they are together, how large what it asks is, and the rest of it. */
+interface Asking extends Pick<AskFit, 'height' | 'above' | 'over' | 'act'> {
   size: number
 }
 
@@ -141,8 +141,8 @@ function askingOn(
   return {
     title: fit.title,
     asking: {
+      ...fit,
       size: seen ? size : Math.round((fit.ask + band.meta) / 2),
-      height: fit.height,
     },
     acts: chat.request && seen ? 2 : 1,
   }
@@ -169,6 +169,8 @@ interface Placed {
 
 const wordsOf = (root: HTMLElement, index: number) =>
   root.querySelector<HTMLElement>(`[data-slot="${index}"] > .f-home__words`)
+const titleOf = (root: HTMLElement | null, { index }: HomeBand) =>
+  root?.querySelector<HTMLElement>(`[data-slot="${index}"] .f-home__title`) ?? null
 
 export function Bands({
   entries,
@@ -216,7 +218,7 @@ export function Bands({
   /** The chat whose menu is open. */
   menu: string | null
   onRename: (id: string, title: string | null, byKey: boolean) => void
-  onPick: (entry: HomeEntry, title: HTMLElement, another: boolean) => void
+  onPick: (entry: HomeEntry, title: HTMLElement | null, another: boolean) => void
   onMenu: (
     entry: Extract<HomeEntry, { kind: 'chat' }>,
     button: HTMLElement,
@@ -229,7 +231,7 @@ export function Bands({
   // Bands that go up need more of their way down: in large pieces, so they are seldom drawn again.
   const foot = height + BELOW + Math.ceil(lift / 396) * 396
   const chats = !!entries?.some((one) => one.kind === 'chat')
-  const { hole, squeeze, box } = layout
+  const { box } = layout
 
   const pictureFor = (band: HomeBand, tone: Tone, lit = false): PaintBand => ({
     inner: band.inner,
@@ -239,8 +241,6 @@ export function Bands({
     below: foot - layout.cy,
     cell,
     open,
-    hole,
-    squeeze,
   })
   const flat = (picture: PaintBand): CSSProperties => ({
     background: levelPart(picture.steps[0]!, layout.cx, open),
@@ -372,7 +372,6 @@ export function Bands({
               {
                 top: layout.bands.at(-1)!.top,
                 '--f-ground': colours.ground.join(' '),
-                '--f-wide': `${besideOf(layout, layout.bands.at(-1)!.outer)}px`,
                 '--f-high': `${layout.bands.at(-1)!.outer}px`,
               } as CSSProperties
             }
@@ -434,11 +433,12 @@ export function Bands({
           const top = band.top + (band.height - words) / 2 - up
           // The buttons stand under what is asked; on a low band at the end of its line, where the
           // chat box ends.
-          const actsAt: CSSProperties = {
+          const actsAt = {
             left: layout.gap,
-            top: top + words - (asking ? ACT_HEIGHT : (band.meta * META_LINE) / 2),
+            top: top + words - (asking ? asking.act : (band.meta * META_LINE) / 2),
             width: box,
-          }
+            ...(asking && { '--f-act': `${asking.act}px` }),
+          } as CSSProperties
           const print = Math.min(band.column, box)
           const beside = acts ? actsRoom(acts) : 0
           const lit = warm && !still && !gone ? pictureFor(band, tone, true) : null
@@ -446,6 +446,8 @@ export function Bands({
             <li
               key={entry.id}
               inert={gone}
+              onPointerEnter={() => pointAt(chat?.id)}
+              onPointerLeave={() => pointAt(undefined)}
               data-gone={gone || undefined}
               data-turned={isTurned(colours, band.index, tone) || undefined}
               style={
@@ -540,31 +542,21 @@ export function Bands({
                   {/* The small print is as wide as the box: small letters do not run into the light. */}
                   {asking && chat ? (
                     <>
+                      <span className="f-home__meta" data-asks="" style={{ maxWidth: print }}>
+                        <AskLine entry={chat} />
+                      </span>
                       <span
                         className="f-home__ask"
                         style={{
                           maxWidth: print,
                           height: ASK_LINE * asking.size,
+                          marginTop: asking.above,
+                          // The answers have their room under it.
+                          marginBottom: asking.over + asking.act,
                           fontSize: asking.size,
                         }}
                       >
                         <Said entry={entry} room={{ width: print, family, size: asking.size }} />
-                      </span>
-                      <span
-                        className="f-home__meta"
-                        style={{
-                          width: print - beside,
-                          height: ACT_HEIGHT,
-                          marginTop: ACT_GAP,
-                          marginLeft: beside,
-                        }}
-                      >
-                        <span className="f-home__line">
-                          <Mark reason={chat.reason} />
-                        </span>
-                        <span className="f-home__where">
-                          <Facts entry={entry} />
-                        </span>
                       </span>
                     </>
                   ) : (
@@ -592,7 +584,10 @@ export function Bands({
                   key={chat!.chat.request}
                   chat={entry.id}
                   ask={chat!.chat.request!}
-                  under={!!asking}
+                  {...(asking && {
+                    onOpen: (another: boolean) =>
+                      onPick(entry, titleOf(stage.current, band), another),
+                  })}
                   style={actsAt}
                 />
               )}

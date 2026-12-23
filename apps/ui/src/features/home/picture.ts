@@ -2,7 +2,6 @@
  * The bands' pictures (paint.ts), kept by size and colours: a visit to New chat draws from here.
  * A picture has one pixel per cell, so the few kept ones are a few megabytes together.
  */
-import { besideOf } from './layout'
 import { paintBand, type BandPicture, type PaintBand } from './paint'
 
 /** Two whole pages: the shown one, and its lit bands or the one before it. */
@@ -11,8 +10,8 @@ const KEPT = 16
 const SMALL = 70
 const kept = new Map<string, BandPicture>()
 
-const keyOf = ({ inner, outer, peak, below, cell, steps, open, hole, squeeze }: PaintBand) =>
-  [inner, outer, peak, below, cell, steps.join(), open ? 'open' : '', hole, squeeze].join('|')
+const keyOf = ({ inner, outer, peak, below, cell, steps, open, line }: PaintBand) =>
+  [inner, outer, peak, below, cell, steps.join(), open ? 'open' : '', line].join('|')
 
 /** `head`: where light stands that runs along the band, if it is one that works (paint.ts). */
 export function pictureOf(band: PaintBand, head: number | null = null): BandPicture {
@@ -61,7 +60,7 @@ export function stretchBand(
   const { cell } = was
   const by = band.outer / was.outer
   const over = Math.ceil(was.outer / cell) * cell
-  style.width = `${Math.ceil(besideOf(was, was.outer) / cell) * cell * (besideOf(band, band.outer) / besideOf(was, was.outer))}px`
+  style.width = `${over * by}px`
   style.height = `${(over + Math.ceil(was.below / cell) * cell) * by}px`
   style.top = `${cy - over * by}px`
 }

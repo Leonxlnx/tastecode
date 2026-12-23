@@ -29,6 +29,7 @@ export function groundOf({
   wallpaper,
   own: taken,
   pictured = true,
+  roomy = true,
 }: {
   look: HomeLook
   /** The person's background (backdrop/config.ts). */
@@ -39,9 +40,14 @@ export function groundOf({
   own: boolean
   /** Their picture is there, not only chosen. */
   pictured?: boolean
+  /** The page is wide enough for a picture beside the words. */
+  roomy?: boolean
 }): HomeGround {
   const own = takesOwn(taken, source)
   if (wallpaper && !own) {
+    // A theme's picture stands at the page's right. Where the words take nearly all of the width there
+    // would only be a strip of it, cut off wherever the bands end: the page is the bands' alone.
+    if (!roomy && wallpaper.kind !== 'colour') return { behind: 'bands', open: false }
     // A plain colour is only another paper: the bands lie on it.
     if (wallpaper.kind === 'colour') return { behind: 'theme', open: look === 'quiet' }
     if (look === 'quiet' || wallpaper.leads !== false) return { behind: 'theme', open: true }
@@ -55,11 +61,16 @@ export function groundOf({
   return { behind, open: there }
 }
 
-export function useHomeGround(look: HomeLook): HomeGround {
+/** A page as wide as this has room for a theme's picture: a window of about 1000 with its sidebar. */
+const ROOMY = 720
+
+/** `width`: the page's, where it is known. */
+export function useHomeGround(look: HomeLook, width?: number): HomeGround {
   const source = shownSource(useBackdrop())
   const { wallpaper, own } = useThemeWallpaper()
   const pictured = usePictured()
-  return groundOf({ look, source, wallpaper, own, pictured })
+  const roomy = !width || width >= ROOMY
+  return groundOf({ look, source, wallpaper, own, pictured, roomy })
 }
 
 /** What can stand quietly behind a chat (Settings › Appearance › Behind chats), or nothing. */

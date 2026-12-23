@@ -126,12 +126,12 @@ export const cellOf = (width: number, scale: number, grain = 1) =>
   Math.max(1, Math.round((width < 760 ? 3 : width < 2100 ? 4 : 5) * grain * scale)) / scale
 
 /**
- * What a band says with its colour: a way to begin beside real chats, a chat at rest, one that
- * runs, one with news, and one that waits for you. Only the last is a band of the other kind (white
+ * What a band says with its colour: a way to begin beside real chats, a chat of another day, one at
+ * rest, one that runs, one with news, and one that waits for you. Only the last is a band of the other kind (white
  * on a dark page, as good as black on a light one), so it is never mistaken for another. `bare` has
  * no colour of its own, only its light, on the page's ground: Quiet's arcs.
  */
-export type Tone = 'bare' | 'start' | 'rest' | 'running' | 'news' | 'waiting'
+export type Tone = 'bare' | 'start' | 'old' | 'rest' | 'running' | 'news' | 'waiting'
 
 /**
  * The flat colours are a stair: each band is clearly lighter (on a light page: deeper) than the
@@ -148,6 +148,7 @@ const STAIR = {
 const RAISE: Record<Tone, number> = {
   bare: 0,
   start: 0,
+  old: 0,
   rest: 0,
   running: 0.022,
   news: 0.045,
@@ -165,23 +166,26 @@ const DARK_ROOM = 0.145
 const ENDS = { dark: 0.003, deep: 0.385, white: 0.985 } as const
 /** How much of its colour a band has with a state, and more of it under the pointer: a lighter band
     with no more colour than before looks dusty. */
-const COLOUR: Partial<Record<Tone, number>> = { start: 0.8, running: 1.07, news: 1.1 }
+const COLOUR: Partial<Record<Tone, number>> = { start: 0.8, old: 0.88, running: 1.07, news: 1.1 }
 const LIT_COLOUR = 1.08
-/** Ways to begin beside real chats: the same stair, a good deal closer to the page's ground. */
-const START = {
-  dark: [0.62, 0.56, 0.48, 0.47, 0.47],
-  light: [0.7, 0.6, 0.5, 0.51, 0.58],
+/** The same stair closer to the page's ground: a good deal for ways to begin beside real chats, a
+    little for a chat nothing has happened in for a day. */
+const BACK = {
+  start: { dark: [0.62, 0.56, 0.48, 0.47, 0.47], light: [0.7, 0.6, 0.5, 0.51, 0.58] },
+  old: { dark: [0.86, 0.82, 0.78, 0.74, 0.7], light: [0.86, 0.82, 0.78, 0.76, 0.76] },
 } as const
 /** On light, no light is deeper than this: it is colour that shines there, never a stain. */
 const PURE = 0.62
 
 /**
- * The hues that are brown and olive when they are dark: from orange over yellow to green. The first
- * band of a dark page has one of these as it is, bright, with dark words on it.
+ * A first colour as light as `least` is worn as it is, bright and with dark words on it, on a dark
+ * page and on a light one: made as deep as the other bands (or as pale) nothing would be left of it.
+ * On a dark page so is one of the hues that are brown and olive when they are dark: from orange over
+ * yellow to green.
  */
-const WARM = { from: 0.59, to: 2.75 } as const
-/** How light such a band is, and how much of that it leaves out without news. */
 const BRIGHT = { least: 0.74, most: 0.9 } as const
+const WARM = { from: 0.59, to: 2.75 } as const
+/** How much of that light it leaves out without news. */
 const DIMMER: Partial<Record<Tone, number>> = { rest: 0.035, running: 0.018 }
 
 const partsOf = (colour: Rgb) => {
@@ -193,17 +197,22 @@ const ownOf = ({ bands }: HomeColours, index: number) =>
 const isWarm = ({ C, hue }: { C: number; hue: number }) =>
   C > 0.05 && hue > WARM.from && hue < WARM.to
 
-/** The first band in its own colour, whatever the stair says: a bright one on a dark page, and the
-    one colour of a theme of black and white. */
+const isBright = (colours: HomeColours) => {
+  const own = ownOf(colours, 0)
+  return own.L >= BRIGHT.least || (isDark(colours.ground) && isWarm(own))
+}
+/** The first band in its own colour, whatever the stair says: a bright one, and the one colour of a
+    theme of black and white. */
 const isSolid = (colours: HomeColours, index: number, tone: Tone) =>
   index === 0 &&
   (tone === 'rest' || tone === 'running' || tone === 'news') &&
-  (colours.firm === true || (isDark(colours.ground) && isWarm(ownOf(colours, 0))))
+  (colours.firm === true || isBright(colours))
 
 /** Whether a band's words are the other way round than the page's: dark on a dark page's bright
     band, light on a light page's deep one. */
 export const isTurned = (colours: HomeColours, index: number, tone: Tone) =>
-  tone === 'waiting' || isSolid(colours, index, tone)
+  tone === 'waiting' ||
+  (isSolid(colours, index, tone) && (isDark(colours.ground) || colours.firm === true))
 
 export interface BandInk {
   /** What its words are written with, and what is written on a button filled with that. */
@@ -325,6 +334,16 @@ function solidStops(colours: HomeColours, tone: Tone, lit: boolean): Stop[] {
       [1, 0.97, C * 0.4],
     ]
   }
+  if (!colours.firm) {
+    // On light its own colour, and light on it that is deeper and purer.
+    const own = Math.min(BRIGHT.most, Math.max(BRIGHT.least, L))
+    const flat = own + (DIMMER[tone] ?? 0) * 0.5 - (lit ? 0.02 : 0)
+    return [
+      [0, flat, C],
+      [0.56, flat - 0.06, C * 1.14],
+      [1, flat - 0.13, C * 1.2],
+    ]
+  }
   let flat = L + (DIMMER[tone] ?? 0) + (lit ? 0.03 : 0)
   while (luminance(toRgb(flat, C, hue)) > LIMIT.darkFirm[lit ? 'lit' : 'flat']) flat -= 0.005
   return lights(flat, C, Math.max(L, flat + 0.12), C)
@@ -345,7 +364,7 @@ function stairStops(colours: HomeColours, index: number, tone: Tone, lit: boolea
   const chroma = C * STAIR[sorted].chroma[at]! * (COLOUR[tone] ?? 1) * (lit ? LIT_COLOUR : 1)
   const { foot, rest } = levelOf(colours, at, chroma, hue)
   let flat =
-    (tone === 'start' ? mix(foot, rest, START[sort][at]!) : rest) +
+    (tone === 'start' || tone === 'old' ? mix(foot, rest, BACK[tone][sort][at]!) : rest) +
     way * (RAISE[tone] + (lit ? LIT : 0))
   const limit = LIMIT[sorted][lit ? 'lit' : 'flat']
   while ((luminance(toRgb(flat, chroma, hue)) - limit) * way > 0) flat -= way * 0.005

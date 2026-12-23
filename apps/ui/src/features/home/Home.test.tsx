@@ -458,7 +458,7 @@ describe('a chat that waits', () => {
   it('is answered on its band when all it asks for stands there', async () => {
     state.chats = [asks('a', 'ask-1', { whole: true }), chat('b'), chat('c')]
     await show()
-    expect(buttons().map((one) => one.textContent)).toEqual(['Allow', 'Deny'])
+    expect(buttons().map((one) => one.textContent)).toEqual(['Allow', 'Deny', 'Open chat'])
     // Not in the button that opens the chat, and not among the arrow keys' stops.
     expect(items()[0]!.querySelector('button')).toBeNull()
     expect(items()).toHaveLength(3)

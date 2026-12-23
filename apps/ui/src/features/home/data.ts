@@ -10,7 +10,7 @@ import { folderName, NO_FOLDER } from '../../places'
 import { useWorkspace } from '../../workspace'
 import { host } from '../../host'
 import { placed, shelved, usePlaces, useWishes } from '../sidebar/store'
-import { heldOrder, homeOrder, isAway, reasonOf, type HomeChat, type Reason } from './order'
+import { heldOrder, homeOrder, isAway, isOld, reasonOf, type HomeChat, type Reason } from './order'
 import { HOME_WORDS, STARTS, type Start } from './words'
 
 export type HomeEntry =
@@ -22,6 +22,8 @@ export type HomeEntry =
       age: string
       /** Of another folder than the one chosen in the chat box, and nothing in it wants you. */
       away: boolean
+      /** Nothing has happened in it for a day, and nothing in it wants you. */
+      old: boolean
       chat: HomeChat
     }
   | ({ kind: 'start' } & Start)
@@ -59,6 +61,7 @@ export function entriesOf(
     reason: reasonOf(chat, now),
     age: ago(chat.updated, now),
     away: isAway(chat, folder, now),
+    old: isOld(chat, now),
     chat,
   }))
   // Chats are brought in through the server; without one, an empty project takes its place.

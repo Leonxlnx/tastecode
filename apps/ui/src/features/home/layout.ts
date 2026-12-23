@@ -2,9 +2,8 @@
  * Where everything on New chat stands (Home.tsx): the chat box low on the left, and around it one
  * band per chat. A band runs level under its title, turns once past the box's corner and goes down
  * beside it, as wide there as it is high here: every edge is a quarter of a circle around one
- * centre. A page too narrow for all of them has them stand closer beside the box than they lie over
- * it (`squeeze`), so that every one of them turns in sight; one with width to spare has a longer
- * level part.
+ * centre, on every page. One too narrow for all of them shows the inner ones whole and has the
+ * outer ones run out at its right edge; one with width to spare has a longer level part.
  *
  * Pure: sizes in, geometry out, in CSS pixels of the page. One distance (`gap`) stands between the
  * page's edge and the box, and the box and the first band.
@@ -36,10 +35,6 @@ const LEAST_ROOM = 84
 /** How far everything may be scaled up on a large window, and titles on a page with few of them. */
 const MOST_SCALE = 1.25
 const FEW_SCALE = 1.2
-/** What stays free between the last band and the page's edge where they are squeezed. */
-const MARGIN = 20
-/** The least of its height a band is wide beside the box: with less they run level off the page. */
-const LEAST_SQUEEZE = 0.3
 /** What stands between the end of a title and the light that begins past the bend's centre. */
 const CLEAR = 24
 
@@ -81,9 +76,6 @@ export interface Bend {
   /** Its centre. */
   cx: number
   cy: number
-  /** The first band's edge, and how wide the bands are beside the box for their height over it. */
-  hole?: number
-  squeeze?: number
   /** Its edges go in steps of so many pixels. */
   step?: number | undefined
 }
@@ -94,10 +86,6 @@ export interface HomeLayout extends Bend {
   box: number
   bands: HomeBand[]
 }
-
-/** How far right of the bend's centre an edge of this radius is, level with it. */
-export const besideOf = ({ hole = 0, squeeze = 1 }: Omit<Bend, 'cx' | 'cy'>, radius: number) =>
-  radius <= hole ? radius : hole + (radius - hole) * squeeze
 
 const clamp = (v: number, least: number, most: number) => Math.min(most, Math.max(least, v))
 const sum = (list: readonly number[]) => list.reduce((a, b) => a + b, 0)
@@ -161,7 +149,7 @@ export function homeLayout(space: HomeSpace): HomeLayout {
   )
   const room = cy - gap - hole
   let cx = snap(gap + box - CORNER)
-  const layout: HomeLayout = { gap, box, cx, cy, hole, squeeze: 1, step: space.step, bands: [] }
+  const layout: HomeLayout = { gap, box, cx, cy, step: space.step, bands: [] }
   if (room < LEAST_ROOM || space.count < 1) return layout
 
   const large = clamp(width / 1672, 1, MOST_SCALE)
@@ -197,15 +185,9 @@ export function homeLayout(space: HomeSpace): HomeLayout {
   const spare = room / sum(words)
 
   // Width to spare goes to the level part, so the last band ends at `gap` from the page's edge.
-  // Too little: they are narrower there than here. Next to none: they run on past the page's edge
-  // and turn out of sight.
-  const beside = width - cx - hole
-  const squeeze = Math.min(1, (beside - MARGIN) / room)
-  const turns = squeeze >= LEAST_SQUEEZE
-  cx = onGrid(snap(turns ? cx + Math.max(0, beside - gap - room) : width + 8))
+  cx = onGrid(snap(cx + Math.max(0, width - cx - hole - gap - room)))
   layout.cx = cx
-  layout.squeeze = turns ? squeeze : 1
-  const column = turns ? Math.max(box, cx - gap - CLEAR) : width - 2 * gap
+  const column = Math.max(box, cx - gap - CLEAR)
 
   let at = 0
   let inner = hole
@@ -257,7 +239,8 @@ export interface QuietLayout extends HomeLayout {
 
 /**
  * Quiet: the same figure turned down. The list is right over the chat box, and each of its chats
- * has an arc as thin as its row, which begins where the row ends and goes around the box.
+ * has an arc as thin as its row, which begins as a line where the row ends (`arcPath`), goes to the
+ * page's other side and turns there, the last one `gap` from its edge.
  */
 export function quietLayout(space: HomeSpace): QuietLayout {
   const { width } = space
@@ -301,7 +284,41 @@ export function quietLayout(space: HomeSpace): QuietLayout {
     inner += height
     return band
   })
-  return { ...base, cx, bands, ...sizes, two }
+  const spare = width - cx - inner - gap
+  return { ...base, cx: snap(cx + Math.max(0, spare)), bands, ...sizes, two }
+}
+
+/** How thick an arc of Quiet's is where it begins, and by which angle it is as wide as its row. */
+const LINE = 2
+const GROWN = 1.15
+/** The edges of an arc that begins as a line at the radius `line`, at an angle from the top. */
+export function arcAt(
+  { inner, outer }: Pick<HomeBand, 'inner' | 'outer'>,
+  line: number,
+  angle: number,
+): { inner: number; outer: number; grown: number } {
+  const t = clamp(angle / GROWN, 0, 1)
+  const grown = t * t * (3 - 2 * t)
+  const to = (from: number, end: number) => from + (end - from) * grown
+  return { inner: to(line - LINE / 2, inner), outer: to(line + LINE / 2, outer), grown }
+}
+
+/** Such an arc as a path: level from `from` to the bend, then opening, down to `foot`. */
+export function arcPath(
+  { cx, cy }: Bend,
+  band: Pick<HomeBand, 'inner' | 'outer'>,
+  line: number,
+  from: number,
+  foot: number,
+): string {
+  const angles = Array.from({ length: 41 }, (_, i) => (i / 40) * (Math.PI / 2))
+  const edge = (side: 'inner' | 'outer') =>
+    angles.map((angle) => {
+      const radius = arcAt(band, line, angle)[side]
+      return `${(cx + radius * Math.sin(angle)).toFixed(1)} ${(cy - radius * Math.cos(angle)).toFixed(1)}`
+    })
+  const at = Math.min(from, cx)
+  return `M${at} ${cy - line - LINE / 2}L${edge('outer').join('L')}V${foot}H${cx + band.inner}L${edge('inner').reverse().join('L')}L${at} ${cy - line + LINE / 2}Z`
 }
 
 /** The outline of a band `inset` pixels inside it, down to `foot`: where the focus is. */
@@ -313,19 +330,16 @@ export function ringPath(
 ): string {
   const { cx, cy } = bend
   const [r, R] = [inner + inset, outer - inset]
-  const [x, X] = [besideOf(bend, inner) + inset, besideOf(bend, outer) - inset]
-  return `M${inset} ${cy - R}H${cx}A${X} ${R} 0 0 1 ${cx + X} ${cy}V${foot}M${cx + x} ${foot}V${cy}A${x} ${r} 0 0 0 ${cx} ${cy - r}H${inset}V${cy - R}`
+  return `M${inset} ${cy - R}H${cx}A${R} ${R} 0 0 1 ${cx + R} ${cy}V${foot}M${cx + r} ${foot}V${cy}A${r} ${r} 0 0 0 ${cx} ${cy - r}H${inset}V${cy - R}`
 }
 
 /** An edge cut on cells of `step`, each of them in or out as a whole: how far right of the bend's
     centre it is in every row of them, from the centre up. */
-export function stairOf(bend: Omit<Bend, 'cx' | 'cy'>, radius: number, step: number): number[] {
-  const wide = besideOf(bend, radius)
-  return Array.from({ length: Math.round(radius / step) }, (_, row) => {
+export const stairOf = (radius: number, step: number): number[] =>
+  Array.from({ length: Math.round(radius / step) }, (_, row) => {
     const up = Math.min(1, ((row + 0.5) * step) / radius)
-    return Math.round((wide * Math.sqrt(1 - up * up)) / step) * step
+    return Math.round((radius * Math.sqrt(1 - up * up)) / step) * step
   })
-}
 
 /** A band's shape as a path, down to `foot` (its straight part goes on below the page). */
 export function bandPath(
@@ -334,10 +348,9 @@ export function bandPath(
   foot: number,
 ): string {
   const { cx, cy, step } = bend
-  const [x, X] = [besideOf(bend, inner), besideOf(bend, outer)]
   if (!step)
-    return `M0 ${cy - outer}H${cx}A${X} ${outer} 0 0 1 ${cx + X} ${cy}V${foot}H${cx + x}V${cy}A${x} ${inner} 0 0 0 ${cx} ${cy - inner}H0Z`
-  const [out, back] = [stairOf(bend, outer, step), stairOf(bend, inner, step)]
+    return `M0 ${cy - outer}H${cx}A${outer} ${outer} 0 0 1 ${cx + outer} ${cy}V${foot}H${cx + inner}V${cy}A${inner} ${inner} 0 0 0 ${cx} ${cy - inner}H0Z`
+  const [out, back] = [stairOf(outer, step), stairOf(inner, step)]
   const down = out.map((right, row) => `H${cx + right}V${cy - row * step}`).reverse()
   const up = back.map((right, row) => `H${cx + right}V${cy - (row + 1) * step}`)
   return `M0 ${cy - out.length * step}${down.join('')}V${foot}${up.join('')}H0Z`
@@ -440,27 +453,42 @@ export function fitTitle(band: HomeBand, title: TitleWidths): TitleFit {
   return { ...one, cut: true }
 }
 
-/** What a chat that waits asks for, in larger letters than small print, and its buttons under it. */
+/** What a chat that waits asks for, in larger letters than small print: its line. */
 export const ASK_LINE = 1.4
-export const ACT_GAP = 14
-export const ACT_HEIGHT = 38
+/** How much of its band a chat that waits may take: its white is the whole band's. */
+const ASK_FULL = 0.88
+/** The space over the buttons, and how high they are: on a band with room, and on a lower one. */
+const ACTS_WIDE = { over: 24, act: 44, above: 10 } as const
+const ACTS_CLOSE = { over: 14, act: 38, above: 6 } as const
 
 export interface AskFit {
   /** The name's size, and the size of what is asked. */
   title: number
   ask: number
+  /** The space between the small line and what is asked. */
+  above: number
+  /** The space over the answers, and their height. */
+  over: number
+  act: number
   /** The height of all of it. */
   height: number
 }
 
-/** How a chat that waits stands on its band: its name, under it what it asks for, and under that the
-    answers. None where the band is too low for the three. */
+/** How a chat that waits stands on its band: its name, its small line, what it asks for, and under
+    that the answers. None where the band is too low for all of it. */
 export function fitAsk({ height, title, meta }: HomeBand): AskFit | null {
-  for (const times of [3, 2.6, 2.2]) {
+  for (const [times, room] of [
+    [3, ACTS_WIDE],
+    [2.6, ACTS_WIDE],
+    [2.6, ACTS_CLOSE],
+    [2.1, ACTS_CLOSE],
+  ] as const) {
     const size = Math.round(Math.min(title, meta * times))
     const ask = Math.round(Math.min(size * 0.56, meta * 1.65))
-    const all = size * TITLE_LINE + metaGap(size) + ask * ASK_LINE + ACT_GAP + ACT_HEIGHT
-    if (all <= height * FULL) return { title: size, ask, height: all }
+    const { over, act, above } = room
+    const all =
+      size * TITLE_LINE + metaGap(size) + meta * META_LINE + above + ask * ASK_LINE + over + act
+    if (all <= height * ASK_FULL) return { title: size, ask, above, over, act, height: all }
   }
   return null
 }

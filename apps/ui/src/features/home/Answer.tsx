@@ -20,13 +20,14 @@ const SENT_MS = 6000
 export function Answer({
   chat,
   ask,
-  under = false,
+  onOpen,
   style,
 }: {
   chat: string
   ask: string
-  /** They stand under what is asked, not at the end of its line. */
-  under?: boolean
+  /** They stand under what is asked, not at the end of its line: there is room for a way into the
+      chat too, for whoever wants to read more first. */
+  onOpen?: (another: boolean) => void
   style: CSSProperties
 }) {
   const since = useRef(Infinity)
@@ -46,7 +47,7 @@ export function Answer({
     <div
       className="f-home__acts"
       style={style}
-      data-under={under || undefined}
+      data-under={onOpen ? '' : undefined}
       data-sent={sent || undefined}
     >
       <button
@@ -66,6 +67,16 @@ export function Answer({
       >
         {ANSWER_WORDS.deny}
       </button>
+      {onOpen && (
+        <button
+          type="button"
+          className="f-home__act"
+          data-quiet=""
+          onClick={(e) => onOpen(e.ctrlKey || e.metaKey)}
+        >
+          {ANSWER_WORDS.chat}
+        </button>
+      )}
     </div>
   )
 }
@@ -74,7 +85,7 @@ export function Answer({
 export const OpenIt = ({ under = false, style }: { under?: boolean; style: CSSProperties }) => (
   <span className="f-home__acts" style={style} data-under={under || undefined} aria-hidden>
     <span className="f-home__act" data-fill="">
-      {ANSWER_WORDS.open}
+      {under ? ANSWER_WORDS.chat : ANSWER_WORDS.open}
     </span>
   </span>
 )
