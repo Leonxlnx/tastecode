@@ -37,7 +37,12 @@ export type {
   UserInputRequest,
 } from '@harness/contracts'
 export type { ConnectionState, MissingServer, Transport } from '../lib/transport.js'
-export { ATTACHED_FILES_HEADING, PASSED_ON_PREFIX } from '@harness/contracts'
+export {
+  ATTACHED_FILES_HEADING,
+  EDITOR_PLACE_END,
+  FORM_REPLY_PREFIX,
+  PASSED_ON_PREFIX,
+} from '@harness/contracts'
 export { parseToolCall, toolArgumentSnippet } from '../lib/tool-call-text.js'
 
 /** The server may have taken a request whose answer was lost (the transport's

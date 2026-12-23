@@ -4,6 +4,7 @@ import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
   BackgroundTaskSchema,
   DEFAULT_ACCOUNT_ID,
+  FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
   ProviderIdSchema,
   PRODUCT_NAME,
@@ -181,7 +182,7 @@ import {
   type SubagentPlacement,
   type SubagentPlacementRequest,
 } from './subagent-broker.js'
-import { typedWords } from './typed-words.js'
+import { formAnswers, typedWords } from './typed-words.js'
 import {
   accountRoom,
   agentAccountRoom,
@@ -4048,7 +4049,8 @@ export class Orchestrator {
       if (into === 'new turn') this.#latestUserPrompts.delete(threadId)
       return
     }
-    this.#latestUserPrompts.set(threadId, typedWords(text))
+    const own = submissionId?.startsWith(FORM_REPLY_PREFIX) ? formAnswers(text) : text
+    this.#latestUserPrompts.set(threadId, typedWords(own))
   }
 
   async sendTurn(

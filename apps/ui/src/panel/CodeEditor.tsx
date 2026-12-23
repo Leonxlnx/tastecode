@@ -50,6 +50,7 @@ import type { ChatItem, ChatSetup } from '@yolren/contracts'
 import { editSetup } from '../chat/editSetup'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
 import { fenced } from '../engine/chat/fenced'
+import { EDITOR_PLACE_END } from '../engine/core/dev'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
 import { baseName, relativeTo } from '../paths'
@@ -1014,7 +1015,8 @@ function lightChange(editor: EditorView, before: string, after: string) {
 function promptOf(file: string, where: string, said: string, lines: string) {
   const shown = lines.split('\n').slice(0, 80).join('\n')
   return [
-    `In ${file}, ${where} (selected in the editor), currently:`,
+    // The server knows this line by its end: a file's name asks for no agent.
+    `In ${file}, ${where}${EDITOR_PLACE_END}`,
     fenced(shown),
     '',
     said,

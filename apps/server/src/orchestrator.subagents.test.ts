@@ -7,6 +7,7 @@ import { CLAUDE_MCP_CAPABILITIES } from '@harness/adapter-claude-code/capabiliti
 import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
 import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
 import {
+  FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
   type Capabilities,
   type DomainEvent,
@@ -696,6 +697,9 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
     await steer(`${PASSED_ON_PREFIX}2`, fix)
     expect((await start()).error).toContain('only allowed when the user')
     await steer('local:3', 'What is this?\n\n```\nopencode: exit 1\n```')
+    expect((await start()).error).toContain('only allowed when the user')
+    // Nor when an agent's form asks about it and the user says no.
+    await steer(`${FORM_REPLY_PREFIX}5`, 'Use OpenCode for the review?: No')
     expect((await start()).error).toContain('only allowed when the user')
     expect(h.started).toHaveLength(1)
 

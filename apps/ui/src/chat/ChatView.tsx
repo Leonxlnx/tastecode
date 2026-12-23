@@ -94,7 +94,7 @@ import {
 } from './navigator'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
-import { VisualAnswer } from './visualKit'
+import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, nowWord } from './words'
 import { REVEAL } from '../system'
 
@@ -685,8 +685,8 @@ export function ChatView({
     const box = scroller.current
     if (!box || !info) return
     const take = (e: Event) => {
-      const text = (e as CustomEvent<string>).detail
-      if (text) sendMessage(id, [{ text }], info.setup)
+      const said = (e as CustomEvent<VisualReply>).detail
+      if (said.text) sendMessage(id, [said], info.setup)
     }
     box.addEventListener('yl-visual-reply', take)
     return () => box.removeEventListener('yl-visual-reply', take)

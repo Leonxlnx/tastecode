@@ -1,7 +1,7 @@
-import { ATTACHED_FILES_HEADING } from '@harness/contracts'
+import { ATTACHED_FILES_HEADING, EDITOR_PLACE_END } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { mentions } from './subagent-broker.js'
-import { typedWords } from './typed-words.js'
+import { formAnswers, typedWords } from './typed-words.js'
 
 const names = (message: string) => mentions(typedWords(message), 'Codex')
 
@@ -22,6 +22,19 @@ describe('what the user typed of a message', () => {
     ['a pasted file', `Read this.${ATTACHED_FILES_HEADING}- codex notes, its text:\nCodex`],
     ['an address', 'Look at https://github.com/openai/codex/issues/5 please.'],
     ['a file', 'Fix packages/codex/src/run.ts:12, codex.md and E:\\\\codex\\\\a.json'],
+    // As the editor and a review write them: any path the user has code of.
+    [
+      'code from the editor',
+      `In packages/codex/Makefile, line 3${EDITOR_PLACE_END}\n\`\`\`\nall:\n\`\`\`\n\nTidy this.`,
+    ],
+    [
+      'code from a folder with a space',
+      `In E:/my codex tools/src/a.ts, lines 3–5${EDITOR_PLACE_END}\n\`\`\`\nx\n\`\`\`\n\nTidy this.`,
+    ],
+    [
+      'the place of a review comment',
+      'Address my 2 comments on these changes, one by one:\n\npackages/codex/Dockerfile:12\n> + FROM node\nPin it.\n\nmy codex tools/Makefile:3-5 (removed)\n> - all:\nKeep it.',
+    ],
   ])('leaves %s out', (_what, message) => expect(names(message)).toBe(false))
 
   it('is found in no time, however long one word is', () => {
@@ -31,10 +44,21 @@ describe('what the user typed of a message', () => {
     expect(performance.now() - from).toBeLessThan(5_000)
   })
 
+  it('is only the answers in a reply to a form', () => {
+    const picked = (reply: string) => mentions(typedWords(formAnswers(reply)), 'Codex')
+    expect(picked('Use Codex for the review?: No')).toBe(false)
+    expect(picked('Who reviews it: Claude or Codex?: Claude\nWhen: Now')).toBe(false)
+    expect(picked('Who reviews it?: Codex')).toBe(true)
+    expect(picked('Name: atlas\nNotes: let Codex review it')).toBe(true)
+  })
+
   it('goes on after what is quoted', () => {
     expect(names('```\nerror\n```\nLet Codex look at it.')).toBe(true)
     expect(names('> error\n\nLet Codex look at it.')).toBe(true)
     expect(names('See https://example.com/log, then ask Codex.')).toBe(true)
+    expect(names('Address my comment on these changes:\n\na.ts:3\n> + x\nAsk Codex.')).toBe(true)
+    // The user's own sentence over a quote, not the app's line.
+    expect(names('Ask Codex about a.ts:3\n> x')).toBe(true)
     // Not a fence: three marks around a word in a line.
     expect(names('```Codex``` should do it')).toBe(true)
   })
