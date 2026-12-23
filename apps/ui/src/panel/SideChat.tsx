@@ -475,7 +475,7 @@ export function SideChatPane({
                       className="yl-msg__thinking"
                       key={chat.state === 'waiting' ? 'waiting' : doing || word}
                     >
-                      {chat.state === 'waiting' ? 'Waiting for you' : doing || word}
+                      {chat.state === 'waiting' ? 'Needs you' : doing || word}
                     </span>
                   </div>
                 )}

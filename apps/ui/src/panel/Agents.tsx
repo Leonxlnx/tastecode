@@ -389,7 +389,7 @@ function Talk({
         <div className="yl-msg yl-msg--agent" data-thinking>
           {helper.needs ? <WaitingIcon /> : <RunningIcon />}
           <span className="yl-msg__thinking" key={helper.needs ? 'waiting' : helper.now || word}>
-            {helper.needs ? 'Waiting for you' : helper.now || word}
+            {helper.needs ? 'Needs you' : helper.now || word}
           </span>
         </div>
       )}

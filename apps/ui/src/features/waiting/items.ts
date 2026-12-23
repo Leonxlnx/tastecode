@@ -10,9 +10,9 @@ import type { ChatItem, ChatSummary, ChatWaiting } from '@yolren/contracts'
 
 export const WAITING_WORDS = {
   /** The page, its tab, its row in the sidebar and its palette entry. */
-  title: 'Waiting',
+  title: 'Needs you',
   /** The page with nothing on it. */
-  empty: 'Nothing waits for you.',
+  empty: 'Nothing needs you.',
   /** What each kind is called on its row. */
   approval: 'Approval',
   question: 'Question',
