@@ -1554,6 +1554,18 @@ describe('OpenCode adapter', () => {
         },
       },
     })
+    const mcpForm = (id: string, fields: JsonRpcValue[]): OpenCodeV2Event => ({
+      type: 'form.created',
+      data: {
+        form: {
+          id,
+          sessionID: 'global',
+          title: 'docs is requesting input',
+          metadata: { kind: 'mcp-elicitation', server: 'docs', message: 'Set it up' },
+          fields,
+        },
+      },
+    })
     const field = (key: string, multiple = false): JsonRpcValue => ({
       key,
       title: 'Color',
@@ -1781,6 +1793,55 @@ describe('OpenCode adapter', () => {
       }
     })
 
+    it('asks the fields a form can do without one by one, and leaves out what is skipped', async () => {
+      const { mock, adapter, events } = await running()
+      const words = () => asked(events).map(({ questions }) => questions.map((one) => one.question))
+      try {
+        mock.broadcast(
+          mcpForm('frm_open', [
+            { key: 'mail', type: 'string', title: 'Email', format: 'email' },
+            { key: 'name', type: 'string', title: 'Name', required: true, default: 'main' },
+            {
+              key: 'size',
+              type: 'string',
+              title: 'Size',
+              options: [
+                { value: 's', label: 'Small' },
+                { value: 'l', label: 'Large' },
+              ],
+              default: 's',
+            },
+            { key: 'keep', type: 'boolean', title: 'Keep it?', default: false },
+            {
+              key: 'days',
+              type: 'integer',
+              title: 'Days',
+              required: true,
+              // Not a shape this app knows: the form is shown without it.
+              default: { of: 'another shape' },
+              when: [{ key: 'keep', op: 'eq', value: true }],
+            },
+          ]),
+        )
+        await expect.poll(words).toEqual([['Set it up\nName\nDefault: main']])
+        adapter.respondToUserInput(asked(events)[0]!.id, { name: ['Atlas'] })
+        await expect.poll(() => words()[1]).toEqual(['Email\nAn email address.\nOptional.'])
+        adapter.respondToUserInput(asked(events)[1]!.id, {})
+        await expect.poll(() => words()[2]).toEqual(['Size\nOptional.\nDefault: Small'])
+        adapter.respondToUserInput(asked(events)[2]!.id, { size: ['Large'] })
+        await expect.poll(() => words()[3]).toEqual(['Keep it?\nOptional.\nDefault: No'])
+        adapter.respondToUserInput(asked(events)[3]!.id, { keep: ['Yes'] })
+        await expect.poll(() => words()[4]).toEqual(['Days\nA whole number.'])
+        adapter.respondToUserInput(asked(events)[4]!.id, { days: ['3'] })
+        const reply = await mock.waitFor('/api/session/global/form/frm_open/reply')
+        expect(reply.body).toEqual({ answer: { name: 'Atlas', size: 'l', keep: true, days: 3 } })
+        expect(asked(events)).toHaveLength(5)
+        await expect.poll(() => new Set(resolved(events)).size).toBe(5)
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
     it('cancels a form with a reason when it is skipped or cannot be shown', async () => {
       const { mock, adapter, events } = await running()
       const page = (id: string): OpenCodeV2Event => ({
@@ -1836,9 +1897,50 @@ describe('OpenCode adapter', () => {
         await expect.poll(() => asked(events)).toHaveLength(2)
         expect(resolved(events)).toEqual(['frm_1'])
         expect(asked(events)[1]).toEqual(asked(events)[0])
-        adapter.respondToUserInput('frm_1', { q0: ['Red'] })
+        // It is asked anew: what is picked now counts, not the answer that got lost.
+        adapter.respondToUserInput('frm_1', { q0: ['Blue'] })
         await expect.poll(() => resolved(events)).toEqual(['frm_1', 'frm_1'])
         expect(asked(events)).toHaveLength(2)
+        expect(mock.requests.filter(isFormAnswer).map(({ body }) => body)).toEqual([
+          { answer: { q0: 'Red' } },
+          { answer: { q0: 'Blue' } },
+        ])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('forgets an answer that did not arrive when the question is skipped after it', async () => {
+      const { mock, adapter, events } = await running()
+      try {
+        mock.broadcast(
+          mcpForm('frm_drop', [
+            { key: 'name', type: 'string', title: 'Name', required: true },
+            { key: 'go', type: 'boolean', title: 'Delete the old index?', required: true },
+            {
+              key: 'sure',
+              type: 'boolean',
+              title: 'Really?',
+              required: true,
+              when: [{ key: 'go', op: 'eq', value: true }],
+            },
+          ]),
+        )
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        adapter.respondToUserInput('frm_drop', { name: ['main'], go: ['Yes'] })
+        await expect.poll(() => asked(events)).toHaveLength(2)
+        const last = asked(events)[1]!.id
+        mock.formRefusals.push({ status: 503, message: '' })
+        adapter.respondToUserInput(last, { sure: ['Yes'] })
+        await expect.poll(() => asked(events)).toHaveLength(3)
+        expect(asked(events)[2]).toEqual(asked(events)[1])
+
+        adapter.respondToUserInput(last, {})
+        await expect.poll(() => mock.requests.filter(isFormAnswer)).toHaveLength(2)
+        expect(mock.requests.filter(isFormAnswer)).toMatchObject([
+          { method: 'POST', body: { answer: { name: 'main', go: true, sure: true } } },
+          { method: 'DELETE' },
+        ])
       } finally {
         await adapter.dispose()
       }

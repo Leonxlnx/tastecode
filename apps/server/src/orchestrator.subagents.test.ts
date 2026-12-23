@@ -7,6 +7,7 @@ import { CLAUDE_MCP_CAPABILITIES } from '@harness/adapter-claude-code/capabiliti
 import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
 import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
 import {
+  FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
   type ApprovalMode,
   type Capabilities,
@@ -859,10 +860,44 @@ describe('sub-agents on another provider without the setting', { timeout: 30_000
     expect((await start()).error).toContain('only allowed when the user')
     await steer('local:3', 'What is this?\n\n```\nopencode: exit 1\n```')
     expect((await start()).error).toContain('only allowed when the user')
+    // Nor when an agent's form asks about it and the user says no.
+    await steer(`${FORM_REPLY_PREFIX}5`, 'Use OpenCode for the review?: No')
+    expect((await start()).error).toContain('only allowed when the user')
     expect(h.started).toHaveLength(1)
 
     await steer('local:4', 'Ask OpenCode what this is:\n\n```\nexit 1\n```')
     await expect(start()).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
+  })
+})
+
+describe('a wish for another provider', { timeout: 30_000 }, () => {
+  it('holds for its turn and what is passed on into it, not for a turn that starts so', async () => {
+    const h = harness({ otherProviders: false })
+    await h.orchestrator.listModels('opencode')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const session = h.sessions[0]!
+    session.capabilities = { ...CAPABILITIES, steer: true }
+    const start = () =>
+      callTool(h.started[0]!.options, 'start_agent', { provider: 'opencode', task: 'Review a.ts' })
+    const say = async (id: string, text: string) => {
+      await h.orchestrator.submitTurn(parent.id, text, [], {}, id)
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+    }
+
+    await say('local:1', 'Ask OpenCode to review a.ts.')
+    const failed = 'The check "lint" failed on pull request #12.'
+    await h.orchestrator.submitTurn(parent.id, failed, [], {}, `${PASSED_ON_PREFIX}2`)
+    await h.orchestrator.steerQueuedTurn(parent.id, `${PASSED_ON_PREFIX}2`)
+    await expect(start()).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
+
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    await say(`${PASSED_ON_PREFIX}3`, failed)
+    expect((await start()).error).toContain('only allowed when the user')
   })
 })
 

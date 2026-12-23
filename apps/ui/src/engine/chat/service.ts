@@ -26,6 +26,7 @@ import { CREATIFY_PATH } from '@yolren/contracts'
 import {
   ATTACHED_FILES_HEADING,
   isIndeterminate,
+  FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
   type ApprovalMode,
   type ProviderId,
@@ -1635,9 +1636,16 @@ export function createChatService(deps: {
       // its own agent calls an earlier pick off.
       chat.move = message.setup.agent !== chat.source ? message.setup.agent : undefined
     }
-    // The server reads what the user asked for out of their messages, not out of these words.
-    const passedOn = parts.some((part) => 'text' in part && part.passedOn)
-    const id = `${passedOn ? PASSED_ON_PREFIX : 'local:'}${crypto.randomUUID()}`
+    // The server reads what the user asked for out of their messages, not out of these words
+    // or out of the labels of an agent's form.
+    const has = (mark: 'passedOn' | 'formReply') =>
+      parts.some((part) => 'text' in part && part[mark])
+    const from = has('passedOn')
+      ? PASSED_ON_PREFIX
+      : has('formReply')
+        ? FORM_REPLY_PREFIX
+        : 'local:'
+    const id = `${from}${crypto.randomUUID()}`
     const target = chat
     // Sent again in a chat whose start failed: it starts anew, and the list says so.
     const again = fresh.get(target.ui)

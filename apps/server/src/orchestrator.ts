@@ -5,6 +5,7 @@ import {
   ApprovalModeSchema,
   BackgroundTaskSchema,
   DEFAULT_ACCOUNT_ID,
+  FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
   ProviderIdSchema,
   PRODUCT_NAME,
@@ -186,7 +187,7 @@ import {
   type SubagentPlacement,
   type SubagentPlacementRequest,
 } from './subagent-broker.js'
-import { typedWords } from './typed-words.js'
+import { formAnswers, typedWords } from './typed-words.js'
 import {
   accountRoom,
   agentAccountRoom,
@@ -4111,11 +4112,21 @@ export class Orchestrator {
 
   /**
    * Keeps the words the user typed; whatever the prompt carries in front of them is not theirs,
-   * nor is what the message quotes or passes on: a log can name any provider.
+   * nor is what the message quotes or passes on: a log can name any provider. Such a message
+   * leaves the words of the turn it joins, and a turn it starts has none.
    */
-  #noteUserPrompt(threadId: string, text: string, submissionId: string | undefined): void {
-    if (submissionId?.startsWith(PASSED_ON_PREFIX)) return
-    this.#latestUserPrompts.set(threadId, typedWords(text))
+  #noteUserPrompt(
+    threadId: string,
+    text: string,
+    submissionId: string | undefined,
+    into: 'new turn' | 'running turn',
+  ): void {
+    if (submissionId?.startsWith(PASSED_ON_PREFIX)) {
+      if (into === 'new turn') this.#latestUserPrompts.delete(threadId)
+      return
+    }
+    const own = submissionId?.startsWith(FORM_REPLY_PREFIX) ? formAnswers(text) : text
+    this.#latestUserPrompts.set(threadId, typedWords(own))
   }
 
   async sendTurn(
@@ -4125,7 +4136,7 @@ export class Orchestrator {
     options: TurnOptions = {},
     submission?: UserSubmission,
   ): Promise<string> {
-    this.#noteUserPrompt(threadId, text, submission?.id)
+    this.#noteUserPrompt(threadId, text, submission?.id, 'new turn')
     // Creatify's marker is no file. It asks for the creative skills note behind
     // the words; without a skill installed the prompt goes as written. The old
     // Design marker of an earlier client or queue starts nothing; it goes too.
@@ -4826,7 +4837,7 @@ export class Orchestrator {
     }
     const attachments = item.attachments.map(this.#attachmentPath)
     try {
-      this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId)
+      this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId, 'running turn')
       // A prompt queued with Creatify on (or, before it, Design mode) carries TasteCode's
       // marker. It is no file: an agent handed it as one tries to read tastecode://….
       await session.steer(
@@ -8182,6 +8193,8 @@ export class Orchestrator {
       return
     }
     if (event.type === 'approval.resolved' && this.#grantedAsks.delete(event.id)) return
+    // Asked on a card after all: what settles it is recorded.
+    if (event.type === 'approval.requested') this.#grantedAsks.delete(event.request.id)
     // A card whose yes would allow the turn's further looking steps names that site, so the
     // chat can say so on the card (its last line; every reader of the ask skips it).
     const scope =

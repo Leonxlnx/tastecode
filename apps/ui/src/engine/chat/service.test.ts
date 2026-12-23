@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // protocol, so what these tests feed the engine is what the server could send.
 import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
 import { createConnection } from '../core/connection'
-import { PASSED_ON_PREFIX, type DomainEvent, type MethodName, type ResultOf } from '../core/dev'
+import {
+  FORM_REPLY_PREFIX,
+  PASSED_ON_PREFIX,
+  type DomainEvent,
+  type MethodName,
+  type ResultOf,
+} from '../core/dev'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
 import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
@@ -991,7 +997,10 @@ describe('chat.send', () => {
     expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
   })
 
-  it('marks what another agent wrote, so the server takes it for no wish of the user', async () => {
+  it.each([
+    ['what another agent wrote', { passedOn: true as const }, PASSED_ON_PREFIX],
+    ["the answers to an agent's form", { formReply: true as const }, FORM_REPLY_PREFIX],
+  ])('marks %s, so the server takes it for no wish of the user', async (_what, mark, prefix) => {
     const { service, asked } = engine({
       'thread.start': () => ({ threadId: 'th-new' }),
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
@@ -1000,7 +1009,7 @@ describe('chat.send', () => {
     service.handle({
       type: 'chat.send',
       chat: 'ui-1',
-      parts: [{ text: 'Codex checked your changes.', passedOn: true }],
+      parts: [{ text: 'Codex checked your changes.', ...mark }],
       setup,
       cwd: 'E:/work/app',
     })
@@ -1008,7 +1017,7 @@ describe('chat.send', () => {
     expect(asked('thread.sendTurn')).toMatchObject([
       {
         text: 'Codex checked your changes.',
-        clientSubmissionId: expect.stringMatching(new RegExp(`^${PASSED_ON_PREFIX}.`)),
+        clientSubmissionId: expect.stringMatching(new RegExp(`^${prefix}.`)),
       },
     ])
   })
