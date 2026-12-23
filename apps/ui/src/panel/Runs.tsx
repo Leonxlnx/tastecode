@@ -102,7 +102,7 @@ export function canKeep(group: ParallelGroup, run: ParallelRun): boolean {
 export function RunsPane({ active }: PaneProps) {
   const cwd = useRunsFolder()
   const enabled = useParallelEnabled()
-  const { groups, error } = useRunGroups(enabled ? cwd : null, active)
+  const { groups, error, unread } = useRunGroups(enabled ? cwd : null, active)
   const asked = usePanelAsk('runs')
   useEffect(() => {
     if (asked && active) takeAsk(asked.id)
@@ -119,7 +119,7 @@ export function RunsPane({ active }: PaneProps) {
       <div className="yl-pane__body">
         {!enabled ? (
           <Empty title="Parallel runs are off" detail="This app's server has them turned off." />
-        ) : groups.length === 0 ? (
+        ) : unread ? null : groups.length === 0 ? (
           <Empty
             title="No parallel runs here"
             detail={

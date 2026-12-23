@@ -13,7 +13,13 @@ import { request } from '../../host'
 /** How long after an answer a pane that is up reads the groups again while a run still works. */
 export const POLL_MS = 2_000
 
-type State = { cwd: string | null; groups: readonly ParallelGroup[]; error?: string }
+type State = {
+  cwd: string | null
+  groups: readonly ParallelGroup[]
+  error?: string
+  /** The folder was not read yet: whether it has groups is not known. */
+  unread?: true
+}
 
 let state: State = { cwd: null, groups: [] }
 const listeners = new Set<() => void>()
@@ -134,5 +140,5 @@ export function useRunGroups(cwd: string | null, active: boolean): State {
       timer = undefined
     }
   }, [cwd, active, busy])
-  return shown.cwd === cwd ? shown : { cwd, groups: [] }
+  return shown.cwd === cwd ? shown : { cwd, groups: [], ...(cwd ? { unread: true } : {}) }
 }

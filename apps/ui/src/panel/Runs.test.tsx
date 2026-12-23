@@ -14,6 +14,7 @@ const listed = vi.hoisted(() => ({
   tabs: [] as string[],
   /** Chats the chat list does not have any more. */
   gone: [] as string[],
+  unread: false,
   /** Ends the Keep that was asked for, with its error if it failed. */
   keepEnds: undefined as ((error?: string) => void) | undefined,
   slowKeep: false,
@@ -32,7 +33,11 @@ vi.mock('../icons', async (original) => ({
 }))
 vi.mock('../features/parallel/store', async (original) => ({
   ...(await original<typeof import('../features/parallel/store')>()),
-  useRunGroups: () => ({ cwd: 'E:/shop', groups: listed.groups }),
+  useRunGroups: () => ({
+    cwd: 'E:/shop',
+    groups: listed.groups,
+    ...(listed.unread ? { unread: true } : {}),
+  }),
   stopGroup: async (group: string) => {
     listed.stopped.push(group)
     return undefined
@@ -83,6 +88,7 @@ beforeEach(() => {
   listed.kept = []
   listed.tabs = []
   listed.gone = []
+  listed.unread = false
   listed.slowKeep = false
 })
 
@@ -178,6 +184,16 @@ describe('the Runs pane', () => {
     listed.groups = [group([run(1), run(2)], { kept: 'th-1' })]
     await act(async () => root.render(<RunsPane active />))
     expect(said()).toEqual(['Kept run 1.'])
+  })
+
+  it('does not say there are no runs before they were read', async () => {
+    listed.groups = []
+    listed.unread = true
+    await act(async () => root.render(<RunsPane active />))
+    expect(host.querySelector('.yl-pane__body')?.textContent).toBe('')
+    listed.unread = false
+    await act(async () => root.render(<RunsPane active={true} key="read" />))
+    expect(host.querySelector('.yl-pane__body')?.textContent).toContain('No parallel runs here')
   })
 
   it('says where the changes go and what happens to the others before keeping', async () => {
