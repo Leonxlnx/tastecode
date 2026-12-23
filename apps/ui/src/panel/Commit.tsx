@@ -21,6 +21,14 @@ import { sendMessage, useChatInfo, useCurrentChat, useSummary } from '../chat/st
 import { chatFolder } from '../chat/folder'
 import { askPullRequest, type AskedPullRequest } from '../features/commit/ask'
 import {
+  boxDrawn,
+  footOf,
+  isDrawn,
+  setFoot,
+  useFoot,
+  type PullRequestText,
+} from '../features/commit/foot'
+import {
   failingChecks,
   fixMessage,
   OPEN_MS,
@@ -41,7 +49,14 @@ import {
   RunningIcon,
 } from '../icons'
 import { PullRequestIcon } from '../pages/NavIcons'
-import { goalOf, shipSummary, SHIP_WORDS, type ShipResult } from '../features/commit/ship'
+import {
+  branchFrom,
+  goalOf,
+  onDefaultBranch,
+  shipSummary,
+  SHIP_WORDS,
+  type ShipResult,
+} from '../features/commit/ship'
 import '../styles/features/commit.css'
 import { Tip } from '../Tip'
 import { ShipForm } from './Ship'
@@ -65,7 +80,7 @@ export const COMMIT_WORDS = {
   publish: 'Publish',
   pushHint: (ahead: number, upstream: string) =>
     `Push ${ahead} ${ahead === 1 ? 'commit' : 'commits'} to ${upstream}`,
-  publishHint: (branch: string) => `Publish ${branch} to origin`,
+  publishHint: (branch: string, remote = 'origin') => `Publish ${branch} to ${remote}`,
   pushed: (branch: string, remote: string) => `Pushed ${branch} to ${remote}`,
   createPr: 'Create PR',
   into: 'into',
@@ -79,10 +94,10 @@ export const COMMIT_WORDS = {
   showHint: 'Show in Pull requests',
   wait: 'Wait until the chat finishes its turn.',
   failed: 'That didn’t work.',
+  still: { commit: 'Still committing…', push: 'Still pushing…' },
+  stop: 'Stop',
   state: { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' },
 } as const
-
-type Busy = 'draft' | 'commit' | 'push' | 'pr' | null
 
 /** Asks the engine and waits for its answer. */
 const ask = <K extends HostMessage['type']>(make: (id: string) => ClientMessage, reply: K) =>
@@ -143,21 +158,13 @@ export function CommitBox({
   const [reads, setReads] = useState(0)
   /** Answers to those reads: the wait for the next one counts from the latest. */
   const [answers, setAnswers] = useState(0)
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState<Busy>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<{ text: string; pr?: AskedPullRequest } | null>(null)
-  const [form, setForm] = useState(false)
-  /** Ship's form is up, or its chain runs. */
-  const [shipping, setShipping] = useState(false)
-  // The last commit's message: a pull request opened after it starts from it.
-  const [last, setLast] = useState<string | null>(null)
+  // Kept outside: what runs goes on, and what was typed stays, when another folder's chat
+  // comes on the card.
+  const { message, drafted, last, form, ship, busy, error, done, writes } = useFoot(path)
   const alive = useRef(true)
-  /** The next read asks GitHub again (after a push or a new pull request). */
-  const fresh = useRef(false)
-  /** The message is a drafted one nobody has edited, and the changes it was drafted for. */
-  const drafted = useRef<string | null>(null)
   const place = { path, ...(chat ? { inChat: chat } : {}) }
+
+  useEffect(() => boxDrawn(path), [path])
 
   useEffect(() => {
     alive.current = true
@@ -172,8 +179,7 @@ export function CommitBox({
   useEffect(() => {
     if (!active || !host.engine) return
     let live = true
-    const again = fresh.current
-    fresh.current = false
+    const again = readFresh.delete(path)
     void ask(
       (id) => ({ type: 'repo.read', id, ...place, ...(again ? { fresh: true } : {}) }),
       'repo.state',
@@ -185,7 +191,7 @@ export function CommitBox({
     return () => {
       live = false
     }
-  }, [active, path, chat, changes.branch, files, reads, running])
+  }, [active, path, chat, changes.branch, files, reads, writes, running])
 
   useEffect(() => {
     if (!active) return
@@ -199,8 +205,10 @@ export function CommitBox({
   // over when a read is asked and again when its answer comes: the server keeps GitHub's
   // answer for a minute from when gh finished, so a wait counted from the ask alone would
   // land inside that minute and get the same answer back.
-  useReadAgain(active && host.engine ? readAgainIn(state?.pr) : null, reads + answers, () =>
-    setReads((n) => n + 1),
+  useReadAgain(
+    active && host.engine ? readAgainIn(state?.pr) : null,
+    reads + writes + answers,
+    () => setReads((n) => n + 1),
   )
 
   // Which checks failed, while they fail: asked of the host again at most every five minutes,
@@ -231,10 +239,8 @@ export function CommitBox({
 
   // Other changes than the ones it was drafted for: the drafted message goes.
   useEffect(() => {
-    if (drafted.current === null || drafted.current === version) return
-    drafted.current = null
-    setMessage('')
-  }, [version])
+    if (drafted !== null && drafted !== version) setFoot(path, { drafted: null, message: '' })
+  }, [path, drafted, version])
 
   if (!host.engine) return null
 
@@ -242,66 +248,76 @@ export function CommitBox({
   const push = state?.push
   const create = state?.create
   const pr = state?.pr
-  const anything = files > 0 || push || create || pr || error || done || form || shipping
+  const anything = files > 0 || push || create || pr || error || done || form || ship
   if (!anything) return null
 
   const ready = message.trim().length > 0 && !busy && !running
 
   const draft = async () => {
     if (busy) return
-    setBusy('draft')
-    setError(null)
+    setFoot(path, { busy: 'draft', error: null })
     const answer = await ask((id) => ({ type: 'repo.draft', id, ...place }), 'repo.drafted')
-    if (!alive.current) return
-    setBusy(null)
-    if (answer.error || !answer.message) return setError(answer.error ?? COMMIT_WORDS.failed)
-    drafted.current = version
-    setMessage(answer.message)
+    setFoot(
+      path,
+      answer.error || !answer.message
+        ? { busy: null, error: answer.error ?? COMMIT_WORDS.failed }
+        : { busy: null, drafted: version, message: answer.message },
+    )
   }
 
   const commit = async () => {
     if (!ready) return
     const text = message
-    setBusy('commit')
-    setError(null)
-    setDone(null)
+    setFoot(path, { busy: 'commit', error: null, done: null })
     const answer = await ask(
       (id) => ({ type: 'repo.commit', id, ...place, message: text }),
       'repo.committed',
     )
-    if (!alive.current) return
-    setBusy(null)
-    if (answer.error || !answer.commit) return setError(answer.error ?? COMMIT_WORDS.failed)
-    drafted.current = null
-    // What was typed while it ran stays: it's the next commit's.
-    setMessage((now) => (now === text ? '' : now))
-    setLast(text)
-    setDone({ text: COMMIT_WORDS.committed(answer.commit, answer.branch) })
+    if (answer.error || !answer.commit)
+      return setFoot(path, { busy: null, error: answer.error ?? COMMIT_WORDS.failed })
+    committed(text)
+    setFoot(path, {
+      busy: null,
+      done: { text: COMMIT_WORDS.committed(answer.commit, answer.branch) },
+    })
+  }
+
+  /** `text` is a commit's message now. */
+  const committed = (text: string) => {
+    const now = footOf(path)
+    setFoot(path, {
+      drafted: null,
+      // What was typed while it ran stays: it's the next commit's.
+      message: now.message === text ? '' : now.message,
+      last: text,
+      writes: now.writes + 1,
+    })
     onChanged()
-    setReads((n) => n + 1)
+  }
+
+  /** The remote may have changed: the next read asks GitHub again. */
+  const sent = () => {
+    readFresh.add(path)
+    setFoot(path, { writes: footOf(path).writes + 1 })
   }
 
   const pushIt = async () => {
     if (busy || running) return
-    setBusy('push')
-    setError(null)
-    setDone(null)
+    setFoot(path, { busy: 'push', error: null, done: null })
     const answer = await ask((id) => ({ type: 'repo.push', id, ...place }), 'repo.pushed')
-    if (!alive.current) return
-    setBusy(null)
-    if (answer.error || !answer.branch || !answer.remote)
-      setError(answer.error ?? COMMIT_WORDS.failed)
-    else setDone({ text: COMMIT_WORDS.pushed(answer.branch, answer.remote) })
+    setFoot(
+      path,
+      answer.error || !answer.branch || !answer.remote
+        ? { busy: null, error: answer.error ?? COMMIT_WORDS.failed }
+        : { busy: null, done: { text: COMMIT_WORDS.pushed(answer.branch, answer.remote) } },
+    )
     // Even a refused push may have set the upstream or moved the remote branch.
-    fresh.current = true
-    setReads((n) => n + 1)
+    sent()
   }
 
-  const open = async (input: { title: string; body: string; draft: boolean }) => {
+  const open = async (input: PullRequestText) => {
     if (busy || running || !create) return
-    setBusy('pr')
-    setError(null)
-    setDone(null)
+    setFoot(path, { busy: 'pr', error: null, done: null })
     const answer = await ask(
       (id) => ({
         type: 'repo.pr',
@@ -312,11 +328,9 @@ export function CommitBox({
       }),
       'repo.opened',
     )
-    if (!alive.current) return
-    setBusy(null)
-    fresh.current = true
-    setReads((n) => n + 1)
-    if (answer.error || !answer.pr) return setError(answer.error ?? COMMIT_WORDS.failed)
+    sent()
+    if (answer.error || !answer.pr)
+      return setFoot(path, { busy: null, error: answer.error ?? COMMIT_WORDS.failed })
     const made: AskedPullRequest = {
       ...answer.pr,
       title: input.title,
@@ -325,40 +339,41 @@ export function CommitBox({
       draft: input.draft,
       folder: path,
     }
-    setForm(false)
-    setDone({ text: COMMIT_WORDS.opened(answer.pr.number), pr: made })
-    askPullRequest(made)
+    setFoot(path, {
+      busy: null,
+      form: null,
+      done: { text: COMMIT_WORDS.opened(answer.pr.number), pr: made },
+    })
+    // Its page takes nobody away from another folder's chat: Show is there on return.
+    if (isDrawn(path)) askPullRequest(made)
   }
 
   // What Ship did: a commit counts as the commit box's would, the branch is read again (with
   // GitHub, so its pull request's chip and checks come), and the end says what happened.
   const shipped = (result: ShipResult, text: string) => {
-    setShipping(false)
-    if (result.done.includes('commit')) {
-      drafted.current = null
-      setMessage((now) => (now === text ? '' : now))
-      setLast(text)
-      onChanged()
-    }
-    fresh.current = true
-    setReads((n) => n + 1)
+    if (result.done.includes('commit')) committed(text)
+    sent()
     const said = shipSummary(result)
-    if (result.failed) return setError(`${said}\n${result.failed.error}`)
+    if (result.failed)
+      return setFoot(path, { ship: null, error: `${said}\n${result.failed.error}` })
     const made = result.pr
-    setDone({
-      text: said,
-      ...(made && result.branch
-        ? {
-            pr: {
-              ...made,
-              title: text.trim().split('\n')[0]?.trim() ?? '',
-              branch: result.branch,
-              ...(result.base ? { base: result.base } : {}),
-              draft: false,
-              folder: path,
-            },
-          }
-        : {}),
+    setFoot(path, {
+      ship: null,
+      done: {
+        text: said,
+        ...(made && result.branch
+          ? {
+              pr: {
+                ...made,
+                title: text.trim().split('\n')[0]?.trim() ?? '',
+                branch: result.branch,
+                ...(result.base ? { base: result.base } : {}),
+                draft: false,
+                folder: path,
+              },
+            }
+          : {}),
+      },
     })
   }
 
@@ -376,6 +391,8 @@ export function CommitBox({
     })
   }
 
+  const step = busy ?? ship?.step
+  const writing = step === 'commit' || step === 'push' ? step : null
   const head = branch !== undefined
   return (
     <section className="f-commit" aria-label="Commit and push">
@@ -413,7 +430,7 @@ export function CommitBox({
               aria-label={
                 push.upstream
                   ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
-                  : COMMIT_WORDS.publishHint(branch ?? '')
+                  : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
               }
               onClick={() => void pushIt()}
             >
@@ -425,7 +442,7 @@ export function CommitBox({
                 label={
                   push.upstream
                     ? COMMIT_WORDS.pushHint(push.ahead, push.upstream)
-                    : COMMIT_WORDS.publishHint(branch ?? '')
+                    : COMMIT_WORDS.publishHint(branch ?? '', push.remote)
                 }
                 above
                 end
@@ -436,11 +453,13 @@ export function CommitBox({
             <button
               className="f-commit-btn yl-hov"
               disabled={busy !== null || running}
-              onClick={() => {
-                setError(null)
-                setDone(null)
-                setForm(true)
-              }}
+              onClick={() =>
+                setFoot(path, {
+                  error: null,
+                  done: null,
+                  form: { ...pullRequestFrom(last), draft: false },
+                })
+              }
             >
               {COMMIT_WORDS.createPr}
             </button>
@@ -456,35 +475,32 @@ export function CommitBox({
         />
       )}
 
-      {shipping ? (
+      {ship ? (
         <ShipForm
           key="ship"
           path={path}
           chat={chat}
-          title={summary?.title}
+          run={ship}
           branch={branch}
           state={state}
-          message={message}
           blocked={running}
           onDone={shipped}
-          onCancel={() => {
-            setError(null)
-            setShipping(false)
-          }}
+          onCancel={() => setFoot(path, { error: null, ship: null })}
         />
       ) : form && create ? (
         <PullRequestForm
           key="pr"
           branch={create.branch}
           into={goalOf(state, create.base)}
-          from={pullRequestFrom(last)}
+          text={form}
+          onText={(change) => {
+            const now = footOf(path).form
+            if (now) setFoot(path, { form: { ...now, ...change } })
+          }}
           busy={busy === 'pr'}
           blocked={running}
           onCreate={(input) => void open(input)}
-          onCancel={() => {
-            setError(null)
-            setForm(false)
-          }}
+          onCancel={() => setFoot(path, { error: null, form: null })}
         />
       ) : (
         files > 0 && (
@@ -504,10 +520,7 @@ export function CommitBox({
               aria-label={COMMIT_WORDS.message}
               spellCheck
               readOnly={busy === 'draft'}
-              onChange={(e) => {
-                drafted.current = null
-                setMessage(e.target.value)
-              }}
+              onChange={(e) => setFoot(path, { drafted: null, message: e.target.value })}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -542,11 +555,17 @@ export function CommitBox({
                   className="f-commit-btn yl-hov yl-tipped"
                   aria-label={SHIP_WORDS.shipHint}
                   disabled={busy !== null || running}
-                  onClick={() => {
-                    setError(null)
-                    setDone(null)
-                    setShipping(true)
-                  }}
+                  onClick={() =>
+                    setFoot(path, {
+                      error: null,
+                      done: null,
+                      ship: {
+                        name: onDefaultBranch(branch, state) ? branchFrom(summary?.title) : '',
+                        message,
+                        draft: false,
+                      },
+                    })
+                  }
                 >
                   {SHIP_WORDS.ship}
                   <Tip label={SHIP_WORDS.shipHint} above end />
@@ -567,7 +586,14 @@ export function CommitBox({
         )
       )}
 
-      {running && (files > 0 || push || form || shipping) && (
+      {writing && (
+        <StillRunning
+          key={writing}
+          what={writing}
+          onStop={() => host.send({ type: 'repo.stop', ...place })}
+        />
+      )}
+      {running && (files > 0 || push || form || ship) && (
         <p className="yl-set__note f-commit-note">{COMMIT_WORDS.wait}</p>
       )}
       {error && (
@@ -589,6 +615,40 @@ export function CommitBox({
         </p>
       )}
     </section>
+  )
+}
+
+/** The folders whose next read asks GitHub again (after a push or a new pull request). */
+const readFresh = new Set<string>()
+
+/** How long a commit or a push runs before it is worth a word. */
+const LONG_MS = 5000
+
+/** A commit or push that takes long (its hooks run tests, or there is much to send): it can be
+    stopped. */
+function StillRunning({ what, onStop }: { what: 'commit' | 'push'; onStop: () => void }) {
+  const [long, setLong] = useState(false)
+  const [stopped, setStopped] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), LONG_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!long) return null
+  return (
+    <p className="f-commit-done" role="status">
+      <span>{COMMIT_WORDS.still[what]}</span>
+      <button
+        type="button"
+        className="f-commit-btn yl-hov"
+        disabled={stopped}
+        onClick={() => {
+          setStopped(true)
+          onStop()
+        }}
+      >
+        {COMMIT_WORDS.stop}
+      </button>
+    </p>
   )
 }
 
@@ -716,7 +776,8 @@ function Busyable({ busy, children }: { busy: boolean; children: ReactNode }) {
 function PullRequestForm({
   branch,
   into,
-  from,
+  text: { title, body, draft },
+  onText,
   busy,
   blocked,
   onCreate,
@@ -724,15 +785,13 @@ function PullRequestForm({
 }: {
   branch: string
   into: string | undefined
-  from: { title: string; body: string }
+  text: PullRequestText
+  onText: (change: Partial<PullRequestText>) => void
   busy: boolean
   blocked: boolean
-  onCreate: (input: { title: string; body: string; draft: boolean }) => void
+  onCreate: (input: PullRequestText) => void
   onCancel: () => void
 }) {
-  const [title, setTitle] = useState(from.title)
-  const [body, setBody] = useState(from.body)
-  const [draft, setDraft] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => field.current?.focus(), [])
   const ready = title.trim().length > 0 && !busy && !blocked
@@ -777,7 +836,7 @@ function PullRequestForm({
         aria-label="Pull request title"
         spellCheck
         autoComplete="off"
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => onText({ title: e.target.value })}
         onKeyDown={keys}
       />
       <textarea
@@ -787,7 +846,7 @@ function PullRequestForm({
         placeholder={COMMIT_WORDS.body}
         aria-label="Pull request description"
         spellCheck
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => onText({ body: e.target.value })}
         onKeyDown={keys}
       />
       <div className="yl-side__tools">
@@ -796,7 +855,7 @@ function PullRequestForm({
           role="switch"
           aria-checked={draft}
           className="f-commit-switch yl-hov"
-          onClick={() => setDraft((on) => !on)}
+          onClick={() => onText({ draft: !draft })}
         >
           <span className="yl-switch" data-on={draft ? '' : undefined} aria-hidden />
           {COMMIT_WORDS.asDraft}

@@ -2111,6 +2111,17 @@ export const methods = {
       remote: z.string().min(1),
     }),
   },
+  /**
+   * Stop the commit or push that runs in the checkout, with every hook it
+   * started; that request then fails. `stopped` is false when none runs.
+   */
+  'workspace.stopWrites': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+    }),
+    result: z.object({ stopped: z.boolean() }),
+  },
   /** `accountId` asks as that account, whose plan may offer other models. Absent means default. */
   'models.list': {
     params: z.object({
@@ -2881,10 +2892,18 @@ export const methods = {
     params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({}),
   },
-  /** Whether a session's private checkout holds work nobody has committed. */
+  /**
+   * Whether a session's private checkout holds work nobody has committed.
+   * `unchecked`: git could not say (it took too long, or failed), so `uncommitted`
+   * is true for safety, not because something was found.
+   */
   'thread.unsavedWork': {
     params: z.object({ threadId: z.string() }),
-    result: z.object({ isolated: z.boolean(), uncommitted: z.boolean() }),
+    result: z.object({
+      isolated: z.boolean(),
+      uncommitted: z.boolean(),
+      unchecked: z.literal(true).optional(),
+    }),
   },
   /**
    * Remove a session's private checkout. Fails when it holds uncommitted work
@@ -2927,9 +2946,16 @@ export const methods = {
     }),
     result: z.object({ group: RunGroupSchema }),
   },
-  /** The stored groups, newest first, each run with its state and result read now. */
+  /**
+   * The stored groups, newest first, each run with its state and result read now. With
+   * `groupIds`, only those and the groups a run of which works now: what a client that
+   * knows the rest asks while it waits for the runs.
+   */
   'runGroups.list': {
-    params: z.object({ projectPath: z.string().min(1).optional() }),
+    params: z.object({
+      projectPath: z.string().min(1).optional(),
+      groupIds: z.array(z.string().min(1)).max(1_000).optional(),
+    }),
     result: z.object({ groups: z.array(RunGroupSchema) }),
   },
   /**
@@ -3484,6 +3510,11 @@ export const channels = {
   }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
+  /**
+   * Chats cannot be saved because the server's disk is full. It keeps what they said and saves
+   * it once there is space; sent again at most every few minutes. Older clients ignore it.
+   */
+  'storage.full': z.object({}),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */

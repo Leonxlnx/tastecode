@@ -6,11 +6,9 @@
  */
 import type { MessagePortMain } from 'electron'
 import { spawn, type IPty } from 'node-pty'
-import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
-import { PRODUCT_NAME } from '@harness/contracts/product'
+import { sep } from 'node:path'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
   copyEntry,
@@ -44,42 +42,25 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
-import { programFolders, systemProgram } from '@harness/proc/locate'
-import { projectScripts, terminalCommand } from './scripts'
+import type { HostQuestion } from '../luneri-host-supervisor'
+import { projectScripts } from './scripts'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
 import { hostBackground } from './background'
 import { claudeSeat } from './seat'
+import { isFolder, TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 import { openInBrowser } from './tools'
-import { killTree } from '@harness/proc/kill'
 import { surviveClosedOutput } from '@harness/proc/output'
 
 enableCompileCache()
 // Its handler for uncaught errors logs them: a closed output would be one more each time.
 surviveClosedOutput()
 
-const isWindows = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
 
-function terminalShell(): string {
-  if (!isWindows) return process.env['SHELL'] ?? '/bin/bash'
-  // By its full path: the terminal opens in a project, where a name could be a file of it.
-  const newest = programFolders(process.env['PATH'] ?? '')
-    .map((dir) => join(dir, 'pwsh.exe'))
-    .find((file) => {
-      try {
-        lstatSync(file)
-        return true
-      } catch {
-        return false
-      }
-    })
-  return newest ?? systemProgram('WindowsPowerShell\\v1.0\\powershell')
-}
-
-const shell = terminalShell()
-const shellArgs = isWindows ? ['-NoLogo'] : ['-l']
+const shells = new TerminalShells(spawn)
+const ends = new TerminalEnds()
 
 const FLUSH_MS = 4
 
@@ -88,50 +69,16 @@ function display(path: string) {
   return path === home || path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
 }
 
-const isFolder = (path: string) => {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-/**
- * Ends a terminal. On Windows with its whole process tree: ConPTY ends the processes on its
- * console, but not what they started detached (a dev server, a browser).
- */
-function endTerminal(term: IPty): Promise<void> {
-  const kill = () => {
-    try {
-      term.kill()
-    } catch {
-      // Already gone.
-    }
-    return true
-  }
-  if (!isWindows) {
-    kill()
-    return Promise.resolve()
-  }
-  // taskkill walks the tree from the shell, so the shell stays until it has; the pty is
-  // closed only if that fails.
-  const target = { pid: term.pid, exitCode: null as number | null, signalCode: null, kill }
-  term.onExit(({ exitCode }) => {
-    target.exitCode = exitCode
-  })
-  return killTree(target).catch(() => {
-    kill()
-  })
-}
-
 /** Each window's clean-up, run when its port closes or the app quits. */
 const sessions = new Set<() => Promise<unknown>>()
-/** How long quitting waits for terminal trees to end (main gives the host 2 s). */
+/** How long quitting waits for that and for terminals to end (main gives the host 2 s). */
 const SHUTDOWN_MS = 1_500
 
 /** The app is quitting: every window's terminals and helpers end, then the host. */
 function shutdown(): void {
-  const ended = Promise.all([...sessions].map((close) => close()))
+  const closed = [...sessions].map((close) => close())
+  // Also the terminals closed a moment ago, which still end.
+  const ended = Promise.all([...closed, ends.quit()])
   const late = new Promise((done) => setTimeout(done, SHUTDOWN_MS))
   void Promise.race([ended, late]).finally(() => process.exit(0))
 }
@@ -157,6 +104,15 @@ function serve(port: MessagePortMain): void {
   let unwatchBackground: (() => void) | null = null
 
   const send = (message: HostMessage) => port.postMessage(message)
+  const ready = () => {
+    const build = windowsBuild()
+    send({
+      type: 'ready',
+      platform: process.platform,
+      shell: shells.shell,
+      ...(build ? { windowsBuild: build } : {}),
+    })
+  }
   const inputs = simulatorInputs((udid, ok, error) =>
     send({ type: 'sim.inputs', udid, ok, ...(error ? { error } : {}) }),
   )
@@ -179,16 +135,16 @@ function serve(port: MessagePortMain): void {
   const handle = (message: ClientMessage) => {
     switch (message.type) {
       case 'pty.open': {
-        const { id, run } = message
-        const [file, args] = run ? terminalCommand(run, shell) : [shell, shellArgs]
-        const term = spawn(file, args, {
-          name: 'xterm-256color',
-          cols: message.cols,
-          rows: message.rows,
-          // A folder that was moved or deleted: the terminal opens at home instead.
-          cwd: message.cwd && isFolder(message.cwd) ? message.cwd : homedir(),
-          env: { ...process.env, TERM_PROGRAM: PRODUCT_NAME },
-        })
+        const { id } = message
+        const known = shells.shell
+        const opened = shells.open(message)
+        if (shells.shell !== known) ready()
+        if ('problem' in opened) {
+          send({ type: 'pty.data', id, data: `${opened.problem}\r\n` })
+          send({ type: 'pty.exit', id, code: 1 })
+          break
+        }
+        const { term } = opened
         terminals.set(id, term)
         term.onData((chunk) => {
           pending.set(id, (pending.get(id) ?? '') + chunk)
@@ -209,7 +165,7 @@ function serve(port: MessagePortMain): void {
         break
       case 'pty.close': {
         const term = terminals.get(message.id)
-        if (term) void endTerminal(term)
+        if (term) void ends.end(term)
         break
       }
       case 'git.read': {
@@ -237,15 +193,15 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'fs.read': {
-        const { id, path } = message
-        void readForView(path)
-          .catch(() => ({ kind: 'missing' as const, size: 0 }))
-          .then((file) => send({ type: 'fs.file', id, path, ...file }))
+        const { id, path, since } = message
+        void readForView(path, since).then((file) => send({ type: 'fs.file', id, path, ...file }))
         break
       }
       case 'fs.write': {
-        const { id, path, text, mtime } = message
-        void writeText(path, text, mtime).then((done) => send({ type: 'fs.done', id, ...done }))
+        const { id, path, text, mtime, encoding } = message
+        void writeText(path, text, mtime, encoding).then((done) =>
+          send({ type: 'fs.done', id, ...done }),
+        )
         break
       }
       case 'fs.create': {
@@ -506,23 +462,37 @@ function serve(port: MessagePortMain): void {
     stopSignIn?.()
     // The sheet that waits for a project goes with the window, so nobody would get it.
     for (const { stop } of making.values()) stop.abort()
-    const ending = [
-      ...[...terminals.values()].map(endTerminal),
-      ...[...making.values()].map(({ made }) => made),
-    ]
+    const made = [...making.values()].map((one) => one.made)
+    for (const term of terminals.values()) void ends.end(term)
     terminals.clear()
     pending.clear()
-    return Promise.all(ending)
+    return Promise.all(made)
   }
   sessions.add(close)
   port.on('close', () => void close())
 
   port.start()
-  send({ type: 'ready', platform: process.platform, shell })
+  ready()
+}
+
+/** What main asks: to end every window's terminals in a folder. */
+async function answerTo(question: HostQuestion): Promise<number> {
+  const inside = shells.within(question.folder)
+  await Promise.all(inside.map((term) => ends.end(term)))
+  return inside.length
 }
 
 process.parentPort.on('message', ({ data, ports }) => {
-  if ((data as { type?: unknown } | null)?.type === 'shutdown') return shutdown()
+  // Main's own messages (luneri-host-supervisor.ts).
+  const asked = data as { type?: 'shutdown' | 'connect' } | (HostQuestion & { seq: number })
+  if (asked?.type === 'shutdown') return shutdown()
+  if (asked?.type === 'endTerminals') {
+    const { seq } = asked
+    void answerTo(asked).then((value) =>
+      process.parentPort.postMessage({ type: 'answer', seq, value }),
+    )
+    return
+  }
   const [port] = ports
   if (port) serve(port)
 })

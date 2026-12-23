@@ -29,6 +29,7 @@ export type LuneriBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  terminalMenu(selected: boolean): void
   theme(source: LuneriTheme): Promise<boolean>
   frame: {
     minimize(): void
@@ -141,6 +142,7 @@ export function createLuneriBridge(): LuneriBridge {
         if (typeof tag === 'string') listener(tag)
       })
     },
+    terminalMenu: (selected) => ipcRenderer.send(C.terminalMenu, selected === true),
     theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,
     frame: {
       minimize: () => ipcRenderer.send(C.minimize),

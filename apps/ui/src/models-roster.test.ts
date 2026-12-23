@@ -9,7 +9,8 @@ vi.mock('./agents', () => ({
   logoFor: () => '',
 }))
 
-const { modelById, startModel, usable } = await import('./models')
+const { loadRecent, modelById, rememberChatModel, rememberModel, startModel, usable } =
+  await import('./models')
 const { runs } = await import('./chat/outgoing')
 
 const account = (signedIn: boolean | null): Agent['accounts'][number] => ({
@@ -116,6 +117,21 @@ describe('the model a new box starts on', () => {
   it('is the one used last when its agent can run', () => {
     lastUsed('claude-code:sonnet')
     expect(startModel()).toBe('claude-code:sonnet')
+  })
+
+  it('stays the chat box’s own when a side chat or a schedule picks another', () => {
+    // Kept before the chat box's own was: the newest of the recent ones was it.
+    lastUsed('claude-code:sonnet')
+    rememberModel('codex:gpt-b')
+    expect(startModel()).toBe('claude-code:sonnet')
+    expect(loadRecent()[0]).toBe('codex:gpt-b')
+    rememberChatModel('claude-code:opus')
+    rememberModel('codex:gpt-b')
+    expect(startModel()).toBe('claude-code:opus')
+    // Nothing picked for a chat yet: the default, not the side chat's.
+    localStorage.clear()
+    rememberModel('codex:gpt-b')
+    expect(startModel()).toBe('codex:gpt-a')
   })
 
   it('is that agent’s default when the model used last is gone', () => {

@@ -6,7 +6,8 @@
  *
  * A first scan of a large history outlasts one request, so while any source still says
  * `scanning` the list is asked again by itself, one ask at a time, until none does; a source
- * that says `failed` is asked for again too, every RETRY_FAILED_MS, until it lists. When an
+ * that says `failed` is asked for again too, every RETRY_FAILED_MS, until it lists, and so is a
+ * list that could not be read at all (`failed` is said meanwhile, not `scanning`). When an
  * import finishes the list is read again, so what came in is marked as here.
  */
 import type {
@@ -81,7 +82,8 @@ export function createImportsService(deps: {
 
   const stateOf = (): ImportsState => ({
     known: scan !== undefined,
-    scanning: scan === undefined ? watching : scanning(),
+    // A read that failed is no search under way, whatever the list said before it.
+    scanning: !readFailed && (scan === undefined ? watching : scanning()),
     sources: (scan?.sources ?? []).map(sourceOf),
     chats: (scan?.chats ?? []).map(chatOf),
     folders: (scan?.folders ?? []).map((folder) => ({ ...folder })),
@@ -131,7 +133,7 @@ export function createImportsService(deps: {
         readFailed = true
         startFailed = false
         say()
-        if (again) settle()
+        settle()
       },
     )
   }
@@ -146,7 +148,8 @@ export function createImportsService(deps: {
     if (waiting) return
     // A source that failed to list is asked for again too, more slowly: left alone, a count
     // that leaves a tool out would stand until the list happened to be read again.
-    const wait = scanning() ? RESCAN_MS : failing() ? RETRY_FAILED_MS : undefined
+    const wait =
+      !readFailed && scanning() ? RESCAN_MS : readFailed || failing() ? RETRY_FAILED_MS : undefined
     if (wait === undefined) return
     waiting = true
     later(() => {
@@ -183,6 +186,8 @@ export function createImportsService(deps: {
         case 'imports.scan':
           failed = undefined
           startFailed = false
+          readFailed = false
+          say()
           read()
           return
         case 'imports.stop':

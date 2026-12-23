@@ -13,7 +13,13 @@ import { CODEX_UPDATES, codexInstallCommand } from '@harness/adapter-codex/updat
 import { CLAUDE_UPDATES, claudeInstallCommand } from '@harness/adapter-claude-code/updates'
 import { GROK_UPDATES, grokInstallCommand } from '@harness/adapter-grok/updates'
 import type { CliUpdateSource } from '@harness/proc/updates'
-import type { ProviderSetup, ProviderSourceShape, ProviderStatus } from '@harness/contracts'
+import type {
+  Capabilities,
+  ProviderId,
+  ProviderSetup,
+  ProviderSourceShape,
+  ProviderStatus,
+} from '@harness/contracts'
 import { refreshWindowsPath } from '@harness/proc/desktop-path'
 import { cliProbe, type CliVersionSnapshot } from './cli-probe.js'
 import { PROVIDER_COMMANDS } from './provider-commands.js'
@@ -64,6 +70,12 @@ type Probe = {
 const DIRECT_SOURCE: ProviderSourceShape = { agent: 'optional', connection: false, direct: true }
 /** One integration over many agents, so the agent is what the user talks to. */
 const ACP_SOURCE: ProviderSourceShape = { agent: 'required', connection: false, direct: false }
+
+/** What a provider's sessions can do, as its adapter declares it before one runs. */
+export function declaredCapabilities(provider: ProviderId): Capabilities | undefined {
+  if (provider === 'acp') return ACP_CAPABILITIES
+  return PROBES.find((entry) => entry.id === provider)?.capabilities
+}
 
 /**
  * The order here is the order `providers.list` reports, and the renderer

@@ -43,6 +43,15 @@ import {
 } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { AskedStep } from './AskedStep'
+import {
+  ENDING_WORD,
+  endings,
+  endingsOf,
+  fileText,
+  plainBreaks,
+  setEndings,
+  type LineEnding,
+} from './endings'
 import { findPanel } from './findPanel'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
@@ -50,6 +59,9 @@ import type { ChatItem, ChatSetup } from '@yolren/contracts'
 import { editSetup } from '../chat/editSetup'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
 import { fenced } from '../engine/chat/fenced'
+import type { FileView } from '../host'
+import { onHandedBack, takeAll, whenTaken } from '../features/answers/drafts'
+import { keepDraft } from '../features/drafts/kept'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
 import { baseName, relativeTo } from '../paths'
@@ -67,6 +79,9 @@ const readWrap = () => {
     return false
   }
 }
+const ENCODING_WORD = { 'windows-1252': 'Windows-1252' } as const
+/** How often what is typed is kept while it goes on: the most a crash of the window can take. */
+const KEEP_MS = 500
 const GOTO_CLOSE_MS = 100
 const FLASH_MS = 1100
 
@@ -231,14 +246,21 @@ function glideHeight(
 export type EditorAgent = {
   root: string
   save(): Promise<boolean>
-  reload(): Promise<string | null>
-  restore(text: string): Promise<boolean>
+  /** The file as the agent left it. It is in the editor now, unless something was typed there
+      meanwhile (`shown` false): then the user is asked. Null: it can't be read. */
+  reload(): Promise<{ text: string; shown: boolean } | null>
+  /** Puts back what was there before the agent, if the file is still as the agent left it. */
+  restore(before: string, left: string): Promise<'done' | 'changed' | 'failed'>
 }
 
 export type EditorHandle = {
   text(): string
   saved(text: string): void
   load(text: string): void
+  /** What is typed and not saved is kept now, not in a moment. */
+  keep(): void
+  /** What was typed and not saved is let go: it is not kept when the editor goes. */
+  drop(): void
   ask(): void
   focus(): void
 }
@@ -551,9 +573,12 @@ export default function CodeEditor({
   path,
   text,
   readOnly,
+  encoding,
   autoFocus: autoFocusIn,
   onDirty,
   onSave,
+  draft,
+  onKeep,
   agent,
   place,
 }: {
@@ -561,9 +586,16 @@ export default function CodeEditor({
   path: string
   text: string
   readOnly: boolean
+  /** What the file is written in, where that isn't UTF-8. */
+  encoding?: FileView['encoding']
   autoFocus?: boolean
   onDirty: (dirty: boolean) => void
   onSave: () => void
+  /** What was typed here before and not saved: shown over `text`, still to be saved. */
+  draft?: string | undefined
+  /** What is typed and not saved, every now and then and as the editor goes; null once it is
+      saved or taken back. */
+  onKeep?: (text: string | null) => void
   agent?: EditorAgent
   /** A line to show, as Go to line shows one (a file opened from a link in a chat). */
   place?: { line: number; col?: number } | undefined
@@ -571,7 +603,7 @@ export default function CodeEditor({
   const autoFocus = autoFocusIn ?? false
   const box = useRef<HTMLDivElement>(null)
   const [indent] = useState(() => detectIndent(text))
-  const [crlf] = useState(() => text.includes('\r\n'))
+  const [ending, setEnding] = useState<LineEnding>(() => endingsOf(text).usual)
   const [caret, setCaret] = useState<Caret>({ line: 1, col: 1, chars: 0, ranges: 1 })
   const [lineCount, setLineCount] = useState(() => text.split(/\r\n?|\n/).length)
   const [goto, setGoto] = useState<'open' | 'closing' | null>(null)
@@ -581,7 +613,21 @@ export default function CodeEditor({
   const [finding, setFinding] = useState(false)
   const wrapping = useRef(new Compartment())
   const saved = useRef<Text | null>(null)
-  const latest = useRef({ onDirty, onSave, closeAsk: () => {}, openGoto: () => {} })
+  const latest = useRef({ onDirty, onSave, onKeep, closeAsk: () => {}, openGoto: () => {} })
+  const keepTimer = useRef(0)
+  const kept = useRef(false)
+  const dropped = useRef(false)
+
+  const keep = () => {
+    clearTimeout(keepTimer.current)
+    keepTimer.current = 0
+    const editor = view.current
+    if (!editor || !saved.current || dropped.current) return
+    const clean = editor.state.doc.eq(saved.current)
+    if (clean && !kept.current) return
+    kept.current = !clean
+    latest.current.onKeep?.(clean ? null : fileText(editor.state))
+  }
   const [askEl] = useState(() => {
     const el = document.createElement('div')
     el.className = 'cm-yl-ask'
@@ -683,7 +729,7 @@ export default function CodeEditor({
   }
 
   useEffect(() => {
-    latest.current = { onDirty, onSave, closeAsk, openGoto }
+    latest.current = { onDirty, onSave, onKeep, closeAsk, openGoto }
   })
 
   const openAsk = (editor: EditorView) => {
@@ -724,7 +770,7 @@ export default function CodeEditor({
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           indentUnit.of(indent.tabs ? '\t' : ' '.repeat(indent.size)),
           EditorState.tabSize.of(indent.size),
-          crlf ? EditorState.lineSeparator.of('\r\n') : [],
+          endings.init(() => endingsOf(text)),
           flash,
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
@@ -778,9 +824,13 @@ export default function CodeEditor({
             indentWithTab,
           ]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && saved.current)
+            if (update.docChanged && saved.current) {
               latest.current.onDirty(!update.state.doc.eq(saved.current))
+              if (!keepTimer.current) keepTimer.current = window.setTimeout(keep, KEEP_MS)
+            }
             if (update.docChanged) setLineCount(update.state.doc.lines)
+            const usual = update.state.field(endings).usual
+            if (usual !== update.startState.field(endings).usual) setEnding(usual)
             if (searchPanelOpen(update.state) !== searchPanelOpen(update.startState))
               setFinding(searchPanelOpen(update.state))
             if (update.docChanged || update.selectionSet) {
@@ -812,6 +862,11 @@ export default function CodeEditor({
     })
     view.current = editor
     saved.current = editor.state.doc
+    if (draft !== undefined && !readOnly) {
+      kept.current = true
+      changeText(editor, draft)
+    }
+    window.addEventListener('pagehide', keep)
     if (autoFocus) editor.focus()
     const name = baseName(path)
     const found = LanguageDescription.matchFilename(languages, name)
@@ -835,6 +890,8 @@ export default function CodeEditor({
       clearTimeout(flashTimer.current)
       gliding.current?.()
       watch.disconnect()
+      window.removeEventListener('pagehide', keep)
+      if (keepTimer.current) keep()
       editor.destroy()
       view.current = null
     }
@@ -865,35 +922,26 @@ export default function CodeEditor({
   }
 
   useImperativeHandle(ref, () => ({
-    text: () => view.current?.state.doc.toString() ?? '',
+    text: () => (view.current ? fileText(view.current.state) : ''),
     saved(now) {
       const editor = view.current
       if (!editor) return
       const doc = editor.state.doc
-      saved.current = editor.state.sliceDoc() === now ? doc : Text.of(now.split(/\r\n?|\n/))
+      saved.current = fileText(editor.state) === now ? doc : Text.of(now.split(/\r\n?|\n/))
       latest.current.onDirty(!doc.eq(saved.current))
+      keep()
     },
     load(now) {
       const editor = view.current
       if (!editor) return
-      const was = editor.state.doc.toString()
-      if (was !== now) {
-        let head = 0
-        const most = Math.min(was.length, now.length)
-        while (head < most && was[head] === now[head]) head++
-        let tail = 0
-        while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail])
-          tail++
-        editor.dispatch({
-          changes: {
-            from: head,
-            to: was.length - tail,
-            insert: now.slice(head, now.length - tail),
-          },
-        })
-      }
+      changeText(editor, now)
       saved.current = editor.state.doc
       latest.current.onDirty(false)
+      keep()
+    },
+    keep,
+    drop() {
+      dropped.current = true
     },
     ask() {
       const editor = view.current
@@ -916,7 +964,7 @@ export default function CodeEditor({
             lines={lines}
             path={path}
             agent={agent}
-            text={() => view.current?.state.doc.toString() ?? ''}
+            text={() => (view.current ? fileText(view.current.state) : '')}
             dirty={() => {
               const editor = view.current
               return Boolean(editor && saved.current && !editor.state.doc.eq(saved.current))
@@ -974,18 +1022,35 @@ export default function CodeEditor({
           {indent.tabs ? `Tab size: ${indent.size}` : `Spaces: ${indent.size}`}
         </span>
         <span className="yl-status__text">{language}</span>
-        <span className="yl-status__text">{crlf ? 'CRLF' : 'LF'}</span>
+        <span className="yl-status__text">{ENDING_WORD[ending]}</span>
+        {encoding && <span className="yl-status__text">{ENCODING_WORD[encoding]}</span>}
         {readOnly && <span className="yl-status__text">Read only</span>}
       </div>
     </>
   )
 }
 
+/** Turns the document into another text of the file, by the part that differs. */
+function changeText(editor: EditorView, now: string) {
+  if (fileText(editor.state) === now) return
+  const was = editor.state.doc.toString()
+  const next = plainBreaks(now)
+  let head = 0
+  const most = Math.min(was.length, next.length)
+  while (head < most && was[head] === next[head]) head++
+  let tail = 0
+  while (tail < most - head && was[was.length - 1 - tail] === next[next.length - 1 - tail]) tail++
+  editor.dispatch({
+    changes: { from: head, to: was.length - tail, insert: next.slice(head, next.length - tail) },
+    effects: setEndings.of(endingsOf(now)),
+  })
+}
+
 const CHANGE_FLASH_MS = 1800
 
 function lightChange(editor: EditorView, before: string, after: string) {
-  const a = before.split('\n')
-  const b = after.split('\n')
+  const a = plainBreaks(before).split('\n')
+  const b = plainBreaks(after).split('\n')
   let top = 0
   while (top < a.length && top < b.length && a[top] === b[top]) top++
   let end = 0
@@ -1026,12 +1091,16 @@ function promptOf(file: string, where: string, said: string, lines: string) {
 type Ask = {
   text: string
   before: string
+  /** The file as the agent left it. */
+  after?: string
   state: 'working' | 'done' | 'same' | 'kept' | 'undone' | 'failed'
   reply?: string
   error?: string
 }
 
-function AskBox({
+/** The card an ask to an agent is written in, over the lines it is about. (Exported for the
+    tests.) */
+export function AskBox({
   lines,
   path,
   agent,
@@ -1066,6 +1135,8 @@ function AskBox({
   const asked = useRef(0)
   const morphing = useRef<(() => void) | null>(null)
   const finished = useRef(0)
+  // The ask that went last, to put back should it not be sent.
+  const sent = useRef<Ask | null>(null)
   const one = lines.first === lines.last
   const where = one ? `line ${lines.first}` : `lines ${lines.first}–${lines.last}`
   const summary = useSummary(chat)
@@ -1083,6 +1154,33 @@ function AskBox({
 
   useEffect(() => {
     if (chat) openChat(chat)
+  }, [chat])
+
+  // An ask that wasn't sent never gets a turn, and would work on forever: it goes, its words
+  // are in the field again and why is said under the asks before it.
+  useEffect(() => {
+    if (!chat) return
+    const take = () => {
+      const back = [...takeAll(`inline:${chat}`), ...takeAll(chat)].at(-1)
+      const ask = sent.current
+      if (!back || !ask) return
+      sent.current = null
+      // Its prompt was kept as a draft of a box this chat hasn't got.
+      keepDraft(chat, '')
+      setAsks((all) => all.filter((one) => one !== ask))
+      setDraft((typed) => typed || ask.text)
+      setProblem(back.why)
+      if (back.item)
+        whenTaken(back.item, () => {
+          setAsks((all) => [...all, ask])
+          setDraft((typed) => (typed === ask.text ? '' : typed))
+          setProblem('')
+        })
+      // It was never started: the next ask starts another.
+      if (back.gone) setChat(null)
+    }
+    take()
+    return onHandedBack(take)
   }, [chat])
 
   useEffect(() => {
@@ -1112,9 +1210,9 @@ function AskBox({
     void (agent?.reload() ?? Promise.resolve(null)).then((after) => {
       if (after === null)
         return settle({ state: 'failed', reply, error: 'Couldn’t read the file again.' })
-      if (after === ask.before) return settle({ state: 'same', reply })
-      onChanged(ask.before, after)
-      settle({ state: 'done', reply })
+      if (after.text === ask.before) return settle({ state: 'same', reply })
+      if (after.shown) onChanged(ask.before, after.text)
+      settle({ state: 'done', reply, after: after.text })
     })
   })
 
@@ -1173,7 +1271,7 @@ function AskBox({
     setProblem('')
     const before = text()
     const file = relativeTo(path, agent.root)
-    const now = before
+    const now = plainBreaks(before)
       .split('\n')
       .slice(lines.first - 1, lines.last)
       .join('\n')
@@ -1183,9 +1281,11 @@ function AskBox({
       ? sendMessage(chat, [{ text: words }], setup.current)
       : sendMessage(null, [{ text: words }], setup.current, agent.root, undefined, 'inline')
     setChat(id)
+    const ask: Ask = { text: said, before, state: 'working' }
+    sent.current = ask
     setAsks((all) => [
-      ...all.map((ask) => (ask.state === 'done' ? { ...ask, state: 'kept' as const } : ask)),
-      { text: said, before, state: 'working' },
+      ...all.map((one) => (one.state === 'done' ? { ...one, state: 'kept' as const } : one)),
+      ask,
     ])
     setDraft('')
   }
@@ -1193,14 +1293,15 @@ function AskBox({
   const undo = async (at: number) => {
     const ask = asks[at]
     if (!ask || !agent) return
-    const ok = await agent.restore(ask.before)
+    const put = await agent.restore(ask.before, ask.after ?? '')
+    if (put === 'changed') return setProblem('The file was changed since, so it stays as it is.')
     setAsks((all) =>
       all.map((one, i) =>
         i === at
           ? {
               ...one,
-              state: ok ? 'undone' : 'failed',
-              ...(ok ? {} : { error: 'Couldn’t put it back.' }),
+              state: put === 'done' ? 'undone' : 'failed',
+              ...(put === 'done' ? {} : { error: 'Couldn’t put it back.' }),
             }
           : one,
       ),

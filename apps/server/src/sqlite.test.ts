@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
+import { DatabaseSync, isDiskFull, isStorageFailure } from './sqlite.js'
 
 describe('SQLite startup', () => {
   it('loads SQLite quietly, restores the warning handler, and keeps other warnings visible', () => {
@@ -34,5 +35,32 @@ describe('SQLite startup', () => {
     expect(result.stderr).not.toContain('SQLite is an experimental feature')
     expect(result.stderr).toContain('ExperimentalWarning: Other experimental feature')
     expect(result.stderr).toContain('Warning: Other warning')
+  })
+})
+
+describe('SQLite failures', () => {
+  const failure = (run: () => void): unknown => {
+    try {
+      run()
+    } catch (error) {
+      return error
+    }
+    throw new Error('nothing failed')
+  }
+
+  it('tells a full disk from a statement the database refuses', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec('CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT NOT NULL)')
+      const refused = failure(() => db.exec('INSERT INTO note (text) VALUES (NULL)'))
+      expect([isStorageFailure(refused), isDiskFull(refused)]).toEqual([false, false])
+
+      db.exec('PRAGMA max_page_count = 2')
+      const full = failure(() => db.exec('INSERT INTO note (text) VALUES (zeroblob(100000))'))
+      expect([isStorageFailure(full), isDiskFull(full)]).toEqual([true, true])
+    } finally {
+      db.close()
+    }
+    expect(isStorageFailure(new Error('database or disk is full'))).toBe(false)
   })
 })

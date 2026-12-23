@@ -142,6 +142,35 @@ describe('the imports half of the engine', () => {
     expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.scan', 'chatImport.scan'])
   })
 
+  it('says a list that could not be read is no search any more, and asks again by itself', async () => {
+    let broken = true
+    const t = setup(() => {
+      if (broken) throw new Error('The server is busy.')
+      return { sources: [], chats: [chat('a', '/w')], folders: [folder('/w')] }
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    expect(t.last()).toMatchObject({
+      known: false,
+      scanning: false,
+      failed: 'The server is busy.',
+    })
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS])
+    // Try again: looking until the answer is in.
+    t.imports.handle({ type: 'imports.scan' })
+    await Promise.resolve()
+    expect(t.last()).toMatchObject({ known: false, scanning: true })
+    expect(t.last().failed).toBeUndefined()
+    await settle()
+    expect(t.last().failed).toBe('The server is busy.')
+    broken = false
+    t.timers.shift()!.run()
+    await settle()
+    expect(t.last()).toMatchObject({ known: true, scanning: false })
+    expect(t.last().failed).toBeUndefined()
+    expect(t.timers).toEqual([])
+  })
+
   it('starts an import, follows its progress, names what failed and reads the list again', async () => {
     let imported = false
     const t = setup((method) => {

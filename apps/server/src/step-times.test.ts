@@ -32,6 +32,16 @@ describe('how long a step took', () => {
     expect(took(chat.timed('a', step('s2', 'failed')))).toBe(100)
   })
 
+  it('stays the same for an event that comes again because it could not be saved', () => {
+    const chat = times()
+    chat.timed('a', step('s1', 'started'))
+    now += 2_000
+    const end = step('s1', 'completed')
+    chat.timed('a', end)
+    now += 60_000
+    expect(took(chat.timed('a', end))).toBe(2_000)
+  })
+
   it('leaves out what the chat waited for the user', () => {
     const chat = times()
     chat.timed('a', step('s1', 'started'))

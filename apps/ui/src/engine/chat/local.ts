@@ -9,6 +9,9 @@
  * - Unread marks you set yourself ("mark as unread"), and chats that finished while they
  *   weren't looked at: the server counts a chat read whenever its history is read, which the
  *   engine also does for chats nobody is looking at.
+ *
+ * The app's other windows (a popped-out side chat) keep theirs in the same place: each change
+ * is made to what is stored now, never to what this window read when it opened.
  */
 import type { ChatKind } from '@yolren/contracts'
 import type { Kept } from '../core/types'
@@ -16,8 +19,11 @@ import type { Kept } from '../core/types'
 const ALIASES = 'tastecode.ui.chatAliases'
 const KINDS = 'tastecode.ui.chatKinds'
 const UNREAD = 'tastecode.ui.unread'
-/** The most kept of each: the newest stay. */
-const MOST = 500
+export const LOCAL_KEYS: ReadonlySet<string> = new Set([ALIASES, KINDS, UNREAD])
+/** The most unread marks kept: the newest stay. Aliases and kinds have no limit, they go only
+    with their chat: without its alias an old chat's tab, draft and place in the list would
+    belong to no chat, and without its kind a side chat would show up in the list. */
+const MOST_UNREAD = 500
 
 function read<T>(kept: Kept, key: string, ok: (value: unknown) => value is T): T[] {
   try {
@@ -65,31 +71,44 @@ export function createLocal(kept: Kept): Local {
   }
   load()
 
-  const save = (key: string, list: unknown[]) =>
-    kept.setItem(key, JSON.stringify(list.slice(-MOST)))
+  /** The storage took no write of ours (full, or off): what this window holds is all there is. */
+  let refused = false
+  const reload = () => {
+    if (!refused) load()
+  }
+  const save = (key: string, list: unknown[]) => {
+    const text = JSON.stringify(list)
+    kept.setItem(key, text)
+    refused = kept.getItem(key) !== text
+  }
+  const saveUnread = () => save(UNREAD, [...unread].slice(-MOST_UNREAD))
 
   return {
     uiId: (threadId) => toUi.get(threadId) ?? threadId,
     aliased: (uiId) => toThread.get(uiId),
     alias(uiId, threadId) {
       if (uiId === threadId) return
+      reload()
       toThread.set(uiId, threadId)
       toUi.set(threadId, uiId)
       save(ALIASES, [...toThread])
     },
     kind: (threadId) => kinds.get(threadId),
     setKind(threadId, kind) {
+      reload()
       kinds.set(threadId, kind)
       save(KINDS, [...kinds])
     },
     unread: (threadId) => unread.has(threadId),
     setUnread(threadId, on) {
+      reload()
       if (unread.has(threadId) === on) return
       if (on) unread.add(threadId)
       else unread.delete(threadId)
-      save(UNREAD, [...unread])
+      saveUnread()
     },
     forget(threadId) {
+      reload()
       const ui = toUi.get(threadId)
       if (ui !== undefined) {
         toUi.delete(threadId)
@@ -97,8 +116,8 @@ export function createLocal(kept: Kept): Local {
         save(ALIASES, [...toThread])
       }
       if (kinds.delete(threadId)) save(KINDS, [...kinds])
-      if (unread.delete(threadId)) save(UNREAD, [...unread])
+      if (unread.delete(threadId)) saveUnread()
     },
-    reload: load,
+    reload,
   }
 }

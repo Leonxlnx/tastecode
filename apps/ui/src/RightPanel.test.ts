@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadPages, savePages, withPanel } from './PageTabs'
-import { panelTools } from './RightPanel'
+import { agentTab, linkTab, panelTools, type TabId } from './RightPanel'
+import type { BrowserHolds } from './panel/AgentBrowser'
 
 describe('the right panel tools', () => {
   afterEach(() => localStorage.clear())
@@ -43,5 +44,36 @@ describe('the right panel tools', () => {
     const back = loadPages()
     expect(back.tabs[0]!.panel?.tabs).toEqual(tabs)
     expect(back.tabs[0]!.panel?.pane).toBe('files')
+  })
+})
+
+describe('the Browser a page opens in', () => {
+  const holding = (has: Partial<Record<TabId, BrowserHolds>>) => (tab: TabId) =>
+    has[tab] ?? 'nothing'
+
+  it('is one of the agent’s own, never the one with the user’s page', () => {
+    const tabs: TabId[] = ['files', 'browser']
+    expect(agentTab(tabs, 'browser', true, holding({ browser: 'user' }))).toBe('browser:2')
+    expect(agentTab([...tabs, 'browser:2'], 'browser', true, holding({ browser: 'user' }))).toBe(
+      'browser:2',
+    )
+    expect(agentTab(tabs, 'files', true, holding({}))).toBe('browser')
+    expect(agentTab([], null, true, holding({}))).toBe('browser')
+  })
+
+  it('stays the agent’s for the rest of its commands, which open nothing by themselves', () => {
+    const tabs: TabId[] = ['browser', 'browser:2', 'browser:3']
+    const has = holding({ browser: 'user', 'browser:2': 'agent' })
+    expect(agentTab(tabs, 'browser', true, has)).toBe('browser:2')
+    expect(agentTab(tabs, 'browser', false, has)).toBe('browser:2')
+    expect(agentTab(tabs, 'browser', false, holding({ browser: 'user' }))).toBeNull()
+  })
+
+  it('is, for a chat’s link, the first one that isn’t the agent’s', () => {
+    const tabs: TabId[] = ['browser', 'browser:2']
+    expect(linkTab(tabs, holding({ browser: 'user' }))).toBe('browser')
+    expect(linkTab(tabs, holding({ browser: 'agent' }))).toBe('browser:2')
+    expect(linkTab(['browser'], holding({ browser: 'agent' }))).toBe('browser:2')
+    expect(linkTab([], holding({}))).toBe('browser')
   })
 })

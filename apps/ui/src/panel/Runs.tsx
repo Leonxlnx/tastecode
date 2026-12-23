@@ -2,7 +2,8 @@
  * The right panel's Runs: the groups of parallel runs started in this folder (`/parallel` in
  * the chat box), newest first. Each run is a row in the Background tasks' pattern: where it
  * stands, what it changed (open the row for the files), Open brings its chat up in a tab, and
- * Keep takes its changes into the chat the prompt came from and removes every run's checkout.
+ * Keep takes its changes into the chat the prompt came from and removes every run's checkout,
+ * which closes the runs' chats: Open is there only for a chat that still is in the chat list.
  * Stop all stops the runs that still work.
  */
 import { useEffect, useState } from 'react'
@@ -250,6 +251,7 @@ function RunRow({
   onKeep: () => void
 }) {
   const name = `Run ${run.number}`
+  const listed = useSummary(run.chat ?? null) !== null
   const what = useModelName(run.model) ?? run.provider
   // A kept run's changes are in the chat's folder now; its removed checkout has none to count.
   const changes = kept ? undefined : changeWords(run)
@@ -299,7 +301,7 @@ function RunRow({
           </span>
         </button>
         <span className="yl-prun__acts">
-          {run.chat && (
+          {listed && (
             <button
               className="yl-textbtn"
               aria-label={`Open ${name}`}

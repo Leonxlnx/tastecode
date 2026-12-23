@@ -3,7 +3,8 @@
  * of every source with its accounts, sign-ins, limits, models, efforts and permission modes,
  * sent as `agents.state` whenever any of it changes. Sign-in runs the provider's own flow:
  * an in-app OAuth page (`auth.startLogin`) or its CLI in a server-side terminal
- * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
+ * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened unless
+ * that CLI opens its page itself.
  */
 import { RESET_REREAD, resetRereadDue, type ResetReread, type ResetWatch } from './reset-reread'
 import type { Agent, SignInTerminal } from '@yolren/contracts'
@@ -101,6 +102,9 @@ export function createAgentsService(deps: {
   const auth = new Map<string, AuthRead>()
   const signing = new Map<string, SigningIn>()
   const problems = new Map<string, Problem>()
+  /** The providers with a new account on its way, and why the last one could not be added. */
+  const adding = new Set<ProviderId>()
+  const addProblems = new Map<ProviderId, string>()
   const limits = new Map<string, { source: LimitSource; readAt: number }>()
   /** The accounts spending a limit reset now, by `accountKey`: one at a time each. */
   const resetting = new Set<string>()
@@ -151,6 +155,7 @@ export function createAgentsService(deps: {
         signing,
         terminals: terminals(),
         problems,
+        addProblems,
         limits,
         resetting,
         resetTerminals: resetTerminals(),
@@ -264,7 +269,11 @@ export function createAgentsService(deps: {
   }
 
   /** Limits belong to a provider's accounts, not to the agents reached through it. */
-  async function readLimits(source: Source, account: string, intent: 'background' | 'refresh') {
+  async function readLimits(
+    source: Source,
+    account: string,
+    intent: 'background' | 'visible' | 'refresh',
+  ) {
     if (extra.detail(source.id)?.kind !== 'provider') return
     const provider = source.ref.provider
     const key = limitKey(provider, account)
@@ -346,11 +355,16 @@ export function createAgentsService(deps: {
       say()
       return
     }
-    // The provider's CLI signs in, in a terminal on the server; its first link is opened.
+    // The provider's CLI signs in, in a terminal on the server; its first link is opened. One
+    // that opens its page itself has the link only kept, or one press made two browser tabs.
     signing.set(key, { phase: 'starting', cli: true })
     say()
     try {
-      await beginLogin(connection.transport, target(source, account), openUrl)
+      await beginLogin(
+        connection.transport,
+        target(source, account),
+        setup.loginOpensBrowser === true ? () => undefined : openUrl,
+      )
     } catch (error) {
       signing.delete(key)
       fail(key, message(error))
@@ -610,14 +624,25 @@ export function createAgentsService(deps: {
         if (incoming.now) {
           // Asked for by hand: what an earlier action said is read, so the rows start afresh.
           for (const [key, problem] of problems) if (!problem.signIn) problems.delete(key)
+          addProblems.clear()
           void extra.refresh().then(() => readAll(true, 'refresh'))
         } else readAll(false, 'background')
         return
+      case 'agents.readLimits': {
+        const found = find(incoming.agent, incoming.account)
+        if (found) void readLimits(found.source, found.account, 'visible')
+        return
+      }
       case 'agents.add': {
         const found = find(incoming.agent)
         if (!found || extra.detail(found.source.id)?.kind !== 'provider') return
         if (found.source.capabilities?.multipleAccounts !== true) return
         const provider: ProviderId = found.source.ref.provider
+        // A second press while the first is on its way would ask for the same label, or add
+        // an account nobody wanted.
+        if (adding.has(provider)) return
+        adding.add(provider)
+        if (addProblems.delete(provider)) say()
         const taken = extra.accounts(provider).map((account) => account.label)
         void connection
           .request('accounts.create', {
@@ -627,11 +652,14 @@ export function createAgentsService(deps: {
           })
           .then(async ({ account }) => {
             await extra.refreshAccounts()
+            adding.delete(provider)
             say()
             await signIn(found.source, account.id)
           })
           .catch((error: unknown) => {
-            fail(found.key, message(error))
+            // Of no account: said where accounts are added.
+            adding.delete(provider)
+            addProblems.set(provider, message(error))
             say()
           })
         return

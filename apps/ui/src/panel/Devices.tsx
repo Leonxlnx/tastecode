@@ -47,7 +47,7 @@ export function DevicesPane({ active }: PaneProps) {
   }, [opened])
 
   const running = devices.devices.filter((device) => device.running).length
-  const reading = devices.busy?.action === 'read'
+  const reading = devices.busy?.includes('read') ?? false
 
   return (
     <>
@@ -133,13 +133,13 @@ function Body({
   return (
     <div className="f-browser-devices" ref={list}>
       {sorted.map((device) => (
-        <DeviceRow key={device.id} device={device} devices={devices} first={device.id === opened} />
+        <DeviceRow key={device.id} device={device} first={device.id === opened} />
       ))}
       <button
         className="f-browser-devices__agents yl-hov"
         role="switch"
         aria-checked={devices.agents}
-        disabled={devices.busy?.action === 'agents'}
+        disabled={devices.busy?.includes('agents')}
         onClick={() => letAgentsUseDevices(!devices.agents)}
       >
         <span className="f-browser-devices__words">
@@ -155,7 +155,7 @@ function Body({
           {ios.reason ?? 'The iOS Simulator needs a Mac with Xcode.'}
         </p>
       )}
-      {devices.failed && devices.failed.action !== 'start' && devices.failed.action !== 'stop' && (
+      {devices.failed && (
         <p className="f-browser-devices__error" role="alert">
           {devices.failed.error}
         </p>
@@ -164,21 +164,12 @@ function Body({
   )
 }
 
-function DeviceRow({
-  device,
-  devices,
-  first,
-}: {
-  device: Device
-  devices: DevicesState
-  first: boolean
-}) {
-  const busy = devices.busy?.device === device.id ? devices.busy.action : null
-  const failed = devices.failed?.device === device.id ? devices.failed.error : null
+function DeviceRow({ device, first }: { device: Device; first: boolean }) {
+  const { doing, failed } = device
   const state =
-    busy === 'start'
+    doing === 'start'
       ? 'Starting…'
-      : busy === 'stop'
+      : doing === 'stop'
         ? 'Shutting down…'
         : device.running
           ? 'Running'
@@ -192,7 +183,7 @@ function DeviceRow({
     >
       <div className="f-browser-device__row">
         <span className="yl-row__icon f-browser-device__icon">
-          {busy ? <RunningIcon kind="chase" /> : <SimulatorIcon />}
+          {doing ? <RunningIcon kind="chase" /> : <SimulatorIcon />}
         </span>
         <span className="f-browser-device__text">
           <span className="f-browser-device__name">{device.name}</span>
@@ -207,7 +198,7 @@ function DeviceRow({
         </span>
         <button
           className="yl-textbtn f-browser-device__go"
-          disabled={busy !== null}
+          disabled={doing !== undefined}
           onClick={() => (device.running ? stopDevice(device.id) : startDevice(device.id))}
         >
           {device.running ? 'Shut down' : 'Start'}

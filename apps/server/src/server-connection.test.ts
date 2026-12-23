@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
@@ -70,6 +71,10 @@ const state = vi.hoisted(() => ({
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
   usageHistoryCalls: [] as unknown[][],
   earlierChanges: new Map<string, unknown>(),
+  /** Where the server is told its database is. */
+  location: ':memory:',
+  /** What the messages of a chat attached. */
+  attached: new Map<string, string[]>(),
   accountsRoot: '',
   accountsChanged: (_provider: string) => {},
   credentials: new Map<string, string>(),
@@ -93,7 +98,7 @@ const state = vi.hoisted(() => ({
 const temporary: string[] = []
 
 // Exercise the real listener without opening user data or starting providers.
-vi.mock('./data-location.js', () => ({ storeLocation: () => ':memory:' }))
+vi.mock('./data-location.js', () => ({ storeLocation: () => state.location }))
 vi.mock('./data-lease.js', () => ({ acquireDataLease: () => () => undefined }))
 // The phone link key belongs in the system keychain, never in a test run's.
 vi.mock('./credentials.js', () => ({
@@ -227,6 +232,12 @@ vi.mock('./store.js', () => ({
     }
     renameThread(threadId: string) {
       state.renamed.push(threadId)
+    }
+    threadAttachments(threadId: string) {
+      return state.attached.get(threadId) ?? []
+    }
+    unnamedAttachments(files: string[]) {
+      return files
     }
     beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
       state.threads.delete(threadId)
@@ -1646,6 +1657,42 @@ describe('attached images', () => {
       client.terminate()
     }
   }
+
+  it('keeps a picture beside the database, and removes it with its chat', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'kept-'))
+    state.location = path.join(directory, 'tastecode.db')
+    const client = async (port: number, method: string, params: unknown) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}`)
+      try {
+        await once(socket, 'message')
+        const reply = once(socket, 'message')
+        socket.send(JSON.stringify({ id: 'ask', method, params }))
+        const [message] = await reply
+        return JSON.parse(String(message)) as { result?: { path?: string } }
+      } finally {
+        socket.terminate()
+      }
+    }
+    try {
+      const { port } = await listen()
+      const data = Buffer.from('png bytes').toString('base64')
+      const saved = await client(port, 'attachments.saveImage', { mimeType: 'image/png', data })
+      const file = saved.result!.path!
+      expect(path.dirname(file)).toBe(path.join(directory, 'attachments'))
+      expect(existsSync(file)).toBe(true)
+
+      state.threads.set('t', { projectPath: '/project', provider: 'codex' })
+      state.attached.set('t', [file])
+      expect(await client(port, 'thread.delete', { threadId: 't' })).toMatchObject({ result: {} })
+      expect(existsSync(file)).toBe(false)
+    } finally {
+      state.location = ':memory:'
+      state.attached.clear()
+      await running?.close()
+      running = undefined
+      await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
 
   it('reads an image the chat attached and nothing else', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'attached-'))

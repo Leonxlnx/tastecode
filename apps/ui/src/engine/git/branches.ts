@@ -72,7 +72,13 @@ export function createWorkspaceService(deps: {
     if (!threadId) return emit({ type: 'checkout.state', id, isolated: false, uncommitted: false })
     try {
       const work = await request('thread.unsavedWork', { threadId })
-      emit({ type: 'checkout.state', id, isolated: work.isolated, uncommitted: work.uncommitted })
+      emit({
+        type: 'checkout.state',
+        id,
+        isolated: work.isolated,
+        uncommitted: work.uncommitted,
+        ...(work.unchecked ? { unchecked: true } : {}),
+      })
     } catch (error) {
       emit({
         type: 'checkout.state',

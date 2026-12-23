@@ -157,6 +157,10 @@ export function useNow(every = 30_000) {
 }
 
 export const refreshAgents = () => send({ type: 'agents.refresh', now: true })
+/** Reads one account's limits for a view that shows them. Light: only that account, and the
+    server answers with what it has just read. */
+export const readLimits = (agent: AgentId, account: string) =>
+  send({ type: 'agents.readLimits', agent, account })
 export const addAccount = (agent: AgentId) => send({ type: 'agents.add', agent })
 export const removeAccount = (agent: AgentId, account: string) =>
   send({ type: 'agents.remove', agent, account })
@@ -245,6 +249,22 @@ export function nameOf(agent: Agent, account: AgentAccount) {
   return place > 1 ? `${plain} ${place}` : plain
 }
 
+/** An account's name where there is little room: an address goes without its "@…", unless
+    another signed-in account of the agent with another address would then read the same. A
+    name the user gave is never cut. */
+export function shortNameOf(agent: Agent, account: AgentAccount) {
+  const name = nameOf(agent, account)
+  if (account.label || !account.email) return name
+  const cut = (address: string) => address.replace(/@.*$/, '')
+  const short = cut(name)
+  const taken = agent.accounts.some((one) => {
+    if (one.id === account.id || !one.signedIn) return false
+    const other = nameOf(agent, one)
+    return other !== name && (one.label ? other : cut(other)).toLowerCase() === short.toLowerCase()
+  })
+  return taken ? name : short
+}
+
 /**
  * A limit's name as a sentence has it: "5-hour limit", "session limit", "weekly limit". The
  * server's labels differ by agent ("5 hours", "Session", "Weekly limit"), so one that has no
@@ -267,11 +287,29 @@ export function tightest(account: AgentAccount): AgentLimit | undefined {
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const day = new Intl.DateTimeFormat(undefined, { weekday: 'long' })
+const dated = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+/** From this many days ahead a weekday alone reads as this week's, so the date is said. */
+const WEEKDAY_DAYS = 6
+
+/** The calendar days from `now` to `date`, whatever the clocks did in between. */
+function daysAhead(date: Date, now: number) {
+  const from = new Date(now)
+  const midnight = (one: Date) => Date.UTC(one.getFullYear(), one.getMonth(), one.getDate())
+  return (midnight(date) - midnight(from)) / 86_400_000
+}
 
 export function when(at: number, now = Date.now()) {
   const date = new Date(Math.round(at / 60_000) * 60_000)
-  const sameDay = new Date(now).toDateString() === date.toDateString()
-  return sameDay ? clock.format(date) : `${day.format(date)} ${clock.format(date)}`
+  const days = daysAhead(date, now)
+  if (days === 0) return clock.format(date)
+  if (days >= WEEKDAY_DAYS) return dated.format(date)
+  return `${day.format(date)} ${clock.format(date)}`
 }
 
 export function resets(at: number | undefined, now = Date.now()) {

@@ -27,7 +27,7 @@ import { ChoiceMenu } from '../../ChoiceMenu'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { possessive } from '../../possessive'
 import { ProviderLogo } from '../../ProviderLogo'
-import { scanImports, startImport, stopImport, useImports } from './imports'
+import { scanImports, startImport, stillLooking, stopImport, useImports } from './imports'
 import {
   dayOf,
   firstBelow,
@@ -277,8 +277,8 @@ export function ImportPicker({
   // Per source, once its listing is in: a source that could not be read at first and lists
   // later gets the preset too.
   const seeded = useRef<ReadonlySet<string>>(new Set())
-  const looking = !imports.known || imports.scanning
-  if (!looking) {
+  const looking = stillLooking(imports)
+  if (!looking && imports.known) {
     const fresh = groups.filter(
       (agent) => agent.source.state === 'ready' && !seeded.current.has(agent.source.id),
     )
@@ -710,7 +710,7 @@ export function ImportPicker({
           <RunningIcon kind="chase" /> Looking for chats
         </p>
       ) : (
-        nothing && <p className="yl-ip__empty">{nothing}</p>
+        nothing && imports.known && <p className="yl-ip__empty">{nothing}</p>
       )}
 
       {empty.length > 0 && shownLines.length > 0 && !busy && (
@@ -727,6 +727,13 @@ export function ImportPicker({
         </p>
       )}
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      {imports.failed && !imports.known && !looking && (
+        <div className="yl-ip__foot">
+          <button className="yl-set__btn" onClick={scanImports}>
+            Try again
+          </button>
+        </div>
+      )}
       {finished && finished.failed > 0 && (
         <p className="yl-set__note yl-set__note--error">
           {plural(finished.failed, 'chat')} could not be read

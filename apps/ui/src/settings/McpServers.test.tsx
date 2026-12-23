@@ -12,10 +12,17 @@ vi.mock('../host', () => ({
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 
-const shown = vi.hoisted(() => ({ state: null as AgentMcpState | null }))
+const shown = vi.hoisted(() => ({
+  state: null as AgentMcpState | null,
+  asked: [] as string[],
+}))
 vi.mock('../features/mcp/store', async (original) => ({
   ...(await original<object>()),
   useAgentMcp: () => shown.state,
+  serverDo: async (_agent: string, _cwd: string, _server: string, action: string) => {
+    shown.asked.push(action)
+    return { ok: true }
+  },
   watchMcp: () => {},
   unwatchMcp: () => {},
 }))
@@ -89,6 +96,40 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(
       [...line.querySelectorAll(':scope > button.yl-set__btn')].map((b) => b.textContent),
     ).toEqual(['Cancel'])
+  })
+
+  it('says before "Sign in again" that the sign-in it has may end', async () => {
+    shown.asked = []
+    shown.state = {
+      ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+      servers: [
+        {
+          id: 'docs',
+          name: 'docs',
+          from: 'agent',
+          on: true,
+          state: 'ready',
+          auth: 'signedIn',
+          tools: [],
+          resources: 0,
+          templates: 0,
+          can: { signIn: true },
+        },
+      ],
+    } as unknown as AgentMcpState
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    const press = async (label: string) => {
+      const found = [...page.querySelectorAll('button')].find((b) => b.textContent === label)!
+      await act(async () => found.click())
+    }
+    await press('Sign in again')
+    expect(shown.asked).toEqual([])
+    expect(page.textContent).toContain('The sign-in it has now may end, also if you cancel.')
+    await press('Keep it')
+    expect(page.textContent).not.toContain('may end')
+    await press('Sign in again')
+    await press('Sign in again')
+    expect(shown.asked).toEqual(['signIn'])
   })
 
   it('asks for a project first when there is none, not to pick one in the sidebar', () => {

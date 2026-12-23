@@ -42,7 +42,7 @@ const UP = 'M4 10l4-4 4 4'
 const DOWN = 'M4 6l4 4 4-4'
 const CLOSE = 'M4.5 4.5l7 7m0-7l-7 7'
 
-function button(label: string, content: Node | string, className = 'yl-find__btn') {
+function button(label: string, content: Node | string, className = 'yl-edfind__btn') {
   const b = document.createElement('button')
   b.type = 'button'
   b.className = className
@@ -54,7 +54,7 @@ function button(label: string, content: Node | string, className = 'yl-find__btn
 
 function field(placeholder: string, main = false) {
   const input = document.createElement('input')
-  input.className = 'yl-find__field'
+  input.className = 'yl-edfind__field'
   input.placeholder = placeholder
   input.setAttribute('aria-label', placeholder)
   input.spellcheck = false
@@ -74,16 +74,16 @@ function countMatches(view: EditorView, query: SearchQuery): string {
 
 export function findPanel(view: EditorView): Panel {
   const dom = document.createElement('div')
-  dom.className = 'yl-find'
+  dom.className = 'yl-edfind'
   const top = document.createElement('div')
-  top.className = 'yl-find__row'
+  top.className = 'yl-edfind__row'
   const find = field('Find', true)
   const count = document.createElement('span')
-  count.className = 'yl-find__count'
+  count.className = 'yl-edfind__count'
   const previous = button('Previous match (Shift Enter)', icon(UP))
   const next = button('Next match (Enter)', icon(DOWN))
   const toggle = (label: string, text: string) => {
-    const b = button(label, text, 'yl-find__toggle')
+    const b = button(label, text, 'yl-edfind__toggle')
     b.setAttribute('aria-pressed', 'false')
     return b
   }
@@ -91,7 +91,7 @@ export function findPanel(view: EditorView): Panel {
   const wordToggle = toggle('Whole word', 'ab')
   const patternToggle = toggle('Regular expression', '.*')
   const replaceToggle = toggle('Replace', 'Replace')
-  replaceToggle.classList.add('yl-find__more')
+  replaceToggle.classList.add('yl-edfind__more')
   const close = button('Close (Esc)', icon(CLOSE))
   top.append(
     find,
@@ -106,11 +106,11 @@ export function findPanel(view: EditorView): Panel {
   )
 
   const bottom = document.createElement('div')
-  bottom.className = 'yl-find__row'
+  bottom.className = 'yl-edfind__row'
   bottom.hidden = true
   const replace = field('Replace with')
-  const one = button('Replace this match', 'Replace', 'yl-find__action')
-  const all = button('Replace every match', 'All', 'yl-find__action')
+  const one = button('Replace this match', 'Replace', 'yl-edfind__action')
+  const all = button('Replace every match', 'All', 'yl-edfind__action')
   bottom.append(replace, one, all)
   dom.append(top, bottom)
 

@@ -13,7 +13,7 @@ type ServerTask = ResultOf<'backgroundTasks.list'>['tasks'][number]
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 export function createTasksService(deps: {
-  connection: Pick<Connection, 'request' | 'on'>
+  connection: Pick<Connection, 'request' | 'on' | 'onResync'>
   projects: Pick<ProjectsStore, 'session' | 'subscribe'>
   emit: Emit
 }) {
@@ -53,11 +53,18 @@ export function createTasksService(deps: {
     try {
       tasks = (await connection.request('backgroundTasks.list', {})).tasks
     } catch {
-      // An older server has no background tasks to list.
-      tasks = []
+      // An older server has none to list; on a lost connection the ones known still stand.
     }
     tell()
   }
+
+  // What ended or began while the connection was down was pushed to nobody, and a server
+  // that started again knows none of them.
+  connection.onResync(() => {
+    if (!watching) return
+    told = ''
+    void read()
+  })
 
   return {
     handle(ask: TasksClientMessage): void {
@@ -69,7 +76,8 @@ export function createTasksService(deps: {
       }
       const { threadId, taskId } = ask
       connection.request('backgroundTasks.stop', { threadId, taskId }).then(
-        () => {},
+        // The list says whether it ended: a task the server no longer knew is off it.
+        () => void read(),
         (cause: unknown) =>
           emit({ type: 'tasks.stopFailed', threadId, taskId, error: message(cause) }),
       )

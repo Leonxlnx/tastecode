@@ -38,9 +38,13 @@ async function thumbOf(file: File): Promise<string | undefined> {
 }
 
 /** Attached files that could not be read as the message was sent: deleted, renamed or saved
-    again since they were attached. Nothing of the message has gone. */
+    again since they were attached. Nothing of the message has gone; `rest` is what it would be
+    without them. */
 export class UnreadFiles extends Error {
-  constructor(readonly files: readonly Attachment[]) {
+  constructor(
+    readonly files: readonly Attachment[],
+    readonly rest: ChatPart[],
+  ) {
     super(`could not read ${files.map((one) => one.name).join(', ')}`)
     this.name = 'UnreadFiles'
   }
@@ -79,19 +83,35 @@ export async function outgoing(
       unread.push(item)
     }
   }
-  if (unread.length) throw new UnreadFiles(unread)
+  if (unread.length) throw new UnreadFiles(unread, out)
   return out
 }
 
+/** Whether an attachment goes as a picture: one of a kind no agent can look at goes as the file
+    it is, by its path or as its text. */
+export function goesAsPicture(item: Attachment | undefined): boolean {
+  if (item?.kind !== 'image') return false
+  const { type, size } = item.file
+  if (SEEN.has(type)) return true
+  return pathOf(item.file) === undefined && !(type === 'image/svg+xml' && size <= TEXT_MAX)
+}
+
 /** A file or picture as it goes: read here, unless its path says it all. */
-async function sentAs({ kind, name, file }: Exclude<Attachment, { kind: 'mention' }>) {
+async function sentAs(item: Exclude<Attachment, { kind: 'mention' }>) {
+  const { name, file } = item
   const path = pathOf(file)
-  const words = file.type === 'image/svg+xml' && file.size <= TEXT_MAX
-  const asFile = !SEEN.has(file.type) && (path !== undefined || words)
-  if (kind === 'image' && !asFile) {
+  if (goesAsPicture(item)) {
     const data = base64(new Uint8Array(await file.arrayBuffer()))
     const thumb = await thumbOf(file)
-    return { image: { name, mime: file.type, data, ...(thumb ? { thumb } : {}) } }
+    return {
+      image: {
+        name,
+        mime: file.type,
+        data,
+        ...(thumb ? { thumb } : {}),
+        ...(path ? { path } : {}),
+      },
+    }
   }
   if (path) return { file: { name, path } }
   if (file.size <= TEXT_MAX) return { file: { name, text: await file.text() } }

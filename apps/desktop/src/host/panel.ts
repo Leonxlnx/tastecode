@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import {
   access,
   cp,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -12,19 +13,21 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { dirname, extname, join, parse } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   Change,
   ChangesExtras,
   ChangeStatus,
   FileEntry,
+  PatchExtras,
   SimAction,
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
 import { GitError, gitFile, runGit } from '@harness/proc/git'
 import { systemProgram } from '@harness/proc/locate'
+import { decodeText, encodeText, type OldEncoding } from './text-encoding'
 
 const execFileAsync = promisify(execFile)
 /** Runs a program that comes with the system, by its full path. */
@@ -129,11 +132,13 @@ export async function listAllFiles(
 ): Promise<{ files: string[]; truncated?: boolean }> {
   const repo = (await gitOutput(['rev-parse', '--is-inside-work-tree'], path)).trim()
   if (repo === 'true') {
-    const out = await gitOutput(
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      path,
-    )
-    const files = [...new Set(out.split('\0').filter(Boolean))]
+    // In one call git names the new files first, and a large folder nobody ignores would push the
+    // project's own files out of the list.
+    const lists = await Promise.all([
+      gitOutput(['ls-files', '--cached', '-z'], path),
+      gitOutput(['ls-files', '--others', '--exclude-standard', '-z'], path),
+    ])
+    const files = [...new Set(lists.flatMap((out) => out.split('\0')).filter(Boolean))]
     return files.length > FILES_CAP
       ? { files: files.slice(0, FILES_CAP), truncated: true }
       : { files }
@@ -161,37 +166,54 @@ export async function listAllFiles(
     : { files }
 }
 
-const looksBinary = (buffer: Buffer) => buffer.subarray(0, 8000).includes(0)
+const BINARY_LOOK = 8000
+const looksBinary = (buffer: Buffer) => buffer.subarray(0, BINARY_LOOK).includes(0)
 
-export async function readForView(path: string) {
-  let size = 0
-  let mtime = 0
+/** A read may give fewer bytes than asked for with more to come (a network disk): a file that
+    looked whole that way would be saved without its end. */
+async function firstBytes(path: string, most: number): Promise<Buffer> {
+  const handle = await open(path, 'r')
   try {
-    const info = await stat(path)
-    size = info.size
-    mtime = info.mtimeMs
-  } catch {
-    return { kind: 'missing' as const, size: 0 }
+    const room = Buffer.alloc(most)
+    let filled = 0
+    while (filled < most) {
+      const { bytesRead } = await handle.read(room, filled, most - filled, filled)
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return room.subarray(0, filled)
+  } finally {
+    await handle.close()
   }
+}
+
+/** Why a file could not be read: it may well be there, open in another program for instance. */
+function unread(error: unknown) {
+  const code = (error as { code?: string }).code ?? ''
+  const why = ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(code)
+    ? undefined
+    : ['EBUSY', 'ETXTBSY'].includes(code)
+      ? ('locked' as const)
+      : ['EACCES', 'EPERM'].includes(code)
+        ? ('denied' as const)
+        : ('failed' as const)
+  return { kind: 'missing' as const, size: 0, ...(why ? { why } : {}) }
+}
+
+/** `since`: the time of the file the window has; it isn't read again while it still has that. */
+export const readForView = (path: string, since?: number) => readView(path, since).catch(unread)
+
+async function readView(path: string, since: number | undefined) {
+  const { size, mtimeMs: mtime } = await stat(path)
+  if (mtime === since) return { kind: 'text' as const, size, mtime, unchanged: true as const }
   const mime = IMAGES[extname(path).toLowerCase()]
   if (mime && size <= IMAGE_CAP) {
     return { kind: 'image' as const, size, data: new Uint8Array(await readFile(path)), mime }
   }
-  const handle = await open(path, 'r')
-  try {
-    const buffer = Buffer.alloc(Math.min(size, TEXT_CAP))
-    await handle.read(buffer, 0, buffer.length, 0)
-    if (looksBinary(buffer)) return { kind: 'binary' as const, size }
-    return {
-      kind: 'text' as const,
-      size,
-      text: buffer.toString('utf8'),
-      truncated: size > TEXT_CAP,
-      mtime,
-    }
-  } finally {
-    await handle.close()
-  }
+  const buffer = await firstBytes(path, Math.min(size, TEXT_CAP))
+  if (looksBinary(buffer)) return { kind: 'binary' as const, size }
+  const truncated = size > TEXT_CAP
+  return { kind: 'text' as const, size, ...decodeText(buffer, truncated), truncated, mtime }
 }
 
 type Done = { ok: boolean; error?: string; mtime?: number }
@@ -205,13 +227,43 @@ const failed = (error: unknown): Done => ({
 })
 
 const taken = (path: string) =>
-  stat(path).then(
+  lstat(path).then(
     () => true,
     () => false,
   )
 
-export async function writeText(path: string, text: string, mtime?: number): Promise<Done> {
+const DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3])(?:\.|$)/i
+// eslint-disable-next-line no-control-regex
+const REFUSED = /[<>:"|?*\u0000-\u001f]|[. ]$/
+
+/**
+ * A path Windows can't keep as it is typed. It says so only for some of them: with a colon it
+ * makes an empty file of what stands before it and writes the text into a stream of that file,
+ * which nothing shows; a dot or a space at the end it drops.
+ */
+const windowsRefuses = (path: string) =>
+  process.platform === 'win32' &&
+  path
+    .slice(parse(path).root.length)
+    .split(/[\\/]/)
+    .some((name) => name !== '.' && name !== '..' && (REFUSED.test(name) || DEVICE.test(name)))
+
+/** One file under two names, as a disk that ignores case has it. */
+async function sameFile(one: string, other: string): Promise<boolean> {
+  const [a, b] = await Promise.all([lstat(one, { bigint: true }), lstat(other, { bigint: true })])
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+/** `encoding`: the one the file was read in, unless UTF-8; `'letters'` when it can't hold the text. */
+export async function writeText(
+  path: string,
+  text: string,
+  mtime?: number,
+  encoding?: OldEncoding,
+): Promise<Done> {
   try {
+    const bytes = encodeText(text, encoding)
+    if (!bytes) return { ok: false, error: 'letters' }
     if (mtime !== undefined) {
       const now = await stat(path).then(
         (info) => info.mtimeMs,
@@ -219,7 +271,7 @@ export async function writeText(path: string, text: string, mtime?: number): Pro
       )
       if (now !== null && Math.abs(now - mtime) > 1) return { ok: false, error: 'changed' }
     }
-    await writeFile(path, text, 'utf8')
+    await writeFile(path, bytes)
     return { ok: true, mtime: (await stat(path)).mtimeMs }
   } catch (error) {
     return failed(error)
@@ -228,6 +280,7 @@ export async function writeText(path: string, text: string, mtime?: number): Pro
 
 export async function createEntry(path: string, dir: boolean): Promise<Done> {
   try {
+    if (windowsRefuses(path)) return { ok: false, error: 'name' }
     if (await taken(path)) return { ok: false, error: 'exists' }
     await mkdir(dir ? path : dirname(path), { recursive: true })
     if (!dir) await writeFile(path, '', { flag: 'wx' })
@@ -239,7 +292,10 @@ export async function createEntry(path: string, dir: boolean): Promise<Done> {
 
 export async function renameEntry(from: string, to: string): Promise<Done> {
   try {
-    if (from.toLowerCase() !== to.toLowerCase() && (await taken(to)))
+    if (windowsRefuses(to)) return { ok: false, error: 'name' }
+    // Another case of its own name is the same file on most disks, and another one on some.
+    const recased = from.toLowerCase() === to.toLowerCase()
+    if ((await taken(to)) && !(recased && (await sameFile(from, to))))
       return { ok: false, error: 'exists' }
     await mkdir(dirname(to), { recursive: true })
     await rename(from, to)
@@ -251,6 +307,7 @@ export async function renameEntry(from: string, to: string): Promise<Done> {
 
 export async function copyEntry(from: string, to: string): Promise<Done> {
   try {
+    if (windowsRefuses(to)) return { ok: false, error: 'name' }
     if (await taken(to)) return { ok: false, error: 'exists' }
     await cp(from, to, { recursive: true, errorOnExist: true, force: false })
     return { ok: true }
@@ -259,17 +316,38 @@ export async function copyEntry(from: string, to: string): Promise<Done> {
   }
 }
 
+/** Lines are counted in new files up to this size, and in this many of them at one look: more of
+    them (a dataset, a node_modules nobody ignores) are listed without a number. */
+const COUNT_CAP = 1_000_000
+const COUNT_FILES = 2000
+/** The counts of files as they were last looked at: a file that is as it was is not read again. */
+const counted = new Map<string, { size: number; mtime: number; lines: number | null }>()
+
+/** A new file's lines; null for a binary one, 0 for one that isn't counted. */
 async function linesIn(path: string): Promise<number | null> {
   try {
-    const buffer = await readFile(path)
-    if (looksBinary(buffer)) return null
-    if (!buffer.length) return 0
-    let lines = 0
-    for (const byte of buffer) if (byte === 10) lines++
-    return buffer[buffer.length - 1] === 10 ? lines : lines + 1
+    const { size, mtimeMs: mtime } = await stat(path)
+    const known = counted.get(path)
+    // Taken out and put back as the newest, so the ones no longer looked at go first.
+    counted.delete(path)
+    const lines =
+      known?.size === size && known.mtime === mtime ? known.lines : await countLines(path, size)
+    counted.set(path, { size, mtime, lines })
+    if (counted.size > 2 * COUNT_FILES) counted.delete(counted.keys().next().value!)
+    return lines
   } catch {
     return 0
   }
+}
+
+async function countLines(path: string, size: number): Promise<number | null> {
+  const counts = size <= COUNT_CAP
+  const buffer = await firstBytes(path, counts ? size : BINARY_LOOK)
+  if (looksBinary(buffer)) return null
+  if (!counts || !buffer.length) return 0
+  let lines = 0
+  for (let at = buffer.indexOf(10); at >= 0; at = buffer.indexOf(10, at + 1)) lines++
+  return buffer[buffer.length - 1] === 10 ? lines : lines + 1
 }
 
 /** What the files are compared with: the last commit, or nothing where there is none yet. */
@@ -392,6 +470,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
     })
   }
   const files: Change[] = []
+  let looked = 0
   const items = status.split('\0')
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
@@ -418,7 +497,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
       change.added = count.added
       change.removed = count.removed
       if (count.binary) change.binary = true
-    } else if (kind === 'untracked') {
+    } else if (kind === 'untracked' && looked++ < COUNT_FILES) {
       const lines = await linesIn(join(root, file))
       if (lines === null) change.binary = true
       else change.added = lines
@@ -465,25 +544,48 @@ function capped(patch: string) {
   return { patch: patch.slice(0, patch.lastIndexOf('\n', PATCH_CAP)), truncated: true }
 }
 
-export async function readPatch(root: string, change: Change) {
+type FilePatch = { patch: string | null; truncated?: boolean } & PatchExtras
+
+export async function readPatch(root: string, change: Change): Promise<FilePatch> {
   if (change.status === 'untracked') {
     try {
-      const buffer = await readFile(join(root, change.file))
+      const path = join(root, change.file)
+      const { size } = await stat(path)
+      const buffer = await firstBytes(path, Math.min(size, PATCH_CAP))
       if (looksBinary(buffer)) return { patch: null }
-      const text = buffer.toString('utf8').replace(/\n$/, '')
-      const lines = text ? text.split('\n') : []
-      return capped(`@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}`)
+      if (!buffer.length) return { patch: '', nothing: 'empty' as const }
+      const truncated = size > PATCH_CAP
+      const text = decodeText(buffer, truncated).text
+      const lines = text.replace(/\n$/, '').split('\n')
+      // Cut inside a line: only whole ones show.
+      if (truncated && lines.length > 1 && !text.endsWith('\n')) lines.pop()
+      const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}`
+      return truncated ? { ...capped(patch), truncated } : capped(patch)
     } catch {
-      return { patch: '' }
+      return { patch: '', nothing: 'unread' as const }
     }
   }
   const base = await baseOf(root).catch(() => undefined)
-  if (base === undefined) return { patch: '' }
+  if (base === undefined) return { patch: '', nothing: 'unread' as const }
   const paths = change.from ? [change.from, change.file] : [change.file]
-  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root, SLOW_GIT_TIMEOUT_MS)
-  if (/^Binary files /m.test(out)) return { patch: null }
+  let out: string
+  try {
+    const args = ['diff', '-M', base, '--', ...paths]
+    out = (await runGit(args, { cwd: root, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout
+  } catch {
+    return { patch: '', nothing: 'unread' as const }
+  }
   const start = out.indexOf('\n@@')
-  return capped(start < 0 ? '' : out.slice(start + 1))
+  if (/^Binary files /m.test(start < 0 ? out : out.slice(0, start))) return { patch: null }
+  if (start < 0) return { patch: '', nothing: withoutLines(out) }
+  return capped(out.slice(start + 1))
+}
+
+/** What a patch with no lines in it is about. */
+function withoutLines(header: string): NonNullable<PatchExtras['nothing']> {
+  if (/^rename from /m.test(header)) return 'renamed'
+  if (/^(?:new|deleted) file mode /m.test(header)) return 'empty'
+  return /^new mode /m.test(header) ? 'mode' : 'same'
 }
 
 const DEV_SERVER =

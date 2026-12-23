@@ -34,7 +34,7 @@ import {
   SearchIcon,
   SkippedIcon,
 } from './icons'
-import { loadRecent } from './models'
+import { lastChatModel } from './models'
 import { ChevronIcon, FolderIcon, PullRequestIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { folderName } from './places'
@@ -714,10 +714,12 @@ function Detail({
           <div className="yl-prd__by">
             <Avatar who={pr.author || '?'} src={pr.avatar} />
             <span className="yl-prd__author">{pr.mine ? 'You' : pr.author}</span>
-            <span className="yl-prd__quiet">
-              {pr.state === 'merged' ? 'merged' : pr.state === 'closed' ? 'closed' : 'into'}
+            {/* The same words in every state: the chip above says merged or closed, and who did it
+                isn't known here. */}
+            <span className="yl-prd__quiet">into</span>
+            <span className="yl-prd__branch" title={pr.base}>
+              <span className="yl-prd__name">{pr.base}</span>
             </span>
-            <span className="yl-prd__branch">{pr.base}</span>
             <span className="yl-prd__quiet">from</span>
             <button
               className="yl-prd__branch yl-tipped"
@@ -729,8 +731,9 @@ function Detail({
               }}
             >
               <BranchIcon size={12} />
-              {pr.branch}
-              <Tip label="Copy the branch’s name" />
+              <span className="yl-prd__name">{pr.branch}</span>
+              {/* All of the name: the chip shows only its start when it is long. */}
+              <Tip label={`Copy ${pr.branch}`} wide={pr.branch.length > 30} />
             </button>
           </div>
           <div className="yl-prd__facts">
@@ -1112,7 +1115,7 @@ export function PullRequests({
     const id = sendMessage(
       null,
       [{ text, passedOn: true }],
-      newSetup(loadRecent()[0]),
+      newSetup(lastChatModel()),
       pr.folder ?? '',
     )
     onChat(id)

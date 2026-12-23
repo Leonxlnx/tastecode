@@ -62,9 +62,11 @@ export function takeClassicDrafts() {
   }
 }
 
-/** What a box held when it went, files and all, by the same keys as the drafts: they last as
-    long as the window does, and the box takes them back as it is drawn again (Composer.tsx). */
-export const boxes = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
+/** The boxes that went with something in them, files and all, by the same keys as the drafts:
+    they last as long as the window does, and the box takes them back as it is drawn again
+    (Composer.tsx). The box itself, not what it held: a message in it may still be taken out
+    (features/answers/DraftBack.tsx). */
+export const boxes = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
 /** Whether words or files are kept for a box that isn't drawn. */
 export const holdsDraft = (key: string) => boxes.has(key) || keptDraft(key) !== ''

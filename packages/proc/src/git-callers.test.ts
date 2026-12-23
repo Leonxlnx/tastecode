@@ -33,9 +33,9 @@ const STARTS_PROCESSES = [
   'apps/server/src/computer-use/windows-driver.ts',
   // The launcher it writes to disk starts the app's own Node.js.
   'apps/server/src/simulator/agent-shim.ts',
-  'apps/server/src/terminal.ts',
   'packages/proc/src/desktop-path.ts',
   'packages/proc/src/kill.ts',
+  'packages/proc/src/terminal-processes.ts',
 ]
 
 type Source = { file: string; text: string }

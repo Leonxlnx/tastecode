@@ -566,12 +566,14 @@ function EffortPopup(
     }
     const away = () => closeRef.current(false)
     document.addEventListener('pointerdown', onPointer, true)
-    document.addEventListener('keydown', onKey)
+    // Before React's own keys: the Escape that closes this is spent when the chat around it
+    // hears it, or it stopped the agent as well.
+    document.addEventListener('keydown', onKey, true)
     window.addEventListener('resize', away)
     window.addEventListener('blur', away)
     return () => {
       document.removeEventListener('pointerdown', onPointer, true)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
       window.removeEventListener('resize', away)
       window.removeEventListener('blur', away)
     }

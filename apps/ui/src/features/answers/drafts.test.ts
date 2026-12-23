@@ -5,7 +5,8 @@ vi.mock('../../host', () => ({ host: { on: () => () => {} } }))
 // A plain browser: no desktop app to say where a file is.
 vi.stubGlobal('window', {})
 
-const { fileOf, handedBack, onHandedBack, takeBack } = await import('./drafts')
+const { fileOf, handedBack, NEW_SIDE_CHAT, onHandedBack, takeBack, takenAfterAll } =
+  await import('./drafts')
 const { pathOf } = await import('./paths')
 const { isCreatify, setCreatify, withCreatify } = await import('../composer/creatify')
 
@@ -66,6 +67,8 @@ describe('a refused message handed back', () => {
     })
     expect(takeBack(null)).toBeUndefined()
     expect(takeBack('s1')).toBeUndefined()
+    // It waits for the side chat's own box.
+    expect(takeBack(NEW_SIDE_CHAT)?.parts).toEqual([{ text: 'aside' }])
   })
 
   it('keeps a chat’s message as its box’s draft at once, so a restart finds it there', async () => {
@@ -79,15 +82,36 @@ describe('a refused message handed back', () => {
     handedBack({ type: 'chat.draft', chat: 'f1', parts: [{ text: 'build it' }], why: 'No.' })
     // The window goes before the box took it: the kept draft is what the box gets next time.
     expect(keptDraft('f1')).toBe('build it')
-    // Not over a draft kept already, nor for a chat that wasn't started (New chat's box).
+    // After a draft kept already; not for a chat that wasn't started (New chat's box).
     keepDraft('f2', 'typed')
     handedBack({ type: 'chat.draft', chat: 'f2', parts: [{ text: 'refused' }], why: 'No.' })
-    expect(keptDraft('f2')).toBe('typed')
+    expect(keptDraft('f2')).toBe('typed\n\nrefused')
     handedBack({ type: 'chat.draft', chat: 'g1', parts: [{ text: 'gone' }], why: 'A', gone: true })
     expect(keptDraft(null)).toBe('')
     takeBack('f1')
     takeBack('f2')
     takeBack(null)
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', {})
+  })
+
+  it('lets go of one that was taken after all, also from the kept draft', async () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    })
+    const { keptDraft, keepDraft } = await import('../drafts/kept')
+    keepDraft('t1', 'typed')
+    const back = (item: string, text: string) =>
+      handedBack({ type: 'chat.draft', chat: 't1', parts: [{ text }], why: 'Lost.', item })
+    back('m1', 'first')
+    back('m2', 'second')
+    expect(keptDraft('t1')).toBe('typed\n\nfirst\n\nsecond')
+    takenAfterAll('t1', 'm1')
+    expect(keptDraft('t1')).toBe('typed\n\nsecond')
+    expect(takeBack('t1')?.parts).toEqual([{ text: 'second' }])
     vi.unstubAllGlobals()
     vi.stubGlobal('window', {})
   })
@@ -102,6 +126,11 @@ describe('a refused message handed back', () => {
     expect(image.name).toBe('shot.png')
     expect(image.type).toBe('image/png')
     expect(await image.text()).toBe('PNG!')
+    // Its place on disk goes with it, for an agent that takes no pictures.
+    const placed = fileOf({
+      image: { name: 'b.png', mime: 'image/png', data: btoa('PNG!'), path: 'E:/shots/b.png' },
+    })
+    expect(pathOf(placed)).toBe('E:/shots/b.png')
     const pasted = fileOf({ file: { name: 'notes.txt', text: 'some notes' } })
     expect(await pasted.text()).toBe('some notes')
     expect(pathOf(pasted)).toBeUndefined()

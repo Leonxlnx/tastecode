@@ -484,6 +484,27 @@ describe('Settings › Import chats', () => {
     expect(text()).not.toContain('left to bring in')
   })
 
+  it('says why the search failed instead of turning on, and Try again asks anew', async () => {
+    fake.imports = {
+      known: false,
+      scanning: false,
+      sources: [],
+      chats: [],
+      folders: [],
+      failed: 'The server is busy.',
+    }
+    await draw()
+    expect(text()).toContain('The server is busy.')
+    expect(text()).not.toContain('Looking for chats')
+    expect(text()).not.toContain('No chats found')
+    const scans = fake.scans
+    await click(button('Try again'))
+    expect(fake.scans).toBe(scans + 1)
+    // The preset waits for a list that was read.
+    await act(async () => setImports(SCANNED))
+    expect(agents()).toHaveLength(2)
+  })
+
   it('says none are left once everything found was brought in', async () => {
     fake.imports = { ...SCANNED, chats: SCANNED.chats.map((one) => ({ ...one, imported: true })) }
     await draw()

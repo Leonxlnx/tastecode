@@ -3,8 +3,8 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
-import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
-import { addressParts, BrowserPane, loadFailure } from './Browser'
+import { AGENT_BLANK, browserHolds, SESSION_PARTITION } from './AgentBrowser'
+import { addressParts, BrowserPane, loadFailure, toUrl } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -64,6 +64,8 @@ vi.mock('./AgentBrowser', async (original) => ({
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+// The loading line's end is an animation, which happy-dom has none of.
+Element.prototype.animate = () => ({ cancel: () => undefined }) as unknown as Animation
 
 type FakeView = HTMLElement & {
   loadURL: ReturnType<typeof vi.fn>
@@ -146,6 +148,12 @@ async function openAddress(address: string) {
   })
 }
 
+/** The page's view says it shows this address now. */
+const navigated = (el: Element, url: string) =>
+  act(async () => {
+    el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+  })
+
 /** Opens a page and lets its view say it is ready, as a loaded page does. */
 async function openPage(address: string) {
   await openAddress(address)
@@ -219,6 +227,40 @@ describe('a page in the Browser that closes itself', () => {
   })
 })
 
+describe('an address asked for while the first page has not loaded yet', () => {
+  const both = (
+    <>
+      <PanelOpener />
+      <BrowserPane active />
+    </>
+  )
+
+  it('loads the next typed address instead of only naming it', async () => {
+    await act(async () => root.render(both))
+    // A server that takes the connection and never answers: the view never gets a page.
+    await openAddress('http://127.0.0.1:4703/slow')
+    const hanging = view()!
+    await act(async () => hanging.dispatchEvent(new Event('did-start-loading')))
+    await openAddress('http://127.0.0.1:4703/page')
+    const next = view()!
+    expect(next).not.toBe(hanging)
+    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
+    expect(field().value).toBe('127.0.0.1:4703/page')
+  })
+
+  it('opens a link clicked in a chat, also after Stop', async () => {
+    await act(async () => root.render(both))
+    await openAddress('http://127.0.0.1:4703/slow')
+    const stopped = view()!
+    await act(async () => stopped.dispatchEvent(new Event('did-start-loading')))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click())
+    await act(async () => stopped.dispatchEvent(new Event('did-stop-loading')))
+    await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
+    expect(view()).not.toBe(stopped)
+    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4703/notes')
+  })
+})
+
 describe('Enter in the address field of an agent’s page', () => {
   const AGENTS = 'https://shop.test/cart?ref=agent'
 
@@ -277,21 +319,45 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(agents.loadURL).toHaveBeenCalledWith(AGENTS)
   })
 
-  it('forgets a keystroke once the page puts its own address in the field', async () => {
+  it('leaves the words being typed alone while the page moves on by itself', async () => {
     const agents = await agentPage()
     await focusField()
-    await type('x')
-    // The page (or the agent) moves on while the field has focus: its address replaces the words.
+    await type('docs.te')
+    for (const name of ['did-navigate', 'did-navigate-in-page'])
+      await act(async () =>
+        agents.dispatchEvent(
+          Object.assign(new Event(name), { url: 'https://shop.test/', isMainFrame: true }),
+        ),
+      )
+    expect(field().value).toBe('docs.te')
+    await type('docs.test')
+    await press()
+    // Another address, typed by the user: his session, as ever.
+    expect(view()).not.toBe(agents)
+    expect(view()!.getAttribute('src')).toBe('https://docs.test')
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+  })
+
+  it('puts the page’s new address back when the typing is given up', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('docs.te')
     const moved = Object.assign(new Event('did-navigate'), {
-      url: 'https://shop.test/',
+      url: 'https://shop.test/next',
       isMainFrame: true,
     })
     await act(async () => agents.dispatchEvent(moved))
+    await act(async () =>
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    expect(field().value).toBe('shop.test/next')
+    // The next navigation shows again.
+    await act(async () =>
+      agents.dispatchEvent(
+        Object.assign(new Event('did-navigate'), { url: 'https://shop.test/', isMainFrame: true }),
+      ),
+    )
     expect(field().value).toBe('shop.test')
-    await press()
-    expect(view()).toBe(agents)
-    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
-    expect(agents.loadURL).toHaveBeenLastCalledWith('https://shop.test/')
   })
 
   it.each([
@@ -489,27 +555,46 @@ describe('the address field says whose session the page runs in', () => {
     expect(said()).toEqual(USER)
   })
 
-  it('stops saying it when the user opens a chat’s link over the agent’s page', async () => {
-    await act(async () =>
-      root.render(
-        <>
-          <PanelOpener />
-          <BrowserPane active />
-        </>,
-      ),
+  it('keeps the agent’s page when a chat’s link is clicked: another Browser takes the link', async () => {
+    const panel = (agents: boolean) => (
+      <>
+        <PanelOpener />
+        <BrowserPane active={agents} />
+        {!agents && <BrowserPane active />}
+      </>
     )
-    await agentOpens('https://shop.test/cart')
+    await act(async () => root.render(panel(true)))
+    const agents = await agentOpens('https://shop.test/cart')
     await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
-    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(view()).toBe(agents)
+    expect(said()).toEqual(AGENT)
+    await act(async () => root.render(panel(false)))
+    const [first, second] = host.querySelectorAll('webview')
+    expect(first).toBe(agents)
+    expect(second!.getAttribute('src')).toBe('http://127.0.0.1:4703/notes')
+    expect(second!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+  })
+
+  it('never gives the page the user has open to the agent', async () => {
+    await act(async () => root.render(<BrowserPane active place="tab browser" />))
+    expect(browserHolds('tab browser')).toBe('nothing')
+    const users = await openPage('http://127.0.0.1:4703/page')
+    expect(browserHolds('tab browser')).toBe('user')
+    await act(async () => agent.open!('https://shop.test/cart', 'agent'))
+    expect(view()).toBe(users)
+    expect(field().value).toBe('127.0.0.1:4703/page')
     expect(said()).toEqual(USER)
   })
 
-  it('starts saying it when the agent opens a page over the user’s', async () => {
-    await act(async () => root.render(<BrowserPane active />))
-    await openPage('http://127.0.0.1:4703/page')
-    expect(said()).toEqual(USER)
+  it('tells the panel whose Browser it is: the agent’s, or the user’s once he types in it', async () => {
+    await act(async () => root.render(<BrowserPane active place="tab browser" />))
+    await act(async () => field().focus())
+    expect(browserHolds('tab browser')).toBe('user')
+    await act(async () => field().blur())
     await agentOpens('https://shop.test/cart')
-    expect(said()).toEqual(AGENT)
+    expect(browserHolds('tab browser')).toBe('agent')
+    await act(async () => root.render(null))
+    expect(browserHolds('tab browser')).toBe('nothing')
   })
 
   it('stops saying it when the page is closed with Close page', async () => {
@@ -535,8 +620,148 @@ describe('the address field says whose session the page runs in', () => {
     await agentOpens('https://shop.test/cart')
     await typeAndPress('other.test')
     expect(said()).toEqual(USER)
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
     await agentOpens('https://shop.test/again')
     expect(said()).toEqual(AGENT)
+  })
+})
+
+describe('the keyboard after the Browser’s own fields', () => {
+  /** The page takes the focus, as Electron's <webview> does. */
+  const focusable = (el: FakeView) => {
+    el.tabIndex = -1
+    return el
+  }
+  const typeAndPress = async (text: string) => {
+    await act(async () => field().focus())
+    await openAddress(text)
+  }
+
+  it('goes on in the page after Enter, once a new page is ready for it', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await typeAndPress('docs.test')
+    const page = focusable(view()!)
+    expect(document.activeElement).toBe(document.body)
+    await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    expect(document.activeElement).toBe(page)
+    // Its next document does not take the focus from where the user went.
+    const box = document.createElement('input')
+    document.body.append(box)
+    box.focus()
+    await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    expect(document.activeElement).toBe(box)
+
+    await typeAndPress('docs.test/next')
+    expect(document.activeElement).toBe(page)
+  })
+
+  it('does not take the focus from the message box while a page comes in', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await typeAndPress('docs.test')
+    const page = focusable(view()!)
+    const box = document.createElement('textarea')
+    document.body.append(box)
+    box.focus()
+    await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('goes on in the page after Escape, in the address field and in find', async () => {
+    await act(async () =>
+      root.render(
+        <section className="yl-pane">
+          <BrowserPane active />
+        </section>,
+      ),
+    )
+    const page = focusable(await openPage('https://docs.test/'))
+    const escape = (el: Element) =>
+      act(async () => {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+    await act(async () => field().focus())
+    await escape(field())
+    expect(document.activeElement).toBe(page)
+
+    await act(async () => field().focus())
+    await act(async () =>
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true })),
+    )
+    const find = host.querySelector<HTMLInputElement>('.yl-find__field')!
+    Object.assign(page, { findInPage: () => 1, stopFindInPage: () => undefined })
+    expect(document.activeElement).toBe(find)
+    await escape(find)
+    expect(document.activeElement).toBe(page)
+  })
+})
+
+describe('the page zoom', () => {
+  it('shows in every Browser with a page of the site that is zoomed', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <section>
+            <BrowserPane active />
+          </section>
+          <section>
+            <BrowserPane active={false} />
+          </section>
+        </>,
+      ),
+    )
+    const [first, second] = [...host.querySelectorAll('section')]
+    // The session keeps one level for the site.
+    let level = 1.5
+    for (const pane of [first!, second!]) {
+      const input = pane.querySelector<HTMLInputElement>('input.yl-address__field')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          'localhost:3000',
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      const page = fakeView(pane.querySelector('webview')!)
+      Object.assign(page, {
+        getZoomFactor: () => level,
+        setZoomFactor: (to: number) => {
+          level = to
+        },
+      })
+      await act(async () => page.dispatchEvent(new Event('dom-ready')))
+    }
+    const shown = () =>
+      [first!, second!].map((pane) => pane.querySelector('.f-bpage-zoom')?.textContent ?? null)
+    expect(shown()).toEqual(['150 %', '150 %'])
+    await act(async () => first!.querySelector<HTMLButtonElement>('.f-bpage-zoom')!.click())
+    expect(shown()).toEqual([null, null])
+  })
+})
+
+describe('what is typed in the address field', () => {
+  it.each([
+    ['5173', 'http://localhost:5173'],
+    [':3000/a', 'http://localhost:3000/a'],
+    ['localhost:3000', 'http://localhost:3000'],
+    ['[::1]:3000', 'http://[::1]:3000'],
+    // Where a dev server says it listens, and names and addresses that are this computer too.
+    ['0.0.0.0:8000', 'http://127.0.0.1:8000'],
+    ['http://0.0.0.0:8000/a', 'http://127.0.0.1:8000/a'],
+    ['tenant.localhost:3000', 'http://tenant.localhost:3000'],
+    ['127.0.0.2:3000/x?y', 'http://127.0.0.2:3000/x?y'],
+    // Another computer's address is refused in words, never sent to a search engine.
+    ['192.168.1.20:3000', 'http://192.168.1.20:3000'],
+    ['docs.test/a', 'https://docs.test/a'],
+    ['localhostess.test', 'https://localhostess.test'],
+    ['what is 0.0.0.0', 'https://duckduckgo.com/?q=what%20is%200.0.0.0'],
+    ['1.2.3', 'https://duckduckgo.com/?q=1.2.3'],
+  ])('reads “%s” as %s', (typed, url) => {
+    expect(toUrl(typed)).toBe(url)
   })
 })
 
@@ -894,6 +1119,203 @@ describe('an address refused on the start page', () => {
     await act(async () => page.closeItself())
     expect(host.textContent).not.toContain("This address can't open here")
     expect(host.querySelector('webview')).toBeNull()
+  })
+})
+
+/** What the shell says of a page (apps/desktop browser-page-notice.ts), and what it was asked. */
+type Notice = 'refused' | 'download' | 'unsaved'
+const heard = new Set<(guestId: number, notice: Notice, url: string) => void>()
+const outsideOpened: string[] = []
+const tellPage = (guestId: number, notice: Notice, url: string) =>
+  act(async () => {
+    for (const listener of heard) listener(guestId, notice, url)
+  })
+const noticeShell = {
+  onBrowserPageNotice: (listener: (guestId: number, notice: Notice, url: string) => void) => {
+    heard.add(listener)
+    return () => heard.delete(listener)
+  },
+  openExternal: async (url: string) => void outsideOpened.push(url),
+  leaveBrowserPage: vi.fn(async () => true),
+}
+const withShell = () => {
+  beforeEach(() => {
+    outsideOpened.length = 0
+    noticeShell.leaveBrowserPage.mockClear()
+    ;(globalThis as { harness?: unknown }).harness = noticeShell
+  })
+  afterEach(() => {
+    delete (globalThis as { harness?: unknown }).harness
+  })
+}
+/** The line under the address about the page, while it shows. */
+const pageLine = () => host.querySelector('[data-page][data-open]')
+const press = (label: string) =>
+  act(async () =>
+    [...host.querySelectorAll('button')]
+      .find((one) => one.textContent === label || one.getAttribute('aria-label') === label)!
+      .click(),
+  )
+
+describe('a link on the page to an address the Browser doesn’t open', () => {
+  withShell()
+
+  it('says so under the address, keeps the page and offers the system’s browser', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://docs.test/')
+    await navigated(page, 'https://docs.test/')
+    expect(pageLine()).toBeNull()
+    await tellPage(7, 'refused', 'http://old.test/guide')
+    expect(pageLine()!.textContent).toContain("This link can't open here")
+    expect(pageLine()!.querySelector('[title]')!.getAttribute('title')).toBe(
+      'http://old.test/guide',
+    )
+    // The page is not covered, and the address is still its own.
+    expect(host.querySelector('.yl-browser__over')).toBeNull()
+    expect(field().value).toBe('docs.test')
+    await press('Open in your browser')
+    expect(outsideOpened).toEqual(['http://old.test/guide'])
+    expect(pageLine()).toBeNull()
+  })
+
+  it('offers nothing for an address no program is known for, and goes with the page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://docs.test/')
+    await navigated(page, 'https://docs.test/')
+    await tellPage(7, 'refused', 'file:///C:/notes.txt')
+    expect(pageLine()!.querySelector('button')).toBeNull()
+    await navigated(page, 'https://docs.test/next')
+    expect(pageLine()).toBeNull()
+  })
+
+  it('says it over the pane when the first address leads there, also before the page is known', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('https://short.test/x')
+    // The shell refuses the redirect before the window has the page's id.
+    await tellPage(7, 'refused', 'http://old.test/guide')
+    await act(async () => view()!.dispatchEvent(new Event('did-attach')))
+    expect(host.textContent).toContain("This address can't open here")
+    expect(host.textContent).toContain('old.test/guide')
+    await press('Open in your browser')
+    expect(outsideOpened).toEqual(['http://old.test/guide'])
+    // The next address still opens.
+    await openAddress('https://docs.test/')
+    expect(view()!.getAttribute('src')).toBe('https://docs.test/')
+  })
+})
+
+describe('an address that is a file to download', () => {
+  withShell()
+  const FILE = 'https://files.test/report.zip'
+  /** How a load that became a download ends: as a refused one does. */
+  const notAPage = async () => {
+    throw new Error(
+      `Error invoking remote method 'GUEST_VIEW_MANAGER_CALL': Error: ERR_FAILED (-2) loading '${FILE}'`,
+    )
+  }
+  const refusal = () => host.textContent!.includes("This address can't open here")
+
+  it('leaves the page on screen with its own address, and says nothing over it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => root.render(<BrowserPane active />))
+      const page = await openPage('https://docs.test/')
+      await navigated(page, 'https://docs.test/')
+      page.loadURL.mockImplementationOnce(notAPage)
+      await openAddress('files.test/report.zip')
+      expect(refusal()).toBe(false)
+      await tellPage(7, 'download', FILE)
+      await act(async () => vi.advanceTimersByTime(5_000))
+      expect(refusal()).toBe(false)
+      expect(view()).toBe(page)
+      expect(field().value).toBe('docs.test')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still says when an address the Browser opens leads to one it does not', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://docs.test/')
+    await navigated(page, 'https://docs.test/')
+    page.loadURL.mockImplementationOnce(notAPage)
+    await openAddress(FILE)
+    await tellPage(7, 'refused', 'http://old.test/report.zip')
+    expect(refusal()).toBe(true)
+    expect(host.textContent).toContain('old.test/report.zip')
+  })
+
+  it('goes back to the start page when nothing was open before', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress(FILE)
+    await act(async () => view()!.dispatchEvent(new Event('did-attach')))
+    await tellPage(7, 'download', FILE)
+    expect(view()).toBeNull()
+    expect(host.textContent).toContain('Open a page')
+    expect(field().value).toBe('')
+  })
+
+  it('leaves the page alone when the page itself offers the file', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://files.test/')
+    await navigated(page, 'https://files.test/')
+    await tellPage(7, 'download', FILE)
+    expect(view()).toBe(page)
+    expect(field().value).toBe('files.test')
+  })
+})
+
+describe('a page with unsaved changes', () => {
+  withShell()
+  const openEditor = async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://app.test/edit')
+    await navigated(page, 'https://app.test/edit')
+    return page
+  }
+
+  it('is asked about before Reload: Stay keeps it, Leave loads it again', async () => {
+    const page = await openEditor()
+    await press('Reload')
+    await tellPage(7, 'unsaved', '')
+    expect(pageLine()!.textContent).toContain('Leave without saving?')
+    await press('Stay')
+    expect(pageLine()).toBeNull()
+    expect(noticeShell.leaveBrowserPage).not.toHaveBeenCalled()
+    expect(page.reload).toHaveBeenCalledTimes(1)
+
+    await press('Reload')
+    await tellPage(7, 'unsaved', '')
+    await press('Leave')
+    expect(noticeShell.leaveBrowserPage).toHaveBeenCalledWith(7)
+    expect(page.reload).toHaveBeenCalledTimes(3)
+    expect(pageLine()).toBeNull()
+  })
+
+  it('keeps its own address until the user leaves it for the one typed', async () => {
+    const page = await openEditor()
+    await openAddress('docs.test')
+    await tellPage(7, 'unsaved', '')
+    expect(field().value).toBe('app.test/edit')
+    await press('Leave')
+    expect(page.loadURL).toHaveBeenCalledTimes(2)
+    expect(page.loadURL).toHaveBeenLastCalledWith('https://docs.test')
+    expect(field().value).toBe('docs.test')
+  })
+
+  it('goes where its own link led, or waits for another press when that is not known', async () => {
+    const page = await openEditor()
+    await tellPage(7, 'unsaved', 'https://app.test/next')
+    await press('Leave')
+    expect(page.loadURL).toHaveBeenLastCalledWith('https://app.test/next')
+    await navigated(page, 'https://app.test/next')
+
+    await tellPage(7, 'unsaved', '')
+    await press('Leave')
+    expect(page.loadURL).toHaveBeenCalledTimes(1)
+    expect(pageLine()!.textContent).toContain('Press again to leave')
+    await navigated(page, 'https://app.test/sent')
+    expect(pageLine()).toBeNull()
   })
 })
 

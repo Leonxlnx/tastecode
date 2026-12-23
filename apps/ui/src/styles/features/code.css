@@ -26,7 +26,9 @@
 }
 
 /* A one-line block (a command) has no header row: its Copy sits at the line's end, and its
-   language is left out (the line says what it is). */
+   language is left out (the line says what it is). The room for Copy is outside the scrolling
+   text (as padding it only lay at the end of a long line, under Copy at rest); Wrap and
+   Download, there under the pointer, cover the line they come over. */
 .yl-md__code[data-one] > .f-code-bar {
   position: absolute;
   top: 50%;
@@ -39,8 +41,20 @@
   display: none;
 }
 
+/* Over the line, not under it: each group of lines is a layer of its own (`.f-code-g`), drawn
+   after the bar otherwise. */
+.yl-md__code[data-one] {
+  isolation: isolate;
+}
+
+.yl-md__code[data-one]:is(:hover, :focus-within) > .f-code-bar {
+  z-index: 1;
+  background: inherit;
+}
+
 .yl-md__code[data-one] pre {
-  padding: 9px 120px 9px 15px;
+  margin-right: 75px;
+  padding: 9px 0 9px 15px;
 }
 
 .f-mermaid > .f-code-bar {
@@ -74,6 +88,11 @@
 .f-code-bar:focus-within .f-code-pill,
 .f-code-bar > .f-code-pill[aria-pressed='true'] {
   opacity: 1;
+}
+
+/* A one-line block that is wrapped keeps its words clear too: Wrap waits for the pointer. */
+.yl-md__code[data-one]:not(:hover, :focus-within) .f-code-pill[aria-pressed='true'] {
+  opacity: 0;
 }
 
 /* A block's lines in groups (CodeBlock.tsx `Group`), each laid out and painted on its own: a

@@ -15,7 +15,8 @@
  *   | {"id":n,"op":"scroll","x":x,"y":y,"dx":0,"dy":3}
  * A screenshot request carries "protect" and "label" too: the app's own top-level windows are
  * covered in the picture with a plain fill and the label (never sent uncovered: without the
- * list, or when the windows cannot be listed, the screenshot fails).
+ * list, or when the windows cannot be listed, the screenshot fails). A window the desktop leaves
+ * out of captures (own-windows-hidden.ts) is not in the picture and needs no cover.
  * Every input request (click, scroll, type, key) carries "protect":[pid,...], the app's own
  * processes: input aimed at one of their windows (under the point, or with the keyboard focus)
  * is refused with the error "OWN_WINDOW" and nothing is sent; without the list no input goes.
@@ -69,6 +70,7 @@ public static class HarnessComputer {
   [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
+  [DllImport("dwmapi.dll")] static extern int DwmFlush();
 
   // The app's own processes: no input goes to a window of theirs (an agent must not answer
   // the app's own questions). Sent with every input request; none known means no input.
@@ -242,6 +244,8 @@ public static class HarnessComputer {
     // before and after the capture; when they differ a window moved meanwhile, and the capture
     // is taken again (three tries in all), then it fails.
     int[] before = OwnWindows();
+    // A window left out of captures just now is out of the picture from the next frame on.
+    DwmFlush();
     // Every read of this screenshot counts: a window seen in any of them is covered there.
     List<int> rects = new List<int>(before);
     Bitmap full = null;
@@ -424,8 +428,35 @@ public static class HarnessComputer {
     throw new Exception("This keyboard has no key for \"" + name + "\".");
   }
 
+  // How a one-character key is pressed, from what VkKeyScan says of it on this keyboard (the key,
+  // and in the high byte what it needs held: 1 Shift, 6 AltGr): "key" as it is, "shift" with
+  // Shift held too, "text" as typed text. A shortcut cannot hold AltGr: its Ctrl and Alt would
+  // make it another one.
+  public static string Way(char ch, int scan, bool held) {
+    bool known = scan != -1 && (scan & 0xFF) != 0xFF;
+    int state = known ? (scan >> 8) & 0xFF : 0;
+    if (!held) return known && state == 0 ? "key" : "text";
+    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) return "key";
+    if (state > 1) throw new Exception("This keyboard cannot press \"" + ch + "\" together with other keys, so nothing was pressed. Use the app's own menu instead.");
+    return state == 1 ? "shift" : "key";
+  }
+
   public static void Press(string[] modifiers, string key) {
     bool extended;
+    if (key.Length == 1) {
+      string way = Way(key[0], VkKeyScan(key[0]), modifiers.Length > 0);
+      if (way == "text") {
+        GuardFocus();
+        Send(new INPUT[] { Unicode(key[0], false), Unicode(key[0], true) });
+        return;
+      }
+      if (way == "shift" && Array.IndexOf(modifiers, "shift") < 0) {
+        string[] shifted = new string[modifiers.Length + 1];
+        modifiers.CopyTo(shifted, 0);
+        shifted[modifiers.Length] = "shift";
+        modifiers = shifted;
+      }
+    }
     ushort[] held = new ushort[modifiers.Length];
     bool[] heldExtended = new bool[modifiers.Length];
     for (int i = 0; i < modifiers.Length; i++) {

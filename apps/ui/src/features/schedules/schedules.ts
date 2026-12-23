@@ -64,6 +64,8 @@ export const saveSchedule = (draft: ScheduleDraft) => host.send({ type: 'schedul
 export const pauseSchedule = (id: string, paused: boolean) =>
   host.send({ type: 'schedules.pause', id, paused })
 export const removeSchedule = (id: string) => host.send({ type: 'schedules.remove', id })
+/** Reads the list again after a read that failed. */
+export const readSchedules = () => host.send({ type: 'schedules.watch' })
 export const runSchedule = (id: string) => host.send({ type: 'schedules.run', id })
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']

@@ -8,12 +8,13 @@ import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
 import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
 import {
   PASSED_ON_PREFIX,
+  type ApprovalMode,
   type Capabilities,
   type DomainEvent,
   type Item,
   type ProviderId,
 } from '@harness/contracts'
-import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
+import type { AgentSession, ProviderRuntime, StartOptions, TurnOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
@@ -31,9 +32,12 @@ const CAPABILITIES: Capabilities = {
 }
 
 class FakeSession implements AgentSession {
-  capabilities = CAPABILITIES
+  capabilities: Capabilities = CAPABILITIES
+  setApproval?: (approval: ApprovalMode) => void
+  approvalNextTurn?: boolean
   sent: string[] = []
   answers: Array<[string, string]> = []
+  options: Array<TurnOptions | undefined> = []
   interrupted = false
   disposed = false
   #listeners: Array<(event: DomainEvent) => void> = []
@@ -41,15 +45,14 @@ class FakeSession implements AgentSession {
   emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
   }
-  planned: boolean[] = []
   async sendTurn(
     _threadId: string,
     text: string,
     _attachments?: string[],
-    options?: { plan?: boolean | undefined },
+    options?: TurnOptions,
   ): Promise<string> {
     this.sent.push(text)
-    this.planned.push(options?.plan === true)
+    this.options.push(options)
     return this.turnId
   }
   async steer(_threadId: string, text: string): Promise<void> {
@@ -75,7 +78,14 @@ afterEach(async () => {
 })
 
 /** `otherProviders`: the user allows sub-agents on other providers, as most of these tests need. */
-function harness({ otherProviders = true }: { otherProviders?: boolean } = {}) {
+function harness({
+  otherProviders = true,
+  opened = () => {},
+}: {
+  otherProviders?: boolean
+  /** Runs before a session is handed over: what it can do, or what happens meanwhile. */
+  opened?: (session: FakeSession, provider: ProviderId) => void | Promise<void>
+} = {}) {
   const store = new Store(':memory:')
   if (otherProviders) store.setSubagentOtherProviders(true)
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-'))
@@ -94,6 +104,7 @@ function harness({ otherProviders = true }: { otherProviders?: boolean } = {}) {
       if (asksFirst.has(provider)) session.capabilities = { ...CAPABILITIES, approvals: true }
       if (onlyPlans.has(provider)) session.capabilities = { ...CAPABILITIES, plan: 'native' }
       sessions.push(session)
+      await opened(session, provider)
       return {
         thread: { id: `thread-${sessions.length}`, provider, workspacePath, createdAt: Date.now() },
         session,
@@ -470,6 +481,150 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(h.parentEvents).toContainEqual({
       threadId: asking.id,
       event: { type: 'approval.resolved', id: asked[0]!.id, resolvedAt: expect.any(Number) },
+    })
+  })
+
+  describe('and the access of its chat', () => {
+    const lastRow = (h: ReturnType<typeof harness>, parentId: string) =>
+      subagentRows(h.parentEvents, parentId).at(-1)!.subagent
+    /** Every session takes a change of its access mode; `taken` holds what each took. */
+    const live = (extra: Partial<FakeSession> = {}) => {
+      const taken = new Map<FakeSession, ApprovalMode[]>()
+      const opened = (session: FakeSession) => {
+        taken.set(session, [])
+        session.setApproval = (approval) => void taken.get(session)!.push(approval)
+        Object.assign(session, extra)
+      }
+      return { taken, opened }
+    }
+
+    it('follows the chat to less access and to more, while it works and after', async () => {
+      const { taken, opened } = live()
+      const h = harness({ opened })
+      const { parent, childSession, childId } = await runningChild(h)
+      await h.orchestrator.setThreadApproval(parent.id, 'ask')
+      expect(taken.get(childSession)).toEqual(['ask'])
+      expect(h.store.threadApproval(childId)).toBe('ask')
+      expect(lastRow(h, parent.id).state).toBe('running')
+
+      await h.orchestrator.setThreadApproval(parent.id, 'auto')
+      expect(taken.get(childSession)).toEqual(['ask', 'auto'])
+
+      // Its process is gone: a prompt the user sends it later resumes it in the stored mode.
+      await h.orchestrator.close(childId)
+      await h.orchestrator.setThreadApproval(parent.id, 'ask')
+      expect(h.store.threadApproval(childId)).toBe('ask')
+      expect(taken.get(childSession)).toEqual(['ask', 'auto'])
+    })
+
+    it.each([
+      ['applies a change from the next turn on', live({ approvalNextTurn: true }).opened],
+      [
+        'refuses the change',
+        live({
+          setApproval: (approval) => {
+            if (approval !== 'full') throw new Error('not supported')
+          },
+        }).opened,
+      ],
+    ])('stops a child that %s when the chat gets less access', async (_name, opened) => {
+      const h = harness({
+        // The chat's own agent takes it at once.
+        opened: (session, provider) =>
+          provider === 'codex' ? live().opened(session) : opened(session),
+      })
+      const { parent, childSession, childId } = await runningChild(h)
+      await h.orchestrator.setThreadApproval(parent.id, 'ask')
+      expect(childSession.interrupted).toBe(true)
+      expect(lastRow(h, parent.id)).toMatchObject({
+        state: 'interrupted',
+        summary: expect.stringContaining('the access of this chat was lowered'),
+      })
+      expect(h.store.threadApproval(childId)).toBe('ask')
+    })
+
+    it('starts with the access the chat has once the agent is up, not when it began', async () => {
+      const { taken, opened } = live()
+      const h = harness({
+        opened: async (session, provider) => {
+          opened(session)
+          // The user lowers the access while the child's agent starts.
+          if (provider === 'claude-code') await h.orchestrator.setThreadApproval('thread-1', 'ask')
+        },
+      })
+      const { childSession, childId } = await runningChild(h)
+      expect(h.started[1]!.options.approval).toBe('full')
+      expect(taken.get(childSession)).toEqual(['ask'])
+      expect(h.store.threadApproval(childId)).toBe('ask')
+    })
+
+    it('asks the person where the engine has no reviewer of its own', async () => {
+      const h = harness()
+      await h.orchestrator.listModels('acp', 'kimi')
+      const parent = await h.orchestrator.startThread('codex', h.directory, {
+        approval: 'auto-review',
+      })
+      h.sessions[0]!.emit({
+        type: 'turn.started',
+        turn: { id: 'turn-1', threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      await callTool(h.started[0]!.options, 'start_agent', {
+        provider: 'acp',
+        agent: 'kimi',
+        task: 'Review',
+      })
+      await until(() => h.sessions[1]?.sent.length === 1)
+      expect(h.started[1]!.options.approval).toBe('auto')
+    })
+
+    it('only plans while the chat plans, and hands its plan back', async () => {
+      const h = harness({
+        opened: (session) => {
+          session.capabilities = { ...CAPABILITIES, plan: 'native' }
+        },
+      })
+      await h.orchestrator.listModels('claude-code')
+      await h.orchestrator.listModels('cursor')
+      const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+      const turn = h.orchestrator.submitTurn(parent.id, 'Plan the refactor', [], { plan: true })
+      await until(() => h.sessions[0]!.sent.length === 1)
+      h.sessions[0]!.emit({
+        type: 'turn.started',
+        turn: { id: 'turn-1', threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      await turn
+      const options = h.started[0]!.options
+      await expect(
+        callTool(options, 'start_agent', { provider: 'cursor', task: 'Look' }),
+      ).resolves.toEqual({
+        error:
+          'This turn only plans, and Grok Build has no plan mode. Start it on codex, or do this part yourself.',
+      })
+      await callTool(options, 'start_agent', { provider: 'claude-code', task: 'Look at src' })
+      await until(() => h.sessions[1]?.sent.length === 1)
+      expect(h.started[1]!.options.approval).toBe('ask')
+      expect(h.sessions[1]!.options[0]).toMatchObject({ plan: true })
+
+      const child = h.sessions[1]!
+      child.emit({
+        type: 'turn.started',
+        turn: { id: child.turnId, threadId: 'thread-2', status: 'running', createdAt: Date.now() },
+      })
+      child.emit({
+        type: 'item.completed',
+        item: {
+          id: 'plan',
+          turnId: child.turnId,
+          type: 'plan',
+          status: 'completed',
+          text: '1. Split it.',
+          createdAt: Date.now(),
+        },
+      })
+      child.emit({ type: 'turn.completed', turnId: child.turnId, status: 'completed' })
+      await expect(
+        callTool(options, 'wait_for_agents', { timeout_seconds: 5 }),
+      ).resolves.toMatchObject({ agents: [{ status: 'completed', result: '1. Split it.' }] })
     })
   })
 
@@ -1001,6 +1156,10 @@ describe('having another agent check a turn', { timeout: 30_000 }, () => {
       },
     })
 
+    // It goes on asking, whatever the chat may do from now on.
+    await h.orchestrator.setThreadApproval(parent.id, 'auto')
+    expect(h.store.threadApproval('thread-2')).toBe('ask')
+
     // The chat's agent is told nothing of it: only the user's own words go to it.
     await h.orchestrator.sendTurn(parent.id, 'Thanks')
     expect(h.sessions[0]!.sent.at(-1)).toBe('Thanks')
@@ -1013,7 +1172,7 @@ describe('having another agent check a turn', { timeout: 30_000 }, () => {
     end()
     h.orchestrator.checkTurn(parent.id, { turnId, provider: 'claude-code' })
     await until(() => h.sessions[1]?.sent.length === 1)
-    expect(h.sessions[1]!.planned).toEqual([true])
+    expect(h.sessions[1]!.options).toEqual([expect.objectContaining({ plan: true })])
     h.sessions[1]!.emit({
       type: 'turn.started',
       turn: { id: 'turn-2', threadId: 'thread-2', status: 'running', createdAt: Date.now() },

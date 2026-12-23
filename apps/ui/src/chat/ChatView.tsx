@@ -44,6 +44,7 @@ import {
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
+import { typesText } from '../pages/focusReturn'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
@@ -335,10 +336,36 @@ const KEEPS_ROWS =
   'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
 const px = (value: string) => parseFloat(value) || 0
 
+/** What is up over the chat and takes Escape itself: a menu, the effort slider, a sheet, a
+    recording under way in the box. */
+const TAKES_ESCAPE =
+  '.yl-dd:not([data-warm]), .nd-menu, .nd-effort, dialog[open], [aria-modal], .yl-page[data-on] .f-composer-voice[data-state]'
+/** Whether this key is an Escape nobody else used: the one that stops the agent. One that drops
+    a half-typed word of an input method doesn't. */
+const freeEscape = (e: KeyboardEvent) =>
+  e.key === 'Escape' &&
+  !e.defaultPrevented &&
+  !e.isComposing &&
+  !document.querySelector(TAKES_ESCAPE)
+/** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
+const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
+
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
   const done = tasks.filter((task) => task.state === 'done').length
-  const current = tasks.find((task) => task.state === 'running')
+  const at = tasks.findIndex((task) => task.state === 'running')
+  const current = tasks[at]
+  // A long list scrolls in its card (chat.css): as the agent goes on to another task, that one
+  // is brought into it. The list's own scroll only, so the chat above it never moves.
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    const box = list.current
+    const row = box?.children[at]
+    if (!open || !box || !(row instanceof HTMLElement)) return
+    const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
+    if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight)
+      box.scrollTop = top - (box.clientHeight - row.offsetHeight) / 2
+  }, [at, open])
   return (
     <section className="yl-plan" aria-label="Tasks">
       <button
@@ -360,7 +387,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          <ol className="yl-plan__list">
+          <ol className="yl-plan__list" ref={list}>
             {tasks.map((task, i) => (
               <li key={i} className="yl-plan__task" data-state={task.state}>
                 <span className="yl-plan__mark">
@@ -834,8 +861,10 @@ export function ChatView({
       if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) || e.key.toLowerCase() !== 'f') return
       const box = scroller.current
       if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      // From the sidebar and the tabs too: the row just clicked to open this chat has the focus.
       const focus = document.activeElement
-      if (focus && focus !== document.body && !focus.closest('.nd-main')) return
+      if (focus && !focus.closest('.nd-main') && (focus.closest(OWN_FIND) || typesText(focus)))
+        return
       e.preventDefault()
       setFinding(true)
       box.closest('.yl-thread')?.querySelector<HTMLInputElement>('.yl-find__field')?.select()
@@ -843,6 +872,22 @@ export function ChatView({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
+  // Escape stops the agent from inside the chat (the thread's own onKeyDown) and with the focus
+  // nowhere, as a click into the text leaves it. On the window: what else hears Escape on the
+  // page has had it by then.
+  useEffect(() => {
+    if (!working) return
+    const onKey = (e: KeyboardEvent) => {
+      const focus = document.activeElement
+      if ((focus && focus !== document.body) || !freeEscape(e)) return
+      const box = scroller.current
+      if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      e.preventDefault()
+      stopChat(id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [id, working])
 
   // Where the view's top is for a step: below the fade at the column's top, where the chat's
   // first message sits when it's scrolled to the top.
@@ -1028,6 +1073,7 @@ export function ChatView({
   const fork = (at: { before: string } | { after: string }) => {
     const made = forkChat(id, at)
     if (made) onFork(made)
+    return made ?? undefined
   }
   const placeOf = (item: ChatItem) => data.items.indexOf(item)
   const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
@@ -1161,10 +1207,7 @@ export function ChatView({
     <div
       className="yl-thread"
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.defaultPrevented || !working) return
-        // Escape that drops a half-typed word of an input method doesn't stop the agent.
-        if (e.nativeEvent.isComposing) return
-        if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
+        if (!working || !freeEscape(e.nativeEvent)) return
         e.preventDefault()
         stopChat(id)
       }}
@@ -1250,7 +1293,11 @@ export function ChatView({
       </header>
 
       <KeepPlace chat={id} first={first} ended={lastTurn} box={scroller} />
-      <div className="yl-thread__scroll" ref={scroller}>
+      <div
+        className="yl-thread__scroll"
+        ref={scroller}
+        data-stacked={plan || queued.length > 0 || undefined}
+      >
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
@@ -1343,7 +1390,7 @@ export function ChatView({
                               </span>
                             ) : (
                               <span key={i} className="yl-msg__chip" title={part.file}>
-                                {part.file}
+                                <span className="yl-msg__name">{part.file}</span>
                               </span>
                             ),
                           )
@@ -1383,9 +1430,12 @@ export function ChatView({
           info={info}
           canSteer={queue.steer}
           onCommand={(name) => {
-            if (name === 'clear') return onNew()
+            if (name === 'clear') {
+              onNew()
+              return null
+            }
             const turn = data.items.findLast((item) => item.kind === 'turn')
-            if (turn?.kind === 'turn' && forkable(turn)) fork({ after: turn.id })
+            return turn?.kind === 'turn' && forkable(turn) ? fork({ after: turn.id }) : undefined
           }}
         />
       </div>

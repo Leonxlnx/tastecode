@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { isPageUrl, ProjectPages, refuseFileRequest, tooWide } from './project-pages.js'
@@ -45,6 +46,56 @@ describe('a chat’s own pages in the Browser', () => {
     const css = await get(new URL('css/a.css', address!).href)
     expect(css.status).toBe(200)
     expect(await css.text()).toBe('body{}')
+  })
+
+  it('gives a page storage that lasts as long as the page, in front of its first element', async () => {
+    const served = async (content: string | Buffer) => {
+      await writeFile(path.join(root, 'other.html'), content)
+      const answer = await get((await pages.address(path.join(root, 'other.html'), root))!)
+      const body = Buffer.from(await answer.arrayBuffer())
+      expect(answer.headers.get('content-length')).toBe(String(body.byteLength))
+      return body
+    }
+    const page = '<html><script>play()</script>'
+    const before = '\uFEFF<?xml version="1.0"?>\n<!-- made > by hand -->\n<!DOCTYPE html>'
+    const text = (await served(before + page)).toString()
+    expect(text.startsWith(`${before}<script>`)).toBe(true)
+    expect(text.endsWith(`</script>${page}`)).toBe(true)
+    expect((await served(page)).toString().endsWith(`</script>${page}`)).toBe(true)
+    // One written in UTF-16 would be garbled.
+    const wide = Buffer.from(`\uFEFF${page}`, 'utf16le')
+    expect(await served(wide)).toEqual(wide)
+
+    const script = text.slice(`${before}<script>`.length, text.indexOf('</script>'))
+    const remove = vi.fn()
+    const kept = runInNewContext(
+      `const window = globalThis
+       for (const name of ['localStorage', 'sessionStorage'])
+         Object.defineProperty(window, name, { configurable: true, get() { throw new Error('no') } });
+       ${script};
+       localStorage.setItem('score', 7)
+       localStorage.theme = 'dark'
+       const seen = [localStorage.getItem('score'), localStorage.theme, localStorage.getItem('x'),
+         localStorage.x, localStorage.length, localStorage.key(1), Object.keys(localStorage),
+         'theme' in localStorage, sessionStorage.length]
+       delete localStorage.theme
+       localStorage.removeItem('score')
+       JSON.stringify([...seen, localStorage.length])`,
+      { document: { currentScript: { remove } } },
+    )
+    expect(JSON.parse(kept)).toEqual([
+      '7',
+      'dark',
+      null,
+      null,
+      2,
+      'theme',
+      ['score', 'theme'],
+      true,
+      0,
+      0,
+    ])
+    expect(remove).toHaveBeenCalledOnce()
   })
 
   it('a page fetching a neighbour outside its own folder, or a hidden file, gets nothing', async () => {
@@ -98,6 +149,22 @@ describe('a chat’s own pages in the Browser', () => {
     const address = (await pages.address(path.join(root, 'other.html'), root))!
     expect((await get(address)).status).toBe(200)
     pages.revoke(new URL(address).host)
+    expect((await get(address)).status).toBe(404)
+  })
+
+  it('answers nothing while its tab shows the web, and again once that tab goes back', async () => {
+    const address = (await pages.address(path.join(root, 'other.html'), root))!
+    const grant = new URL(address).host
+    pages.suspend(grant)
+    const gone = await get(address)
+    expect(gone.status).toBe(404)
+    // Said in words: the Browser shows this as the page, never an empty window.
+    expect(gone.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(await gone.text()).toContain('Open it from the chat again')
+    pages.resume(grant)
+    expect((await get(address)).status).toBe(200)
+    pages.revoke(grant)
+    pages.resume(grant)
     expect((await get(address)).status).toBe(404)
   })
 

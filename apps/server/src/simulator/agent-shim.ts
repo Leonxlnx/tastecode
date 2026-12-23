@@ -341,6 +341,11 @@ export function agentDeviceQuickStart(device: SimulatorDevice, command: string):
 
   return [
     `The user is watching ${device.name} (${device.version}) in the Simulator panel.`,
+    ...(device.physical
+      ? [
+          'This is the user’s own phone on a cable, not an emulator. It holds their real accounts and data: do only what they asked for on it.',
+        ]
+      : []),
     `Drive it with ${executable}. It is bound to this device and session, so it needs no --platform, --udid, --serial, --config or --session flags. Use this exact path; login shells may reset PATH.`,
     'Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Run open <bundle-or-package-id> (apps lists them) before snapshots, CLI screenshots or input; it starts the session they need. Use device_screenshot just to look.',
     `  ${run('open <bundle-or-package-id> --relaunch')}  # restarts the app; Expo dev clients connect to their Metro, --metro-port <port> picks it`,

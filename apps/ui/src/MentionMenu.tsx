@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import { FileIcon } from './icons'
 import { light } from './menu'
 import { glideHeight } from './glide'
-import { Marked, type Found } from './panel/QuickOpen'
+import { FILES_CUT, Marked, type Found } from './panel/QuickOpen'
 
 const WIDTH = 420
 const GAP = 8
@@ -20,6 +20,7 @@ export function MentionMenu({
   open,
   anchor,
   found,
+  cut = false,
   active,
   onActive,
   onPick,
@@ -27,6 +28,8 @@ export function MentionMenu({
   open: boolean
   anchor: RefObject<HTMLElement | null>
   found: Found[]
+  /** Only the first files of the folder are searched: said, and also when none of them fits. */
+  cut?: boolean
   active: number
   onActive: (at: number) => void
   onPick: (path: string) => void
@@ -115,6 +118,7 @@ export function MentionMenu({
               </div>
             )
           })}
+          {shown.found.length === 0 && <div className="yl-mp__empty">No file matches.</div>}
         </div>
       </div>
       <div className="yl-slash__keys" aria-hidden>
@@ -128,6 +132,7 @@ export function MentionMenu({
         <span className="yl-slash__key">
           <kbd className="yl-dd__key">esc</kbd> Close
         </span>
+        {cut && <span className="yl-qo__more">{FILES_CUT}</span>}
       </div>
     </div>,
     host,

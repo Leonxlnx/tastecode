@@ -178,6 +178,20 @@ describe('git started by the app', () => {
     expect(size()).toBe(then)
   })
 
+  it('goes on past the quiet limit while git says something, and ends once it doesn’t', async () => {
+    committed(repo)
+    const talks = '!for i in 1 2 3 4 5 6; do echo $i >&2; sleep 2; done; echo done; sleep 100'
+    const began = Date.now()
+    await expect(
+      runGit(['-c', `alias.talks=${talks}`, 'talks'], {
+        cwd: repo,
+        timeoutMs: 100_000,
+        quietMs: 8_000,
+      }),
+    ).rejects.toMatchObject({ timedOut: true, code: null, stdout: 'done\n' })
+    expect(Date.now() - began).toBeGreaterThan(12_000)
+  }, 120_000)
+
   it('stops everything git started when it is called off, and starts nothing after that', async () => {
     committed(repo)
     const beat = path.join(root, 'beat').replaceAll('\\', '/')

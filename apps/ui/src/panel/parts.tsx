@@ -152,7 +152,9 @@ export function Empty({
   )
 }
 
-export function useFolder(): {
+/** Where a pane works: the folder of `of`, the chat it stands beside (null: no chat, so the chat
+    box's project), or, without one named, of the chat in front. */
+export function useFolder(of?: string | null): {
   path: string | null
   name: string
   display: string
@@ -163,7 +165,7 @@ export function useFolder(): {
 } {
   const workspace = useWorkspace()
   const current = useCurrentChat()
-  const summary = useSummary(current)
+  const summary = useSummary(of === undefined ? current : of)
   const goneFolders = useGoneFolders()
   const goneAt = (path: string | null) => path !== null && goneFolders.has(path)
   if (summary) {

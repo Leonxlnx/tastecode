@@ -129,6 +129,21 @@ describe('time rules', () => {
     expect(after).toBe(Date.UTC(2026, 9, 26, 1, 30))
   })
 
+  it('keeps the skipped and the repeated hour in zones behind UTC and on half hours too', () => {
+    const at = (zone: string, day: [number, number, number], hour: number, minute: number) =>
+      wallTimeInstant(zone, { year: day[0], month: day[1], day: day[2] }, hour, minute)
+    // New York, 2027-03-14: 02:00 becomes 03:00, so 02:30 runs at 03:30 (07:30 UTC).
+    expect(at('America/New_York', [2027, 3, 14], 2, 30)).toBe(Date.UTC(2027, 2, 14, 7, 30))
+    expect(at('America/New_York', [2027, 3, 14], 1, 59)).toBe(Date.UTC(2027, 2, 14, 6, 59))
+    expect(at('America/New_York', [2027, 3, 14], 3, 0)).toBe(Date.UTC(2027, 2, 14, 7, 0))
+    // 2026-11-01: 02:00 becomes 01:00. 01:30 happens twice; it runs at the later one.
+    expect(at('America/New_York', [2026, 11, 1], 1, 30)).toBe(Date.UTC(2026, 10, 1, 6, 30))
+    expect(at('America/New_York', [2026, 11, 1], 0, 30)).toBe(Date.UTC(2026, 10, 1, 4, 30))
+    expect(at('America/New_York', [2026, 11, 1], 2, 0)).toBe(Date.UTC(2026, 10, 1, 7, 0))
+    // No change of the clock, half an hour off.
+    expect(at('Asia/Kolkata', [2026, 12, 18], 9, 0)).toBe(Date.UTC(2026, 11, 18, 3, 30))
+  })
+
   it('names the chat after the schedule and the day', () => {
     expect(scheduledChatTitle('Morning review', berlin('2026-12-18', '09:00'), ZONE)).toBe(
       'Morning review · Dec 18',
@@ -520,7 +535,7 @@ describe('starting a run', () => {
       trackSubmission: (_threadId, submit) => submit(),
       submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
         ids.push(clientId)
-        const id = /^[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
+        const id = /^local:[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
         calls.push(
           `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${id} ${origin}`,
         )
@@ -553,6 +568,8 @@ describe('starting a run', () => {
     await startScheduledRun(server().fake, schedule, 'b')
     expect(ids).toHaveLength(2)
     expect(ids[0]).not.toBe(ids[1])
+    // Only a message under such an id gets a restore point (the window's checkpoints).
+    expect(ids.every((id) => id.startsWith('local:'))).toBe(true)
   })
 
   it('starts nothing, and prompts nothing, once the server is closing', async () => {
@@ -631,6 +648,34 @@ describe('a clock that went back', () => {
     const before = host.starts.length
     await book.check()
     expect(host.starts).toHaveLength(before + 1)
+  })
+
+  it('runs once on a day whose time comes again, also after a restart and a run by hand', async () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    const { id } = book.save({ setup })
+    host.clock = berlin('2026-12-18', '09:00')
+    await book.check()
+    await book.runNow(id)
+    expect(host.starts).toHaveLength(2)
+    // The clock was ahead at the start of the computer and is put right.
+    host.clock = berlin('2026-12-18', '08:10')
+    await book.check()
+    expect(only(book).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    const again = new ScheduleBook(host)
+    expect(only(again).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    again.setPaused(id, true)
+    expect(again.setPaused(id, false).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    host.clock = berlin('2026-12-18', '09:00')
+    await again.check()
+    expect(host.starts).toHaveLength(2)
+    host.clock = berlin('2026-12-19', '09:00')
+    await again.check()
+    expect(host.starts).toHaveLength(3)
+    // A changed time is another plan for the day.
+    host.clock = berlin('2026-12-19', '10:00')
+    const later = again.save({ id, setup: { ...setup, rule: { kind: 'daily', time: '11:00' } } })
+    expect(later.nextRunAt).toBe(berlin('2026-12-19', '11:00'))
   })
 
   it('follows a change of time zone, and keeps a one-time run where it was', async () => {

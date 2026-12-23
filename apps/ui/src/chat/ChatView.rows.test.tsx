@@ -184,6 +184,59 @@ describe('the chat column while an answer streams', () => {
     expect(line.querySelector('.yl-now__time')).not.toBeNull()
     expect(line.querySelector('.yl-now__stop')).not.toBeNull()
   })
+  it('keeps the task under way in view in a long list, once per task and not on each piece', async () => {
+    // happy-dom lays nothing out: 24 px rows in a list of 200 px.
+    const size = (name: string, get: (this: HTMLElement) => number) => {
+      const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get })
+      return () => {
+        if (was) Object.defineProperty(HTMLElement.prototype, name, was)
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
+      }
+    }
+    const back = [
+      size('offsetTop', function () {
+        return this.matches('.yl-plan__task')
+          ? [...this.parentElement!.children].indexOf(this) * 24 + 7
+          : 0
+      }),
+      size('offsetHeight', function () {
+        return this.matches('.yl-plan__task') ? 24 : 0
+      }),
+      size('clientHeight', function () {
+        return this.matches('.yl-plan__list') ? 200 : 0
+      }),
+    ]
+    const tasksAt = (now: number) => ({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [
+        {
+          info: {
+            tasks: Array.from({ length: 18 }, (_, i) => ({
+              text: `Task ${i}`,
+              state: i < now ? 'done' : i === now ? 'running' : 'open',
+            })),
+          },
+        },
+      ],
+    })
+    try {
+      await tell(tasksAt(2))
+      const list = document.querySelector('.yl-plan__list')!
+      expect(document.querySelector('.yl-thread__scroll')!.hasAttribute('data-stacked')).toBe(true)
+      expect(list.scrollTop).toBe(0)
+      await tell(tasksAt(12))
+      // In the middle of what is seen: 12 * 24 - (200 - 24) / 2.
+      expect(list.scrollTop).toBe(200)
+      // Scrolled away by hand: a piece of the answer moves nothing.
+      list.scrollTop = 0
+      await tell({ type: 'chat.events', chat: 'c1', events: [{ add: 'x3', text: ' more' }] })
+      expect(list.scrollTop).toBe(0)
+    } finally {
+      for (const one of back) one()
+    }
+  })
   it('drops the words that do not fit whole, the last one shown ending in an ellipsis', async () => {
     // happy-dom lays nothing out: the fourth word on and every later one wrap to the hidden line.
     const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')

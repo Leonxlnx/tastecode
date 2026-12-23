@@ -133,8 +133,12 @@ describe('downloads from Browser pages', () => {
     one.done('completed')
     downloads.act(id, 'show', window, show)
     expect(show).toHaveBeenCalledExactlyOnceWith(path.join(DIR, 'a.txt'))
+    // Its end was missed: cancelling it says it again, as it was.
+    const before = window.send.mock.calls.length
     downloads.act(id, 'cancel', window, show)
     expect(one.item.cancel).toHaveBeenCalledOnce()
+    expect(window.send).toHaveBeenCalledTimes(before + 1)
+    expect(window.send.mock.calls.at(-1)![1]).toMatchObject({ id, state: 'completed' })
   })
 
   it('still saves a download no window shows, and tells a closed window nothing', () => {

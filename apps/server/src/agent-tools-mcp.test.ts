@@ -144,6 +144,7 @@ describe('agent tools MCP endpoint', () => {
       { threadId: 'claude-code-parent' },
       { return_when: 'all', timeout_seconds: 30 },
       expect.any(AbortSignal),
+      expect.any(Function),
     )
     await rpc('tools/call', { name: 'stop_agent', arguments: { agent_id: 'a1' } })
     expect(broker.stop).toHaveBeenCalledWith({ threadId: 'claude-code-parent' }, { agent_id: 'a1' })
@@ -254,11 +255,29 @@ describe('agent tools MCP endpoint', () => {
     expect(broker.listModels).not.toHaveBeenCalled()
   })
 
+  it('says an answer was sent only once it went out', async () => {
+    const sent = vi.fn()
+    const { rpc } = await open(
+      fakeBroker({
+        wait: async (_caller, _args, _signal, onSent) => {
+          onSent(sent)
+          await Promise.resolve()
+          expect(sent).not.toHaveBeenCalled()
+          return { agents: [] }
+        },
+      }),
+    )
+    await rpc('tools/call', { name: 'wait_for_agents', arguments: { timeout_seconds: 1 } })
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1))
+  })
+
   it('aborts a wait when the caller hangs up, and frees its port on close', async () => {
     let waitSignal: AbortSignal | undefined
+    const sent = vi.fn()
     const broker = fakeBroker({
-      wait: (_caller, _args, signal) => {
+      wait: (_caller, _args, signal, onSent) => {
         waitSignal = signal
+        onSent(sent)
         return new Promise((resolve) => signal.addEventListener('abort', () => resolve({})))
       },
     })
@@ -282,6 +301,7 @@ describe('agent tools MCP endpoint', () => {
     await vi.waitFor(() => expect(waitSignal?.aborted).toBe(true))
 
     await endpoint.close()
+    expect(sent).not.toHaveBeenCalled()
     await expect(post(url, '{}', { authorization: grant.authorization })).rejects.toThrow()
     await expect(endpoint.url()).rejects.toThrow(/closed/)
   })

@@ -25,6 +25,10 @@ export type Task = {
   started: number
   ended?: number
   status: Status
+  /** Stop was pressed and it still runs. */
+  stopping?: boolean
+  /** Why the last Stop did nothing, in the server's or the agent's words. */
+  problem?: string
   code?: number
   output: string[]
   feed?: string[]
@@ -113,8 +117,6 @@ const EXAMPLES: Task[] = [
 let tasks = host.demo ? EXAMPLES : []
 const listeners = new Set<() => void>()
 let feeds: number[] = []
-/** The live tasks' keys (`keyOf`) the user pressed Stop on. */
-const stopping = new Set<string>()
 let watching = false
 
 /** One key for a chat's task. Each half is escaped, so no character of a chat id or a task id
@@ -143,8 +145,8 @@ export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now())
   const byKey = new Map(live.map((row) => [keyOf(row.threadId, row.id), row]))
   const kept = tasks.map((task): Task => {
     if (task.status !== 'running' || byKey.has(task.id)) return task
-    const stopped = stopping.delete(task.id)
-    return { ...task, status: stopped ? 'stopped' : 'done', ended: now }
+    const { stopping, problem: _problem, ...ended } = task
+    return { ...ended, status: stopping ? 'stopped' : 'done', ended: now }
   })
   const known = new Set(kept.map((task) => task.id))
   const added = live
@@ -174,7 +176,10 @@ function watchLive() {
   host.on((message) => {
     if (message.type === 'tasks.list') heardTasks(message.tasks)
     else if (message.type === 'tasks.stopFailed')
-      stopping.delete(keyOf(message.threadId, message.taskId))
+      change(keyOf(message.threadId, message.taskId), {
+        stopping: false,
+        problem: message.error,
+      })
   })
   host.send({ type: 'tasks.watch' })
 }
@@ -183,6 +188,11 @@ function set(next: Task[]) {
   tasks = next
   for (const listener of listeners) listener()
 }
+
+const change = (id: string, to: Partial<Task>) =>
+  set(
+    tasks.map((task) => (task.id === id && task.status === 'running' ? { ...task, ...to } : task)),
+  )
 
 function startFeeds() {
   if (!host.demo) return
@@ -224,7 +234,7 @@ export function stopTask(id: string) {
     // The agent ends it; the server's next list takes it off as stopped.
     const task = tasks.find((one) => one.id === id && one.status === 'running')
     if (!task?.live) return
-    stopping.add(id)
+    change(id, { stopping: true, problem: undefined })
     host.send({ type: 'tasks.stop', ...task.live })
     return
   }
