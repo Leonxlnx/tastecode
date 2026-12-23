@@ -46,7 +46,7 @@ vi.mock('./Tip', () => ({ Tip: () => null }))
 
 const { Composer } = await import('./Composer')
 const { handedBack, takeBack } = await import('./features/answers/drafts')
-const { keptDraft } = await import('./features/drafts/kept')
+const { boxes, keptDraft } = await import('./features/drafts/kept')
 
 const agent = {
   id: 'claude',
@@ -103,6 +103,7 @@ beforeEach(() => {
   localStorage.clear()
   // New chat's box keeps nothing from the test before.
   takeBack(null)
+  boxes.clear()
   // happy-dom draws nothing: a box counts as in view unless its page is put aside.
   HTMLElement.prototype.checkVisibility = function () {
     return !this.closest('[inert]')
@@ -195,6 +196,14 @@ async function paste(files: File[], words = '') {
   return event
 }
 const png = (name = 'image.png') => new File([new Uint8Array(4)], name, { type: 'image/png' })
+/** One that was deleted since it was attached. */
+const gonePng = (name: string) => {
+  const photo = png(name)
+  photo.arrayBuffer = () => Promise.reject(new Error('NotReadableError'))
+  return photo
+}
+const notes = () =>
+  [...shell.querySelectorAll('.yl-chat__note')].map((one) => one.textContent ?? '')
 const messages = () => sent.filter((one) => one.type === 'chat.send')
 /** The words of each message sent, in the order they went. */
 const said = () =>
@@ -294,6 +303,25 @@ describe('a command with words after it', () => {
     await draw(null)
     expect(field.textContent).toBe('half a thought\n\nfix the login bug')
     expect(said()).toEqual([])
+  })
+
+  const leftOut = '“shot.png” can’t be read any more. Add it again.'
+
+  it.each([
+    ['words', '/clear compare this', 'compare this'],
+    ['nothing else', '/clear ', ''],
+  ])('/clear names a file that can’t come along with %s', async (_with, typed, there) => {
+    await draw({}, { onCommand: () => null })
+    await type(typed)
+    await paste([gonePng('shot.png')])
+    await press('Enter')
+    await act(async () => root.render(null))
+    await draw(null)
+    expect(field.textContent?.trim()).toBe(there)
+    expect(chips()).toHaveLength(0)
+    expect(notes()).toContain(leftOut)
+    await press('Enter')
+    expect(notes()).not.toContain(leftOut)
   })
 
   it('/clear leaves them in the box where the chat is new already', async () => {
@@ -664,9 +692,7 @@ describe('a file that can’t be read any more', () => {
   it('keeps the message from going, and its words come back', async () => {
     await draw()
     await type('make it like this')
-    const photo = png('shot.png')
-    photo.arrayBuffer = () => Promise.reject(new Error('NotReadableError'))
-    await paste([photo])
+    await paste([gonePng('shot.png')])
     await press('Enter')
     expect(said()).toEqual([])
     expect(field.textContent).toContain('make it like this')

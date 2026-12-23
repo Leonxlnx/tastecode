@@ -20,7 +20,10 @@ const NEW_CHAT = ''
 /** The side chat's box, for one that wasn't started. */
 export const NEW_SIDE_CHAT = 'side:'
 
-const waiting = new Map<string, ChatDraftMessage[]>()
+/** A message waiting for its box. `note`: what the box says over itself once it has it. */
+type Waiting = ChatDraftMessage & { note?: string }
+
+const waiting = new Map<string, Waiting[]>()
 const listeners = new Set<() => void>()
 
 /** The words of a message, as its box's draft is kept (what's attached isn't). */
@@ -44,7 +47,7 @@ export function withoutLast(text: string, words: string) {
   return text.endsWith(`\n\n${words}`) ? text.slice(0, -words.length - 2) : text
 }
 
-function wait(key: string, message: ChatDraftMessage) {
+function wait(key: string, message: Waiting) {
   waiting.set(key, [...(waiting.get(key) ?? []), message])
   // A chat's own: its words are kept in the box's draft at once, after what's kept there, so a
   // restart before the box takes them (a new chat whose start failed outlives the window)
@@ -77,16 +80,17 @@ export function handedBack(message: ChatDraftMessage) {
  * Parts put into a chat's box from elsewhere in the window (the Browser's notes and Critique):
  * they wait for the box as a message handed back does, and the box sets them in after anything
  * typed there, also while its tab is out of sight (`chat`: the chat's box; none: New chat's,
- * taken by the New chat box in view). Nothing is sent: the user sends as usual.
+ * taken by the New chat box in view). Nothing is sent: the user sends as usual. `note`: what
+ * the box says over itself with them, until the next send.
  */
-export function handToBox(chat: string | null, parts: ChatPart[]) {
-  if (parts.length === 0) return
+export function handToBox(chat: string | null, parts: ChatPart[], note = '') {
+  if (parts.length === 0 && !note) return
   const key = chat ?? NEW_CHAT
-  wait(key, { type: 'chat.draft', chat: key, parts, why: '' })
+  wait(key, { type: 'chat.draft', chat: key, parts, why: '', note })
 }
 
 /** The messages waiting for a box (`chat`: the chat's; none: New chat's), taken: once. */
-export function takeAll(chat: string | null): ChatDraftMessage[] {
+export function takeAll(chat: string | null): Waiting[] {
   const key = chat ?? NEW_CHAT
   const all = waiting.get(key) ?? []
   waiting.delete(key)

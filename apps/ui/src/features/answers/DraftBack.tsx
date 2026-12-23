@@ -7,7 +7,8 @@
  *
  * Why it wasn't sent: for a chat that's there, the chat's own notice says it, just above the
  * box. A chat that wasn't started has no chat to say it in, so New chat's box says it over
- * itself, as it says why it can't send (.yl-chat__note), until the next send.
+ * itself, as it says why it can't send (.yl-chat__note), until the next send. So does a box
+ * that was handed words with a note about them (/clear, with a file that can't be read).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
@@ -86,8 +87,9 @@ export function DraftBack({
       const drafts = takeAll(chat)
       withoutKept(box, drafts)
       for (const draft of drafts) {
-        putBack(box, draft, attaching.current)
+        if (draft.parts.length > 0) putBack(box, draft, attaching.current)
         if (draft.gone) setWhy(draft.why)
+        if (draft.note) setWhy(draft.note)
       }
     }
     take()

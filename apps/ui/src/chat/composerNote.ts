@@ -73,9 +73,13 @@ export const goneFolderNote = (folder: string) =>
 /** Said when /fork has nothing it can copy (no finished turn, or one under way). New. */
 export const CANT_FORK = 'This chat can’t be forked yet.'
 
+/** Said in the box that /clear or /fork took the words to, of files that can't be read. */
+export const leftOutNote = (names: readonly string[]) =>
+  `${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`
+
 /** Said after a send that didn't go because attached files can't be read (outgoing.ts). */
 export const unreadNote = (names: readonly string[]) =>
-  `This message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`
+  `This message wasn’t sent: ${leftOutNote(names)}`
 
 /** What was typed, short enough for a line. */
 const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`

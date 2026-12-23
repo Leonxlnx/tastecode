@@ -91,6 +91,7 @@ import {
   composerNote,
   effortNote,
   goneFolderNote,
+  leftOutNote,
   modelNote,
   unreadNote,
 } from './chat/composerNote'
@@ -1008,12 +1009,16 @@ export function Composer({
       const opened = onCommand?.(own)
       if (opened !== undefined) {
         const files = clearBox()
-        const hand = (parts: ChatPart[]) => {
+        const hand = (parts: ChatPart[], note?: string) => {
           letGo(files)
-          handToBox(opened, parts)
+          handToBox(opened, parts, note)
         }
-        void outgoing(rest, files).then(hand, (error: unknown) =>
-          hand(error instanceof UnreadFiles ? error.rest : []),
+        void outgoing(rest, files).then(
+          (parts) => hand(parts),
+          (error: unknown) => {
+            if (!(error instanceof UnreadFiles)) throw error
+            hand(error.rest, leftOutNote(error.files.map((one) => one.name)))
+          },
         )
         return
       }
