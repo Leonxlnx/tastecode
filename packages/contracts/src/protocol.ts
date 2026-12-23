@@ -2870,6 +2870,12 @@ export const methods = {
        * turn that runs it carries `plan` on its `turn.started`.
        */
       plan: z.boolean().optional(),
+      /**
+       * It carries on the work that was cut off. Where queued prompts wait for the user (after
+       * a Stop, at a plan limit, since a restart), it goes before them, and they follow it in
+       * their order. Anywhere else it takes its turn, as any prompt does.
+       */
+      ahead: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),

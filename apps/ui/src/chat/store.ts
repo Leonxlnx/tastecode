@@ -17,7 +17,7 @@ import { isTalk } from '../features/subagents/talk'
 import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
-import { armedNow, disarmResume } from './resume'
+import { armedNow, CONTINUE, disarmResume } from './resume'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -625,6 +625,9 @@ export function sendMessage(
       ],
     })
   }
+  // Continue means the work that was cut off, not a message that has waited since.
+  const [only] = parts
+  const ahead = !!chat && parts.length === 1 && !!only && 'text' in only && only.text === CONTINUE
   send({
     type: 'chat.send',
     chat: id,
@@ -635,6 +638,7 @@ export function sendMessage(
     ...(!chat && kind ? { kind } : {}),
     ...(!chat && where ? { where } : {}),
     ...(chat && steer ? { steer: true } : {}),
+    ...(ahead ? { ahead: true } : {}),
     ...(!chat && from ? { from } : {}),
     ...(!chat && account ? { account } : {}),
   })

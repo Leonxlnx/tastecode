@@ -209,7 +209,7 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
+    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight, !search))
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
@@ -229,23 +229,36 @@ export function ChoiceMenu({
       ?.scrollIntoView({ block: 'nearest' })
   }, [open, place])
 
+  const atPointer = point !== null
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node
-      if (sheet.current?.contains(target) || anchor.current?.contains(target)) return
+      if (sheet.current?.contains(target)) return
+      // The button it hangs from closes it by itself. Opened at the pointer it belongs to a
+      // whole row, whose buttons do something else.
+      if (!atPointer && anchor.current?.contains(target)) return
       onClose(false)
+    }
+    // Its own keys reach the sheet only while the focus is in it.
+    const onEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || sheet.current?.contains(e.target as Node)) return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose(true)
     }
     const dismiss = () => onClose(false)
     document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onEscape, true)
     window.addEventListener('blur', dismiss)
     window.addEventListener('resize', dismiss)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onEscape, true)
       window.removeEventListener('blur', dismiss)
       window.removeEventListener('resize', dismiss)
     }
-  }, [open, anchor, onClose])
+  }, [open, anchor, atPointer, onClose])
 
   useEffect(() => {
     const box = view.current

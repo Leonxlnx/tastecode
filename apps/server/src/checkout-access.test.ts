@@ -53,6 +53,22 @@ describe('checkout access', () => {
     await hold
     expect(() => access.beginTurn(root, 'new')).not.toThrow()
   })
+  it('lets a read of the files end before they are replaced or removed', async () => {
+    const { root, nested } = repo()
+    const access = new CheckoutAccess()
+    let end!: () => void
+    access.reading(nested, new Promise<void>((resolve) => (end = resolve)))
+    access.reading(root, Promise.reject(new Error('git is gone')))
+    let replaced = false
+    const replacing = access.exclusive(root, async () => void (replaced = true))
+    // It is announced at once all the same: no turn may start meanwhile.
+    expect(() => access.beginTurn(root, 'new')).toThrow(/restored or switched/)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(replaced).toBe(false)
+    end()
+    await replacing
+    expect(replaced).toBe(true)
+  })
   it('allows independent worktrees that share a Git object database', async () => {
     const { base, root } = repo()
     const worktree = path.join(base, 'isolated')

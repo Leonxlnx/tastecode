@@ -6563,6 +6563,27 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('go out after a prompt sent ahead of them, which a running turn does not let past', async () => {
+      const { orchestrator, thread, session, store } = await stoppedWithQueue()
+      const ahead = (text: string) =>
+        orchestrator.submitTurn(thread.id, text, [], {}, undefined, 'desktop', true)
+
+      await ahead('Continue.')
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'Continue.']))
+      // The user holds nothing back any more: it waits its turn, as any other.
+      await ahead('later')
+      expect(orchestrator.queue(thread.id).items.map((item) => item.text)).toEqual([
+        'sent by accident',
+        'later',
+      ])
+      // As the next start reads them.
+      expect(store.queuedTurns(thread.id).map((item) => item.text)).toEqual([
+        'sent by accident',
+        'later',
+      ])
+      await orchestrator.disposeAll()
+    })
+
     describe('tell clients whether they are held', () => {
       it('held after the Stop, and no longer once the user sends again', async () => {
         const { orchestrator, thread, session, queueHelds } = await stoppedWithQueue()
@@ -9219,6 +9240,33 @@ describe('queued turns', () => {
       }
     })
 
+    it('sends a prompt that continues the cut turn before them, and they follow it in order', async () => {
+      const { orchestrator, sessions, thread, close } = await restartedWithTwo()
+      try {
+        await orchestrator.submitTurn(
+          thread.id,
+          'Continue where you left off.',
+          [],
+          {},
+          'submission-continue',
+          'desktop',
+          true,
+        )
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['Continue where you left off.']))
+        // Its turn has started once the prompt has left the queue.
+        await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toHaveLength(2))
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        await vi.waitFor(() =>
+          expect(sessions[0]?.sent).toEqual(['Continue where you left off.', 'First.']),
+        )
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-second',
+        ])
+      } finally {
+        await close()
+      }
+    })
+
     it('sends the first one with "Send next now", and the rest after it in order', async () => {
       const { orchestrator, sessions, thread, close } = await restartedWithTwo()
       try {
@@ -10985,6 +11033,32 @@ describe('rolling a session back', () => {
     await orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
     expect(existsSync(path.join(repo, 'added.txt'))).toBe(false)
+    await orchestrator.disposeAll()
+  })
+
+  it('has the next restore point ready when a turn that wrote files ends', async () => {
+    const { orchestrator, sessions } = harness()
+    // Reports its own diff, so nothing else would read the folder at the turn's end.
+    const thread = await orchestrator.startThread('codex', repo)
+    sessions[0]!.turnIds.push('turn-1', 'turn-2')
+    await orchestrator.sendTurn(thread.id, 'change the file')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit(fileEdit('file.txt', 'turn-1'))
+    const snapshots = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/snapshots/'], {
+        cwd: repo,
+        windowsHide: true,
+      })
+        .toString()
+        .split('\n')
+        .filter(Boolean).length
+    expect(snapshots()).toBe(1)
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    await vi.waitFor(() => expect(snapshots()).toBe(2), { timeout: 60_000, interval: 200 })
+    // Nothing changed since, so the next message's restore point is that one.
+    await orchestrator.sendTurn(thread.id, 'go on')
+    expect(snapshots()).toBe(2)
     await orchestrator.disposeAll()
   })
 
