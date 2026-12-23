@@ -61,6 +61,7 @@ import { commandsFor, midCommands, ownCommand, type CommandContext } from './cha
 import { logoFor, shortNameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
+  goesAsPicture,
   loadChoices,
   outgoing,
   pickerModel,
@@ -86,15 +87,19 @@ import { ChoiceMenu } from './ChoiceMenu'
 import {
   askLost,
   AGENTS_LOADING,
+  CANT_FORK,
   composerNote,
   effortNote,
   goneFolderNote,
+  leftOutNote,
   modelNote,
   unreadNote,
 } from './chat/composerNote'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
+import { handToBox } from './features/answers/drafts'
+import { pathOf } from './features/answers/paths'
 import { boxes, useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { joinPath } from './paths'
@@ -111,12 +116,14 @@ import {
   attachmentOf,
   mentionFor,
   mentionTyped,
+  besideChip,
   caretAt,
   chipBeside,
   chipFor,
   endOf,
   foldOut,
   growIn,
+  inView,
   showIn,
   lineBefore,
   partsOf,
@@ -143,7 +150,7 @@ import {
   usable,
   versionOf,
 } from './models'
-import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
+import { cantAsk, cantRun, NO_AGENT, noPictures, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -169,7 +176,12 @@ import {
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
-import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
+import {
+  NEEDS_FOLDER,
+  runParallel,
+  startsRuns,
+  useParallelEnabled,
+} from './features/parallel/parallel'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -178,10 +190,24 @@ const QUESTIONS = 'questions'
 
 const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
+/** A picture with no file on disk: a bitmap a program put on the clipboard. */
+const drawnOnly = (file: File) => file.type.startsWith('image/') && !pathOf(file)
+
+const letGo = (files: ReadonlyMap<number, Attachment>) => {
+  for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
+}
+
+/** Whether there's anything to send: words or an attachment. */
+const saysSomething = (parts: readonly Part[]) =>
+  parts.some((part) => 'attachment' in part || part.text.trim() !== '')
+
 /** Ends a goal with one full stop, unless the person already ended it themselves. */
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
+
+/** The chats' messages whose files are still being read: the next one goes after them. */
+const reading = new Map<string, Promise<void>>()
 
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
@@ -203,13 +229,15 @@ export function Composer({
   /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
   draft?: string
   onSent?: (id: string) => void
-  onCommand?: (name: 'clear' | 'fork') => void
+  /** Runs /clear or /fork; the chat whose box opened for it (null: New chat's), if one did. */
+  onCommand?: (name: 'clear' | 'fork') => string | null | void
 }) {
   const chat = chatIn ?? null
   // What this box's unsent words and files are kept under (features/drafts).
   const boxKey = chat?.id ?? draftKey
   const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
+  const attachments = useRef(new Map<number, Attachment>())
   const bullets = useBullets()
   const [statusOpen, setStatusOpen] = useState(false)
   // Several runs of one prompt: /parallel, only while the server has them on.
@@ -411,6 +439,11 @@ export function Composer({
     runner: !!runner,
     example: folder === null,
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
+    noPictures:
+      runner?.can?.images === false &&
+      parts.some(
+        (part) => 'attachment' in part && goesAsPicture(attachments.current.get(part.attachment)),
+      ),
     // The agent can't ask: say so rather than only showing another chip, or a mode that
     // promises to ask before commands.
     cantAsk: !!runner && askLost(permission, mode.id, plan, runner.can?.ask !== false),
@@ -427,6 +460,9 @@ export function Composer({
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
   const recalled = useRef<string | null>(null)
+  // The command the menu put into a sentence: Enter runs that one from there. A name you
+  // wrote out yourself is a word of the sentence.
+  const put = useRef<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
@@ -465,11 +501,10 @@ export function Composer({
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const attachments = useRef(new Map<number, Attachment>())
   const caret = useRef<Range | null>(null)
   const shown = useRef(new Set<number>())
   const empty = parts.length === 0
-  const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
+  const written = saysSomething(parts)
   const ready = written && agent !== null && folder !== null
   // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
   // chat, once the chat (its own model) is read (features/composer/held.ts).
@@ -477,7 +512,7 @@ export function Composer({
   const serverFailed = useServerStartFailure() !== null
   // The attachments that kept the last message from going, by name, until the next send.
   const [unread, setUnread] = useState<string[]>([])
-  // Why a command did nothing, until the words change.
+  // Why a command did nothing, until the words change or are sent.
   const [commandNote, setCommandNote] = useState<string | null>(null)
   const { hold, unsent } = useHeldSend({
     parts,
@@ -529,7 +564,7 @@ export function Composer({
     const was = boxes.get(boxKey)
     if (!was) return
     boxes.delete(boxKey)
-    box.replaceChildren(...was.nodes)
+    box.replaceChildren(...was.box.childNodes)
     for (const [id, item] of was.files) attachments.current.set(id, item)
     shown.current = new Set(
       [...box.querySelectorAll<HTMLElement>('.yl-inline')].map((chip) =>
@@ -578,11 +613,14 @@ export function Composer({
     }
   }, [])
 
-  // Keeps the last place you were in the field.
+  // Keeps the last place you were in the field. An open menu goes with what's typed at the
+  // caret: once that is elsewhere, a pick would take out other words.
+  const menusFollow = useRef(() => {})
   useEffect(() => {
     const track = () => {
       const at = field.current && selectionIn(field.current)
       if (at) caret.current = at.cloneRange()
+      menusFollow.current()
     }
     document.addEventListener('selectionchange', track)
     return () => document.removeEventListener('selectionchange', track)
@@ -595,7 +633,7 @@ export function Composer({
     const box = field.current
     return () => {
       if (box && partsOf(box).length) {
-        boxes.set(boxKey, { nodes: [...box.childNodes], files: new Map(all) })
+        boxes.set(boxKey, { box, files: new Map(all) })
         return
       }
       for (const item of all.values()) if (item.preview) URL.revokeObjectURL(item.preview)
@@ -611,6 +649,13 @@ export function Composer({
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
+    if (put.current && !new RegExp(`/${put.current}\\s`).test(box.textContent ?? ''))
+      put.current = null
+    readMenus(box)
+  }
+
+  /** What's typed at the caret, for the @ sheet and the slash menu. */
+  const readMenus = (box: HTMLElement) => {
     const named = root ? mentionTyped(lineBefore(box) ?? '') : null
     if (named !== null && !extras.serving()) {
       if (!mention) readFiles(root)
@@ -618,26 +663,40 @@ export function Composer({
       return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
     }
     setMention(null)
+    setMentionShut(null)
     const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
-    if (typing && !chips.length) {
+    if (typing && !box.querySelector('.yl-inline')) {
       if (cwd !== null) askCommands(cwd)
       return setSlash((was) =>
         was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
       )
     }
     const mid = /(?:^|\s)\/([\w-]*)$/.exec(lineBefore(box) ?? '')
-    if (!mid) return setSlash(null)
+    if (!mid) {
+      setSlashShut(null)
+      return setSlash(null)
+    }
     setSlash((was) =>
       was?.typed === mid[1] && was?.mid ? was : { typed: mid[1]!, active: 0, mid: true },
     )
   }
+  useEffect(() => {
+    menusFollow.current = () => {
+      if (field.current && (mention || slash)) readMenus(field.current)
+    }
+  })
 
   const putCommand = (command: ChatCommand, go: boolean) => {
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
     if (slash?.mid) {
-      replaceBefore(slash.typed.length + 1, command.hint ? `/${command.name} ` : '')
+      const typed = slash.typed
+      if (!lineBefore(box)?.endsWith(`/${typed}`)) return setSlash(null)
+      // Written out in full it may be a word of the sentence: it runs, and the word stays.
+      if (command.hint || typed !== command.name)
+        replaceBefore(typed.length + 1, command.hint ? `/${command.name} ` : '')
+      if (command.hint) put.current = command.name
       setSlash(null)
       if (!command.hint) runOwn(`/${command.name}`)
       return
@@ -650,27 +709,45 @@ export function Composer({
     if (go) form.current?.requestSubmit()
   }
 
-  /** Runs one of Yolren's own commands. False: it isn't one. 'kept': it named nothing there is,
-      so nothing was changed; a note says so and the words stay to be corrected. */
+  /** Says why what was typed is still in the box; the box has room for one note. */
+  const stay = (why: string) => {
+    setParallelNote(null)
+    setCommandNote(why)
+  }
+
+  /** Runs one of Yolren's own commands. False: it isn't one. 'kept': it couldn't be done or
+      named nothing there is, so nothing was changed; a note says so and the words stay. */
   const runOwn = (text: string): false | 'done' | 'kept' => {
     const own = ownCommand(text, !!chat, context)
     if (!own) return false
     const { name, rest } = own
-    if (name === 'clear' || name === 'fork') onCommand?.(name)
-    else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
+    if (name === 'clear') onCommand?.(name)
+    else if (name === 'fork') {
+      if (onCommand?.(name) === undefined) {
+        stay(CANT_FORK)
+        return 'kept'
+      }
+    } else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'status') setStatusOpen(true)
     else if (name === 'plan') {
-      setPlanning(!plan)
+      const on = rest ? rest.toLowerCase() === 'on' : !plan
+      setPlanning(on)
       setPermissionMoved(true)
-      choose({ plan: !plan })
+      choose({ plan: on })
     } else if (name === 'parallel') {
       const cwd = chat ? chat.cwd : folder
       if (!agent || !cwd) {
         setParallelNote(NEEDS_FOLDER)
-        return 'done'
+        // Its prompt stays in the box, to be sent once there is a folder.
+        return startsRuns(rest) ? 'kept' : 'done'
       }
       setParallelNote('…')
+      let started = false
+      // No runs came of it: what was typed goes back in the box.
+      const back = () => {
+        if (!started && startsRuns(rest)) handToBox(chat?.id ?? null, [{ text }])
+      }
       void runParallel(rest, {
         cwd,
         setup: {
@@ -684,9 +761,16 @@ export function Composer({
         ...(!chat && (startsFrom ?? repo?.branch) ? { where: { base: onBranch } } : {}),
         ...(chat ? { source: chat.id } : {}),
         ...(runner?.models ? { models: runner.models } : {}),
+        onStarted: () => (started = true),
       }).then(
-        (said) => setParallelNote(said || null),
-        (error: unknown) => setParallelNote(error instanceof Error ? error.message : String(error)),
+        (said) => {
+          setParallelNote(said || null)
+          back()
+        },
+        (error: unknown) => {
+          setParallelNote(error instanceof Error ? error.message : String(error))
+          back()
+        },
       )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
@@ -698,7 +782,7 @@ export function Composer({
       (runner ? runner.modelsState === 'loading' && !runner.models?.length : !roster.complete)
     ) {
       // Which models and levels there are isn't known yet, so none is said to be missing.
-      setCommandNote(AGENTS_LOADING)
+      stay(AGENTS_LOADING)
       return 'kept'
     } else if (name === 'model' && !runner?.models?.length) {
       // No agent whose models it could mean, or one that lists none: the picker shows what
@@ -709,7 +793,7 @@ export function Composer({
       const named = modelsNamed(runner, rest)
       const id = named.length === 1 ? pickerModel(runner.id, named[0]!.id) : null
       if (!id) {
-        setCommandNote(modelNote(runner.name, rest.trim(), named.length > 1))
+        stay(modelNote(runner.name, rest.trim(), named.length > 1))
         return 'kept'
       }
       setModel(id)
@@ -722,7 +806,7 @@ export function Composer({
         (one) => one.toLowerCase() === typed || effortName(one).toLowerCase() === typed,
       )
       if (!named) {
-        setCommandNote(effortNote(inUse.name, rest.trim(), inUse.efforts.map(effortName)))
+        stay(effortNote(inUse.name, rest.trim(), inUse.efforts.map(effortName)))
         return 'kept'
       }
       setEffort(named)
@@ -731,20 +815,48 @@ export function Composer({
     return 'done'
   }
 
-  const placeFor = (at?: Range | null) => {
+  /** Empties the box; the files its chips stood for, for what still needs them. */
+  const clearBox = () => {
+    const files = new Map(attachments.current)
+    attachments.current.clear()
+    shown.current.clear()
+    field.current?.replaceChildren()
+    caret.current = null
+    put.current = null
+    setParts([])
+    setMention(null)
+    return files
+  }
+
+  /** Takes a command's name off the front of the box: what came `after` it stays, chips and all. */
+  const takeName = (after: string) => {
+    const box = field.current
+    if (!box) return
+    const chip = box.querySelector('.yl-inline')
+    const rest = document.createRange()
+    rest.selectNodeContents(box)
+    if (chip) rest.setStartBefore(chip)
+    else rest.collapse(false)
+    box.replaceChildren(after, rest.extractContents())
+    caretAt(endOf(box))
+    sync()
+  }
+
+  /** Where you were typing in the box, or `at` (a drop at `x`): never inside a chip. */
+  const placeFor = (at?: Range | null, x?: number) => {
     const box = field.current!
     const inside = [at, caret.current].find(
       (range) => range && box.contains(range.commonAncestorContainer),
     )
-    return inside ? inside.cloneRange() : endOf(box)
+    return inside ? besideChip(inside.cloneRange(), x) : endOf(box)
   }
 
   /** Sets chips in where you were typing (or at `at`), a space on either side. */
-  const setIn = (added: Attachment[], at?: Range | null) => {
+  const setIn = (added: Attachment[], at?: Range | null, x?: number) => {
     const box = field.current
     if (!box) return
     if (added.length === 0) return
-    const range = placeFor(at)
+    const range = placeFor(at, x)
     range.deleteContents()
     const run = document.createDocumentFragment()
     const { before, after } = textAround(range)
@@ -768,17 +880,20 @@ export function Composer({
       const beside = { before: i === 0 && lead ? widthOf(lead) : 0, after: gap ? widthOf(gap) : 0 }
       void growIn(chip, beside, i * 60)?.then(show)
     })
-    box.focus({ preventScroll: true })
-    const onward = document.createRange()
-    onward.setStartAfter(last)
-    onward.collapse(true)
-    caretAt(onward)
+    // Out of sight (a message handed back to it), the box leaves the caret where you type.
+    if (inView(box)) {
+      box.focus({ preventScroll: true })
+      const onward = document.createRange()
+      onward.setStartAfter(last)
+      onward.collapse(true)
+      caretAt(onward)
+    }
     show()
     sync()
   }
 
-  const attach = (files: Iterable<File>, at?: Range | null) =>
-    setIn([...files].map(attachmentOf), at)
+  const attach = (files: Iterable<File>, at?: Range | null, x?: number) =>
+    setIn([...files].map(attachmentOf), at, x)
   attachDropped.current = attach
 
   /** A file picked from the @ sheet: a chip in place of the @ and what was typed after it. */
@@ -786,6 +901,7 @@ export function Composer({
     const box = field.current
     if (!box || !mention || !root) return
     box.focus({ preventScroll: true })
+    if (!lineBefore(box)?.endsWith(`@${mention.typed}`)) return setMention(null)
     replaceBefore(mention.typed.length + 1, '')
     setMention(null)
     setIn([mentionFor(joinPath(root, relative), relative)], selectionIn(box))
@@ -820,8 +936,11 @@ export function Composer({
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
-    caretAt(placeFor())
-    document.execCommand('insertText', false, '/')
+    const at = placeFor()
+    caretAt(at)
+    // After a word a space first: the menu opens for a slash at a word's start only.
+    const { before } = textAround(at)
+    document.execCommand('insertText', false, before && !/\s$/.test(before) ? ' /' : '/')
   }
 
   const focusField = () => {
@@ -836,8 +955,15 @@ export function Composer({
   const takeBackUnread = (
     written: Node[],
     files: Map<number, Attachment>,
-    lost: readonly Attachment[],
+    { files: lost, rest }: Pick<UnreadFiles, 'files' | 'rest'>,
   ) => {
+    const names = lost.map((one) => one.name)
+    const box = field.current
+    if (!box) {
+      // The chat was left meanwhile: its box takes it, and says why, once it's drawn again.
+      letGo(files)
+      return handToBox(chat?.id ?? null, rest, unreadNote(names))
+    }
     const back = document.createElement('div')
     back.append(...written)
     for (const { id, preview } of lost) {
@@ -845,20 +971,9 @@ export function Composer({
       if (preview) URL.revokeObjectURL(preview)
       files.delete(id)
     }
-    setUnread(lost.map((one) => one.name))
-    const box = field.current
-    if (!box) {
-      // The chat was left meanwhile: its box has the message when it's drawn again.
-      const was = boxes.get(boxKey)
-      boxes.set(boxKey, {
-        nodes: [
-          ...(was ? [...was.nodes, document.createTextNode('\n\n')] : []),
-          ...back.childNodes,
-        ],
-        files: new Map([...(was?.files ?? []), ...files]),
-      })
-      return
-    }
+    setUnread(names)
+    // It was those files alone: the blanks beside them are nothing to put back.
+    if (!saysSomething(partsOf(back))) return
     if (partsOf(box).length) box.append('\n\n')
     for (const [id, item] of files) {
       attachments.current.set(id, item)
@@ -866,36 +981,78 @@ export function Composer({
     }
     box.append(...back.childNodes)
     setParts(partsOf(box))
-    if (!box.checkVisibility({ visibilityProperty: true })) return
+    if (!inView(box)) return
     box.focus({ preventScroll: true })
     caretAt(endOf(box))
   }
 
   const send = (e: FormEvent) => {
     e.preventDefault()
+    const box = field.current
+    if (!box) return
     setUnread([])
     setCommandNote(null)
     const steer = steering.current && working
     steering.current = false
+    // Read from the box itself: what a menu just put in there isn't drawn yet.
+    const now = partsOf(box)
+    const something = saysSomething(now)
     // One of Yolren's own commands: done here, and the box cleared.
-    const words = parts.every((part) => !('attachment' in part))
-      ? parts.map((part) => ('text' in part ? part.text : '')).join('')
+    const words = now.every((part) => !('attachment' in part))
+      ? now.map((part) => ('text' in part ? part.text : '')).join('')
       : ''
+    // Words after one that takes none are still yours: sent, or left in the box they're for.
+    const lead = now[0] && 'text' in now[0] ? now[0].text : ''
+    const own = lead.startsWith('/') ? ownCommand(lead, !!chat, context)?.name : undefined
+    const after = lead.replace(/^\/[\w-]+\s*/, '')
+    const rest: Part[] = [...(after ? [{ text: after }] : []), ...now.slice(1)]
+    const follows =
+      saysSomething(rest) && !(own === 'plan' && /^\/plan\s+(on|off)\s*$/i.test(words))
+    if (follows && own === 'status') {
+      setStatusOpen(true)
+      return takeName(after)
+    }
+    if (follows && (own === 'clear' || own === 'fork')) {
+      const opened = onCommand?.(own)
+      if (opened !== undefined) {
+        const files = clearBox()
+        const hand = (parts: ChatPart[], note?: string) => {
+          letGo(files)
+          handToBox(opened, parts, note)
+        }
+        void outgoing(rest, files).then(
+          (parts) => hand(parts),
+          (error: unknown) => {
+            if (!(error instanceof UnreadFiles)) throw error
+            hand(error.rest, leftOutNote(error.files.map((one) => one.name)))
+          },
+        )
+        return
+      }
+      if (own === 'fork') return stay(CANT_FORK)
+      // New chat's own box: the chat is new already.
+      return takeName(after)
+    }
+    const planned = follows && own === 'plan'
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
-    const own = !goalText && words.startsWith('/') && runOwn(words)
-    if (own === 'kept') return
-    if (own) {
-      field.current?.replaceChildren()
-      setParts([])
+    const ran = !goalText && !planned && words.startsWith('/') && runOwn(words)
+    if (ran === 'kept') return
+    if (ran) {
+      letGo(clearBox())
       setSlash(null)
       return
     }
-    if (!ready || !agent || folder === null) {
-      if (written) hold()
+    if (!something || !agent || folder === null) {
+      if (something) hold(now)
       return
     }
     setStatusOpen(false)
+    if (planned && !plan) {
+      setPlanning(true)
+      setPermissionMoved(true)
+      choose({ plan: true })
+    }
     // The box clears at once; the message goes when its attachments have been read.
     const sending: Part[] = goalText
       ? [
@@ -903,21 +1060,20 @@ export function Composer({
             text: `My goal for this chat: ${sentence(goalText)} Work toward it, and tell me when it's reached.`,
           },
         ]
-      : parts
-    const files = new Map(attachments.current)
+      : planned
+        ? rest
+        : now
     // Without a base a private checkout starts at the commit its folder is on, branch or not.
     const other = startsFrom && startsFrom !== repo?.branch ? { base: startsFrom } : {}
-    const typed = [...(field.current?.childNodes ?? [])]
+    const typed = [...box.childNodes]
     const from = form.current?.getBoundingClientRect()
-    attachments.current.clear()
-    shown.current.clear()
-    field.current?.replaceChildren()
-    caret.current = null
-    setParts([])
-    setMention(null)
-    field.current?.focus()
+    const files = clearBox()
+    box.focus()
+    const before = chat ? reading.get(chat.id) : undefined
     const go = (message: ChatPart[]) => {
-      for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
+      letGo(files)
+      // Send now: before the message, so the Stop is only for what was sent before it.
+      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       const id = sendMessage(
         chat?.id ?? null,
         extras.outgoing(message),
@@ -925,7 +1081,7 @@ export function Composer({
           ...agent,
           effort: level,
           mode: mode.id,
-          ...(plan ? { plan: true } : {}),
+          ...(plan || planned ? { plan: true } : {}),
           ...(questions ? {} : { questions: false }),
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
@@ -937,15 +1093,26 @@ export function Composer({
         steer,
       )
       if (goalText) keepGoal(id, goalText.slice(0, 280))
-      if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       if (chat) return
       extras.started(id)
       if (from) sentFrom = { rect: from, at: performance.now() }
       onSent?.(id)
     }
-    void outgoing(sending, files).then(go, (error: unknown) =>
-      takeBackUnread(typed, files, error instanceof UnreadFiles ? error.files : []),
-    )
+    const message = outgoing(sending, files)
+    const going = Promise.allSettled([message, before])
+      .then(() => message)
+      .then(go, (error: unknown) =>
+        takeBackUnread(
+          typed,
+          files,
+          error instanceof UnreadFiles ? error : { files: [], rest: [] },
+        ),
+      )
+    if (!chat) return
+    reading.set(chat.id, going)
+    void going.finally(() => {
+      if (reading.get(chat.id) === going) reading.delete(chat.id)
+    })
   }
 
   /** A branch picked (TasteCode's, features/git): a chat in the folder itself works on the
@@ -1102,7 +1269,7 @@ export function Composer({
         if (!carriesFiles(e.dataTransfer.types)) return
         e.preventDefault()
         setDropping(false)
-        attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY))
+        attach(e.dataTransfer.files, document.caretRangeFromPoint(e.clientX, e.clientY), e.clientX)
       }}
     >
       {statusOpen && (
@@ -1145,6 +1312,10 @@ export function Composer({
         <p className="yl-chat__note">{notInBuildNote(withheld)}</p>
       ) : note === 'no-agent' ? (
         <p className="yl-chat__note">{NO_AGENT}</p>
+      ) : note === 'no-pictures' && runner ? (
+        <p className="yl-chat__note" role="status">
+          {noPictures(runner.name)}
+        </p>
       ) : note === 'cant-ask' && runner ? (
         <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (
@@ -1277,13 +1448,18 @@ export function Composer({
                 const before = lineBefore(e.currentTarget) ?? ''
                 const inline = /(?:^|\s)(\/(model|effort|rename)\s+(\S[^/]*?))\s*$/.exec(before)
                 const whole = (e.currentTarget.textContent ?? '').trim()
-                // Said once that it names nothing: Enter again sends the words as they are
-                // ("what does /effort do" is a message, not a command).
-                if (inline && whole !== inline[1]!.trim() && !commandNote) {
-                  const own = runOwn(inline[1]!.trim())
-                  if (own === 'done')
+                // Said once that it can't: Enter again sends the words as they are.
+                if (
+                  inline &&
+                  inline[2] === put.current &&
+                  whole !== inline[1]!.trim() &&
+                  !commandNote
+                ) {
+                  if (runOwn(inline[1]!.trim()) === 'done') {
+                    put.current = null
                     replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
-                  if (own) return
+                  }
+                  return
                 }
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
@@ -1308,9 +1484,14 @@ export function Composer({
               }
             }}
             onPaste={(e) => {
-              if (e.clipboardData.files.length === 0) return
+              const { files } = e.clipboardData
+              if (files.length === 0) return
+              // Excel and the like put a picture of the cells beside their words: the words
+              // are what was copied, and the browser puts them in.
+              if (e.clipboardData.getData('text/plain').trim() && [...files].every(drawnOnly))
+                return
               e.preventDefault()
-              attach(e.clipboardData.files, selectionIn(e.currentTarget))
+              attach(files, selectionIn(e.currentTarget))
             }}
             onClick={(e) => {
               const cross = (e.target as Element).closest('.yl-inline__remove')

@@ -931,6 +931,7 @@ export function ChatView({
   const fork = (at: { before: string } | { after: string }) => {
     const made = forkChat(id, at)
     if (made) onFork(made)
+    return made ?? undefined
   }
   const placeOf = (item: ChatItem) => data.items.indexOf(item)
   const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
@@ -1279,9 +1280,12 @@ export function ChatView({
           chat={summary}
           info={info}
           onCommand={(name) => {
-            if (name === 'clear') return onNew()
+            if (name === 'clear') {
+              onNew()
+              return null
+            }
             const turn = data.items.findLast((item) => item.kind === 'turn')
-            if (turn?.kind === 'turn' && forkable(turn)) fork({ after: turn.id })
+            return turn?.kind === 'turn' && forkable(turn) ? fork({ after: turn.id }) : undefined
           }}
         />
       </div>

@@ -1148,6 +1148,36 @@ describe('chat.send', () => {
     })
   })
 
+  it('names what is attached where it stands among the words', async () => {
+    let saved = 0
+    const { service, asked } = engine({
+      'attachments.saveImage': () => ({ path: `E:/data/att/${++saved}.png` }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const image = { name: 'shot.png', mime: 'image/png', data: 'AAAA' }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [
+        { text: 'put the logo from ' },
+        { image },
+        { text: ' into ' },
+        { file: { name: 'a.ts', path: 'E:/work/app/a.ts' } },
+        { text: ' as in ' },
+        { image },
+      ],
+      setup,
+    })
+    await wait()
+    expect(asked('thread.sendTurn')[0]).toMatchObject({
+      text: 'put the logo from [Image 1] into [File: a.ts] as in [Image 2]',
+      attachments: ['E:/data/att/1.png', 'E:/work/app/a.ts', 'E:/data/att/2.png'],
+    })
+  })
+
   it('never calls a chat opened before the agents’ list came one that takes no images', async () => {
     const late = lateRoster()
     const { service, of } = engine({}, memory(), late)
@@ -1201,6 +1231,38 @@ describe('chat.send', () => {
     service.handle({ type: 'chat.open', chat: 'th-3' })
     await wait()
     expect(of('chat.history').at(-1)?.info.can?.images).toBe(false)
+  })
+
+  it('gives an agent that takes no images a picture’s place on disk in the words', async () => {
+    const blind = SOURCES.map((one) => ({
+      ...one,
+      capabilities: { ...one.capabilities!, images: false },
+    }))
+    const sources: RosterStore = { ...roster, source: (id) => blind.find((one) => one.id === id) }
+    const { service, asked } = engine(
+      { 'thread.sendTurn': () => ({ queued: false, turnId: 't1' }) },
+      memory(),
+      sources,
+    )
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const image = { mime: 'image/png', data: 'AAAA' }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [
+        { text: 'what is wrong here?' },
+        { image: { ...image, name: 'shot.png', path: 'E:/shots/shot.png' } },
+        { image: { ...image, name: 'Image' } },
+      ],
+      setup,
+    })
+    await wait()
+    expect(asked('attachments.saveImage')).toEqual([])
+    const [turn] = asked('thread.sendTurn') as { text: string }[]
+    expect(turn!.text).toContain('[shot.png: E:/shots/shot.png] (not attached:')
+    expect(turn!.text).toContain('[Image] (not attached:')
   })
 
   it('refuses to change an earlier message, and shows the chat as it stands', async () => {
@@ -2801,6 +2863,133 @@ describe('the list after a reconnect', () => {
     transport.emit('thread.event', event('th-2', { ...started('t2') }, 3))
     await wait(FLUSH_MS)
     expect(states(of, from).at(-1)).toBe('running running')
+  })
+})
+
+describe('a message on its way when the connection goes', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+  /** What the transport rejects a request with that was sent and never answered. */
+  const lost = () => {
+    const error = new Error('Connection to the server was closed.')
+    error.name = 'IndeterminateRequestError'
+    return error
+  }
+  const image = { name: 'shot.png', mime: 'image/png', data: 'AAAA' }
+  const parts = [{ text: 'fix the header ' }, { image }]
+  const saved = () => ({ path: 'E:/data/att/1.png' })
+  async function sendLost(answers: Answers) {
+    const made = engine({ 'attachments.saveImage': saved, ...answers })
+    await wait()
+    made.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    made.transport.emitState('reconnecting')
+    made.service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
+    await wait(FLUSH_MS)
+    return made
+  }
+  const users = (items: ChatItem[] | undefined) => items?.filter((item) => item.kind === 'user')
+
+  it('goes back to its box when the server does not have it', async () => {
+    const { of, transport } = await sendLost({
+      'thread.sendTurn': () => {
+        throw lost()
+      },
+    })
+    expect(of('chat.draft')).toEqual([])
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toEqual([
+      expect.objectContaining({
+        chat: 'th-1',
+        parts,
+        why: "That message may not have been sent: the connection was lost. Send it again if it isn't here.",
+      }),
+    ])
+    expect(users(of('chat.history').at(-1)?.items)).toEqual([])
+  })
+
+  it('stays in the chat when it waits there', async () => {
+    let id = ''
+    const { of, transport } = await sendLost({
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => {
+        id = params.clientSubmissionId
+        throw lost()
+      },
+      'thread.queue': () => ({
+        items: id ? [{ id, text: 'fix the header ', attachments: [], createdAt: 5 }] : [],
+        canSteer: false,
+      }),
+    })
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toEqual([])
+  })
+
+  it('is let go of by its box when the server had only been starting the agent', async () => {
+    let id = ''
+    const { of, transport } = await sendLost({
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => {
+        id = params.clientSubmissionId
+        throw lost()
+      },
+    })
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toHaveLength(1)
+    expect(of('chat.draft')[0]!.item).toBe(id)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 5,
+      event: {
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 't9',
+          type: 'message',
+          role: 'user',
+          status: 'completed',
+          text: 'fix the header ',
+          createdAt: 9,
+        },
+      },
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.draftSent')).toEqual([{ type: 'chat.draftSent', chat: 'th-1', item: id }])
+    // It's there, and the note that it may not be is gone.
+    const items = of('chat.history').at(-1)?.items
+    expect(users(items)).toHaveLength(1)
+    expect(items?.filter((item) => item.kind === 'notice')).toEqual([])
+  })
+
+  it('is not sent at all when its picture was still on its way', async () => {
+    const { of, asked } = await sendLost({
+      'attachments.saveImage': () => {
+        throw lost()
+      },
+    })
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(of('chat.draft')).toEqual([
+      expect.objectContaining({
+        chat: 'th-1',
+        parts,
+        why: expect.stringContaining("That message wasn't sent: "),
+      }),
+    ])
+  })
+
+  it('refuses a picture over the server’s limit before it is sent', async () => {
+    const { service, of, asked } = engine({ 'attachments.saveImage': saved })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const big = [{ image: { ...image, data: 'A'.repeat(34_952_540) } }, { text: 'this one' }]
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: big, setup })
+    await wait(FLUSH_MS)
+    expect(asked('attachments.saveImage')).toEqual([])
+    expect(of('chat.draft')[0]!.why).toBe(
+      "That message wasn't sent: the picture “shot.png” is larger than 25 MB",
+    )
+    expect(of('chat.draft')[0]!.parts).toEqual(big)
   })
 })
 

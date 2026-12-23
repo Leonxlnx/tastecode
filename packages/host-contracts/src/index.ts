@@ -3,7 +3,7 @@
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
 import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
-import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
+import type { ChatDraftMessage, ChatDraftSentMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
@@ -338,6 +338,7 @@ export type HostMessage =
     }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
+  | ChatDraftSentMessage
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }
@@ -475,7 +476,8 @@ export type ChatSetup = {
 export type ChatPart =
   /** `passedOn`: another agent's words, or a log's, which you send on (TasteCode's). */
   | { text: string; passedOn?: true }
-  | { image: { name: string; mime: string; data: string; thumb?: string } }
+  /** `path`: where it is on disk, if it is a file there. */
+  | { image: { name: string; mime: string; data: string; thumb?: string; path?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
 export type ChatCommand = { name: string; description: string; hint?: string; own?: boolean }

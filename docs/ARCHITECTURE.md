@@ -211,7 +211,11 @@ looping. The packaged server takes its port from the renderer's compiled CSP, so
 Durable user data never lives in the OS temp folder, which the system may clean at any time.
 Pasted attachments are written under the app's data folder, because chat history keeps their
 paths; files pasted by older builds into `<temp>/TasteCode/pasted-files` stay readable. They
-are never pruned by age: only chat history knows whether a file is still referenced. New
+are never pruned by age: only chat history knows whether a file is still referenced. Pictures
+sent with a message (`attachments.saveImage`) lie in `attachments` beside the database. What
+older builds saved in the temp folder is brought over at the start under the same name, which is
+how a stored path is still found once the system has cleaned that folder. Deleting a chat removes
+its pictures unless a message of another chat names them. New
 isolated chat checkouts live in `trees` beside the database for the same reason
 (`HARNESS_WORKTREE_DIR` overrides it); existing checkouts keep their stored paths.
 

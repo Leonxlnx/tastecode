@@ -438,6 +438,43 @@ describe('composer defaults', () => {
   })
 })
 
+describe('files attached to messages', () => {
+  const sent = (id: string, attachments: string[]): DomainEvent => {
+    const event = userMessage(id)
+    if (event.type !== 'item.completed') throw new Error('a message was expected')
+    return { ...event, item: { ...event.item, attachments } }
+  }
+
+  it('lists what a chat attached, and tells what no chat names any more', async () => {
+    store.addProject('/repo')
+    for (const id of ['one', 'two'])
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    store.append('one', sent('a', ['/data/attachments/a.png', '/data/attachments/b.png']))
+    store.append('one', userMessage('plain'))
+    store.enqueueQueuedTurn({
+      id: 'q',
+      threadId: 'one',
+      text: 'later',
+      attachments: ['/data/attachments/c.png'],
+      options: {},
+      createdAt: 1,
+    })
+    store.append('two', sent('d', ['/data/attachments/b.png']))
+
+    const attached = store.threadAttachments('one')
+    expect(attached.map((file) => path.basename(file))).toEqual(['a.png', 'b.png', 'c.png'])
+    expect(store.unnamedAttachments(attached)).toEqual([])
+    expect(store.threadAttachments('none')).toEqual([])
+
+    store.beginThreadDelete('one')
+    await store.finishThreadDeletes()
+    expect(store.unnamedAttachments(attached)).toEqual([
+      '/data/attachments/a.png',
+      '/data/attachments/c.png',
+    ])
+  })
+})
+
 describe('durable queued turns', () => {
   const queued = (id: string, text = 'Repeat this.') => ({
     id,

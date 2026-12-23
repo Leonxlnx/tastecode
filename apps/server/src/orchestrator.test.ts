@@ -458,6 +458,7 @@ function harness(
   providerServices?: ProviderControlsOptions['services'],
   defaultSkillsRoot?: string,
   stopSettleMs?: number,
+  attachmentPath?: (file: string) => string,
 ) {
   const sessions: FakeSession[] = []
   const sessionCapabilities: Capabilities[] = []
@@ -580,6 +581,7 @@ function harness(
     ...(maxIdleThreadRuntimes === undefined ? {} : { maxIdleThreadRuntimes }),
     ...(idleThreadRuntimeMs === undefined ? {} : { idleThreadRuntimeMs }),
     ...(stopSettleMs === undefined ? {} : { stopSettleMs }),
+    ...(attachmentPath ? { attachmentPath } : {}),
     providerServices: Object.fromEntries(
       ProviderIdSchema.options.map((provider) => {
         // tsc skips the server's tests, so a provider added without an entry is caught here.
@@ -9131,6 +9133,38 @@ describe('queued turns', () => {
         await close()
       }
     })
+  })
+
+  it('hands a waiting prompt over with its picture from where it is kept now', async () => {
+    const kept = (file: string) => file.replace('/tmp/', '/data/')
+    const { sessions, orchestrator, received } = harness(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      kept,
+    )
+    const thread = await orchestrator.startThread('codex', '/repo')
+    await orchestrator.submitTurn(thread.id, 'Active.')
+    await orchestrator.submitTurn(thread.id, 'Look.', ['/tmp/shot.png'], {}, 'submission-look')
+
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+
+    await vi.waitFor(() => expect(sessions[0]!.sent).toEqual(['Active.', 'Look.']))
+    expect(sessions[0]!.sentAttachments[1]).toEqual(['/data/shot.png'])
+    // The chat names the copy too: the first may be gone.
+    await vi.waitFor(() =>
+      expect(
+        received.flatMap(({ event }) =>
+          event.type === 'item.completed' && event.item.id === 'submission-look'
+            ? [event.item.attachments]
+            : [],
+        ),
+      ).toContainEqual(['/data/shot.png']),
+    )
   })
 
   it('restores a provider-rejected drain without logging prompt content or paths', async () => {

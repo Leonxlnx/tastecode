@@ -831,6 +831,7 @@ export class Orchestrator {
   #recordedTurnDiffs = new Map<string, { turnId: string; diff: string }>()
   #worktreeRoot: string
   /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
+  readonly #attachmentPath: (file: string) => string
   #limitResetRoot: string | undefined
   readonly #defaultSkillsRoot: string | undefined
   #defaultSkills: DefaultSkills | undefined
@@ -1015,6 +1016,9 @@ export class Orchestrator {
       /** Names the binary a provider's own model lists come from (path and version). */
       providerBinary?: (provider: ProviderId) => Promise<string | undefined>
 
+      /** Where a file a queued message names is now; absent, where the message says. */
+      attachmentPath?: (file: string) => string
+
       /** Where isolated checkouts live. Outside any repository, on purpose. */
       worktreeRoot?: string
       /** Under which folder each limit reset gets its own (limit-reset.ts `openInFreshFolder`); absent, beside the database. */
@@ -1031,6 +1035,7 @@ export class Orchestrator {
     this.#worktreeRoot =
       handlers.worktreeRoot ??
       (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
+    this.#attachmentPath = handlers.attachmentPath ?? ((file) => file)
     this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
     this.#onEvent = handlers.onEvent
@@ -4790,6 +4795,7 @@ export class Orchestrator {
       if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
       this.#notifyQueue(threadId)
     }
+    const attachments = item.attachments.map(this.#attachmentPath)
     try {
       this.#noteUserPrompt(threadId, item.text, item.clientSubmissionId)
       // A prompt queued with Creatify on (or, before it, Design mode) carries TasteCode's
@@ -4797,7 +4803,7 @@ export class Orchestrator {
       await session.steer(
         threadId,
         `${item.text}${steerNote}`,
-        item.attachments.filter((attachment) => !isModeMarker(attachment)),
+        attachments.filter((attachment) => !isModeMarker(attachment)),
       )
       if (!current()) return
       // An acknowledged steer belongs to the captured turn even when that turn
@@ -4806,7 +4812,7 @@ export class Orchestrator {
         this.#recordUserSubmission(threadId, activeTurnId, {
           id: item.clientSubmissionId ?? item.id,
           text: item.text,
-          attachments: item.attachments,
+          attachments,
           createdAt: item.createdAt,
           queueId: item.id,
           ...(item.channel ? { channel: item.channel } : {}),
@@ -5987,6 +5993,7 @@ export class Orchestrator {
     // cannot leave it queued and shown twice.
     const submissionId =
       next.clientSubmissionId ?? (next.attachments.some(isCreatifyAttachment) ? next.id : undefined)
+    const attachments = next.attachments.map(this.#attachmentPath)
     // A prompt that did not come from this computer's window starts without the permission
     // the turns before it had, "Always" included: its next action asks again.
     if (!next.fromDesktop) this.#computerUse.withdraw(threadId)
@@ -5994,13 +6001,13 @@ export class Orchestrator {
       const turnId = await this.sendTurn(
         threadId,
         next.text,
-        next.attachments,
+        attachments,
         next.options,
         submissionId
           ? {
               id: submissionId,
               text: next.text,
-              attachments: next.attachments,
+              attachments,
               createdAt: next.createdAt,
               queueId: next.id,
               ...(next.channel ? { channel: next.channel } : {}),

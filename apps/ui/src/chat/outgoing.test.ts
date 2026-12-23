@@ -20,7 +20,7 @@ describe('a picture as it is sent', () => {
   it('goes as a picture in the kinds every agent can look at', async () => {
     for (const type of ['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
       expect(await sent(new File(['AB'], 'shot', { type }), 'E:/work/shot')).toEqual([
-        { image: { name: 'shot', mime: type, data: btoa('AB') } },
+        { image: { name: 'shot', mime: type, data: btoa('AB'), path: 'E:/work/shot' } },
       ])
   })
 
