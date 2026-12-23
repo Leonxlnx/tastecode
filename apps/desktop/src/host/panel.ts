@@ -538,7 +538,9 @@ function capped(patch: string) {
   return { patch: patch.slice(0, patch.lastIndexOf('\n', PATCH_CAP)), truncated: true }
 }
 
-export async function readPatch(root: string, change: Change) {
+type FilePatch = { patch: string | null; truncated?: boolean } & PatchExtras
+
+export async function readPatch(root: string, change: Change): Promise<FilePatch> {
   if (change.status === 'untracked') {
     try {
       const path = join(root, change.file)
