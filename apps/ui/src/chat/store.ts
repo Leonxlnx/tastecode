@@ -572,11 +572,16 @@ export function sendMessage(
     const data = state.open[chat]
     const at = data?.items.findIndex((item) => item.id === edit) ?? -1
     if (data && at >= 0) {
+      const was = data.items[at]!
+      // Only one that is all text can be edited: one with something attached goes again as it was.
+      const again = was.kind === 'user' && was.parts.some((part) => !('text' in part))
       const item: Said = {
         id: `edit:${edit}`,
         kind: 'user',
         at: Date.now(),
-        parts: parts.flatMap((part) => ('text' in part ? [{ text: part.text }] : [])),
+        parts: again
+          ? was.parts
+          : parts.flatMap((part) => ('text' in part ? [{ text: part.text }] : [])),
       }
       standIns.set(chat, { item, replaces: edit })
       stillOnes.add(item.id)
