@@ -1,13 +1,13 @@
 import {
+  memo,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react'
-import { Folds } from './folds'
+import { FindLeaves, Folds } from './folds'
 
 /** About as many rows as are made, and taken away, together. */
 export const CHUNK = 20
@@ -15,7 +15,7 @@ export const CHUNK = 20
 export const FEW = 80
 /** How far beyond the view's edges the rows are there. */
 const NEAR_PX = 600
-/** How many chunks come in with each frame while Find looks for words. */
+/** How many chunks come in with each frame while Find looks for words, and leave after it. */
 const FILL = 3
 /** A row with its gap (a step's, chat.css), until it was measured. */
 const ROW_PX = 29
@@ -57,8 +57,8 @@ interface Rows {
  * seconds and made every scroll after that slow. Of a long list only the rows near what you
  * see are there; the others are an empty space as tall as they were, or will about be.
  */
-export function LongRows({ count, children, weigh = one, within }: Rows) {
-  const chunks = chunksOf(count, weigh)
+export function LongRows({ count, children, weigh, within }: Rows) {
+  const chunks = chunksOf(count, weigh ?? one)
   const rows = (from: number, to: number) =>
     Array.from({ length: to - from }, (_, at) => children(from + at))
   if (chunks.reduce((sum, chunk) => sum + chunk.weight, 0) <= FEW) return <>{rows(0, count)}</>
@@ -76,6 +76,17 @@ interface Near {
   heights: ReadonlyMap<number, number>
 }
 
+/** The rows of one chunk: those that are there are not drawn anew when others come or go. */
+const Chunk = memo(function Chunk({
+  at,
+  children,
+}: {
+  at: number
+  children: (chunk: number) => ReactNode
+}) {
+  return children(at)
+})
+
 function Chunks({
   weights,
   within,
@@ -88,7 +99,8 @@ function Chunks({
   // Which rows are open is kept by the chat's column (Folds): there, rows can go and come back.
   const folds = useContext(Folds)
   const canLeave = folds !== null
-  const searching = folds?.searching === true
+  const leaving = useContext(FindLeaves)
+  const searching = folds?.searching === true && !leaving
   const count = weights.length
   const root = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLElement | null>(null)
@@ -129,21 +141,16 @@ function Chunks({
     return () => watch.disconnect()
   }, [count, canLeave])
 
-  // Some with each frame: thousands of rows at once would hold up the letters being typed.
-  useEffect(() => {
-    if (!searching) return
-    let made = 0
-    let frame = requestAnimationFrame(function fill() {
-      made += FILL
-      const whole = made >= (root.current?.children.length ?? 0)
-      setFilled(whole ? Infinity : made)
-      if (!whole) frame = requestAnimationFrame(fill)
-    })
-    return () => {
-      cancelAnimationFrame(frame)
-      setFilled(0)
-    }
-  }, [searching])
+  // Some with each frame: thousands of rows at once would hold up the letters being typed, and
+  // the bar as it closes.
+  useLayoutEffect(() => {
+    const goal = searching ? count : 0
+    if (filled === goal) return
+    const frame = requestAnimationFrame(() =>
+      setFilled(filled < goal ? Math.min(goal, filled + FILL) : Math.max(goal, filled - FILL)),
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [searching, filled, count])
 
   // Rows that come in above what you see can be taller than the space that stood for them (a
   // text of many lines, a row that was opened): what you see stays where it is. Those that come
@@ -182,8 +189,14 @@ function Chunks({
   return (
     <div ref={root} className="yl-long">
       {weights.map((_, chunk) => (
-        <div key={chunk} className={within} data-chunk={chunk} style={styleOf(chunk)}>
-          {isMade(chunk) && children(chunk)}
+        <div
+          key={chunk}
+          className={within}
+          data-chunk={chunk}
+          data-for-find={(isMade(chunk) && !isShown(chunk)) || undefined}
+          style={styleOf(chunk)}
+        >
+          {isMade(chunk) && <Chunk at={chunk}>{children}</Chunk>}
         </div>
       ))}
     </div>

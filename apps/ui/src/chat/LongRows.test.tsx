@@ -74,6 +74,11 @@ function Column({ children, searching }: { children: React.ReactNode; searching?
   return <Folds value={{ opened, set, searching: searching === true }}>{children}</Folds>
 }
 
+/** Enough of the page's frames for all that comes, or goes, with them. */
+const frames = () => {
+  for (let n = 0; n < 100; n++) act(() => vi.advanceTimersToNextFrame())
+}
+
 const step = (n: number, more: Partial<Tool> = {}): Tool => ({
   id: `s${n}`,
   kind: 'tool',
@@ -165,7 +170,7 @@ describe('the rows of a long list', () => {
       act(() => vi.advanceTimersToNextFrame())
       expect(rows()).toBeGreaterThan(2 * CHUNK)
       expect(rows()).toBeLessThan(10 * CHUNK)
-      act(() => vi.advanceTimersByTime(3000))
+      frames()
       expect(rows()).toBe(3000)
       // Out of sight they are as tall as their space, and not drawn.
       expect(chunk(7).style.contentVisibility).toBe('auto')
@@ -174,8 +179,35 @@ describe('the rows of a long list', () => {
       near(7, false, 700)
       expect(chunk(7).style.containIntrinsicHeight).toBe('700px')
       show(false)
+      act(() => vi.advanceTimersToNextFrame())
+      expect(rows()).toBeGreaterThan(2000)
+      frames()
       expect(rows()).toBe(2 * CHUNK)
       expect(chunk(7).style.height).toBe('700px')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('are drawn once for Find, not again with each that comes in after them', () => {
+    vi.useFakeTimers()
+    const drew: number[] = []
+    const Row = ({ at }: { at: number }) => {
+      drew.push(at)
+      return <p>{at}</p>
+    }
+    const row = (at: number) => <Row key={at} at={at} />
+    try {
+      act(() =>
+        root.render(
+          <Column searching>
+            <LongRows count={3000}>{row}</LongRows>
+          </Column>,
+        ),
+      )
+      frames()
+      expect(host.querySelectorAll('p')).toHaveLength(3000)
+      expect(drew).toHaveLength(3000)
     } finally {
       vi.useRealTimers()
     }

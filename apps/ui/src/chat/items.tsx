@@ -489,7 +489,7 @@ export function Steps({
   chat,
   items,
   live,
-  flat = false,
+  flat,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
@@ -592,7 +592,7 @@ function headOf(end: Of<'turn'>, tools: Tool[]) {
 export function Work({
   id,
   end,
-  tools = NO_TOOLS,
+  tools,
   gather,
   children,
 }: {
@@ -631,7 +631,7 @@ export function Work({
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
-  const head = headOf(end, tools)
+  const head = headOf(end, tools ?? NO_TOOLS)
   if (!head) return null
   return (
     <div className="yl-work" ref={root} data-open={open || undefined}>
@@ -1372,7 +1372,7 @@ export function Turn({
   onSay,
   more,
   undo,
-  folded = false,
+  folded,
 }: {
   item: Of<'turn'>
   /** Its work is folded over its answer, whose line already says how long it worked. */

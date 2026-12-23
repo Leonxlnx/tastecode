@@ -4,7 +4,8 @@
  * folds say (items.tsx `Folds.searching`); a match it stands on inside closed folds has them
  * opened. What was found is kept per box of the column (a turn is one): text that streams in,
  * or a code block that gets its colours, has only its own box read again, before the browser
- * paints, and the match stood on stays the same one.
+ * paints, and the match stood on stays the same one. Of a turn with thousands of steps, whose
+ * rows come in some at a time (LongRows.tsx), only those rows are read.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { SearchIcon } from '../icons'
@@ -38,20 +39,42 @@ const CLOSED = '.yl-acc[data-fold]:not([data-open]), .yl-msg__bubble[data-fold]:
 /** Not on the screen, and nothing to open: a hidden element (a drawn diagram's source,
     Mermaid.tsx), a row that is shut for now. */
 const AWAY = '[hidden], .yl-acc:not([data-open]):not([data-fold])'
+/** Some rows of a long list, which come and go together (LongRows.tsx). */
+const PART = 'data-chunk'
 /** Boxes in a row that scroll by themselves. */
 const SCROLLS = '.yl-tl__full, .yl-tl__out'
 
-function findIn(root: Element, query: string, most: number): Range[] {
+/** What was found in each part of the long lists: it is read again only when it changed. */
+type Parts = WeakMap<Element, Range[]>
+
+function findIn(root: Element, query: string, most: number, parts: Parts): Range[] {
   const found: Range[] = []
+  let part: Element | null = null
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (node) =>
-      node.nodeType === Node.TEXT_NODE
+    acceptNode: (node) => {
+      // A part was read by itself, below.
+      if (part && node.parentNode === part) return NodeFilter.FILTER_REJECT
+      if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT
+      if ((node as Element).matches(AWAY)) return NodeFilter.FILTER_REJECT
+      return (node as Element).hasAttribute(PART)
         ? NodeFilter.FILTER_ACCEPT
-        : (node as Element).matches(AWAY)
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_SKIP,
+        : NodeFilter.FILTER_SKIP
+    },
   })
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    if (node.nodeType !== Node.TEXT_NODE) {
+      part = node as Element
+      const left = most - found.length
+      let own = parts.get(part)
+      if (!own) {
+        own = findIn(part, query, left, parts)
+        // One that was not read to its end is read again.
+        if (own.length < left) parts.set(part, own)
+      }
+      found.push(...own.slice(0, left))
+      if (found.length >= most) return found
+      continue
+    }
     const text = node.nodeValue?.toLowerCase() ?? ''
     for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + query.length)) {
       const range = document.createRange()
@@ -67,13 +90,21 @@ function findIn(root: Element, query: string, most: number): Range[] {
 /** What was found, by the column's boxes in their order. */
 type Found = { box: Element; ranges: Range[] }[]
 
-/** Reads the column again: of the boxes known (`was`) only those that `changed`. */
-function look(column: Element, query: string, was: Found, changed: ReadonlySet<Element>): Found {
+/** Reads the column again: of the boxes known (`was`) only those that `changed`, and in them
+    only the `parts` that did. */
+function look(
+  column: Element,
+  query: string,
+  was: Found,
+  changed: ReadonlySet<Element>,
+  parts: Parts,
+): Found {
+  for (const box of changed) parts.delete(box)
   const known = new Map(was.map((one) => [one.box, one.ranges]))
   let left = MOST
   return [...column.children].map((box) => {
     const kept = changed.has(box) ? undefined : known.get(box)
-    const ranges = kept ? kept.slice(0, left) : left > 0 ? findIn(box, query, left) : []
+    const ranges = kept ? kept.slice(0, left) : left > 0 ? findIn(box, query, left, parts) : []
     left -= ranges.length
     return { box, ranges }
   })
@@ -226,11 +257,13 @@ export function FindBar({
 
   useLayoutEffect(() => {
     const root = column.current
-    if (!root || !q) return
+    // On its way out it reads no more: the rows that were there for it are leaving.
+    if (!root || !q || closing) return
     let found: Found = []
+    const parts: Parts = new WeakMap()
     const take = (changed: ReadonlySet<Element>) => {
       const was = found
-      found = look(root, q, was, changed)
+      found = look(root, q, was, changed, parts)
       const next = found.flatMap((one) => one.ranges)
       const moved = found
       setHeld((was) =>
@@ -247,14 +280,18 @@ export function FindBar({
       const changed = new Set<Element>()
       for (const { target } of records) {
         let node: Node | null = target
-        while (node && node.parentNode !== root) node = node.parentNode
+        while (node && node.parentNode !== root) {
+          if (node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute(PART))
+            changed.add(node as Element)
+          node = node.parentNode
+        }
         if (node) changed.add(node as Element)
       }
       take(changed)
     })
     watch.observe(root, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
-  }, [q, column])
+  }, [q, column, closing])
 
   const searching = q !== '' && !closing
   useEffect(() => {

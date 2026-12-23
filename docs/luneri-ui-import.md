@@ -86,6 +86,10 @@ An imported chat reads like one made here: your message, one line for the work, 
   at its line instead of following the end; a column with no rows shows `Nothing`
   (`chat/Nothing.tsx`, ours): the chat is being read, why it couldn't be read with Retry, or that it
   has no messages.
+- `chat/ChatView.tsx`, `chat/FindBar.tsx` (ours): the rows a long list holds for Find come in and
+  leave some with each frame (`FindLeaves` in `chat/folds.ts`), and Find reads each such part once.
+- `chat/items.tsx`: `Steps`, `Work` and `Turn` have no default in their props: with Babel 8 the React
+  compiler leaves such a component out (`chat/compiled.test.ts` watches the chat's files).
 - `panel/SideChat.tsx`: a side chat that couldn't be read shows `Nothing` too.
 - `packages/host-contracts/src/index.ts`: `elsewhere` on a turn, `failed` on `chat.history`.
 

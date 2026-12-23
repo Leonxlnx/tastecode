@@ -41,6 +41,7 @@ import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { WorkingChip } from '../WorkingMark'
 import { FindBar } from './FindBar'
+import { FindLeaves, whenFindLeft } from './folds'
 import { followEnd, type Follower } from './follow'
 import {
   Folds,
@@ -575,6 +576,8 @@ export function ChatView({
       )
   }
   const [searching, setSearching] = useState(false)
+  // Find has no words any more: what was drawn for it goes over some frames, then the folds.
+  const [leaving, setLeaving] = useState(false)
   const follower = useRef<Follower | null>(null)
   const folds = {
     opened,
@@ -602,6 +605,13 @@ export function ChatView({
   }
   const scroller = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!leaving) return
+    return whenFindLeft(column, () => {
+      setSearching(false)
+      setLeaving(false)
+    })
+  }, [leaving])
   const [away, setAway] = useState(false)
   useEffect(() => {
     const box = scroller.current
@@ -1110,7 +1120,10 @@ export function ChatView({
             whole={data.loaded && !more}
             live={working}
             boxOf={boxOf}
-            onSearch={setSearching}
+            onSearch={(on) => {
+              if (on) setSearching(true)
+              setLeaving(!on)
+            }}
             onReveal={(keys) => {
               follower.current?.hold()
               for (const key of keys) folds.set(key, true)
@@ -1135,18 +1148,22 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            <FilesRoot value={summary ? chatFolder(summary) : null}>
-              {rested ? (
-                <div aria-hidden data-space="rest" style={{ height: rest }} />
-              ) : (
-                <>
-                  {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-                  {isBlank(data) && !nowLine ? <Nothing chat={id} data={data} /> : drawnTurns}
-                  {nowAfter === undefined && nowLine}
-                  <Restored chat={id} working={working} lastUser={lastUser} />
-                </>
-              )}
-            </FilesRoot>
+            <FindLeaves value={leaving}>
+              <FilesRoot value={summary ? chatFolder(summary) : null}>
+                {rested ? (
+                  <div aria-hidden data-space="rest" style={{ height: rest }} />
+                ) : (
+                  <>
+                    {span.above !== null && (
+                      <div data-space="above" style={{ height: span.above }} />
+                    )}
+                    {isBlank(data) && !nowLine ? <Nothing chat={id} data={data} /> : drawnTurns}
+                    {nowAfter === undefined && nowLine}
+                    <Restored chat={id} working={working} lastUser={lastUser} />
+                  </>
+                )}
+              </FilesRoot>
+            </FindLeaves>
           </Folds>
         </div>
       </div>
