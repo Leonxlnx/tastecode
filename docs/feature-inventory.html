@@ -696,8 +696,9 @@
                   multi-select questions; MCP and other tool cards name the tool and show its
                   arguments; an answered question stands on its own line in the secondary text
                   colour with its answer under it as a chip with a check (#3185), and a skipped one
-                  still reads Question skipped; with "Something else" chosen the button says "Write,
-                  then answer" until something is written</span
+                  still reads Question skipped; with "Something else" chosen in a single choice, the
+                  line beside the buttons reads "Write, then answer" instead of "Pick one to
+                  answer"</span
                 ></span
               ></label
             >
@@ -2611,20 +2612,21 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >a cold open shows the newest ten turns or 800 kB of them, whichever comes first,
-                  and fetches more as the reader nears the top, keeping the row being read in place;
-                  a page can begin inside a very long turn, whose prompt then stands above it; long
-                  output, long commands and the changes of a turn arrive as their first and last
-                  part and are read whole when their row is opened; a quiet pill says when earlier
-                  messages are loading and offers a retry if a page fails; find in chat and search
-                  jumps load the remaining turns in one read whose reply closing find drops (the
-                  request still completes), and find says when that read failed and offers a retry;
-                  a restore or a rewritten provider history reopens from the newest page, and so
-                  does a background chat compacted to save memory, with its earlier turns restored;
-                  the chat's place is kept when earlier turns go in by reading the column height
-                  only then, just before they are inserted, and never after a streamed piece or a
-                  step of the turn window (#3324); the ten chats that went out of sight last come
-                  back at once; an older one is let go and read again when it is opened</span
+                  >a cold open shows the newest thirty turns (twelve on the phone) or 800 kB of
+                  them, whichever comes first, and fetches more as the reader nears the top, keeping
+                  the row being read in place; a page can begin inside a very long turn, whose
+                  prompt then stands above it; long output, long commands and the changes of a turn
+                  arrive as their first and last part and are read whole when their row is opened; a
+                  quiet pill says when earlier messages are loading and offers a retry if a page
+                  fails; find in chat and search jumps load the remaining turns in one read whose
+                  reply closing find drops (the request still completes), and find says when that
+                  read failed and offers a retry; a restore or a rewritten provider history reopens
+                  from the newest page, and so does a background chat compacted to save memory, with
+                  its earlier turns restored; the chat's place is kept when earlier turns go in by
+                  reading the column height only then, just before they are inserted, and never
+                  after a streamed piece or a step of the turn window (#3324); the ten chats that
+                  went out of sight last come back at once; an older one is let go and read again
+                  when it is opened</span
                 ></span
               ></label
             >
@@ -4909,7 +4911,7 @@
                 >Animated pattern behind New chat, from Sable
                 <span
                   class="ui ui-yes"
-                  title="#2839; on by default as the Quiet preset since the PR that made it the default (a background switched off stays off). Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  title="#2839; the gradient is the default since #3329, and Quiet is the preset the pattern starts from. Not ported: Sable's image source (the app has a Picture of its own), the band behind a chat's composer, beats on send and done, the per-agent colours."
                   >new UI</span
                 >
                 <span class="d"
@@ -5438,10 +5440,11 @@
                 stops nothing. A release build installs a ready update on quit only when no chat ran
                 as the quit began (on Windows; macOS applies a ready update after exit either way).
                 A developer build does the same with a newer preview build. The installer runs at
-                the end of the quit and opens the app again; an update that failed says why in plain
-                words with Retry, one that did not install is named at the next start, and a
-                finished download is kept until its version is installed, so it is fetched once
-                (#3333; the macOS path was tested only in code)
+                the end of the quit. It opens the app again when Update was pressed or when the app
+                was started again during the quit; after a plain quit the app stays closed. An
+                update that failed says why in plain words with Retry, one that did not install is
+                named at the next start, and a finished download is kept until its version is
+                installed, so it is fetched once (#3333; the macOS path was tested only in code)
                 <span
                   class="ui ui-yes"
                   title="Settings › About and the update button in the sidebar (gap 2, in the base)."
