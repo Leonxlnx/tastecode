@@ -47,6 +47,7 @@ const FormSchema = z.object({
   metadata: z.object({ kind: z.unknown(), message: z.unknown() }).partial().optional(),
   fields: z.array(FormFieldSchema).min(1),
 })
+type Form = z.infer<typeof FormSchema>
 
 export const FormCreatedSchema = z.object({ form: FormSchema })
 /** What is needed to answer a form this app cannot read. */
@@ -70,15 +71,22 @@ const YES_NO: UserInputOption[] = [
 ]
 const OPENED: UserInputOption = { label: 'Done', description: 'I finished on that page' }
 
-/** One form on its way through the chat: what to ask next, and the answer as it grows. */
+/**
+ * One form on its way through the chat: what to ask now, and the answer so far. The user's
+ * answer makes a new one and leaves this as it was: when that answer does not reach OpenCode,
+ * the same questions take another one.
+ */
 export class OpenCodeForm {
-  readonly #form: z.infer<typeof FormSchema>
-  readonly #asked = new Set<string>()
-  #answer: FormAnswer = {}
-  #round: FormField[] = []
+  readonly #form: Form
+  readonly #answer: FormAnswer
+  readonly #asked: ReadonlySet<string>
+  readonly #round: FormField[]
 
-  constructor(form: z.infer<typeof FormSchema>) {
+  constructor(form: Form, answer: FormAnswer = {}, asked: ReadonlySet<string> = new Set()) {
     this.#form = form
+    this.#answer = answer
+    this.#asked = asked
+    this.#round = this.#next()
   }
 
   /** The agent's own question, which takes "no answer" for an answer. */
@@ -87,26 +95,37 @@ export class OpenCodeForm {
   }
 
   /**
-   * The questions to put to the user now. A field with a condition waits until the fields it
-   * names are answered, since OpenCode refuses an answer to a field that does not apply.
-   * Empty once nothing is left to ask.
+   * What to ask together. A field with a condition waits until the fields it names are
+   * answered, since OpenCode refuses an answer to a field that does not apply.
    */
-  next(refused?: string): UserInputQuestion[] {
-    this.#round = this.#form.fields.filter(
+  #next(): FormField[] {
+    return this.#form.fields.filter(
       (field) => !this.#asked.has(field.key) && applies(field, this.#answer),
     )
-    for (const field of this.#round) this.#asked.add(field.key)
-    return this.#round.map((field) => this.#question(field, refused))
   }
 
-  /** Notes what the user gave; false when that was nothing, so there is no more to ask. */
-  take(given: Record<string, string[]>): boolean {
-    const before = Object.keys(this.#answer).length
+  /** The questions to put to the user now; empty once nothing is left to ask. */
+  questions(refused?: string): UserInputQuestion[] {
+    return this.#round.map((field, at) =>
+      this.#question(field, this.#asked.size === 0 && at === 0, refused),
+    )
+  }
+
+  /** The form with what the user gave for these questions. */
+  after(given: Record<string, string[]>): OpenCodeForm {
+    const answer = { ...this.#answer }
     for (const field of this.#round) {
       const value = valueOf(field, given[field.key] ?? [])
-      if (value !== undefined) this.#answer[field.key] = value
+      if (value !== undefined) answer[field.key] = value
     }
-    return Object.keys(this.#answer).length > before
+    // Skipped: there is no more to ask.
+    const ends = this.#round.every((field) => answer[field.key] === undefined)
+    const asked = ends ? this.#form.fields : this.#round
+    return new OpenCodeForm(
+      this.#form,
+      answer,
+      new Set([...this.#asked, ...asked.map((field) => field.key)]),
+    )
   }
 
   /** What to reply, or undefined when the user left open what the form cannot do without. */
@@ -121,14 +140,7 @@ export class OpenCodeForm {
     return this.#answer
   }
 
-  /** Starts over, after OpenCode refused the answer. */
-  restart(): void {
-    this.#asked.clear()
-    this.#answer = {}
-  }
-
-  #question(field: FormField, refused: string | undefined): UserInputQuestion {
-    const first = field === this.#form.fields[0]
+  #question(field: FormField, first: boolean, refused: string | undefined): UserInputQuestion {
     const title = field.title?.trim()
     const description = field.description?.trim()
     const message = this.#form.metadata?.message

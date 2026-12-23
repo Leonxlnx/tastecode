@@ -1554,6 +1554,18 @@ describe('OpenCode adapter', () => {
         },
       },
     })
+    const mcpForm = (id: string, fields: JsonRpcValue[]): OpenCodeV2Event => ({
+      type: 'form.created',
+      data: {
+        form: {
+          id,
+          sessionID: 'global',
+          title: 'docs is requesting input',
+          metadata: { kind: 'mcp-elicitation', server: 'docs', message: 'Set it up' },
+          fields,
+        },
+      },
+    })
     const field = (key: string, multiple = false): JsonRpcValue => ({
       key,
       title: 'Color',
@@ -1836,9 +1848,50 @@ describe('OpenCode adapter', () => {
         await expect.poll(() => asked(events)).toHaveLength(2)
         expect(resolved(events)).toEqual(['frm_1'])
         expect(asked(events)[1]).toEqual(asked(events)[0])
-        adapter.respondToUserInput('frm_1', { q0: ['Red'] })
+        // It is asked anew: what is picked now counts, not the answer that got lost.
+        adapter.respondToUserInput('frm_1', { q0: ['Blue'] })
         await expect.poll(() => resolved(events)).toEqual(['frm_1', 'frm_1'])
         expect(asked(events)).toHaveLength(2)
+        expect(mock.requests.filter(isFormAnswer).map(({ body }) => body)).toEqual([
+          { answer: { q0: 'Red' } },
+          { answer: { q0: 'Blue' } },
+        ])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+
+    it('forgets an answer that did not arrive when the question is skipped after it', async () => {
+      const { mock, adapter, events } = await running()
+      try {
+        mock.broadcast(
+          mcpForm('frm_drop', [
+            { key: 'name', type: 'string', title: 'Name', required: true },
+            { key: 'go', type: 'boolean', title: 'Delete the old index?', required: true },
+            {
+              key: 'sure',
+              type: 'boolean',
+              title: 'Really?',
+              required: true,
+              when: [{ key: 'go', op: 'eq', value: true }],
+            },
+          ]),
+        )
+        await expect.poll(() => asked(events)).toHaveLength(1)
+        adapter.respondToUserInput('frm_drop', { name: ['main'], go: ['Yes'] })
+        await expect.poll(() => asked(events)).toHaveLength(2)
+        const last = asked(events)[1]!.id
+        mock.formRefusals.push({ status: 503, message: '' })
+        adapter.respondToUserInput(last, { sure: ['Yes'] })
+        await expect.poll(() => asked(events)).toHaveLength(3)
+        expect(asked(events)[2]).toEqual(asked(events)[1])
+
+        adapter.respondToUserInput(last, {})
+        await expect.poll(() => mock.requests.filter(isFormAnswer)).toHaveLength(2)
+        expect(mock.requests.filter(isFormAnswer)).toMatchObject([
+          { method: 'POST', body: { answer: { name: 'main', go: true, sure: true } } },
+          { method: 'DELETE' },
+        ])
       } finally {
         await adapter.dispose()
       }
