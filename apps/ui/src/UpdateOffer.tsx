@@ -3,10 +3,10 @@
  * The sidebar's update row (features/sidebar/UpdateRow.tsx) is built on it; Settings › About
  * offers the same with its version (settings/About.tsx). Both follow signals.ts.
  *
- * Ready, a press restarts into the new version at once when no chat runs. While chats run it
+ * Ready, Update restarts into the new version at once when no chat runs. While chats run it
  * asks first, in a menu hung from the control: update when they finish (it then waits, and
  * shows how many it waits for), or stop them and update now (asked again in place, as every
- * step that ends work is). Closing the question stops nothing. A failure retries the check.
+ * step that ends work is). Closing the question stops nothing. A failure says why and retries.
  */
 import { useEffect, useState, type RefObject } from 'react'
 import { ChoiceMenu } from './ChoiceMenu'
@@ -15,7 +15,15 @@ import { StopIcon } from './icons'
 import { CloseIcon } from './pages/NavIcons'
 import { updates, useInstall, useUpdate } from './signals'
 import { PRODUCT_NAME } from './product'
-import { chatCount, offered, runningLabel, waitingLabel } from './updates'
+import {
+  chatCount,
+  INSTALL_FAILED,
+  notInstalled,
+  offered,
+  plainUpdateError,
+  runningLabel,
+  waitingLabel,
+} from './updates'
 
 export type UpdateOffer = {
   /** ready, waiting (for running chats), busy (downloading, preparing, installing) or error. */
@@ -24,6 +32,8 @@ export type UpdateOffer = {
   text: string
   /** The same for a screen reader, with what a press does. */
   label: string
+  /** What went wrong, in a sentence, while a press tries again. */
+  problem: string | undefined
   /** The new version, once known. */
   version: string | undefined
   /** How far the download is, as "42%". */
@@ -71,8 +81,17 @@ export function useUpdateOffer(): UpdateOffer | null {
     install.phase === 'stopping' ||
     install.phase === 'installing'
 
+  const problem =
+    update.status === 'error'
+      ? plainUpdateError(update.error)
+      : retry
+        ? INSTALL_FAILED
+        : update.status === 'ready' && update.installFailed && install.phase === 'idle' && !busy
+          ? notInstalled(update)
+          : undefined
+
   const text = retry
-    ? 'Try the update again'
+    ? 'Retry update'
     : downloading
       ? `Downloading update${update.progress === undefined ? '' : ` · ${update.progress}%`}`
       : preparing
@@ -83,13 +102,13 @@ export function useUpdateOffer(): UpdateOffer | null {
             ? 'Restarting…'
             : waiting
               ? waitingLabel(running)
-              : 'Restart to update'
+              : 'Update'
   const label = retry
-    ? `Try the ${PRODUCT_NAME} update again`
+    ? `Retry the ${PRODUCT_NAME} update`
     : waiting
       ? `${waitingLabel(running)}. Update options`
       : update.status === 'ready' && !busy
-        ? `Restart to update ${PRODUCT_NAME}${update.version ? ` to ${update.version}` : ''}`
+        ? `Update ${PRODUCT_NAME}${update.version ? ` to ${update.version}` : ''} and restart`
         : text
 
   const press = async (keys: boolean) => {
@@ -100,10 +119,10 @@ export function useUpdateOffer(): UpdateOffer | null {
     setPending(true)
     setFailed(false)
     try {
-      if (retry) {
-        updates.cancelInstall()
-        await updates.check()
-      } else {
+      if (retry) updates.cancelInstall()
+      // A ready update that did not install is still there: only a failed one is fetched again.
+      if (update.status === 'error') await updates.check()
+      else {
         await updates.requestInstall()
         // Chats run: the question hangs from the control.
         if (updates.install().phase === 'confirming') setMenu({ open: true, keys })
@@ -119,6 +138,7 @@ export function useUpdateOffer(): UpdateOffer | null {
     state: retry ? 'error' : waiting ? 'waiting' : busy ? 'busy' : 'ready',
     text,
     label,
+    problem,
     version: update.version,
     percent: downloading && update.progress !== undefined ? `${update.progress}%` : null,
     running,

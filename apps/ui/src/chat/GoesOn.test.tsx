@@ -117,6 +117,10 @@ describe('the words', () => {
     expect(goesOnWords({ agents: 0, commands: 3 })).toBe('3 background tasks running')
     expect(finishedWords(undefined)).toBe('Finished')
     expect(finishedWords({ commands: 2 })).toBe('Finished, 2 background tasks still running')
+    expect(finishedWords(undefined, 'The login works.')).toBe('The login works.')
+    expect(finishedWords({ commands: 1 }, 'The login works.')).toBe(
+      'The login works.\n1 background task still running',
+    )
     expect(lostWords(1)).toBe('1 background task stopped before it finished')
     expect(lostNames({ count: 1, names: ['pnpm test'] })).toBe('pnpm test')
     expect(lostNames({ count: 7, names: ['a', 'b'] })).toBe('a, b and 5 more')

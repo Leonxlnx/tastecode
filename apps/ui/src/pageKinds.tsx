@@ -57,8 +57,7 @@ const NEW_CHAT: PageKind = {
 
 const CHAT: PageKind = {
   id: 'chat',
-  // A chat's id is the server's: an imported chat's holds colons and the other agent's own id
-  // (`external:codex:...`).
+  // A chat read from another app has an id like `external:<agent>:<its id there>`.
   owns: (page) => /^chat:\S{1,512}$/.test(page),
   shown: (page, _state, chats) => {
     const id = chatOf(page)!

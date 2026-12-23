@@ -34,6 +34,7 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
@@ -71,6 +72,7 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './prompts-extra'
 export * from './schedules-extra'
 export * from './tasks-extra'
 export * from './themes-extra'
@@ -124,13 +126,17 @@ export type ClientMessage =
       person's own click. The app types nothing into it. */
   | { type: 'agents.openReset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
-  | { type: 'chat.open'; chat: string }
+  /** With `ahead` nothing shows it yet (`chat.shown`): the pointer rests on its row, and it is
+      read so the click finds it here. It stays unread. */
+  | { type: 'chat.open'; chat: string; ahead?: boolean }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
-  /** The window let go of a chat out of sight: `chat.open` reads it again. */
-  | { type: 'chat.close'; chat: string }
+  /** The window let go of a chat out of sight: `chat.open` reads it again. With `crashed` (the
+      server kept stopping while it was in front) nothing else does, also with a turn under way
+      in it: not the reconnect either. */
+  | { type: 'chat.close'; chat: string; crashed?: true }
   /** A row whose text came shortened (`more`) is opened: it's answered with the row again,
       whole. With `file`, `item` is a turn's line and one of its files is opened: every step of
       the turn that changed the file. */
@@ -253,6 +259,7 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | PromptsClientMessage
   | SchedulesClientMessage
   | ThemesClientMessage
   | ChangesClientMessage
@@ -387,6 +394,7 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | PromptsHostMessage
   | SchedulesHostMessage
   | ThemesHostMessage
   | ProfileHostMessage
@@ -478,11 +486,27 @@ export type ChatPart =
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
-export type ChatCommand = { name: string; description: string; hint?: string; own?: boolean }
+export type ChatCommand = {
+  name: string
+  description: string
+  hint?: string
+  own?: boolean
+  /** A saved prompt of yours: what picking it puts into the box. */
+  text?: string
+}
 
 export type ChatState = 'idle' | 'running' | 'waiting' | 'failed'
 
 export type ChatKind = 'side' | 'inline'
+
+/** How the turn that ended last in a chat went (`ChatSummary.ended`). */
+export type ChatEnding = {
+  /** The first sentence of its answer, as plain text. */
+  said?: string
+  /** The agent began it by itself (a wake-up, background work that ended) and changed no file:
+      nothing worth calling anyone for. */
+  minor?: true
+}
 
 export type ChatSummary = {
   id: string
@@ -505,6 +529,9 @@ export type ChatSummary = {
   /** The other chats that change files in the folder this one changes files in, right now. */
   beside?: string[]
   kind?: ChatKind
+  /** How its last turn ended, for its notification. Only where the host heard that turn end, and
+      until the next begins. */
+  ended?: ChatEnding
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
@@ -708,6 +735,8 @@ export type ChatItem =
       /** `output`, `hunks` and a command's `full` are only the first and last part of it:
           `chat.whole` asks for the rest once it's looked at. */
       more?: boolean
+      /** The address of a page the command serves on this computer (a dev server's). */
+      page?: string
       file?: ChatFile
       hunks?: ChatHunk[]
       parent?: string

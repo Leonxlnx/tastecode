@@ -49,6 +49,17 @@ describe('ChatAttention', () => {
     expect(change.badge).toBe(3)
   })
 
+  it('badges a muted chat that waits, and calls for no attention over it', () => {
+    const attention = tracker({ a: 'working', b: 'working' })
+    const muted = {
+      mode: 'needs-you' as const,
+      chats: [{ id: 'a', title: 'Chat a', state: 'approval' as const, muted: true as const }],
+    }
+    expect(parseChatAttentionReport(muted)).toEqual(muted)
+    const change = attention.report(muted, true)
+    expect(change).toMatchObject({ notify: [], requestAttention: false, badge: 1 })
+  })
+
   it('only badges when the page shows its own notifications', () => {
     const attention = tracker({ a: 'working', b: 'working', c: 'working' }, 'badge-only')
     const change = attention.report(
@@ -57,9 +68,11 @@ describe('ChatAttention', () => {
     )
     expect(change.notify).toEqual([])
     expect(change.badge).toBe(3)
+    expect(change.requestAttention).toBe(true)
     // Nothing finishes out loud either.
     expect(attention.report(report({}, 'badge-only'), true)).toEqual({
       notify: [],
+      requestAttention: false,
       stale: ['a', 'b', 'c'],
       badge: 0,
     })
@@ -78,6 +91,7 @@ describe('ChatAttention', () => {
     const attention = tracker({ a: 'working' }, 'needs-you-or-finished')
     expect(attention.report(report({ a: 'approval' }, 'needs-you-or-finished'), false)).toEqual({
       notify: [],
+      requestAttention: false,
       stale: ['a'],
       badge: 0,
     })
@@ -89,6 +103,7 @@ describe('ChatAttention', () => {
     attention.report(report({ a: 'approval' }), false)
     expect(attention.report(report({ a: 'approval' }), true)).toEqual({
       notify: [],
+      requestAttention: false,
       stale: [],
       badge: 0,
     })
@@ -104,7 +119,12 @@ describe('ChatAttention', () => {
 
   it('announces finished turns only when the user asked for them', () => {
     const quiet = tracker({ a: 'working' })
-    expect(quiet.report(report({}), true)).toEqual({ notify: [], stale: ['a'], badge: 0 })
+    expect(quiet.report(report({}), true)).toEqual({
+      notify: [],
+      stale: ['a'],
+      requestAttention: false,
+      badge: 0,
+    })
 
     const chatty = tracker({ a: 'working' }, 'needs-you-or-finished')
     const change = chatty.report(report({}, 'needs-you-or-finished'), true)
@@ -134,6 +154,7 @@ describe('ChatAttention', () => {
     const attention = tracker({ a: 'working' }, 'off')
     expect(attention.report(report({ a: 'approval' }, 'off'), true)).toEqual({
       notify: [],
+      requestAttention: false,
       stale: ['a'],
       badge: 0,
     })

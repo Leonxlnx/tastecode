@@ -31,6 +31,7 @@ import {
 import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
 import { Avatar } from './Avatar'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
+import { STEER_KEYS } from './chat/whileWorking'
 import {
   githubStatus,
   setGitHubPrefs,
@@ -39,6 +40,8 @@ import {
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
+import { WAITING_WORDS } from './features/waiting/items'
+import { WAITING_PAGE_KEYS } from './features/waiting/keys'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
 import {
@@ -60,6 +63,7 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
@@ -575,6 +579,8 @@ function General() {
         </div>
       </div>
 
+      <SavedPrompts />
+
       <Heading title="While an agent works" />
       <p className="yl-set__hint">
         What a message you send does when the agent is still working. Either way, a queued message
@@ -896,6 +902,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Chat',
       keys: [
         ['Send', '↵'],
+        ['Send now, into the running turn', STEER_KEYS],
         ['New line', '⇧↵'],
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
@@ -910,6 +917,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Right panel',
       keys: pairs(panelKeyRows()),
     },
+    { name: WAITING_WORDS.title, keys: WAITING_PAGE_KEYS },
     {
       name: 'Files',
       keys: [

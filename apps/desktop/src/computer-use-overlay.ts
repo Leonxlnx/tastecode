@@ -72,9 +72,9 @@ export type ComputerUseOverlayDeps = {
 }
 
 /**
- * The main window's close button. On Windows (and macOS) it only hides the window, and then
- * nobody sees the chat's Stop: computer use stops, as at Stop, whether the window hides or
- * closes. Minimizing is not a close and leaves it running.
+ * The main window's close button. It only hides the window, and then nobody sees the chat's
+ * Stop: computer use stops, as at Stop, whether the window hides or closes. Minimizing is not a
+ * close and leaves it running.
  */
 export function closeMainWindow(
   hideOnClose: boolean,

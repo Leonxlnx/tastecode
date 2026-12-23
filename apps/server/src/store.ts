@@ -108,6 +108,8 @@ const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 /** Scheduled chats, as `ScheduleBook` serialized them. */
 const SCHEDULES_SETTING = 'schedules'
+/** The user's saved prompts, as `SavedPrompts` keeps them. */
+const SAVED_PROMPTS_SETTING = 'saved-prompts'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const COMPUTER_USE_SETTING = 'computer-use'
@@ -3536,6 +3538,14 @@ export class Store {
 
   setBackgroundWorkSnapshot(value: string): void {
     this.#writeAppSetting.run(BACKGROUND_WORK_SETTING, value)
+  }
+
+  savedPrompts(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, SAVED_PROMPTS_SETTING)?.value
+  }
+
+  setSavedPrompts(value: string): void {
+    this.#writeAppSetting.run(SAVED_PROMPTS_SETTING, value)
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */

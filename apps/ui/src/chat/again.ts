@@ -39,9 +39,16 @@ export function unanswered(items: ChatItem[], turn: string): Said[] {
 /** Messages of yours as they were sent, for sending them again as one. */
 export async function asSent(chat: string, messages: Said[]): Promise<ChatPart[]> {
   const each = await Promise.all(messages.map((item) => draftOf(chat, item)))
-  const parts = each.flatMap((one, n) => (n > 0 ? [{ text: '\n\n' }, ...one] : one))
+  return markedAs(
+    messages,
+    each.flatMap((one, n) => (n > 0 ? [{ text: '\n\n' }, ...one] : one)),
+  )
+}
+
+/** Parts that go in the place of messages of yours, marked as those were: with Creatify if it was
+    on, and a log you sent on, or that `/until` sent, is no wish of yours the second time either. */
+export function markedAs(messages: Said[], parts: ChatPart[]): ChatPart[] {
   const sentAs = (prefix: string) => messages.some((item) => item.id.startsWith(prefix))
-  // A log you sent on, or that `/until` sent, is no wish of yours the second time either.
   const quoted = sentAs(PASSED_ON_PREFIX) || sentAs(UNTIL_PROMPT_PREFIX)
   const said = quoted
     ? parts.map((part) => ('text' in part ? { ...part, passedOn: true as const } : part))

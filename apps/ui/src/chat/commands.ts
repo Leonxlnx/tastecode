@@ -130,15 +130,22 @@ const HIDDEN = new Set([
 /** Yolren's own that also work mid-message, after other words. */
 const MID = new Set(['status', 'model', 'effort', 'rename'])
 
-export const midCommands = (inChat: boolean, context?: CommandContext) =>
-  ownFor(inChat, context).filter((command) => MID.has(command.name))
+export const midCommands = (
+  inChat: boolean,
+  context?: CommandContext,
+  saved: readonly ChatCommand[] = [],
+): ChatCommand[] => [
+  ...ownFor(inChat, context).filter((command) => MID.has(command.name)),
+  ...saved,
+]
 
-/** Every command the box offers: Yolren's, then the folder's and yours, then Claude
-    Code's built-in ones and skills. */
+/** Every command the box offers: Yolren's, your saved prompts, then the folder's and yours,
+    then Claude Code's built-in ones and skills. */
 export function commandsFor(
   theirs: ChatCommand[],
   inChat: boolean,
   context?: CommandContext,
+  saved: readonly ChatCommand[] = [],
 ): ChatCommand[] {
   const own = ownFor(inChat, context)
   const rest = theirs.filter(
@@ -146,6 +153,7 @@ export function commandsFor(
   )
   return [
     ...own,
+    ...saved,
     ...rest.filter((command) => command.own),
     ...rest.filter((command) => !command.own),
   ]

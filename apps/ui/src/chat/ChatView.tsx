@@ -90,7 +90,7 @@ import {
 } from './store'
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
-import { tryAgain } from './again'
+import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { Earlier, useSight } from './Earlier'
 import {
@@ -521,7 +521,7 @@ const ChatRow = memo(function ChatRow({
           canEdit={back && !working && Boolean(info) && info?.can?.edit !== false}
           canFork={back && info?.can?.fork !== false}
           onEdit={(text) => {
-            if (info) sendMessage(id, [{ text }], info.setup, undefined, item.id)
+            if (info) sendMessage(id, markedAs([item], [{ text }]), info.setup, undefined, item.id)
           }}
           onFork={() => fork({ before: item.id })}
           more={flow.more(item.id, 'message')}
@@ -1381,6 +1381,7 @@ export function ChatView({
         <Composer
           chat={summary}
           info={info}
+          canSteer={queue.steer}
           onCommand={(name) => {
             if (name === 'clear') return onNew()
             const turn = data.items.findLast((item) => item.kind === 'turn')

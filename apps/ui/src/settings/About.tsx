@@ -26,21 +26,19 @@ import { Heading, Toggle } from '../Settings'
 import { inDesktop, shellBridge } from '../shell'
 import { updates, useInstall, useUpdate } from '../signals'
 import { PRODUCT_NAME } from '../product'
-import { chatCount, runningLabel, waitingLabel } from '../updates'
+import {
+  chatCount,
+  INSTALL_FAILED,
+  notInstalled,
+  plainUpdateError,
+  runningLabel,
+  waitingLabel,
+} from '../updates'
 
 /** TasteCode's repository (the profile menu's Help rows open its pages too). */
 const REPOSITORY = 'https://github.com/Leonxlnx/tastecode'
 
 const short = (sha: string) => sha.slice(0, 7)
-
-/** A network code (net::ERR_PROXY_CONNECTION_FAILED) says nothing a person can act on: the
-    sentence without it, the code itself on hover. */
-const NET_CODE = /\s*\(?\bnet::ERR_[A-Z_]+\)?/
-export function plainUpdateError(error: string | undefined): string {
-  const plain = (error ?? '').replace(new RegExp(NET_CODE, 'g'), '').trim()
-  if (!plain) return 'Check your connection, then try again.'
-  return /[.!?]$/.test(plain) ? plain : `${plain}.`
-}
 
 /** What the checkout's comparison with GitHub says, on the row's one line. */
 function sourceVerdict(check: SourceCheck | undefined): string | undefined {
@@ -158,8 +156,10 @@ export function About() {
       : source?.error
         ? `GitHub couldn’t be asked. ${source.error}`
         : ready && install.phase === 'idle' && install.failed
-          ? 'The update couldn’t be installed. Try Restart to update again.'
-          : null
+          ? INSTALL_FAILED
+          : ready && update.installFailed && install.phase === 'idle'
+            ? notInstalled(update)
+            : null
 
   const version = !update
     ? ''
@@ -174,14 +174,16 @@ export function About() {
     : restarting
       ? 'Restarting…'
       : ready
-        ? 'Restart to update'
+        ? 'Update'
         : downloading
           ? 'Downloading…'
           : preparing
             ? 'Getting it ready…'
             : lookingNow
               ? 'Checking…'
-              : 'Check for updates'
+              : update?.status === 'error'
+                ? 'Retry'
+                : 'Check for updates'
   const busy = lookingNow || downloading || preparing || stopping || restarting
   const unfolded = asking || waiting
 
@@ -293,7 +295,8 @@ export function About() {
               <p
                 className="yl-set__note yl-set__note--error"
                 title={
-                  update?.status === 'error' && update.error && NET_CODE.test(update.error)
+                  // The updater's own words, when the sentence leaves them out.
+                  update?.status === 'error' && update.error && !error.includes(update.error)
                     ? update.error
                     : undefined
                 }

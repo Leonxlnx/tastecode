@@ -34,6 +34,7 @@ import {
   UsageSchema,
 } from './domain.js'
 import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
+import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
   CheckoutPullRequestResultSchema,
@@ -1201,7 +1202,6 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
  * Method table. Adding a method means adding it here first — this object is the
  * single source of truth that the server routes against and the client calls.
  */
-/** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
 /**
  * How the `clientSubmissionId` of a message starts whose words another agent wrote and the
  * user sends on, such as what a check found. A provider named in it is no wish of the user's.
@@ -1239,6 +1239,7 @@ export const ThreadUntilSchema = z.object({
 })
 export type ThreadUntil = z.infer<typeof ThreadUntilSchema>
 
+/** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
 export const ThreadSubagentSchema = z.object({
   /** The parent's `tool_call` item carrying the snapshot. */
   itemId: z.string().min(1),
@@ -3275,6 +3276,20 @@ export const methods = {
     }),
     result: SimulatorStateSchema,
   },
+  /** The texts the user keeps under a name for the message box, for every provider. */
+  'savedPrompts.list': {
+    params: z.object({}),
+    result: z.object({ prompts: z.array(SavedPromptSchema) }),
+  },
+  /** Keep a new prompt, or change the one `id` names. */
+  'savedPrompts.save': {
+    params: SavedPromptSchema.partial({ id: true }),
+    result: SavedPromptSchema,
+  },
+  'savedPrompts.remove': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({}),
+  },
   /** Every scheduled chat, of every project, with its next and last run. */
   'schedules.list': {
     params: z.object({}),
@@ -3511,6 +3526,8 @@ export const channels = {
   'simulator.changed': SimulatorStateSchema,
   /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
   'simulator.opened': SimulatorOpenedEventSchema,
+  /** A saved prompt was made, changed or removed: the whole list again. */
+  'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
   ...themeChannels,

@@ -6,7 +6,7 @@ A source merge or tag alone is not an app update.
 
 The app checks after 15 seconds, hourly while open, and soon after the computer wakes. It
 downloads a newer compatible version in the background, shows an in-app notice, and offers
-**Restart to update** under **Settings → About**. Users can defer the restart; a prepared
+**Update** in the sidebar and under **Settings → About**. Users can defer the restart; a prepared
 update also installs on normal quit. A ready download is retained until installation, and
 an interrupted download continues where it stopped. From beta 7, the app reads the GitHub
 release list. Beta 7 through 0.1.1 choose the newest publication, including prereleases,

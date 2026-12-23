@@ -1,10 +1,16 @@
 import type { ChatEvent, ChatItem } from '@yolren/contracts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { chatMarkdown } from '../../chat/copy-markdown'
 import { ChatMirror, OUTPUT_MS, type Entry } from './mirror'
+import { servedPage } from './served'
 import { ALWAYS } from './words'
+
+vi.mock('./served', async (original) => {
+  const real = await original<typeof import('./served')>()
+  return { servedPage: vi.fn(real.servedPage) }
+})
 
 const SETUP = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
 const mirror = (now = () => 5000) => new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now })
@@ -306,6 +312,43 @@ describe('streamed text', () => {
         },
       },
     ])
+  })
+
+  it('tells the page a command serves, also once what said so is not kept any more', () => {
+    let now = 5000
+    const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => now })
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'pnpm dev' }), 2)
+    let seq = 2
+    const pageAfter = (text: string) => {
+      chat.delta('c1', 't1', text, ++seq)
+      now += OUTPUT_MS
+      const told = chat.drain().events.at(-1)
+      return told && 'item' in told && told.item.kind === 'tool' ? told.item.page : 'not told'
+    }
+    expect(pageAfter('building a module\n'.repeat(1_000))).toBeUndefined()
+    expect(pageAfter('see https://vite.dev\n')).toBeUndefined()
+    expect(pageAfter('Local: http://localhost:5173/\n')).toBe('http://localhost:5173/')
+    expect(pageAfter('open http://localhost:5173/help\n')).toBe('http://localhost:5173/')
+    expect(pageAfter('GET /index.js 200\n'.repeat(20_000))).toBe('http://localhost:5173/')
+    expect(pageAfter('Local: http://localhost:5174/\n')).toBe('http://localhost:5174/')
+    // News of it that carries no text leaves the page; a server that failed serves none.
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'pnpm dev' }), ++seq)
+    expect(chat.history().items[0]).toMatchObject({ page: 'http://localhost:5174/' })
+    chat.apply(end({ id: 'c1', type: 'command', command: 'pnpm dev', exitCode: 1 }), ++seq)
+    expect(chat.history().items[0]).not.toHaveProperty('page')
+  })
+
+  it('reads only the new piece of a long output for a page while its row waits', () => {
+    const chat = run([started(), begin({ id: 'c1', type: 'command', command: 'pnpm dev' })])
+    chat.delta('c1', 't1', 'Local: http://localhost:5173/\n'.padEnd(20_000, 'module\n'), 9)
+    chat.drain()
+    vi.mocked(servedPage).mockClear()
+    chat.delta('c1', 't1', 'fetched https://registry.npmjs.org/react\n', 10)
+    chat.drain()
+    chat.delta('c1', 't1', 'open http://localhost:5173/help\n', 11)
+    chat.drain()
+    expect(vi.mocked(servedPage).mock.calls.map(([, output]) => output.length)).toEqual([41, 32])
   })
 })
 

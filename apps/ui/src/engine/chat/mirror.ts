@@ -64,6 +64,7 @@ import {
   type TurnRow,
   type UserRow,
 } from './items'
+import { servedPage } from './served'
 import { keptThought, THOUGHT_MAX, THOUGHT_MS, thoughtAbout } from './thoughts'
 import {
   allowedBy,
@@ -133,6 +134,8 @@ type Dev = {
   told?: number
   /** Its change is in the turn's files already. */
   counted?: boolean
+  /** The page a command serves, as its output said it. */
+  page?: string | undefined
 }
 
 type TurnDiff = Extract<DomainEvent, { type: 'diff.updated' }>
@@ -363,13 +366,30 @@ export class ChatMirror {
       else this.out.push({ add: row.id, text })
     } else if (row?.kind === 'tool') {
       const grown = (dev.item.text ?? '') + text
-      dev.item.text = dev.item.type === 'command' ? keptOutput(grown) : grown
+      const command = dev.item.type === 'command'
+      dev.item.text = command ? keptOutput(grown) : grown
+      if (command) this.serves(dev, text)
       if (!dev.full) this.dirty.add(itemId)
     } else if (row?.kind === 'thinking' && !dev.full) {
       dev.item.text = (dev.item.text ?? '') + text
       dev.full = dev.item.text.length > THOUGHT_MAX
       this.dirty.add(itemId)
     }
+  }
+
+  /** Notes the page a new piece of a command's output names. Only the piece is read: a log full
+      of addresses must not bring all that is kept along each time. */
+  private serves(dev: Dev, text: string): void {
+    const page = servedPage(dev.item.command, text)
+    if (page && (!dev.page || new URL(page).host !== new URL(dev.page).host)) dev.page = page
+  }
+
+  /** A step's row. A command's has the page it serves, also when what said so is gone from the
+      end of its output that is kept. */
+  private stepRow(dev: Dev): ToolRow {
+    const row = toolRow(dev.row, dev.item, this.cwd)
+    dev.page ??= row.page
+    return dev.page && row.state !== 'failed' ? { ...row, page: dev.page } : row
   }
 
   /** Whether an event at this place in the log is new, noting the place. */
@@ -686,6 +706,7 @@ export class ChatMirror {
     const kept = was ? { ...said, createdAt: was.item.createdAt } : said
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
+    if (was?.page) dev.page = was.page
     this.devs.set(item.id, dev)
     this.steps.set(row, item.id)
     this.dirty.delete(item.id)
@@ -701,7 +722,7 @@ export class ChatMirror {
       const made = toolRow(row, kept, this.cwd)
       if (made.file && this.turn) this.turn.files = mergeFiles(this.turn.files, [made.file])
     }
-    const shown = this.asking(toolRow(row, kept, this.cwd))
+    const shown = this.asking(this.stepRow(dev))
     this.put(shown)
     this.doingNow(shown, kept.timeoutMs)
   }
@@ -787,7 +808,7 @@ export class ChatMirror {
         this.aboutNow(dev.row, shown.live === true, dev.item.text)
       } else if (dev) {
         if (soon && dev.told !== undefined && now - dev.told < OUTPUT_MS) continue
-        const row = this.asking(toolRow(dev.row, dev.item, this.cwd))
+        const row = this.asking(this.stepRow(dev))
         // A command keeps its end, which goes on changing; anything else keeps its start.
         if (row.cut && dev.item.type === 'command') dev.told = now
         else if (row.cut) dev.full = true
