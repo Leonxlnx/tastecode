@@ -155,6 +155,8 @@ export function followEnd(
     const shift = grew + Math.max(0, tall - now)
     grew = 0
     tall = now
+    // Scrolled up, the reader sends no more scroll events while the answer grows away below them.
+    if (!stuck && now > 0) onFar?.(end() - box.scrollTop)
     if (inner.querySelector('[data-stay]')) return
     // More than the box shows laid out at once while following (what piled up while the window
     // drew slowly or not at all): at a glide's pace the newest line stayed under the chat box.
