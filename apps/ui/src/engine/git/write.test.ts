@@ -182,6 +182,13 @@ describe('stateOf: what the branch can do next', () => {
       ahead: 2,
       upstream: 'mara:feature',
     })
+    // Also one that has a slash in it, and one that is here under another name.
+    const theirs = { branch: 'pr-7', upstream: 'mara:fix/login' }
+    expect(stateOf(checkout({ ...theirs, ahead: 1 })).push).toEqual({
+      ahead: 1,
+      upstream: 'mara:fix/login',
+    })
+    expect(stateOf(checkout({ ...theirs, ahead: 0 })).push).toBeUndefined()
   })
 
   it('without gh, or signed out, pushes but opens no pull request', () => {
