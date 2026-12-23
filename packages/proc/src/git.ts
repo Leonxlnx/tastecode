@@ -302,8 +302,9 @@ async function prepareGit(
 
 /**
  * Run git to its end. Rejects with a GitError when it fails, is not installed, takes too long
- * or is called off; one that was stopped has ended, with everything it started, by then. A
- * read that hangs at its start is started once more within that time.
+ * or is called off. One called off has ended by then, with everything it started, however long
+ * that takes: its caller removes what it wrote. One stopped at a limit is not waited for longer
+ * than `killTree` does. A read that hangs at its start is started once more within that time.
  */
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitOutput> {
   const { stdout, stderr } = await runGitBytes(args, options)
@@ -352,9 +353,17 @@ export async function outputOf(
       options.signal?.removeEventListener('abort', callOff)
       return true
     }
+    /** Stops one start, and for a call-off waits until it is gone. */
+    const ended = async ({ child }: Run) => {
+      await killTree(child).catch(() => undefined)
+      const running = child.pid && child.exitCode === null && child.signalCode === null
+      // A slow taskkill outlives killTree's wait, and git writes on until it is through.
+      if (options.signal?.aborted && running)
+        await new Promise<void>((gone) => child.once('close', () => gone()))
+    }
     const stop = (error: GitError) => {
       if (!settle()) return
-      void Promise.allSettled(runs.map(({ child }) => killTree(child))).then(() => reject(error))
+      void Promise.all(runs.map(ended)).then(() => reject(error))
     }
     /** Stopped before its end, with what the start that got furthest had printed. */
     const cutShort = (message: string, timedOut: boolean) => {
