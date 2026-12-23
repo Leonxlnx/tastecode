@@ -12,10 +12,26 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
 import { caretAt, endOf, inView } from '../../message'
-import { fileOf, onHandedBack, standsAs, takeAll, withoutKept } from './drafts'
+import { keepDraft, wordsOfBox } from '../drafts/kept'
+import { fileOf, onHandedBack, takeAll, whenTaken, withoutKept } from './drafts'
 
 /** The box's own way to set files into its text at a place (Composer's `attach`). */
 type Attach = (files: Iterable<File>, at?: Range | null) => void
+
+/** Takes what a message put in its box (`nodes`, holding `words`) out again, unless you changed
+    it there: then it's yours. */
+function takeOut(chat: string, nodes: ChildNode[], words: (string | null)[]) {
+  // The box as it is now: drawn anew, it took up what the one before held.
+  const box = nodes[0]?.parentElement
+  if (!box) return
+  if (nodes.some((node, at) => node.parentNode !== box || node.textContent !== words[at])) return
+  const before = nodes[0]!.previousSibling
+  if (before instanceof Text && before.data === '\n\n') before.remove()
+  for (const node of nodes) node.remove()
+  if (box.isConnected) box.dispatchEvent(new Event('input', { bubbles: true }))
+  // Its tab shows another chat: the box takes up what it still holds when it's drawn again.
+  else keepDraft(chat, wordsOfBox(box))
+}
 
 /** Puts a message's parts back at the end of the field, and tells the box it changed. */
 function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
@@ -32,7 +48,11 @@ function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
     const gap = field.lastChild
     if (gap instanceof Text && gap.data === ' ') gap.remove()
   }
-  if (draft.item) standsAs(draft.item, [...field.childNodes].slice(first))
+  if (draft.item) {
+    const nodes = [...field.childNodes].slice(first)
+    const words = nodes.map((node) => node.textContent)
+    whenTaken(draft.item, () => takeOut(draft.chat, nodes, words))
+  }
   field.dispatchEvent(new Event('input', { bubbles: true }))
   // In view: you're in it, at its end, to send it again or change it.
   if (inView(field)) {

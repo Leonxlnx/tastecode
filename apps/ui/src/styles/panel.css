@@ -2571,6 +2571,13 @@
   font: 400 12.5px / 18px var(--font-ui);
 }
 
+/* Over the box, for a side chat that didn't start: in line with the words in the box. */
+.yl-side__main > .yl-side__failed {
+  flex: none;
+  margin: 0 12px 10px 26px;
+  color: var(--nd-text-2);
+}
+
 .yl-task__row {
   position: relative;
   display: flex;

@@ -5,7 +5,8 @@ vi.mock('../../host', () => ({ host: { on: () => () => {} } }))
 // A plain browser: no desktop app to say where a file is.
 vi.stubGlobal('window', {})
 
-const { fileOf, handedBack, onHandedBack, takeBack, takenAfterAll } = await import('./drafts')
+const { fileOf, handedBack, NEW_SIDE_CHAT, onHandedBack, takeBack, takenAfterAll } =
+  await import('./drafts')
 const { pathOf } = await import('./paths')
 
 describe('a refused message handed back', () => {
@@ -51,6 +52,8 @@ describe('a refused message handed back', () => {
     })
     expect(takeBack(null)).toBeUndefined()
     expect(takeBack('s1')).toBeUndefined()
+    // It waits for the side chat's own box.
+    expect(takeBack(NEW_SIDE_CHAT)?.parts).toEqual([{ text: 'aside' }])
   })
 
   it('keeps a chat’s message as its box’s draft at once, so a restart finds it there', async () => {

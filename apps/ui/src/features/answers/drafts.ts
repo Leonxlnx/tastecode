@@ -3,11 +3,12 @@
  * a chat's own, or, for a chat that wasn't started after all, New chat's. Nothing typed is
  * lost: the words and attachments go back into that box as they were sent
  * (DraftBack.tsx), as TasteCode's classic client hands a refused prompt back to its
- * composer.
+ * composer. The side chat (panel/SideChat.tsx) and the editor's ask (panel/CodeEditor.tsx)
+ * take their own back.
  */
 import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
 import { host } from '../../host'
-import { keepDraft, keptDraft, wordsOfBox } from '../drafts/kept'
+import { keepDraft, keptDraft } from '../drafts/kept'
 import { keepPath } from './paths'
 
 // Holds the window's state: a hot update reloads the page instead (the chat store does).
@@ -15,12 +16,14 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 /** New chat's box: the key for a chat that wasn't started. */
 const NEW_CHAT = ''
+/** The side chat's box, for one that wasn't started. */
+export const NEW_SIDE_CHAT = 'side:'
 
 const waiting = new Map<string, ChatDraftMessage[]>()
 const listeners = new Set<() => void>()
 
 /** The words of a message, as its box's draft is kept (what's attached isn't). */
-const wordsIn = (parts: ChatPart[]) =>
+export const wordsIn = (parts: ChatPart[]) =>
   parts.map((part) => ('text' in part ? part.text : '')).join('')
 
 /** The words of several, one after the other with a blank line between. */
@@ -31,10 +34,10 @@ const wordsOfAll = (messages: ChatDraftMessage[]) =>
     .join('\n\n')
 
 /** `words` after what's there already, a blank line between. */
-const after = (there: string, words: string) => (there ? `${there}\n\n${words}` : words)
+export const after = (there: string, words: string) => (there ? `${there}\n\n${words}` : words)
 
 /** `text` without `words` at its end, where they were put after it; as it is if they aren't. */
-function withoutLast(text: string, words: string) {
+export function withoutLast(text: string, words: string) {
   if (!words) return text
   if (text === words) return ''
   return text.endsWith(`\n\n${words}`) ? text.slice(0, -words.length - 2) : text
@@ -55,12 +58,14 @@ function wait(key: string, message: ChatDraftMessage) {
 /** A refused message heard: kept for its box. (Exported for the tests.) */
 export function handedBack(message: ChatDraftMessage) {
   if (!Array.isArray(message.parts) || message.parts.length === 0) return
-  // A side chat's or the editor's has a box of its own: it stays out of New chat's.
-  const key = message.gone
-    ? message.kind
-      ? `${message.kind}:${message.chat}`
-      : NEW_CHAT
-    : message.chat
+  // A side chat's and the editor's have boxes of their own: theirs stay out of New chat's.
+  const key = !message.gone
+    ? message.chat
+    : message.kind === 'side'
+      ? NEW_SIDE_CHAT
+      : message.kind
+        ? `${message.kind}:${message.chat}`
+        : NEW_CHAT
   wait(key, message)
 }
 
@@ -103,17 +108,16 @@ export function withoutKept(box: HTMLElement, messages: ChatDraftMessage[]) {
   if (typed !== text) box.replaceChildren(...(typed ? [typed] : []))
 }
 
-/** What a message handed back put in its box, by the message's id: its nodes, and the words of
-    each as they were put in. */
-const stands = new Map<string, { nodes: ChildNode[]; words: (string | null)[] }>()
+/** How a box lets go of a message handed back to it, by the message's id. */
+const lettingGo = new Map<string, () => void>()
 
-/** A message handed back is in a box now, as these nodes. */
-export function standsAs(item: string, nodes: ChildNode[]) {
-  stands.set(item, { nodes, words: nodes.map((node) => node.textContent) })
+/** A message handed back is in a box now; `letGo` takes it out, should it be taken after all. */
+export function whenTaken(item: string, letGo: () => void) {
+  lettingGo.set(item, letGo)
 }
 
 /** A message handed back was taken after all (`chat.draftSent`): it goes from where it waits, or
-    out of the box it was put in, unless you changed it there. (Exported for the tests.) */
+    out of the box it was put in. (Exported for the tests.) */
 export function takenAfterAll(chat: string, item: string) {
   const all = waiting.get(chat) ?? []
   const back = all.find((message) => message.item === item)
@@ -127,18 +131,9 @@ export function takenAfterAll(chat: string, item: string) {
     else waiting.delete(chat)
     return
   }
-  const put = stands.get(item)
-  stands.delete(item)
-  const box = put?.nodes[0]?.parentElement
-  if (!put || !box) return
-  if (put.nodes.some((node, at) => node.parentNode !== box || node.textContent !== put.words[at]))
-    return
-  const before = put.nodes[0]!.previousSibling
-  if (before instanceof Text && before.data === '\n\n') before.remove()
-  for (const node of put.nodes) node.remove()
-  if (box.isConnected) box.dispatchEvent(new Event('input', { bubbles: true }))
-  // Its tab shows another chat: the box takes up what it still holds when it's drawn again.
-  else keepDraft(chat, wordsOfBox(box))
+  const letGo = lettingGo.get(item)
+  lettingGo.delete(item)
+  letGo?.()
 }
 
 host.on((message) => {
