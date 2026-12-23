@@ -31,14 +31,17 @@ const avatarOf = (value: unknown) => {
   return url.startsWith(AVATARS) ? url : ''
 }
 
+/** What a row of the list shows, but for its checks. */
+const ROW = `number title url state isDraft updatedAt additions deletions
+        headRefName baseRefName reviewDecision
+        author { login avatarUrl(size: 48) }
+        repository { nameWithOwner }`
+
 const QUERY = `query($q: String!, $n: Int!) {
   search(query: $q, type: ISSUE, first: $n) {
     nodes {
       ... on PullRequest {
-        number title url state isDraft updatedAt additions deletions
-        headRefName baseRefName reviewDecision
-        author { login avatarUrl(size: 48) }
-        repository { nameWithOwner }
+        ${ROW}
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -145,9 +148,14 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
     return nodes.flatMap((node) => prOf(node) ?? [])
   }
   try {
-    const [mine, reviewing, closed, repos] = await Promise.all([
+    const [mine, reviewing, reviewed, closed, repos] = await Promise.all([
       search('is:pr is:open author:@me archived:false sort:updated-desc', 50),
       search('is:pr is:open review-requested:@me archived:false sort:updated-desc', 50),
+      // GitHub takes a request away with the review: without these, one just approved would be
+      // nowhere. The rest is worth showing without them.
+      search('is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc', 30).catch(
+        (): PullRequest[] => [],
+      ),
       search('is:pr is:closed author:@me archived:false sort:updated-desc', 15),
       Promise.all(
         folders.slice(0, 40).map(async (folder) => [folder, await repoOfFolder(folder)] as const),
@@ -159,6 +167,7 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
       const was = byUrl.get(pr.url)
       byUrl.set(pr.url, { ...(was ?? pr), reviewing: true })
     }
+    for (const pr of reviewed) if (!byUrl.has(pr.url)) byUrl.set(pr.url, pr)
     const folderOf = new Map<string, string>()
     for (const [folder, repo] of repos) if (repo && !folderOf.has(repo)) folderOf.set(repo, folder)
     const prs = [...byUrl.values()]
@@ -190,9 +199,11 @@ export async function checkoutPullRequest(cwd: string, repo: string, number: num
 }
 
 const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      url body createdAt changedFiles mergeable
+      ${ROW}
+      body createdAt changedFiles mergeable
       commitCount: commits { totalCount }
       comments { totalCount }
       labels(first: 12) { nodes { name } }
@@ -298,7 +309,7 @@ const FILE_KIND: Record<string, PullRequestDetail['files'][number]['kind']> = {
 export async function pullRequestDetail(
   repo: string,
   number: number,
-): Promise<{ detail?: PullRequestDetail; error?: string }> {
+): Promise<{ detail?: PullRequestDetail; row?: PullRequest; error?: string }> {
   const gh = await locate('gh')
   if (!gh) return { error: 'The GitHub CLI isn’t installed.' }
   const match = /^([\w.-]+)\/([\w.-]+)$/.exec(repo)
@@ -321,15 +332,13 @@ export async function pullRequestDetail(
     { timeout: 25_000 },
   )
   if (done.code !== 0) return { error: lastLine(done.stderr) || 'GitHub didn’t answer.' }
-  let node: Record<string, unknown>
+  let data: Record<string, unknown>
   try {
-    node = fields(fields(fields(JSON.parse(done.stdout))['data'])['repository'])[
-      'pullRequest'
-    ] as Record<string, unknown>
+    data = fields(fields(JSON.parse(done.stdout))['data'])
   } catch {
     return { error: 'GitHub’s answer couldn’t be read.' }
   }
-  node = fields(node)
+  const node = fields(fields(data['repository'])['pullRequest'])
   const url = str(node['url'])
   if (!url.startsWith('https://')) return { error: 'GitHub didn’t find it.' }
 
@@ -357,8 +366,19 @@ export async function pullRequestDetail(
     .flatMap((raw) => checkOf(raw) ?? [])
     .sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state])
 
+  const viewer = str(fields(data['viewer'])['login'])
+  const row = prOf({ ...node, commits: node['last'] })
   const mergeable = str(node['mergeable'])
   return {
+    ...(row
+      ? {
+          row: {
+            ...row,
+            mine: viewer !== '' && row.author === viewer,
+            reviewing: reviews.some((one) => one.who === viewer && one.state === 'requested'),
+          },
+        }
+      : {}),
     detail: {
       url,
       body: bodyOf(str(node['body'])),

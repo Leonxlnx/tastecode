@@ -66,16 +66,21 @@ function shown(details: PrDetails, field: Field): string {
 
 export function PrDetailsSection({
   pr,
+  reads,
   onSay,
   onChanged,
 }: {
   pr: PullRequest
+  /** Counts the page's reads: with each, this is read again. */
+  reads: number
   onSay: (text: string) => void
   onChanged?: (() => void) | undefined
 }) {
   const [details, setDetails] = useState<PrDetails | null>(null)
   const [canChange, setCanChange] = useState(false)
-  const [fresh, setFresh] = useState(0)
+  const [asks, setAsks] = useState(0)
+  /** The next read goes past the server's short cache. */
+  const fresh = useRef(false)
   const [options, setOptions] = useState<PrOptions | null>(() => kept.get(pr.repo) ?? null)
   const [open, setOpen] = useState<{ field: Field; fromKeys: boolean } | null>(null)
   const [busy, setBusy] = useState<Field | null>(null)
@@ -88,7 +93,9 @@ export function PrDetailsSection({
   useEffect(() => {
     if (!real()) return
     let live = true
-    void readPr(pr.repo, pr.number, fresh > 0).then((answer) => {
+    const past = fresh.current
+    fresh.current = false
+    void readPr(pr.repo, pr.number, past).then((answer) => {
       if (!live || changing.current > 0 || !answer.state?.details) return
       setDetails(answer.state.details)
       setCanChange(answer.state.canPush && answer.state.state === 'open')
@@ -96,7 +103,7 @@ export function PrDetailsSection({
     return () => {
       live = false
     }
-  }, [pr.repo, pr.number, pr.updated, fresh])
+  }, [pr.repo, pr.number, reads, asks])
 
   if (!real() || !details || pr.state === 'merged' || pr.state === 'closed') return null
 
@@ -130,7 +137,8 @@ export function PrDetailsSection({
       undo?.()
       setError(done.error ?? 'That didn’t work.')
     }
-    setFresh((at) => at + 1)
+    fresh.current = true
+    setAsks((n) => n + 1)
   }
 
   const flip = (field: 'reviewers' | 'assignees' | 'labels', name: string) => {

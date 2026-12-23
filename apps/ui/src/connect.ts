@@ -25,7 +25,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export type Done = { ok: boolean; error?: string }
 
-export type PullRequests = Omit<Extract<HostMessage, { type: 'prs.list' }>, 'type'>
+export type PullRequests = Omit<Extract<HostMessage, { type: 'prs.list' }>, 'type' | 'id'>
 
 const ago = (minutes: number) => Date.now() - minutes * 60_000
 
@@ -206,25 +206,35 @@ const exampleDetail = (pr: PullRequest): PullRequestDetail => ({
           : [],
 })
 
-const details = new Map<string, { updated: number; detail: PullRequestDetail }>()
+/** What was read last, to draw a page at once while it is read again. */
+const details = new Map<string, { updated: number; detail: PullRequestDetail; at: number }>()
+/** The read that opened a page is as good as that page's own. */
+const JUST_MS = 2_000
 
+export type ReadPullRequest = { detail?: PullRequestDetail; row?: PullRequest; error?: string }
+
+/** Always asks GitHub: a check that ends, or a conflict found, moves nothing in the list that
+    could tell an old answer from a new one. */
 export async function pullRequestDetail(
-  pr: PullRequest,
-): Promise<{ detail?: PullRequestDetail; error?: string }> {
-  const kept = details.get(pr.url)
-  if (kept && kept.updated === pr.updated) return { detail: kept.detail }
+  pr: Pick<PullRequest, 'url' | 'repo' | 'number'>,
+): Promise<ReadPullRequest> {
+  const keep = (row: PullRequest, detail: PullRequestDetail) =>
+    details.set(row.url, { updated: row.updated, detail, at: Date.now() })
   if (!host.available) {
     await wait(450)
-    const detail = exampleDetail(pr)
-    details.set(pr.url, { updated: pr.updated, detail })
-    return { detail }
+    const row = EXAMPLE_PRS.find((one) => one.url === pr.url)
+    if (!row) return { error: 'GitHub didn’t find it.' }
+    const detail = exampleDetail(row)
+    keep(row, detail)
+    return { detail, row }
   }
-  const { detail, error } = await request(
+  const { detail, row, error } = await request(
     (id) => ({ type: 'prs.detail', id, repo: pr.repo, number: pr.number }),
     'prs.detail',
   )
-  if (detail) details.set(pr.url, { updated: pr.updated, detail })
-  return detail ? { detail } : { error: error ?? 'GitHub didn’t answer.' }
+  if (!detail) return { error: error ?? 'GitHub didn’t answer.' }
+  if (row) keep(row, detail)
+  return { detail, ...(row ? { row } : {}) }
 }
 
 export const keptDetail = (pr: PullRequest) => {
@@ -232,16 +242,21 @@ export const keptDetail = (pr: PullRequest) => {
   return kept && kept.updated === pr.updated ? kept.detail : null
 }
 
+export const justRead = (pr: PullRequest) => {
+  const kept = details.get(pr.url)
+  return kept !== undefined && Date.now() - kept.at < JUST_MS
+}
+
 export async function listPullRequests(folders: string[]): Promise<PullRequests> {
   if (!host.available) {
     await wait(700)
     return { state: 'ok', prs: host.demo ? EXAMPLE_PRS : [], login: 'you' }
   }
-  const { type: _type, ...answer } = await next(
-    'prs.list',
-    () => true,
-    () => host.send({ type: 'prs.list', folders }),
-  )
+  const {
+    type: _type,
+    id: _id,
+    ...answer
+  } = await request((id) => ({ type: 'prs.list', id, folders }), 'prs.list')
   return answer
 }
 

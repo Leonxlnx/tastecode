@@ -22,6 +22,8 @@ import { z } from 'zod'
 import { PullRequestImageService } from './pull-request-images.js'
 
 const DETAIL_TTL_MS = 15_000
+/** GitHub is still working out whether it can merge: seconds later it knows. */
+const DETAIL_UNSETTLED_TTL_MS = 3_000
 const FILES_TTL_MS = 60_000
 const ACCOUNT_TTL_MS = 60_000
 const PROJECTS_TTL_MS = 60_000
@@ -517,7 +519,14 @@ export class PullRequestService {
         writeCache(
           this.#detailCache,
           key,
-          { value, expiresAt: now + DETAIL_TTL_MS },
+          {
+            value,
+            expiresAt:
+              now +
+              (value.state === 'OPEN' && value.mergeable === 'UNKNOWN'
+                ? DETAIL_UNSETTLED_TTL_MS
+                : DETAIL_TTL_MS),
+          },
           DETAIL_CACHE_LIMIT,
           now,
         )

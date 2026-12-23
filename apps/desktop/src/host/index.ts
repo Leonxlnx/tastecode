@@ -384,7 +384,8 @@ function serve(port: MessagePortMain): void {
         const folders = Array.isArray(message.folders)
           ? message.folders.filter((one): one is string => typeof one === 'string' && isFolder(one))
           : []
-        void listPullRequests(folders).then((list) => send({ type: 'prs.list', ...list }))
+        const { id } = message
+        void listPullRequests(folders).then((list) => send({ type: 'prs.list', id, ...list }))
         break
       }
       case 'prs.checkout': {

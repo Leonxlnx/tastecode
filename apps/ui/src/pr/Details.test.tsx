@@ -53,7 +53,9 @@ const draw = async () => {
   // A repository of its own, as what can be picked is kept for each.
   const pr = { repo: `owner/app-${++repos}`, number: 12, author: 'author', state: 'open' }
   await act(async () =>
-    root.render(<PrDetailsSection pr={pr as PullRequest} onSay={() => {}} onChanged={() => {}} />),
+    root.render(
+      <PrDetailsSection pr={pr as PullRequest} reads={0} onSay={() => {}} onChanged={() => {}} />,
+    ),
   )
   await flush()
 }

@@ -1,0 +1,495 @@
+// @vitest-environment happy-dom
+// The Pull requests page against a GitHub that remembers what is done to it
+// (pr/github.fixture.ts): what the page shows once something changed, here or over there.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  count,
+  fakePr,
+  github,
+  letGo,
+  newHead,
+  pushTo,
+  reset,
+  urlOf,
+  type FakePr,
+} from './pr/github.fixture'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {}, finish: () => {} })
+
+const said = vi.hoisted(() => ({ links: [] as string[], chats: [] as unknown[][] }))
+vi.mock('./host', async (actual) => ({
+  ...(await actual<typeof import('./host')>()),
+  ...(await import('./pr/github.fixture')).hostStandIn,
+}))
+vi.mock('./chat/store', async (actual) => ({
+  ...(await actual<typeof import('./chat/store')>()),
+  openLink: (url: string) => void said.links.push(url),
+  sendMessage: (...args: unknown[]) => {
+    said.chats.push(args)
+    return 'chat-1'
+  },
+}))
+vi.mock('./running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./Tip', () => ({ Tip: () => null }))
+
+const { PullRequests } = await import('./PullRequests')
+const { setGitHubPrefs, switchGitHub } = await import('./connect')
+const { askPullRequest } = await import('./features/commit/ask')
+const { RUNNING_MS, SOON_MS, STILL_MS } = await import('./pr/pace')
+
+const MINUTE = 60_000
+let clock = Date.parse('2026-12-20T08:00:00Z')
+let root: Root
+let place: HTMLElement
+
+/** Lets everything asked be answered, and `ms` pass. */
+const settle = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+const draw = async () => {
+  await act(async () => root.render(<PullRequests onChat={() => {}} onSettings={() => {}} />))
+  await settle(1)
+}
+const $ = <T extends Element = HTMLElement>(selector: string) => place.querySelector<T>(selector)
+const button = (words: string) =>
+  [...place.querySelectorAll('button')].find(
+    (one) => one.textContent?.trim() === words || one.getAttribute('aria-label') === words,
+  )
+const click = async (target: Element | null | undefined) => {
+  expect(target).toBeTruthy()
+  await act(async () => (target as HTMLElement).click())
+  await settle(1)
+}
+async function type(text: string) {
+  const field = $<HTMLTextAreaElement>('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+const field = () => $<HTMLTextAreaElement>('textarea')?.value
+/** The keyboard, where the focus is. */
+const key = async (name: string) => {
+  await act(async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }),
+    )
+  })
+  await settle(50)
+}
+/** The rows under a group's name. */
+const under = (name: string) =>
+  [...place.querySelectorAll('.yl-prs__group')]
+    .filter((group) => group.querySelector('.yl-cgroup__name')?.textContent === name)
+    .flatMap((group) => [...group.querySelectorAll('.yl-pr__title')].map((row) => row.textContent))
+const row = (pr: FakePr) => $(`[data-url="${urlOf(pr)}"]`)
+const openRow = async (pr: FakePr) => {
+  await click(row(pr))
+  expect(title()).toBe(pr.title)
+}
+const title = () => (up() ? ($('.yl-prs__pane .yl-prd__title')?.textContent ?? null) : null)
+const chip = () => $('.yl-prs__pane .yl-prd__chip')?.textContent?.trim()
+const notice = () => $('.yl-prs__notice')?.textContent
+/** A pull request's page is up. */
+const up = () => $('.yl-prs')!.hasAttribute('data-detail')
+const focusWindow = async () => {
+  await act(async () => void window.dispatchEvent(new Event('focus')))
+  await settle(1)
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers()
+  // Long after the last test: what the page kept from it is old.
+  vi.setSystemTime((clock += 60 * MINUTE))
+  reset()
+  said.links = []
+  said.chats = []
+  setGitHubPrefs({ drafts: true, onlyOpened: false })
+  place = document.createElement('div')
+  // Menus open in the shell.
+  place.className = 'nd'
+  document.body.append(place)
+  root = createRoot(place)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  place.remove()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('a pull request’s page, once the list no longer has it', () => {
+  it('stays after your review, which takes the request away, and the list still has it', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    expect(under('Needs your review')).toEqual(['Change 1'])
+    await openRow(pr)
+    await click(button('Approve'))
+    await click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
+    expect(title()).toBe('Change 1')
+    expect(notice()).toBe('Pull request approved')
+    await click(button('Pull requests'))
+    expect(under('Reviewed by you')).toEqual(['Change 1'])
+    await openRow(pr)
+  })
+
+  it('stays once a teammate’s is merged, and says that it is', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Merge'))
+    await click($('.yl-cm__btn--ink'))
+    expect(pr.state).toBe('merged')
+    expect(title()).toBe('Change 1')
+    expect(chip()).toBe('Merged')
+    await click(button('Pull requests'))
+    expect(up()).toBe(false)
+  })
+
+  it('stays when someone else merges it while the window is in the back', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    pr.state = 'merged'
+    pr.updated = Date.now()
+    await settle(2 * MINUTE)
+    await focusWindow()
+    expect(title()).toBe('Change 1')
+    expect(chip()).toBe('Merged')
+  })
+
+  it('stays when it becomes a draft and drafts are left out of the list', async () => {
+    setGitHubPrefs({ drafts: false })
+    const pr = fakePr({ number: 1 })
+    await draw()
+    await openRow(pr)
+    await click(button('More'))
+    await click(
+      [...document.querySelectorAll('[role="option"]')].find((one) =>
+        one.textContent?.includes('Convert to draft'),
+      ),
+    )
+    expect(pr.draft).toBe(true)
+    expect(title()).toBe('Change 1')
+    expect(chip()).toBe('Draft')
+  })
+
+  it('has its place in the list only while it is in it', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    fakePr({ number: 2 })
+    await draw()
+    await openRow(pr)
+    expect($('.yl-prd__place')?.textContent).toBe('1 of 2')
+    pr.state = 'closed'
+    await settle(2 * MINUTE)
+    await focusWindow()
+    expect($('.yl-prd__place')?.textContent ?? '').toBe('')
+    expect((button('Next pull request') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('hears Escape, J and K as soon as it is up', async () => {
+    const first = fakePr({ number: 1 })
+    fakePr({ number: 2 })
+    await draw()
+    await openRow(first)
+    await key('j')
+    expect(title()).toBe('Change 2')
+    await key('k')
+    expect(title()).toBe('Change 1')
+    await key('Escape')
+    expect(up()).toBe(false)
+  })
+})
+
+describe('a list that couldn’t be read again', () => {
+  it('leaves the page and what is typed on it alone, and says so once', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await type('This needs a test for the empty case.')
+    github.down = true
+    await settle(2 * MINUTE)
+    await focusWindow()
+    expect(title()).toBe('Change 1')
+    expect(field()).toBe('This needs a test for the empty case.')
+    expect(notice()).toContain('network is unreachable')
+    await settle(5000)
+    expect(notice()).toBeUndefined()
+    await focusWindow()
+    expect(notice()).toBeUndefined()
+    // It is asked again as soon as the window comes back, not a minute later.
+    github.down = false
+    const before = count('prs.list')
+    await focusWindow()
+    expect(count('prs.list')).toBe(before + 1)
+  })
+
+  it('leaves the list there', async () => {
+    fakePr({ number: 1 })
+    await draw()
+    github.down = true
+    await click(button('Refresh'))
+    expect(under('Yours')).toEqual(['Change 1'])
+    expect(notice()).toContain('network is unreachable')
+  })
+
+  it('says why when there was none before', async () => {
+    github.down = true
+    // Another account: what is known of the last one says nothing about it.
+    await switchGitHub('you')
+    await draw()
+    expect($('.yl-prs__askcard')?.textContent).toContain('network is unreachable')
+    github.down = false
+    fakePr({ number: 1 })
+    await click(button('Try again'))
+    expect(under('Yours')).toEqual(['Change 1'])
+  })
+})
+
+describe('what you type about a pull request', () => {
+  it('is there again when you come back to it, until it is sent', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    fakePr({ number: 2 })
+    await draw()
+    await openRow(pr)
+    await click(button('Request changes'))
+    await type('Half a thought')
+    await key('Escape')
+    await openRow(github.prs[1]!)
+    expect(field()).toBe('')
+    await click(button('Pull requests'))
+    await openRow(pr)
+    expect(field()).toBe('Half a thought')
+    await click(
+      [...place.querySelectorAll('button')].filter((b) => b.textContent === 'Request changes')[1],
+    )
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'changes', commit: pr.head }])
+    expect(field()).toBe('')
+  })
+})
+
+describe('a page left open', () => {
+  const words = () => $('.yl-prs__pane')?.textContent ?? ''
+  const build = (state: 'pending' | 'passing') => [{ name: 'build', state }]
+  const see = async (state: 'hidden' | 'visible') => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    await settle(1)
+  }
+
+  it('sees its checks end, though nothing in the list says it changed', async () => {
+    const pr = fakePr({ number: 1, merge: 'BLOCKED', checks: build('pending') })
+    await draw()
+    await openRow(pr)
+    expect(words()).toContain('Checks are running')
+    expect(button('Merge when ready')).toBeTruthy()
+    pr.checks = build('passing')
+    pr.merge = 'CLEAN'
+    await settle(RUNNING_MS)
+    expect(words()).toContain('All checks passed')
+    expect(button('Merge when ready')).toBeUndefined()
+    expect(button('Merge')).toBeTruthy()
+    // Opened again later, it doesn't start from the old answer either.
+    await click(button('Pull requests'))
+    pr.checks = build('pending')
+    await openRow(pr)
+    expect(words()).toContain('Checks are running')
+  })
+
+  it('sees within seconds whether it conflicts', async () => {
+    const pr = fakePr({ number: 1, mergeable: 'unknown', merge: 'UNKNOWN' })
+    await draw()
+    await openRow(pr)
+    expect(words()).toContain('Checking for conflicts')
+    pr.mergeable = 'conflicts'
+    pr.merge = 'DIRTY'
+    await settle(SOON_MS)
+    expect(words()).toContain('Has conflicts')
+  })
+
+  it('asks nothing while the window is hidden, and at once when it is back', async () => {
+    const pr = fakePr({ number: 1, checks: build('pending') })
+    await draw()
+    await openRow(pr)
+    await see('hidden')
+    const before = github.sent.length
+    pr.checks = build('passing')
+    await settle(10 * MINUTE)
+    expect(github.sent.length).toBe(before)
+    await see('visible')
+    expect(words()).toContain('All checks passed')
+  })
+
+  it('asks no more once it is merged, or left', async () => {
+    const pr = fakePr({ number: 1, checks: build('passing') })
+    await draw()
+    await openRow(pr)
+    await click(button('Merge'))
+    await click($('.yl-cm__btn--ink'))
+    await settle(RUNNING_MS)
+    const merged = count('prs.detail')
+    await settle(30 * MINUTE)
+    expect(count('prs.detail')).toBe(merged)
+
+    const other = fakePr({ number: 2, checks: build('pending') })
+    await click(button('Pull requests'))
+    await click(button('Refresh'))
+    await openRow(other)
+    await click(button('Pull requests'))
+    const left = count('prs.detail')
+    await settle(5 * MINUTE)
+    expect(count('prs.detail')).toBe(left)
+  })
+
+  it('asks less and less while GitHub does not answer, and keeps what it knows', async () => {
+    const pr = fakePr({ number: 1, checks: build('pending') })
+    await draw()
+    await openRow(pr)
+    const before = count('prs.detail')
+    github.down = true
+    await settle(10 * MINUTE)
+    expect(count('prs.detail') - before).toBeLessThan(6)
+    expect(words()).toContain('Checks are running')
+    expect(button('Merge')).toBeTruthy()
+    github.down = false
+    pr.checks = build('passing')
+    await settle(5 * MINUTE)
+    expect(words()).toContain('All checks passed')
+  })
+
+  it('never merges commits that came after its question', async () => {
+    const pr = fakePr({ number: 1 })
+    await draw()
+    await openRow(pr)
+    await click(button('Merge'))
+    pushTo(pr)
+    await settle(STILL_MS)
+    await click($('.yl-cm__btn--ink'))
+    expect(pr.state).toBe('open')
+    expect(words()).toContain('Head branch was modified')
+    // Asked again, it is about what is there now.
+    await click(button('Merge'))
+    await click($('.yl-cm__btn--ink'))
+    expect(pr.state).toBe('merged')
+  })
+
+  it('reviews the commit there was when the review was begun', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Approve'))
+    const seen = pr.head
+    pushTo(pr)
+    await settle(STILL_MS)
+    const send = () =>
+      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+    await send()
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: seen }])
+  })
+
+  it('can still send a review once its commit is pushed away', async () => {
+    const pr = fakePr({ number: 1, author: 'mara', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Approve'))
+    pr.head = newHead()
+    await settle(STILL_MS)
+    const send = () =>
+      click([...place.querySelectorAll('button')].filter((b) => b.textContent === 'Approve')[1])
+    await send()
+    expect(pr.reviews).toEqual([])
+    expect(words()).toContain('New commits came in')
+    await send()
+    expect(pr.reviews).toEqual([{ who: 'you', state: 'approved', commit: pr.head }])
+  })
+})
+
+describe('the list, left showing', () => {
+  it('reads itself again, sooner while checks run', async () => {
+    const pr = fakePr({ number: 1, checks: [{ name: 'build', state: 'pending' }] })
+    await draw()
+    const first = count('prs.list')
+    pr.checks = [{ name: 'build', state: 'passing' }]
+    await settle(MINUTE)
+    expect(count('prs.list')).toBe(first + 1)
+    expect(row(pr)?.querySelector('[title="Checks pass"]')).toBeTruthy()
+    await settle(4 * MINUTE)
+    expect(count('prs.list')).toBe(first + 1)
+    await settle(MINUTE)
+    expect(count('prs.list')).toBe(first + 2)
+  })
+})
+
+describe('one asked for from Changes', () => {
+  const ask = async (pr: FakePr) => {
+    await act(async () =>
+      askPullRequest({
+        repo: pr.repo,
+        number: pr.number,
+        url: urlOf(pr),
+        title: pr.title,
+        branch: pr.branch,
+        draft: pr.draft,
+      }),
+    )
+    await settle(1)
+  }
+
+  it('opens though it is nobody’s you know, without waiting for the list', async () => {
+    const pr = fakePr({ number: 7, author: 'dependabot', title: 'Bump zod' })
+    await draw()
+    const lists = count('prs.list')
+    await ask(pr)
+    expect(title()).toBe('Bump zod')
+    expect(chip()).toBe('Open')
+    expect(count('prs.list')).toBe(lists)
+    await click(button('Pull requests'))
+    expect(up()).toBe(false)
+  })
+
+  it('opens at once when it was only just made, and is in the list though GitHub’s lags', async () => {
+    const pr = fakePr({ number: 8, title: 'Brand new', indexed: false })
+    await draw()
+    await ask(pr)
+    expect(title()).toBe('Brand new')
+    await click(button('Pull requests'))
+    await click(button('Refresh'))
+    expect(under('Yours')).toEqual(['Brand new'])
+    pr.indexed = true
+    await click(button('Refresh'))
+    expect(under('Yours')).toEqual(['Brand new'])
+  })
+
+  it('says why when it can’t be read, and leads to it on GitHub', async () => {
+    const pr = fakePr({ number: 9, author: 'mara', title: 'Out of reach' })
+    await draw()
+    github.down = true
+    await ask(pr)
+    expect(title()).toBe('Out of reach')
+    expect($('.yl-prs__pane .yl-prd__error')?.textContent).toContain('network is unreachable')
+    await click(button('Open on GitHub'))
+    expect(said.links).toEqual([urlOf(pr)])
+  })
+})
+
+describe('another account', () => {
+  it('is not shown the last one’s list, however late that comes', async () => {
+    fakePr({ number: 1 })
+    fakePr({ number: 2, author: 'you-at-work' })
+    await draw()
+    github.hold = 'prs.list'
+    await click(button('Refresh'))
+    await act(async () => void (await switchGitHub('you-at-work')))
+    await settle(1)
+    expect(under('Yours')).toEqual([])
+    // The new account's answer first, the old one's after it.
+    github.held.reverse()
+    letGo()
+    await settle(1)
+    expect(under('Yours')).toEqual(['Change 2'])
+  })
+})

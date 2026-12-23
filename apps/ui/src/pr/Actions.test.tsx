@@ -61,7 +61,7 @@ const flush = () =>
   })
 const draw = async (now: Partial<PrState>) => {
   github.state = state(now)
-  await act(async () => root.render(<PrActions pr={pr} onSay={() => {}} />))
+  await act(async () => root.render(<PrActions pr={pr} reads={0} onSay={() => {}} />))
   await flush()
 }
 const button = (words: string) =>

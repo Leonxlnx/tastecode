@@ -1214,6 +1214,36 @@ describe('PullRequestService', () => {
     ])
   })
 
+  it('asks again within seconds while GitHub works out whether it can merge', async () => {
+    let now = 1_000
+    let views = 0
+    let mergeable = 'UNKNOWN'
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'user') return JSON.stringify({ login: 'Blueemi' })
+      if (args[1] !== 'view') return '{}'
+      views += 1
+      return JSON.stringify({
+        ...authored,
+        mergeable,
+        comments: [],
+        createdAt: authored.updatedAt,
+        headRefOid: 'head-a',
+        baseRefOid: 'base',
+      })
+    })
+    const service = new PullRequestService({ run, installed: async () => true, now: () => now })
+    const read = async () => (await service.detail('Blueemi/harness', 7, [])).mergeable
+    expect(await read()).toBe('UNKNOWN')
+    mergeable = 'MERGEABLE'
+    now += 2_000
+    expect(await read()).toBe('UNKNOWN')
+    now += 2_000
+    expect(await read()).toBe('MERGEABLE')
+    now += 10_000
+    await read()
+    expect(views).toBe(2)
+  })
+
   it('starts a fresh detail read after a change instead of joining or caching an older one', async () => {
     let title = 'Old title'
     let finishOld!: () => void
