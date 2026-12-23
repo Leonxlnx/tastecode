@@ -9328,6 +9328,51 @@ describe('queued turns', () => {
       },
     )
 
+    it('still waits for the user once a changed access mode attached the agent', async () => {
+      const { orchestrator, sessions, thread, queueHelds, close } = await restartedWithTwo()
+      try {
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        await orchestrator.setThreadApproval(thread.id, 'full')
+        // What the window says of them: they wait until the user sends again.
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        expect(queueHelds.at(-1)).toEqual({ threadId: thread.id, held: true })
+        // Nor does the end of that agent send them.
+        sessions[0]!.emitDisconnected()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(sessions.flatMap((session) => session.sent)).toEqual([])
+        expect(orchestrator.queue(thread.id).items).toHaveLength(2)
+        await orchestrator.submitTurn(thread.id, 'Next.')
+        await vi.waitFor(() => expect(sessions.at(-1)?.sent).toEqual(['First.']))
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+      } finally {
+        await close()
+      }
+    })
+
+    it('goes out in order behind a prompt sent while the access mode changes', async () => {
+      const { orchestrator, sessions, thread, resumeBarriers, resumedIds, close } =
+        await restartedWithTwo()
+      let attach: () => void = () => {}
+      resumeBarriers.push(new Promise<void>((resolve) => (attach = resolve)))
+      try {
+        const changing = orchestrator.setThreadApproval(thread.id, 'full')
+        await vi.waitFor(() => expect(resumedIds).toHaveLength(1))
+        const sending = orchestrator.submitTurn(thread.id, 'Next.', [], {}, 'submission-next')
+        attach()
+        await changing
+        await sending
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['First.']))
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-second',
+          'submission-next',
+        ])
+      } finally {
+        attach()
+        await close()
+      }
+    })
+
     it('sends the first one with "Send next now", and the rest after it in order', async () => {
       const { orchestrator, sessions, thread, close } = await restartedWithTwo()
       try {

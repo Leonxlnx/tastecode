@@ -790,7 +790,8 @@ export class Orchestrator {
   #drainingQueues = new Map<string, QueueDrain>()
   /**
    * Chats whose queued prompts a Stop holds: they wait for the user instead of going out when
-   * the stopped turn ends. The user's next prompt, or sending a held one, lets them go.
+   * the stopped turn ends. The user's next prompt, or sending a held one, lets them go. So do
+   * those a restart left waiting, once an access mode change has attached the chat's agent.
    */
   #heldQueues = new Set<string>()
   #resumingThreads = new Map<string, Promise<void>>()
@@ -6840,6 +6841,7 @@ export class Orchestrator {
     this.#refuseApprovalDuringMove(threadId)
     const previous = this.#threadApprovals.get(threadId)
     const hadPrevious = this.#threadApprovals.has(threadId)
+    const queueWaited = this.#queueWaitsForUser(threadId)
     try {
       const attached = this.#threads.get(threadId)
       if (attached && !attached.session.setApproval) {
@@ -6860,6 +6862,10 @@ export class Orchestrator {
         if (asked.panic !== this.#panicGeneration || asked.dispose !== this.#disposeGeneration)
           throw new Error('access mode change cancelled by panic stop or shutdown')
         await this.#ensureThread(threadId)
+        // Prompts a restart left waiting still wait: the user changed the mode, and sent
+        // nothing. One they sent meanwhile lets them go.
+        if (queueWaited && !this.#incomingSubmissions.has(threadId))
+          this.#holdQueue(threadId, 'a restart')
       }
       this.#store.setThreadApproval(threadId, approval)
       // The app's own question before a sub-agent starts follows the mode as well.
