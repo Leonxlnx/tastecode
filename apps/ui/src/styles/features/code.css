@@ -413,6 +413,14 @@
   display: block;
 }
 
+/* Where Mermaid draws a diagram before it goes into its block (mermaid-engine.ts). Mermaid puts
+   a shape in its place and measures it at once, so nothing here may take time to get there:
+   under reduced motion every element has a transition of 0.01 ms (tokens.css), the shapes were
+   measured where they came from, and the diagram was cut off at the right and the bottom. */
+.f-mermaid-desk * {
+  transition-property: none !important;
+}
+
 /* Copy turning into Copied: the word arrives with its tick, a short rise from under the line. */
 .f-code-word {
   animation: f-code-swap 180ms var(--nd-glide) backwards;

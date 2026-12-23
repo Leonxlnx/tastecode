@@ -1,12 +1,17 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setThemeChoice } from '../theme'
 import { Markdown } from './Markdown'
 import { loadMath } from './MathFormula'
 import {
   clean,
   configFor,
+  drawDiagram,
   lightness,
   loadsSomething,
   protectLabels,
@@ -46,18 +51,25 @@ const drawn = vi.hoisted(() => ({
   config: [] as unknown[],
   renders: 0,
   svg: '',
+  /** Called while Mermaid draws, with the element it draws in. */
+  during: null as ((desk: Element) => void) | null,
 }))
 
 vi.mock('mermaid', () => ({
   default: {
     initialize: (config: unknown) => drawn.config.push(config),
     parse: async (source: string) => !source.includes('broken'),
-    render: async () => {
+    render: async (_id: string, _source: string, desk: Element) => {
       drawn.renders++
+      drawn.during?.(desk)
       return { svg: drawn.svg }
     },
   },
 }))
+
+type HappyWindow = {
+  happyDOM: { settings: { device: { prefersReducedMotion: string } } }
+}
 
 describe('clean', () => {
   it('takes out everything that could run, load or link, and keeps the drawing', () => {
@@ -154,19 +166,19 @@ describe('a diagram that asks for something to be loaded', () => {
   })
 })
 
-describe('configFor', () => {
-  const inks: Inks = {
-    text: 'rgb(1, 1, 1)',
-    text2: 'rgb(2, 2, 2)',
-    text3: 'rgb(3, 3, 3)',
-    line: 'rgb(4, 4, 4)',
-    paper: 'rgb(5, 5, 5)',
-    ground: 'rgb(6, 6, 6)',
-    warn: 'rgb(7, 7, 7)',
-    font: 'Inter',
-    shades: ['rgb(8, 8, 8)'],
-  }
+const inks: Inks = {
+  text: 'rgb(1, 1, 1)',
+  text2: 'rgb(2, 2, 2)',
+  text3: 'rgb(3, 3, 3)',
+  line: 'rgb(4, 4, 4)',
+  paper: 'rgb(5, 5, 5)',
+  ground: 'rgb(6, 6, 6)',
+  warn: 'rgb(7, 7, 7)',
+  font: 'Inter',
+  shades: ['rgb(8, 8, 8)'],
+}
 
+describe('configFor', () => {
   it('is strict, draws labels as SVG text, and a diagram cannot change that or the look', () => {
     const config = configFor('dark', inks, 600)
     expect(config.securityLevel).toBe('strict')
@@ -279,6 +291,118 @@ describe('a mermaid block in a reply', () => {
     expect(page.querySelectorAll('.yl-math:not(.yl-math--source)').length).toBeGreaterThanOrEqual(2)
     expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
     expect(page.textContent).toContain('Done.')
+  })
+
+  it('is drawn where a shape is in its place at once, under reduced motion too', async () => {
+    const css = (file: string) =>
+      readFileSync(
+        path.join(path.dirname(fileURLToPath(import.meta.url)), '../styles', file),
+        'utf8',
+      )
+    const sheet = document.createElement('style')
+    sheet.textContent = css('tokens.css') + css('features/code.css')
+    document.head.append(sheet)
+    const device = (window as unknown as HappyWindow).happyDOM.settings.device
+    const before = device.prefersReducedMotion
+    device.prefersReducedMotion = 'reduce'
+    let onDesk = ''
+    let elsewhere = ''
+    drawn.during = (desk) => {
+      const styleIn = (parent: Element) => {
+        const shape = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+        parent.append(shape)
+        const { transitionProperty: property, transitionDuration: duration } =
+          getComputedStyle(shape)
+        shape.remove()
+        return { property, duration }
+      }
+      onDesk = styleIn(desk).property
+      elsewhere = styleIn(document.body).duration
+    }
+    try {
+      await show('```mermaid\ngraph LR\n  Resize-->Rewrap\n```')
+    } finally {
+      drawn.during = null
+      device.prefersReducedMotion = before
+      sheet.remove()
+    }
+    // What reduced motion gives everything else: a shape measured then is not yet in its place.
+    expect(elsewhere).toBe('0.01ms')
+    expect(onDesk).toBe('none')
+    expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
+    expect(document.querySelector('.f-mermaid-desk')).toBeNull()
+  })
+
+  /** The width the last gantt chart was drawn for. */
+  const width = () =>
+    (drawn.config.at(-1) as { gantt: { useWidth: number } } | undefined)?.gantt.useWidth
+
+  it('is drawn again in the other look for the width it was first drawn for', async () => {
+    const source = 'gantt\n  section Build\n  Themes : a1, 2026-12-01, 5d'
+    await drawDiagram('light', source, inks, 686)
+    expect(width()).toBe(686)
+    // The window is narrower now.
+    await drawDiagram('dark', source, inks, 374)
+    expect(drawn.renders).toBe(2)
+    expect(width()).toBe(686)
+    // Another diagram takes the width there is.
+    await drawDiagram('dark', `${source}\n  Test : after a1, 1d`, inks, 374)
+    expect(width()).toBe(374)
+  })
+
+  it('is drawn for the full column while the chat has no width, then for the width there is', async () => {
+    // The wide panel covers the chat: its column stays in the page, 0 px wide.
+    let column = 0
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => column,
+    })
+    const reply = '```mermaid\ngantt\n  section Covered\n  Themes : a1, 2026-12-01, 5d\n```'
+    try {
+      await act(async () => setThemeChoice('light'))
+      await show(reply)
+      expect(drawn.renders).toBe(1)
+      expect(width()).toBe(688)
+      // Shown again beside the panel, and then the other look.
+      column = 396
+      await act(async () => setThemeChoice('dark'))
+      await show(reply)
+      expect(drawn.renders).toBe(2)
+      expect(width()).toBe(364)
+    } finally {
+      if (own) Object.defineProperty(HTMLElement.prototype, 'clientWidth', own)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+      await act(async () => setThemeChoice('system'))
+    }
+  })
+
+  it('does not keep the width of a column that is only sliding open', async () => {
+    const source = 'gantt\n  section Sliding\n  Themes : a1, 2026-12-01, 5d'
+    await drawDiagram('light', source, inks, 40)
+    expect(width()).toBe(320)
+    await drawDiagram('dark', source, inks, 686)
+    expect(width()).toBe(686)
+  })
+
+  it('is drawn only once the letters it uses are loaded: its labels are measured in the app font', async () => {
+    let loaded = () => {}
+    const load = vi.fn(() => new Promise<void>((done) => (loaded = done)))
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load } })
+    try {
+      await show('```mermaid\ngraph LR\n  A[\u0420\u0430\u0437\u043c\u0435\u0440]-->B\n```')
+      expect(load).toHaveBeenCalledWith(
+        expect.stringMatching(/^13px \S/),
+        expect.stringContaining('\u0420\u0430\u0437\u043c\u0435\u0440'),
+      )
+      expect(drawn.renders).toBe(0)
+      loaded()
+      for (let i = 0; i < 5; i++) await act(async () => new Promise((done) => setTimeout(done, 0)))
+      expect(drawn.renders).toBe(1)
+      expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
+    } finally {
+      Reflect.deleteProperty(document, 'fonts')
+    }
   })
 
   it('leaves a plain code block with an ASCII drawing as it is', async () => {
