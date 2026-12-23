@@ -12,6 +12,7 @@
  */
 import type { ChatCheckpoint, ChatItem, RestoreClientMessage } from '@yolren/contracts'
 import type { Connection, Emit } from '../core/types'
+import { sentWords } from './items'
 import type { ChatMirror } from './mirror'
 
 /** One of the server's checkpoints (`thread.checkpoints`). */
@@ -37,9 +38,6 @@ function aliasOf(label: string): string | undefined {
   const trimmed = label.trimEnd()
   return trimmed ? `${trimmed}…` : undefined
 }
-
-const wordsOf = (item: Extract<ChatItem, { kind: 'user' }>) =>
-  item.parts.map((part) => ('text' in part ? part.text : '')).join('')
 
 /**
  * Which of your messages each checkpoint stands before (the classic client's
@@ -82,7 +80,7 @@ export function matchCheckpoints(
     if (inTurn) continue
     inTurn = true
     if (!item.id.startsWith('local:')) continue
-    const words = wordsOf(item)
+    const words = sentWords(item.parts)
     if (!words.trim()) continue
     prompt = item.id
     const label = checkpointLabel(words)

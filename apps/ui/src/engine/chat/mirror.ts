@@ -49,6 +49,7 @@ import {
   describe,
   oneLine,
   samePath,
+  sentWords,
   shown,
   toolRow,
   userParts,
@@ -1474,11 +1475,7 @@ export class ChatMirror {
     const before = this.items.findLastIndex((item, at) => at < end && item.kind === 'turn')
     for (const item of this.items.slice(before + 1, end)) {
       const text =
-        item.kind === 'text'
-          ? item.text
-          : item.kind === 'user'
-            ? item.parts.map((part) => ('text' in part ? part.text : '')).join(' ')
-            : ''
+        item.kind === 'text' ? item.text : item.kind === 'user' ? sentWords(item.parts) : ''
       if (text && text.replace(/\s+/g, ' ').toLowerCase().includes(needle))
         return { id: item.id, who: item.kind === 'user' ? 'you' : 'agent' }
     }

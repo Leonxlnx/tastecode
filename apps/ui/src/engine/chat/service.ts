@@ -47,7 +47,7 @@ import { readImage } from './images'
 import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
-import type { ShownPart } from './items'
+import { marksOf, type ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
@@ -1083,23 +1083,24 @@ export function createChatService(deps: {
       opens bigger on hover and full size on a click), as the designer's host keeps it. */
   const THUMB_MAX = 400_000
 
+  const shownPart = (part: ChatPart): ShownPart =>
+    'text' in part
+      ? { text: part.text }
+      : 'image' in part
+        ? {
+            image: part.image.name,
+            ...(part.image.thumb?.startsWith('data:image/') && part.image.thumb.length < THUMB_MAX
+              ? { thumb: part.image.thumb }
+              : {}),
+          }
+        : // Creatify's marker is no file.
+          part.file.path === CREATIFY_PATH
+          ? { text: '' }
+          : { file: part.file.name }
+
   const shownParts = (parts: ChatPart[]): ShownPart[] =>
-    // Creatify's marker is no file: the message doesn't show it (nor does its history).
-    parts
-      .filter((part) => !('file' in part && part.file.path === CREATIFY_PATH))
-      .map((part) =>
-        'text' in part
-          ? { text: part.text }
-          : 'image' in part
-            ? {
-                image: part.image.name,
-                ...(part.image.thumb?.startsWith('data:image/') &&
-                part.image.thumb.length < THUMB_MAX
-                  ? { thumb: part.image.thumb }
-                  : {}),
-              }
-            : { file: part.file.name },
-      )
+    // The message doesn't show Creatify's marker (nor does its history).
+    parts.filter((part) => !('file' in part && part.file.path === CREATIFY_PATH)).map(shownPart)
 
   const titleOf = (parts: ChatPart[]) =>
     parts
@@ -1121,9 +1122,15 @@ export function createChatService(deps: {
     let text = ''
     const attachments: string[] = []
     const pasted: string[] = []
-    for (const part of parts) {
-      if ('text' in part) text += part.text
-      else if ('image' in part) {
+    const marks = marksOf(parts.map(shownPart))
+    for (const [at, part] of parts.entries()) {
+      if ('text' in part) {
+        text += part.text
+        continue
+      }
+      // Where it stands among the words, by the name the box shows it under.
+      if (images || 'file' in part) text += marks[at]
+      if ('image' in part) {
         if (!images) {
           // Where it is on disk, if it is there: the agent may open it itself.
           const { name, path } = part.image

@@ -1105,6 +1105,36 @@ describe('chat.send', () => {
     })
   })
 
+  it('names what is attached where it stands among the words', async () => {
+    let saved = 0
+    const { service, asked } = engine({
+      'attachments.saveImage': () => ({ path: `E:/data/att/${++saved}.png` }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const image = { name: 'shot.png', mime: 'image/png', data: 'AAAA' }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [
+        { text: 'put the logo from ' },
+        { image },
+        { text: ' into ' },
+        { file: { name: 'a.ts', path: 'E:/work/app/a.ts' } },
+        { text: ' as in ' },
+        { image },
+      ],
+      setup,
+    })
+    await wait()
+    expect(asked('thread.sendTurn')[0]).toMatchObject({
+      text: 'put the logo from [Image 1] into [File: a.ts] as in [Image 2]',
+      attachments: ['E:/data/att/1.png', 'E:/work/app/a.ts', 'E:/data/att/2.png'],
+    })
+  })
+
   it('never calls a chat opened before the agents’ list came one that takes no images', async () => {
     const late = lateRoster()
     const { service, of } = engine({}, memory(), late)
