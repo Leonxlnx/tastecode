@@ -8,9 +8,10 @@
  * the chat's (chat.css): nothing of its own.
  *
  * Keys: ↑ ↓ or j k move, ↵ opens the chat, esc closes the page. The card shown is answered by its
- * own buttons, or: A allows, ⇧A always allows, D denies; 1 to 9 pick a question's answer, A sends
- * what was picked, S skips it (keys.ts names them for Settings). A plan is read first: its card's
- * buttons answer it.
+ * own buttons, or: A allows, ⇧A always allows, D denies; 1 to 9 pick a question's answer, A goes on
+ * to the next question or sends what was picked, S skips it (keys.ts names them for Settings). A
+ * plan is read first: its card's buttons answer it. The keys come to what has the focus, so the
+ * page keeps it as rows come and go.
  */
 import {
   useEffect,
@@ -135,6 +136,12 @@ export function Waiting({
     if (!active) return
     const row = rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')
     row?.scrollIntoView({ block: 'nearest' })
+    // The focus goes with the row picked. One that was answered took it along: it is on the page's
+    // body then, where no key reaches the list. Words being typed, or another pane, keep it.
+    const held = document.activeElement
+    const lost = !held || held === document.body
+    if (lost || (rows.current?.contains(held) && !typing(held)))
+      (row ?? rows.current)?.focus({ preventScroll: true })
   }, [active, on?.key])
 
   useEffect(() => {
@@ -190,7 +197,7 @@ export function Waiting({
         </div>
         <div className="yl-prs__list">
           <div className="yl-edge" aria-hidden />
-          <div className="yl-prs__rows" ref={rows} role="list">
+          <div className="yl-prs__rows" ref={rows} role="list" tabIndex={-1}>
             {list.length === 0 && (
               <div className="yl-prs__empty">
                 <ChatIcon />

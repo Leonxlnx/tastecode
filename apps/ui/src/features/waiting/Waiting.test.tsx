@@ -248,6 +248,41 @@ describe('answering from the keyboard', () => {
     expect(store.answerAsk).toHaveBeenLastCalledWith('c2', 'ask:a2', true)
   })
 
+  /** As a real press: the key goes to what has the focus. */
+  const type = (key: string, more?: KeyboardEventInit) => press(key, document.activeElement!, more)
+
+  it('answers one after the other, and still hears the keys once nothing waits', async () => {
+    hold(ask('a1'), ask('a2'))
+    await draw()
+    look()
+    await type('a')
+    expect(store.answerAsk).toHaveBeenLastCalledWith('c1', 'ask:a1', true)
+    await act(async () =>
+      store.setChats([chat('c2', 'E:/work/site', waits(['approval', 'a2', 20]))]),
+    )
+    look()
+    await type('d')
+    expect(store.answerAsk).toHaveBeenLastCalledWith('c2', 'ask:a2', false)
+    await act(async () => store.setChats([chat('c2', 'E:/work/site')]))
+    await type('Escape')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the focus where someone types, or in another pane, as a row goes', async () => {
+    const other = document.createElement('button')
+    document.body.append(other)
+    await draw()
+    other.focus()
+    await act(async () =>
+      store.setChats([
+        chat('c2', 'E:/work/site', waits(['approval', 'a2', 20])),
+        chat('c3', 'E:/work/docs', waits(['question', 'q1', 30])),
+      ]),
+    )
+    expect(picked()).toBe('c2:a2')
+    expect(document.activeElement).toBe(other)
+  })
+
   it('picks, sends and skips a question, and leaves typing alone', async () => {
     hold({ id: 'q:q1', kind: 'question', questions: [], state: 'open' })
     await draw()
