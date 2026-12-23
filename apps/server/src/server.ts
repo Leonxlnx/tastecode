@@ -2204,12 +2204,14 @@ export function startServer(
         store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
-        // The chat is gone for every reader, so every client hears it now, not
-        // after a long chat's rows. Those go in small transactions, with other
-        // requests answered between them. A failure leaves them under a durable
-        // mark for the next delete or start; the user has no chat left to retry.
+        // The chat is gone for every reader, so every client hears it now, and
+        // the person who deleted it gets the answer. Its rows go afterwards: for
+        // a long chat that takes longer than a client waits for an answer. A
+        // failure or a quit leaves them under a durable mark for the next
+        // delete or start; the user has no chat left to retry.
         announceListChange()
-        await store.finishThreadDeletes().catch((error: unknown) => {
+        void store.finishThreadDeletes().catch((error: unknown) => {
+          if (historyClosing) return
           console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
         })
         return {}

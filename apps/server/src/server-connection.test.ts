@@ -54,6 +54,7 @@ const state = vi.hoisted(() => ({
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
+  finishDeletes: undefined as Promise<void> | undefined,
   closeError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
@@ -219,6 +220,7 @@ vi.mock('./store.js', () => ({
     async finishThreadDeletes() {
       state.deletesFinished.push([...state.handled])
       if (state.finishDeletesError) throw state.finishDeletesError
+      await state.finishDeletes
     }
     async removeReplacedImports() {
       return 0
@@ -600,6 +602,7 @@ afterEach(async () => {
   state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
+  state.finishDeletes = undefined
   state.closeError = undefined
   state.accountCalls.length = 0
   state.accountList = []
@@ -2385,7 +2388,7 @@ describe('chat deletes', () => {
       'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
-    // The reply comes after the store was asked to finish removing the chat's rows.
+    // By the reply the store was asked to remove the chat's rows.
     expect(
       state.deletesFinished.some((handled) =>
         handled.includes('orchestrator.forgetDeletedThread(t)'),
@@ -2406,6 +2409,20 @@ describe('chat deletes', () => {
     const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
     expect(calls).toEqual(['orchestrator.close(t)'])
   })
+
+  it('answers a delete without waiting for the rows of the chat', async () => {
+    // The rows of a chat of some gigabytes go for minutes. A window that waits two minutes for
+    // its answer brings the chat back, says that the delete failed, and connects anew.
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.finishDeletes = new Promise(() => {})
+    const { port } = await listen()
+    expect(await request(port, 'thread.delete', { threadId: 't' })).toEqual({
+      id: 'delete',
+      result: {},
+    })
+    expect(state.deletesFinished.at(-1)).toContain('orchestrator.forgetDeletedThread(t)')
+  })
+
   it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
     // The chat is gone for every reader after the hide; the rows are under a durable
     // mark and go at the next delete or start. Reporting a failure would ask for a

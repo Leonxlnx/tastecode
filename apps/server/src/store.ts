@@ -1154,6 +1154,8 @@ export class Store {
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
   #threadDeletePause: Pause = oneTurn
+  /** Ends the pause between two steps that runs now. */
+  #endThreadDeletePause: () => void = () => {}
   #superseded: SupersededEvents
   /** Each chat's tokens as last added up, with the usage rows it had then. */
   #threadTokens = new Map<string, { revision: string; tokens: ThreadTokens }>()
@@ -3578,11 +3580,13 @@ export class Store {
   /**
    * Removes what deleted chats left behind, one bounded transaction per
    * event-loop turn, so other requests are answered in between. Resolves once
-   * nothing is left, including chats deleted meanwhile. A start gives a longer
-   * `pause`, which a person who deletes a chat meanwhile does not wait for.
+   * nothing is left, including chats deleted meanwhile: for gigabytes of rows
+   * after minutes, so no request waits for it. A start gives a longer `pause`.
+   * A person who deletes a chat meanwhile ends that pause and those after it.
    */
   async finishThreadDeletes(pause: Pause = oneTurn): Promise<void> {
     if (pause === oneTurn || !this.#threadDeleteRun) this.#threadDeletePause = pause
+    if (pause === oneTurn) this.#endThreadDeletePause()
     while (this.#threadDeletes.hasWork()) {
       this.#threadDeleteRun ??= this.#runThreadDeletes().finally(() => {
         this.#threadDeleteRun = undefined
@@ -3592,7 +3596,10 @@ export class Store {
   }
 
   async #runThreadDeletes(): Promise<void> {
-    await this.#cleanUp('deletedChats', () => this.#threadDeletePause())
+    await this.#cleanUp('deletedChats', () => {
+      const ended = new Promise<void>((resolve) => (this.#endThreadDeletePause = resolve))
+      return Promise.race([this.#threadDeletePause(), ended])
+    })
     if (this.#closed) throw new Error('The store closed before deleted chats were removed.')
   }
 
