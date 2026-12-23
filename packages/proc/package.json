@@ -32,6 +32,10 @@
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"
     },
+    "./terminal-processes": {
+      "types": "./dist/terminal-processes.d.ts",
+      "default": "./dist/terminal-processes.js"
+    },
     "./mcp-stdio-bridge": {
       "types": "./dist/mcp-stdio-bridge.d.ts",
       "default": "./dist/mcp-stdio-bridge.js"
