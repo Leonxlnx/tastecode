@@ -15,12 +15,15 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
-import { EDGE, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
+import { EDGE, keepInside, placeOver, placeSheet, unfoldedHeight, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
   label: string
   detail?: string
+  /** The detail is where a folder is: it stays on one line, and what is cut is cut from its
+      middle, since its end says which folder it is. */
+  path?: boolean
   icon: ReactNode
   note?: ReactNode
   end?: ReactNode
@@ -74,10 +77,22 @@ function narrow(choices: Choice[], query: string) {
     .map((kept) => kept.choice)
 }
 
+/** Everything before the last folder gives way first, ending in dots; the last one stays. */
+function PathDetail({ path }: { path: string }) {
+  const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return (
+    <span className="yl-dd__detail yl-dd__path">
+      {at > 0 && <span>{path.slice(0, at)}</span>}
+      <span>{at > 0 ? path.slice(at) : path}</span>
+    </span>
+  )
+}
+
 export function ChoiceMenu({
   open,
   fromKeys,
   anchor,
+  over,
   label,
   width,
   choices,
@@ -99,6 +114,8 @@ export function ChoiceMenu({
   open: boolean
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
+  /** The box the button is in: the menu stands over all of it if there is room (placeOver). */
+  over?: RefObject<HTMLElement | null> | undefined
   label: string
   width: number
   choices: Choice[]
@@ -209,7 +226,12 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
+    const frame = height - list.offsetHeight
+    const whole = over?.current?.getBoundingClientRect()
+    setPlace(
+      (whole && placeOver(whole, height, frame, innerHeight)) ??
+        placeSheet(at, left, height, frame, innerHeight),
+    )
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
@@ -462,7 +484,11 @@ export function ChoiceMenu({
                   {twoLine && choice.detail ? (
                     <span className="yl-dd__text">
                       <span className="yl-dd__label">{choice.label}</span>
-                      <span className="yl-dd__detail">{choice.detail}</span>
+                      {choice.path ? (
+                        <PathDetail path={choice.detail} />
+                      ) : (
+                        <span className="yl-dd__detail">{choice.detail}</span>
+                      )}
                     </span>
                   ) : (
                     <span className="yl-dd__label">

@@ -558,22 +558,32 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
-### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+### `apps/ui/src`: the New chat page (2026-12-22)
 
-The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+The page is ours (`features/home/`, `styles/features/home.css`): the chat box low on the left and
+the chats that matter now on bands around it, or Quiet's list. It replaced the line above the chat
+box of 2026-12-14. Why: the user rejected the centred box with a sentence over it.
 
-- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
-  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
-  the page's grid three rows only while the line is there and the first-run sheet is not; the
-  chat box keeps its exact place and his rules are not changed.
+- `pages/NewDesign.tsx`: `<Home />` after `<Composer />` in the New chat page's body, instead of
+  `<HomeBackdrop />` (now drawn by `Home`, for Quiet with a wallpaper) and `<HomeLine />`. The box
+  has the focus when the page comes up and the focus is nowhere.
+- `Composer.tsx`: Arrow Up in the empty box of New chat goes to the chats; the box of a chat that
+  opens glides from where New chat's was (`features/home/bar.ts`). Its place and width on New chat
+  are set by `home.css`; how it looks is unchanged.
+- `ChoiceMenu.tsx`, `menuPlace.ts`: a menu can stand over a whole box (`over`, `placeOver`), and a
+  folder's path stays on one line (`path`). Why: the folder menu covered what was typed.
+- `ChatList.tsx`: a chat's menu can be asked for from elsewhere (`features/sidebar/menuAsk.ts`).
+- `chat/store.ts`: `answerWaiting` answers an ask without opening its chat.
+- `settings/SettingsSearch.tsx`: a setting can name the one that hides it (`behind`).
+- `styles/desktop.css`: three labels of the chat box no longer lose the feet of their letters.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
 
 Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
 
 - `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
-  It renders nothing while the background is off (the default). Why: the field sits behind the
-  page's content.
+  It renders nothing while the background is off. Why: the field sits behind the page's content.
+  (Since 2026-12-22 `features/home/Home.tsx` draws it, see above.)
 - `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
   entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
   background's settings.

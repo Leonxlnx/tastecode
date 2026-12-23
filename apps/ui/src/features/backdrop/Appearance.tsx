@@ -14,9 +14,11 @@ import {
   BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
+  onGradient,
   presetOf,
   sameBackdrop,
   setBackdrop,
+  shownSource,
   useBackdrop,
   type BackdropColour,
   type BackdropConfig,
@@ -39,19 +41,23 @@ import {
 import { BackdropEffect } from './BackdropEffect'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import { useHomeLook } from '../home/config'
+import { HomeSetting } from '../home/HomeSetting'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
 /**
- * Settings › Appearance: the background behind the New chat page. The gradient (the default) is
- * a switch alone; the animated one comes with Sable's choices
+ * Settings › Appearance: the New chat page (features/home/HomeSetting.tsx) and, for the quiet one,
+ * the background behind it. Its own arcs (the default) and the gradient are a choice alone; the
+ * animated one comes with Sable's choices
  * (Settings › Appearance › Background there): a live miniature whose focus point can be dragged,
  * the presets, and every part of the look. Changes show at once and are kept at once. The fields
  * here exist only while this page is open, and stop with it like any other.
  */
 /** One short line under the chosen background and effect: what a person gets. */
 const SOURCE_HINT: Record<BackdropSource, string> = {
+  bands: 'The page’s own colours, turned down.',
   gradient: 'The colours of the app’s icon.',
   pattern: 'A slowly moving pattern.',
   picture: 'A picture of yours.',
@@ -66,13 +72,36 @@ const EFFECT_HINT: Record<EffectKind, string> = {
 
 export function Appearance() {
   const cfg = useBackdrop()
-  // TasteCode's: an amount of 0 draws nothing (home.tsx), so the switch says off then. Taking
+  const home = useHomeLook()
+  // TasteCode's: an amount of 0 draws nothing (shownSource), so the switch says off then. Taking
   // the amount down to 0 turns it off and keeps the strength it had, which turning it on
   // brings back; a 0 kept from before comes back at the default strength.
-  const on = cfg.source === 'pattern' && cfg.amount > 0
+  const source = shownSource(cfg)
+  const on = source === 'pattern'
   const custom = cfg.colour === 'custom'
+  const behind = onGradient(cfg.source) && (
+    <Toggle
+      label="Behind open chats"
+      detail="The app’s colours, very quiet, behind what you read."
+      on={cfg.behindChats}
+      onChange={(behindChats) => setBackdrop({ behindChats })}
+    />
+  )
+  // The chats' own page has no background to choose: what is set here would show nowhere on it.
+  if (home === 'bands')
+    return (
+      <>
+        <HomeSetting />
+        {behind && (
+          <div className="yl-set__sheet">
+            <div className="yl-set__card yl-bg__card">{behind}</div>
+          </div>
+        )}
+      </>
+    )
   return (
     <>
+      <HomeSetting />
       <Heading title="Background">
         <button
           className="yl-set__btn"
@@ -88,18 +117,19 @@ export function Appearance() {
           <div className="yl-bg__row yl-bg__row--choice">
             <Segments<BackdropSource>
               label="Background"
-              value={on || cfg.source !== 'pattern' ? cfg.source : 'off'}
-              onChange={(source) =>
+              value={source}
+              onChange={(next) =>
                 setBackdrop(
-                  source === 'pattern'
+                  next === 'pattern'
                     ? {
-                        source,
+                        source: next,
                         ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
                       }
-                    : { source },
+                    : { source: next },
                 )
               }
               options={[
+                { id: 'bands', label: 'Bands' },
                 { id: 'gradient', label: 'Gradient' },
                 { id: 'pattern', label: 'Pattern' },
                 { id: 'picture', label: 'Picture' },
@@ -107,26 +137,17 @@ export function Appearance() {
               ]}
             />
           </div>
-          <p className="yl-bg__hint">
-            {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
-          </p>
+          <p className="yl-bg__hint yl-bg__hint--choice">{SOURCE_HINT[source]}</p>
           {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
           {cfg.source === 'gradient' && (
             <Toggle
               label="Motion"
-              detail="The light breathes and answers your agents."
+              detail="Moves slowly, and shows when an agent starts or finishes."
               on={!cfg.still}
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
-          {cfg.source === 'gradient' && (
-            <Toggle
-              label="Behind chats"
-              detail="A quiet version of it behind every chat."
-              on={cfg.behindChats}
-              onChange={(behindChats) => setBackdrop({ behindChats })}
-            />
-          )}
+          {behind}
         </div>
       </div>
       {cfg.source === 'picture' && (
@@ -477,7 +498,7 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
         <Backdrop surface="preview" config={cfg} />
       </Suspense>
       <div className="yl-bg__mini" aria-hidden>
-        <i className="yl-bg__mini-title" />
+        <i className="yl-bg__mini-list" />
         <i className="yl-bg__mini-box" />
       </div>
       {showFocus && (
@@ -647,7 +668,7 @@ function LivePreview({ cfg }: { cfg: BackdropConfig }) {
         fit={gradient ? 'stretch' : 'cover'}
       />
       <div className="yl-bg__mini">
-        <i className="yl-bg__mini-title" />
+        <i className="yl-bg__mini-list" />
         <i className="yl-bg__mini-box" />
       </div>
     </div>

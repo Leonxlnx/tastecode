@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The window's shell without its heavy parts: only the page's own key handling is under test.
 const nothing = () => null
 vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
-vi.mock('../Composer', () => ({ Composer: nothing }))
+vi.mock('../Composer', () => ({ Composer: () => <form className="yl-chat" /> }))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
@@ -102,20 +102,19 @@ describe('the update', () => {
   })
 })
 
-describe('the line above the chat box', () => {
-  const line = () =>
-    [...host.querySelectorAll('h1')].find((one) => one.textContent === 'What are we building?')
-
-  it('shows on New chat', async () => {
+describe('New chat’s chats', () => {
+  it('are on New chat, beside the page’s own chat box', async () => {
     await act(async () => root.render(<NewDesign />))
-    expect(line()).toBeTruthy()
+    const page = host.querySelector('.f-home')!.parentElement!
+    expect(page.matches('.nd-body')).toBe(true)
+    expect(page.querySelectorAll(':scope > .yl-chat')).toHaveLength(1)
   })
 
-  it('does not show on a chat', async () => {
+  it('are not on a chat', async () => {
     localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:abc' }], on: 0 }))
     await act(async () => root.render(<NewDesign />))
     expect(host.querySelector('.nd-body[data-page="chat"]')).toBeTruthy()
-    expect(line()).toBeUndefined()
+    expect(host.querySelector('.f-home')).toBeNull()
   })
 })
 

@@ -79,6 +79,7 @@ function engine(projects: Projects, answers: Answers = {}) {
   return {
     transport,
     service,
+    out,
     lists,
     waitingOf,
     asked,
@@ -132,7 +133,9 @@ describe('what waits for you, in the chat list', () => {
     expect(asked('thread.history')).toEqual([
       { threadId: 'th-1', peek: true, page: { turnLimit: 1 } },
     ])
-    expect(waitingOf('th-1')).toEqual([{ id: 'a1', kind: 'approval', text: 'npm test', since: 10 }])
+    expect(waitingOf('th-1')).toEqual([
+      { id: 'a1', kind: 'approval', text: 'npm test', whole: true, since: 10 },
+    ])
     expect(waitingOf('th-2')).toBeUndefined()
   })
 
@@ -196,6 +199,45 @@ describe('what waits for you, in the chat list', () => {
     await relist(PROJECT([session({ id: 'th-2', status: 'idle' })]))
     await wait()
     expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('is answered by its own id, also while its chat is not open', async () => {
+    const { service, transport, asked } = engine(
+      PROJECT([session({ id: 'th-1', status: 'idle' })]),
+      { 'thread.respondToApproval': () => ({}) },
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    for (const [index, id] of ['a1', 'a2'].entries())
+      transport.emit('thread.event', { threadId: 'th-1', event: ask(id), seq: 1 + index })
+    await wait()
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: '', ask: 'a1', allow: true })
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: '', ask: 'a2', allow: false })
+    // One that has ended meanwhile, and one of a chat that is not there: nobody is told.
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: '', ask: 'gone', allow: true })
+    service.handle({ type: 'chat.answer', chat: 'nope', item: '', ask: 'a1', allow: true })
+    await wait()
+    expect(asked('thread.respondToApproval')).toEqual([
+      { threadId: 'th-1', approvalId: 'a1', decision: 'approve' },
+      { threadId: 'th-1', approvalId: 'a2', decision: 'deny' },
+    ])
+  })
+
+  it('says so when that answer does not go through', async () => {
+    const { service, transport, out } = engine(PROJECT([session({ id: 'th-1', status: 'idle' })]), {
+      'thread.respondToApproval': () => {
+        throw new Error('It has ended')
+      },
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 1 })
+    await wait()
+    service.handle({ type: 'chat.answer', chat: 'th-1', item: '', ask: 'a1', allow: true })
+    await wait()
+    expect(out.filter((one) => one.type === 'engine.notice')).toEqual([
+      { type: 'engine.notice', text: "That answer didn't go through: It has ended" },
+    ])
   })
 
   it('sends no new list for streamed text', async () => {

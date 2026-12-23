@@ -789,6 +789,9 @@ export const answerAsk = (
   allow: boolean,
   more: { always?: boolean; answers?: Record<string, string> } = {},
 ) => send({ type: 'chat.answer', chat, item, allow, ...more })
+/** Your answer to a waiting ask by its own id (`ChatWaiting.id`), where its chat is not open. */
+export const answerWaiting = (chat: string, ask: string, allow: boolean) =>
+  send({ type: 'chat.answer', chat, item: '', ask, allow })
 export function setChatSetup(chat: string, setup: Partial<ChatSetup>) {
   const armed = armedNow()[chat]
   if (

@@ -126,3 +126,39 @@ describe('Arrow Up and Escape in an empty chat box', () => {
     expect(escape.defaultPrevented).toBe(false)
   })
 })
+
+describe('Arrow Up in the empty box of New chat', () => {
+  const drawNew = async (chats: boolean) => {
+    await act(async () =>
+      root.render(
+        <div className="nd-body">
+          <Composer />
+          <div className="f-home">
+            {chats && <button data-home-item="" data-nearest="" data-chat="a" />}
+          </div>
+        </div>,
+      ),
+    )
+    field().focus()
+  }
+  const chat = () => host.querySelector<HTMLElement>('[data-chat]')!
+
+  it('goes to the chat over the box, and leaves a written one alone', async () => {
+    await drawNew(true)
+    chat().getClientRects = () => [{}] as unknown as DOMRectList
+    field().append(document.createTextNode('half a thought'))
+    await press('ArrowUp')
+    expect(document.activeElement).toBe(field())
+    field().textContent = ''
+    const up = await press('ArrowUp')
+    expect(up.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(chat())
+    expect(field().textContent).toBe('')
+  })
+
+  it('puts the last prompt back where the page has no chat to go to', async () => {
+    await drawNew(false)
+    await press('ArrowUp')
+    expect(field().textContent).toBe('fix the header')
+  })
+})

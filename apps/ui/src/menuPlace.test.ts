@@ -1,12 +1,30 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { EDGE, keepInside, placeSheet, unfoldedHeight } from './menuPlace'
+import { EDGE, keepInside, placeOver, placeSheet, unfoldedHeight } from './menuPlace'
 
 // A chat row's More button in a 711 px window (QA's default 1234 x 776 window), the row menu
 // 218 px tall, its confirm 101 px more once "Delete chat…" unfolds.
 const VIEW = 711
 const MENU = 218
 const CONFIRM = 101
+
+describe('placeOver', () => {
+  it('stands over a box, in line with it, and is capped where the window ends', () => {
+    expect(placeOver({ top: 500, left: 56 }, MENU, 60, VIEW)).toEqual({
+      left: 56,
+      bottom: VIEW - 500 + 6,
+      side: 'above',
+    })
+    expect(placeOver({ top: 300, left: 56 }, 400, 60, VIEW)).toMatchObject({
+      side: 'above',
+      cap: 300 - 6 - EDGE - 60,
+    })
+  })
+
+  it('leaves it to the button where the box has no room over it', () => {
+    expect(placeOver({ top: 150, left: 56 }, 400, 60, VIEW)).toBeNull()
+  })
+})
 
 describe('placeSheet', () => {
   it('opens below the anchor when the sheet fits there', () => {

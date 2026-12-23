@@ -170,6 +170,8 @@ import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
 import { workUntil } from './chat/Until'
 import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
+import { boxCameFrom, boxLeaves, enterHome } from './features/home/bar'
+import { FLIGHT_MS } from './features/home/flight'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -180,8 +182,6 @@ const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
 /** Ends a goal with one full stop, unless the person already ended it themselves. */
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
-
-let sentFrom: { rect: DOMRect; at: number } | null = null
 
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
@@ -494,19 +494,21 @@ export function Composer({
     place: () => placeFor(),
   })
 
+  // Opened from New chat, whose box stands elsewhere: this one starts where that one was, foot on
+  // foot, and goes to its place in the time the chat's title takes to its own (flight.ts). It is the
+  // same box, so it is never seen through on the way.
   useLayoutEffect(() => {
-    const from = sentFrom
-    sentFrom = null
+    const from = boxCameFrom()
     const box = form.current
-    if (!chat || !from || !box || performance.now() - from.at > 800) return
+    if (!chat || !from || !box) return
     field.current?.focus({ preventScroll: true })
+    if (reducedMotion()) return
+    const zoom = (box as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1
     const to = box.getBoundingClientRect()
-    const dx = from.rect.left - to.left
-    const dy = from.rect.top - to.top
-    if (reducedMotion() || Math.hypot(dx, dy) < 1) return
-    box.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
-      duration: 460,
-      easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+    const [x, y] = [(from.left - to.left) / zoom, (from.bottom - to.bottom) / zoom]
+    box.animate([{ translate: `${x}px ${y}px` }, { translate: '0 0' }], {
+      duration: FLIGHT_MS,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
     })
   }, [])
 
@@ -934,7 +936,7 @@ export function Composer({
       if (chat && working && whileWorking() === 'now') stopChat(chat.id)
       if (chat) return
       extras.started(id)
-      if (from) sentFrom = { rect: from, at: performance.now() }
+      if (from) boxLeaves(from)
       onSent?.(id)
     }
     void outgoing(sending, files).then(go, (error: unknown) =>
@@ -1284,8 +1286,13 @@ export function Composer({
               }
               if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                 const box = e.currentTarget
-                const last =
-                  !box.textContent && !box.querySelector('.yl-inline') && lastSaid(chat?.id ?? null)
+                const empty = !box.textContent && !box.querySelector('.yl-inline')
+                // On New chat the chats are right over the box: the key goes to them.
+                if (empty && !chat && enterHome(box)) {
+                  e.preventDefault()
+                  return
+                }
+                const last = empty && lastSaid(chat?.id ?? null)
                 if (last) {
                   e.preventDefault()
                   document.execCommand('insertText', false, last)
@@ -1475,8 +1482,10 @@ export function Composer({
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
         anchor={projectChip}
+        // On New chat what is typed stays in sight; in a chat this row is not there.
+        over={chat ? undefined : form}
         label="Project"
-        width={264}
+        width={340}
         search="Search projects"
         twoLine
         choices={[
@@ -1484,12 +1493,14 @@ export function Composer({
             id: NO_FOLDER.id,
             label: NO_FOLDER.name,
             detail: NO_FOLDER.path,
+            path: true,
             icon: <NoFolderIcon />,
           },
           ...projects.map((one) => ({
             id: one.id,
             label: one.name,
             detail: one.path,
+            path: true,
             icon: <ProjectIcon id={one.icon} className={colorClass(one.color)} />,
           })),
         ]}

@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -131,9 +132,10 @@ import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
-import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
-import { useBackdrop } from '../features/backdrop/config'
-import { HomeLine } from '../features/home/HomeLine'
+import { ChatBackdrop } from '../features/backdrop/home'
+import { onGradient, useBackdrop } from '../features/backdrop/config'
+import { homeLeaves } from '../features/home/flight'
+import { Home } from '../features/home/Home'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
@@ -504,19 +506,31 @@ export function NewDesign() {
   // person already typed elsewhere.
   const focusShown = (
     find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    may = () => mayMoveFocus(document, document.querySelector('.yl-pal')),
     frames = 12,
   ): void => {
     requestAnimationFrame(() => {
       const field = find(shell.current)
       if (!field) {
-        if (frames > 0) focusShown(find, frames - 1)
+        if (frames > 0) focusShown(find, may, frames - 1)
         return
       }
-      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
-        field.focus({ preventScroll: true })
+      if (may()) field.focus({ preventScroll: true })
     })
   }
   const focusAddress = () => focusShown(shownAddress)
+  // New chat is a page to write on: when it comes up and the focus is nowhere (a start, a tab that
+  // closed), its box is ready to type in. A focus that is somewhere by then, on a tab for one, stays.
+  const shownPage = pages.tabs.find((tab) => tab.id === pages.on)?.page
+  const readyToType = useEffectEvent(() =>
+    focusShown(shownChatBox, () => {
+      const { activeElement: active, body } = document
+      return !active || active === body || active.closest('[inert]') !== null
+    }),
+  )
+  useEffect(() => {
+    if (shownPage === 'new-chat') readyToType()
+  }, [shownPage, pages.on])
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -1204,10 +1218,27 @@ export function NewDesign() {
               data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
               inert={!on}
             >
-              {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && (
-                <Composer draft={tab.draft} visible={on} onSent={(sent) => turn(`chat:${sent}`)} />
+                <Composer
+                  draft={tab.draft}
+                  visible={on}
+                  onSent={(sent) => {
+                    homeLeaves()
+                    turn(`chat:${sent}`)
+                  }}
+                />
+              )}
+              {/* The chats around the box, or Quiet's list and wallpaper (features/home). */}
+              {tab.page === 'new-chat' && (
+                <Home
+                  on={on}
+                  hasTab={(id) => pages.tabs.some((one) => one.page === `chat:${id}`)}
+                  onOpen={(id, another) => {
+                    if (another) inTab(`chat:${id}`)
+                    else go(`chat:${id}`)
+                    focusShown(shownChatBox)
+                  }}
+                />
               )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
                   off by default), mounted only when on: off, nothing of it runs. */}
@@ -1439,5 +1470,5 @@ export function NewDesign() {
 /** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
 function BehindChat() {
   const backdrop = useBackdrop()
-  return backdrop.source === 'gradient' && backdrop.behindChats ? <ChatBackdrop /> : null
+  return onGradient(backdrop.source) && backdrop.behindChats ? <ChatBackdrop /> : null
 }

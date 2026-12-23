@@ -1849,6 +1849,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
+/* The line is only as high as the letters' size: room for what hangs below it ("High", a folder
+   called "design-system"). */
+.yl-chat__tray .yl-chat__group .yl-chat__chip > .nd-swap:not([data-easing]),
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
+.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+}
+
 .yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) > .nd-swap__word {
   display: inline;
 }
@@ -3221,6 +3230,24 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* A folder's path (ChoiceMenu PathDetail): one line, its first part gives way, its end stays. */
+.yl-dd__item--two .yl-dd__path {
+  display: flex;
+  color: var(--nd-text-2);
+  white-space: pre;
+}
+
+.yl-dd__path > span {
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.yl-dd__path > span:first-child:not(:last-child) {
+  flex-shrink: 1000;
 }
 
 .yl-cm__create .yl-dd__label {
@@ -8492,10 +8519,18 @@ button.yl-usage__use {
   margin-top: 6px;
 }
 
+/* The one number here that asks for something: it is as strong as a name. */
 .nd-nav__count {
+  /* In line with the times of the chats under it. */
+  margin-right: -5px;
   margin-left: auto;
-  color: var(--nd-text-3);
+  color: var(--nd-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* Nothing waits: its sign is as quiet as the others in the list. */
+.nd-nav__item:not(:has(> .nd-nav__count)) .yl-mark-waiting {
+  color: inherit;
 }
 
 /* The designer's "Use a reset" (ResetButton.tsx). */

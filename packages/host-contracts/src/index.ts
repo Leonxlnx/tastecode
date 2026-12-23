@@ -172,11 +172,14 @@ export type ClientMessage =
   | { type: 'chat.queued'; chat: string; item: string }
   /** Your answer to what the agent asked (`item`: the tool call's or the question's id):
       may it use the tool (`always`: and not ask again for this kind of thing in this
-      chat), or the options you picked, by question. */
+      chat), or the options you picked, by question. `ask`: a request's own id
+      (`ChatWaiting.id`), for an answer given where the chat itself is not open; `item` is not
+      read then. */
   | {
       type: 'chat.answer'
       chat: string
       item: string
+      ask?: string
       allow: boolean
       always?: boolean
       answers?: Record<string, string>
@@ -508,6 +511,9 @@ export type ChatSummary = {
   /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]
+  /** What the agent said last, on one short line of plain text. Absent when it has said nothing
+      yet, and from a host that doesn't say. */
+  said?: string
 } & ChatSummaryPlaces
 
 /**
@@ -533,6 +539,9 @@ export type ChatWaiting = {
   kind: 'approval' | 'question' | 'plan'
   /** What is asked, on one line: the command, the file, the question; the plan's first line. */
   text: string
+  /** `text` is all there is to an ask: a command of one short line, run in the chat's own folder.
+      Only such an ask may be answered where nothing else of it is shown. */
+  whole?: true
   /** When it began to wait. */
   since: number
 }

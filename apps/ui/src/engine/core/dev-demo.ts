@@ -3,6 +3,7 @@
  * a scripted agent that answers a message as the real server would push it. Loaded only by a
  * build that asks for it (`VITE_ENGINE_TRANSPORT=demo`), to try the engine with no server.
  */
+import { DEMO_CHATS, type DemoChats } from '../lib/demo/demo-server.js'
 import { DemoTransport } from '../lib/demo/demo-transport.js'
 import type { Transport } from './dev'
 
@@ -14,7 +15,18 @@ const limitMinutes = (): number | undefined => {
   return Number.isFinite(minutes) && minutes > 0 ? minutes : undefined
 }
 
+/** `?chats=<which>` in the address: the sandbox has none, one, busy ones or long titles. */
+const chats = (): DemoChats | undefined => {
+  if (typeof location === 'undefined') return undefined
+  const asked = new URLSearchParams(location.search).get('chats')
+  return DEMO_CHATS.find((one) => one === asked)
+}
+
 export const demoTransport = (): Transport => {
   const minutes = limitMinutes()
-  return new DemoTransport(minutes === undefined ? {} : { usageResetMs: minutes * 60_000 })
+  const which = chats()
+  return new DemoTransport({
+    ...(minutes === undefined ? {} : { usageResetMs: minutes * 60_000 }),
+    ...(which ? { chats: which } : {}),
+  })
 }

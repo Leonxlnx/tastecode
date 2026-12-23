@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -77,6 +78,7 @@ import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
 import { WorkingMark } from './WorkingMark'
 import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { onChatMenuAsk, type ChatMenuAsk } from './features/sidebar/menuAsk'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
@@ -466,11 +468,32 @@ export function ChatList({
   ) => {
     menuAnchor.current = anchor
     menuReturn.current = back
+    asked.current?.onClose()
+    asked.current = null
+    setMenuThere(false)
     setMenuPoint(point)
     setMenuChat(chat.id)
     setMenuKeys(fromKeys)
     setMenu('chat')
   }
+
+  // New chat shows chats too: this menu opens on them there, and Rename is done there. The row
+  // here stays at rest then: the menu does not belong to it.
+  const asked = useRef<ChatMenuAsk | null>(null)
+  const [menuThere, setMenuThere] = useState(false)
+  const askedFor = useEffectEvent((ask: ChatMenuAsk) => {
+    const chat = chats.find((one) => one.id === ask.chat)
+    if (!chat) return false
+    openChatMenu(chat, ask.anchor, ask.back, ask.fromKeys, ask.point)
+    asked.current = ask
+    setMenuThere(true)
+    return true
+  })
+  useEffect(() => onChatMenuAsk(askedFor), [])
+  // It closes in more ways than one (a drag, another menu): who asked for it hears of each.
+  useEffect(() => {
+    if (menu !== 'chat') asked.current?.onClose()
+  }, [menu])
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
@@ -522,12 +545,16 @@ export function ChatList({
     if (!menuOf) return
     if (choice === 'tab') {
       open(menuOf, true)
+      // Asked for on New chat, which goes out of sight: the focus goes with the chat, not back.
+      keepFocus.current = asked.current !== null
+      asked.current?.onOpened()
     } else if (choice === 'pin') {
       if (pinned.includes(menuOf.id)) unpin(menuOf.id)
       else pin(menuOf.id)
     } else if (choice === 'rename') {
       keepFocus.current = true
-      startRename(menuOf.id)
+      if (asked.current) asked.current.onRename()
+      else startRename(menuOf.id)
     } else if (choice === 'read') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)
@@ -1143,7 +1170,7 @@ export function ChatList({
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
     const meta = ago(timeOf(chat, view.sort), now)
-    const menuOpen = menu === 'chat' && menuChat === chat.id
+    const menuOpen = menu === 'chat' && menuChat === chat.id && !menuThere
     const isRenaming = renaming === chat.id
     return (
       <div

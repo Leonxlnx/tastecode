@@ -59,7 +59,7 @@
   background-size: var(--cell) var(--cell);
 }
 
-/* The gradient wallpaper (GradientBackdrop), the default: the app icon's own ground, measured from it
+/* The gradient wallpaper (GradientBackdrop): the app icon's own ground, measured from it
    (features/backdrop/ground.ts, made by scripts/backdrop-logo.mjs). The still picture paints at once;
    the shader's canvas draws the same picture over it at the page's exact size and fades in on its
    first frame. */
@@ -86,6 +86,13 @@
 
 .yl-backdrop__gl[data-ready] {
   opacity: 1;
+}
+
+/* Once the shader has drawn, the still picture under it goes: in a page's round corners the two edges
+   lay on each other, and the dark picture showed around the pale one. */
+.yl-backdrop--gradient:has(.yl-backdrop__gl[data-ready]) .yl-backdrop__pic {
+  opacity: 0;
+  transition: opacity 0s 260ms;
 }
 
 /* Light: the same picture, lighter. The shader draws its own pale version (ground-gl.ts); until it
@@ -271,12 +278,14 @@
   cursor: crosshair;
 }
 
+/* The quiet New chat page: its list over the chat box, low on the left (features/home.css). */
 .yl-bg__mini {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  width: 56%;
+  place-self: end start;
+  gap: 5px;
+  width: 46%;
+  margin: 14px;
   pointer-events: none;
 }
 
@@ -284,16 +293,8 @@
   display: block;
 }
 
-.yl-bg__mini-title {
-  width: 46%;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--nd-text);
-  opacity: 0.8;
-}
-
+.yl-bg__mini-list,
 .yl-bg__mini-box {
-  width: 100%;
   height: 34px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -301,6 +302,11 @@
   background: var(--nd-main-bg);
   background-clip: padding-box;
   box-shadow: var(--yl-card-float);
+}
+
+.yl-bg__mini-list {
+  height: 46px;
+  opacity: 0.86;
 }
 
 .yl-bg__focus {
@@ -430,15 +436,11 @@
   border-radius: 4px;
 }
 
-/* New chat's loose text (its heading and the note under it) sits on the picture: over the gradient
-   or a picture (dark theme) it gets one soft, wide shadow in the picture's navy, close enough to the
-   glyphs to hold the small note at 4.5:1. Nothing changes on the plain ground or in a chat. */
-:root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--gradient)
-  :is(.f-home-line__text, .yl-chat__note),
-:root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--picture)
-  :is(.f-home-line__text, .yl-chat__note) {
+/* The note over New chat's box sits on the picture: over the gradient or a picture (dark theme) it
+   gets one soft, wide shadow in the picture's navy, close enough to the glyphs to hold the small
+   note at 4.5:1. Nothing changes on the plain ground or in a chat. */
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--gradient) .yl-chat__note,
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .yl-chat__note {
   text-shadow:
     0 0 3px rgb(14 16 44 / 90%),
     0 0 8px rgb(14 16 44 / 85%),
@@ -451,6 +453,11 @@
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   text-align: left;
+}
+
+/* Under the choice of background, with some air. */
+.yl-bg__hint--choice {
+  margin-top: 8px;
 }
 
 /* The gradient's framings as pictures of themselves (LookTiles): three small tiles, the chosen one

@@ -1551,6 +1551,13 @@ export class ChatMirror {
     return id !== undefined && this.asks.get(id)?.state === 'open' ? id : undefined
   }
 
+  /** The row an open ask is on, by the request's own id. */
+  rowOfApproval(id: string): string | undefined {
+    if (this.asks.get(id)?.state !== 'open') return undefined
+    for (const [row, ask] of this.askRows) if (ask === id) return row
+    return undefined
+  }
+
   questionOf(row: string): UserInputRequest | undefined {
     return this.questions.get(this.questionRows.get(row) ?? '')?.request
   }

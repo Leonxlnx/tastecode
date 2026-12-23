@@ -1,0 +1,226 @@
+/**
+ * New chat's colours: five for the bands, from the one at the chat box outwards, and the light that
+ * falls on them (`--home-1` to `--home-5` and `--home-light`, styles/features/home.css; a theme
+ * sets them there). Each band's flat colour and the steps of its light are mixed from these here,
+ * in OKLab, so any five colours give a page of one material.
+ */
+
+export type Rgb = readonly [number, number, number]
+type Lab = [number, number, number]
+
+/** The steps a band's light has, from its flat colour (0) to its brightest (STEPS). */
+export const STEPS = 16
+
+const linear = (v: number) => {
+  const s = v / 255
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+}
+const encoded = (v: number) =>
+  Math.round(
+    Math.min(255, Math.max(0, 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055))),
+  )
+
+export function toLab([red, green, blue]: Rgb): Lab {
+  const r = linear(red)
+  const g = linear(green)
+  const b = linear(blue)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+
+function toLinear([L, a, b]: Lab): Lab {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ]
+}
+
+/** A colour by lightness, chroma and hue; its chroma comes down until a screen can show it. */
+function toRgb(L: number, chroma: number, hue: number): Rgb {
+  let c = chroma
+  let rgb = toLinear([L, c * Math.cos(hue), c * Math.sin(hue)])
+  for (let i = 0; i < 48 && rgb.some((v) => v < -0.0015 || v > 1.0015); i++) {
+    c *= 0.96
+    rgb = toLinear([L, c * Math.cos(hue), c * Math.sin(hue)])
+  }
+  return rgb.map((v) => encoded(Math.max(0, v))) as unknown as Rgb
+}
+
+/** WCAG's relative luminance, 0 to 1. */
+export const luminance = ([r, g, b]: Rgb) =>
+  0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+
+export const isDark = (ground: Rgb) => toLab(ground)[0] < 0.5
+
+/**
+ * How strong the words on each band are, from the nearest outwards, and the small line under a
+ * title as a share of that: further ones are quieter, and all of them hold 4.5 to 1. On a chat that
+ * waits the title has its full strength, and the small line (`loud`) nearly so.
+ */
+export const INK = {
+  dark: { title: [1, 0.96, 0.9, 0.84, 0.78], small: 0.82, loud: 0.96 },
+  light: { title: [1, 0.97, 0.92, 0.88, 0.84], small: 0.82, loud: 0.9 },
+} as const
+/** The furthest a band's flat colour may go in luminance, so that its words are read: light on it,
+    or dark. A chat that waits has stronger small print, and goes further. */
+const LIMIT = {
+  dark: { waits: { flat: 0.14, lit: 0.162 }, other: { flat: 0.1, lit: 0.126 } },
+  light: { waits: { flat: 0.3, lit: 0.27 }, other: { flat: 0.38, lit: 0.32 } },
+} as const
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+export interface HomeColours {
+  /** The page's own ground (`--nd-main-bg`). */
+  ground: Rgb
+  /** From the band at the chat box outwards. */
+  bands: readonly Rgb[]
+  light: Rgb
+}
+
+/** What the words are written with: white on dark; on light a near black of the palette's own. */
+export function inkOf({ ground, light }: Pick<HomeColours, 'ground' | 'light'>): Rgb {
+  if (isDark(ground)) return [255, 255, 255]
+  const [, a, b] = toLab(light)
+  return toRgb(0.2, Math.min(0.045, Math.hypot(a, b)), Math.atan2(b, a))
+}
+
+/**
+ * What a band says with its colour: a way to begin beside real chats, a chat at rest, one that
+ * runs, one with news, and one that waits for you. Only the last has its colour in full, so that
+ * one is never mistaken for another. `bare` has no colour of its own, only its light, on the page's
+ * ground: Quiet's arcs.
+ */
+export type Tone = 'bare' | 'start' | 'rest' | 'running' | 'news' | 'waiting'
+
+/**
+ * The flat colours are a stair: each band is clearly lighter (on a light page: deeper) than the
+ * next one out, at least 1.12 to 1, so the page reads as bands also where they are only flat.
+ */
+const STAIR = {
+  dark: { light: [0.24, 0.2, 0.16, 0.12, 0.08], chroma: [0.84, 0.8, 0.76, 0.74, 0.72] },
+  light: { light: [0.172, 0.142, 0.11, 0.078, 0.045], chroma: [0.72, 0.56, 0.44, 0.32, 0.2] },
+} as const
+/** How much further from the page's ground a band is with a state, and under the pointer. */
+const RAISE: Record<Tone, number> = {
+  bare: 0,
+  start: 0,
+  rest: 0,
+  running: 0.022,
+  news: 0.045,
+  waiting: 0,
+}
+const LIT = 0.04
+/** Ways to begin beside real chats: the same stair, a good deal closer to the page's ground. */
+const START = {
+  dark: [0.15, 0.112, 0.076, 0.056, 0.038],
+  light: [0.12, 0.086, 0.054, 0.04, 0.026],
+} as const
+/** On light, no light is deeper than this: it is colour that shines there, never a stain. */
+const PURE = 0.62
+
+/**
+ * A band's colours by step: its flat colour (0), up to its own colour and past it (STEPS). Dark:
+ * from a deep tone of its hue to a paler one. Light: from a clear tint of it to its purest, so the
+ * light side is drawn with ink and never with white.
+ */
+export function bandSteps(
+  colours: HomeColours,
+  index: number,
+  tone: Tone = 'rest',
+  lit = false,
+): Rgb[] {
+  const ground = toLab(colours.ground)
+  const own = toLab(colours.bands[Math.min(index, colours.bands.length - 1)]!)
+  const glow = toLab(colours.light)
+  const L = own[0]
+  const C = Math.hypot(own[1], own[2])
+  const hue = Math.atan2(own[2], own[1])
+  const dark = isDark(colours.ground)
+  const way = dark ? 1 : -1
+  const stair = STAIR[dark ? 'dark' : 'light']
+  const at = Math.min(index, 4)
+  const level = tone === 'start' ? START[dark ? 'dark' : 'light'] : stair.light
+  let flat = ground[0] + way * (tone === 'bare' ? 0 : level[at]!)
+  let chroma = C * stair.chroma[at]! * (tone === 'start' ? 0.62 : tone === 'news' ? 1.1 : 1)
+  if (tone === 'bare') chroma = Math.min(C, Math.hypot(ground[1], ground[2]))
+  if (tone === 'waiting') {
+    // A palette's own colour may be hardly further from the ground than its stair: this one is.
+    const news = flat + way * (RAISE.news + (dark ? 0.07 : 0.055))
+    flat = mix(flat, L, dark ? 0.6 : 0.5)
+    flat = dark ? Math.max(flat, news) : Math.min(flat, news)
+    chroma = C * (dark ? 1 : 1.02)
+  }
+  flat += way * (RAISE[tone] + (lit ? LIT : 0))
+  const limit = LIMIT[dark ? 'dark' : 'light'][tone === 'waiting' ? 'waits' : 'other']
+  while ((luminance(toRgb(flat, chroma, hue)) - limit[lit ? 'lit' : 'flat']) * way > 0)
+    flat -= way * 0.005
+  const pure = Math.min(flat - 0.03, Math.max(PURE, L))
+  const stops: [at: number, L: number, C: number][] = dark
+    ? [
+        [0, flat, chroma],
+        [0.56, Math.max(flat + 0.05, L), C],
+        [0.84, Math.min(0.84, L + 0.12), C * 0.86],
+        [1, Math.min(0.9, L + 0.2), C * 0.6],
+      ]
+    : [
+        [0, flat, chroma],
+        [0.5, mix(flat, pure, 0.6), mix(chroma, C * 1.25, 0.62)],
+        [1, pure, C * 1.25],
+      ]
+  return Array.from({ length: STEPS + 1 }, (_, step): Rgb => {
+    const t = step / STEPS
+    const next = Math.max(
+      1,
+      stops.findIndex(([end]) => end >= t),
+    )
+    const [from, La, Ca] = stops[next - 1]!
+    const [to, Lb, Cb] = stops[next]!
+    const share = (t - from) / (to - from)
+    const rgb = toRgb(mix(La, Lb, share), mix(Ca, Cb, share), hue)
+    if (!dark || t < 0.88) return rgb
+    // The brightest cells take some of the light's own colour.
+    const lab = toLab(rgb)
+    const some = mix(0.08, 0.3, (t - 0.88) / 0.12)
+    const shone = lab.map((v, k) => mix(v, glow[k]!, some)) as Lab
+    return toRgb(shone[0], Math.hypot(shone[1], shone[2]), Math.atan2(shone[2], shone[1]))
+  })
+}
+
+/** As many colours as there are arcs, over the same way: more than five have their share of it. */
+export function spreadOf(colours: HomeColours, count: number): HomeColours {
+  const { bands } = colours
+  if (count <= bands.length) return colours
+  const labs = bands.map(toLab)
+  return {
+    ...colours,
+    bands: Array.from({ length: count }, (_, i) => {
+      const at = (i / (count - 1)) * (bands.length - 1)
+      const from = Math.min(bands.length - 2, Math.floor(at))
+      const [L, a, b] = labs[from]!.map((v, k) => mix(v, labs[from + 1]![k]!, at - from)) as Lab
+      return toRgb(L, Math.hypot(a, b), Math.atan2(b, a))
+    }),
+  }
+}
+
+export const css = ([r, g, b]: Rgb) => `rgb(${r} ${g} ${b})`
+
+/** How much of the way back to the page's ground a band's flat colour begins at, on its left. */
+const RAMP = 0.09
+
+/** A band's level part: its flat colour where the light begins, a little quieter at its start, so
+    that the whole band is one lit thing. */
+export function rampOf(flat: Rgb, ground: Rgb, to: number): string {
+  const from = flat.map((v, k) => Math.round(mix(v, ground[k]!, RAMP))) as unknown as Rgb
+  return `linear-gradient(90deg, ${css(from)}, ${css(flat)} ${Math.round(to)}px)`
+}
