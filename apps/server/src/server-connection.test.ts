@@ -1446,6 +1446,24 @@ describe('git writes in a chat checkout', () => {
     expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
   })
 
+  it('checks a pull request out only while no chat works in the folder', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'harness-checkout-rpc-'))
+    temporary.push(root)
+    // A folder that is gone: nothing here starts gh.
+    const gone = path.join(root, 'gone')
+    const { port } = await listen()
+    expect(
+      await call(port, 'pullRequests.checkout', {
+        path: gone,
+        repository: 'owner/app',
+        number: 7,
+      }),
+    ).toMatchObject({
+      error: { code: 'internal', message: `${gone} is gone (moved or deleted).` },
+    })
+    expect(state.idleCheckouts).toEqual([gone])
+  })
+
   it('commits, branches and pushes a worktree chat in its checkout, never in the project folder', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'harness-workspace-git-own-'))
     temporary.push(root)

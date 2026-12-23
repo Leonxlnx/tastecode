@@ -63,6 +63,8 @@ export function githubSetupCommand(
 }
 
 type GhRunOptions = {
+  /** The folder of the user's gh works in, for a command that changes one. */
+  cwd?: string
   stdin?: string
   timeoutMs?: number
   maxBytes?: number
@@ -70,6 +72,16 @@ type GhRunOptions = {
 }
 
 export type GhRunner = (args: string[], options?: GhRunOptions) => Promise<string>
+
+/** gh gave up. The message is the first thing it said; git's own reason can come further down. */
+export class GhError extends Error {
+  constructor(
+    message: string,
+    readonly stderr: string,
+  ) {
+    super(message)
+  }
+}
 
 type Cache<T> = {
   expiresAt: number
@@ -1787,9 +1799,15 @@ export function runGh(args: string[], options: GhRunOptions = {}): Promise<strin
   return new Promise((resolve, reject) => {
     // Every target here is a github.com URL. An inherited GH_HOST would send the
     // bare API and search calls to another host. gh also runs git, in the
-    // folder the server was started in.
+    // folder the server was started in unless it is told one, and a folder of the
+    // user's gets git's messages in English: the reason is read from them.
     const child = spawnCli('gh', args, {
-      env: { ...gitGuardEnvironment(), GH_HOST: 'github.com' },
+      env: {
+        ...gitGuardEnvironment(),
+        GH_HOST: 'github.com',
+        ...(options.cwd ? { LC_ALL: 'C' } : {}),
+      },
+      ...(options.cwd ? { cwd: options.cwd } : {}),
     })
     let stdout = ''
     const binary: Buffer[] = []
@@ -1839,7 +1857,12 @@ export function runGh(args: string[], options: GhRunOptions = {}): Promise<strin
       if (code === 0)
         finish(options.encoding === 'base64' ? Buffer.concat(binary).toString('base64') : stdout)
       else
-        finish(new Error(firstUsefulLine(stderr) || firstUsefulLine(stdout) || 'GitHub CLI failed'))
+        finish(
+          new GhError(
+            firstUsefulLine(stderr) || firstUsefulLine(stdout) || 'GitHub CLI failed',
+            stderr,
+          ),
+        )
     })
     child.stdin.end(options.stdin)
   })

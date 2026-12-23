@@ -260,22 +260,6 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   return answer
 }
 
-export async function checkoutPullRequest(
-  cwd: string,
-  repo: string,
-  number: number,
-): Promise<Done> {
-  if (!host.available) {
-    await wait(600)
-    return { ok: true }
-  }
-  const { ok, error } = await request(
-    (id) => ({ type: 'prs.checkout', id, cwd, repo, number }),
-    'prs.done',
-  )
-  return error ? { ok, error } : { ok }
-}
-
 let exampleSignedIn = true
 
 export async function githubStatus(): Promise<GitHubStatus> {

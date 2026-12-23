@@ -4,7 +4,6 @@ import { Markdown } from './chat/Markdown'
 import { openLink, sendMessage } from './chat/store'
 import { newSetup } from './chat/outgoing'
 import {
-  checkoutPullRequest,
   listPullRequests,
   pullRequestDetail,
   useGitHubAccount,
@@ -15,6 +14,7 @@ import { Avatar } from './Avatar'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import { useAskedPullRequest, type AskedPullRequest } from './features/commit/ask'
 import { useReadAgain } from './features/commit/status'
+import { checkOutPr } from './features/git/prs'
 import { GitHubSignIn } from './GitHubSignIn'
 import {
   ActivityIcon,
@@ -1000,7 +1000,8 @@ export function PullRequests({
 
   useEffect(() => {
     if (!notice) return
-    const timer = setTimeout(() => setNotice(null), 3600)
+    // Why something didn't work takes longer to read than that it did.
+    const timer = setTimeout(() => setNotice(null), notice.high ? 9000 : 3600)
     return () => clearTimeout(timer)
   }, [notice])
 
@@ -1105,9 +1106,9 @@ export function PullRequests({
   const checkout = async (pr: PullRequest) => {
     if (!pr.folder || busy) return
     setBusy(pr.url)
-    const done = await checkoutPullRequest(pr.folder, pr.repo, pr.number)
+    const done = await checkOutPr(pr.folder, pr.repo, pr.number)
     setBusy(null)
-    if (done.ok) say(`${pr.branch} is checked out in ${folderName(pr.folder)}`)
+    if (done.ok) say(`${done.branch ?? pr.branch} is checked out in ${folderName(pr.folder)}`)
     else say(done.error ?? 'It couldn’t be checked out.', true)
   }
 

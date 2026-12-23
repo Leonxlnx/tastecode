@@ -198,7 +198,6 @@ export type ClientMessage =
       description: string
     }
   | { type: 'prs.list'; id: string; folders: string[] }
-  | { type: 'prs.checkout'; id: string; cwd: string; repo: string; number: number }
   | { type: 'prs.detail'; id: string; repo: string; number: number }
   | { type: 'github.status' }
   | { type: 'github.signin' }
@@ -320,7 +319,6 @@ export type HostMessage =
       login?: string
       error?: string
     }
-  | { type: 'prs.done'; id: string; ok: boolean; error?: string }
   /** `row`: the pull request itself, as `prs.list` has it (without its `folder`). */
   | {
       type: 'prs.detail'

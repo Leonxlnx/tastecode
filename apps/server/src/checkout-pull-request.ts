@@ -7,12 +7,15 @@ import {
   type PullRequestChecksSummary,
   type PullRequestCreate,
   type PullRequestCreateResult,
+  type PullRequestTarget,
 } from '@harness/contracts'
 import { GitError, runGit as startGit } from '@harness/proc/git'
+import { existsSync } from 'node:fs'
 import { z } from 'zod'
 import { linkOf, linkSettings, parseSettings, remoteUrl, type BranchLink } from './branch-link.js'
 import {
   checkState,
+  GhError,
   githubRepositoryFromRemote,
   normalizeReviewDecision,
   normalizeState,
@@ -20,6 +23,7 @@ import {
   runGh,
   type GhRunner,
 } from './pull-requests.js'
+import { CHECKOUT_TIMEOUT_MS, formatSwitchBranchError } from './workspace.js'
 
 const LOOKUP_TTL_MS = 60_000
 /** A lookup that timed out or broke is retried sooner than an answer is refreshed. */
@@ -209,6 +213,27 @@ export class CheckoutPullRequests {
     const counted = await this.#git(checkout, ['rev-list', '--count', `${head}..HEAD`])
     const ahead = counted.code === 0 ? Number.parseInt(counted.stdout, 10) : Number.NaN
     return Number.isNaN(ahead) ? { upstream } : { upstream, ahead }
+  }
+
+  /**
+   * Put a pull request's branch into a folder, as `gh pr checkout` does: it fetches the branch,
+   * from a fork too, and switches to it. gh names the local branch, which is not always the
+   * pull request's own name, so what the folder is on afterwards is read back.
+   */
+  async checkout(
+    folder: string,
+    { repository, number }: PullRequestTarget,
+  ): Promise<{ branch: string }> {
+    // Started in a folder that is gone, gh would read as missing itself.
+    if (!existsSync(folder)) throw new Error(`${folder} is gone (moved or deleted).`)
+    await this.#run(['pr', 'checkout', String(number), '--repo', repository], {
+      cwd: folder,
+      timeoutMs: CHECKOUT_TIMEOUT_MS,
+    }).catch((error: unknown) => {
+      throw checkoutFailure(error, number)
+    })
+    const head = await this.#git(folder, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+    return { branch: head.stdout.trim() || `pull request #${number}` }
   }
 
   /**
@@ -634,6 +659,36 @@ const CREATE_REFUSALS = {
   signed_out: 'Sign in to the GitHub CLI to open pull requests.',
   failed: 'Git could not read this checkout.',
 } satisfies Record<CheckoutPullRequestUnavailable, string>
+
+/** What git fetched, and what gh adds about git having failed: neither is the reason. */
+const CHECKOUT_NOISE = /^(?:From|remote:)\s|\s->\s|^failed to run git: exit status/
+const DIVERGED = /non-fast-forward|not possible to fast-forward|diverging branches/i
+const OPEN_ELSEWHERE = /refusing to fetch into .* checked out at '(.+)'/
+
+function checkoutFailure(error: unknown, number: number): Error {
+  if (!(error instanceof GhError))
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT'
+      ? new Error('Install the GitHub CLI to check out pull requests.')
+      : error instanceof Error
+        ? error
+        : new Error(String(error))
+  if (DIVERGED.test(error.stderr))
+    return new Error(
+      `The branch of pull request #${number} is already here with other commits, so it was left as it is. Rename or delete that branch, then check out again.`,
+    )
+  if (/gh auth login/.test(error.stderr))
+    return new Error('Sign in to the GitHub CLI to check out pull requests.')
+  const elsewhere = OPEN_ELSEWHERE.exec(error.stderr)?.[1]
+  if (elsewhere)
+    return new Error(
+      `Cannot switch to pull request #${number}: already checked out at ${elsewhere}.`,
+    )
+  const said = error.stderr
+    .split(/\r?\n/)
+    .filter((line) => !CHECKOUT_NOISE.test(line))
+    .join('\n')
+  return new Error(formatSwitchBranchError(`pull request #${number}`, said))
+}
 
 function createFailure(error: unknown, branch: string, base: string): Error {
   const message = error instanceof Error ? error.message : String(error)

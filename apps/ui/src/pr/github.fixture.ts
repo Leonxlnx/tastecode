@@ -51,6 +51,10 @@ export const github = {
   /** GitHub can't be reached: every read and write fails. */
   down: false,
   prs: [] as FakePr[],
+  /** The project folders here and the branch each is on; the first is where the app is. */
+  folders: new Map<string, string>(),
+  /** Chats work in them. */
+  working: false,
   /** Everything the page sent. */
   sent: [] as ClientMessage[],
   /** Messages of this type wait for `let()`. */
@@ -62,6 +66,8 @@ export function reset() {
   github.login = 'you'
   github.down = false
   github.prs = []
+  github.folders.clear()
+  github.working = false
   github.sent = []
   github.hold = null
   github.held = []
@@ -320,6 +326,16 @@ async function serve(method: string, params: unknown): Promise<unknown> {
     }
   const pr = find(repository, number)
   if (!pr) throw new Error('Could not resolve to a PullRequest')
+  if (method === 'pullRequests.checkout') {
+    if (github.working)
+      throw new Error(
+        'Chats are still working in this folder. Wait for them to finish or stop them, then try again.',
+      )
+    // As gh does with a fork's branch named like the default one.
+    const branch = pr.branch === 'main' ? `${pr.author}/main` : pr.branch
+    github.folders.set((params as { path: string }).path, branch)
+    return { branch }
+  }
   if (method === 'pullRequests.detail') return serverDetail(pr)
   if (method === 'pullRequests.action') return { ok: true, message: act(pr, action) }
   throw new Error(`unknown method ${method}`)
@@ -369,7 +385,12 @@ function hostAnswer(message: ClientMessage): HostMessage | null {
 
 function send(message: ClientMessage) {
   github.sent.push(message)
-  if (message.type === 'pr.read' || message.type === 'pr.act' || message.type === 'pr.options')
+  if (
+    message.type === 'pr.read' ||
+    message.type === 'pr.act' ||
+    message.type === 'pr.checkout' ||
+    message.type === 'pr.options'
+  )
     return engine.handle(message)
   // What it is when it's asked, however long the answer takes.
   const answer = hostAnswer(message)

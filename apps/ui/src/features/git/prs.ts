@@ -4,7 +4,7 @@
  * host only reads pull requests (connect.ts); these are on only with the engine.
  */
 import type { PrAction, PrMergeMethod, PrOptions, PrState } from '@yolren/contracts'
-import { request } from '../../host'
+import { host, request } from '../../host'
 
 export async function readPr(
   repo: string,
@@ -28,6 +28,21 @@ export async function actOnPr(
     'pr.done',
   )
   return { ok, ...(message ? { message } : {}), ...(error ? { error } : {}) }
+}
+
+/** Its branch into a project folder. `branch`: the one the folder is on then. */
+export async function checkOutPr(
+  cwd: string,
+  repo: string,
+  number: number,
+): Promise<{ ok: boolean; branch?: string; error?: string }> {
+  // The designer's demo has no folder to change.
+  if (!host.engine) return { ok: true }
+  const { ok, branch, error } = await request(
+    (id) => ({ type: 'pr.checkout', id, cwd, repo, number }),
+    'pr.done',
+  )
+  return { ok, ...(branch ? { branch } : {}), ...(error ? { error } : {}) }
 }
 
 /** What can be picked for a repository's pull requests (Details' menus). */

@@ -7,7 +7,7 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
-import { gitGuardEnvironment, runGit } from '@harness/proc/git'
+import { runGit } from '@harness/proc/git'
 import { locate, runTool, startTool, stopTool, type Tool } from './tools'
 
 const fields = (value: unknown) =>
@@ -242,22 +242,6 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
   } catch (error) {
     return { state: 'failed', prs: [], login, error: (error as Error).message.slice(0, 200) }
   }
-}
-
-export async function checkoutPullRequest(cwd: string, repo: string, number: number) {
-  const gh = await locate('gh')
-  if (!gh) return 'The GitHub CLI isn’t installed.'
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(number) || number <= 0)
-    return 'That isn’t a pull request.'
-  const done = await runTool(gh, ['pr', 'checkout', String(number), '--repo', repo], {
-    cwd,
-    timeout: 60_000,
-    // gh runs git in the folder: neither its fsmonitor nor its hooks run on the checkout.
-    env: gitGuardEnvironment(gh.env),
-  })
-  return done.code === 0
-    ? null
-    : lastLine(done.stderr || done.stdout) || 'gh couldn’t check it out.'
 }
 
 const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {

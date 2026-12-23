@@ -34,6 +34,23 @@ vi.mock('./chat/store', async (actual) => ({
     return 'chat-1'
   },
 }))
+vi.mock('./workspace', async (actual) => {
+  const real = await actual<typeof import('./workspace')>()
+  const { github } = await import('./pr/github.fixture')
+  const none = real.useWorkspace
+  return {
+    ...real,
+    useWorkspace: () => {
+      const opened = [...github.folders.keys()].map((id) => ({
+        id,
+        name: id,
+        path: id,
+        main: 'main',
+      }))
+      return { ...none(), opened }
+    },
+  }
+})
 vi.mock('./running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./Tip', () => ({ Tip: () => null }))
 
@@ -218,7 +235,7 @@ describe('a list that couldn’t be read again', () => {
     expect(title()).toBe('Change 11')
     expect(field()).toBe('This needs a test for the empty case.')
     expect(notice()).toContain('network is unreachable')
-    await settle(5000)
+    await settle(10_000)
     expect(notice()).toBeUndefined()
     await focusWindow()
     expect(notice()).toBeUndefined()
@@ -474,6 +491,42 @@ describe('one asked for from Changes', () => {
     expect($('.yl-prs__pane .yl-prd__error')?.textContent).toContain('network is unreachable')
     await click(button('Open on GitHub'))
     expect(said.links).toEqual([urlOf(pr)])
+  })
+})
+
+describe('checking one out', () => {
+  const APP = '/work/app'
+
+  it('puts its branch into the project’s folder, and says which one', async () => {
+    github.folders.set(APP, 'main')
+    // A fork's branch gets its owner's name here.
+    const pr = fakePr({ number: 1, author: 'mara', branch: 'main', requested: ['you'] })
+    await draw()
+    await openRow(pr)
+    await click(button('Check out'))
+    expect(github.folders.get(APP)).toBe('mara/main')
+    expect(notice()).toBe('mara/main is checked out in app')
+  })
+
+  it('leaves the folder alone while chats work in it, and says so', async () => {
+    github.folders.set(APP, 'main')
+    const pr = fakePr({ number: 1 })
+    await draw()
+    await openRow(pr)
+    github.working = true
+    await click(button('Check out'))
+    expect(github.folders.get(APP)).toBe('main')
+    expect(notice()).toContain('Chats are still working in this folder')
+    // Long enough to be read.
+    await settle(6000)
+    expect(notice()).toContain('Chats are still working in this folder')
+  })
+
+  it('is not offered where the repository is not opened', async () => {
+    const pr = fakePr({ number: 1 })
+    await draw()
+    await openRow(pr)
+    expect(button('Check out')).toBeUndefined()
   })
 })
 

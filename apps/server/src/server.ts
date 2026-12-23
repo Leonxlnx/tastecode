@@ -1503,6 +1503,19 @@ export function startServer(
         return (await checkoutPullRequestService()).create(checkout, p)
       }
 
+      case 'pullRequests.checkout': {
+        const p = parseParams(method, params)
+        const checkout = resolveWorkspacePath(p.path)
+        try {
+          return await orchestrator.whileCheckoutIdle(checkout, async () =>
+            (await checkoutPullRequestService()).checkout(checkout, p),
+          )
+        } finally {
+          // The checkout's branch, and so its pull request, changed.
+          checkoutChanged(checkout)
+        }
+      }
+
       case 'pullRequests.image':
         return (await pullRequestService()).images.image(parseParams(method, params).url)
 

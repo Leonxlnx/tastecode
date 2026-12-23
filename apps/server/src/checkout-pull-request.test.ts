@@ -11,7 +11,7 @@ import {
   runGit,
   type GitRunner,
 } from './checkout-pull-request.js'
-import type { GhRunner } from './pull-requests.js'
+import { GhError, type GhRunner } from './pull-requests.js'
 
 const temporary: string[] = []
 
@@ -710,6 +710,97 @@ describe('a checkout whose origin is a fork', () => {
     lookups.invalidateRepository('Org/Project')
     await lookups.forCheckout('/p')
     expect(lists()).toBe(4)
+  })
+})
+
+describe("putting a pull request's branch into a folder", () => {
+  const target = { repository: 'Leonxlnx/tastecode', number: 7 }
+  const checkouts = (run: GhRunner) =>
+    new CheckoutPullRequests({ run, account: async () => signedIn })
+
+  it('runs gh in that folder and says which branch it is on then', async () => {
+    const root = await repository()
+    commit(root, 'first')
+    // gh puts the owner before a fork's branch named like the default one.
+    const run = vi.fn<GhRunner>(async () => git(root, 'switch', '-q', '-c', 'mara/main'))
+    expect(await checkouts(run).checkout(root, target)).toEqual({ branch: 'mara/main' })
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      ['pr', 'checkout', '7', '--repo', 'Leonxlnx/tastecode'],
+      { cwd: root, timeoutMs: 600_000 },
+    )
+  })
+
+  it.each([
+    [
+      'work that would be lost',
+      [
+        'From https://github.com/Leonxlnx/tastecode',
+        ' * [new ref]         refs/pull/7/head -> fix',
+        'error: Your local changes to the following files would be overwritten by checkout:',
+        '\tsrc/app.ts',
+        'Please commit your changes or stash them before you switch branches.',
+        'Aborting',
+        'failed to run git: exit status 1',
+      ],
+      'Cannot switch to pull request #7: local changes to src/app.ts would be overwritten. Commit or stash them first.',
+    ],
+    [
+      'a branch of that name with commits of its own',
+      [
+        "Switched to branch 'fix'",
+        'fatal: Not possible to fast-forward, aborting.',
+        'failed to run git: exit status 128',
+      ],
+      'The branch of pull request #7 is already here with other commits, so it was left as it is. Rename or delete that branch, then check out again.',
+    ],
+    [
+      'the same from a fork',
+      [
+        'From https://github.com/Leonxlnx/tastecode',
+        ' ! [rejected]        refs/pull/7/head -> fix  (non-fast-forward)',
+        'failed to run git: exit status 1',
+      ],
+      'The branch of pull request #7 is already here with other commits, so it was left as it is. Rename or delete that branch, then check out again.',
+    ],
+    [
+      'a branch open in another folder',
+      [
+        "fatal: refusing to fetch into branch 'refs/heads/fix' checked out at '/work/other'",
+        'failed to run git: exit status 128',
+      ],
+      'Cannot switch to pull request #7: already checked out at /work/other.',
+    ],
+    [
+      'nobody signed in',
+      ['To get started with GitHub CLI, please run:  gh auth login'],
+      'Sign in to the GitHub CLI to check out pull requests.',
+    ],
+    [
+      'anything else',
+      [
+        'From https://github.com/Leonxlnx/tastecode',
+        'fatal: unable to write new index file',
+        'failed to run git: exit status 128',
+      ],
+      'unable to write new index file',
+    ],
+  ])('says why it could not: %s', async (_name, stderr, words) => {
+    const run: GhRunner = async () => {
+      throw new GhError(stderr[0]!, `${stderr.join('\n')}\n`)
+    }
+    await expect(checkouts(run).checkout(await folder(), target)).rejects.toThrow(new Error(words))
+  })
+
+  it('tells a folder that is gone from a gh that is', async () => {
+    const run = vi.fn<GhRunner>(async () => {
+      throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
+    })
+    const root = await folder()
+    await expect(checkouts(run).checkout(path.join(root, 'gone'), target)).rejects.toThrow(
+      'is gone (moved or deleted)',
+    )
+    expect(run).not.toHaveBeenCalled()
+    await expect(checkouts(run).checkout(root, target)).rejects.toThrow('Install the GitHub CLI')
   })
 })
 

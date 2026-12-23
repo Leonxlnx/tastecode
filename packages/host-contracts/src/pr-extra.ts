@@ -85,12 +85,24 @@ export type PrClientMessage =
   /** `fresh`: past the server's short cache (after a change). */
   | { type: 'pr.read'; id: string; repo: string; number: number; fresh?: boolean }
   | { type: 'pr.act'; id: string; repo: string; number: number; action: PrAction }
+  /** Its branch into the project folder `cwd`, while no chat works there. */
+  | { type: 'pr.checkout'; id: string; cwd: string; repo: string; number: number }
   /** What can be picked for the repository's pull requests (Details' menus). */
   | { type: 'pr.options'; id: string; repo: string }
 
 /** Engine → window. */
 export type PrHostMessage =
   | { type: 'pr.state'; id: string; state?: PrState; error?: string }
-  /** `message`: what happened, in the server's words ("Pull request merged"). */
-  | { type: 'pr.done'; id: string; ok: boolean; message?: string; error?: string }
+  /**
+   * `message`: what happened, in the server's words ("Pull request merged"). `branch`: the one
+   * a folder is on after `pr.checkout`.
+   */
+  | {
+      type: 'pr.done'
+      id: string
+      ok: boolean
+      message?: string
+      branch?: string
+      error?: string
+    }
   | { type: 'pr.choices'; id: string; options?: PrOptions; error?: string }
