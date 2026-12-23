@@ -194,6 +194,8 @@ export const newSession = (where: string) =>
 
 /** A message the server didn't take, with what it said. New. */
 export const notSent = (why: string) => `That message wasn't sent: ${why}`
+/** Why a message with a picture over the server's limit isn't sent (`notSent`). New. */
+export const tooBig = (name: string) => `the picture “${name}” is larger than 25 MB`
 /** The connection went while a message was on its way, and it isn't in the chat. New. */
 export const MAYBE_NOT_SENT =
   "That message may not have been sent: the connection was lost. Send it again if it isn't here."

@@ -204,7 +204,7 @@ let sentFrom: { rect: DOMRect; at: number } | null = null
 /** The chats' messages whose files are still being read: the next one goes after them. */
 const reading = new Map<string, Promise<void>>()
 
-const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
+const kept = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
@@ -551,7 +551,7 @@ export function Composer({
     const was = kept.get(key)
     if (!was) return
     kept.delete(key)
-    box.replaceChildren(...was.nodes)
+    box.replaceChildren(...was.box.childNodes)
     for (const [id, item] of was.files) attachments.current.set(id, item)
     shown.current = new Set(
       [...box.querySelectorAll<HTMLElement>('.yl-inline')].map((chip) =>
@@ -619,7 +619,7 @@ export function Composer({
     const key = chat?.id ?? ''
     return () => {
       if (box && partsOf(box).length) {
-        kept.set(key, { nodes: [...box.childNodes], files: new Map(all) })
+        kept.set(key, { box, files: new Map(all) })
         return
       }
       for (const item of all.values()) if (item.preview) URL.revokeObjectURL(item.preview)

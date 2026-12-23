@@ -72,6 +72,7 @@ import {
   notSent,
   notStopped,
   SECRET_ANSWER,
+  tooBig,
   switchedTo,
   switchingTo,
 } from './words'
@@ -221,7 +222,10 @@ type Open = {
   /** Setup changed before the server had the chat. */
   later: Partial<ChatSetup> | undefined
   /** Messages whose sending may or may not have reached the server. */
-  unsure: Set<string>
+  unsure: Map<string, ChatPart[]>
+  /** Those of them that were handed back to the box, by their id: the server may still have
+      been starting the chat's agent for one, which then comes after all. */
+  returned: Set<string>
   /** A turn runs outside TasteCode: it can't be stopped from here. */
   elsewhere: boolean
   /** Messages that wait for the turn under way to end before the chat moves (moveIfAsked). */
@@ -523,7 +527,8 @@ export function createChatService(deps: {
       asking: false,
       onTheWay: 0,
       later: undefined,
-      unsure: new Set(),
+      unsure: new Map(),
+      returned: new Set(),
       elsewhere: false,
       atRest: [],
       held: new Set(),
@@ -649,6 +654,7 @@ export function createChatService(deps: {
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
+      if (chat.returned.size > 0) arrived(chat)
       if (event.type === 'turn.completed' || event.type === 'thread.error') {
         chat.elsewhere = false
         rested(chat)
@@ -712,6 +718,11 @@ export function createChatService(deps: {
   /** The server's list of a chat's waiting messages. */
   function queued(chat: Open, items: ResultOf<'thread.queue'>['items']) {
     const left = chat.mirror.setQueue(items)
+    if (chat.returned.size > 0)
+      arrived(
+        chat,
+        items.map((item) => item.id),
+      )
     schedule(chat)
     if (left.length === 0) return
     // Each either went to the agent, and comes as an item with the same id in a moment, or
@@ -857,7 +868,10 @@ export function createChatService(deps: {
       chat.older = history.page?.olderCursor ?? null
       settle(chat, history)
       if (queue) chat.mirror.setQueue(queue.items)
-      confirm(chat, queue?.items.map((item) => item.id) ?? [])
+      confirm(
+        chat,
+        queue?.items.map((item) => item.id),
+      )
       chat.loading = false
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
@@ -933,7 +947,10 @@ export function createChatService(deps: {
       for (const { seq, event } of chat.buffer.splice(0)) chat.mirror.apply(event, seq)
       settle(chat, tail)
       if (queue) queued(chat, queue.items)
-      confirm(chat, queue?.items.map((item) => item.id) ?? [])
+      confirm(
+        chat,
+        queue?.items.map((item) => item.id),
+      )
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
@@ -946,13 +963,31 @@ export function createChatService(deps: {
     }
   }
 
-  /** Messages sent as the connection went: there by now, or not sent after all. */
-  function confirm(chat: Open, waiting: string[]) {
-    for (const id of chat.unsure) {
+  /** Messages sent as the connection went: there by now, or not sent after all, and then what
+      was written goes back to its box. `waiting`: the server's queue, if it could be read. */
+  function confirm(chat: Open, waiting: string[] | undefined) {
+    arrived(chat, waiting)
+    for (const [id, parts] of chat.unsure) {
+      const there = chat.mirror.confirmed(id) || waiting?.includes(id)
+      // The connection went again before the queue was read: the next read says.
+      if (!there && !waiting && connection.state !== 'open') continue
       chat.unsure.delete(id)
-      if (chat.mirror.confirmed(id) || waiting.includes(id)) continue
+      if (there) continue
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, MAYBE_NOT_SENT)
+      chat.returned.add(id)
+      emit({ type: 'chat.draft', chat: chat.ui, parts, why: MAYBE_NOT_SENT, item: id })
+    }
+  }
+
+  /** A message handed back is in the chat after all, or waits in it: the box lets go of it. */
+  function arrived(chat: Open, waiting: readonly string[] = []) {
+    for (const id of chat.returned) {
+      if (!chat.mirror.confirmed(id) && !waiting.includes(id)) continue
+      chat.returned.delete(id)
+      chat.mirror.removeItem(`note:${id}`)
+      schedule(chat)
+      emit({ type: 'chat.draftSent', chat: chat.ui, item: id })
     }
   }
 
@@ -1074,9 +1109,15 @@ export function createChatService(deps: {
       .trim()
       .slice(0, TITLE_MAX) || NEW_CHAT
 
+  /** The most of a picture the server takes: 25 MB, as base64 (protocol, attachments.saveImage). */
+  const IMAGE_MOST = 34_952_536
+
   /** A message as the server takes it: its words, and what's attached by its path. */
   async function outgoing(chat: Open, parts: ChatPart[]) {
     const images = chat.mirror.info.can?.images !== false
+    // One over the server's limit is refused here: its frame could end the connection.
+    const big = parts.find((part) => 'image' in part && part.image.data.length > IMAGE_MOST)
+    if (images && big && 'image' in big) throw new Error(tooBig(big.image.name))
     let text = ''
     const attachments: string[] = []
     const pasted: string[] = []
@@ -1309,6 +1350,9 @@ export function createChatService(deps: {
   ) {
     let started: string | undefined = chat.thread
     let owed = true
+    // Whether the server was asked to take it: before that (its pictures, a move) a lost
+    // connection leaves it certainly not sent.
+    let asked = false
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
       // A new chat counted as working from its own row; from here its thread does. A later
@@ -1330,6 +1374,7 @@ export function createChatService(deps: {
         }
       }
       const { text, attachments } = await outgoing(chat, parts)
+      asked = true
       const sent = request('thread.sendTurn', {
         threadId,
         text,
@@ -1379,12 +1424,14 @@ export function createChatService(deps: {
         }
       }
       // It may have got there: the reconnect says.
-      if (isIndeterminate(error) && chat.thread) {
-        chat.unsure.add(id)
+      if (isIndeterminate(error) && asked) {
+        chat.unsure.set(id, parts)
+        // An answer that couldn't be read, with the connection still up: no reconnect comes.
+        if (connection.state === 'open') void recover(chat)
         return
       }
       // Not sent: what was written goes back to its box, and why is said.
-      const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
+      const said = isIndeterminate(error) && !chat.thread ? MAYBE_NOT_SENT : notSent(why(error))
       if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error), setup)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)

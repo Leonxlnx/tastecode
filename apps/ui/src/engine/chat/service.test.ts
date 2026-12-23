@@ -2644,6 +2644,133 @@ describe('after a reconnect', () => {
   })
 })
 
+describe('a message on its way when the connection goes', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+  /** What the transport rejects a request with that was sent and never answered. */
+  const lost = () => {
+    const error = new Error('Connection to the server was closed.')
+    error.name = 'IndeterminateRequestError'
+    return error
+  }
+  const image = { name: 'shot.png', mime: 'image/png', data: 'AAAA' }
+  const parts = [{ text: 'fix the header ' }, { image }]
+  const saved = () => ({ path: 'E:/data/att/1.png' })
+  async function sendLost(answers: Answers) {
+    const made = engine({ 'attachments.saveImage': saved, ...answers })
+    await wait()
+    made.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    made.transport.emitState('reconnecting')
+    made.service.handle({ type: 'chat.send', chat: 'th-1', parts, setup })
+    await wait(FLUSH_MS)
+    return made
+  }
+  const users = (items: ChatItem[] | undefined) => items?.filter((item) => item.kind === 'user')
+
+  it('goes back to its box when the server does not have it', async () => {
+    const { of, transport } = await sendLost({
+      'thread.sendTurn': () => {
+        throw lost()
+      },
+    })
+    expect(of('chat.draft')).toEqual([])
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toEqual([
+      expect.objectContaining({
+        chat: 'th-1',
+        parts,
+        why: "That message may not have been sent: the connection was lost. Send it again if it isn't here.",
+      }),
+    ])
+    expect(users(of('chat.history').at(-1)?.items)).toEqual([])
+  })
+
+  it('stays in the chat when it waits there', async () => {
+    let id = ''
+    const { of, transport } = await sendLost({
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => {
+        id = params.clientSubmissionId
+        throw lost()
+      },
+      'thread.queue': () => ({
+        items: id ? [{ id, text: 'fix the header ', attachments: [], createdAt: 5 }] : [],
+        canSteer: false,
+      }),
+    })
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toEqual([])
+  })
+
+  it('is let go of by its box when the server had only been starting the agent', async () => {
+    let id = ''
+    const { of, transport } = await sendLost({
+      'thread.sendTurn': (params: { clientSubmissionId: string }) => {
+        id = params.clientSubmissionId
+        throw lost()
+      },
+    })
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(of('chat.draft')).toHaveLength(1)
+    expect(of('chat.draft')[0]!.item).toBe(id)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 5,
+      event: {
+        type: 'item.completed',
+        item: {
+          id,
+          turnId: 't9',
+          type: 'message',
+          role: 'user',
+          status: 'completed',
+          text: 'fix the header ',
+          createdAt: 9,
+        },
+      },
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.draftSent')).toEqual([{ type: 'chat.draftSent', chat: 'th-1', item: id }])
+    // It's there, and the note that it may not be is gone.
+    const items = of('chat.history').at(-1)?.items
+    expect(users(items)).toHaveLength(1)
+    expect(items?.filter((item) => item.kind === 'notice')).toEqual([])
+  })
+
+  it('is not sent at all when its picture was still on its way', async () => {
+    const { of, asked } = await sendLost({
+      'attachments.saveImage': () => {
+        throw lost()
+      },
+    })
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(of('chat.draft')).toEqual([
+      expect.objectContaining({
+        chat: 'th-1',
+        parts,
+        why: expect.stringContaining("That message wasn't sent: "),
+      }),
+    ])
+  })
+
+  it('refuses a picture over the server’s limit before it is sent', async () => {
+    const { service, of, asked } = engine({ 'attachments.saveImage': saved })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const big = [{ image: { ...image, data: 'A'.repeat(34_952_540) } }, { text: 'this one' }]
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: big, setup })
+    await wait(FLUSH_MS)
+    expect(asked('attachments.saveImage')).toEqual([])
+    expect(of('chat.draft')[0]!.why).toBe(
+      "That message wasn't sent: the picture “shot.png” is larger than 25 MB",
+    )
+    expect(of('chat.draft')[0]!.parts).toEqual(big)
+  })
+})
+
 describe('picks', () => {
   it('takes joined picks apart by the options’ labels', () => {
     expect(picks('A, B', ['A', 'B', 'C'])).toEqual(['A', 'B'])

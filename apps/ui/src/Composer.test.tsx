@@ -40,6 +40,7 @@ vi.mock('./Tip', () => ({ Tip: () => null }))
 
 const { Composer } = await import('./Composer')
 const { handedBack, takeBack } = await import('./features/answers/drafts')
+const { keptDraft } = await import('./features/drafts/kept')
 
 const agent = {
   id: 'claude',
@@ -533,6 +534,70 @@ describe('messages sent one right after another', () => {
     read(new ArrayBuffer(4))
     await wait(20)
     expect(messages().map((one) => Object.keys(one.parts[0]!)[0])).toEqual(['image', 'text'])
+  })
+})
+
+describe('a message handed back', () => {
+  const look = [
+    { text: 'make it like this ' },
+    { image: { name: 'a.png', mime: 'image/png', data: 'AAAA' } },
+  ]
+  const back = (chat: string, over: object = {}) =>
+    act(async () => handedBack({ type: 'chat.draft', chat, parts: look, why: 'Lost.', ...over }))
+
+  it('is in a box drawn later once, its words and its picture', async () => {
+    await back(`chat-${made}`)
+    await draw()
+    await wait()
+    expect(field.textContent).toBe('make it like this ')
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('goes after what was typed there, also after a restart', async () => {
+    await draw()
+    await type('typed')
+    await act(async () => root.render(null))
+    await back(`chat-${made}`)
+    // What a restarted window finds.
+    expect(keptDraft(`chat-${made}`)).toBe('typed\n\nmake it like this ')
+    await draw()
+    await wait()
+    expect(field.textContent).toBe('typed\n\nmake it like this ')
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('goes out of the box again when it was taken after all', async () => {
+    const chat = `chat-${made}`
+    await draw()
+    await type('typed')
+    await back(chat, { item: 'late-1' })
+    expect(chips()).toHaveLength(1)
+    await tell({ type: 'chat.draftSent', chat, item: 'late-1' })
+    await wait()
+    expect(field.textContent).toBe('typed')
+    expect(chips()).toHaveLength(0)
+    expect(keptDraft(chat)).toBe('typed')
+  })
+
+  it('goes too when the tab shows another chat meanwhile', async () => {
+    const chat = `chat-${made}`
+    await draw()
+    await back(chat, { item: 'late-2' })
+    await act(async () => root.render(null))
+    await tell({ type: 'chat.draftSent', chat, item: 'late-2' })
+    await draw()
+    await wait()
+    expect(field.textContent).toBe('')
+    expect(chips()).toHaveLength(0)
+  })
+
+  it('stays when you changed it there', async () => {
+    const chat = `chat-${made}`
+    await draw()
+    await back(chat, { item: 'late-3', parts: [{ text: 'fix it' }] })
+    await type('fix it, and the footer')
+    await tell({ type: 'chat.draftSent', chat, item: 'late-3' })
+    expect(field.textContent).toBe('fix it, and the footer')
   })
 })
 

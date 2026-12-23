@@ -12,7 +12,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
 import { caretAt, endOf, inView } from '../../message'
-import { fileOf, onHandedBack, takeBack } from './drafts'
+import { fileOf, onHandedBack, standsAs, takeAll, withoutKept } from './drafts'
 
 /** The box's own way to set files into its text at a place (Composer's `attach`). */
 type Attach = (files: Iterable<File>, at?: Range | null) => void
@@ -20,6 +20,7 @@ type Attach = (files: Iterable<File>, at?: Range | null) => void
 /** Puts a message's parts back at the end of the field, and tells the box it changed. */
 function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
   if (field.textContent !== '' || field.querySelector('.yl-inline')) field.append('\n\n')
+  const first = field.childNodes.length
   for (const part of draft.parts) {
     if ('text' in part) {
       field.append(part.text)
@@ -31,19 +32,13 @@ function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
     const gap = field.lastChild
     if (gap instanceof Text && gap.data === ' ') gap.remove()
   }
+  if (draft.item) standsAs(draft.item, [...field.childNodes].slice(first))
   field.dispatchEvent(new Event('input', { bubbles: true }))
   // In view: you're in it, at its end, to send it again or change it.
   if (inView(field)) {
     field.focus({ preventScroll: true })
     caretAt(endOf(field))
   }
-}
-
-/** The box holds exactly the message's words, and the message is words only. */
-function inBoxAlready(field: HTMLElement, draft: ChatDraftMessage) {
-  if (!draft.parts.every((part) => 'text' in part)) return false
-  const words = draft.parts.map((part) => ('text' in part ? part.text : '')).join('')
-  return words !== '' && field.textContent === words && !field.querySelector('.yl-inline')
 }
 
 export function DraftBack({
@@ -68,12 +63,12 @@ export function DraftBack({
       if (!box) return
       // New chat's: only the box in view (another New chat tab, out of sight, isn't it).
       if (chat === null && !inView(box)) return
-      const draft = takeBack(chat)
-      if (!draft) return
-      // Its words were kept as the box's draft (drafts.ts), which the box may have put in
-      // already as it was drawn: not twice.
-      if (!inBoxAlready(box, draft)) putBack(box, draft, attaching.current)
-      if (draft.gone) setWhy(draft.why)
+      const drafts = takeAll(chat)
+      withoutKept(box, drafts)
+      for (const draft of drafts) {
+        putBack(box, draft, attaching.current)
+        if (draft.gone) setWhy(draft.why)
+      }
     }
     take()
     // The field comes after this in the box, so on the box's first draw it isn't there yet: a

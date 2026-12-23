@@ -3,7 +3,7 @@
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
 import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
-import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
+import type { ChatDraftMessage, ChatDraftSentMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
@@ -316,6 +316,7 @@ export type HostMessage =
     }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
+  | ChatDraftSentMessage
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }
