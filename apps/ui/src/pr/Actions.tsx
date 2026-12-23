@@ -278,7 +278,7 @@ export function PrActions({
           <div className="yl-prd__statusrow">
             <span className="yl-prd__mark">
               {busy ? (
-                <RunningIcon kind="chase" />
+                <RunningIcon />
               ) : state.state === 'closed' ? (
                 <PrClosedIcon size={14} />
               ) : (
@@ -356,7 +356,7 @@ export function PrActions({
                     onClick={() => void merge()}
                   >
                     <span className="yl-cm__btn-text">Merge</span>
-                    {ask === 'busy' && <RunningIcon kind="chase" />}
+                    {ask === 'busy' && <RunningIcon />}
                   </button>
                 </div>
               </div>

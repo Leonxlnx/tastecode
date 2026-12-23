@@ -1275,7 +1275,7 @@ function AskBox({
                         </>
                       ) : (
                         <div className="yl-ask__status">
-                          <RunningIcon kind="chase" />
+                          <RunningIcon />
                           <span className="yl-ask__doing yl-msg__thinking">
                             {data.info?.doing || 'Working on it'}
                           </span>

@@ -210,9 +210,7 @@ export function About() {
                 <span className="yl-set__name">Updates</span>
                 {state && (
                   <span className="yl-set__state">
-                    {(lookingNow || downloading || preparing || stopping) && (
-                      <RunningIcon kind="chase" />
-                    )}
+                    {(lookingNow || downloading || preparing || stopping) && <RunningIcon />}
                     {state}
                   </span>
                 )}

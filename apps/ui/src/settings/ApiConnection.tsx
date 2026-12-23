@@ -137,7 +137,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
                 type="submit"
                 disabled={!key.trim() || busy !== null}
               >
-                {busy === 'key' && <RunningIcon kind="chase" />}
+                {busy === 'key' && <RunningIcon />}
                 Save
               </button>
             </form>
@@ -158,7 +158,7 @@ function ConnectionRow({ connection }: { connection: Connection }) {
                   disabled={busy !== null}
                   onClick={() => void remove()}
                 >
-                  {busy === 'remove' && <RunningIcon kind="chase" />}
+                  {busy === 'remove' && <RunningIcon />}
                   Remove
                 </button>
               </div>
@@ -292,7 +292,7 @@ export function ApiConnections({ connections }: { connections: Connection[] }) {
                   type="submit"
                   disabled={!ready}
                 >
-                  {busy && <RunningIcon kind="chase" />}
+                  {busy && <RunningIcon />}
                   Add
                 </button>
               </div>

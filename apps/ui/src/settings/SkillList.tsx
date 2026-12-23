@@ -161,7 +161,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
       >
         {/* A folder, not a plus: it stays still while the form is open (only his + turns). */}
         <span className="yl-set__icon">
-          {busy && state.picker ? <RunningIcon kind="chase" /> : <FolderPlusIcon />}
+          {busy && state.picker ? <RunningIcon /> : <FolderPlusIcon />}
         </span>
         {busy && state.picker ? 'Installing…' : 'Install from a folder…'}
       </button>
@@ -193,7 +193,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
                   type="submit"
                   disabled={!folder.trim() || busy}
                 >
-                  {busy && <RunningIcon kind="chase" />}
+                  {busy && <RunningIcon />}
                   Install
                 </button>
               </div>
@@ -260,7 +260,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
               <p className="yl-set__loading">{current.error}</p>
             ) : (
               <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
+                <RunningIcon />
                 Asking {agentName}…
               </p>
             )

@@ -346,7 +346,7 @@ function Checks({ spec }: Of<{ items: unknown[] }>) {
               ) : look === 'fail' ? (
                 <FailedIcon size={14} />
               ) : look === 'run' ? (
-                <RunningIcon kind="chase" />
+                <RunningIcon />
               ) : (
                 <SkippedIcon size={14} />
               )}

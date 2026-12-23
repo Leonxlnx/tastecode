@@ -158,11 +158,7 @@ export function PrDetailsSection({
               <span className="f-git-detail-value" data-none={value ? undefined : ''}>
                 {value || 'None'}
               </span>
-              {busy === row.id ? (
-                <RunningIcon kind="chase" />
-              ) : (
-                canChange && <ChevronIcon size={14} />
-              )}
+              {busy === row.id ? <RunningIcon /> : canChange && <ChevronIcon size={14} />}
             </button>
           )
         })}

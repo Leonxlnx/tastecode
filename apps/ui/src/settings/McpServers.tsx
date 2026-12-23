@@ -116,7 +116,7 @@ function ServerRow({
       disabled={busy !== null || waiting}
       onClick={() => void run(action, after)}
     >
-      {busy === action && <RunningIcon kind="chase" />}
+      {busy === action && <RunningIcon />}
       {label}
     </button>
   )
@@ -136,7 +136,7 @@ function ServerRow({
             {server.on && server.state === 'failed' ? (
               <FailedIcon />
             ) : waiting || (server.on && server.state === 'starting') ? (
-              <RunningIcon kind="chase" />
+              <RunningIcon />
             ) : (
               <span className="yl-set__dot" />
             )}
@@ -167,7 +167,7 @@ function ServerRow({
               disabled={busy !== null || state.signIn?.state === 'waiting'}
               onClick={() => void run('signIn')}
             >
-              {busy === 'signIn' && <RunningIcon kind="chase" />}
+              {busy === 'signIn' && <RunningIcon />}
               Sign in
             </button>
           )
@@ -253,7 +253,7 @@ function ServerRow({
                     )
                   }
                 >
-                  {busy === 'remove' && <RunningIcon kind="chase" />}
+                  {busy === 'remove' && <RunningIcon />}
                   Remove
                 </button>
               </div>
@@ -395,7 +395,7 @@ function AddServer({
                 type="submit"
                 disabled={!nameOk || !targetOk || busy}
               >
-                {busy && <RunningIcon kind="chase" />}
+                {busy && <RunningIcon />}
                 Add
               </button>
             </div>
@@ -476,7 +476,7 @@ function TurnOffByName({
                 type="submit"
                 disabled={!ok || busy}
               >
-                {busy && <RunningIcon kind="chase" />}
+                {busy && <RunningIcon />}
                 Turn off
               </button>
             </div>
@@ -548,14 +548,14 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
               <p className="yl-set__loading">{current.error}</p>
             ) : (
               <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
+                <RunningIcon />
                 Asking {agentName}…
               </p>
             )
           ) : servers.length === 0 ? (
             current?.checking ? (
               <p className="yl-set__loading">
-                <RunningIcon kind="chase" />
+                <RunningIcon />
                 {agentName} is still looking for its servers…
               </p>
             ) : (

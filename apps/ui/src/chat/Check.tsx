@@ -255,7 +255,7 @@ function CheckCard({
       <div className="yl-files__card">
         <div className="yl-files__head" role="status">
           {state === 'running' ? (
-            <RunningIcon kind="chase" />
+            <RunningIcon />
           ) : failed ? (
             <FailedIcon />
           ) : (

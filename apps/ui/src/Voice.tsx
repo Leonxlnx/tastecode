@@ -230,7 +230,7 @@ export function Voice({
           disabled={state === 'starting'}
           onClick={() => void start()}
         >
-          {state === 'starting' ? <RunningIcon kind="chase" /> : <MicIcon />}
+          {state === 'starting' ? <RunningIcon /> : <MicIcon />}
           <Tip label="Dictate" above />
         </button>
       </div>
@@ -241,7 +241,7 @@ export function Voice({
     return (
       <div className="f-composer-voice" data-state="transcribing">
         <span className="f-composer-busy" role="status">
-          <RunningIcon kind="chase" />
+          <RunningIcon />
           Transcribing…
         </span>
         <button

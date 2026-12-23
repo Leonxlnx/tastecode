@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRun } from '@yolren/contracts'
 import { useAgents } from '../agents'
 import { useCurrentChat, useSummary } from '../chat/store'
-import { runningLook } from '../chats'
 import { takeAsk, usePanelAsk } from '../features/links/open'
 import { useParallelEnabled } from '../features/parallel/parallel'
 import { groupBusy, keepRun, runBusy, stopGroup, useRunGroups } from '../features/parallel/store'
@@ -224,8 +223,7 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
 }
 
 function Mark({ run }: { run: ParallelRun }) {
-  if (run.state === 'starting' || run.state === 'working')
-    return <RunningIcon {...runningLook(`run:${run.chat ?? run.number}`)} />
+  if (run.state === 'starting' || run.state === 'working') return <RunningIcon />
   if (run.state === 'needs_you' || run.state === 'unconfirmed') return <WaitingIcon />
   if (run.state === 'failed') return <FailedIcon />
   if (run.state === 'stopped') return <StopIcon size={14} />

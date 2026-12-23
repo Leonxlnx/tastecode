@@ -192,7 +192,7 @@ function DeviceRow({
     >
       <div className="f-browser-device__row">
         <span className="yl-row__icon f-browser-device__icon">
-          {busy ? <RunningIcon kind="chase" /> : <SimulatorIcon />}
+          {busy ? <RunningIcon /> : <SimulatorIcon />}
         </span>
         <span className="f-browser-device__text">
           <span className="f-browser-device__name">{device.name}</span>
