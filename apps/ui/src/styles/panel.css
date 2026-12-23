@@ -1289,7 +1289,7 @@
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__n {
-  color: var(--th-added, var(--yl-faint));
+  color: color-mix(in srgb, var(--th-added, var(--yl-faint)) 70%, var(--yl-faint));
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__sign {
@@ -1302,7 +1302,7 @@
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__n {
-  color: var(--th-removed, var(--yl-faint));
+  color: color-mix(in srgb, var(--th-removed, var(--yl-faint)) 70%, var(--yl-faint));
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__sign {
@@ -1315,11 +1315,11 @@
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__word {
-  background: rgb(var(--yl-add-rgb) / 20%);
+  background: var(--th-added-word, rgb(var(--yl-add-rgb) / 20%));
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__word {
-  background: rgb(var(--yl-del-rgb) / 18%);
+  background: var(--th-removed-word, rgb(var(--yl-del-rgb) / 18%));
 }
 
 .yl-diff__line[data-kind='hunk'] {
