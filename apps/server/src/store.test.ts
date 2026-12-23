@@ -1697,6 +1697,24 @@ describe('threads', () => {
     expect(store.thread('isolated')).toBeDefined()
   })
 
+  it('offers an archived chat that worked in another chat’s checkout for cleanup', () => {
+    const add = (id: string, worktreeBranch?: string) => {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        worktreePath: '/trees/isolated',
+        ...(worktreeBranch ? { worktreeBranch } : {}),
+      })
+      store.closeThread(id)
+    }
+    add('owner', 'harness/isolated')
+    add('beside')
+
+    expect(store.historyCleanupCandidates(Date.now() + 1000)).toEqual(['beside'])
+  })
+
   it('lists newest first', () => {
     store.addThread({
       id: 'old',
