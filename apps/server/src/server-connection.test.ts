@@ -1824,9 +1824,15 @@ describe('paged history requests', () => {
       page: { olderCursor: null, snapshotSeq: 7 },
     })
     const { port } = await listen()
-    await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } })
-    await history(port, { threadId: 't', peek: true, afterSeq: 7 })
-    await history(port, { threadId: 't', peek: true })
+    expect(
+      await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } }),
+    ).toMatchObject({ result: { events: [turn] } })
+    expect(await history(port, { threadId: 't', peek: true, afterSeq: 7 })).toMatchObject({
+      result: { running: true },
+    })
+    expect(await history(port, { threadId: 't', peek: true })).toMatchObject({
+      result: { running: true },
+    })
     expect(state.read).toEqual([])
     await history(port, { threadId: 't' })
     expect(state.read).toEqual(['t'])
