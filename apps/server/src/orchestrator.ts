@@ -50,6 +50,7 @@ import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
 import { checkoutFiles, ownOnly, RECOVERY_CHECKPOINT_LABEL, writtenPaths } from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
+import { checkoutOwner } from './checkout-owner.js'
 import {
   ProviderControls,
   type CommandInventory,
