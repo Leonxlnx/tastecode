@@ -506,8 +506,11 @@ started beside it. `LoopGuard` logs by name what kept the server from answering 
 **Clean-ups delete in a thread with its own database connection** (`clean-up-thread.ts`). A step
 is one transaction of about 8 ms, one row at a time while rows are large, and reads its rows before
 it takes the write lock, so the server waits for it only when it writes at that same moment. A
-database in memory, or a thread that does not start, gets the same steps on the server's own thread.
-_Rejected:_ batches of a fixed number of rows (a hundred took between 2 ms and 10 s) · short steps
+database in memory, or a thread that does not start, gets the same steps on the server's own thread,
+without reading ahead there. Deleting a chat is answered once the chat is hidden, before its rows are
+gone: a client waits two minutes for an answer, and gigabytes take longer.
+_Rejected:_ the first steps of a delete on the server's own thread, to start no thread for a short
+chat (up to 0.65 s with every request waiting) · batches of a fixed number of rows (a hundred took between 2 ms and 10 s) · short steps
 on the server's own thread, also with the rows read ahead and the log copied in threads (each still
 waited for a busy disk, up to 2.6 s, and every request with it).
 
