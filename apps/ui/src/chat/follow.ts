@@ -5,6 +5,8 @@ const FOLLOW_MS = 70
 // After a stall (two of its own frames, or the reveal clock's, STALL_MS apart) the follower
 // jumps to the end for AFTER_STALL_MS instead of gliding (see `stalls`).
 const NEAR = 48
+/** For this long after the rows came back (`redrawn`), what comes in late is not glided to. */
+const LATE_MS = 1000
 /** The most the follower's own glide moves the view in one frame near the end (a long frame or
     a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
     its height adds its own step (glide.tsx, 16 px). Further away (sent to the end: Latest, a
@@ -46,6 +48,11 @@ export type Follower = {
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
       scroll away from it does. */
   hold: () => void
+  /** The rows are in the column again, for the block that stood in their place while the chat's
+      tab was further back. Some are as tall as they were only a moment later (a turn's files are
+      read again), and the view the browser pulls up meanwhile was not scrolled by the reader: one
+      at its end stays there. */
+  redrawn: () => void
   stop: () => void
 }
 
@@ -66,6 +73,7 @@ export function followEnd(
   let sent = false
   // The column got shorter under the view: the scroll event the browser sends for it is ours.
   let clamped = false
+  let late = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -161,7 +169,9 @@ export function followEnd(
     // More than the box shows laid out at once while following (what piled up while the window
     // drew slowly or not at all): at a glide's pace the newest line stayed under the chat box.
     const behind = end() - (frame ? at : box.scrollTop)
-    if (stuck && (performance.now() - stalls.at < AFTER_STALL_MS || (!sent && behind > now))) {
+    const time = performance.now()
+    const jump = time - stalls.at < AFTER_STALL_MS || (!sent && (behind > now || time < late))
+    if (stuck && jump) {
       walks.held = false
       place(end())
       // With its frame asked for, the scroll this causes is known as its own: text laid out
@@ -186,6 +196,11 @@ export function followEnd(
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0
+    },
+    redrawn: () => {
+      if (!stuck) return
+      late = performance.now() + LATE_MS
+      place(end())
     },
     stop: () => {
       followers.delete(box)
