@@ -1,0 +1,34 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+// Things that lay over each other, ran out of their card or could not be reached. happy-dom lays
+// nothing out, so these read the rules that keep them in sight; the places themselves were looked
+// at in the built interface.
+const here = path.dirname(fileURLToPath(import.meta.url))
+const read = (file: string) => readFileSync(path.join(here, file), 'utf8')
+const chat = read('chat.css')
+const panel = read('panel.css')
+const desktop = read('desktop.css')
+const code = read('features/code.css')
+const rule = (css: string, selector: string) =>
+  css.match(
+    new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`),
+  )?.[1] ?? ''
+
+describe('the rows over the chat box', () => {
+  it('scroll in their own cards when there are many, and give up their height before the box does', () => {
+    const lists = rule(chat, '.yl-thread__dock :is(.yl-plan__list, .yl-queue__card)')
+    expect(lists).toMatch(/max-height:/)
+    expect(lists).toMatch(/overflow-y:\s*auto/)
+    expect(rule(chat, '.yl-thread__dock > *')).toMatch(/flex-shrink:\s*0/)
+    const cards = rule(chat, '.yl-thread__dock > :is(.yl-thread__plan, .yl-thread__queue)')
+    expect(cards).toMatch(/flex-shrink:\s*1/)
+    expect(cards).toMatch(/min-height:\s*0/)
+  })
+
+  it('leave some of the chat in sight', () => {
+    expect(rule(chat, '.yl-thread__scroll[data-stacked]')).toMatch(/min-height:/)
+  })
+})

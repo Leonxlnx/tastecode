@@ -199,6 +199,59 @@ html[data-render='soft'] .yl-thread__scroll {
   width: min(720px, 100%);
 }
 
+/* A long task list or many waiting messages scroll in their own cards, and where the window is
+   low those cards give up their height first: the chat box, with Send and Stop in it, always
+   stays whole in the window, and some of the chat stays in sight over them. */
+.yl-thread__scroll[data-stacked] {
+  min-height: min(96px, 12vh);
+}
+
+.yl-thread__dock {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock > * {
+  flex-shrink: 0;
+}
+
+.yl-thread__dock > :is(.yl-thread__plan, .yl-thread__queue) {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan, .yl-queue) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan__head, .yl-queue__tray, .yl-queue__row) {
+  flex: none;
+}
+
+.yl-thread__dock .yl-plan > .yl-acc {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan__list, .yl-queue__card) {
+  min-height: 0;
+  max-height: min(30vh, 220px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+@media (max-height: 640px) {
+  .yl-thread__dock > .yl-thread__plan[data-open] {
+    min-height: 46px;
+  }
+
+  .yl-thread__dock > .yl-thread__queue[data-open] {
+    min-height: 51px;
+  }
+}
+
 /* The box's note (.yl-chat__note) hangs over the box out of its layout; the rows stacked over
    the box (doing now, the goal, the tasks, carry the chat on, the queue) stood in the same
    place and were drawn on top of it. --yl-note-room is how far the note reaches up (ChatView's

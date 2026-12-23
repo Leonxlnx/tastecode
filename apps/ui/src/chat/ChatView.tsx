@@ -297,7 +297,19 @@ const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
   const done = tasks.filter((task) => task.state === 'done').length
-  const current = tasks.find((task) => task.state === 'running')
+  const at = tasks.findIndex((task) => task.state === 'running')
+  const current = tasks[at]
+  // A long list scrolls in its card (chat.css): as the agent goes on to another task, that one
+  // is brought into it. The list's own scroll only, so the chat above it never moves.
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    const box = list.current
+    const row = box?.children[at]
+    if (!open || !box || !(row instanceof HTMLElement)) return
+    const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
+    if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight)
+      box.scrollTop = top - (box.clientHeight - row.offsetHeight) / 2
+  }, [at, open])
   return (
     <section className="yl-plan" aria-label="Tasks">
       <button
@@ -319,7 +331,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          <ol className="yl-plan__list">
+          <ol className="yl-plan__list" ref={list}>
             {tasks.map((task, i) => (
               <li key={i} className="yl-plan__task" data-state={task.state}>
                 <span className="yl-plan__mark">
@@ -1142,7 +1154,11 @@ export function ChatView({
       </header>
 
       <KeepPlace chat={id} first={first} ended={lastTurn} box={scroller} />
-      <div className="yl-thread__scroll" ref={scroller}>
+      <div
+        className="yl-thread__scroll"
+        ref={scroller}
+        data-stacked={plan || queued.length > 0 || undefined}
+      >
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
