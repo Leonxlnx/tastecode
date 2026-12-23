@@ -1157,6 +1157,7 @@ describe('having another agent check a turn', { timeout: 30_000 }, () => {
     })
 
     // It goes on asking, whatever the chat may do from now on.
+    h.sessions[0]!.setApproval = () => {}
     await h.orchestrator.setThreadApproval(parent.id, 'auto')
     expect(h.store.threadApproval('thread-2')).toBe('ask')
 
