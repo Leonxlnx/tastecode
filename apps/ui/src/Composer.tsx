@@ -145,7 +145,7 @@ import {
   usable,
   versionOf,
 } from './models'
-import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
+import { cantAsk, cantRun, NO_AGENT, noPictures, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -229,6 +229,7 @@ export function Composer({
   const chat = chatIn ?? null
   const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
+  const attachments = useRef(new Map<number, Attachment>())
   const bullets = useBullets()
   const [statusOpen, setStatusOpen] = useState(false)
   // Several runs of one prompt: /parallel, only while the server has them on.
@@ -432,6 +433,12 @@ export function Composer({
     runner: !!runner,
     example: folder === null,
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
+    noPictures:
+      runner?.can?.images === false &&
+      parts.some(
+        (part) =>
+          'attachment' in part && attachments.current.get(part.attachment)?.kind === 'image',
+      ),
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
     noAgent,
@@ -484,7 +491,6 @@ export function Composer({
   const field = useRef<HTMLDivElement>(null)
   const plus = useRef<HTMLButtonElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const attachments = useRef(new Map<number, Attachment>())
   const caret = useRef<Range | null>(null)
   const shown = useRef(new Set<number>())
   const empty = parts.length === 0
@@ -1220,6 +1226,10 @@ export function Composer({
         <p className="yl-chat__note">{notInBuildNote(withheld)}</p>
       ) : note === 'no-agent' ? (
         <p className="yl-chat__note">{NO_AGENT}</p>
+      ) : note === 'no-pictures' && runner ? (
+        <p className="yl-chat__note" role="status">
+          {noPictures(runner.name)}
+        </p>
       ) : note === 'cant-ask' && runner ? (
         <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (

@@ -561,3 +561,23 @@ describe('Send now, while the agent works', () => {
     ).toEqual(['chat.stop', 'chat.send'])
   })
 })
+
+describe('a picture for an agent that takes none', () => {
+  it('is said over the box as soon as it is in', async () => {
+    const pi = { ...agent, id: 'pi', name: 'Pi', can: { images: false } } as Agent
+    await draw({ agent: 'pi' }, { info: { ...info, setup: { ...info.setup, agent: 'pi' } } })
+    await tell({ type: 'agents.state', complete: true, agents: [pi] })
+    expect(note()).toBe('')
+    await paste([png()])
+    expect(note()).toBe('Pi takes no pictures here. It gets only their names.')
+    await press('Backspace')
+    await wait(20)
+    expect(note()).toBe('')
+  })
+
+  it('says nothing for an agent that takes them', async () => {
+    await draw()
+    await paste([png()])
+    expect(note()).toBe('')
+  })
+})

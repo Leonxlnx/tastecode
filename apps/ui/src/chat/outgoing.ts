@@ -74,8 +74,15 @@ export async function outgoing(
       if (!bytes) continue
       const data = base64(new Uint8Array(bytes))
       const thumb = await thumbOf(item.file)
+      const path = pathOf(item.file)
       out.push({
-        image: { name: item.name, mime: item.file.type, data, ...(thumb ? { thumb } : {}) },
+        image: {
+          name: item.name,
+          mime: item.file.type,
+          data,
+          ...(thumb ? { thumb } : {}),
+          ...(path ? { path } : {}),
+        },
       })
       continue
     }

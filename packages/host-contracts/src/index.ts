@@ -452,7 +452,8 @@ export type ChatSetup = {
 
 export type ChatPart =
   | { text: string }
-  | { image: { name: string; mime: string; data: string; thumb?: string } }
+  /** `path`: where it is on disk, if it is a file there. */
+  | { image: { name: string; mime: string; data: string; thumb?: string; path?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
 export type ChatCommand = { name: string; description: string; hint?: string; own?: boolean }

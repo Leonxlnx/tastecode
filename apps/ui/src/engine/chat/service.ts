@@ -1084,7 +1084,9 @@ export function createChatService(deps: {
       if ('text' in part) text += part.text
       else if ('image' in part) {
         if (!images) {
-          text += ` [${part.image.name}] ${IMAGE_NOT_ATTACHED} `
+          // Where it is on disk, if it is there: the agent may open it itself.
+          const { name, path } = part.image
+          text += ` [${path ? `${name}: ${path}` : name}] ${IMAGE_NOT_ATTACHED} `
           continue
         }
         // The agent reads an image from disk: the server puts it where it can.

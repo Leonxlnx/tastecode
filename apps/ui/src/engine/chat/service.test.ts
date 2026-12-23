@@ -1160,6 +1160,38 @@ describe('chat.send', () => {
     expect(of('chat.history').at(-1)?.info.can?.images).toBe(false)
   })
 
+  it('gives an agent that takes no images a picture’s place on disk in the words', async () => {
+    const blind = SOURCES.map((one) => ({
+      ...one,
+      capabilities: { ...one.capabilities!, images: false },
+    }))
+    const sources: RosterStore = { ...roster, source: (id) => blind.find((one) => one.id === id) }
+    const { service, asked } = engine(
+      { 'thread.sendTurn': () => ({ queued: false, turnId: 't1' }) },
+      memory(),
+      sources,
+    )
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const image = { mime: 'image/png', data: 'AAAA' }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [
+        { text: 'what is wrong here?' },
+        { image: { ...image, name: 'shot.png', path: 'E:/shots/shot.png' } },
+        { image: { ...image, name: 'Image' } },
+      ],
+      setup,
+    })
+    await wait()
+    expect(asked('attachments.saveImage')).toEqual([])
+    const [turn] = asked('thread.sendTurn') as { text: string }[]
+    expect(turn!.text).toContain('[shot.png: E:/shots/shot.png] (not attached:')
+    expect(turn!.text).toContain('[Image] (not attached:')
+  })
+
   it('refuses to change an earlier message, and shows the chat as it stands', async () => {
     const { service, of, asked } = engine()
     await wait()

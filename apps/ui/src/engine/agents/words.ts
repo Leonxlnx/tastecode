@@ -72,6 +72,11 @@ export function cantRun(
     has. New (S03-09); the Ask first choice comes back with an agent that can ask. */
 export const cantAsk = (agent: string) => `${agent} can’t ask first. It runs without asking.`
 
+/** Said while a picture is in the chat box of an agent that takes none (Pi): the message goes
+    with the picture's name, and where it is on disk, in its words. New. */
+export const noPictures = (agent: string) =>
+  `${agent} takes no pictures here. It gets only their names.`
+
 /** Why the chat box can't send when no agent can take a chat at all (none installed, or none
     signed in) and none is named for the model. New (QA round 10, bug 2). */
 export const NO_AGENT = 'No agent is set up yet. Add one in Settings › Agents.'

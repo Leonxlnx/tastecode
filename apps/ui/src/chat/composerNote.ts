@@ -6,6 +6,7 @@ export type ComposerNote =
   | 'example'
   | 'switch-failed'
   | 'folder-gone'
+  | 'no-pictures'
   | 'cant-ask'
   | null
 
@@ -13,13 +14,15 @@ export type ComposerNote =
  * Which note wins when more than one applies: the box has room for one. Git's reason for a
  * refused branch switch comes first: it answers what the user just did, and without it the
  * chip only springs back. It lasts until the next branch pick, as before; the other notes
- * return then. That the agent can't ask first comes last: the chat can still be sent.
+ * return then. That the agent takes no pictures, with one in the box, and that it can't ask
+ * first come last: the chat can still be sent.
  * - `agent`: the model's agent is known and can send it.
  * - `runner`: the agents have named the agent that would run the model.
  * - `example`: the project is an example, with nothing on disk.
  * - `switchFailed`: git refused the branch this new chat's folder was asked to switch to.
  * - `gone`: the project's folder is gone (moved or deleted) as the server last looked: said
  *   before a send, in the words the server answers a send with, over every note but git's.
+ * - `noPictures`: a picture is in the box and the model's agent takes none.
  * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
  * - `notInBuild`: the model's agent is one this build doesn't offer (a chat from an older
  *   profile): no model picked would make that agent run, so it says so instead.
@@ -32,6 +35,7 @@ export function composerNote(at: {
   runner: boolean
   example: boolean
   switchFailed: boolean
+  noPictures?: boolean
   cantAsk?: boolean
   noAgent?: boolean
   notInBuild?: boolean
@@ -42,6 +46,7 @@ export function composerNote(at: {
   if (!at.agent)
     return at.runner ? 'cant-run' : at.notInBuild ? 'not-in-build' : at.noAgent ? 'no-agent' : null
   if (at.example) return 'example'
+  if (at.noPictures) return 'no-pictures'
   return at.cantAsk ? 'cant-ask' : null
 }
 
