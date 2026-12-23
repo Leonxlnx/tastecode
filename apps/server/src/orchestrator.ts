@@ -5290,7 +5290,11 @@ export class Orchestrator {
 
   /** Ends one background task of a chat's agent; one that already ended is no error. */
   async stopBackgroundTask(threadId: string, taskId: string): Promise<void> {
-    if (!this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId)) return
+    if (!this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId)) {
+      // Asked for from a list that is out of date: every window hears the current one.
+      this.#onBackgroundTasks(this.backgroundTasks())
+      return
+    }
     const session = this.#threads.get(threadId)?.session
     if (!session?.stopBackgroundTask) throw new Error('This agent cannot stop a background task.')
     await session.stopBackgroundTask(taskId)

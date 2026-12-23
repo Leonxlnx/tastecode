@@ -1591,12 +1591,14 @@ describe('idle thread runtime retention', () => {
       expect(backgroundTaskPushes).toEqual([[`${thread.id}/b1`]])
 
       await orchestrator.stopBackgroundTask(thread.id, 'b1')
-      // One the chat does not have is not sent to the agent.
+      // One the chat does not have is not sent to the agent; the list is told again instead.
       await orchestrator.stopBackgroundTask(thread.id, 'other')
       expect(session.stoppedTasks).toEqual(['b1'])
+      expect(backgroundTaskPushes).toEqual([[`${thread.id}/b1`], [`${thread.id}/b1`]])
       session.showTasks([])
       expect(orchestrator.backgroundTasks()).toEqual([])
-      expect(backgroundTaskPushes).toEqual([[`${thread.id}/b1`], []])
+      expect(backgroundTaskPushes.at(-1)).toEqual([])
+      expect(backgroundTaskPushes).toHaveLength(3)
 
       // The process ends with its runtime: its tasks end with it.
       session.showTasks([{ id: 'b2', description: 'npm run dev' }])
