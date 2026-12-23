@@ -410,6 +410,29 @@ function showServerFailureNotice(): void {
       serverFailureNoticeOpen = false
     })
 }
+/** The host (terminals, files, Git) keeps ending: started again, or its pages told that it stays off. */
+function showHostFailureNotice(): void {
+  void diagnostics?.record('host', 'The host process keeps exiting')
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return luneriHost?.leaveStopped()
+  void dialog
+    .showMessageBox(window, {
+      type: 'error',
+      title: nativeAppName,
+      message: 'Terminals, files and Git stopped working.',
+      detail: 'Restart them to try again. If this keeps happening, reinstall the app.',
+      buttons: ['Restart', 'Not now'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    .then(({ response }) => response === 0)
+    .catch(() => false)
+    .then((again) => {
+      if (appIsQuitting) return
+      if (again) luneriHost?.restart()
+      else luneriHost?.leaveStopped()
+    })
+}
 let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
 let updateProgressWindow: UpdateProgressWindowController | undefined
@@ -1159,7 +1182,7 @@ function startLuneriHost(): void {
         hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true },
       ),
     onLog: (line) => console.warn('[host]', line),
-    onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
+    onGaveUp: showHostFailureNotice,
   })
   luneriHost.start()
 }

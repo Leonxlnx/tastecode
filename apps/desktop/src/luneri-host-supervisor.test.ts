@@ -179,6 +179,44 @@ describe('LuneriHost restart', () => {
   })
 })
 
+describe('LuneriHost that gave up', () => {
+  async function gaveUp() {
+    const made = setup()
+    const page = new FakePage(1)
+    made.supervisor.connect(page)
+    for (let exits = 0; exits <= 5; exits += 1) {
+      made.hosts.at(-1)!.exit(1)
+      await vi.advanceTimersByTimeAsync(3_000)
+    }
+    expect(made.hosts).toHaveLength(6)
+    return { ...made, page, ports: page.received.length }
+  }
+
+  it('starts again for every page once the person asks for it', async () => {
+    const { supervisor, hosts, page, ports } = await gaveUp()
+    supervisor.restart()
+    supervisor.restart()
+    expect(hosts).toHaveLength(7)
+    expect(page.received).toHaveLength(ports + 1)
+    expect(page.received.at(-1)).toHaveLength(1)
+    // It has its restarts back.
+    hosts.at(-1)!.exit(1)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(hosts).toHaveLength(8)
+  })
+
+  it('tells every page when it stays stopped, and starts for one that asks again', async () => {
+    const { supervisor, hosts, page, ports } = await gaveUp()
+    supervisor.leaveStopped()
+    expect(page.received).toHaveLength(ports + 1)
+    expect(page.received.at(-1)).toEqual([])
+    supervisor.connect(page)
+    expect(hosts).toHaveLength(7)
+    supervisor.leaveStopped()
+    expect(page.received).toHaveLength(ports + 2)
+  })
+})
+
 describe('LuneriHost terminals', () => {
   it('ends the terminals of a folder and waits until they are gone', async () => {
     const { supervisor, hosts } = setup()

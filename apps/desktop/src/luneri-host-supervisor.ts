@@ -8,6 +8,9 @@
  * the host to end its terminals (each as a tree) and exit; a host that does not exit in
  * time is ended, on Windows with its whole process tree, so no shell started under ConPTY
  * outlives the app.
+ *
+ * A host that keeps exiting is not started again: `onGaveUp` asks the person, and then either
+ * `restart` or `leaveStopped` says to every page how it goes on.
  */
 
 /** What main needs from the utility process. */
@@ -136,6 +139,25 @@ export class LuneriHost {
     this.introduce(target)
   }
 
+  /** The person wants it tried again after it gave up: every page gets a fresh port. */
+  restart(): void {
+    if (!this.gaveUp || this.child || this.stopping) return
+    this.gaveUp = false
+    this.crashes.length = 0
+    this.start()
+    this.introduceAll()
+  }
+
+  /**
+   * It stays stopped: the port message without a port tells every page, which ends its
+   * terminals and what it still waits for. A page that asks again (`connect`) starts it.
+   */
+  leaveStopped(): void {
+    if (!this.gaveUp || this.child) return
+    for (const target of this.targets.values())
+      if (!target.isDestroyed()) target.postMessage(HOST_PORT_CHANNEL, null, [])
+  }
+
   /** Asks the host to end its terminals, then ends it. Never restarts afterwards. */
   stop(): Promise<void> {
     this.stopping ??= this.stopNow()
@@ -151,6 +173,13 @@ export class LuneriHost {
       target.postMessage(HOST_PORT_CHANNEL, null, [port2])
     } catch (error) {
       this.log(`could not hand a page its port: ${String(error)}`)
+    }
+  }
+
+  private introduceAll(): void {
+    for (const target of this.targets.values()) {
+      if (target.isDestroyed()) this.targets.delete(target.id)
+      else this.introduce(target)
     }
   }
 
@@ -176,10 +205,7 @@ export class LuneriHost {
       this.restartTimer = undefined
       if (this.stopping) return
       this.start()
-      for (const target of this.targets.values()) {
-        if (target.isDestroyed()) this.targets.delete(target.id)
-        else this.introduce(target)
-      }
+      this.introduceAll()
     }, delay)
   }
 
