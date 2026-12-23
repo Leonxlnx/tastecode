@@ -69,6 +69,7 @@ import { lostTasksNotice, StartupCleanupError } from './provider-session.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { DatabaseSync } from './sqlite.js'
 import { unlistCheckoutProjects } from './checkout-owner.js'
+import { createProjectListProjector } from './project-list.js'
 import { addProjectFolder } from './provider-history.js'
 import { Store } from './store.js'
 import { RunGroups } from './run-groups.js'
@@ -10135,8 +10136,73 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await orchestrator.disposeAll()
   })
 
+  /** The ids of the open chats the project list names. */
+  const listed = (store: Store) =>
+    createProjectListProjector()(store.projects(), store.sidebarThreads(), new Set(), {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+    })
+      .projects.flatMap((project) => project.sessions)
+      .filter((session) => session.closedAt === undefined)
+      .map((session) => session.id)
+
+  it('keeps a chat beside another in the list when git refuses to remove the checkout', async () => {
+    const { orchestrator, store, sessions, resumedIn } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    const guest = await orchestrator.startThread('codex', checkout)
+    execFileSync('git', ['worktree', 'lock', checkout], { cwd: repo, windowsHide: true })
+
+    await expect(orchestrator.discardWorktree(owner.id)).rejects.toThrow(/locked/)
+    // Its agent let go of the folder, and nothing else happened to it.
+    expect(sessions[1]!.disposed).toBe(true)
+    expect(store.thread(guest.id)).toMatchObject({ projectPath: repo, worktreePath: checkout })
+    expect(store.thread(guest.id)?.closedAt).toBeUndefined()
+    expect(listed(store)).toContain(guest.id)
+    await orchestrator.submitTurn(guest.id, 'go on')
+    expect(resumedIn).toEqual([checkout])
+    sessions[2]!.emit({ type: 'turn.completed', turnId: 's3-turn', status: 'completed' })
+
+    execFileSync('git', ['worktree', 'unlock', checkout], { cwd: repo, windowsHide: true })
+    await orchestrator.discardWorktree(owner.id)
+    expect(existsSync(checkout)).toBe(false)
+    expect(listed(store)).not.toContain(guest.id)
+    await orchestrator.disposeAll()
+  })
+
+  it('starts no agent in a checkout whose removal got stuck, and still lists its chats', async () => {
+    const { orchestrator, store, resumedIn } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    const guest = await orchestrator.startThread('codex', checkout)
+    // What git leaves when a file was still open: the folder, no longer known to git.
+    execFileSync('git', ['worktree', 'remove', '--force', checkout], {
+      cwd: repo,
+      windowsHide: true,
+    })
+    mkdirSync(checkout, { recursive: true })
+    writeFileSync(path.join(checkout, 'held.log'), 'left over\n')
+
+    await expect(orchestrator.discardWorktree(owner.id, true)).rejects.toThrow()
+    expect(store.worktreeRemoval(owner.id)).toBeDefined()
+    expect(listed(store)).toContain(guest.id)
+    // The next try deletes what is in there without asking, so nothing new may go in.
+    await expect(orchestrator.submitTurn(guest.id, 'write a file')).rejects.toThrow(
+      /is being removed/,
+    )
+    await expect(orchestrator.startThread('codex', checkout)).rejects.toThrow(/is being removed/)
+    expect(resumedIn).toEqual([])
+    expect(store.projects().map((project) => project.path)).toEqual([repo])
+
+    await orchestrator.discardWorktree(owner.id)
+    expect(existsSync(checkout)).toBe(false)
+    expect(listed(store)).not.toContain(guest.id)
+    await orchestrator.disposeAll()
+  })
+
   it('takes a checkout off the project list that an earlier version put there', async () => {
-    const { orchestrator, store } = harness(trees)
+    const { orchestrator, store, resumedIn } = harness(trees)
     const owner = await orchestrator.startThread('codex', repo, { isolate: true })
     const checkout = store.thread(owner.id)!.worktreePath!
     store.addProject(checkout)
@@ -10147,8 +10213,19 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     expect(store.projects().map((project) => project.path)).toEqual([repo])
     expect(store.thread('old-side')).toMatchObject({ projectPath: repo, worktreePath: checkout })
     expect(store.sidebarThreads().find((one) => one.id === 'old-side')?.projectPath).toBe(repo)
+    const beside = await orchestrator.startThread('codex', checkout)
     await orchestrator.discardWorktree(owner.id, true)
     expect(existsSync(checkout)).toBe(false)
+    // It may be a chat like any other that the person started there: it stays in the list, and
+    // does not silently go on in the project's own folder.
+    expect(listed(store)).toEqual(['old-side'])
+    expect(store.thread(beside.id)?.closedAt).toBeDefined()
+    await expect(orchestrator.submitTurn('old-side', 'go on')).rejects.toThrow(
+      'The private checkout for this chat is missing',
+    )
+    expect(resumedIn).toEqual([])
+    store.deleteThread('old-side')
+    expect(listed(store)).toEqual([])
     await orchestrator.disposeAll()
   })
 

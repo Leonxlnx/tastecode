@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import type { Store } from './store.js'
@@ -22,6 +22,24 @@ export function checkoutOwner(
     .worktrees()
     .find((entry) => existsSync(entry.path) && canonicalCheckoutRoot(entry.path) === root)
   return found && { threadId: found.threadId, projectPath: found.repoPath }
+}
+
+/** Whether a folder lies in a checkout whose removal began: it is going, or half gone already. */
+export function inCheckoutBeingRemoved(
+  store: Pick<Store, 'worktreeRemovals'>,
+  folder: string,
+): boolean {
+  const real = (location: string) => {
+    try {
+      return realpathSync.native(location)
+    } catch {
+      return path.resolve(location)
+    }
+  }
+  return store.worktreeRemovals().some((root) => {
+    const within = path.relative(real(root), real(folder))
+    return within !== '..' && !within.startsWith(`..${path.sep}`) && !path.isAbsolute(within)
+  })
 }
 
 /**

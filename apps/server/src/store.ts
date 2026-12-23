@@ -494,6 +494,7 @@ CREATE TABLE IF NOT EXISTS threads (
   worktree_path   TEXT,
   worktree_branch TEXT,
   worktree_removal TEXT,
+  checkout_project_chat INTEGER NOT NULL DEFAULT 0,
   lifecycle_state  TEXT NOT NULL DEFAULT 'active'
     CHECK (lifecycle_state IN ('active', 'settled', 'snoozed')),
   lifecycle_at     INTEGER,
@@ -784,6 +785,12 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'worktree_branch', definition: 'TEXT' },
   // The checkout whose removal began, so a removal that got stuck can be finished.
   { table: 'threads', column: 'worktree_removal', definition: 'TEXT' },
+  // A chat of a checkout an earlier version listed as a project (`mergeCheckoutProject`).
+  {
+    table: 'threads',
+    column: 'checkout_project_chat',
+    definition: 'INTEGER NOT NULL DEFAULT 0',
+  },
   {
     table: 'threads',
     column: 'lifecycle_state',
@@ -2159,15 +2166,24 @@ export class Store {
       .run(folder ?? null, threadId)
   }
 
+  /** Every folder whose removal began and has not finished. */
+  worktreeRemovals(): string[] {
+    return sqliteRows<{ worktree_removal: string }>(
+      this.#db.prepare('SELECT worktree_removal FROM threads WHERE worktree_removal IS NOT NULL'),
+    ).map((row) => row.worktree_removal)
+  }
+
   /**
    * A chat's checkout that was listed as a project of its own: its chats go to the project the
-   * checkout is of and keep working in the checkout.
+   * checkout is of and keep working in the checkout. They are marked, since some are chats the
+   * person started there and not side chats: those do not go with the checkout.
    */
   mergeCheckoutProject(checkout: string, projectPath: string): void {
     this.#transaction(() => {
       this.#db
         .prepare(
-          `UPDATE threads SET worktree_path = COALESCE(worktree_path, ?), project_path = ?
+          `UPDATE threads SET worktree_path = COALESCE(worktree_path, ?), project_path = ?,
+             checkout_project_chat = 1
            WHERE project_path = ?`,
         )
         .run(checkout, projectPath, checkout)
@@ -2177,6 +2193,15 @@ export class Store {
     this.#projectCache.delete(checkout)
     this.#projectsCache = undefined
     this.#invalidateSidebarThreads()
+  }
+
+  /** Whether the chat was in a checkout listed as a project, before `mergeCheckoutProject`. */
+  cameFromCheckoutProject(threadId: string): boolean {
+    return (
+      this.#db
+        .prepare('SELECT 1 FROM threads WHERE id = ? AND checkout_project_chat = 1')
+        .get(threadId) !== undefined
+    )
   }
 
   forgetWorktree(threadId: string): void {
@@ -4031,7 +4056,7 @@ export class Store {
     if (!Number.isFinite(before) || before <= 0) throw new Error('cleanup requires a valid date')
     return sqliteRows<{ id: string }>(
       this.#db.prepare(
-        `SELECT id FROM threads WHERE ${ARCHIVED_AT} < ? AND worktree_path IS NULL
+        `SELECT id FROM threads WHERE ${ARCHIVED_AT} < ? AND worktree_branch IS NULL
          ORDER BY ${ARCHIVED_AT}, id`,
       ),
       before,

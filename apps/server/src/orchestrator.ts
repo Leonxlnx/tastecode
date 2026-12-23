@@ -52,7 +52,7 @@ import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
 import { checkoutFiles, ownOnly, RECOVERY_CHECKPOINT_LABEL, writtenPaths } from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
-import { checkoutOwner } from './checkout-owner.js'
+import { checkoutOwner, inCheckoutBeingRemoved } from './checkout-owner.js'
 import {
   ProviderControls,
   type CommandInventory,
@@ -2892,6 +2892,7 @@ export class Orchestrator {
     // for a chat that can never start.
     assertProviderOffered(provider)
     this.#assertFolderExists(resolved)
+    this.#assertNotBeingRemoved(resolved)
     return this.#projectGenerations.run(resolved, async (project) => {
       const generation = {
         dispose: this.#disposeGeneration,
@@ -3092,11 +3093,7 @@ export class Orchestrator {
       }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
-      if (stored.worktreePath && !existsSync(stored.worktreePath)) {
-        throw new Error(
-          'The private checkout for this chat is missing. Restore the checkout or start a new chat.',
-        )
-      }
+      this.#assertCheckoutWhole(stored)
       const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
       if (!stored.worktreePath) this.#assertFolderExists(workspacePath)
       const runtime = this.#runtimeFor(
@@ -3606,6 +3603,7 @@ export class Orchestrator {
     // Side chat runs as the main chat's account.
     const accountHome = threadAccountHome(this.#accounts, storedParent)
     const runtime = this.#runtimeFor(provider, this.#onLog, accountHome)
+    this.#assertCheckoutWhole(storedParent)
     if (!storedParent.worktreePath) this.#assertFolderExists(workspacePath)
     const runtimeOptions: StartOptions = {
       ...options,
@@ -7609,6 +7607,22 @@ export class Orchestrator {
     return checkoutState(privateCheckoutPath(stored.worktreePath))
   }
 
+  /** No agent starts in a checkout that is gone, or that is on its way out. */
+  #assertCheckoutWhole({ worktreePath }: StoredThread): void {
+    if (!worktreePath) return
+    if (!existsSync(worktreePath))
+      throw new Error(
+        'The private checkout for this chat is missing. Restore the checkout or start a new chat.',
+      )
+    this.#assertNotBeingRemoved(worktreePath)
+  }
+
+  /** Finishing a removal asks no more about what is in there, so nothing new may go in. */
+  #assertNotBeingRemoved(folder: string): void {
+    if (inCheckoutBeingRemoved(this.#store, folder))
+      throw new Error('This checkout is being removed. Start a new chat in its project.')
+  }
+
   /**
    * Remove a session's private checkout.
    *
@@ -7637,7 +7651,7 @@ export class Orchestrator {
               thread.worktreePath ?? resolveWorkspacePath(thread.projectPath),
             ) === root,
         )
-    /** A side chat started beside this one: it works in this checkout and goes with it. */
+    /** A chat without a checkout of its own that works in this one, as a side chat beside it. */
     const isGuest = (thread: StoredThread) => !!thread.worktreePath && !thread.worktreeBranch
     const assertUnshared = () => {
       const project = this.#store
@@ -7666,9 +7680,11 @@ export class Orchestrator {
       // for that process to exit; a failed stop keeps the checkout in place.
       await this.close(threadId)
       const guests = others().filter(isGuest)
-      for (const guest of guests) await this.close(guest.id)
       this.#store.noteWorktreeRemoval(threadId, worktree.path)
       try {
+        // Their agents work in here too. Only stopped, so that they stay in the list when the
+        // removal fails; the note above keeps them from starting again meanwhile.
+        for (const guest of guests) await this.stopThread(guest.id)
         await removeWorktree(worktree, force, begun)
       } catch (error) {
         // Git refused before it touched anything: the checkout is in use as before.
@@ -7676,7 +7692,13 @@ export class Orchestrator {
         throw error
       }
       this.#store.forgetWorktree(threadId)
-      for (const guest of guests) this.#store.forgetWorktree(guest.id)
+      for (const guest of guests) {
+        // One the person may have started as a chat like any other stays in the list, to read.
+        // It keeps its path, so that it does not silently go on in the project's own folder.
+        if (this.#store.cameFromCheckoutProject(guest.id)) continue
+        await this.close(guest.id)
+        this.#store.forgetWorktree(guest.id)
+      }
     })
   }
 
@@ -7915,11 +7937,7 @@ export class Orchestrator {
     const panicGeneration = this.#panicGeneration
     const stored = this.#store.thread(threadId)
     if (!stored || stored.closedAt !== undefined) throw new Error(`no such thread: ${threadId}`)
-    if (stored.worktreePath && !existsSync(stored.worktreePath)) {
-      throw new Error(
-        'The private checkout for this chat is missing. Restore the checkout or start a new chat.',
-      )
-    }
+    this.#assertCheckoutWhole(stored)
 
     // Its sessions live in its account's folder, so a chat resumes only there.
     const accountHome = threadAccountHome(this.#accounts, stored)
