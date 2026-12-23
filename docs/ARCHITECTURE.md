@@ -693,6 +693,11 @@ attributes, or programs named `git`, so a command the app runs for itself trusts
 - A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
   `reset --hard`), because a conditional include can name other settings there.
 - A timeout ends git's whole process tree before the caller hears of it.
+- On Windows a git process now and then hangs at its start. A command that only reads is stopped
+  and started once more when it has said nothing for 20 seconds; one that may change something,
+  or that the user asked for, never runs twice.
+- A clone has no fixed limit, only one on how long git says nothing (`quietMs`): a large
+  repository takes as long as it takes.
 
 Commit, push and switching a branch are the user's own actions (`userAction`): there the
 repository's hooks, filters and settings apply as in a terminal. Agents and terminals keep their
