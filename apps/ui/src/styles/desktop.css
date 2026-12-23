@@ -5437,7 +5437,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-prs {
   --yl-pr-edge: var(--yl-edge);
-  --yl-pr-col: min(100% - 48px, 760px);
+  --yl-pr-col: min(100% - 68px, 740px);
   position: relative;
   width: 100%;
   height: 100%;
@@ -5475,7 +5475,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 6px;
   position: relative;
   height: 32px;
-  margin: 0 2px 20px 10px;
+  margin: 0 0 20px;
 }
 
 /* The pages' names are set in the face of the titles on New chat. */
@@ -5592,9 +5592,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__rows {
-  width: var(--yl-pr-col);
+  /* The page's name, its search, the groups' names and the rows' first signs stand on one edge: a
+     row's plate goes out past it on both sides. */
+  width: calc(var(--yl-pr-col) + 20px);
   margin: 0 auto;
-  padding: 16px 0 56px;
+  padding: 20px 0 56px;
   animation: yl-prs-rows 220ms ease-out backwards;
 }
 
@@ -5618,12 +5620,147 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__group + .yl-prs__group {
-  margin-top: 18px;
+  margin-top: 24px;
 }
 
-/* Its name begins where the titles under it do. */
 .yl-prs .yl-cgroup {
-  gap: 12px;
+  gap: 8px;
+  font: 500 13px / 16px var(--font-ui);
+}
+
+.yl-prs .yl-cgroup__count {
+  margin: 0;
+}
+
+/* What is asked of you is said as strongly as on the sidebar: in the same badge. */
+.yl-prs__group[data-group='review'] > .yl-cgroup {
+  margin-bottom: 6px;
+  color: var(--nd-text);
+}
+
+.yl-prs__group[data-group='review'] .yl-cgroup__count {
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: calc(9px * var(--th-round, 1));
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
+  font: 600 11.5px / 18px var(--font-ui);
+  text-align: center;
+}
+
+/* The next review (PullRequests.tsx, Lead). */
+.yl-prlead {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 124px;
+  margin-bottom: 8px;
+  padding: 20px 28px;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
+  text-align: left;
+  transition: background-color 160ms ease;
+}
+
+.yl-prlead:is(:hover, [data-on]) {
+  background: var(--th-action-hover, var(--yl-ink-hover));
+}
+
+.yl-prlead:focus-visible {
+  outline: 2px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.yl-prlead__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.yl-prlead__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font: 600 28px / 33px var(--font-display);
+  letter-spacing: -0.026em;
+  text-wrap: balance;
+}
+
+.yl-prlead__from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font: 400 14px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
+/* On the band everything has the band's one ink: its sign says how its checks went. */
+.yl-prlead .yl-pr__check,
+.yl-prlead .yl-pr__check > .nd-icon {
+  color: inherit;
+}
+
+.yl-prlead .yl-pr__check {
+  font: inherit;
+}
+
+.yl-prlead__act {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: var(--th-on-action, var(--yl-on-ink));
+  color: var(--th-action, var(--nd-text));
+  font: 560 15px / 1 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* A row, and the one thing it needs of you. */
+.yl-prow {
+  position: relative;
+}
+
+.yl-prow__act {
+  position: absolute;
+  top: calc(50% - 14px);
+  right: 10px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--th-fill, light-dark(#e5e7eb, rgb(255 255 255 / 9%)));
+  color: var(--nd-text);
+  font: 500 13px / 1 var(--font-ui);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.yl-prow:is(:hover, :focus-within) > .yl-prow__act {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.yl-prow__act:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.yl-prow[data-acts]:is(:hover, :focus-within) .yl-pr__size {
+  opacity: 0;
 }
 
 .yl-prs .yl-cgroup:disabled {
@@ -5754,6 +5891,22 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-pr__who {
+/* How its checks went stands on the title's line, the review's word under it where that word does. */
+.yl-pr__stand {
+  align-self: start;
+  justify-content: flex-start;
+  gap: 3px;
+  margin-top: 10px;
+}
+
+.yl-pr__stand > .yl-pr__word {
+  padding-left: 18px;
+}
+
+.yl-pr__stand > .yl-pr__word:first-child {
+  padding-top: 1px;
+}
+
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
@@ -5835,6 +5988,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 .yl-pr__ghost > span,
 .yl-prd__ghost > span {
   display: block;
+
+  .yl-prlead {
+    flex-wrap: wrap;
+    padding: 20px;
+  }
   height: 9px;
   border-radius: 5px;
   background: var(--yl-menu-hover);
