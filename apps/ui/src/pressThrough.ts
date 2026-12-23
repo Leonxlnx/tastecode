@@ -22,13 +22,22 @@ export function pressThrough(transition: Pick<ViewTransition, 'finished' | 'skip
       if (!target || target === root) return
       click.stopPropagation()
       target.closest<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true })
-      const { clientX, clientY, screenX, screenY, detail, button } = click
-      const { ctrlKey, shiftKey, altKey, metaKey } = click
       target.dispatchEvent(
         new MouseEvent('click', {
-          ...{ bubbles: true, cancelable: true, composed: true, view: window },
-          ...{ clientX, clientY, screenX, screenY, detail, button },
-          ...{ ctrlKey, shiftKey, altKey, metaKey },
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          clientX: click.clientX,
+          clientY: click.clientY,
+          screenX: click.screenX,
+          screenY: click.screenY,
+          detail: click.detail,
+          button: click.button,
+          ctrlKey: click.ctrlKey,
+          shiftKey: click.shiftKey,
+          altKey: click.altKey,
+          metaKey: click.metaKey,
         }),
       )
     }
