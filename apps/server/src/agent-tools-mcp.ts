@@ -114,7 +114,7 @@ const TOOLS = [
   {
     name: 'start_agent',
     description: [
-      'Start a sub-agent on a provider and model listed by list_agent_models. It works in the same checkout as you, with your access level, and cannot start sub-agents of its own. While your turn only plans, it only plans too.',
+      'Start a sub-agent on a provider and model listed by list_agent_models. It works in the same checkout as you, with your access level, and cannot start sub-agents of its own. In plan mode it only plans too.',
       'Without provider it runs on your own provider (and agent) with its default model.',
       `Use your own provider unless the user asks for another provider or model: when their message names one for a sub-agent, use it. Another provider is also allowed when list_agent_models says the user allows other providers and it fits the task better; otherwise ${PRODUCT_NAME} refuses the start.`,
       'It returns at once with an agent_id; call wait_for_agents to get its result. Give each sub-agent a complete, self-contained task, and do not give two agents (or yourself) overlapping files.',
