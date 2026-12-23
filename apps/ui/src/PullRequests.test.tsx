@@ -571,7 +571,7 @@ describe('the list, left showing', () => {
     pr.checks = [{ name: 'build', state: 'passing' }]
     await settle(MINUTE)
     expect(count('prs.list')).toBe(first + 1)
-    expect(row(pr)?.querySelector('[title="Checks pass"]')).toBeTruthy()
+    expect(row(pr)?.querySelector('[data-checks="passing"]')).toBeTruthy()
     await settle(4 * MINUTE)
     expect(count('prs.list')).toBe(first + 1)
     await settle(MINUTE)
