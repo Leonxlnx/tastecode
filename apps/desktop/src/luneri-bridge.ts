@@ -159,7 +159,9 @@ export function createLuneriBridge(): LuneriBridge {
     zoom: {
       get: () => webFrame.getZoomFactor(),
       set: (factor) => {
-        if (Number.isFinite(factor) && factor >= 0.25 && factor <= 5) webFrame.setZoomFactor(factor)
+        if (!Number.isFinite(factor) || factor < 0.25 || factor > 5) return
+        webFrame.setZoomFactor(factor)
+        ipcRenderer.send(C.zoom, factor)
       },
     },
   }

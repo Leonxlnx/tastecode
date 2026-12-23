@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { BrowserWindow } from 'electron'
 import {
   isAllowedLuneriSender,
   parseLuneriNote,
@@ -129,6 +130,7 @@ describe('registerLuneriIpc', () => {
       notify: vi.fn(),
       terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
+      followZoom: vi.fn(),
     }
     registerLuneriIpc(deps)
     const sender = { id: 1 }
@@ -193,5 +195,21 @@ describe('registerLuneriIpc', () => {
     const refused = setup(false)
     expect(await refused.call(LUNERI_CHANNELS.theme, 'dark')).toBe(false)
     expect(refused.deps.setTheme).not.toHaveBeenCalled()
+  })
+
+  it('moves the traffic lights only for an allowed sender and a zoom a page may set', () => {
+    const window = { id: 7 } as unknown as BrowserWindow
+    const allowed = setup(true)
+    allowed.deps.windowOf = () => window
+    allowed.call(LUNERI_CHANNELS.zoom, 1.5)
+    allowed.call(LUNERI_CHANNELS.zoom, Number.NaN)
+    allowed.call(LUNERI_CHANNELS.zoom, 40)
+    allowed.call(LUNERI_CHANNELS.zoom, '1.5')
+    expect(allowed.deps.followZoom).toHaveBeenCalledExactlyOnceWith(window, 1.5)
+
+    const refused = setup(false)
+    refused.deps.windowOf = () => window
+    refused.call(LUNERI_CHANNELS.zoom, 1.5)
+    expect(refused.deps.followZoom).not.toHaveBeenCalled()
   })
 })

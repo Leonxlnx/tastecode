@@ -24,6 +24,8 @@ export const LUNERI_CHANNELS = {
   command: 'luneri:command',
   /** A web address the page opens in a top tab of its own (a link's native menu). */
   openTab: 'luneri:openTab',
+  /** The zoom the page just applied, so the macOS traffic lights follow the top row. */
+  zoom: 'luneri:zoom',
 } as const
 
 /** The window message the page's host.ts waits for (apps/ui/src/host.ts). */

@@ -169,6 +169,7 @@ import {
   luneriTitleBarOptions,
   SIDE_CHAT_MIN_SIZE,
   sideChatBounds,
+  trafficLightsY,
 } from './luneri-window.js'
 
 // Whatever started the app may be gone long before it.
@@ -1448,6 +1449,7 @@ registerLuneriIpc({
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,
+  followZoom: placeTrafficLights,
 })
 
 // A theme change (the interface's choice, or the system's while it follows it) repaints the
@@ -1838,6 +1840,13 @@ function applyZoom(window: BrowserWindow, action: ZoomAction): void {
   const factor = nextZoomFactor(window.webContents.getZoomFactor(), action)
   window.webContents.setZoomFactor(factor)
   window.webContents.send('harness:zoomChanged', factor)
+}
+
+/** Keeps the macOS traffic lights on the middle line of the page's zoomed top row. */
+function placeTrafficLights(window: BrowserWindow, zoom: number): void {
+  if (process.platform !== 'darwin' || window.isDestroyed()) return
+  const at = window.getWindowButtonPosition()
+  if (at) window.setWindowButtonPosition({ x: at.x, y: trafficLightsY(zoom) })
 }
 
 async function openDiagnosticsDirectory(): Promise<boolean> {
