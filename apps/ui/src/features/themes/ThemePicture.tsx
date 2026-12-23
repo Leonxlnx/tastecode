@@ -128,6 +128,17 @@ export function WallpaperPicture({
   )
 }
 
+/**
+ * As many dots as it has on the screen: a browser makes a larger canvas small in one rough step, and
+ * thin lines come out as dots. It covers its frame, so the longer way counts.
+ */
+function sizeIn({ clientWidth, clientHeight }: HTMLElement): typeof SMALL {
+  const shape = SMALL.width / SMALL.height
+  const width = Math.max(clientWidth, clientHeight * shape) * devicePixelRatio
+  if (!(width > 0) || width > SMALL.width) return SMALL
+  return { width: Math.round(width), height: Math.round(width / shape) }
+}
+
 function Program({
   shown,
   theme,
@@ -145,12 +156,12 @@ function Program({
   const put = ({ picture }: Frame) => {
     const el = canvas.current
     if (!el) return
-    // A moving one comes as large as its page.
-    if (el.width !== SMALL.width) Object.assign(el, SMALL)
+    if (!('ready' in el.dataset)) Object.assign(el, sizeIn(el))
     const paint = el.getContext('2d')
     if (!paint) return
+    // A moving one comes as large as its page.
     paint.imageSmoothingQuality = 'high'
-    paint.drawImage(picture, 0, 0, SMALL.width, SMALL.height)
+    paint.drawImage(picture, 0, 0, el.width, el.height)
     el.dataset['ready'] = ''
   }
   // What is drawn is named by `shown`; the values themselves are new with every render.
