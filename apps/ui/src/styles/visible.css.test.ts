@@ -48,3 +48,16 @@ describe('the find bars', () => {
     expect(narrow).not.toContain('.yl-edfind__more')
   })
 })
+
+describe('a one-line code block', () => {
+  it('keeps the room for Copy outside the text that scrolls', () => {
+    expect(rule(code, '.yl-md__code[data-one] pre')).toMatch(/margin-right:/)
+    expect(rule(code, '.yl-md__code[data-one] pre')).toMatch(/padding:\s*9px 0 9px 15px/)
+  })
+
+  it('covers the line where Wrap and Download come over it', () => {
+    expect(rule(code, '.yl-md__code[data-one]:is(:hover, :focus-within) > .f-code-bar')).toMatch(
+      /background:\s*inherit/,
+    )
+  })
+})
