@@ -58,7 +58,7 @@ import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
 import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
-import { logoFor, nameOf, tightest, useAgents } from './agents'
+import { logoFor, shortNameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
   loadChoices,
@@ -323,7 +323,7 @@ export function Composer({
   const onAccount = accounts.find((one) => one.id === (account || runner?.active))
   const accountName = (id: string) => {
     const one = accounts.find((each) => each.id === id)
-    return one && runner ? nameOf(runner, one).replace(/@.*$/, '') : 'Account'
+    return one && runner ? shortNameOf(runner, one) : 'Account'
   }
   // The modes the model's agent can run (all of them where it doesn't say), and the level
   // of effort as the model names it (its own default for one it doesn't have).

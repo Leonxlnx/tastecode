@@ -241,6 +241,22 @@ export function nameOf(agent: Agent, account: AgentAccount) {
   return place > 1 ? `${plain} ${place}` : plain
 }
 
+/** An account's name where there is little room: an address goes without its "@…", unless
+    another signed-in account of the agent with another address would then read the same. A
+    name the user gave is never cut. */
+export function shortNameOf(agent: Agent, account: AgentAccount) {
+  const name = nameOf(agent, account)
+  if (account.label || !account.email) return name
+  const cut = (address: string) => address.replace(/@.*$/, '')
+  const short = cut(name)
+  const taken = agent.accounts.some((one) => {
+    if (one.id === account.id || !one.signedIn) return false
+    const other = nameOf(agent, one)
+    return other !== name && (one.label ? other : cut(other)).toLowerCase() === short.toLowerCase()
+  })
+  return taken ? name : short
+}
+
 /**
  * A limit's name as a sentence has it: "5-hour limit", "session limit", "weekly limit". The
  * server's labels differ by agent ("5 hours", "Session", "Weekly limit"), so one that has no

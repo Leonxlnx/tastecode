@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { AgentId, ChatInfo } from '@yolren/contracts'
-import { accountOf, logoFor, nameOf, resets, useAgents, useNow } from './agents'
+import { accountOf, logoFor, resets, shortNameOf, useAgents, useNow } from './agents'
 import { toneOf } from './logo-tones'
 import { sameSource } from './engine/core/sources'
 import { CloseIcon } from './pages/NavIcons'
@@ -83,9 +83,7 @@ export function StatusBand({
           data-tone={toneOf(logoFor(agent))}
           style={{ maskImage: logo, WebkitMaskImage: logo }}
         />
-        <span className="yl-top__name">
-          {on && agent ? nameOf(agent, on).replace(/@.*$/, '') : 'No account'}
-        </span>
+        <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
         {on?.plan && <span className="yl-top__plan">{on.plan}</span>}
       </span>
       {on?.limits.map((limit) => (

@@ -30,7 +30,15 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { chooseAccount, logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import {
+  chooseAccount,
+  logoFor,
+  resets,
+  shortNameOf,
+  tightest,
+  useAgents,
+  useNow,
+} from './agents'
 import { openLink } from './chat/store'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { faceOf, shownName, useMe } from './me'
@@ -87,7 +95,7 @@ export function ProfileMenu({
         key: `${agent.id}:${account.id}`,
         agent,
         account,
-        name: signedIn.length > 1 ? nameOf(agent, account).replace(/@.*$/, '') : agent.name,
+        name: signedIn.length > 1 ? shortNameOf(agent, account) : agent.name,
       }))
   })
   const [shown, setShown] = useState(open)
