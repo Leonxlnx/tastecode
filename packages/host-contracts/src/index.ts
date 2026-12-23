@@ -453,7 +453,8 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  | { text: string }
+  /** `passedOn`: another agent's words, or a log's, which you send on (TasteCode's). */
+  | { text: string; passedOn?: true }
   | { image: { name: string; mime: string; data: string; thumb?: string } }
   | { file: { name: string; path?: string; text?: string } }
 

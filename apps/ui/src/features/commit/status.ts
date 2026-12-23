@@ -14,6 +14,7 @@
  */
 import type { PullRequestCheck, RepoPullRequest } from '@yolren/contracts'
 import { useEffect, useRef } from 'react'
+import { fenced } from '../../engine/chat/fenced'
 import { host, request } from '../../host'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -105,12 +106,6 @@ export function statusOf(
 }
 
 /** A fence the text can't close early: longer than any run of backticks in it. */
-function fenced(text: string): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
-  const fence = '`'.repeat(Math.max(3, longest + 1))
-  return `${fence}\n${text}\n${fence}`
-}
-
 const quoted = (check: PullRequestCheck) =>
   check.workflow && check.workflow !== check.name
     ? `"${check.name}" (${check.workflow})`
