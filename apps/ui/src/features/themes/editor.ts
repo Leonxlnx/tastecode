@@ -218,6 +218,12 @@ export async function editTheme(theme: Theme): Promise<void> {
   if (!file) throw new Error('This theme’s file cannot be read.')
   await chooseTheme(theme.id, { show: true, smooth: true })
   end()
+  begin(theme, file)
+  show()
+}
+
+/** Opens a theme as its file has it. */
+function begin(theme: Theme, file: ThemeFile): Open {
   const saved = stepOf(theme, file, shownLook())
   open = {
     id: theme.id,
@@ -240,7 +246,7 @@ export async function editTheme(theme: Theme): Promise<void> {
     outside: false,
     off: onThemes(heard),
   }
-  show()
+  return open
 }
 
 /** A name nobody has yet: "My Pines", then "My Pines 2". */
