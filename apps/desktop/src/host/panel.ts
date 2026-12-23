@@ -190,10 +190,12 @@ function unread(error: unknown) {
   return { kind: 'missing' as const, size: 0, ...(why ? { why } : {}) }
 }
 
-export const readForView = (path: string) => readView(path).catch(unread)
+/** `since`: the time of the file the window has; it isn't read again while it still has that. */
+export const readForView = (path: string, since?: number) => readView(path, since).catch(unread)
 
-async function readView(path: string) {
+async function readView(path: string, since: number | undefined) {
   const { size, mtimeMs: mtime } = await stat(path)
+  if (mtime === since) return { kind: 'text' as const, size, mtime, unchanged: true as const }
   const mime = IMAGES[extname(path).toLowerCase()]
   if (mime && size <= IMAGE_CAP) {
     return { kind: 'image' as const, size, data: new Uint8Array(await readFile(path)), mime }

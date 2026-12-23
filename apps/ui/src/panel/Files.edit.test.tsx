@@ -25,8 +25,15 @@ const writeNow = (path: string, text: string, mtime?: number, encoding?: FileVie
   return { ok: true, mtime: clock }
 }
 
+/** The desktop is there: an agent can be asked from the editor. */
+const desktop = vi.hoisted(() => ({
+  engine: false,
+  available: false,
+  on: () => () => {},
+  send: () => {},
+}))
 vi.mock('../host', () => ({
-  host: { engine: false, available: false, on: () => () => {}, send: () => {} },
+  host: desktop,
   listFolder: async (dir: string) => ({
     entries: [...disk.keys()]
       .filter((path) => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/'))
@@ -44,25 +51,23 @@ vi.mock('../host', () => ({
     return answers.write ? answers.write(...asked) : writeNow(...asked)
   },
 }))
-const chat = { cwd: A }
+/** `items`: what the chat asked from the editor holds. */
+const chat = { cwd: A, items: [] as { kind: string; state: string }[] }
 const chatListeners = new Set<() => void>()
 vi.mock('../chat/store', async () => {
   const { useSyncExternalStore } = await import('react')
-  const useCwd = () =>
-    useSyncExternalStore(
-      (listener) => {
-        chatListeners.add(listener)
-        return () => chatListeners.delete(listener)
-      },
-      () => chat.cwd,
-    )
+  const listen = (listener: () => void) => {
+    chatListeners.add(listener)
+    return () => chatListeners.delete(listener)
+  }
+  const useCwd = () => useSyncExternalStore(listen, () => chat.cwd)
   return {
     useCurrentChat: () => 'c1',
     useSummary: (id: string | null) => {
       const cwd = useCwd()
       return id ? { id, cwd, title: 'A chat', state: 'idle' } : null
     },
-    useChat: () => ({ items: [] }),
+    useChat: () => ({ items: useSyncExternalStore(listen, () => chat.items) }),
     useChatInfo: () => null,
     sendMessage: () => 'c1',
     openChat: () => {},
@@ -121,6 +126,9 @@ const openFile = async (path: string) => {
 /** The chat on the card works in this folder now. */
 const turnTo = async (cwd: string) => {
   chat.cwd = cwd
+  await tell()
+}
+const tell = async () => {
   await act(async () => {
     for (const listener of chatListeners) listener()
   })
@@ -146,6 +154,8 @@ beforeEach(() => {
   written.length = 0
   delete answers.write
   chat.cwd = A
+  chat.items = []
+  desktop.available = false
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -365,5 +375,145 @@ describe('text typed in a file and not saved', () => {
     expect(fileDraftsIn(A)).toHaveLength(4)
     const stored = Object.keys(localStorage).filter((key) => key.startsWith('yolren.files.draft:'))
     expect(stored.length).toBeLessThan(4)
+  })
+})
+
+const MAC = /Mac/.test(navigator.platform)
+const saveKey = () =>
+  act(
+    async () =>
+      void editor().contentDOM.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 's',
+          code: 'KeyS',
+          bubbles: true,
+          cancelable: true,
+          ...(MAC ? { metaKey: true } : { ctrlKey: true }),
+        }),
+      ),
+  )
+
+it('saves one time after the other, never against itself', async () => {
+  const file = `${A}/notes.md`
+  put(file, 'one')
+  const release: (() => void)[] = []
+  answers.write = (...asked) =>
+    new Promise((resolve) => release.push(() => resolve(writeNow(...asked))))
+  await draw()
+  await openFile(file)
+  await type(' two')
+  await saveKey()
+  await saveKey()
+  await type(' three')
+  await saveKey()
+  expect(written).toHaveLength(1)
+  await act(async () => release.shift()!())
+  await settle()
+  expect(written).toHaveLength(2)
+  await act(async () => release.shift()!())
+  await settle()
+  expect(question()).toBe('')
+  expect(disk.get(file)?.text).toBe('one two three')
+  expect(edited()).toBe(false)
+  // Nothing was typed since: a second press has nothing to write after the first.
+  await type('!')
+  await saveKey()
+  await saveKey()
+  await act(async () => release.shift()!())
+  await settle()
+  expect(written).toHaveLength(3)
+})
+
+describe('an open file that is written elsewhere', () => {
+  const file = `${A}/notes.md`
+  beforeEach(() => put(file, 'one'))
+
+  it('shows it as it is now, without the window losing the focus', async () => {
+    await draw()
+    await openFile(file)
+    put(file, 'one\nand the agent’s line')
+    await settle(2500)
+    expect(words()).toBe('one\nand the agent’s line')
+    expect(edited()).toBe(false)
+    put(file, 'again')
+    await press(button('Refresh'))
+    expect(words()).toBe('again')
+  })
+
+  it('asks when something is typed in it, and replaces nothing', async () => {
+    await draw()
+    await openFile(file)
+    await type(' mine')
+    put(file, 'theirs')
+    await press(button('Refresh'))
+    expect(question()).toContain('Changed on disk')
+    expect(words()).toBe('one mine')
+  })
+})
+
+describe('a change an agent was asked for in the editor', () => {
+  const file = `${A}/notes.md`
+  beforeEach(() => {
+    desktop.available = true
+    put(file, 'one\ntwo')
+  })
+  const askFor = async () => {
+    await draw()
+    await openFile(file)
+    await press(button('Ask an agent to edit'))
+    const field = place.querySelector<HTMLTextAreaElement>('.yl-ask textarea')!
+    await act(async () => {
+      const proto = Object.getPrototypeOf(field) as object
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, 'Shout')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await settle()
+  }
+  /** The agent wrote the file, and its turn ends. */
+  const answered = async (text: string) => {
+    put(file, text)
+    chat.items = [{ kind: 'turn', state: 'done' }]
+    await tell()
+    await settle()
+  }
+  const card = () => place.querySelector('.yl-ask')?.textContent ?? ''
+
+  it('never replaces what was typed meanwhile', async () => {
+    await askFor()
+    await type(' mine')
+    await answered('ONE\ntwo')
+    expect(words()).toBe('one\ntwo mine')
+    expect(edited()).toBe(true)
+    expect(question()).toContain('Changed on disk')
+    await press(button('Undo'))
+    expect(card()).toContain('The file was changed since')
+    expect(disk.get(file)?.text).toBe('ONE\ntwo')
+  })
+
+  it('is put back by Undo while the file is as the agent left it', async () => {
+    await askFor()
+    await answered('ONE\ntwo')
+    expect(words()).toBe('ONE\ntwo')
+    await press(button('Undo'))
+    expect(card()).toContain('Put back as it was.')
+    expect(words()).toBe('one\ntwo')
+    expect(disk.get(file)?.text).toBe('one\ntwo')
+  })
+
+  it('stays when the file was edited and saved, or written elsewhere, after it', async () => {
+    await askFor()
+    await answered('ONE\ntwo')
+    put(file, 'ONE\ntwo\nelsewhere')
+    await press(button('Undo'))
+    expect(card()).toContain('The file was changed since')
+    expect(disk.get(file)?.text).toBe('ONE\ntwo\nelsewhere')
+    await press(button('Refresh'))
+    await type('\nmine')
+    await press(button('Save'))
+    await press(button('Undo'))
+    expect(disk.get(file)?.text).toBe('ONE\ntwo\nelsewhere\nmine')
   })
 })

@@ -243,8 +243,11 @@ function glideHeight(
 export type EditorAgent = {
   root: string
   save(): Promise<boolean>
-  reload(): Promise<string | null>
-  restore(text: string): Promise<boolean>
+  /** The file as the agent left it. It is in the editor now, unless something was typed there
+      meanwhile (`shown` false): then the user is asked. Null: it can't be read. */
+  reload(): Promise<{ text: string; shown: boolean } | null>
+  /** Puts back what was there before the agent, if the file is still as the agent left it. */
+  restore(before: string, left: string): Promise<'done' | 'changed' | 'failed'>
 }
 
 export type EditorHandle = {
@@ -1087,6 +1090,8 @@ function promptOf(file: string, where: string, said: string, lines: string) {
 type Ask = {
   text: string
   before: string
+  /** The file as the agent left it. */
+  after?: string
   state: 'working' | 'done' | 'same' | 'kept' | 'undone' | 'failed'
   reply?: string
   error?: string
@@ -1173,9 +1178,9 @@ function AskBox({
     void (agent?.reload() ?? Promise.resolve(null)).then((after) => {
       if (after === null)
         return settle({ state: 'failed', reply, error: 'Couldn’t read the file again.' })
-      if (after === ask.before) return settle({ state: 'same', reply })
-      onChanged(ask.before, after)
-      settle({ state: 'done', reply })
+      if (after.text === ask.before) return settle({ state: 'same', reply })
+      if (after.shown) onChanged(ask.before, after.text)
+      settle({ state: 'done', reply, after: after.text })
     })
   })
 
@@ -1254,14 +1259,15 @@ function AskBox({
   const undo = async (at: number) => {
     const ask = asks[at]
     if (!ask || !agent) return
-    const ok = await agent.restore(ask.before)
+    const put = await agent.restore(ask.before, ask.after ?? '')
+    if (put === 'changed') return setProblem('The file was changed since, so it stays as it is.')
     setAsks((all) =>
       all.map((one, i) =>
         i === at
           ? {
               ...one,
-              state: ok ? 'undone' : 'failed',
-              ...(ok ? {} : { error: 'Couldn’t put it back.' }),
+              state: put === 'done' ? 'undone' : 'failed',
+              ...(put === 'done' ? {} : { error: 'Couldn’t put it back.' }),
             }
           : one,
       ),

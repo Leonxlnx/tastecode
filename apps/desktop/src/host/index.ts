@@ -224,8 +224,8 @@ function serve(port: MessagePortMain): void {
         break
       }
       case 'fs.read': {
-        const { id, path } = message
-        void readForView(path).then((file) => send({ type: 'fs.file', id, path, ...file }))
+        const { id, path, since } = message
+        void readForView(path, since).then((file) => send({ type: 'fs.file', id, path, ...file }))
         break
       }
       case 'fs.write': {

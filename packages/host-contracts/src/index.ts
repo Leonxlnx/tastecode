@@ -78,7 +78,9 @@ export type ClientMessage =
   | { type: 'git.read'; id: string; path: string }
   | { type: 'fs.list'; id: string; path: string }
   | { type: 'fs.files'; id: string; path: string }
-  | { type: 'fs.read'; id: string; path: string }
+  /** `since`: the `mtime` of the file the window has; the answer is `unchanged`, with no text,
+      while the file still has it. */
+  | { type: 'fs.read'; id: string; path: string; since?: number }
   | {
       type: 'fs.write'
       id: string
@@ -274,6 +276,7 @@ export type HostMessage =
       /** With `missing`, for a file that is there but could not be read: another program holds
           it, this user may not read it, or the disk gave an error. */
       why?: 'locked' | 'denied' | 'failed'
+      unchanged?: true
       size: number
       text?: string
       truncated?: boolean

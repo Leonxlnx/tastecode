@@ -207,13 +207,17 @@ export async function listAllFiles(path: string): Promise<{ files: string[]; tru
 
 export type FileView = Omit<Extract<HostMessage, { type: 'fs.file' }>, 'type' | 'id'>
 
-export async function readFile(path: string): Promise<FileView> {
+/** `since`: only when the file is another than at that `mtime` (else `unchanged`, no text). */
+export async function readFile(path: string, since?: number): Promise<FileView> {
   if (!host.available) return { path, kind: 'missing', size: 0 }
   const {
     type: _type,
     id: _id,
     ...file
-  } = await request((id) => ({ type: 'fs.read', id, path }), 'fs.file')
+  } = await request(
+    (id) => ({ type: 'fs.read', id, path, ...(since === undefined ? {} : { since }) }),
+    'fs.file',
+  )
   return file
 }
 

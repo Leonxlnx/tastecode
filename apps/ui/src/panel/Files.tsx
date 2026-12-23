@@ -185,6 +185,9 @@ const UNREAD = {
   failed: 'The disk gave an error.',
 } as const
 
+/** How often an open file is looked at while it is in view. */
+const CHECK_MS = 2000
+
 /** Why a file can't have the name that was typed. */
 function nameProblem(name: string, error: string | undefined) {
   if (error === 'exists') return `“${name}” is already here.`
@@ -1020,7 +1023,16 @@ export function FilesPane({ active, paneId }: PaneProps) {
               <CollapseIcon />
             </Tool>
           </ToolFold>
-          <Tool label="Refresh" disabled={!root} onClick={() => setSpins((n) => n + 1)}>
+        </ToolFold>
+        <ToolFold shown={!!root}>
+          <Tool
+            label="Refresh"
+            disabled={!root}
+            onClick={() => {
+              setSpins((n) => n + 1)
+              if (viewing) viewer.current?.refresh()
+            }}
+          >
             <span className="yl-spin" key={spins} data-run={spins > 0 || undefined}>
               <RefreshIcon />
             </span>
@@ -1242,6 +1254,8 @@ type ViewerHandle = {
   /** What was typed and not saved is let go. */
   drop(): void
   focus(): void
+  /** Looks at the file on the disk again. */
+  refresh(): void
 }
 
 function Viewer({
@@ -1319,24 +1333,75 @@ function Viewer({
     return () => URL.revokeObjectURL(made)
   }, [view])
 
+  /** The save that runs, what it writes, and the one asked for meanwhile. */
+  const writing = useRef<Promise<boolean> | null>(null)
+  const wrote = useRef('')
+  const waiting = useRef<Promise<boolean> | null>(null)
+  /** Puts the file as it was just read into the editor, or asks when that would replace typing. */
+  const show = (fresh: FileView) => {
+    if (dirtyNow.current) {
+      setState((now) => (now === null || now === 'failed' ? 'changed' : now))
+      return false
+    }
+    editor.current?.load(fresh.text ?? '')
+    onDisk(fresh)
+    return true
+  }
+
+  const checking = useRef(false)
+  /** Looks whether the file was written elsewhere (an agent, another program) and shows it as it
+      is now; what is typed and not saved is never replaced without asking. */
+  const check = async () => {
+    if (checking.current || writing.current || state === 'changed') return
+    checking.current = true
+    const known = mtime.current
+    const fresh = await readFile(path, known)
+    checking.current = false
+    if (fresh.unchanged || fresh.kind !== 'text' || fresh.truncated) return
+    // Saved or read again meanwhile: that is the newer one.
+    if (fresh.mtime === known || mtime.current !== known || writing.current) return
+    show(fresh)
+  }
+  const checkNow = useRef(check)
+  useEffect(() => {
+    checkNow.current = check
+  })
+  // The chat beside it works on the same files, in the same window: no focus tells of that.
   useEffect(() => {
     if (!active || !editable) return
-    const check = async () => {
-      if (dirtyNow.current) return
-      const fresh = await readFile(path)
-      if (fresh.kind !== 'text' || fresh.truncated || fresh.mtime === mtime.current) return
-      if (dirtyNow.current) return
-      editor.current?.load(fresh.text ?? '')
-      onDisk(fresh)
+    const look = () => void checkNow.current()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) look()
+    }, CHECK_MS)
+    window.addEventListener('focus', look)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', look)
     }
-    window.addEventListener('focus', check)
-    return () => window.removeEventListener('focus', check)
   }, [active, editable, path])
 
-  const save = async (force = false, utf8 = false) => {
+  /** One save at a time: the next one goes by the time the first gives the file, or it would take
+      our own write for somebody else's. */
+  const save = (force = false, utf8 = false): Promise<boolean> => {
+    if (writing.current) {
+      waiting.current ??= writing.current.then((ok) => {
+        waiting.current = null
+        return ok && (editor.current?.text() === wrote.current || save())
+      })
+      return waiting.current
+    }
+    const run = write(force, utf8).finally(() => {
+      writing.current = null
+    })
+    writing.current = run
+    return run
+  }
+
+  const write = async (force: boolean, utf8: boolean) => {
     const handle = editor.current
     if (!handle || !editable) return false
     const now = handle.text()
+    wrote.current = now
     const written = utf8 ? undefined : encodingNow.current
     // A write that is cut off (a crash, a full disk) can leave half a file: the text stays kept.
     handle.keep()
@@ -1368,16 +1433,15 @@ function Viewer({
     reload: async () => {
       const fresh = await readFile(path)
       if (fresh.kind !== 'text' || fresh.truncated) return null
-      editor.current?.load(fresh.text ?? '')
-      onDisk(fresh)
-      return fresh.text ?? ''
+      return { text: fresh.text ?? '', shown: show(fresh) }
     },
-    restore: async (before) => {
-      const done = await writeFile(path, before, undefined, encodingNow.current)
-      if (!done.ok) return false
+    restore: async (before, left) => {
+      if (dirtyNow.current || editor.current?.text() !== left) return 'changed'
+      const done = await writeFile(path, before, mtime.current, encodingNow.current)
+      if (!done.ok) return done.error === 'changed' ? 'changed' : 'failed'
       onDisk({ mtime: done.mtime, encoding: encodingNow.current })
       editor.current?.load(before)
-      return true
+      return 'done'
     },
   }
 
@@ -1404,6 +1468,7 @@ function Viewer({
     edited: () => dirty,
     drop,
     focus: () => editor.current?.focus(),
+    refresh: () => (editable ? void check() : onRetry()),
   }))
 
   const lines = text ? (view.text ?? '').replace(/\n$/, '').split('\n').length : 0

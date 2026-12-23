@@ -26,7 +26,7 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
 const at = (name: string) => path.join(dir, name)
 const open = async (name: string) => {
   const view = await readForView(at(name))
-  if (view.kind !== 'text') throw new Error(`read as ${view.kind}`)
+  if (view.kind !== 'text' || 'unchanged' in view) throw new Error(`read as ${view.kind}`)
   return view
 }
 
@@ -94,6 +94,19 @@ describe('a UTF-8 file', () => {
       expect(view.text).toBe(start + '\u{1f600}'.repeat(99_999 + (start ? 0 : 1)))
     }
   })
+})
+
+it('reads a file again only when it is another than the one the window has', async () => {
+  await writeFile(at('a.md'), 'one')
+  const { mtime, ...view } = await open('a.md')
+  expect(view).toMatchObject({ text: 'one' })
+  expect(await readForView(at('a.md'), mtime)).toEqual({
+    kind: 'text',
+    size: 3,
+    mtime,
+    unchanged: true,
+  })
+  expect(await readForView(at('a.md'), mtime! - 1)).toMatchObject({ text: 'one' })
 })
 
 describe('a file that can’t be read', () => {
