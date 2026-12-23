@@ -134,6 +134,10 @@ const OPEN_EDGE = 0.4
 export const remains = (p: number, v: number) =>
   1 - smooth((p - OPEN_FROM - OPEN_EDGE * across(v) ** 3) / OPEN_OVER)
 
+/** How much of an open band the light that runs brings back where it passes: it goes out where the
+    band's last cells are, so none of it stands alone on the wallpaper. */
+export const wakes = (p: number) => 0.8 * (1 - smooth((p - 0.7) / 0.4))
+
 /** What a picture is made of, cell by cell: what stays the same while light runs along a band. */
 interface Cells {
   columns: number
@@ -198,7 +202,7 @@ function light(cells: Cells, band: PaintBand, colour: Uint32Array, head: number 
       reach *= 0.8
       const run = running(p, head) * (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 0.55)
       reach += (STEPS - 1 - reach) * run * RUN_SHARE
-      if (open) left = Math.max(left, run * 0.8)
+      if (open) left = Math.max(left, run * wakes(p))
     }
     // The cells whose turn comes first stay longest: they are the brighter ones.
     if (left < 1 && 1 - order[i]! >= left) continue
