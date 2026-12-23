@@ -135,7 +135,7 @@ function failureOf(message: ClientMessage): HostMessage | undefined {
     case 'mcp.list':
       return { type: 'mcp.list', cwd: message.cwd, servers: [], error: STOPPED }
     case 'prs.list':
-      return { type: 'prs.list', state: 'failed', prs: [], error: STOPPED }
+      return { type: 'prs.list', id: message.id, state: 'failed', prs: [], error: STOPPED }
     case 'prs.detail':
       return { type: 'prs.detail', id: message.id, error: STOPPED }
     default:

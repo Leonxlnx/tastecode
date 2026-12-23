@@ -12,19 +12,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Tool } from './tools'
 
-type Ran = { code: number | null; stdout: string; stderr: string }
-
-const { runGit, gitFile, tools } = vi.hoisted(() => ({
+const { runGit, gitFile } = vi.hoisted(() => ({
   runGit: vi.fn<typeof import('@harness/proc/git').runGit>(),
   gitFile: vi.fn<typeof import('@harness/proc/git').gitFile>(),
-  tools: {
-    locate: vi.fn<(name: string) => Promise<Tool | null>>(),
-    runTool: vi.fn<(tool: Tool, args: string[], options?: object) => Promise<Ran>>(),
-    startTool: vi.fn(),
-    stopTool: vi.fn(),
-  },
 }))
 
 vi.mock('@harness/proc/git', async (original) => ({
@@ -32,13 +23,11 @@ vi.mock('@harness/proc/git', async (original) => ({
   runGit,
   gitFile,
 }))
-vi.mock('./tools', () => tools)
 
 const git = await vi.importActual<typeof import('@harness/proc/git')>('@harness/proc/git')
 const { listAllFiles, readBranches, readChanges, readPatch, startRepository } =
   await import('./panel')
 const { cloneProject } = await import('./projects')
-const { checkoutPullRequest } = await import('./github')
 
 const project = path.resolve('/work/opened')
 const notARepository = new git.GitError('not a git repository', 128, 'fatal: not a git repository')
@@ -346,15 +335,4 @@ it('clones by the address and folder it was given', async () => {
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
-})
-
-it('hands gh the guards for the git it runs when checking out a pull request', async () => {
-  const gh = { file: path.resolve('/tools/gh.exe'), env: {}, shim: false }
-  tools.locate.mockResolvedValue(gh)
-  tools.runTool.mockResolvedValue({ code: 0, stdout: '', stderr: '' })
-  await expect(checkoutPullRequest(project, 'owner/repo', 7)).resolves.toBeNull()
-  expect(tools.runTool.mock.calls[0]![2]).toMatchObject({
-    cwd: project,
-    env: git.gitGuardEnvironment({}),
-  })
 })

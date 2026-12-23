@@ -30,6 +30,7 @@ export const PR_WORDS = {
   unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   read: 'GitHub didn’t answer.',
   act: 'That didn’t work.',
+  checkout: 'It couldn’t be checked out.',
   /** Something the window sent that isn't a pull request. */
   wrong: 'That isn’t a pull request.',
   /** A comment or a change request with nothing in it. */
@@ -223,6 +224,21 @@ export function createPrService(deps: { connection: Connection; emit: Emit }): {
     }
   }
 
+  async function checkout(id: string, cwd: unknown, repo: unknown, number: unknown) {
+    if (!isTarget(repo, number) || typeof cwd !== 'string' || !cwd)
+      return emit({ type: 'pr.done', id, ok: false, error: PR_WORDS.wrong })
+    try {
+      const { branch } = await request('pullRequests.checkout', {
+        path: cwd,
+        repository: repo,
+        number: number as number,
+      })
+      emit({ type: 'pr.done', id, ok: true, branch })
+    } catch (error) {
+      emit({ type: 'pr.done', id, ok: false, error: said(error, PR_WORDS.checkout) })
+    }
+  }
+
   return {
     handle(message) {
       switch (message.type) {
@@ -230,6 +246,8 @@ export function createPrService(deps: { connection: Connection; emit: Emit }): {
           return void read(String(message.id), message.repo, message.number, message.fresh === true)
         case 'pr.act':
           return void act(String(message.id), message.repo, message.number, message.action)
+        case 'pr.checkout':
+          return void checkout(String(message.id), message.cwd, message.repo, message.number)
         case 'pr.options':
           return void choices(String(message.id), message.repo)
       }

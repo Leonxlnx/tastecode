@@ -52,6 +52,7 @@ import {
 import { PullRequestIcon } from '../pages/NavIcons'
 import {
   branchFrom,
+  goalOf,
   onDefaultBranch,
   shipSummary,
   SHIP_WORDS,
@@ -185,7 +186,8 @@ export function CommitBox({
   useEffect(() => {
     if (!active || !host.engine) return
     let live = true
-    const again = readFresh.delete(path)
+    // A Ship form that is up already, from before a restart, says where it goes too.
+    const again = readFresh.delete(path) || (state === null && ship !== null)
     void ask(
       (id) => ({ type: 'repo.read', id, ...place, ...(again ? { fresh: true } : {}) }),
       'repo.state',
@@ -334,6 +336,7 @@ export function CommitBox({
         ...place,
         ...input,
         ...(create.base ? { base: create.base } : {}),
+        ...(state?.into ? { repo: state.into.repo } : {}),
       }),
       'repo.opened',
     )
@@ -501,7 +504,7 @@ export function CommitBox({
         <PullRequestForm
           key="pr"
           branch={create.branch}
-          base={create.base}
+          into={goalOf(state, create.base)}
           text={form}
           onText={(change) => {
             const now = footOf(path).form
@@ -565,7 +568,7 @@ export function CommitBox({
                   className="f-commit-btn yl-hov yl-tipped"
                   aria-label={SHIP_WORDS.shipHint}
                   disabled={busy !== null || running}
-                  onClick={() =>
+                  onClick={() => {
                     setFoot(path, {
                       error: null,
                       done: null,
@@ -575,7 +578,11 @@ export function CommitBox({
                         draft: false,
                       },
                     })
-                  }
+                    // The form says where the pull request goes: the server finds that out now
+                    // if it hasn't yet.
+                    readFresh.add(path)
+                    setReads((n) => n + 1)
+                  }}
                 >
                   {SHIP_WORDS.ship}
                   <Tip label={SHIP_WORDS.shipHint} above end />
@@ -785,7 +792,7 @@ function Busyable({ busy, children }: { busy: boolean; children: ReactNode }) {
 /** A pull request from the pushed branch: a title, what it's about, draft or not. */
 function PullRequestForm({
   branch,
-  base,
+  into,
   text: { title, body, draft },
   onText,
   busy,
@@ -794,7 +801,7 @@ function PullRequestForm({
   onCancel,
 }: {
   branch: string
-  base: string | undefined
+  into: string | undefined
   text: PullRequestText
   onText: (change: Partial<PullRequestText>) => void
   busy: boolean
@@ -830,10 +837,10 @@ function PullRequestForm({
       <div className="f-commit-route">
         <PullRequestIcon size={14} />
         <code>{branch}</code>
-        {base && (
+        {into && (
           <>
             <span>{COMMIT_WORDS.into}</span>
-            <code>{base}</code>
+            <code>{into}</code>
           </>
         )}
       </div>

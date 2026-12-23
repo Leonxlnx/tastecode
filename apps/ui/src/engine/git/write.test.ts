@@ -160,6 +160,28 @@ describe('stateOf: what the branch can do next', () => {
     expect(stateOf(checkout({ ahead: 1 })).create).toBeUndefined()
     expect(stateOf(checkout({ branch: 'main', upstream: 'origin/main' })).create).toBeUndefined()
     expect(stateOf(checkout({ upstream: 'fork/feature' })).create).toBeUndefined()
+    // A fork's checked out branch belongs to a pull request that is there.
+    expect(stateOf(checkout({ upstream: 'mara:feature' })).create).toBeUndefined()
+  })
+
+  it('opens a fork’s where it was forked from', () => {
+    const fork = checkout({ target: { repository: 'org/app', defaultBranch: 'next' } })
+    expect(stateOf(fork)).toMatchObject({
+      defaultBranch: 'main',
+      create: { branch: 'feature', base: 'next' },
+      into: { repo: 'org/app', base: 'next' },
+    })
+    // Its default branch isn't known: never the fork's own in its place.
+    const unsure = stateOf(checkout({ target: { repository: 'org/app' } }))
+    expect(unsure.create).toEqual({ branch: 'feature' })
+    expect(unsure.into).toEqual({ repo: 'org/app' })
+  })
+
+  it('pushes to a checked out pull request’s own branch', () => {
+    expect(stateOf(checkout({ upstream: 'mara:feature', ahead: 2 })).push).toEqual({
+      ahead: 2,
+      upstream: 'mara:feature',
+    })
   })
 
   it('without gh, or signed out, pushes but opens no pull request', () => {
@@ -431,6 +453,21 @@ describe('the repo.* messages against the server', () => {
     expect(await ask({ type: 'repo.pr', id: 'o2', path: 'E:/work/app', ...input })).toMatchObject({
       error: 'feature already has an open pull request into main.',
     })
+  })
+
+  it('names the repository the form showed for a fork’s pull request', async () => {
+    const { ask, calls } = engine({
+      'pullRequests.create': () => ({
+        repository: 'org/app',
+        number: 12,
+        url: 'https://github.com/org/app/pull/12',
+      }),
+    })
+    const input = { title: 'Add the thing', body: 'Why', draft: false, base: 'next' }
+    await ask({ type: 'repo.pr', id: 'o1', path: 'E:/work/app', ...input, repo: 'org/app' })
+    expect(calls('pullRequests.create')).toEqual([
+      { projectPath: 'E:/work/app', ...input, repository: 'org/app' },
+    ])
   })
 
   it('drafts a message with the background model', async () => {

@@ -219,8 +219,7 @@ export type ClientMessage =
       name: string
       description: string
     }
-  | { type: 'prs.list'; folders: string[] }
-  | { type: 'prs.checkout'; id: string; cwd: string; repo: string; number: number }
+  | { type: 'prs.list'; id: string; folders: string[] }
   | { type: 'prs.detail'; id: string; repo: string; number: number }
   | { type: 'github.status' }
   | { type: 'github.signin' }
@@ -346,13 +345,20 @@ export type HostMessage =
   | { type: 'skills.created'; id: string; path?: string; error?: string }
   | {
       type: 'prs.list'
+      id: string
       state: 'ok' | 'no-gh' | 'signed-out' | 'failed'
       prs: PullRequest[]
       login?: string
       error?: string
     }
-  | { type: 'prs.done'; id: string; ok: boolean; error?: string }
-  | { type: 'prs.detail'; id: string; detail?: PullRequestDetail; error?: string }
+  /** `row`: the pull request itself, as `prs.list` has it (without its `folder`). */
+  | {
+      type: 'prs.detail'
+      id: string
+      detail?: PullRequestDetail
+      row?: PullRequest
+      error?: string
+    }
   | ({ type: 'github.status' } & GitHubStatus)
   | {
       type: 'github.signin'
@@ -601,7 +607,12 @@ export type PullRequestDetail = {
   }[]
   labels: string[]
   mergeable: 'yes' | 'conflicts' | 'unknown'
+  /** The first hundred of them, those that need a look first. */
   checks: PullRequestCheck[]
+  /** How many there are. */
+  checksTotal: number
+  /** What all of them come to, as GitHub folds them; '' when there are none. */
+  rollup: PullRequest['checks']
   reviews: {
     who: string
     avatar?: string

@@ -20,6 +20,8 @@ export type ShipPlan = {
   branch?: string
   message: string
   draft: boolean
+  /** Where the form said the pull request goes, when that isn't the folder's own repository. */
+  into?: RepoState['into']
 }
 
 /** Why the chain ended early without anything failing. */
@@ -100,6 +102,11 @@ export function onDefaultBranch(
   if (state?.github === 'no-github') return USUAL_DEFAULTS.includes(branch) ? branch : undefined
   return branch
 }
+
+/** Where a pull request goes, in words: the branch, and the repository too when the folder's own
+    is a fork of it. */
+export const goalOf = (state: Pick<RepoState, 'into'> | null, base: string | undefined) =>
+  state?.into ? [state.into.repo, state.into.base].filter(Boolean).join(':') : base
 
 /** A branch name from a chat's title: lower case, words joined by dashes, at most 48 letters,
     nothing git refuses in a name. An empty title gives `ship`. */
@@ -195,7 +202,8 @@ export async function ship(
     if (read.error) return { ...result, failed: { step: 'pr', error: read.error } }
     return { ...result, stopped: 'not-ready' }
   }
-  const create = state.create
+  // What the form said, not what this read says: the server refuses to open it anywhere else.
+  const base = plan.into ? plan.into.base : state.create.base
   const { title, body } = pullRequestOf(plan.message)
   const opened = await ask(
     (id) => ({
@@ -205,14 +213,15 @@ export async function ship(
       title,
       body,
       draft: plan.draft,
-      ...(create.base ? { base: create.base } : {}),
+      ...(base ? { base } : {}),
+      ...(plan.into ? { repo: plan.into.repo } : {}),
     }),
     'repo.opened',
   )
   if (opened.error || !opened.pr)
     return { ...result, failed: { step: 'pr', error: opened.error ?? SHIP_WORDS.fallback } }
   result.done.push('pr')
-  return { ...result, pr: opened.pr, ...(create.base ? { base: create.base } : {}) }
+  return { ...result, pr: opened.pr, ...(base ? { base } : {}) }
 }
 
 /** A commit message as a pull request: its first line the title, the rest the body. */

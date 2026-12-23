@@ -5903,6 +5903,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   position: absolute;
   inset: 0;
   overflow-y: auto;
+  outline: none;
   background: var(--nd-main-bg);
   opacity: 0;
   translate: 48px 0;

@@ -292,6 +292,38 @@ describe('pr.read', () => {
   })
 })
 
+describe('pr.checkout', () => {
+  const ask = {
+    type: 'pr.checkout',
+    id: 'h',
+    cwd: '/work/app',
+    repo: 'owner/app',
+    number: 12,
+  } as const
+
+  it('has the server put it into the folder, and names the branch it is on', async () => {
+    const { service, answered, asked } = engine({
+      'pullRequests.checkout': () => ({ branch: 'mara/main' }),
+    })
+    service.handle(ask)
+    expect(await answered()).toEqual([{ type: 'pr.done', id: 'h', ok: true, branch: 'mara/main' }])
+    expect(asked('pullRequests.checkout')).toEqual([
+      { path: '/work/app', repository: 'owner/app', number: 12 },
+    ])
+  })
+
+  it('says why it could not, as the server words it', async () => {
+    const why = 'Chats are still working in this folder.'
+    const { service, answered } = engine({
+      'pullRequests.checkout': () => {
+        throw new Error(why)
+      },
+    })
+    service.handle(ask)
+    expect(await answered()).toEqual([{ type: 'pr.done', id: 'h', ok: false, error: why }])
+  })
+})
+
 describe('pr.act', () => {
   it('merges through the server and passes its words on', async () => {
     const { service, answered, asked } = engine({
