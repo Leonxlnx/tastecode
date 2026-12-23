@@ -1,10 +1,10 @@
 import type { BuiltInSource } from './source.js'
 
 const WALLPAPER = {
-  program: 'tide.glsl',
+  program: 'sea.glsl',
   sliders: {
-    light: { label: 'First light', min: 0, max: 1, step: 0.05, value: 0.6 },
-    tide: { label: 'Tide', min: 0, max: 1, step: 0.05, value: 0.5 },
+    light: { label: 'Sun glow', min: 0, max: 1, step: 0.05, value: 0.7 },
+    tide: { label: 'Waves', min: 0, max: 1, step: 0.05, value: 0.5 },
   },
 }
 
@@ -14,64 +14,78 @@ export const DAYBREAK: BuiltInSource = {
     look: 'both',
     corners: 1.4,
     dark: {
-      base: '#101c29',
-      text: '#dbe7f1',
-      accent: '#f3b58d',
-      wallpaper: { ...WALLPAPER, still: '#101c29', shade: 40 },
+      base: '#0f1e2e',
+      text: '#dde9f3',
+      accent: '#ffb98a',
+      colors: { sidebar: '#081522', selected: '#1c3a55', bubble: '#1f425f', tray: '#152738' },
+      wallpaper: { ...WALLPAPER, still: '#0f1e2e', shade: 34 },
     },
     light: {
-      base: '#f1f6fa',
-      text: '#13212d',
-      accent: '#b9532a',
-      wallpaper: { ...WALLPAPER, still: '#f1f6fa', shade: 34 },
+      base: '#f2f8fd',
+      text: '#12222f',
+      accent: '#b24a18',
+      colors: {
+        sidebar: '#cfe4f3',
+        card: '#ffffff',
+        prompt: '#ffffff',
+        selected: '#ffcaab',
+        bubble: '#ffddc5',
+        tray: '#dfecf6',
+      },
+      wallpaper: { ...WALLPAPER, still: '#f2f8fd', shade: 34 },
     },
   },
-  program: `// The sea just before the sun: a thin warm line far out, and the tide coming in under it.
-vec3 sky(vec2 p, float up, float t) {
-  // On a light page the sun is up: the same sky, pale all the way.
-  vec3 night = dark ? base * 0.78 : base;
-  vec3 cold = dark ? vec3(0.36, 0.56, 0.73) : mix(base, vec3(0.45, 0.66, 0.80), 0.72);
-  float near = exp(-pow((p.x - 0.46) * 1.15, 2.0));
-  vec3 colour = mix(night, cold, 0.74 * exp(-up * 3.6));
-  colour = mix(colour, mix(cold, accent, 0.62), light * near * 0.62 * exp(-up * 9.0));
-  colour = mix(colour, mix(accent, vec3(1.0, 0.92, 0.80), 0.35), light * near * exp(-up * 34.0));
-  // Long flat clouds, dark above and warm along their lower edge.
-  vec2 at = vec2(p.x * 0.75 + t * 0.004, up * 12.0 + 4.0);
-  float bank = fbm(at);
-  float under = fbm(at - vec2(0.0, 0.16));
-  float room = smoothstep(0.70, 0.12, up) * smoothstep(0.015, 0.06, up);
-  float cloud = smoothstep(0.50, 0.62, bank) * room;
-  colour = mix(colour, mix(night, cold, (dark ? 0.30 : 0.62) * exp(-up * 2.0)), cloud * 0.85);
-  float rim = clamp((bank - under) * 7.0, 0.0, 1.0) * smoothstep(0.47, 0.55, bank) * room;
-  return mix(colour, mix(cold, accent, near * light), rim * 0.75 * exp(-up * 4.5));
+  program: `// The sea as the sun comes up: one light on the horizon, and its path on the water under it.
+const float LINE = 0.300;
+const float SUN = 0.735;
+
+vec3 sky(float x, float up, float t) {
+  vec3 high = dark ? base * vec3(0.72, 0.78, 0.86) : mix(base, vec3(0.66, 0.82, 0.94), 0.55);
+  vec3 cold = dark ? vec3(0.20, 0.38, 0.54) : vec3(0.78, 0.90, 0.97);
+  vec3 warm = dark ? vec3(0.98, 0.66, 0.46) : vec3(1.0, 0.80, 0.665);
+  float side = (x - SUN) * size.x / size.y;
+  vec3 colour = mix(high, cold, exp(-up * 4.2));
+  // The brightest place is the horizon itself; the glow stands on it like a low dome.
+  float band = exp(-up * 15.0) * (0.42 + 0.58 * exp(-side * side * 1.6));
+  float dome = exp(-(side * side * 2.4 + up * up * 16.0));
+  colour = mix(colour, warm, light * clamp((dark ? 0.62 : 0.85) * band + (dark ? 0.46 : 0.60) * dome, 0.0, 0.95));
+  // A few long clouds, lit from below.
+  vec2 at = vec2(x * 1.9 + t * 0.0016, up * 15.0);
+  float bank = fbm(at + 3.0) * smoothstep(0.03, 0.12, up) * smoothstep(0.52, 0.20, up);
+  float cloud = smoothstep(0.50, 0.70, bank);
+  colour = mix(colour, mix(high, cold, dark ? 0.25 : 0.0), cloud * (dark ? 0.55 : 0.45));
+  colour = mix(colour, warm, light * smoothstep(0.44, 0.54, bank) * (1.0 - cloud) * exp(-up * 7.0) * exp(-side * side * 1.2) * 0.5);
+  float disc = length(vec2(side, up - 0.004));
+  colour = mix(colour, warm, light * exp(-disc * 26.0) * 0.7);
+  return mix(colour, mix(warm, vec3(1.0, 0.97, 0.90), 0.75), smoothstep(0.0185, 0.0150, disc));
 }
 
 vec3 paint(vec2 uv, vec2 px, float t) {
-  vec2 p = vec2((uv.x - 0.5) * size.x / size.y, uv.y);
-  float line = 0.285;
-  vec3 colour;
-  if (uv.y > line) {
-    colour = sky(p, uv.y - line, t);
-  } else {
-    float down = line - uv.y;
-    float far = 1.0 / (down + 0.022);
-    float run = t * tide;
-    vec2 sea = vec2(p.x * far, far * 3.0);
-    float swell = noise(vec2(sea.x * 0.55 + run * 0.10, sea.y * 0.9 + run * 0.55));
-    float chop = noise(vec2(sea.x * 1.7 - run * 0.20, sea.y * 2.3 + run * 0.95));
-    float fine = noise(vec2(sea.x * 4.6 + run * 0.15, sea.y * 5.2 + run * 1.7));
-    float wave = swell * 0.40 + chop * 0.36 + fine * 0.24;
-    vec3 deep = dark ? base * 0.55 : mix(base, vec3(0.30, 0.50, 0.63), 0.62);
-    colour = mix(deep, sky(p, down * 0.9 + 0.03, t), mix(0.72, 0.38, down / line));
-    colour *= mix(dark ? 0.74 : 0.90, dark ? 1.10 : 1.05, smoothstep(0.35, 0.68, wave));
-    float path = exp(-pow((p.x - 0.46) / (0.035 + down * 0.95), 2.0));
-    float glint = smoothstep(0.545, 0.60, wave) * path * light;
-    float cool = smoothstep(0.60, 0.68, wave) * (1.0 - path);
-    colour = mix(colour, dark ? vec3(0.42, 0.61, 0.76) : base, cool * 0.34 * mix(1.0, 0.35, down / line));
-    colour = mix(colour, mix(accent, vec3(1.0, 0.92, 0.80), 0.30), glint * mix(0.95, 0.55, down / line));
-    colour = mix(colour, dark ? base * 0.6 : deep, smoothstep(0.004, 0.0, down) * 0.45);
-  }
-  return colour + (hash(px) - 0.5) / 180.0;
+  if (uv.y > LINE) return sky(uv.x, uv.y - LINE, t);
+  float down = LINE - uv.y;
+  float wide = size.x / size.y;
+  float side = (uv.x - SUN) * wide;
+  float far = 1.0 / (down + 0.018);
+  float run = t * tide;
+  vec2 sea = vec2(side * far, far * 3.2);
+  float swell = noise(vec2(sea.x * 0.42 + run * 0.08, sea.y * 1.0 + run * 0.50));
+  float chop = noise(vec2(sea.x * 1.5 - run * 0.16, sea.y * 2.9 + run * 0.95));
+  float fine = noise(vec2(sea.x * 4.4 + run * 0.14, sea.y * 7.5 + run * 1.8));
+  float finest = noise(vec2(sea.x * 10.0 - run * 0.2, sea.y * 17.0 + run * 2.6));
+  float close = down / LINE;
+  float wave = swell * 0.34 + chop * 0.30 + mix(fine * 0.36, fine * 0.20 + finest * 0.16, close);
+  vec3 deep = dark ? base * vec3(0.50, 0.58, 0.66) : mix(base, vec3(0.42, 0.63, 0.78), 0.66);
+  vec3 above = sky(uv.x, down * 0.75 + 0.012, t);
+  vec3 colour = mix(deep, above, mix(0.80, 0.26, smoothstep(0.0, 0.85, close)));
+  // Quieter towards the bottom edge, where the waves are large.
+  float loud = mix(1.0, 0.40, smoothstep(0.10, 1.0, close));
+  colour *= 1.0 + (dark ? 0.34 : 0.10) * loud * (smoothstep(0.34, 0.66, wave) - 0.55);
+  float path = exp(-pow(side / (0.030 + down * 0.62), 2.0));
+  float glint = smoothstep(0.50, 0.60, wave + 0.10 * path - 0.06 * close);
+  vec3 gold = dark ? vec3(1.0, 0.76, 0.55) : vec3(1.0, 0.86, 0.74);
+  colour = mix(colour, gold, light * path * glint * mix(0.95, 0.50, close));
+  colour = mix(colour, gold, light * exp(-down * 90.0) * (0.25 + 0.55 * exp(-side * side * 2.0)));
+  return colour;
 }
 `,
 }

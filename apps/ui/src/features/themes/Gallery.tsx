@@ -113,7 +113,7 @@ export function Gallery() {
             key={theme.id}
             theme={theme}
             look={pictureLook(theme, shown)}
-            on={theme.id === (theme.sides[shown] ? selection[shown] : undefined)}
+            on={theme.id === current.id}
             waits={waits(theme.id)}
             onUse={() => run(() => chooseTheme(theme.id, { show: true, smooth: true }))}
             onEdit={() => run(() => editTheme(theme))}

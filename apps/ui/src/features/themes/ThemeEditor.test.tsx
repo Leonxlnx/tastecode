@@ -122,10 +122,10 @@ describe('the editor', () => {
 
   it('puts another wallpaper under it, with that one’s sliders', async () => {
     const app = await open()
-    await press(button('Sand'))
+    await press(button('Dahlia'))
     const wallpaper = app.editorView()!.theme.sides.dark?.wallpaper
-    expect(wallpaper).toMatchObject({ kind: 'program', program: 'sand.glsl' })
-    expect(button('Sand').getAttribute('aria-pressed')).toBe('true')
+    expect(wallpaper).toMatchObject({ kind: 'program', program: 'dahlia.glsl' })
+    expect(button('Dahlia').getAttribute('aria-pressed')).toBe('true')
     if (wallpaper?.kind !== 'program') throw new Error('no program')
     for (const { label } of wallpaper.sliders) expect(field(label), label).toBeTruthy()
     await press(button('Plain'))

@@ -79,7 +79,7 @@ describe('the gallery', () => {
       'Pines',
       'Pixel',
       'Daybreak',
-      'Sand',
+      'Dahlia',
       'High contrast',
     ])
     expect(tile('Syntax').getAttribute('aria-pressed')).toBe('true')

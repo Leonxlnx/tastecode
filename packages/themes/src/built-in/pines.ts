@@ -1,10 +1,10 @@
 import type { BuiltInSource } from './source.js'
 
 const WALLPAPER = {
-  program: 'pines.glsl',
+  program: 'crowns.glsl',
   sliders: {
-    mist: { label: 'Mist', min: 0, max: 1, step: 0.05, value: 0.6 },
-    wind: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.35 },
+    mist: { label: 'Fog', min: 0, max: 1, step: 0.05, value: 0.5 },
+    wind: { label: 'Wind', min: 0, max: 1, step: 0.05, value: 0.4 },
   },
 }
 
@@ -14,66 +14,80 @@ export const PINES: BuiltInSource = {
     look: 'both',
     corners: 1,
     dark: {
-      base: '#0c1713',
-      text: '#dde8df',
-      accent: '#cfe08a',
-      wallpaper: { ...WALLPAPER, still: '#0c1713', shade: 34 },
+      base: '#0d1a14',
+      text: '#dfeae1',
+      accent: '#c8e07a',
+      colors: { sidebar: '#07120d', selected: '#223619', bubble: '#26401f', tray: '#12221a' },
+      wallpaper: { ...WALLPAPER, still: '#0d1a14', shade: 34 },
     },
     light: {
-      base: '#f3f7f3',
-      text: '#16221c',
-      accent: '#2c6a4c',
-      wallpaper: { ...WALLPAPER, still: '#f3f7f3', shade: 30 },
+      base: '#f4faf5',
+      text: '#14231b',
+      accent: '#1f6b45',
+      colors: {
+        sidebar: '#d5e8da',
+        card: '#ffffff',
+        prompt: '#ffffff',
+        selected: '#b9d9c3',
+        bubble: '#cfe9d6',
+        tray: '#e1efe4',
+      },
+      wallpaper: { ...WALLPAPER, still: '#f4faf5', shade: 34 },
     },
   },
-  program: `// Mist moving between the slopes of a forest, the far ones pale and the near ones dark.
-float slope(float x, float n) {
-  return noise(vec2(x * 1.1 + n * 17.3, n)) * 0.7 + noise(vec2(x * 3.1 + n * 5.7, n + 40.0)) * 0.3;
-}
-
-// 1 inside the wood of one slope, whose trees stand on its line.
-float wood(vec2 p, float n, float foot, float rise, float wide, float tall) {
-  float in_ = smoothstep(0.004, -0.004, p.y - foot - rise * slope(p.x, n) - tall * 0.25);
-  float cell = floor(p.x / wide);
-  for (int i = 0; i < 3; i++) {
-    float c = cell + float(i) - 1.0;
-    float r = hash(vec2(c, n + 7.0));
-    float at = (c + 0.5 + 0.7 * (hash(vec2(c, n + 3.0)) - 0.5)) * wide;
-    float top = foot + rise * slope(at, n) + tall * (0.55 + 0.6 * r);
-    float below = (top - p.y) / tall;
-    float bough = 0.62 + 0.38 * fract(below * (7.0 + 3.0 * r) + r);
-    float half_ = wide * (0.02 + 0.62 * below) * bough;
-    float edge = (half_ - abs(p.x - at)) / 0.0012;
-    in_ = max(in_, clamp(edge, 0.0, 1.0) * step(0.0, below));
+  program: `// Lying on the forest floor and looking up: the trees run together overhead and leave the sky open.
+// 1 inside the crowns of one ring of trees; q is the point as seen from the opening's middle.
+float crowns(vec2 q, float n, float many, float reach, float t) {
+  float r = length(q);
+  float turn = atan(q.y, q.x) / 6.2832 * many;
+  float cell = floor(turn);
+  float in_ = 0.0;
+  for (int i = 0; i < 5; i++) {
+    float c = cell + float(i) - 2.0;
+    float id = mod(c, many);
+    float a = hash(vec2(id, n + 1.0));
+    float b = hash(vec2(id, n + 5.0));
+    // Some stand far back, and some places stay empty.
+    float out_ = r - reach * (0.74 + 0.80 * a * a) - 0.9 * step(0.88, hash(vec2(id, n + 9.0)));
+    if (out_ <= 0.0) continue;
+    float sway = wind * 0.06 * sin(t * (0.35 + 0.2 * b) + c * 2.1) * exp(-out_ * 1.4);
+    float side = (turn - c - 0.5 - 0.8 * (b - 0.5) - sway) / many * 6.2832 * r;
+    // Boughs in many tiers, longer the lower they sit; each droops a little and ends in needles.
+    float tier = (pow(out_, 0.78) - 0.16 * abs(side)) * (30.0 + 16.0 * b) + (side > 0.0 ? 0.45 : 0.0);
+    float own = hash(vec2(floor(tier), id + (side > 0.0 ? 31.0 : 0.0)));
+    float wide = (0.0035 + (0.090 + 0.075 * a) * pow(out_, 0.92)) * mix(0.50, 1.0, fract(tier)) * (0.74 + 0.40 * own);
+    wide += (0.0015 + 0.022 * out_) * (noise(vec2(out_ * 210.0, side * 60.0 + id)) - 0.5);
+    in_ = max(in_, smoothstep(0.0012 + 0.004 * out_, -0.0012, abs(side) - wide));
   }
   return in_;
 }
 
 vec3 paint(vec2 uv, vec2 px, float t) {
-  vec2 p = vec2(uv.x * size.x / size.y, uv.y);
-  // By day the mist is the light part, and only the nearest trees stand dark in it.
-  vec3 pale = dark ? vec3(0.50, 0.66, 0.57) : vec3(0.58, 0.72, 0.66);
-  vec3 deep = dark ? base * 0.36 : mix(base, vec3(0.14, 0.27, 0.22), 0.66);
-  vec3 far = mix(base, pale, dark ? 0.30 : 0.50);
-  float up = smoothstep(0.25, 1.0, uv.y);
-  vec3 colour = mix(mix(base, pale, dark ? 0.42 : 0.34), dark ? base * 0.80 : base, sqrt(up));
-  for (int i = 0; i < 6; i++) {
-    float n = float(i);
-    float near = n / 5.0;
-    float foot = mix(0.40, -0.06, pow(near, 0.8));
-    float rise = mix(0.10, 0.17, near);
-    float tall = mix(0.030, 0.26, near * near);
-    float wide = mix(0.012, 0.085, near * near);
-    vec3 tree = mix(far, deep, pow(near, dark ? 0.62 : 1.10));
-    float w = wood(p, n, foot, rise, wide, tall);
-    colour = mix(colour, tree, w);
-    float line = foot + rise * slope(p.x, n);
-    float drift = fbm(vec2(p.x * 1.4 - t * wind * (0.02 + 0.02 * n) + n * 9.0, p.y * 4.5 + n * 3.0));
-    float low = smoothstep(line + 0.07, line - 0.10, p.y);
-    float veil = low * smoothstep(0.30, 0.72, drift) * mist * mix(1.0, 0.55, near);
-    colour = mix(colour, mix(base, pale, dark ? mix(0.46, 0.26, near) : mix(0.20, 0.30, near)), veil);
+  float wide = size.x / size.y;
+  vec2 q = (uv - vec2(0.44, 0.53)) * vec2(wide * 0.68, 1.0);
+  float r = length(q);
+  // The sky is brightest where nothing stands in it, a little up and to the right of the middle.
+  vec2 gap = q - vec2(0.14, 0.12);
+  float open = exp(-dot(gap, gap) * 3.4);
+  vec3 sky = dark ? mix(base, vec3(0.36, 0.60, 0.48), 0.10 + 0.40 * open) : mix(vec3(0.76, 0.90, 0.83), base, 0.25 + 0.75 * open);
+  vec3 deep = dark ? base * vec3(0.24, 0.30, 0.30) : vec3(0.15, 0.35, 0.25);
+  vec3 colour = sky;
+  if (dark) {
+    vec2 star = floor(px / 2.0);
+    float lit = step(0.99955, hash(star)) * (0.55 + 0.45 * sin(t * 0.7 + 40.0 * hash(star + 9.0)));
+    colour += vec3(0.60, 0.70, 0.62) * lit;
   }
-  return colour + (hash(px) - 0.5) / 200.0;
+  for (int i = 0; i < 5; i++) {
+    float n = float(i);
+    float near = n / 4.0;
+    float w = crowns(q, 20.0 * n + 3.0, 74.0 - 11.0 * n, 0.40 + 0.075 * n, t);
+    vec3 tree = mix(sky, deep, mix(dark ? 0.40 : 0.16, dark ? 1.0 : 0.84, pow(near, 1.5)));
+    colour = mix(colour, tree, w);
+    float drift = fbm(q * (1.7 + 0.3 * n) + vec2(t * wind * 0.018 + 5.0 * n, 0.0));
+    float veil = mist * smoothstep(0.36, 0.70, drift) * smoothstep(1.15, 0.35, r) * mix(0.60, 0.16, near);
+    colour = mix(colour, sky, veil);
+  }
+  return mix(colour, deep, (dark ? 0.62 : 0.16) * smoothstep(0.62, 1.20, r));
 }
 `,
 }

@@ -52,7 +52,7 @@ describe('small pictures of wallpapers', () => {
   it('that nobody waits for any more are not drawn', () => {
     shots.askShot(shot('pines'), vi.fn())
     const back = shots.askShot(shot('signal'), vi.fn())
-    shots.askShot(shot('sand'), vi.fn())
+    shots.askShot(shot('dahlia'), vi.fn())
     back()
     runs[0]!.hand.onFrame(picture(), 12)
     expect(runs).toHaveLength(2)

@@ -7,11 +7,11 @@ import { BUILT_IN_THEME_ID, type Theme } from '@harness/contracts'
 import { namedFiles, readTheme } from '../schema.js'
 import { SYNTAX_THEME } from '../syntax.js'
 import { CONTRAST } from './contrast.js'
+import { DAHLIA } from './dahlia.js'
 import { DAYBREAK } from './daybreak.js'
 import { PAPER } from './paper.js'
 import { PINES } from './pines.js'
 import { PIXEL } from './pixel.js'
-import { SAND } from './sand.js'
 import { SIGNAL } from './signal.js'
 import type { BuiltInSource } from './source.js'
 
@@ -22,7 +22,7 @@ const SOURCES = new Map<string, BuiltInSource>([
   ['pines', PINES],
   ['pixel', PIXEL],
   ['daybreak', DAYBREAK],
-  ['sand', SAND],
+  ['dahlia', DAHLIA],
   ['high-contrast', CONTRAST],
 ])
 

@@ -1,10 +1,10 @@
 import type { BuiltInSource } from './source.js'
 
 const WALLPAPER = {
-  program: 'signs.glsl',
+  program: 'line.glsl',
   sliders: {
-    grid: { label: 'Size', min: 14, max: 36, step: 1, value: 22 },
-    swell: { label: 'Swell', min: 0, max: 1, step: 0.05, value: 0.4 },
+    weight: { label: 'Line width', min: 1, max: 12, step: 1, value: 4 },
+    bend: { label: 'Bend', min: 0, max: 400, step: 10, value: 220 },
   },
 }
 
@@ -28,12 +28,13 @@ const DARK = {
   removed: '#ffa79d',
   'text-off': '#b0b0b0',
   'code-punctuation': '#9c9c9c',
-  'code-comment': '#9c9c9c',
+  'code-comment': '#b8b8b8',
   'terminal-bright-black': '#969696',
   outline: '#989898',
   'prompt-edge': '#989898',
   edge: '#8a8a8a',
   line: '#5c5c5c',
+  frame: '#8a8a8a',
 }
 
 const LIGHT = {
@@ -50,17 +51,17 @@ const LIGHT = {
   'text-soft': '#2b2b2b',
   'text-faint': '#3d3d3d',
   error: '#890000',
-  warning: '#5b3b00',
-  added: '#004d21',
+  warning: '#543600',
+  added: '#00451d',
   removed: '#8a0101',
   'text-off': '#484848',
-  'code-keyword': '#315196',
-  'code-string': '#005f4e',
-  'code-number': '#2c5296',
-  'code-type': '#005b6f',
-  'code-attribute': '#534894',
-  'code-escape': '#7d3a74',
-  'code-comment': '#535353',
+  'code-keyword': '#1a3890',
+  'code-string': '#6b2b00',
+  'code-number': '#005042',
+  'code-type': '#6a1d78',
+  'code-attribute': '#473b86',
+  'code-escape': '#6f2d67',
+  'code-comment': '#464646',
   'terminal-red': '#a62920',
   'terminal-green': '#00662e',
   'terminal-yellow': '#775100',
@@ -79,6 +80,7 @@ const LIGHT = {
   'prompt-edge': '#5d5d5d',
   edge: '#6a6a6a',
   line: '#949494',
+  frame: '#6a6a6a',
 }
 
 export const CONTRAST: BuiltInSource = {
@@ -101,32 +103,15 @@ export const CONTRAST: BuiltInSource = {
       wallpaper: { ...WALLPAPER, still: '#ffffff', shade: 0 },
     },
   },
-  program: `// A sea written in signs: a dot, a dash, a slash, a cross, and a full stop where a wave breaks.
-float bar(vec2 q, vec2 half_) {
-  vec2 d = abs(q) - half_;
-  return max(d.x, d.y);
-}
-
+  program: `// Nothing but one line: it comes in below, turns once and leaves at the top.
 vec3 paint(vec2 uv, vec2 px, float t) {
-  vec2 cell = floor(px / grid);
-  vec2 q = px - (cell + 0.5) * grid;
-  vec2 c = (cell + 0.5) * grid / size.y;
-  float clock = t * swell;
-  float wave = 0.20 + 0.055 * sin(c.x * 3.1 + clock * 0.8) + 0.035 * sin(c.x * 6.7 - clock * 1.1) + 0.02 * sin(c.x * 13.0 + clock * 1.9);
-  float deep = wave - c.y;
-  float ripple = noise(vec2(c.x * 5.0 - clock * 0.5, c.y * 9.0 + clock * 0.35));
-  float level = deep < 0.0 ? -1.0 : clamp(1.0 - deep / 0.20, 0.0, 1.0) * 0.72 + ripple * 0.42;
-  float big = grid * 0.26;
-  float thin = max(grid * 0.045, 0.8);
-  float d = 99.0;
-  bool crest = deep >= 0.0 && deep < grid / size.y;
-  if (crest) d = length(q) - big * 0.72;
-  else if (level > 0.78) d = min(bar(q, vec2(big, thin)), bar(q, vec2(thin, big)));
-  else if (level > 0.58) d = bar(vec2(q.x * 0.7071 + q.y * 0.7071, q.y * 0.7071 - q.x * 0.7071), vec2(big, thin));
-  else if (level > 0.38) d = bar(q, vec2(big, thin));
-  else if (level > 0.0) d = length(q) - thin * 1.3;
-  float ink = clamp(0.5 - d, 0.0, 1.0);
-  return mix(base, crest ? accent : text, ink);
+  float gap = 56.0;
+  float round_ = min(bend, min(size.x, size.y) * 0.6);
+  // The corner it turns round, and the line as a distance from it, on whole pixels.
+  vec2 heart = vec2(floor(size.x - gap - round_), floor(gap + round_));
+  vec2 q = vec2(px.x - heart.x, heart.y - px.y);
+  float off = q.x > 0.0 && q.y > 0.0 ? length(q) - round_ : max(q.x, q.y) - round_;
+  return mix(base, accent, clamp(floor(weight) * 0.5 + 0.5 - abs(off), 0.0, 1.0));
 }
 `,
 }
