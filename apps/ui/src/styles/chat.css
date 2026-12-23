@@ -23,8 +23,12 @@
   justify-content: center;
 }
 
-.yl-thread[data-empty] .yl-empty {
+:is(.yl-thread[data-empty], .yl-thread__col) .yl-empty {
   min-height: 0;
+}
+
+.yl-thread__col .yl-empty {
+  padding-block: 72px;
 }
 
 .yl-thread__head {
@@ -1859,6 +1863,12 @@ html[data-render='soft'] .yl-thread__scroll {
   font: 400 12.5px / 18px var(--font-ui);
   text-align: center;
   text-wrap: pretty;
+}
+
+/* A chat with nothing to show yet (Nothing.tsx): said only once it takes a moment, so a chat
+   that opens at once shows no line first. */
+.yl-note--wait {
+  animation: yl-fade 200ms ease-out 400ms backwards;
 }
 
 .yl-note[data-tone='warn'] {

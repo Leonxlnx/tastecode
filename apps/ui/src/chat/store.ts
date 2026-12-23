@@ -24,6 +24,8 @@ type ChatData = {
   info: ChatInfo | null
   loaded: boolean
   missing?: boolean
+  /** It couldn't be read, and why (`retryChat` reads it again). */
+  failed?: string
 }
 
 type State = {
@@ -256,8 +258,9 @@ function hear(message: HostMessage) {
         [message.chat]: {
           items: keeps && standIn ? [...message.items, standIn.item] : message.items,
           info: message.missing ? null : message.info,
-          loaded: true,
+          loaded: message.failed === undefined,
           ...(message.missing ? { missing: true } : {}),
+          ...(message.failed === undefined ? {} : { failed: message.failed }),
         },
       },
     })
@@ -414,6 +417,13 @@ export function askCommands(cwd: string) {
 
 export function openChat(id: string) {
   if (state.open[id]) return
+  set({ open: { ...state.open, [id]: BLANK } })
+  send({ type: 'chat.open', chat: id })
+}
+
+/** Reads a chat again that couldn't be read. */
+export function retryChat(id: string) {
+  if (state.open[id]?.failed === undefined) return
   set({ open: { ...state.open, [id]: BLANK } })
   send({ type: 'chat.open', chat: id })
 }

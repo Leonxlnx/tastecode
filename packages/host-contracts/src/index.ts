@@ -303,7 +303,16 @@ export type HostMessage =
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
   | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
-  | { type: 'chat.history'; chat: string; items: ChatItem[]; info: ChatInfo; missing?: boolean }
+  | {
+      type: 'chat.history'
+      chat: string
+      items: ChatItem[]
+      info: ChatInfo
+      missing?: boolean
+      /** The chat couldn't be read, and why: nothing of it is here. `chat.open` reads it
+          again. */
+      failed?: string
+    }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }

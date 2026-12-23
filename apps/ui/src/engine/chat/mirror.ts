@@ -1448,6 +1448,14 @@ export class ChatMirror {
     )
   }
 
+  /** Whether there is something to read: a message of yours, and words of the agent. */
+  get readable(): boolean {
+    return (
+      this.items.some((item) => item.kind === 'user') &&
+      this.items.some((item) => item.kind === 'text' && item.text.trim() !== '')
+    )
+  }
+
   /** One of your messages by its row, if it's there. */
   userRow(id: string): UserRow | undefined {
     const item = this.rowAt(id)

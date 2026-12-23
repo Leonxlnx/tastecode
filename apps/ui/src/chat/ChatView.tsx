@@ -79,6 +79,7 @@ import { ComputerRow } from '../features/computer/ComputerRow'
 import { chatRowsOf, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { LongRows } from './LongRows'
+import { Nothing } from './Nothing'
 import { useTurnWindow } from './window'
 import {
   doneJump,
@@ -1096,6 +1097,7 @@ export function ChatView({
                 <div aria-hidden data-space="rest" style={{ height: rest }} />
               ) : (
                 <>
+                  {data.items.length === 0 && !nowLine && <Nothing chat={id} data={data} />}
                   {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
                   {drawnTurns}
                   {nowAfter === undefined && nowLine}
