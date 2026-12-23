@@ -31,7 +31,7 @@ import { ProviderLogo } from '../../ProviderLogo'
 import { HomeBackdrop } from '../backdrop/home'
 import { WindowControls } from '../../WindowControls'
 import { useSetup } from '../agentset/store'
-import { offerOf, useImports } from '../imports/imports'
+import { foundNone, useImports } from '../imports/imports'
 import { firstStartRoster, markOf } from './roster'
 import { finishOnboard, goToStep, STEPS, useOnboardAsked, useOnboardKept, type Step } from './state'
 import { useStepView, WelcomeMark, type StepMoves, type StepView } from './steps'
@@ -54,8 +54,7 @@ const typesOrActs = (el: EventTarget) =>
 
 /** The steps this profile walks: the chats step only while chats may still be found or were. */
 export function visibleSteps(imports: ReturnType<typeof useImports>, up?: Step): Step[] {
-  const settled = imports.known && !imports.scanning
-  const none = settled && offerOf(imports).total === 0 && !imports.job
+  const none = foundNone(imports) && !imports.job
   // The step that is up stays, even once its chats are all in.
   return STEPS.filter((one) => one !== 'chats' || !none || up === 'chats')
 }
