@@ -7902,6 +7902,8 @@ export class Orchestrator {
       return
     }
     if (event.type === 'approval.resolved' && this.#grantedAsks.delete(event.id)) return
+    // Asked on a card after all: what settles it is recorded.
+    if (event.type === 'approval.requested') this.#grantedAsks.delete(event.request.id)
     // A card whose yes would allow the turn's further looking steps names that site, so the
     // chat can say so on the card (its last line; every reader of the ask skips it).
     const scope =
