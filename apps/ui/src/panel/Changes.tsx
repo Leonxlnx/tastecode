@@ -516,7 +516,7 @@ function Diff({
     )
   const lines = parse(patch.patch)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
-  const marks = review?.marks(shown)
+  const marks = review?.marks(shown, lines)
   // The server's hunk each header stands for; a kept one folds the lines under it.
   let folded = false
   return (
