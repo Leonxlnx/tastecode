@@ -10,7 +10,18 @@ const tools = vi.hoisted(() => ({
   stopTool: vi.fn(),
 }))
 
+/** What git says of a folder's remotes, by folder: `name` to address. */
+const remotes = vi.hoisted(() => new Map<string, { [name: string]: string }>())
+
 vi.mock('./tools', () => tools)
+vi.mock('@harness/proc/git', async (actual) => ({
+  ...(await actual<typeof import('@harness/proc/git')>()),
+  runGit: async (_args: string[], { cwd }: { cwd: string }) => ({
+    stdout: Object.entries(remotes.get(cwd) ?? {})
+      .map(([name, url]) => `remote.${name}.url\n${url}\u0000`)
+      .join(''),
+  }),
+}))
 
 const { listPullRequests, pullRequestDetail } = await import('./github')
 
@@ -80,6 +91,7 @@ beforeEach(() => {
   tools.locate.mockReset()
   tools.runTool.mockReset()
   tools.locate.mockResolvedValue(GH)
+  remotes.clear()
 })
 
 describe('the list of pull requests', () => {
@@ -116,6 +128,73 @@ describe('the list of pull requests', () => {
       'is:closed author:@me': [],
     })
     expect(await listPullRequests([])).toMatchObject({ state: 'ok', prs: [{ number: 1 }] })
+  })
+
+  describe('says where each is opened here', () => {
+    /** The folder each of these comes with, in a list of all of them. */
+    const placed = async (nodes: object[], parents: { [fork: string]: string } = {}) => {
+      const asked: string[] = []
+      tools.runTool.mockImplementation(async (_tool, args) => {
+        if (args[1] === 'user') return { code: 0, stdout: 'you\n', stderr: '' }
+        const query = args.find((arg) => arg.startsWith('query='))!
+        if (query.includes('parent')) {
+          const value = (key: string) =>
+            args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1)
+          const data: { [alias: string]: object | null } = {}
+          for (let at = 0; value(`o${at}`) !== undefined; at += 1) {
+            const repo = `${value(`o${at}`)}/${value(`n${at}`)}`
+            asked.push(repo)
+            data[`r${at}`] = {
+              parent: parents[repo] ? { nameWithOwner: parents[repo] } : null,
+            }
+          }
+          return { code: 0, stdout: JSON.stringify({ data }), stderr: '' }
+        }
+        const all = args.some((arg) => arg.includes('is:open author:@me')) ? nodes : []
+        return { code: 0, stdout: JSON.stringify({ data: { search: { nodes: all } } }), stderr: '' }
+      })
+      const { prs } = await listPullRequests([...remotes.keys()])
+      return { asked, folders: prs.map((pr) => pr.folder) }
+    }
+    const org = (over: object = {}) =>
+      found(1, {
+        url: 'https://github.com/Org/Project/pull/1',
+        repository: { nameWithOwner: 'Org/Project' },
+        ...over,
+      })
+
+    it('by its repository, as origin before any other remote', async () => {
+      remotes.set('fork', {
+        origin: 'https://github.com/you/project.git',
+        upstream: 'git@github.com:org/project.git',
+      })
+      expect((await placed([org()])).folders).toEqual(['fork'])
+      remotes.set('own', { origin: 'https://github.com/org/project' })
+      expect(await placed([org()])).toEqual({ asked: [], folders: ['own'] })
+    })
+
+    it('by the fork it comes from', async () => {
+      remotes.set('fork', { origin: 'https://github.com/you/project-one.git' })
+      const mine = org({ headRepository: { nameWithOwner: 'You/Project-One' } })
+      expect(await placed([mine])).toEqual({ asked: [], folders: ['fork'] })
+    })
+
+    it('by a fork of its repository, asked of GitHub once', async () => {
+      remotes.set('other', { origin: 'https://github.com/you/other.git' })
+      remotes.set('fork', { origin: 'https://github.com/you/project-two.git' })
+      const parents = { 'you/project-two': 'Org/Project' }
+      const theirs = org({ headRepository: { nameWithOwner: 'mara/project' } })
+      expect(await placed([theirs], parents)).toEqual({
+        asked: ['you/other', 'you/project-two'],
+        folders: ['fork'],
+      })
+      expect(await placed([theirs], parents)).toEqual({ asked: [], folders: ['fork'] })
+    })
+
+    it('not at all when no folder has to do with it', async () => {
+      remotes.set('elsewhere', { origin: 'https://gitlab.com/org/project.git' })
+      expect(await placed([org()])).toEqual({ asked: [], folders: [undefined] })
+    })
   })
 })
 

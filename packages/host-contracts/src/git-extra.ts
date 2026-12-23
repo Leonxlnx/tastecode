@@ -35,6 +35,8 @@ export type RepoState = {
   /** The pushed, up-to-date branch can open a pull request into `base` (absent: the
       repository's default branch). */
   create?: { branch: string; base?: string }
+  /** The folder's repository is a fork: its pull requests go to this one, into `base`. */
+  into?: { repo: string; base?: string }
   /** The branch's pull request, open or not. */
   pr?: RepoPullRequest
   /** Why GitHub couldn't be asked about it: gh isn't installed or isn't signed in, the

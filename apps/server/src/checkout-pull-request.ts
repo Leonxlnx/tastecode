@@ -27,6 +27,8 @@ const FAILED_TTL_MS = 15_000
 const LOOKUP_CACHE_LIMIT = 64
 /** How long the remote's default branch, asked when origin/HEAD is missing, is trusted. */
 const REMOTE_DEFAULT_TTL_MS = 10 * 60_000
+/** How long what GitHub said of a repository being a fork is trusted: that hardly ever changes. */
+const FORK_TTL_MS = 60 * 60_000
 const CHECKOUT_LIMIT = 256
 const GIT_TIMEOUT_MS = 5_000
 // The first gh process on a busy Windows machine took over 15 s; the pull
@@ -60,12 +62,17 @@ export type GitRunner = (cwd: string, args: string[]) => Promise<{ code: number;
 
 type Tracking = { defaultBranch?: string; upstream?: string; ahead?: number }
 
+/** Where a repository's pull requests go when it is a fork: the one it was forked from. */
+type Target = NonNullable<CheckoutPullRequestResult['target']>
+/** `known`: the answer, once it is there. */
+type AskedTarget = { expiresAt: number; value: Promise<Target | undefined>; known?: Target }
+
 type CheckoutGit =
   | ({ reason: CheckoutPullRequestUnavailable; branch?: string } & Tracking)
   | ({ branch: string; repository: string; link?: BranchLink } & Tracking)
 
-/** Whose branch a pull request comes from: this repository's, a fork's, or whoever's #number. */
-type Head = { branch: string; fork?: string } | { pull: number }
+/** The branch a pull request comes from and the repository that is in, or its own number. */
+type Head = { repository: string; branch: string } | { repository: string; pull: number }
 
 type Lookup =
   /** `head`: the commit GitHub has at the end of its branch. */
@@ -93,6 +100,12 @@ const RawLookupItemSchema = z.object({
 })
 type RawLookupItem = z.infer<typeof RawLookupItemSchema>
 
+/** What `gh repo view --json isFork,parent` printed for a fork (captured 2026-12-23, gh 2.83.2). */
+const RawForkSchema = z.object({
+  isFork: z.boolean(),
+  parent: z.object({ name: z.string(), owner: z.object({ login: z.string() }) }).nullable(),
+})
+
 /**
  * The pull request whose head is a chat checkout's branch, for the header chip.
  *
@@ -112,6 +125,8 @@ export class CheckoutPullRequests {
   #keyByCheckout = new Map<string, string>()
   /** The remote's default branch per checkout, for checkouts git has no origin/HEAD in. */
   #remoteDefaults = new Map<string, { expiresAt: number; value: Promise<string | undefined> }>()
+  /** What each repository is a fork of. */
+  #targets = new Map<string, AskedTarget>()
 
   constructor(options: {
     account: (refresh: boolean) => Promise<PullRequestAccount>
@@ -136,16 +151,23 @@ export class CheckoutPullRequests {
       ...(git.upstream ? { upstream: git.upstream } : {}),
       ...(git.ahead === undefined ? {} : { ahead: git.ahead }),
     }
+    const into = () => {
+      const target = 'repository' in git ? this.#knownTarget(git.repository) : undefined
+      return target ? { target } : {}
+    }
     if ('reason' in git) {
       return { available: false, reason: git.reason, ...known, fetchedAt: this.#now() }
     }
 
     const { branch, repository, defaultBranch, link } = git
-    // The default branch never has a pull request of its own.
-    if (branch === defaultBranch && !link)
-      return { available: true, ...known, fetchedAt: this.#now() }
+    // The default branch never has a pull request of its own. Where a new branch's would go is
+    // asked meanwhile, so that Ship can say it; nobody waits for that here.
+    if (branch === defaultBranch && !link) {
+      void this.#target(repository).catch(() => {})
+      return { available: true, ...known, ...into(), fetchedAt: this.#now() }
+    }
 
-    const head = headOf(branch, link)
+    const head = headOf(repository, branch, link)
     const key = lookupKey(repository, head)
     this.#rememberCheckout(checkout, key)
     const lookup = await this.#lookup(key, repository, head, refresh)
@@ -156,6 +178,7 @@ export class CheckoutPullRequests {
         reason: lookup.reason,
         ...known,
         ...followed,
+        ...into(),
         fetchedAt: lookup.fetchedAt,
       }
     }
@@ -163,6 +186,7 @@ export class CheckoutPullRequests {
       available: true,
       ...known,
       ...followed,
+      ...into(),
       ...(lookup.pullRequest ? { pullRequest: lookup.pullRequest } : {}),
       fetchedAt: lookup.fetchedAt,
     }
@@ -173,12 +197,11 @@ export class CheckoutPullRequests {
    * own head. How far ahead it is counts from the commit GitHub reports, when that is here.
    */
   async #followed(checkout: string, link: BranchLink, lookup: Lookup): Promise<Tracking> {
-    const owner = link.repository?.split('/')[0]
     const upstream =
       link.pull !== undefined
         ? `pull request #${link.pull}`
-        : link.address !== undefined && owner
-          ? `${owner}:${link.branch}`
+        : link.address !== undefined && link.repository
+          ? `${ownerOf(link.repository)}:${link.branch}`
           : undefined
     if (!upstream) return {}
     const head = 'reason' in lookup ? undefined : lookup.head
@@ -190,7 +213,8 @@ export class CheckoutPullRequests {
 
   /**
    * Open a pull request from the checkout's pushed branch into `base`, else
-   * the repository's default branch. gh gets the title as one line and the
+   * the repository's default branch. A fork's goes to the repository it was
+   * forked from: one inside the fork reaches nobody. gh gets the title as one line and the
    * body on stdin; the lookup for that branch is dropped either way, so the
    * next read shows the new pull request or the one that already existed.
    */
@@ -200,25 +224,32 @@ export class CheckoutPullRequests {
     const { branch, repository } = git
     const sameBranch = () =>
       new Error(`A pull request needs a branch other than ${branch}. Switch branches first.`)
-    if (branch === (request.base ?? git.defaultBranch)) throw sameBranch()
-    // gh looks for the head by name in the base repository, which is the
-    // pushed branch only when origin holds it under the same name.
+    if (branch === (request.base ?? git.defaultBranch) && !this.#knownTarget(repository))
+      throw sameBranch()
+    // gh looks for the head by name, which is the pushed branch only when origin
+    // holds it under the same name.
     if (git.upstream !== `origin/${branch}`) {
       throw new Error('Push the branch before opening a pull request.')
     }
 
-    const key = lookupKey(repository, { branch })
+    const key = lookupKey(repository, { repository, branch })
     try {
+      // Not knowing is no reason to guess: the wrong one is opened in public.
+      const target = await this.#target(repository)
+      const into = target?.repository ?? repository
       // Without --base, gh reads a merge-base setting from whatever repository
       // the server happens to run in.
-      const base = request.base ?? git.defaultBranch ?? (await this.#defaultBranch(repository))
-      if (base === branch) throw sameBranch()
+      const base =
+        request.base ??
+        (target ? target.defaultBranch : git.defaultBranch) ??
+        (await this.#defaultBranch(into))
+      if (base === branch && !target) throw sameBranch()
       const output = await this.#run(
         [
           'pr',
           'create',
-          `--repo=${repository}`,
-          `--head=${branch}`,
+          `--repo=${into}`,
+          `--head=${target ? `${ownerOf(repository)}:${branch}` : branch}`,
           `--base=${base}`,
           `--title=${request.title.replace(/\s+/g, ' ').trim()}`,
           '--body-file=-',
@@ -287,6 +318,52 @@ export class CheckoutPullRequests {
     return this.#defaultBranch(repository).catch(() => undefined)
   }
 
+  /** What `repository` is a fork of, asked of GitHub once an hour; it fails when GitHub doesn't say. */
+  #target(repository: string): Promise<Target | undefined> {
+    const key = repository.toLowerCase()
+    const now = this.#now()
+    const cached = this.#targets.get(key)
+    if (cached && cached.expiresAt > now) return cached.value
+    const entry: AskedTarget = {
+      expiresAt: now + FORK_TTL_MS,
+      value: this.#askTarget(repository),
+      // What it was an hour ago, until the answer is there.
+      ...(cached?.known ? { known: cached.known } : {}),
+    }
+    this.#targets.delete(key)
+    this.#targets.set(key, entry)
+    if (this.#targets.size > CHECKOUT_LIMIT) {
+      this.#targets.delete(this.#targets.keys().next().value!)
+    }
+    entry.value.then(
+      (target) => {
+        if (target) entry.known = target
+        else delete entry.known
+      },
+      () => {
+        entry.expiresAt = this.#now() + FAILED_TTL_MS
+      },
+    )
+    return entry.value
+  }
+
+  #knownTarget(repository: string): Target | undefined {
+    return this.#targets.get(repository.toLowerCase())?.known
+  }
+
+  async #askTarget(repository: string): Promise<Target | undefined> {
+    const output = await this.#run(['repo', 'view', repository, '--json', 'isFork,parent'], {
+      timeoutMs: GH_TIMEOUT_MS,
+    })
+    const parsed = RawForkSchema.safeParse(parseJsonOrUndefined(output))
+    if (!parsed.success) throw new Error(`GitHub did not say whether ${repository} is a fork.`)
+    const { isFork, parent } = parsed.data
+    if (!isFork || !parent) return undefined
+    const from = `${parent.owner.login}/${parent.name}`
+    const defaultBranch = await this.#defaultBranch(from).catch(() => undefined)
+    return { repository: from, ...(defaultBranch ? { defaultBranch } : {}) }
+  }
+
   async #defaultBranch(repository: string): Promise<string> {
     const output = await this.#run(['repo', 'view', repository, '--json', 'defaultBranchRef'], {
       timeoutMs: GH_TIMEOUT_MS,
@@ -305,9 +382,11 @@ export class CheckoutPullRequests {
 
   /** A pull-request action changed state, review or checks somewhere in this repository. */
   invalidateRepository(repository: string): void {
-    const prefix = `${repository.toLowerCase()}\u0000`
+    const changed = repository.toLowerCase()
     for (const key of [...this.#lookups.keys(), ...this.#inFlight.keys()]) {
-      if (key.startsWith(prefix)) this.#drop(key)
+      const origin = key.slice(0, key.indexOf('\u0000'))
+      if (origin === changed || this.#knownTarget(origin)?.repository.toLowerCase() === changed)
+        this.#drop(key)
     }
   }
 
@@ -334,7 +413,7 @@ export class CheckoutPullRequests {
     const existing = this.#inFlight.get(key)
     if (existing) return existing
 
-    const pending = this.#readGitHub(repository, head)
+    const pending = this.#findAnywhere(repository, head)
       .then((value) => {
         if (this.#inFlight.get(key) === pending) {
           const settledAt = this.#now()
@@ -357,6 +436,21 @@ export class CheckoutPullRequests {
       })
     this.#inFlight.set(key, pending)
     return pending
+  }
+
+  /** The branch's pull request, in the repository origin was forked from before origin itself. */
+  async #findAnywhere(origin: string, head: Head): Promise<Lookup> {
+    if ('pull' in head) return this.#readGitHub(head.repository, head)
+    const [here, target] = await Promise.all([
+      this.#readGitHub(origin, head),
+      this.#target(origin).catch(() => undefined),
+    ])
+    if (!target) return here
+    const there = await this.#readGitHub(target.repository, head)
+    const found = (one: Lookup) => ('reason' in one ? undefined : one.pullRequest)
+    const best = [there, here].find((one) => found(one)?.state === 'OPEN')
+    // Neither open: the newest closed one, else why the place that counts gave no answer.
+    return best ?? (found(there) || !found(here) ? there : here)
   }
 
   async #readGitHub(repository: string, head: Head): Promise<Lookup> {
@@ -401,7 +495,7 @@ export class CheckoutPullRequests {
     } catch {
       return { reason: 'failed', fetchedAt }
     }
-    const own = items.filter((item) => isFrom(item, head))
+    const own = items.filter((item) => isFrom(item, repository, head))
     // gh lists the newest first; an open pull request wins over older closed ones.
     const raw = own.find((item) => normalizeState(item.state) === 'OPEN') ?? own[0]
     if (!raw) return { fetchedAt }
@@ -429,26 +523,27 @@ export class CheckoutPullRequests {
 
 /**
  * gh's --head matches the branch name in any fork too, so a stranger's pull request from their
- * own "main" would otherwise land on this checkout. A fork's counts only for the branch that is
- * set to that fork.
+ * own "main" would otherwise land on this checkout. One into another repository than the
+ * branch's own counts only from the branch's owner.
  */
-function isFrom(item: RawLookupItem, head: Head): boolean {
+function isFrom(item: RawLookupItem, into: string, head: Head): boolean {
   if ('pull' in head) return item.number === head.pull
-  if (!head.fork) return item.isCrossRepository !== true
-  const owner = head.fork.split('/')[0]!.toLowerCase()
+  if (into.toLowerCase() === head.repository.toLowerCase()) return item.isCrossRepository !== true
   return (
     item.isCrossRepository === true &&
-    item.headRepositoryOwner?.login.toLowerCase() === owner &&
+    item.headRepositoryOwner?.login.toLowerCase() === ownerOf(head.repository).toLowerCase() &&
     item.headRefName === head.branch
   )
 }
 
-const headOf = (branch: string, link: BranchLink | undefined): Head =>
+const ownerOf = (repository: string) => repository.split('/')[0] ?? ''
+
+const headOf = (origin: string, branch: string, link: BranchLink | undefined): Head =>
   link?.pull !== undefined
-    ? { pull: link.pull }
+    ? { repository: link.repository ?? origin, pull: link.pull }
     : link?.repository && link.branch
-      ? { branch: link.branch, fork: link.repository }
-      : { branch }
+      ? { repository: link.repository, branch: link.branch }
+      : { repository: origin, branch }
 
 /** Branch, upstream and GitHub repository of a checkout, or why there is none. */
 export async function readCheckoutGit(cwd: string, git: GitRunner): Promise<CheckoutGit> {
@@ -497,9 +592,12 @@ export async function readCheckoutGit(cwd: string, git: GitRunner): Promise<Chec
   // A branch tracking another host can still be pushed, just not looked up on GitHub.
   if (!repository) return { reason: 'no_remote', branch, ...tracking }
   const link = linkOf(settings, branch)
+  // A fork's own main may follow the original's: that is still the default branch.
   const elsewhere =
     link.pull !== undefined ||
-    (link.repository !== undefined && link.repository.toLowerCase() !== repository.toLowerCase())
+    (link.repository !== undefined &&
+      link.repository.toLowerCase() !== repository.toLowerCase() &&
+      (link.address !== undefined || branch !== defaultBranch))
   return { branch, repository, ...tracking, ...(elsewhere ? { link } : {}) }
 }
 
@@ -556,9 +654,9 @@ function parseJsonOrUndefined(value: string): unknown {
   }
 }
 
-function lookupKey(repository: string, head: Head): string {
-  const from = 'pull' in head ? `#${head.pull}` : `${head.fork?.toLowerCase() ?? ''}:${head.branch}`
-  return `${repository.toLowerCase()}\u0000${from}`
+function lookupKey(origin: string, head: Head): string {
+  const from = 'pull' in head ? `#${head.pull}` : `:${head.branch}`
+  return `${origin.toLowerCase()}\u0000${head.repository.toLowerCase()}${from}`
 }
 
 /** GitHub answers a renamed repository under its current name; the URL carries it. */

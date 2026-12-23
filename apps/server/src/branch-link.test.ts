@@ -60,7 +60,7 @@ describe('where a branch belongs, from its own settings', () => {
         set({ ...origin, 'branch.fix.remote': 'origin', 'branch.fix.merge': 'refs/pull/12/head' }),
         'fix',
       ),
-    ).toEqual({ pull: 12 })
+    ).toEqual({ pull: 12, repository: 'org/project' })
   })
 
   it("reads only that branch's settings, whatever is in its name", () => {

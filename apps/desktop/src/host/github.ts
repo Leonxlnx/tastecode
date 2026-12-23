@@ -8,7 +8,7 @@ import type {
   PullRequestDetail,
 } from '@yolren/contracts'
 import { gitGuardEnvironment, runGit } from '@harness/proc/git'
-import { locate, runTool, startTool, stopTool } from './tools'
+import { locate, runTool, startTool, stopTool, type Tool } from './tools'
 
 const fields = (value: unknown) =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
@@ -33,7 +33,7 @@ const avatarOf = (value: unknown) => {
 
 /** What a row of the list shows, but for its checks. */
 const ROW = `number title url state isDraft updatedAt additions deletions
-        headRefName baseRefName reviewDecision
+        headRefName headRepository { nameWithOwner } baseRefName reviewDecision
         author { login avatarUrl(size: 48) }
         repository { nameWithOwner }`
 
@@ -106,16 +106,56 @@ function repoOf(remote: string) {
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null
 }
 
-async function repoOfFolder(folder: string) {
+/** A folder and the GitHub repositories its remotes point at. */
+type Place = { folder: string; origin: string; others: string[] }
+
+async function placeOf(folder: string): Promise<Place> {
+  const place: Place = { folder, origin: '', others: [] }
   try {
-    const { stdout } = await runGit(['config', '--get', 'remote.origin.url'], {
+    const { stdout } = await runGit(['config', '-z', '--get-regexp', '^remote[.].*[.]url$'], {
       cwd: folder,
       timeoutMs: 4000,
     })
-    return repoOf(stdout)
-  } catch {
-    return null
-  }
+    for (const entry of stdout.split('\u0000')) {
+      const end = entry.indexOf('\n')
+      const repo = repoOf(entry.slice(end + 1))
+      if (!repo) continue
+      if (entry.slice(0, end) === 'remote.origin.url') place.origin = repo
+      else place.others.push(repo)
+    }
+  } catch {}
+  return place
+}
+
+/** What each repository is a fork of ('' when it is none), once GitHub has said. */
+const parents = new Map<string, string>()
+
+async function readParents(gh: Tool, repos: string[]) {
+  const asked = [...new Set(repos)].filter((repo) => repo && !parents.has(repo)).slice(0, 40)
+  if (!asked.length) return
+  const params = asked.map((_, at) => `$o${at}: String!, $n${at}: String!`).join(', ')
+  const each = asked.map(
+    (_, at) => `r${at}: repository(owner: $o${at}, name: $n${at}) { parent { nameWithOwner } }`,
+  )
+  const names = asked.flatMap((repo, at) => {
+    const [owner = '', name = ''] = repo.split('/')
+    return ['-f', `o${at}=${owner}`, '-f', `n${at}=${name}`]
+  })
+  const done = await runTool(
+    gh,
+    ['api', 'graphql', '-f', `query=query(${params}) { ${each.join(' ')} }`, ...names],
+    { timeout: 15_000 },
+  )
+  try {
+    // One it can't see fails the call; the others are answered all the same.
+    const data = fields(fields(JSON.parse(done.stdout))['data'])
+    for (const [at, repo] of asked.entries())
+      if (data[`r${at}`] !== undefined)
+        parents.set(
+          repo,
+          str(fields(fields(data[`r${at}`])['parent'])['nameWithOwner']).toLowerCase(),
+        )
+  } catch {}
 }
 
 const SIGNED_OUT = /auth login|not logged|401|Bad credentials/i
@@ -137,6 +177,8 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
     if (SIGNED_OUT.test(said)) return { state: 'signed-out', prs: [] }
     return { state: 'failed', prs: [], error: lastLine(said) }
   }
+  /** The repository each one's branch is in: the pull request's own, or a fork. */
+  const heads = new Map<string, string>()
   const search = async (q: string, n: number) => {
     const done = await runTool(
       gh,
@@ -145,21 +187,26 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
     )
     if (done.code !== 0) throw new Error(lastLine(done.stderr) || 'gh failed')
     const nodes = list(fields(fields(JSON.parse(done.stdout))['data'])['search'])
-    return nodes.flatMap((node) => prOf(node) ?? [])
+    return nodes.flatMap((node) => {
+      const pr = prOf(node)
+      if (!pr) return []
+      const from = str(fields(fields(node)['headRepository'])['nameWithOwner']).toLowerCase()
+      if (from) heads.set(pr.url, from)
+      return pr
+    })
   }
   try {
-    const [mine, reviewing, reviewed, closed, repos] = await Promise.all([
+    const [mine, reviewing, reviewed, closed, places] = await Promise.all([
       search('is:pr is:open author:@me archived:false sort:updated-desc', 50),
       search('is:pr is:open review-requested:@me archived:false sort:updated-desc', 50),
       // GitHub takes a request away with the review: without these, one just approved would be
       // nowhere. The rest is worth showing without them.
-      search('is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc', 30).catch(
-        (): PullRequest[] => [],
-      ),
+      search(
+        'is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc',
+        30,
+      ).catch((): PullRequest[] => []),
       search('is:pr is:closed author:@me archived:false sort:updated-desc', 15),
-      Promise.all(
-        folders.slice(0, 40).map(async (folder) => [folder, await repoOfFolder(folder)] as const),
-      ),
+      Promise.all(folders.slice(0, 40).map(placeOf)),
     ])
     const byUrl = new Map<string, PullRequest>()
     for (const pr of [...mine, ...closed]) byUrl.set(pr.url, { ...pr, mine: true })
@@ -168,11 +215,26 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
       byUrl.set(pr.url, { ...(was ?? pr), reviewing: true })
     }
     for (const pr of reviewed) if (!byUrl.has(pr.url)) byUrl.set(pr.url, pr)
-    const folderOf = new Map<string, string>()
-    for (const [folder, repo] of repos) if (repo && !folderOf.has(repo)) folderOf.set(repo, folder)
+    // Where one is opened here, the closest first: a folder of its repository, one with that as
+    // another remote, the fork it comes from, or any fork of its repository.
+    const placeFor = (pr: PullRequest) => {
+      const repo = pr.repo.toLowerCase()
+      const from = heads.get(pr.url)
+      return (
+        places.find((place) => place.origin === repo) ??
+        places.find((place) => place.others.includes(repo)) ??
+        places.find((place) => from !== undefined && place.origin === from) ??
+        places.find((place) => place.origin !== '' && parents.get(place.origin) === repo)
+      )
+    }
+    if ([...byUrl.values()].some((pr) => !placeFor(pr)))
+      await readParents(
+        gh,
+        places.map((place) => place.origin),
+      )
     const prs = [...byUrl.values()]
       .map((pr) => {
-        const folder = folderOf.get(pr.repo.toLowerCase())
+        const folder = placeFor(pr)?.folder
         return folder ? { ...pr, folder } : pr
       })
       .sort((a, b) => b.updated - a.updated)

@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   branchFrom,
   branchProblem,
+  goalOf,
   onDefaultBranch,
   ship,
   SHIP_WORDS,
@@ -58,9 +59,10 @@ export function ShipForm({
 }) {
   // Fixed once Ship runs: the branch it starts moves the folder off the default branch, and the
   // form must keep showing the plan it runs.
-  const [frozen, setFrozen] = useState<{ base?: string; into?: string } | null>(null)
+  const [frozen, setFrozen] = useState<{ base?: string; into?: string; goal?: string } | null>(null)
   const base = frozen ? frozen.base : onDefaultBranch(branch, state)
   const into = frozen ? frozen.into : state?.defaultBranch
+  const goal = frozen ? frozen.goal : goalOf(state, state?.defaultBranch)
   const [name, setName] = useState(() => (base ? branchFrom(title) : ''))
   const [message, setMessage] = useState(typed)
   const [draft, setDraft] = useState(false)
@@ -102,7 +104,11 @@ export function ShipForm({
   const submit = async () => {
     if (!ready) return
     const text = message
-    setFrozen({ ...(base ? { base } : {}), ...(into ? { into } : {}) })
+    setFrozen({
+      ...(base ? { base } : {}),
+      ...(into ? { into } : {}),
+      ...(goal ? { goal } : {}),
+    })
     setDone([])
     const result = await ship(
       { ...(base ? { branch: name.trim() } : {}), message: text, draft },
@@ -157,10 +163,10 @@ export function ShipForm({
         ) : (
           <code>{branch}</code>
         )}
-        {into && (
+        {goal && (
           <>
             <span>into</span>
-            <code>{into}</code>
+            <code>{goal}</code>
           </>
         )}
       </div>

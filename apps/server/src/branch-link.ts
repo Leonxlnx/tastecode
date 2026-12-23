@@ -17,7 +17,7 @@ export type BranchLink = {
   repository?: string
   /** The branch over there. */
   branch?: string
-  /** It follows this pull request, whose branch it can't push to. */
+  /** It follows this pull request (of `repository`), whose branch it can't push to. */
   pull?: number
 }
 
@@ -47,19 +47,18 @@ export function linkOf(settings: ReadonlyMap<string, string>, branch: string): B
   const remote = own('pushremote') || own('remote')
   const merge = own('merge') ?? ''
   if (!remote) return {}
+  const url = remoteUrl(settings, remote)
+  const address = url === undefined && /[/\\:]/.test(remote) ? remote : undefined
+  const found = githubRepositoryFromRemote(url ?? address ?? '')
   const pull = /^refs\/pull\/(\d+)\/head$/.exec(merge)
-  if (pull) return { pull: Number(pull[1]) }
+  if (pull) return { pull: Number(pull[1]), ...(found ? { repository: found } : {}) }
   const there = merge.startsWith(HEADS) ? merge.slice(HEADS.length) : ''
   if (!there) return {}
-  const url = remoteUrl(settings, remote)
-  if (url === undefined) {
-    if (!/[/\\:]/.test(remote)) return {}
-    const repository = githubRepositoryFromRemote(remote)
-    return { address: remote, branch: there, ...(repository ? { repository } : {}) }
-  }
+  if (address !== undefined)
+    return { address, branch: there, ...(found ? { repository: found } : {}) }
   // A branch started from a remote's (`git switch -c fix upstream/main`) follows it and is not
   // it: only one with its name is that remote's own.
-  const repository =
-    remote === 'origin' || there !== branch ? undefined : githubRepositoryFromRemote(url)
-  return repository ? { repository, branch: there } : {}
+  return found && remote !== 'origin' && there === branch
+    ? { repository: found, branch: there }
+    : {}
 }

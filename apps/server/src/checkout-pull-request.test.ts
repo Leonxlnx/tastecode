@@ -174,12 +174,13 @@ describe('the default branch of a repository that was never cloned', () => {
       now: () => 1_000,
     })
     expect(await lookups.forCheckout('/p')).toMatchObject({ defaultBranch: 'stable' })
-    expect(run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([['repo', 'view']])
+    const asked = () => run.mock.calls.map(([args]) => args.at(-1))
+    expect(asked()).toEqual(['defaultBranchRef', 'isFork,parent'])
     // A pull request from the default branch into itself is refused before gh is asked.
     await expect(lookups.create('/p', { title: 't', body: '', draft: false })).rejects.toThrow(
       'A pull request needs a branch other than stable.',
     )
-    expect(run).toHaveBeenCalledTimes(1)
+    expect(asked()).toHaveLength(2)
   })
 
   it('asks nobody when git knows it from the clone', async () => {
@@ -276,18 +277,20 @@ function fakeGit(
   }
 }
 
+const NO_FORK = JSON.stringify({ isFork: false, parent: null })
+
 const signedIn: PullRequestAccount = { available: true, authenticated: true, login: 'Leonxlnx' }
 
 function service(
   output: unknown[] | (() => Promise<string>),
   options: { branch?: string; account?: PullRequestAccount; now?: () => number } = {},
 ) {
-  const run = vi.fn<GhRunner>(
-    typeof output === 'function' ? output : async () => JSON.stringify(output),
-  )
+  const answer = typeof output === 'function' ? output : async () => JSON.stringify(output)
+  const run = vi.fn<GhRunner>(answer)
   const account = vi.fn(async () => options.account ?? signedIn)
   const lookups = new CheckoutPullRequests({
-    run,
+    // Whether origin is a fork is asked beside the lookup and has tests of its own.
+    run: (args, how) => (args[0] === 'repo' ? Promise.resolve(NO_FORK) : run(args, how)),
     account,
     git: fakeGit(options.branch),
     now: options.now ?? (() => 1_000),
@@ -601,6 +604,115 @@ describe('the pull request for a checkout', () => {
   })
 })
 
+describe('a checkout whose origin is a fork', () => {
+  /** What `gh repo view` printed for a public fork (captured 2026-12-23), under other names. */
+  const FORK = JSON.stringify({
+    isFork: true,
+    parent: {
+      id: 'MDEwOlJlcG9zaXRvcnkx',
+      name: 'project',
+      owner: { id: 'MDEyOk9yZw==', login: 'org' },
+    },
+  })
+  const mine = (overrides: Record<string, unknown> = {}) =>
+    listed({
+      number: 70,
+      isCrossRepository: true,
+      url: 'https://github.com/org/project/pull/70',
+      ...overrides,
+    })
+  /** gh, with the pull requests of each repository; `origin` is Leonxlnx/personalharness. */
+  function github(
+    answers: { upstream?: unknown[]; origin?: unknown[]; fork?: () => string } = {},
+    options: Parameters<typeof fakeGit>[1] & { branch?: string } = {},
+  ) {
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[0] === 'repo' && args[2] === 'org/project')
+        return JSON.stringify({ defaultBranchRef: { name: 'develop' } })
+      if (args[0] === 'repo') return (answers.fork ?? (() => FORK))()
+      if (args[1] === 'create') return 'https://github.com/org/project/pull/71\n'
+      return JSON.stringify((args[3] === 'org/project' ? answers.upstream : answers.origin) ?? [])
+    })
+    const lookups = new CheckoutPullRequests({
+      run,
+      account: async () => signedIn,
+      git: fakeGit(options.branch, options),
+      now: () => 1_000,
+    })
+    return { lookups, run }
+  }
+  const request = { title: 't', body: '', draft: false }
+
+  it("finds the branch's pull request in the original, and nobody else's of that name", async () => {
+    const stranger = mine({ number: 69, headRepositoryOwner: { login: 'someone' } })
+    const { lookups } = github({ upstream: [stranger, mine()] })
+    expect(await lookups.forCheckout('/p')).toMatchObject({
+      repository: 'Leonxlnx/personalharness',
+      defaultBranch: 'main',
+      target: { repository: 'org/project', defaultBranch: 'develop' },
+      pullRequest: { repository: 'org/project', number: 70 },
+    })
+  })
+
+  it('takes an open one inside the fork over a closed one in the original', async () => {
+    const closed = mine({ state: 'CLOSED' })
+    const inside = listed({ number: 3 })
+    const both = github({ upstream: [closed], origin: [inside] })
+    expect((await both.lookups.forCheckout('/p')).pullRequest?.number).toBe(3)
+    const open = github({ upstream: [mine()], origin: [inside] })
+    expect((await open.lookups.forCheckout('/p')).pullRequest?.number).toBe(70)
+  })
+
+  it('opens new ones in the original, from the fork, into its default branch', async () => {
+    const { lookups, run } = github()
+    expect(await lookups.create('/p', request)).toMatchObject({
+      repository: 'org/project',
+      number: 71,
+    })
+    const create = run.mock.calls.find(([args]) => args[1] === 'create')?.[0]
+    expect(create).toEqual(
+      expect.arrayContaining([
+        '--repo=org/project',
+        '--head=Leonxlnx:feature/pr-chip',
+        '--base=develop',
+      ]),
+    )
+  })
+
+  it('opens none while GitHub does not say whether it is one', async () => {
+    const { lookups, run } = github({
+      fork: () => {
+        throw new Error('HTTP 502')
+      },
+    })
+    await expect(lookups.create('/p', request)).rejects.toThrow('HTTP 502')
+    expect(run.mock.calls.some(([args]) => args[1] === 'create')).toBe(false)
+    // The lookup still shows what origin has.
+    expect(await lookups.forCheckout('/p')).toMatchObject({ available: true })
+  })
+
+  it('knows where Ship goes from the default branch, without waiting for it', async () => {
+    const { lookups } = github({}, { branch: 'main' })
+    expect(await lookups.forCheckout('/p')).not.toHaveProperty('target')
+    await vi.waitFor(async () =>
+      expect(await lookups.forCheckout('/p')).toMatchObject({
+        target: { repository: 'org/project' },
+      }),
+    )
+  })
+
+  it('looks again after an action on the pull request in the original', async () => {
+    const { lookups, run } = github({ upstream: [mine()] })
+    const lists = () => run.mock.calls.filter(([args]) => args[1] === 'list').length
+    await lookups.forCheckout('/p')
+    await lookups.forCheckout('/p')
+    expect(lists()).toBe(2)
+    lookups.invalidateRepository('Org/Project')
+    await lookups.forCheckout('/p')
+    expect(lists()).toBe(4)
+  })
+})
+
 describe('opening a pull request for a checkout', () => {
   const created = 'https://github.com/Leonxlnx/tastecode/pull/1801\n'
 
@@ -608,7 +720,9 @@ describe('opening a pull request for a checkout', () => {
     output: (args: string[]) => Promise<string>,
     git: Parameters<typeof fakeGit>[1] & { branch?: string } = {},
   ) {
-    const run = vi.fn<GhRunner>((args) => output(args))
+    const run = vi.fn<GhRunner>((args) =>
+      args.at(-1) === 'isFork,parent' ? Promise.resolve(NO_FORK) : output(args),
+    )
     const lookups = new CheckoutPullRequests({
       run,
       account: async () => signedIn,
@@ -649,7 +763,9 @@ describe('opening a pull request for a checkout', () => {
   it('opens a draft into the base the user chose', async () => {
     const { lookups, run } = creator(async () => `Creating pull request\n\n${created}`)
     await lookups.create('/p', { ...request, base: 'nightly', draft: true })
-    expect(run.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(['--base=nightly', '--draft']))
+    expect(run.mock.calls.at(-1)?.[0]).toEqual(
+      expect.arrayContaining(['--base=nightly', '--draft']),
+    )
   })
 
   it('asks GitHub for the default branch when the checkout does not know it', async () => {
@@ -661,9 +777,10 @@ describe('opening a pull request for a checkout', () => {
     await lookups.create('/p', request)
     expect(run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([
       ['repo', 'view'],
+      ['repo', 'view'],
       ['pr', 'create'],
     ])
-    expect(run.mock.calls[1]?.[0]).toContain('--base=trunk')
+    expect(run.mock.calls.at(-1)?.[0]).toContain('--base=trunk')
   })
 
   it('refuses the default branch and a branch that is not pushed under its name', async () => {
