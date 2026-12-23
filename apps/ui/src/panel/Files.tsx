@@ -51,6 +51,8 @@ import { reducedMotion } from '../pages/motion'
 import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Counts } from '../chat/Counts'
+import { chatNow, useCurrentChat, useSummary } from '../chat/store'
+import { among, chatFiles } from '../features/review/seen'
 import { LETTER, Skeleton, WORD } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
 import {
@@ -187,6 +189,8 @@ export function FilesPane({ active }: PaneProps) {
   const pushes = useRef(0)
   const [spins, setSpins] = useState(0)
   const [filter, setFilter] = useState('')
+  /** The tree gives way to the list of what changed. */
+  const [onlyChanged, setOnlyChanged] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [menu, setMenu] = useState<{
@@ -319,6 +323,7 @@ export function FilesPane({ active }: PaneProps) {
     setEditing(null)
     setQuick(null)
     setFilter('')
+    setOnlyChanged(false)
   }, [root])
 
   useEffect(() => {
@@ -330,10 +335,12 @@ export function FilesPane({ active }: PaneProps) {
 
   // What git says changed, as letters on the rows (and a dot on a folder that holds changes),
   // read when the folder opens and on Refresh; nothing where the folder isn't a repository.
-  const [changes, setChanges] = useState<{
-    files: Map<string, Change>
-    dirs: Set<string>
-  } | null>(null)
+  const [changes, setChanges] = useState<FolderChanges | null>(null)
+  const current = useCurrentChat()
+  const chat = folder.chat ? current : null
+  const state = useSummary(chat)?.state
+  /** Looked at again as a turn ends: what it changed is there then. */
+  const working = state === 'running' || state === 'waiting'
   useEffect(() => {
     if (!active || !root) return
     let alive = true
@@ -344,21 +351,29 @@ export function FilesPane({ active }: PaneProps) {
         if (!data.repo) return setChanges(null)
         // git names its top folder with / on Windows too: keys are written one way.
         const files = new Map<string, Change>()
-        const dirs = new Set<string>()
+        const dirs = new Map<string, boolean>()
         const top = changeKey(root)
+        const named = chat === null ? [] : chatFiles(chatNow(chat).data?.items ?? [])
+        const isNamed = among(named, data.root, root)
+        const mine = new Set<string>()
         for (const change of data.files) {
           const key = changeKey(`${data.root}/${change.file}`)
           files.set(key, change)
+          const own = isNamed(change.file)
+          if (own) mine.add(key)
           for (let at = key.lastIndexOf('/'); at > top.length; at = key.lastIndexOf('/', at - 1))
-            if (key.startsWith(`${top}/`)) dirs.add(key.slice(0, at))
+            if (key.startsWith(`${top}/`)) {
+              const dir = key.slice(0, at)
+              dirs.set(dir, own || (dirs.get(dir) ?? false))
+            }
         }
-        setChanges({ files, dirs })
+        setChanges({ top: data.root, files, dirs, mine })
       })
       .catch(() => alive && setChanges(null))
     return () => {
       alive = false
     }
-  }, [active, root, spins])
+  }, [active, root, spins, chat, working])
 
   useEffect(() => {
     if (!notice) return
@@ -840,9 +855,7 @@ export function FilesPane({ active }: PaneProps) {
               data-path={path}
               data-dir={entry.dir || undefined}
               data-ignored={entry.ignored || undefined}
-              data-changed={
-                changes?.[entry.dir ? 'dirs' : 'files'].has(changeKey(path)) || undefined
-              }
+              data-changed={markOf(changes, changeKey(path), entry.dir)}
               data-current={(!entry.dir && file?.path === path) || undefined}
               data-selected={selected === path || undefined}
               data-fresh={fresh === path || undefined}
@@ -870,7 +883,14 @@ export function FilesPane({ active }: PaneProps) {
               {!entry.dir ? (
                 <Changed change={changes?.files.get(changeKey(path))} />
               ) : changes?.dirs.has(changeKey(path)) ? (
-                <span className="yl-tree__dot" title="Holds changes" />
+                <span
+                  className="yl-tree__dot"
+                  title={
+                    changes.dirs.get(changeKey(path))
+                      ? 'Holds changes of this chat'
+                      : 'Holds changes'
+                  }
+                />
               ) : null}
             </button>
           )
@@ -973,12 +993,34 @@ export function FilesPane({ active }: PaneProps) {
                   setFilter(text)
                   if (text && root) readFiles(root)
                 }}
-              />
-              {filter.trim() ? (
+              >
+                {!!changes?.files.size && (
+                  <button
+                    type="button"
+                    className="yl-filter__changed"
+                    aria-pressed={onlyChanged}
+                    onClick={() => setOnlyChanged((on) => !on)}
+                  >
+                    Changed
+                    <span>{changes.files.size}</span>
+                  </button>
+                )}
+              </FilterField>
+              {onlyChanged && changes?.files.size ? (
+                <ChangedFiles
+                  root={root}
+                  typed={filter}
+                  changes={changes}
+                  onOpen={(path, relative) => {
+                    if (relative !== null) goTo(relative)
+                    else void show(path)
+                  }}
+                />
+              ) : filter.trim() ? (
                 <Filtered
                   root={root}
                   typed={filter}
-                  status={changes?.files}
+                  changes={changes}
                   onOpen={(relative) => {
                     goTo(relative)
                   }}
@@ -1480,25 +1522,143 @@ function PlainText({ text }: { text: string }) {
 }
 
 /** The field over the tree that narrows it to the files whose path matches what's typed. */
-function FilterField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+function FilterField({
+  value,
+  onChange,
+  children,
+}: {
+  value: string
+  onChange: (text: string) => void
+  children?: ReactNode
+}) {
   return (
-    <label className="yl-filter">
-      <SearchIcon size={14} />
-      <input
-        value={value}
-        placeholder="Filter files"
-        aria-label="Filter files"
-        spellCheck={false}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && value && !e.nativeEvent.isComposing) {
-            e.preventDefault()
-            e.stopPropagation()
-            onChange('')
-          }
-        }}
-      />
-    </label>
+    <div className="yl-filter__bar">
+      <label className="yl-filter">
+        <SearchIcon size={14} />
+        <input
+          value={value}
+          placeholder="Filter files"
+          aria-label="Filter files"
+          spellCheck={false}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && value && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              e.stopPropagation()
+              onChange('')
+            }
+          }}
+        />
+      </label>
+      {children}
+    </div>
+  )
+}
+
+/** What git says changed in the folder, by path (changeKey). */
+type FolderChanges = {
+  /** The repository's own top folder, which `Change.file` is written from. */
+  top: string
+  files: Map<string, Change>
+  /** The folders that hold changes: whether one of them is this chat's. */
+  dirs: Map<string, boolean>
+  /** The files this chat changed. */
+  mine: Set<string>
+}
+
+/** How a row says it changed: 'mine' by the chat that is up, 'other' by somebody else while that
+    chat has changes of its own. */
+function markOf(changes: FolderChanges | null, key: string, dir: boolean | undefined) {
+  if (!changes || !(dir ? changes.dirs : changes.files).has(key)) return undefined
+  const mine = dir ? changes.dirs.get(key) : changes.mine.has(key)
+  return mine || changes.mine.size === 0 ? 'mine' : 'other'
+}
+
+/** Only what changed, without the folders between: this chat's files first, the rest under them. */
+function ChangedFiles({
+  root,
+  typed,
+  changes,
+  onOpen,
+}: {
+  root: string
+  typed: string
+  changes: FolderChanges
+  /** `relative`: from the panel's folder, null for a file of the repository outside it. */
+  onOpen: (path: string, relative: string | null) => void
+}) {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
+  const here = `${changeKey(root)}/`
+  const found = [...changes.files]
+    .filter(([, change]) => words.every((word) => change.file.toLowerCase().includes(word)))
+    .map(([key, change]) => {
+      // git names its top folder with / on Windows too, and the panel's folder can be one inside it.
+      const full = `${changes.top}/${change.file}`.replace(/[\\/]+/g, '/')
+      const relative = key.startsWith(here) ? full.slice(here.length) : null
+      const path =
+        relative !== null ? joinPath(root, relative) : WINDOWS ? full.replaceAll('/', '\\') : full
+      return { key, change, path, relative }
+    })
+  const groups = [
+    { label: 'This chat', files: found.filter((one) => changes.mine.has(one.key)) },
+    { label: 'Other changes', files: found.filter((one) => !changes.mine.has(one.key)) },
+  ].filter((group) => group.files.length > 0)
+  if (!groups.length) return <p className="yl-tree__note yl-filter__none">No file matches.</p>
+  return (
+    <div className="yl-tree yl-filter__list">
+      {groups.map(({ label, files }) => (
+        <section key={label} aria-label={label}>
+          {changes.mine.size > 0 && (
+            <h3 className="yl-filter__group">
+              {label}
+              <span>{files.length}</span>
+            </h3>
+          )}
+          {files.map(({ key, change, path, relative }) => (
+            <FileRow
+              key={key}
+              path={relative ?? change.file}
+              mark={markOf(changes, key, false)}
+              change={change}
+              onOpen={() => onOpen(path, relative)}
+            />
+          ))}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** A file outside its tree: its name, the folder it is in, what changed in it. */
+function FileRow({
+  path,
+  marks,
+  mark,
+  change,
+  onOpen,
+}: {
+  path: string
+  marks?: Parameters<typeof Marked>[0]['marks'] | undefined
+  mark: string | undefined
+  change: Change | undefined
+  onOpen: () => void
+}) {
+  const nameAt = path.lastIndexOf('/') + 1
+  return (
+    <button className="yl-row yl-tree__row" data-changed={mark} title={path} onClick={onOpen}>
+      <span className="yl-row__icon">
+        {PICTURE.test(path) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
+      </span>
+      <span className="yl-tree__name">
+        <Marked text={path.slice(nameAt)} from={nameAt} marks={marks ?? []} />
+      </span>
+      {nameAt > 0 && (
+        <span className="yl-filter__dir">
+          <Marked text={path.slice(0, nameAt - 1)} from={0} marks={marks ?? []} />
+        </span>
+      )}
+      <Changed change={change} />
+    </button>
   )
 }
 
@@ -1519,12 +1679,12 @@ function Changed({ change }: { change: Change | undefined }) {
 function Filtered({
   root,
   typed,
-  status,
+  changes,
   onOpen,
 }: {
   root: string
   typed: string
-  status: Map<string, Change> | undefined
+  changes: FolderChanges | null
   onOpen: (relative: string) => void
 }) {
   const files = useFiles(root)
@@ -1534,29 +1694,16 @@ function Filtered({
   return (
     <div className="yl-tree yl-filter__list" role="list">
       {found.map((one) => {
-        const nameAt = one.path.lastIndexOf('/') + 1
-        const change = status?.get(changeKey(`${root}/${one.path}`))
+        const key = changeKey(`${root}/${one.path}`)
         return (
-          <button
+          <FileRow
             key={one.path}
-            className="yl-row yl-tree__row"
-            data-changed={change ? true : undefined}
-            title={one.path}
-            onClick={() => onOpen(one.path)}
-          >
-            <span className="yl-row__icon">
-              {PICTURE.test(one.path) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
-            </span>
-            <span className="yl-tree__name">
-              <Marked text={one.path.slice(nameAt)} from={nameAt} marks={one.marks} />
-            </span>
-            {nameAt > 0 && (
-              <span className="yl-filter__dir">
-                <Marked text={one.path.slice(0, nameAt - 1)} from={0} marks={one.marks} />
-              </span>
-            )}
-            <Changed change={change} />
-          </button>
+            path={one.path}
+            marks={one.marks}
+            mark={markOf(changes, key, false)}
+            change={changes?.files.get(key)}
+            onOpen={() => onOpen(one.path)}
+          />
         )
       })}
     </div>
