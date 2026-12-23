@@ -25,6 +25,8 @@ const TOKEN = /[^\s:()[\]{}<>'"`,=]+/g
 const NAME = /[\\/_]|\w-\w|\.[a-z][a-z0-9]{0,4}$|^[a-z]+[A-Z]/
 /** A diff's own lines, which stand before a failed edit's reason. */
 const DIFF_LINE = /^(?:[-+ @\\]|diff |index |new file|deleted file)/
+/** Only the mark: the row says itself that it failed. */
+const BARE = /^\W*(?:FAIL(?:ED|URE)?|ERROR)\W*$/i
 /** How Claude Code marks a tool's refusal. */
 const MARKS = /<\/?tool_use_error>/g
 
@@ -51,7 +53,7 @@ function wrongIn(lines: string[]): string | undefined {
   let reads: string | undefined
   let last: string | undefined
   for (const line of lines) {
-    if (WENT_WELL.test(line)) continue
+    if (WENT_WELL.test(line) || BARE.test(line)) continue
     last = line
     const said = line
       .replace(TOKEN, (word) => (NAME.test(word) ? ' ' : word))

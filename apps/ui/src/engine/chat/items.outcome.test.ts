@@ -54,6 +54,8 @@ describe('how a step went, on its row', () => {
     const silent = row({ type: 'command', exitCode: 1, command: 'grep x a.ts' })
     expect(silent).toMatchObject({ exit: 1 })
     expect(silent.why).toBeUndefined()
+    // Nor does it repeat the row's own Failed.
+    expect(row({ type: 'command', exitCode: 1, text: 'FAIL' }).why).toBeUndefined()
   })
 
   it.each([
@@ -93,6 +95,11 @@ describe('how a step went, on its row', () => {
       'sh: vite: command not found',
     ],
     ['an option', 'eslint --fail-on-error src\nsrc is empty', 'src is empty'],
+    [
+      'a mark that stands alone',
+      '--- FAIL\nassertion failed: 3 is not 4\nFAIL',
+      'assertion failed: 3 is not 4',
+    ],
   ])('does not take %s for the reason', (_, text, why) => {
     expect(row({ type: 'command', exitCode: 1, text }).why).toBe(why)
   })

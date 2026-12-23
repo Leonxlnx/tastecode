@@ -1,0 +1,79 @@
+/* ---------- A band's colour away from New chat (features/home/slot.ts) ----------
+   The chat that opens keeps the colour of its band: a dithered line at the foot of its head, a mark
+   under its tab, its place in the rail and its sign at work. The app's own look has no such colour
+   (nothing sets `--th-band-1` there), so all of it is as it was. */
+[data-band='1'] {
+  --yl-hue: var(--th-band-1, transparent);
+  --yl-sign: color-mix(in oklab, var(--th-band-1, var(--nd-text)) 72%, var(--nd-text));
+  --yl-tick: var(--th-band-1, color-mix(in srgb, var(--nd-text) 60%, transparent));
+}
+
+[data-band='2'] {
+  --yl-hue: var(--th-band-2, transparent);
+  --yl-sign: color-mix(in oklab, var(--th-band-2, var(--nd-text)) 72%, var(--nd-text));
+  --yl-tick: var(--th-band-2, color-mix(in srgb, var(--nd-text) 60%, transparent));
+}
+
+[data-band='3'] {
+  --yl-hue: var(--th-band-3, transparent);
+  --yl-sign: color-mix(in oklab, var(--th-band-3, var(--nd-text)) 72%, var(--nd-text));
+  --yl-tick: var(--th-band-3, color-mix(in srgb, var(--nd-text) 60%, transparent));
+}
+
+[data-band='4'] {
+  --yl-hue: var(--th-band-4, transparent);
+  --yl-sign: color-mix(in oklab, var(--th-band-4, var(--nd-text)) 72%, var(--nd-text));
+  --yl-tick: var(--th-band-4, color-mix(in srgb, var(--nd-text) 60%, transparent));
+}
+
+[data-band='5'] {
+  --yl-hue: var(--th-band-5, transparent);
+  --yl-sign: color-mix(in oklab, var(--th-band-5, var(--nd-text)) 72%, var(--nd-text));
+  --yl-tick: var(--th-band-5, color-mix(in srgb, var(--nd-text) 60%, transparent));
+}
+
+/* The line: whole at the left, gone at the right, in cells of 2px. The mask is a kept picture, so it
+   costs nothing to draw and never changes. */
+.yl-strip {
+  display: block;
+  height: 6px;
+  background: var(--yl-hue);
+  mask: url('../../assets/strip.png') 0 0 / 1200px 6px no-repeat;
+  pointer-events: none;
+}
+
+.yl-thread > .yl-strip {
+  position: absolute;
+  z-index: 3;
+  top: 42px;
+  right: 0;
+  left: 0;
+}
+
+/* Under the title of a page that is no chat, as wide as its column. */
+:is(.yl-prs__head, .yl-prof__head, .yl-set__head) > .yl-strip {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+}
+
+.yl-set__head > .yl-strip {
+  left: 14px;
+}
+
+/* Under the name of the tab that is up. */
+.yl-ptab__hue {
+  position: absolute;
+  z-index: 2;
+  right: 10px;
+  bottom: 0;
+  left: 9px;
+  height: 2px;
+  background: var(--yl-hue);
+}
+
+[data-band] > .yl-run,
+[data-band] .yl-now .yl-run {
+  color: var(--yl-sign);
+}

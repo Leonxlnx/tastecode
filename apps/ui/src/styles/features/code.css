@@ -91,7 +91,7 @@
 }
 
 .f-code-l {
-  font-family: var(--th-code-font, monospace);
+  font-family: var(--th-code-font, var(--font-mono));
 }
 
 .yl-md__code[data-wrap] .f-code-g {

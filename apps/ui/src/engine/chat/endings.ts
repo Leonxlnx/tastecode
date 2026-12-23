@@ -23,17 +23,24 @@ const plain = (line: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-/** The first line of prose: code, tables, headings and rules are nothing to read alone. */
+/** A line that is one bold name is a heading as well ("**New**"). */
+const BOLD = /^\s*(\*\*|__)(?:(?!\1).)+\1:?\s*$/
+
+/** The first line of prose: code, tables, headings and rules are nothing to read alone. A bold line
+    is only taken where there is nothing else. */
 function firstLine(text: string): string | undefined {
   let fenced = false
+  let bold: string | undefined
   for (const line of text.slice(0, READ_MAX).split('\n')) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
     else if (!fenced && !/^\s*(#{1,6}\s|\|)/.test(line)) {
       const words = plain(line)
-      if (/[\p{L}\p{N}]/u.test(words)) return words
+      if (!/[\p{L}\p{N}]/u.test(words)) continue
+      if (!BOLD.test(line)) return words
+      bold ??= words
     }
   }
-  return undefined
+  return bold
 }
 
 /** The first sentence of an answer, as plain text; nothing where it has none. */

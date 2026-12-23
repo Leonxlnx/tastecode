@@ -78,6 +78,11 @@ describe('firstSentence', () => {
       'It is in snake_case_name now, really.',
     )
     expect(firstSentence('```\nonly code\n```')).toBeUndefined()
+    // A bold line alone is a heading too, unless there is nothing else.
+    expect(firstSentence('## 0.5.0\n\n**New**\n- Agents show their steps.')).toBe(
+      'Agents show their steps.',
+    )
+    expect(firstSentence('**Done**')).toBe('Done')
     expect(firstSentence('')).toBeUndefined()
   })
 
