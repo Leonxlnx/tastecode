@@ -1083,6 +1083,20 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-bottom: 1px;
 }
 
+/* A long list (LongRows.tsx) in boxes of about 20 rows, laid out as the rows alone would be. */
+.yl-long {
+  display: contents;
+  gap: inherit;
+}
+
+.yl-long > div {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
+}
+
 .yl-tl__row {
   display: flex;
   align-items: center;
@@ -1797,8 +1811,9 @@ html[data-render='soft'] .yl-thread__scroll {
   line-height: 20px;
 }
 
-/* Already there when the work folds: no step comes in again. */
+/* Already there when the work folds, or back in a long list: no step comes in again. */
 .yl-work .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
+.yl-long .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
 .yl-work .yl-say {
   animation: none;
 }

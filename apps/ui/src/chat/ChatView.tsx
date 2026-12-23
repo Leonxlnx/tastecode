@@ -78,6 +78,7 @@ import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { chatRowsOf, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
+import { LongRows } from './LongRows'
 import { useTurnWindow } from './window'
 import {
   doneJump,
@@ -327,6 +328,17 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
 
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
 
+const toolsOf = (rows: Row[]) =>
+  rows.flatMap((row) =>
+    row.kind === 'steps' ? row.items.filter((one) => one.kind === 'tool') : [],
+  )
+
+/** About how many steps' height a row inside a finished turn's work takes. */
+const heftOf = (row: Row) =>
+  row.kind === 'steps'
+    ? row.items.length
+    : 1 + Math.floor((row.item.kind === 'text' ? row.item.text.length : 0) / 200)
+
 /** One row inside a finished turn's work: its steps (each its own row) and its short texts. */
 function WorkRowView({ row, chat }: { row: Row; chat: string }) {
   if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} flat />
@@ -403,11 +415,12 @@ const ChatRow = memo(function ChatRow({
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
   if (row.kind === 'work')
     return (
-      <Work id={row.id} end={row.end} gather={gather}>
-        {row.rows.length > 0 &&
-          row.rows.map((one) => (
-            <WorkRowView key={one.kind === 'item' ? one.item.id : one.id} row={one} chat={id} />
-          ))}
+      <Work id={row.id} end={row.end} tools={toolsOf(row.rows)} gather={gather}>
+        {row.rows.length > 0 && (
+          <LongRows count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
+            {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={id} />}
+          </LongRows>
+        )}
       </Work>
     )
   const item = row.item

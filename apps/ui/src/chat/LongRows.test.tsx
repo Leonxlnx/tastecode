@@ -1,0 +1,262 @@
+// @vitest-environment happy-dom
+import { act, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Folds, Steps, Turn, Work, type Tool } from './items'
+import { CHUNK, FEW, LongRows, chunksOf } from './LongRows'
+import type { ChatItem } from '@yolren/contracts'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// A running step's icon draws in a worker, which happy-dom has none of.
+;(globalThis as { Worker?: unknown }).Worker ??= class {
+  onmessage = null
+  postMessage() {}
+  terminate() {}
+  addEventListener() {}
+  removeEventListener() {}
+}
+
+/** The page's own: what is near the view is told by the tests. */
+class Observer {
+  static all = new Set<Observer>()
+  seen = new Set<Element>()
+  constructor(readonly tell: (entries: object[]) => void) {
+    Observer.all.add(this)
+  }
+  observe(el: Element) {
+    this.seen.add(el)
+  }
+  unobserve(el: Element) {
+    this.seen.delete(el)
+  }
+  disconnect() {
+    Observer.all.delete(this)
+  }
+}
+const real = globalThis.IntersectionObserver
+let host: HTMLElement
+let root: Root
+beforeEach(() => {
+  globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  globalThis.IntersectionObserver = real
+})
+
+const chunk = (at: number) => host.querySelector<HTMLElement>(`[data-chunk="${at}"]`)!
+/** The chunk comes near the view, or leaves it as tall as `height`. */
+const near = (at: number, isIntersecting: boolean, height = 500) =>
+  act(() => {
+    const target = chunk(at)
+    for (const one of Observer.all)
+      if (one.seen.has(target))
+        one.tell([{ target, isIntersecting, boundingClientRect: { height } }])
+  })
+
+/** The chat's column, which keeps what is open. */
+function Column({ children }: { children: React.ReactNode }) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
+  const set = (id: string, open: boolean) =>
+    setOpened((was) => {
+      const next = new Set(was)
+      if (open) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  return <Folds value={{ opened, set }}>{children}</Folds>
+}
+
+const step = (n: number, more: Partial<Tool> = {}): Tool => ({
+  id: `s${n}`,
+  kind: 'tool',
+  tool: 'edit',
+  name: 'edit',
+  title: 'Edit',
+  detail: `file-${n}.ts`,
+  state: 'done',
+  output: 'x',
+  ...more,
+})
+const steps = (count: number) => Array.from({ length: count }, (_, n) => step(n))
+const drawn = () => host.querySelectorAll('.yl-tl').length
+
+describe('the rows of a long list', () => {
+  it('are all there when they are few', () => {
+    act(() => root.render(<LongRows count={FEW}>{(at) => <p key={at}>{at}</p>}</LongRows>))
+    expect(host.querySelectorAll('p')).toHaveLength(FEW)
+    expect(host.querySelector('.yl-long')).toBeNull()
+  })
+
+  it('come and go with the view, their space as tall as they were', () => {
+    act(() =>
+      root.render(
+        <Column>
+          <LongRows count={3000}>{(at) => <p key={at}>{at}</p>}</LongRows>
+        </Column>,
+      ),
+    )
+    // The first and the last (a run that grows shows its newest rows), the others a space.
+    expect(host.querySelectorAll('p')).toHaveLength(2 * CHUNK)
+    expect(chunk(5).style.height).toBe(`${CHUNK * 29}px`)
+    near(5, true)
+    expect(chunk(5).textContent).toContain(String(5 * CHUNK))
+    expect(chunk(5).style.height).toBe('')
+    near(5, false, 1234)
+    expect(chunk(5).childElementCount).toBe(0)
+    expect(chunk(5).style.height).toBe('1234px')
+    // Folded or in a tab out of sight they have no height: they did not leave.
+    near(0, false, 0)
+    expect(chunk(0).childElementCount).toBe(CHUNK)
+  })
+
+  it('stay once they are there where nothing keeps what is open in them', () => {
+    act(() => root.render(<LongRows count={3000}>{(at) => <p key={at}>{at}</p>}</LongRows>))
+    near(5, true)
+    near(5, false)
+    expect(chunk(5).childElementCount).toBe(CHUNK)
+  })
+
+  it('that come in above the view taller than their space leave what you read in place', () => {
+    host.style.overflowY = 'auto'
+    host.scrollTop = 5000
+    const box = (top: number, height: number) => () =>
+      ({ top, height, bottom: top + height }) as DOMRect
+    host.getBoundingClientRect = box(0, 800)
+    act(() =>
+      root.render(
+        <Column>
+          <LongRows count={3000}>{(at) => <p key={at}>{at}</p>}</LongRows>
+        </Column>,
+      ),
+    )
+    chunk(2).getBoundingClientRect = box(-1500, CHUNK * 29 + 100)
+    near(2, true)
+    expect(host.scrollTop).toBe(5100)
+    // One that reaches into the view grows downwards.
+    chunk(3).getBoundingClientRect = box(-200, CHUNK * 29 + 100)
+    near(3, true)
+    expect(host.scrollTop).toBe(5100)
+  })
+
+  it('are put together by what they weigh, never split', () => {
+    const chunks = chunksOf(5, (at) => [15, 10, 5, 900, 1][at]!)
+    expect(chunks.map(({ from, to }) => [from, to])).toEqual([
+      [0, 1],
+      [1, 3],
+      [3, 4],
+      [4, 5],
+    ])
+  })
+})
+
+describe('a turn with thousands of steps', () => {
+  it('has only its newest folded steps made until its line is opened', () => {
+    act(() =>
+      root.render(
+        <Column>
+          <Steps chat="c" items={steps(3000)} live={false} />
+        </Column>,
+      ),
+    )
+    expect(host.querySelector('.yl-steps__sum')!.textContent).toBe('Made 3000 edits')
+    expect(drawn()).toBeLessThan(10)
+    act(() => host.querySelector<HTMLElement>('.yl-steps__sum')!.click())
+    expect(drawn()).toBe(2 * CHUNK)
+    // A step opened, scrolled away from and back to is open still.
+    act(() => host.querySelector<HTMLElement>('.yl-tl .yl-tl__row')!.click())
+    near(0, false)
+    expect(drawn()).toBe(CHUNK)
+    near(0, true)
+    expect(host.querySelector('.yl-tl .yl-tl__row')!.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('shows the step it is at while it runs', () => {
+    const list = [...steps(500), step(500, { state: 'running' })]
+    act(() => root.render(<Steps chat="c" items={list} live />))
+    const open = [...host.querySelectorAll('.yl-acc[data-open] > .yl-acc__inner > .yl-tl')]
+    expect(open).toHaveLength(1)
+    expect(open[0]!.textContent).toContain('file-500.ts')
+  })
+
+  it('lists the first of the files it changed, and all of them when asked', () => {
+    const turn = (count: number) =>
+      ({
+        id: 'turn1',
+        kind: 'turn',
+        state: 'done',
+        ms: 1000,
+        files: Array.from({ length: count }, (_, n) => ({
+          path: `src/file-${n}.ts`,
+          added: 1,
+          removed: 0,
+        })),
+      }) as Extract<ChatItem, { kind: 'turn' }>
+    const show = (count: number) =>
+      act(() =>
+        root.render(
+          <Column key={count}>
+            <Turn
+              item={turn(count)}
+              patches={new Map()}
+              last={false}
+              busy={false}
+              pr={undefined}
+              said=""
+              onFork={null}
+              onChanges={() => {}}
+              onSay={() => {}}
+            />
+          </Column>,
+        ),
+      )
+    const rows = () => host.querySelectorAll('.yl-files__row').length
+    show(12)
+    expect(rows()).toBe(12)
+    expect(host.querySelector('.yl-more')).toBeNull()
+    show(140)
+    expect(host.querySelector('.yl-files__title')!.textContent).toBe('140 files changed')
+    expect(rows()).toBe(10)
+    const more = host.querySelector<HTMLElement>('.yl-files .yl-more')!
+    expect(more.textContent).toBe('Show all 140 files')
+    act(() => more.click())
+    expect(host.querySelector('.yl-files .yl-more')).toBeNull()
+    expect(host.querySelectorAll('.yl-files [data-chunk]')).toHaveLength(7)
+  })
+})
+
+describe("the line over a saved turn's answer", () => {
+  const line = (over: Partial<Extract<ChatItem, { kind: 'turn' }>>, tools: Tool[] = steps(3)) => {
+    const end: Extract<ChatItem, { kind: 'turn' }> = {
+      id: 't',
+      kind: 'turn',
+      state: 'stopped',
+      ms: 0,
+      files: [],
+      ...over,
+    }
+    act(() =>
+      root.render(
+        <Work id="work:t" end={end} tools={tools} gather={false}>
+          {tools.length > 0 && <p>steps</p>}
+        </Work>,
+      ),
+    )
+    return host.querySelector('.yl-work')?.textContent
+  }
+
+  it('says how it went: stopped, how long it worked, or what it did where no times were saved', () => {
+    expect(line({ ms: 90_000, elsewhere: true })).toBe('Stopped after 1m 30s')
+    expect(line({ elsewhere: true })).toBe('Stopped')
+    expect(line({ state: 'done', ms: 5000, elsewhere: true })).toBe('Worked for 5s')
+    expect(line({ state: 'done', elsewhere: true })).toBe('Made 3 edits')
+    expect(line({ state: 'done', elsewhere: true }, [])).toBeUndefined()
+    // A turn made here has its times.
+    expect(line({ state: 'done' }, [])).toBe('Worked for 1s')
+  })
+})

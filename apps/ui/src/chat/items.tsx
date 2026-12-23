@@ -1,5 +1,4 @@
 import {
-  createContext,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -35,7 +34,9 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
+import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
+import { FEW, LongRows } from './LongRows'
 import { refill } from './refill'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
@@ -146,10 +147,7 @@ function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
   )
 }
 
-export const Folds = createContext<{
-  opened: ReadonlySet<string>
-  set: (id: string, open: boolean) => void
-} | null>(null)
+export { Folds }
 
 function useOpen(id: string): [boolean, (open: boolean) => void] {
   const shared = useContext(Folds)
@@ -388,9 +386,11 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           )}
           {kids.length > 0 && (
             <div className="yl-tl__kids">
-              {kids.map((kid) => (
-                <ToolRow key={kid.id} chat={chat} item={kid} kids={[]} />
-              ))}
+              <LongRows count={kids.length}>
+                {(at) => (
+                  <ToolRow key={kids[at]!.id} chat={chat} item={kids[at]!} kids={NO_TOOLS} />
+                )}
+              </LongRows>
             </div>
           )}
         </Fold>
@@ -448,6 +448,9 @@ export function summary(tools: Tool[]) {
 }
 
 const LOOSE = 3
+/** Of a long run that is folded, the newest steps under its line are there (one may still be on
+    its way in); the others are made when it is opened. */
+const FOLDING = 8
 
 export function Steps({
   chat,
@@ -465,8 +468,14 @@ export function Steps({
   const [opened, setOpened] = useOpen(`steps:${items[0]?.id ?? ''}`)
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
   const ids = new Set(tools.map((tool) => tool.id))
-  const tops = tools.filter((tool) => !tool.parent || !ids.has(tool.parent))
-  const kidsOf = (id: string) => tools.filter((tool) => tool.parent === id)
+  const tops: Tool[] = []
+  // A helper's steps by the step that started it, in one walk: a run can be thousands long.
+  const kids = new Map<string, Tool[]>()
+  for (const tool of tools) {
+    if (!tool.parent || !ids.has(tool.parent)) tops.push(tool)
+    else if (kids.has(tool.parent)) kids.get(tool.parent)!.push(tool)
+    else kids.set(tool.parent, [tool])
+  }
   const asking = tools.some((tool) => tool.state === 'asking')
   const unfinished = tops.findIndex((tool) => tool.state === 'running' || tool.state === 'asking')
   // The header counts what has ended: a step still running stays a row of its own, also once
@@ -481,6 +490,7 @@ export function Steps({
   const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
   if (tops.length === 0) return null
+  const from = folds && !opened && tops.length > FEW ? Math.max(0, count - FOLDING) : 0
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -496,11 +506,16 @@ export function Steps({
           <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
         </button>
       </StepFold>
-      {tops.map((tool, i) => (
-        <StepFold key={tool.id} open={!folds || opened || i >= count}>
-          <ToolRow chat={chat} item={tool} kids={kidsOf(tool.id)} />
-        </StepFold>
-      ))}
+      <LongRows count={tops.length - from} within="yl-steps">
+        {(at) => {
+          const tool = tops[from + at]!
+          return (
+            <StepFold key={tool.id} open={!folds || opened || from + at >= count}>
+              <ToolRow chat={chat} item={tool} kids={kids.get(tool.id) ?? NO_TOOLS} />
+            </StepFold>
+          )
+        }}
+      </LongRows>
     </div>
   )
 }
@@ -1289,6 +1304,9 @@ function FileRow({
   )
 }
 
+/** The files a turn's card lists before Show all (with two more, it simply lists them). */
+const FIRST_FILES = 10
+
 export function Turn({
   chat,
   setup,
@@ -1357,6 +1375,10 @@ export function Turn({
   const folder = useContext(ChatFolder)
   const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
   const git = repo?.repo === true
+  // A turn that changed hundreds of files doesn't push its answer and your next message away.
+  const [allFiles, setAllFiles] = useOpen(`files:${item.id}`)
+  const files =
+    allFiles || item.files.length <= FIRST_FILES + 2 ? item.files : item.files.slice(0, FIRST_FILES)
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1369,16 +1391,26 @@ export function Turn({
               <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
               <Counts file={{ added, removed }} />
             </div>
-            {item.files.map((file) => (
-              <FileRow
-                key={file.path}
-                id={`file:${item.id}:${file.path}`}
-                chat={chat}
-                turn={item.id}
-                file={file}
-                hunks={patches.get(file.path) ?? []}
-              />
-            ))}
+            <LongRows count={files.length}>
+              {(at) => {
+                const file = files[at]!
+                return (
+                  <FileRow
+                    key={file.path}
+                    id={`file:${item.id}:${file.path}`}
+                    chat={chat}
+                    turn={item.id}
+                    file={file}
+                    hunks={patches.get(file.path) ?? []}
+                  />
+                )
+              }}
+            </LongRows>
+            {files.length < item.files.length && (
+              <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
+                Show all {item.files.length} files
+              </button>
+            )}
           </div>
           {last && (
             <div className="yl-files__tray">
