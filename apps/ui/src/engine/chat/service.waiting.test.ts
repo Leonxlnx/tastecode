@@ -382,6 +382,83 @@ describe('a helper that waits for you', () => {
     expect(waitingOf('th-1')).toBeUndefined()
   })
 
+  it('stays over a reconnect until the server’s word on it is there', async () => {
+    vi.setSystemTime(1_000)
+    let answer: (value: unknown) => void = () => {}
+    const { service, transport, waitingOf, lists, asked } = engine(
+      PROJECT([session({ id: 'th-1', status: 'working', running: true })]),
+      { 'thread.subagents': () => new Promise((resolve) => (answer = resolve)) },
+    )
+    const listed = (...subagents: Agent[]) => ({
+      subagents: subagents.map((subagent, i) => ({
+        itemId: `subagent-${i + 1}`,
+        createdAt: 5,
+        subagent,
+      })),
+    })
+    const asks = beans({ attention: 'approval' })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    answer(listed(asks))
+    await wait()
+    expect(waitingOf('th-1')).toEqual([HELPER])
+
+    // The chats' list comes first, the one of its helpers after it. A window that is told for a
+    // moment that nothing waits would tell the person again.
+    const before = lists().length
+    vi.setSystemTime(9_000)
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(200)
+    expect(lists().length).toBeGreaterThan(before)
+    answer(listed(asks))
+    await wait()
+    for (const list of lists().slice(before)) expect(list.chats[0]?.waiting).toEqual([HELPER])
+
+    // Answered while the line was gone: the next answer says so.
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(200)
+    answer(listed(beans()))
+    await wait()
+    expect(waitingOf('th-1')).toBeUndefined()
+    expect(asked('thread.subagents')).toHaveLength(3)
+
+    // So does one that no longer names it.
+    transport.emit('thread.event', { threadId: 'th-1', event: row(asks), seq: 9 })
+    await wait()
+    expect(waitingOf('th-1')).toHaveLength(1)
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(200)
+    answer(listed())
+    await wait()
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('goes over a reconnect with a chat that rests by then, unless it asked since', async () => {
+    const works = { id: 'th-1', status: 'working', running: true } as const
+    const { service, transport, waitingOf, relist } = engine(PROJECT([session(works)]), {
+      'thread.subagents': () => new Promise(() => {}),
+    })
+    const say = (event: DomainEvent, seq: number) =>
+      transport.emit('thread.event', { threadId: 'th-1', event, seq })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    say(row(beans({ attention: 'approval' })), 3)
+    say(row(beans({ attention: 'input' }), 'subagent-2'), 4)
+    await wait()
+    expect(waitingOf('th-1')).toHaveLength(2)
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await Promise.resolve()
+    // Heard after the reconnect: the list on its way may not know of it.
+    say(row(beans({ attention: 'input' }), 'subagent-2'), 5)
+    await relist(PROJECT([session({ id: 'th-1', status: 'idle' })]))
+    await wait(200)
+    expect(waitingOf('th-1')?.map((one) => one.helper)).toEqual(['subagent-2'])
+  })
+
   it('takes its row that came while the list was read as the newer word', async () => {
     let answer: (value: unknown) => void = () => {}
     const { service, transport, waitingOf } = engine(

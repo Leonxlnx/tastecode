@@ -40,6 +40,7 @@ export function helperOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent):
     ...(!running && agent.durationMs !== undefined ? { ms: agent.durationMs } : {}),
     ...(running && agent.lastTool ? { now: agent.lastTool } : {}),
     ...(running && agent.attention ? { needs: agent.attention } : {}),
+    ...(running && agent.askingThreadId ? { asking: agent.askingThreadId } : {}),
     ...(running && agent.queued ? { queued: true as const } : {}),
     ...(agent.branch ? { branch: agent.branch } : {}),
   }
@@ -60,7 +61,7 @@ export const yetToStart = (agent: Subagent | undefined): boolean =>
  */
 export function endedWithTurn(helper: ChatHelper, how: 'stopped' | 'failed'): ChatHelper {
   if (helper.state !== 'running') return helper
-  const { now: _now, needs: _needs, queued: _queued, ...rest } = helper
+  const { now: _now, needs: _needs, asking: _asking, queued: _queued, ...rest } = helper
   return { ...rest, state: how }
 }
 

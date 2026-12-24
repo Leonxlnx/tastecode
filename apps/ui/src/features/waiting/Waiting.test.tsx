@@ -50,10 +50,17 @@ vi.mock('../../chat/items', () => ({
 vi.mock('../../chat/PlanCard', () => ({
   PlanCard: ({ item }: { item: { id: string } }) => <div data-card="plan">{item.id}</div>,
 }))
-vi.mock('../subagents/store', () => ({
-  useHelpers: (chat: string) => [{ item: 'subagent-1', at: 1, transcript: 'live', chat }],
-  useHelperTalk: (chat: string, item: string) => `helper:${chat}:${item}`,
-}))
+vi.mock('../subagents/store', async () => {
+  const { talkId } = await import('../subagents/talk')
+  return {
+    useHelpers: (chat: string) => [
+      { item: 'subagent-1', at: 1, transcript: 'live', chat },
+      { item: 'subagent-2', at: 1, transcript: 'live', chat, asking: 'child-9' },
+    ],
+    useHelperTalk: (chat: string, item: string, _open: boolean, _kept: string, asking?: string) =>
+      talkId(chat, item, asking),
+  }
+})
 vi.mock('../../styles/chat.css', () => ({}))
 
 const { Waiting } = await import('./Waiting')
@@ -181,6 +188,26 @@ describe('Waiting', () => {
     const allow = page.querySelector<HTMLElement>('[data-card="ask"]')!
     await act(async () => allow.click())
     expect(store.answerAsk).toHaveBeenCalledWith('helper:c1:subagent-1', 'ask:x', true)
+    store.talks = {}
+  })
+
+  it('answers a helper of a helper in the conversation that asks', async () => {
+    const helper = {
+      id: 'helper:subagent-2',
+      kind: 'approval' as const,
+      text: 'Outer: Tidy up',
+      helper: 'subagent-2',
+      since: 5,
+    }
+    store.setChats([{ ...chat('c1', 'E:/work/app', [helper]), state: 'running' }])
+    const row = { id: 'ask:x', kind: 'tool', tool: 'run', title: 'Run', state: 'asking' }
+    store.talks = {
+      'helper:c1:subagent-2': { items: [], info: null, loaded: true },
+      'helper:c1:subagent-2:child-9': { items: [row], info: null, loaded: true },
+    }
+    await draw()
+    await act(async () => page.querySelector<HTMLElement>('[data-card="ask"]')!.click())
+    expect(store.answerAsk).toHaveBeenCalledWith('helper:c1:subagent-2:child-9', 'ask:x', true)
     store.talks = {}
   })
 

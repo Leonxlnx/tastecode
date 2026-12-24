@@ -121,17 +121,47 @@ it('says of a shell that ended whether it ever came up', async () => {
   await draw('one')
   hear({ type: 'pty.data', id: 'one', data: '\x1b[?9001h\x1b[?1004h\x1b[2J\x1b]0;pwsh.exe\x07' })
   hear({ type: 'pty.exit', id: 'one', code: -1 })
-  expect(ended).toHaveBeenLastCalledWith(-1, true)
+  expect(ended).toHaveBeenLastCalledWith(-1, true, false)
   await draw('two')
   hear({ type: 'pty.data', id: 'two', data: 'PS E:\\p> exit' })
   hear({ type: 'pty.exit', id: 'two', code: 0 })
-  expect(ended).toHaveBeenLastCalledWith(0, false)
+  expect(ended).toHaveBeenLastCalledWith(0, false, false)
   // Nothing written for a while is a shell that waits, not one that never came up.
   await draw('three')
   const later = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60_000)
   hear({ type: 'pty.exit', id: 'three', code: 1 })
   later.mockRestore()
-  expect(ended).toHaveBeenLastCalledWith(1, false)
+  expect(ended).toHaveBeenLastCalledWith(1, false, false)
+})
+
+it('says whether it had the typing as it ended, and takes it in the place of one that had', async () => {
+  const ended = vi.fn()
+  const page = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(page)
+  const draw = (id: string, takesFocus: boolean, tookOver?: { typing: boolean }) =>
+    act(async () =>
+      root.render(<Terminal key={id} {...{ id, takesFocus, tookOver }} active onExit={ended} />),
+    )
+  const ends = (id: string) => {
+    for (const listener of at.listeners) listener({ type: 'pty.exit', id, code: -1 })
+  }
+  // The field xterm types into.
+  const field = document.createElement('textarea')
+  await draw('one', true)
+  page.querySelector('.terminal')!.append(field)
+  field.focus()
+  ends('one')
+  expect(ended).toHaveBeenLastCalledWith(-1, true, true)
+  const box = document.body.appendChild(document.createElement('textarea'))
+  box.focus()
+  ends('one')
+  expect(ended).toHaveBeenLastCalledWith(-1, true, false)
+
+  at.focused = 0
+  await draw('two', true, { typing: false })
+  expect(at.focused).toBe(0)
+  await draw('three', false, { typing: true })
+  expect(at.focused).toBe(1)
 })
 
 it('takes the typing as it comes up, unless it is told to leave it', async () => {
