@@ -83,6 +83,12 @@ const said = (text: string) => ({ id: `x-${text}`, kind: 'text', text }) as Chat
 let host: HTMLElement
 let root: Root
 const column = () => host.querySelector<HTMLElement>('.yl-thread__col')!
+/** What the column says under the chat's title, which stands over all that is shown of it. */
+const under = () => {
+  const text = column().textContent!
+  expect(text.startsWith('A chat')).toBe(true)
+  return text.slice('A chat'.length)
+}
 beforeEach(async () => {
   hold.mockClear()
   await list('idle')
@@ -109,7 +115,7 @@ it('reads as your message, one line for the work and the answer, however its tur
     'Stopped early after 1m 0s · Edited 3000 files',
   )
   // What it said to your message first stays right under it.
-  expect(column().textContent).toBe('Rename itOn it.Stopped early after 1m 0s · Edited 3000 files')
+  expect(under()).toBe('Rename itOn it.Stopped early after 1m 0s · Edited 3000 files')
   await history([asked, ...edits(3), said('Half.'), saved('failed', { error: 'No more credit.' })])
   expect(column().querySelector('.yl-work')!.textContent).toBe(
     'Failed after 1m 0s · Edited 3 files',
@@ -132,7 +138,7 @@ it('shows all of a turn with no times and no steps', async () => {
     saved('done', { ms: 0 }),
   ])
   // What it thought opens from its own row; a thought without words draws none.
-  expect(column().textContent).toBe('Rename itOn it.ThoughtFirst, the important warning.Done.')
+  expect(under()).toBe('Rename itOn it.ThoughtFirst, the important warning.Done.')
   expect(column().querySelector('.yl-work')).toBeNull()
   // What it thought before its first words stays over them.
   await history([
@@ -143,7 +149,7 @@ it('shows all of a turn with no times and no steps', async () => {
     said('Done.'),
     saved('done', { ms: 0 }),
   ])
-  expect(column().textContent).toBe('Rename itThoughtOn it.ThoughtDone.')
+  expect(under()).toBe('Rename itThoughtOn it.ThoughtDone.')
 })
 
 it('opens the work at its line, not at its end thousands of steps down', async () => {
@@ -165,7 +171,7 @@ it('says what it waits for while there is nothing to show', async () => {
   const note = { id: 'note:load', kind: 'notice', text: 'Not read' } as ChatItem
   await history([note, said('New.')], { failed: 'The saved session file is damaged.' })
   // What came in since stands under a line that the rest couldn't be read.
-  expect(column().textContent).toBe('Not readNew.')
+  expect(under()).toBe('Not readNew.')
   await history([note], { failed: 'The saved session file is damaged.' })
   expect(column().textContent).toBe(
     'This chat couldn’t be readThe saved session file is damaged.Retry',

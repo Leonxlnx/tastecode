@@ -233,7 +233,7 @@ describe('a turn with thousands of steps', () => {
         </Column>,
       ),
     )
-    expect(host.querySelector('.yl-steps__sum')!.textContent).toBe('Made 3000 edits')
+    expect(host.querySelector('.yl-steps__sum')!.textContent).toBe('Edited 3000 files')
     expect(drawn()).toBeLessThan(10)
     act(() => host.querySelector<HTMLElement>('.yl-steps__sum')!.click())
     expect(drawn()).toBe(2 * CHUNK)

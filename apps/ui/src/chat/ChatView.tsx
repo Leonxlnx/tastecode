@@ -1419,7 +1419,7 @@ export function ChatView({
                   <div aria-hidden data-space="rest" style={{ height: rest }} />
                 ) : (
                   <>
-                    {data.loaded && !more && data.items.length > 0 && (
+                    {data.loaded && !more && !isBlank(data) && (
                       <ChatName title={summary.title} scroller={scroller} />
                     )}
                     {span.above !== null && (
