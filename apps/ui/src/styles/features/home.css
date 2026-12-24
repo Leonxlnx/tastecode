@@ -100,14 +100,15 @@
 }
 
 /* A wallpaper is a good deal quieter where the bands come apart over it, so that their last cells are
-   seen, and around the chat box: the veil has the bend of the last of them, and ends softly past it. */
+   seen, and around the chat box: the veil has the bend of the last of them, and ends softly past it.
+   Its two parts are as strong as each other where they meet, or an edge stands under the box. */
 .f-home__veil {
   position: absolute;
   z-index: 0;
   inset: 0;
   background:
-    linear-gradient(rgb(var(--f-ground) / 50%), rgb(var(--f-ground) / 50%)) 0 0 / var(--f-level)
-      100% no-repeat,
+    linear-gradient(90deg, rgb(var(--f-ground) / 50%) 40%, rgb(var(--f-ground) / 66%)) 0 0 /
+      var(--f-level) 100% no-repeat,
     radial-gradient(
         circle calc(var(--f-high) * 1.14) at 0 var(--f-high),
         rgb(var(--f-ground) / 66%) 58%,
