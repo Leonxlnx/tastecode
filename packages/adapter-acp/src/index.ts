@@ -26,6 +26,11 @@ export { acpCommandName, acpCommandSkillPath, mapAcpCommands } from './commands.
 export { optionFor, type PermissionOption } from './approvals.js'
 export { Streamer } from './events.js'
 export {
+  formatAcpErrorMessage,
+  formatGrokSignInRefusal,
+  isMissingAcpSessionError,
+} from './errors.js'
+export {
   acpSessionUsage,
   acpTurnUsage,
   type AcpSessionUsageUpdate,

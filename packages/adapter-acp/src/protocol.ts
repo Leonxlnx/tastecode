@@ -47,6 +47,7 @@ export const InitializeResultSchema = z.object({
           embeddedContext: z.boolean().optional(),
         })
         .optional(),
+      _meta: z.record(z.string(), z.unknown()).optional(),
     })
     .optional(),
   authMethods: z
@@ -162,6 +163,7 @@ const ToolCallFields = {
   locations: nullish(z.array(z.object({ path: z.string().optional(), line: nullish(z.number()) }))),
   rawInput: z.json().optional(),
   rawOutput: z.json().optional(),
+  _meta: z.record(z.string(), z.unknown()).optional(),
 }
 
 export const ToolCallFieldsSchema = z.object(ToolCallFields)
@@ -193,12 +195,13 @@ export const SessionUpdateSchema = z.object({
 export const SessionNotificationSchema = z.object({
   sessionId: z.string().optional(),
   update: SessionUpdateSchema.optional(),
+  _meta: z.record(z.string(), z.unknown()).optional(),
 })
 
 /** The fields a text chunk must not carry for the decoder below to take it. */
 const OTHER_UPDATE_KEYS = new Set(
   Object.keys(SessionUpdateSchema.shape).filter(
-    (key) => key !== 'sessionUpdate' && key !== 'content',
+    (key) => key !== 'sessionUpdate' && key !== 'content' && key !== '_meta',
   ),
 )
 const OTHER_CONTENT_KEYS = new Set(
@@ -218,20 +221,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function decodeTextChunk(params: unknown): SessionNotification | undefined {
   if (!isRecord(params)) return undefined
-  const { sessionId, update } = params
+  const { sessionId, update, _meta: paramsMeta } = params
   if (sessionId !== undefined && typeof sessionId !== 'string') return undefined
+  if (paramsMeta !== undefined && !isRecord(paramsMeta)) return undefined
   if (!isRecord(update)) return undefined
-  const { sessionUpdate, content } = update
+  const { sessionUpdate, content, _meta: updateMeta } = update
   if (sessionUpdate !== 'agent_message_chunk' && sessionUpdate !== 'agent_thought_chunk') {
     return undefined
   }
+  if (updateMeta !== undefined && !isRecord(updateMeta)) return undefined
   if (!isRecord(content)) return undefined
   const { type, text } = content
   if (typeof text !== 'string' || (type !== undefined && typeof type !== 'string')) return undefined
   for (const key in update) if (OTHER_UPDATE_KEYS.has(key)) return undefined
   for (const key in content) if (OTHER_CONTENT_KEYS.has(key)) return undefined
-  const decoded = { content: type === undefined ? { text } : { type, text }, sessionUpdate }
-  return sessionId === undefined ? { update: decoded } : { sessionId, update: decoded }
+  const decoded: SessionUpdate = {
+    content: type === undefined ? { text } : { type, text },
+    sessionUpdate,
+    ...(updateMeta !== undefined ? { _meta: updateMeta } : {}),
+  }
+  return {
+    ...(sessionId !== undefined ? { sessionId } : {}),
+    update: decoded,
+    ...(paramsMeta !== undefined ? { _meta: paramsMeta } : {}),
+  }
 }
 
 /** A `session/update` notification, or undefined when it is not one. */

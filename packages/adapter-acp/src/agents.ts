@@ -421,8 +421,18 @@ export async function discoverAgentModels(agentId: string): Promise<Model[]> {
     // version falls back to the provider default instead of showing controls
     // the wire cannot apply.
     models = parseKimiModels(await captureCli('kimi', ['provider', 'list', '--json']))
-  } catch {
-    return []
+  } catch (error) {
+    // Only treat the removed `provider` subcommand as an empty catalog; rethrow
+    // transient failures so ModelListCache preserves its last good model list.
+    const message = error instanceof Error ? error.message : String(error)
+    if (
+      /\b(?:no such command|unknown command|unrecognized|invalid choice|unexpected argument)\b/i.test(
+        message,
+      )
+    ) {
+      return []
+    }
+    throw error
   }
   // The legacy catalog can name graded efforts, but the ACP version paired
   // with it only drives model selection. Keep the parser accurate while the

@@ -150,26 +150,20 @@ const GROK_BACKGROUND_EFFORT = 'low'
  * a sign-in to renew ("Run `grok login` …") from one that recovers by itself.
  */
 const SIGN_IN_REFUSED = /"http_status"\s*:\s*401\b/
-const SignInRefusalSchema = z.object({ message: z.string() }).passthrough()
+const SignInRefusalSchema = z
+  .object({ message: z.string(), http_status: z.number().optional() })
+  .passthrough()
 export const GROK_SIGN_IN_AGAIN =
   'Sign in to Grok again under Settings › Providers, or run `grok login` in a terminal.'
 
 /**
- * The refusing service's line and Grok's own sentence, without the JSON and the model list;
- * TasteCode's sign-in path only when Grok asks for a login, or when xAI refused and Grok does
- * not expect it to recover. Undefined for any other frame.
+ * Formats a structured Grok 401 sign-in refusal (`{ message, http_status: 401 }`) into the
+ * refusing service's line and Grok's own sentence, without the indented diagnostics block.
+ * Undefined when `http_status` is not 401 or `message` has no usable text.
  */
-export function grokSignInRefusal(frameMessage: string): string | undefined {
-  const start = frameMessage.indexOf('{')
-  if (!SIGN_IN_REFUSED.test(frameMessage) || start < 0) return undefined
-  let data: unknown
-  try {
-    data = JSON.parse(frameMessage.slice(start))
-  } catch {
-    return undefined
-  }
+export function grokSignInRefusalFromData(data: unknown): string | undefined {
   const parsed = SignInRefusalSchema.safeParse(data)
-  if (!parsed.success) return undefined
+  if (!parsed.success || parsed.data.http_status !== 401) return undefined
   const text = parsed.data.message
   const paragraphs = text
     .split(/\n\s*\n/)
@@ -187,6 +181,23 @@ export function grokSignInRefusal(frameMessage: string): string | undefined {
   return [service, grok, signInAgain ? GROK_SIGN_IN_AGAIN : undefined]
     .filter((part) => part !== undefined)
     .join(' ')
+}
+
+/**
+ * The refusing service's line and Grok's own sentence, without the JSON and the model list;
+ * TasteCode's sign-in path only when Grok asks for a login, or when xAI refused and Grok does
+ * not expect it to recover. Undefined for any other frame.
+ */
+export function grokSignInRefusal(frameMessage: string): string | undefined {
+  const start = frameMessage.indexOf('{')
+  if (!SIGN_IN_REFUSED.test(frameMessage) || start < 0) return undefined
+  let data: unknown
+  try {
+    data = JSON.parse(frameMessage.slice(start))
+  } catch {
+    return undefined
+  }
+  return grokSignInRefusalFromData(data)
 }
 
 function serviceHost(url: string | undefined): string {
@@ -369,6 +380,8 @@ type OpenTool = {
   argumentLine?: string
   command?: string
   path?: string
+  output?: string
+  diff?: GrokDiff
 }
 
 export type GrokAdapterEvents = {
@@ -613,27 +626,38 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
       status: 'completed' | 'failed',
       output?: string,
       diff?: GrokDiff,
+      exitCode?: number,
     ) => {
+      const finalOutput = output ?? entry.output
+      const finalDiff = diff ?? entry.diff
+      const finalStatus =
+        status === 'failed' ||
+        (entry.itemType === 'command' && exitCode !== undefined && exitCode !== 0)
+          ? 'failed'
+          : 'completed'
       const item: Item = {
         id: entry.itemId,
         turnId,
         type: entry.itemType,
-        status,
+        status: finalStatus,
         ...(entry.itemType === 'command'
           ? {
               command: entry.command ?? entry.label,
-              ...(output ? { text: output } : {}),
+              ...(finalOutput ? { text: finalOutput } : {}),
+              ...(exitCode !== undefined ? { exitCode } : {}),
             }
           : {}),
         ...(entry.itemType === 'file_change' && entry.path ? { path: entry.path } : {}),
-        ...(entry.itemType === 'file_change' && (diff || output)
+        ...(entry.itemType === 'file_change' && (finalDiff || finalOutput)
           ? {
-              text: diff?.text ?? output,
-              ...(diff ? { linesAdded: diff.linesAdded, linesRemoved: diff.linesRemoved } : {}),
+              text: finalDiff?.text ?? finalOutput,
+              ...(finalDiff
+                ? { linesAdded: finalDiff.linesAdded, linesRemoved: finalDiff.linesRemoved }
+                : {}),
             }
           : {}),
         ...(entry.itemType === 'tool_call'
-          ? { text: [entry.label, entry.argumentLine, output].filter(Boolean).join('\n') }
+          ? { text: [entry.label, entry.argumentLine, finalOutput].filter(Boolean).join('\n') }
           : {}),
         createdAt: Date.now(),
       }
@@ -756,14 +780,46 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
           })
           return
         }
-        if (frame.type === 'tool_call_update' && frame.toolCallId && frame.status) {
+        if (frame.type === 'tool_call_update' && frame.toolCallId) {
           if (exitPlanCalls.has(frame.toolCallId)) return
           const entry = tools.get(frame.toolCallId)
           if (!entry) return
-          subagents.answered(frame.toolCallId, entry.toolName, frame)
           const output = grokToolOutput(frame)
           const diff = entry.itemType === 'file_change' ? grokDiff(frame.content) : undefined
-          completeTool(entry, frame.status === 'failed' ? 'failed' : 'completed', output, diff)
+          if (diff) entry.diff = diff
+          if (output) {
+            const previous = entry.output ?? ''
+            let delta = ''
+            if (!previous) {
+              entry.output = output
+              delta = output
+            } else if (output.startsWith(previous)) {
+              delta = output.slice(previous.length)
+              entry.output = output
+            } else if (!previous.includes(output)) {
+              delta = `\n${output}`
+              entry.output = `${previous}\n${output}`
+            }
+            if (delta && entry.itemType === 'command') {
+              this.emit('event', {
+                type: 'item.delta',
+                turnId,
+                itemId: entry.itemId,
+                textDelta: delta,
+              })
+            }
+          }
+          const terminalStatus =
+            frame.status === 'completed' || frame.status === 'failed' ? frame.status : undefined
+          if (!terminalStatus) return
+          subagents.answered(frame.toolCallId, entry.toolName, frame)
+          completeTool(
+            entry,
+            terminalStatus,
+            entry.output,
+            entry.diff,
+            grokToolExitCode(frame.rawOutput),
+          )
           tools.delete(frame.toolCallId)
           return
         }
@@ -992,6 +1048,26 @@ export function grokToolLabel(
     default:
       return title ?? name
   }
+}
+
+export function grokToolExitCode(rawOutput: unknown): number | undefined {
+  if (typeof rawOutput === 'string') {
+    const trimmed = rawOutput.trim()
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        return grokToolExitCode(JSON.parse(trimmed) as unknown)
+      } catch {
+        return undefined
+      }
+    }
+    return undefined
+  }
+  if (typeof rawOutput !== 'object' || rawOutput === null || Array.isArray(rawOutput)) {
+    return undefined
+  }
+  const record = rawOutput as Record<string, unknown>
+  const code = record['exit_code'] ?? record['exitCode']
+  return typeof code === 'number' && Number.isInteger(code) ? code : undefined
 }
 
 export function grokToolOutput(frame: {
