@@ -40,7 +40,9 @@ function applyReverse(filesAfter: Record<string, string>, patch: string): Record
     writeFileSync(path.join(dir, name), content)
   }
   if (patch) {
-    execFileSync('git', ['apply', '--reverse', '--recount', '--whitespace=nowarn', '-'], {
+    // Git for Windows would write its own line ends otherwise.
+    const apply = ['-c', 'core.autocrlf=false', 'apply', '--reverse', '--recount']
+    execFileSync('git', [...apply, '--whitespace=nowarn', '-'], {
       cwd: dir,
       input: patch,
       stdio: ['pipe', 'pipe', 'pipe'],
