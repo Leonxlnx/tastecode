@@ -21,6 +21,8 @@ type Session = {
   /** The script it runs in place of a shell, which it is named after. */
   script?: ProjectScript
   exited?: number
+  /** A shell that ended before it came up is started once more by itself, not for ever. */
+  retried?: true
 }
 
 const nameOf = ({ script, n }: Session) => script?.name ?? `${shellName()} ${n}`
@@ -91,6 +93,17 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
     setGoneTo(id)
   }
 
+  const ended = (id: string, code: number, mute: boolean) =>
+    setSessions((all) =>
+      all.map((one) => {
+        if (one.id !== id) return one
+        // Seen once after a start of the app, on a computer with too much to do.
+        if (mute && !one.script && !one.retried)
+          return { ...one, pty: crypto.randomUUID(), retried: true }
+        return { ...one, exited: code }
+      }),
+    )
+
   const close = (id: string) => {
     glide()
     const at = sessions.findIndex((one) => one.id === id)
@@ -131,19 +144,19 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
   return (
     <>
       <PaneHead title="Terminal" detail={on?.place}>
-        {on?.script &&
-          (on.exited === undefined ? (
-            <Tool
-              label={`Stop ${on.script.name}`}
-              onClick={() => host.send({ type: 'pty.close', id: on.pty })}
-            >
-              <StopIcon />
-            </Tool>
-          ) : (
-            <Tool label={`Run ${on.script.name} again`} onClick={() => again(on.id)}>
-              <RefreshIcon />
-            </Tool>
-          ))}
+        {on?.script && on.exited === undefined && (
+          <Tool
+            label={`Stop ${on.script.name}`}
+            onClick={() => host.send({ type: 'pty.close', id: on.pty })}
+          >
+            <StopIcon />
+          </Tool>
+        )}
+        {on?.exited !== undefined && (
+          <Tool label={`Run ${nameOf(on)} again`} onClick={() => again(on.id)}>
+            <RefreshIcon />
+          </Tool>
+        )}
         {scripts.length > 0 && (
           <Tool
             ref={runButton}
@@ -236,11 +249,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
               {...(session.script ? { run: session.script.run } : {})}
               active={active && session.id === current}
               takesFocus={chosen || goneTo === session.id}
-              onExit={(code) =>
-                setSessions((all) =>
-                  all.map((one) => (one.id === session.id ? { ...one, exited: code } : one)),
-                )
-              }
+              onExit={(code, mute) => ended(session.id, code, mute)}
             />
           </div>
         ))}

@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
       run?: string
       cwd?: string
       takesFocus: boolean
-      onExit: (code: number) => void
+      onExit: (code: number, mute: boolean) => void
     }
   >(),
 }))
@@ -39,7 +39,7 @@ vi.mock('../Terminal', async () => {
       run?: string
       cwd?: string
       takesFocus: boolean
-      onExit: (code: number) => void
+      onExit: (code: number, mute: boolean) => void
     }) => {
       useEffect(() => {
         state.terminals.set(props.id, props)
@@ -111,8 +111,8 @@ const pick = async (name: string) => {
 const tabs = () => [...box.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
 const current = () => box.querySelector('[role="tab"][aria-selected="true"]')?.textContent
 const runs = () => [...state.terminals.values()].map((one) => one.run)
-const ends = (run: string, code: number) =>
-  act(async () => [...state.terminals.values()].find((one) => one.run === run)!.onExit(code))
+const ends = (run: string | undefined, code: number, mute = false) =>
+  act(async () => [...state.terminals.values()].find((one) => one.run === run)!.onExit(code, mute))
 
 describe('Run in a terminal’s head', () => {
   it('offers the folder’s scripts and opens a terminal named after the one picked', async () => {
@@ -163,6 +163,46 @@ describe('Run in a terminal’s head', () => {
     await show()
     expect(button('Run a script')).toBeNull()
     expect(button('New terminal')).not.toBeNull()
+  })
+})
+
+describe('a shell that has ended', () => {
+  const ids = () => [...state.terminals.keys()]
+
+  it('starts again in its own terminal when asked to', async () => {
+    await show()
+    const [first] = ids()
+    expect(button('Run a script')).not.toBeNull()
+    await ends(undefined, 0)
+    expect(ids()).toEqual([first])
+    const again = [...box.querySelectorAll('button')].find((one) =>
+      /^Run Shell \d+ again$/.test(one.getAttribute('aria-label') ?? ''),
+    )!
+    await act(async () => again.click())
+    expect(ids()).toHaveLength(1)
+    expect(ids()).not.toEqual([first])
+    expect(box.querySelector('button[aria-label$=" again"]')).toBeNull()
+  })
+
+  it('starts once more by itself when it never came up, and then says so', async () => {
+    await show()
+    const [first] = ids()
+    await ends(undefined, -1, true)
+    const [second] = ids()
+    expect(second).not.toBe(first)
+    expect(box.querySelector('button[aria-label$=" again"]')).toBeNull()
+    await ends(undefined, -1, true)
+    expect(ids()).toEqual([second])
+    expect(box.querySelector('button[aria-label$=" again"]')).not.toBeNull()
+  })
+
+  it('leaves a script that ends at once alone: it may have done its work', async () => {
+    await show()
+    await pick('dev')
+    const before = ids()
+    await ends('pnpm run dev', 0, true)
+    expect(ids()).toEqual(before)
+    expect(button('Run dev again')).not.toBeNull()
   })
 })
 
