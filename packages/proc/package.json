@@ -32,6 +32,10 @@
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"
     },
+    "./network-links": {
+      "types": "./dist/network-links.d.ts",
+      "default": "./dist/network-links.js"
+    },
     "./output": {
       "types": "./dist/output.d.ts",
       "default": "./dist/output.js"

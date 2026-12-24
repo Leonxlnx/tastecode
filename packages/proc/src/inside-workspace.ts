@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { staysOnThisComputerSync } from './network-links.js'
 
 /** Whether `target` itself is a link or junction (not what it points to). */
 function isLink(target: string): boolean {
@@ -65,6 +66,12 @@ export function insideWorkspace(filePath: string, workspacePath: string): boolea
   if (!workspacePath || !filePath) return false
   if (/^[\\/]{2}/.test(filePath)) return false
   if (filePath.split(/[\\/]/).includes('..')) return false
+  try {
+    // Before the lookups below, which would follow a link to another computer.
+    if (!staysOnThisComputerSync(path.resolve(workspacePath, filePath), workspacePath)) return false
+  } catch {
+    return false
+  }
   const root = realLocation(path.resolve(workspacePath))
   if (root === undefined) return false
   const lexical = path.relative(path.resolve(workspacePath), path.resolve(workspacePath, filePath))
