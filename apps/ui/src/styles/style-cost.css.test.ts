@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { styleFiles } from '../features/themes/css-tokens.test-support'
 
 // A long chat's rows are styled as it is scrolled, so what a rule costs per element counts there.
-// Measured in a headless browser with a chat of 420 turns: these three were over half of it.
+// Measured in a headless browser with a chat of 420 turns: these three were about half of it.
 const sheets = new Map(styleFiles().map(({ name, css }) => [name, css]))
 
 describe('what a chat’s rows cost to style', () => {
