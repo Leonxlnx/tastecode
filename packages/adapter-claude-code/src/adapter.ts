@@ -57,7 +57,7 @@ import {
   newFileDiff,
   writesNewFile,
 } from './events.js'
-import { readClaudeSessionRecords } from './history.js'
+import { scanClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
 import { PartialPath } from './partial-path.js'
 import { copyClaudeSession } from './session-copy.js'
@@ -368,22 +368,69 @@ function claudeTranscriptEvent(row: SavedRecord): ClaudeEvent | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
+const QUOTE = 0x22
+const TASK = Buffer.from('Task', 'latin1')
+const TASK_TOOL_TAILS = ['Create"', 'Update"'].map((tail) => Buffer.from(tail, 'latin1'))
+/** An id every JSON writer saves as these same characters between quotes. */
+const PLAIN_ID = /^[\w-]+$/
+/** Each call still waiting for its result costs a search of every later row. */
+const MAX_AWAITED_TASK_CALLS = 4
+
+/**
+ * Whether a saved row holds `"TaskCreate"` or `"TaskUpdate"`. `Task` is searched for and the
+ * bytes around a hit are compared: one pass, several times faster than a search for either
+ * whole name, because a row is full of `"`, the byte both start with.
+ */
+function namesTaskTool(line: Buffer): boolean {
+  for (let at = line.indexOf(TASK); at !== -1; at = line.indexOf(TASK, at + 1)) {
+    if (line[at - 1] !== QUOTE) continue
+    const from = at + TASK.length
+    for (const tail of TASK_TOOL_TAILS)
+      if (
+        from + tail.length <= line.length &&
+        line.compare(tail, 0, tail.length, from, from + tail.length) === 0
+      )
+        return true
+  }
+  return false
+}
+
+/**
+ * The task list a saved session ended with. A transcript reaches hundreds of megabytes, and
+ * parsing all of it held every row in memory and kept a resumed chat's first prompt waiting.
+ * A row changes the list only when it calls a task tool or answers such a call, so it holds
+ * the tool's name or the call's id as quoted text; only those rows are parsed. Every row is
+ * parsed, as before, while an id may be saved escaped or too many calls wait for a result.
+ */
 async function tasksFromClaudeTranscript(
   sessionId: string,
   configDir: string,
 ): Promise<ClaudeTask[]> {
   const pending = new Map<string, PendingTaskTool>()
   let tasks: ClaudeTask[] = []
-  for (const row of await readClaudeSessionRecords(sessionId, { configDir })) {
-    const event = claudeTranscriptEvent(row)
-    if (!event) continue
-    if (event.type === 'assistant') noteClaudeTaskTools(pending, event)
-    else {
-      const next = applyClaudeTaskResult(tasks, pending, event)
-      if (next) tasks = next
-    }
-  }
-  return tasks
+  let everyRow = false
+  let awaited: Buffer[] = []
+  const read = await scanClaudeSessionRecords(
+    sessionId,
+    { configDir },
+    (line) => everyRow || namesTaskTool(line) || awaited.some((id) => line.includes(id)),
+    (row) => {
+      const event = claudeTranscriptEvent(row)
+      if (!event) return
+      const waiting = pending.size
+      if (event.type === 'assistant') noteClaudeTaskTools(pending, event)
+      else {
+        const next = applyClaudeTaskResult(tasks, pending, event)
+        if (next) tasks = next
+      }
+      // A row adds calls or answers one, never both, so the ids changed only when their count did.
+      if (pending.size === waiting) return
+      const ids = [...pending.keys()]
+      everyRow = ids.length > MAX_AWAITED_TASK_CALLS || !ids.every((id) => PLAIN_ID.test(id))
+      awaited = everyRow ? [] : ids.map((id) => Buffer.from(`"${id}"`, 'latin1'))
+    },
+  )
+  return read ? tasks : []
 }
 
 /** claude 2.1.302 omits TaskCreate and TaskUpdate unless this is set. */

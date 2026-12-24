@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts'
@@ -495,7 +496,7 @@ export class ProviderHistory {
         return [resolve(id), thread] as const
       }),
     )
-    for (const thread of this.store.movedProviderThreads(provider)) {
+    for (const thread of this.store.movedProviderThreads(provider, resolve)) {
       const id = resolve(thread.providerSessionId!)
       if (thread.id !== `external:${provider}:${id}` && !threads.has(id)) threads.set(id, thread)
     }
@@ -571,8 +572,10 @@ export class ProviderHistory {
               // A listing that closing cut short may have left transcripts out.
               listing.save(!this.#closed)
               // The app's own background writing, saved by a provider that saves everything.
+              // Asked once: the default reads the environment again for every session.
+              const temporary = os.tmpdir()
               return sessions.map((session) =>
-                !session.internal && isBackgroundWorkspace(session.workspacePath)
+                !session.internal && isBackgroundWorkspace(session.workspacePath, temporary)
                   ? { ...session, internal: true }
                   : session,
               )
