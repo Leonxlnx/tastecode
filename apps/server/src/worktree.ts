@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { existsOnThisComputer } from '@harness/proc/network-links'
@@ -247,8 +247,8 @@ export async function removeWorktree(
   begun = false,
 ): Promise<void> {
   if (begun && (await isLeftover(worktree))) {
-    // Files may have arrived after the first attempt. Git can no longer check them.
-    if (!force) throw new WorktreeDirty(worktree.path, 'unknown')
+    const state = force ? 'clean' : await leftoverState(worktree.path)
+    if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
     return deleteFolder(worktree.path)
   }
   const state = force ? 'clean' : await checkoutState(worktree.path, { linked: true })
@@ -313,6 +313,23 @@ export async function isLeftover(worktree: Worktree): Promise<boolean> {
   if (!existsSync(worktree.path)) return false
   const owner = await resolveOwningRepo(worktree)
   return owner.registered === false
+}
+
+/**
+ * What a leftover (see `isLeftover`) still holds. Files may have arrived after the failed
+ * attempt, and git can no longer check them. Bare folders hold no work: Windows keeps the
+ * folder a terminal stands in although everything in it is gone.
+ */
+export async function leftoverState(folder: string): Promise<'clean' | 'unknown'> {
+  try {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      if (!entry.isDirectory()) return 'unknown'
+      if ((await leftoverState(path.join(folder, entry.name))) !== 'clean') return 'unknown'
+    }
+    return 'clean'
+  } catch {
+    return 'unknown'
+  }
 }
 
 /**

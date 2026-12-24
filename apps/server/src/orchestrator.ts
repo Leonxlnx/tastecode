@@ -108,6 +108,7 @@ import {
   type CheckoutState,
   ignoredCheckoutFiles,
   isLeftover,
+  leftoverState,
   pruneWorktrees,
   removeWorktree,
   type Worktree,
@@ -8722,7 +8723,7 @@ export class Orchestrator {
         repoPath: resolveWorkspacePath(stored.projectPath),
       }))
     )
-      return 'unknown'
+      return leftoverState(removing)
     return checkoutState(privateCheckoutPath(stored.worktreePath), { linked: true })
   }
 
@@ -8793,7 +8794,7 @@ export class Orchestrator {
       const state = force
         ? 'clean'
         : begun
-          ? 'unknown'
+          ? await leftoverState(worktree.path)
           : await checkoutState(worktree.path, { linked: true })
       if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
       // Only now: a refused removal costs nobody a terminal.

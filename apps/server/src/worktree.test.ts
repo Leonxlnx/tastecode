@@ -294,6 +294,15 @@ describe('removeWorktree', () => {
     expect(existsSync(worktree.path)).toBe(false)
   })
 
+  it('clears bare folders left by a failed removal without asking', async () => {
+    const worktree = await createWorktree(repo, 'thread-777777777777', root)
+    git(repo, 'worktree', 'remove', '--force', worktree.path)
+    mkdirSync(path.join(worktree.path, 'src', 'deep'), { recursive: true })
+
+    await removeWorktree(worktree, false, true)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
   it('does not take a checkout git still has for the rest of a removal', async () => {
     const worktree = await createWorktree(repo, 'thread-999999999999', root)
     writeFileSync(path.join(worktree.path, 'file.txt'), 'work nobody has seen\n')
