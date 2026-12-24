@@ -17,6 +17,9 @@ type Look = {
   ended: boolean
 }
 
+/** Rows of one chat to remove. Without any, `more` says whether the look has to go on. */
+export type ReplacedRows = { seqs: number[]; more: boolean }
+
 type LinkRow = { event_seq: number | bigint; event_key: string; active: number | bigint }
 
 /**
@@ -58,11 +61,8 @@ export class ReplacedImports {
     )
   }
 
-  /**
-   * Looks for about `STEP_MS`, until there are `limit` rows of one chat. Without any, `more` says
-   * whether the look has to go on.
-   */
-  next(limit: number): { seqs: number[]; more: boolean } {
+  /** Looks for about `STEP_MS`, or until there are `limit` rows. */
+  next(limit: number): ReplacedRows {
     const until = performance.now() + STEP_MS
     while (this.#found.length < limit) {
       if (this.#look && !this.#look.ended) this.#lookOn(this.#look)
