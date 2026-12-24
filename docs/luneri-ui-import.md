@@ -1013,6 +1013,9 @@ on first start. Ours: `features/imports/` (the store and the sidebar card, with 
 `settings/ImportChats.tsx` (with its test), `engine/imports/` (answers `imports.*` from the
 server's `chatImport.*`), `packages/host-contracts/src/imports-extra.ts`.
 
+- The first-start step and Settings also offer the entire T3 Code workspace. The separate
+  action includes archived chats, pins and projects with no chats. It leaves individual
+  selection and other sources alone.
 - `pages/NewDesign.tsx`: `<ImportOffer />` in the sidebar after `<NewLook />`, and its import.
   It renders nothing except on a first start with sessions to offer. Why: the offer is drawn as
   his agents card is, at the same place.

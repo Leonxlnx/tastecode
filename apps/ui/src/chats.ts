@@ -34,6 +34,7 @@ export type Chat = {
   /** Pinned, as TasteCode's server keeps it (every client shows it). None: the host keeps no
       pins, the list's own say. */
   pinned?: boolean
+  pinOrder?: string
   /** Archived: listed under Archived, at the end, not in its project. */
   archived?: boolean
 }
@@ -76,6 +77,7 @@ export function listed(chat: ChatSummary): Chat {
     ...(chat.agent ? { agent: chat.agent } : {}),
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
+    ...(chat.pinOrder ? { pinOrder: chat.pinOrder } : {}),
     ...(chat.archived === undefined ? {} : { archived: chat.archived }),
   }
 }
@@ -88,7 +90,14 @@ export function pinsOf(kept: string[], chats: Chat[]): string[] {
     const chat = byId.get(id)
     return chat !== undefined && chat.pinned !== false
   })
-  const more = chats.filter((chat) => chat.pinned && !own.includes(chat.id)).map((one) => one.id)
+  const placed = new Set(own)
+  const more = chats
+    .filter((chat) => chat.pinned && !placed.has(chat.id))
+    .sort((a, b) => {
+      if (!a.pinOrder || !b.pinOrder) return Number(!!a.pinOrder) - Number(!!b.pinOrder)
+      return a.pinOrder < b.pinOrder ? -1 : a.pinOrder > b.pinOrder ? 1 : 0
+    })
+    .map((one) => one.id)
   return more.length ? [...own, ...more] : own
 }
 

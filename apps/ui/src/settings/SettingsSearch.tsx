@@ -81,7 +81,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Reply before working', words: 'replies reply first short answer before tools' },
   ],
   import: [
-    { label: 'Import chats', words: 'bring in sessions history claude codex existing' },
+    {
+      label: 'Import chats',
+      words: 'bring in sessions history claude codex existing t3 code projects pins',
+    },
     { label: 'All folders', words: 'projects sessions' },
   ],
   models: [{ label: 'Model picker', words: 'models hide show list choose' }],

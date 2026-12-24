@@ -32,8 +32,19 @@ export const RETRY_FAILED_MS = 10_000
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-const sourceOf = ({ id, name, provider, state }: Scan['sources'][number]): ImportSource =>
-  provider ? { id, name, agent: provider, state } : { id, name, state }
+const sourceOf = ({
+  id,
+  name,
+  provider,
+  state,
+  workspace,
+}: Scan['sources'][number]): ImportSource => ({
+  id,
+  name,
+  state,
+  ...(provider ? { agent: provider } : {}),
+  ...(workspace ? { workspace } : {}),
+})
 
 const chatOf = (chat: Scan['chats'][number]): ImportChat => ({
   id: chat.id,
@@ -44,6 +55,7 @@ const chatOf = (chat: Scan['chats'][number]): ImportChat => ({
   updatedAt: chat.updatedAt,
   continuation: chat.continuation,
   imported: chat.imported,
+  ...(chat.pinned ? { pinned: true } : {}),
   ...(chat.archived ? { archived: true } : {}),
 })
 
@@ -200,6 +212,7 @@ export function createImportsService(deps: {
             },
           )
           return
+        case 'imports.workspace':
         case 'imports.start':
           // The button is only disabled once the server's answer says the import runs.
           if (starting || job?.state === 'running') return
@@ -209,21 +222,29 @@ export function createImportsService(deps: {
           failed = undefined
           startFailed = false
           say()
-          connection.request('chatImport.start', { chats: message.chats }).then(
-            (started) => {
-              starting = false
-              job = jobOf(started)
-              say()
-            },
-            (error: unknown) => {
-              starting = false
-              failed = wordsOf(error)
-              readFailed = false
-              startFailed = true
-              say()
-              read()
-            },
-          )
+          connection
+            .request(
+              'chatImport.start',
+              message.type === 'imports.workspace'
+                ? { workspace: message.workspace }
+                : { chats: message.chats },
+            )
+            .then(
+              (started) => {
+                starting = false
+                // A workspace containing only projects can finish before its start reply arrives.
+                if (!job) job = jobOf(started)
+                say()
+              },
+              (error: unknown) => {
+                starting = false
+                failed = wordsOf(error)
+                readFailed = false
+                startFailed = true
+                say()
+                read()
+              },
+            )
           return
       }
     },

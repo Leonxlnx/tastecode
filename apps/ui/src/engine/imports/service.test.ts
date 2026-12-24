@@ -198,6 +198,38 @@ describe('the imports half of the engine', () => {
     expect(t.last().failed).toBeUndefined()
   })
 
+  it('starts a full import with no paths, chat filters or unrelated providers', async () => {
+    const workspace = { projects: 2, chats: 1, pinned: 1, archived: 0, unavailable: 0 }
+    const t = setup((method) =>
+      method === 'chatImport.scan'
+        ? {
+            sources: [{ id: 't3-code', name: 'T3 Code', state: 'ready', workspace }],
+            chats: [],
+            folders: [],
+          }
+        : {
+            state: 'running',
+            workspace: 't3-code',
+            matched: 0,
+            total: 1,
+            done: 0,
+            imported: 0,
+            failed: 0,
+            projects: [],
+          },
+    )
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    expect(t.last().sources[0]?.workspace).toEqual(workspace)
+    t.imports.handle({ type: 'imports.workspace', workspace: 't3-code' })
+    await settle()
+    expect(t.transport.requests.at(-1)).toMatchObject({
+      method: 'chatImport.start',
+      params: { workspace: 't3-code' },
+    })
+    expect(t.last().job).toMatchObject({ workspace: 't3-code', matched: 0 })
+  })
+
   it('starts an import, follows its progress, names what failed and reads the list again', async () => {
     let imported = false
     const t = setup((method) => {

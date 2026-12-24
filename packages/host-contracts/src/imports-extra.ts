@@ -15,6 +15,13 @@ export type ImportSource = {
   agent?: string
   /** `scanning` until its first listing is done. A failed source hides no other source. */
   state: 'ready' | 'scanning' | 'failed'
+  workspace?: {
+    projects: number
+    chats: number
+    pinned: number
+    archived: number
+    unavailable: number
+  }
 }
 
 /** A chat that can be brought in. */
@@ -34,6 +41,7 @@ export type ImportChat = {
   continuation: 'session' | 'copy'
   /** Already a chat here, by an import or any other way. */
   imported: boolean
+  pinned?: boolean
   archived?: boolean
 }
 
@@ -55,6 +63,8 @@ export type ImportJob = {
   done: number
   total: number
   imported: number
+  workspace?: string
+  matched?: number
   failed: number
   /** Folders that became projects. */
   projects: string[]
@@ -91,6 +101,7 @@ export type ImportsClientMessage =
   /** Bring these chats in (ids from `ImportsState.chats`). Progress arrives as
       `imports.state` with its `job`. */
   | { type: 'imports.start'; chats: string[] }
+  | { type: 'imports.workspace'; workspace: 't3-code' }
   /** Stop the import under way after the chat it is on. */
   | { type: 'imports.stop' }
 

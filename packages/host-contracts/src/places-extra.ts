@@ -68,6 +68,7 @@ export type PlacesHostMessage =
     own, nothing put away). */
 export type ChatSummaryPlaces = {
   pinned?: boolean
+  pinOrder?: string
   /** Put away: listed under Archived, not in its project. */
   archived?: boolean
 }

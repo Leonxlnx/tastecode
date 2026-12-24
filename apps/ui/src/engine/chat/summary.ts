@@ -250,6 +250,7 @@ export function summaryOf(
     ...(alone ? { work: project.path } : {}),
     // The server keeps a chat's pin, so every client shows it.
     pinned: session.pinned === true,
+    ...(session.pinOrder ? { pinOrder: session.pinOrder } : {}),
     archived: more.archived,
     ...(more.waiting ? { waiting: more.waiting } : {}),
     ...(session.lastSaid ? { said: session.lastSaid } : {}),

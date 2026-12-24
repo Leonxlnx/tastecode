@@ -41,6 +41,10 @@ export const useImports = () => useSyncExternalStore(subscribe, () => state)
 
 export const scanImports = () => host.send({ type: 'imports.scan' })
 export const startImport = (chats: string[]) => host.send({ type: 'imports.start', chats })
+export const importT3Workspace = () =>
+  host.send({ type: 'imports.workspace', workspace: 't3-code' })
+export const t3Workspace = (imports: ImportsState) =>
+  imports.sources.find((source) => source.id === 't3-code')?.workspace
 export const stopImport = () => host.send({ type: 'imports.stop' })
 
 /** The search is under way. One that failed isn't: it says why, and Try again asks anew. */
@@ -119,7 +123,11 @@ export function offerOf(imports: Pick<ImportsState, 'chats' | 'folders' | 'sourc
 /** Whether the search is done and there is nothing to bring in. One that failed isn't done,
     whatever an earlier answer listed. */
 export const foundNone = (imports: ImportsState) =>
-  imports.known && !imports.failed && !stillListing(imports) && offerOf(imports).total === 0
+  imports.known &&
+  !imports.failed &&
+  !stillListing(imports) &&
+  !t3Workspace(imports) &&
+  offerOf(imports).total === 0
 
 /** "12 Claude Code and 3 Codex", "12 Claude Code, 3 Codex and 1 OpenCode". */
 export function countsOf(sources: readonly SourceCount[]): string {

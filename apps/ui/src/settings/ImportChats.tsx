@@ -50,7 +50,8 @@ export function ImportChats() {
       {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
       {offer.archived > 0 && (
         <p className="yl-set__hint yl-set__hint--after">
-          {plural(offer.archived, 'archived chat')} {offer.archived === 1 ? 'is' : 'are'} left out.
+          {plural(offer.archived, 'archived chat')} {offer.archived === 1 ? 'is' : 'are'} left out
+          {imports.sources.some((one) => one.workspace) ? ' of the individual picker' : ''}.
         </p>
       )}
     </>

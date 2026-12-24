@@ -99,6 +99,12 @@ describe('listed', () => {
 })
 
 describe('pinsOf', () => {
+  it('keeps local moves first and restores the source order for the other pins', () => {
+    const pinned = ['aa', 'aZ', 'ac', 'ab'].map((id) =>
+      listed(summary({ id, pinned: true, pinOrder: id })),
+    )
+    expect(pinsOf(['ac'], pinned)).toEqual(['ac', 'aZ', 'aa', 'ab'])
+  })
   const chats: Chat[] = [
     listed(summary({ id: 'a', pinned: true })),
     listed(summary({ id: 'b', pinned: false })),

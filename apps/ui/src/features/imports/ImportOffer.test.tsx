@@ -39,7 +39,7 @@ vi.mock('./imports', async (real) => {
 })
 
 const { ImportOffer, OFFER_KEY } = await import('./ImportOffer')
-const { offerOf, countsOf } = await import('./imports')
+const { offerOf, countsOf, foundNone } = await import('./imports')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -103,6 +103,19 @@ afterEach(() => {
 })
 
 describe('what can be brought in', () => {
+  it('offers an empty T3 project on first start even when the regular picker is empty', async () => {
+    const workspace = { projects: 1, chats: 0, pinned: 0, archived: 0, unavailable: 0 }
+    const scanned: ImportsState = {
+      ...SCANNED,
+      sources: [{ id: 't3-code', name: 'T3 Code', state: 'ready', workspace }],
+      chats: [],
+    }
+    fake.imports = scanned
+    expect(foundNone(scanned)).toBe(false)
+    await draw()
+    expect(open()).toBe(true)
+    expect(el.textContent).toContain('T3 Code · 1 project · 0 chats')
+  })
   it('groups chats by folder, newest first, and leaves out archived and imported ones', () => {
     const offer = offerOf(SCANNED)
     expect(offer.folders.map(({ folder, chats }) => [folder.path, chats.length])).toEqual([
