@@ -379,12 +379,12 @@ function RunningNote() {
 }
 
 /** Whether the person brought up what is up beside a tab, rather than it coming along with the
-    tab: with a chat that is opened, or as the app starts. */
-export function useChosen(owner: string, up: TabId | null): boolean {
-  const [was, setWas] = useState({ owner, up, chosen: false })
-  if (was.owner === owner && was.up === up) return was.chosen
-  const chosen = was.owner === owner && up !== null
-  setWas({ owner, up, chosen })
+    tab: with a chat that is opened, switched to in the sidebar, or as the app starts. */
+export function useChosen(owner: string, up: TabId | null, chat?: string | null): boolean {
+  const [was, setWas] = useState({ owner, up, chat, chosen: false })
+  if (was.owner === owner && was.up === up && was.chat === chat) return was.chosen
+  const chosen = was.owner === owner && was.chat === chat && up !== null
+  setWas({ owner, up, chat, chosen })
   return chosen
 }
 
@@ -448,7 +448,7 @@ export function RightPanel({
   if (shown && pane && !kept.includes(paneKey(owner, pane))) kept.push(paneKey(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
 
-  const chosen = useChosen(owner, open ? pane : null)
+  const chosen = useChosen(owner, open ? pane : null, chat)
 
   const wasOpen = useRef(open)
   const wasOwner = useRef(owner)

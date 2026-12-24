@@ -13,6 +13,7 @@ import {
   ZoomLevel,
   type PageView,
 } from './BrowserTools'
+import { freeEscape } from '../../chat/escape'
 import { dismissDownload, type BrowserDownload, type BrowserKey } from './shell'
 
 // The panel's Tool button, without the rest of the panel module (which starts the window's
@@ -127,13 +128,24 @@ describe('a page that fills the window', () => {
     }
     act(() => root.render(<FullScreenNote view={{ current: page }} />))
     expect(host.textContent).toBe('Press Esc to leave full screen')
+    const note = host.querySelector<HTMLElement>('.f-bpage-full')!
+    // S066: while closed, the mounted notice does not masquerade as an open .yl-dd menu and
+    // never blocks freeEscape(); it also marks itself data-no-escape when visible.
+    expect(note.hasAttribute('data-no-escape')).toBe(true)
+    expect(note.classList.contains('yl-dd')).toBe(false)
+    expect(freeEscape(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(true)
     // Something of the app's own in full screen is none of its business.
     change(document.body)
     expect(said).toEqual([false])
+    expect(note.classList.contains('yl-dd')).toBe(false)
     change(page)
     expect(said).toEqual([false, true])
+    expect(note.classList.contains('yl-dd')).toBe(true)
+    expect(note.hasAttribute('data-no-escape')).toBe(true)
     act(() => void vi.advanceTimersByTime(5_000))
     expect(said).toEqual([false, true, false])
+    expect(note.classList.contains('yl-dd')).toBe(false)
+    expect(freeEscape(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(true)
     change(null)
     expect(said.at(-1)).toBe(false)
     Reflect.deleteProperty(document, 'fullscreenElement')

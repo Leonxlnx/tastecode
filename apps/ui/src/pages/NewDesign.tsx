@@ -230,9 +230,12 @@ export function NewDesign() {
     if (left !== pages) setPages(left)
   }
   const active = pageOn(pages)
+  const liveTabs = new Map(pages.tabs.map((tab) => [tab.id, tab]))
   const [visited, setVisited] = useState(() => [pages.on])
-  if (!visited.includes(pages.on))
-    setVisited([...visited.filter((id) => pages.tabs.some((tab) => tab.id === id)), pages.on])
+  const keptTabs = visited.filter((id) => liveTabs.has(id))
+  if (!keptTabs.includes(pages.on) && liveTabs.has(pages.on)) keptTabs.push(pages.on)
+  if (keptTabs.length !== visited.length || keptTabs.some((id, i) => id !== visited[i]))
+    setVisited(keptTabs)
   // The tabs in the order they were last in front: a chat in a tab further back than the one
   // just left gives its column back while it waits (ChatView's `resting`).
   const [recent, setRecent] = useState(() => [pages.on])
@@ -1336,11 +1339,14 @@ export function NewDesign() {
         </div>
       </aside>
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
-        {pages.tabs.map((tab) => {
+        {keptTabs.map((tabId) => {
+          const tab = liveTabs.get(tabId)!
           const on = tab.id === pages.on
           const kind = kindOf(tab.page)
           // A visited tab's page stays mounted while another is up, if its kind keeps it.
-          if (!on && (!kind?.stays || !visited.includes(tab.id))) return null
+          // Drawn in first-visit order so reordering top tabs never moves DOM nodes (which
+          // destroys an Electron <webview>'s page).
+          if (!on && !kind?.stays) return null
           const id = chatOf(tab.page)
           const turn = (page: string) => setPages((was) => turnTo(was, tab.id, page))
           return (

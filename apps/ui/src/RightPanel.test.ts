@@ -27,6 +27,27 @@ describe('what is up beside a tab', () => {
     expect(is('a', 'terminal')).toBe(false)
     expect(is('b', 'terminal')).toBe(false)
   })
+
+  it('resets when another chat is picked in the same tab (sidebar switch)', () => {
+    const { result, rerender } = renderHook(
+      ({ owner, up, chat }: { owner: string; up: TabId | null; chat: string | null }) =>
+        useChosen(owner, up, chat),
+      { initialProps: { owner: 'a', up: null as TabId | null, chat: 'c1' as string | null } },
+    )
+    const is = (owner: string, up: TabId | null, chat: string | null) => {
+      rerender({ owner, up, chat })
+      return result.current
+    }
+    // Opening Terminal on chat c1 was explicitly chosen.
+    expect(is('a', 'terminal', 'c1')).toBe(true)
+    // Clicking chat c2 in the sidebar keeps the same tab and pane, so Terminal must not steal focus.
+    expect(is('a', 'terminal', 'c2')).toBe(false)
+    // Back to chat c1 in the same tab: still not explicitly chosen.
+    expect(is('a', 'terminal', 'c1')).toBe(false)
+    // Switching away and explicitly picking Terminal again on chat c1: chosen.
+    expect(is('a', 'files', 'c1')).toBe(true)
+    expect(is('a', 'terminal', 'c1')).toBe(true)
+  })
 })
 
 describe('the right panel tools', () => {

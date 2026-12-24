@@ -387,20 +387,32 @@ export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: B
   })
   useLayoutEffect(() => {
     const notes = round.writing ? [...round.notes, round.writing] : round.notes
-    notesNow.current = { on: notesOn, notes, chat: boxChat }
+    // Keep the owning chat latched while a panel Browser is inactive (e.g. another chat's tab
+    // came up before this chat's tab was closed).
+    const chat = notesNow.current.on && !tab && !active ? notesNow.current.chat : boxChat
+    notesNow.current = { on: notesOn, notes, chat }
     here.current = url
   })
+  /** Flushes any active notes round into its chat box, at most once. */
+  const flushNotes = (): number => {
+    const { on, notes, chat } = notesNow.current
+    if (!on) return 0
+    notesNow.current = { on: false, notes: [], chat }
+    if (notes.length === 0) return 0
+    handToBox(chat, notesToParts(notes))
+    return notes.length
+  }
   /** Ends the mode; its notes go into the chat box, where the user sends them. */
   const endNotes = () => {
-    const { on, notes, chat } = notesNow.current
-    if (!on) return
-    notesNow.current = { on: false, notes: [], chat }
+    if (!notesNow.current.on) return
+    const count = flushNotes()
     setNotesOn(false)
     setRound({ notes: [], status: 'empty' })
-    if (notes.length === 0) return
-    handToBox(chat, notesToParts(notes))
-    setSaid(`${notesCount(notes.length)} added to the chat box`)
+    if (count > 0) setSaid(`${notesCount(count)} added to the chat box`)
   }
+  // Closing the Browser tab (panel tab, top Browser tab, or the chat's window tab) unmounts
+  // this pane; flush any pending notes once to their owning chat instead of dropping them.
+  useEffect(() => () => void flushNotes(), [])
   useEffect(() => {
     if (!said) return
     const timer = window.setTimeout(() => setSaid(null), SAID_MS)

@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
 import { pickerModel } from '../chat/outgoing'
+import { withTier } from '../chat/setupTier'
+import '../chat/tierResolver'
 import { sameSource } from '../engine/core/sources'
 import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
 import {
@@ -136,7 +138,7 @@ export function InfoPane({ open }: PaneProps) {
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
-  const say = (text: string) => sendMessage(chat.id, [{ text }], info.setup)
+  const say = (text: string) => sendMessage(chat.id, [{ text }], withTier(info.setup))
   const added = info.files.reduce((sum, file) => sum + file.added, 0)
   const removed = info.files.reduce((sum, file) => sum + file.removed, 0)
   const tokens = usedTokens(info.tokens)

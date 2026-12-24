@@ -17,6 +17,7 @@ import type {
   RepoState,
 } from '@yolren/contracts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { withTier } from '../chat/setupTier'
 import { sendMessage, useChatInfo, useCurrentChat, useSummary } from '../chat/store'
 import { chatFolder } from '../chat/folder'
 import { askPullRequest, type AskedPullRequest } from '../features/commit/ask'
@@ -758,7 +759,7 @@ function FixCi({
     const first = failing[0]
     const log = first?.url ? await readCheckLog(first.url) : {}
     // Its words are the job's and the check's, which may name any agent: none of them is asked for.
-    sendMessage(chat, [{ text: fixMessage(pr, failing, log), passedOn: true }], setup)
+    sendMessage(chat, [{ text: fixMessage(pr, failing, log), passedOn: true }], withTier(setup))
     // Held a moment longer, until the chat says its turn runs: a second press isn't a
     // second message.
     setTimeout(() => {

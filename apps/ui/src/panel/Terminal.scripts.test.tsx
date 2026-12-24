@@ -251,6 +251,9 @@ describe('Run in the palette', () => {
     state.folder = { path: 'E:/work/other', display: 'E:/work/other' }
     await show()
     now.mockRestore()
-    expect(runs()).toEqual([undefined])
+    expect([...state.terminals.values()].map(({ cwd, run }) => ({ cwd, run }))).toEqual([
+      { cwd: 'E:/work/app', run: undefined },
+      { cwd: 'E:/work/other', run: undefined },
+    ])
   })
 })

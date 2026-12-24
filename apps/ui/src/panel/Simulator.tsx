@@ -886,6 +886,7 @@ function SimNotice({ notice, onHold }: { notice: Notice; onHold: (held: boolean)
   return (
     <div
       className="yl-dd yl-sim__notice"
+      data-no-escape=""
       data-side="above"
       data-error={notice.error || undefined}
       data-closing={notice.leaving || undefined}

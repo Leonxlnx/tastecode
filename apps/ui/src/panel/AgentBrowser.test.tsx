@@ -65,7 +65,7 @@ const shell = {
   setAgentBrowserGuest: vi.fn(async (id: number, driven: boolean) => {
     if (driven) agentPage(id)
   }),
-  agentBrowserIsolated: vi.fn(async (id: number, code: string) => {
+  agentBrowserIsolated: vi.fn(async (id: number, code: string, _commandId?: string) => {
     agentPage(id)
     // eslint-disable-next-line no-eval -- the test document stands in for the isolated world
     return (0, eval)(code)
@@ -74,6 +74,7 @@ const shell = {
     const view = agentPage(id)
     switch (act.kind) {
       case 'page':
+      case 'settled':
         return { url: (view['getURL'] as () => string)(), title: 'Shop' }
       case 'script':
         // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
@@ -85,6 +86,7 @@ const shell = {
         return { url: act.url, title: 'Shop' }
     }
   }),
+  cancelAgentBrowser: vi.fn(async (_commandId: string) => undefined),
 }
 ;(globalThis as { harness?: unknown }).harness = shell
 
@@ -809,5 +811,139 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     expect(host.querySelector('#bar')!.textContent).toBe('using')
     await act(async () => tell({ type: 'browser.ended', id: 'c-41' }))
     expect(host.querySelector('#bar')!.textContent).toBe('none')
+  })
+
+  it('cancels an in-flight command on timeout or Stop so a late load never executes it (S094)', async () => {
+    await act(async () => root.render(<Pane active />))
+    // 1. Timeout (browser.ended) while waiting for initial page load: never calls load/drive later.
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-94-a'),
+      }),
+    )
+    await flush()
+    await act(async () => tell({ type: 'browser.ended', id: 'c-94-a' }))
+    expect(shell.cancelAgentBrowser).toHaveBeenCalledWith('c-94-a')
+    await act(async () => viewEl!.dispatchEvent(new Event('did-stop-loading')))
+    await flush()
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
+    expect(answers()).toEqual([])
+
+    // 2. Open cleanly, then press Stop while a click's isolated script is in flight:
+    //    cancelAgentBrowser is invoked and no follow-up settledPage runs after it resolves.
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-94-open'),
+      }),
+    )
+    await flush()
+    expect(shell.agentBrowserAct).toHaveBeenCalledWith(42, {
+      kind: 'load',
+      url: 'https://shop.test/',
+      commandId: 'c-94-open',
+    })
+    shell.agentBrowserAct.mockClear()
+    shell.cancelAgentBrowser.mockClear()
+
+    let resolveClick!: (value: unknown) => void
+    shell.agentBrowserIsolated.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveClick = resolve
+        }),
+    )
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'click', selector: '#order' }, 'c-94-click'),
+      }),
+    )
+    await flush()
+    expect(shell.agentBrowserIsolated).toHaveBeenCalledWith(42, expect.any(String), 'c-94-click')
+    await act(async () => stopAgent())
+    expect(shell.cancelAgentBrowser).toHaveBeenCalledWith('c-94-click')
+    await act(async () => resolveClick('ok'))
+    await flush()
+    expect(shell.agentBrowserAct).not.toHaveBeenCalled()
+    expect(answers().some((a) => a.id === 'c-94-click')).toBe(false)
+  })
+
+  it('keeps console entries across the 4 s bar linger and clears on view or chat change (S095)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => root.render(<Pane active />))
+    // Open agent page.
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'open', url: 'https://shop.test/' }, 'c-95-open'),
+      }),
+    )
+    await flush()
+    const agentView = viewEl!
+    // Console error logged during initial load, before did-stop-loading / drive() finishes.
+    await act(async () =>
+      agentView.dispatchEvent(
+        Object.assign(new Event('console-message'), { level: 3, message: 'boot error' }),
+      ),
+    )
+    await act(async () => agentView.dispatchEvent(new Event('did-stop-loading')))
+    await flush()
+    expect(answers().at(-1)).toMatchObject({ id: 'c-95-open', ok: true })
+
+    // More than LINGER_MS (4 s) passes while the agent thinks: bar hides and release() runs.
+    await act(async () => vi.advanceTimersByTime(LINGER_MS + 100))
+    expect(host.querySelector('#bar')!.textContent).toBe('none')
+    expect(shell.setAgentBrowserGuest).toHaveBeenLastCalledWith(42, false)
+
+    // Another error is logged while the bar is away and driven is undefined.
+    await act(async () =>
+      agentView.dispatchEvent(
+        Object.assign(new Event('console-message'), { level: 'error', message: 'async error' }),
+      ),
+    )
+
+    // Agent calls browser_console: both messages are returned!
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: command({ action: 'console' }, 'c-95-console'),
+      }),
+    )
+    await flush()
+    const consoleAnswer = answers().at(-1)
+    expect(consoleAnswer).toMatchObject({
+      id: 'c-95-console',
+      ok: true,
+      console: [
+        expect.objectContaining({ level: 'error', text: 'boot error' }),
+        expect.objectContaining({ level: 'error', text: 'async error' }),
+      ],
+    })
+
+    // Another chat taking over clears the previous chat's console entries.
+    await act(async () =>
+      tell({
+        type: 'browser.command',
+        command: { id: 'c-95-other', chat: 'chat-2', action: 'console' },
+      }),
+    )
+    await flush()
+    expect(answers().at(-1)).toMatchObject({ id: 'c-95-other', ok: true, console: [] })
+
+    // Switching to a user session view clears console and never records user console messages.
+    await act(async () =>
+      agentView.dispatchEvent(
+        Object.assign(new Event('console-message'), { level: 3, message: 'before user' }),
+      ),
+    )
+    await act(async () => userOpens!('https://mail.test/inbox'))
+    await act(async () =>
+      viewEl!.dispatchEvent(
+        Object.assign(new Event('console-message'), { level: 3, message: 'SECRET user log' }),
+      ),
+    )
+    expect(JSON.stringify(line.sent)).not.toContain('SECRET user log')
   })
 })

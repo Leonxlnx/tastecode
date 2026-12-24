@@ -148,3 +148,48 @@ it('takes the typing as it comes up, unless it is told to leave it', async () =>
   await show()
   expect(at.focused).toBeGreaterThan(1)
 })
+
+it('cancels delayed focus if the user moves focus elsewhere while fonts load', async () => {
+  let resolveFonts!: () => void
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: {
+      load: () =>
+        new Promise<unknown[]>((resolve) => {
+          resolveFonts = () => resolve([])
+        }),
+    },
+  })
+  const input = document.body.appendChild(document.createElement('textarea'))
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => root.render(<Terminal active takesFocus />))
+  // User clicks into the chat box before the terminal font finishes loading.
+  await act(async () => {
+    input.focus()
+    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+  })
+  await act(async () => {
+    resolveFonts()
+    await Promise.resolve()
+  })
+  expect(at.focused).toBe(0)
+
+  // Contrast: when focus did not move while fonts loaded, the terminal takes focus once ready.
+  let resolveSecond!: () => void
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: {
+      load: () =>
+        new Promise<unknown[]>((resolve) => {
+          resolveSecond = () => resolve([])
+        }),
+    },
+  })
+  const second = createRoot(document.body.appendChild(document.createElement('div')))
+  await act(async () => second.render(<Terminal active takesFocus />))
+  await act(async () => {
+    resolveSecond()
+    await Promise.resolve()
+  })
+  expect(at.focused).toBe(1)
+})
