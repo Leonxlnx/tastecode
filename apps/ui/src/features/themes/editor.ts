@@ -275,10 +275,20 @@ function begin(theme: Theme, file: ThemeFile): Open {
 }
 
 let resuming = Promise.resolve()
+/** The name of the theme whose changes are on their way back, while the server still starts. */
+let comingBack: string | undefined
+export const useComingBack = (): string | undefined =>
+  useSyncExternalStore(subscribe, () => comingBack)
+function comes(name: string | undefined) {
+  comingBack = name
+  for (const listener of listeners) listener()
+}
 
 /** Opens the editor again with the changes the app quit with, if there are any. */
 export function resumeEditor(): Promise<void> {
-  resuming = resume()
+  const kept = unsavedTheme()
+  if (kept) comes(String(kept.file['name'] ?? kept.id))
+  resuming = resume().finally(() => comes(undefined))
   return resuming
 }
 /** Once they are back, or there are none: whoever opens another theme waits for that. */

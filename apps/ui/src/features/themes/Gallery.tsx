@@ -9,7 +9,15 @@ import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from '../../icons'
 import { Heading, Segments } from '../../Settings'
 import { setThemeChoice, shownLook, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
-import { editable, editorResumed, editorView, editTheme, leaveEditor, makeOwnTheme } from './editor'
+import {
+  editable,
+  editorResumed,
+  editorView,
+  editTheme,
+  leaveEditor,
+  makeOwnTheme,
+  useComingBack,
+} from './editor'
 import {
   chooseTheme,
   isBuiltInTheme,
@@ -33,6 +41,7 @@ export function Gallery() {
   const selection = useThemeSelection()
   const shown = useShownLook()
   const current = useCurrentTheme()
+  const comingBack = useComingBack()
   const [failed, setFailed] = useState<string>()
   const [busy, setBusy] = useState(false)
 
@@ -141,6 +150,11 @@ export function Gallery() {
           />
         </span>
       </Heading>
+      {comingBack !== undefined && (
+        <p className="yl-themes__note" role="status">
+          {`Your unsaved changes to “${comingBack}” come back as soon as the app has finished starting.`}
+        </p>
+      )}
       {failed && (
         <p className="yl-themes__note" role="alert">
           {failed}
