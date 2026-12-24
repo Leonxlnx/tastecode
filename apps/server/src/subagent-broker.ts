@@ -1072,13 +1072,16 @@ export class SubagentBroker implements AgentToolsBroker {
     return new Promise((resolve) => {
       const waiters = this.#waiters.get(parentThreadId) ?? new Set<() => void>()
       this.#waiters.set(parentThreadId, waiters)
-      const check = () => {
-        if (!this.#disposed && this.isWorking(parentThreadId)) return
-        waiters.delete(check)
-        if (waiters.size === 0 && this.#waiters.get(parentThreadId) === waiters)
-          this.#waiters.delete(parentThreadId)
-        resolve()
-      }
+      // Asked once what ended a sub-agent is through: only then is it known whether its result
+      // starts a turn.
+      const check = () =>
+        queueMicrotask(() => {
+          if (!this.#disposed && this.isWorking(parentThreadId)) return
+          waiters.delete(check)
+          if (waiters.size === 0 && this.#waiters.get(parentThreadId) === waiters)
+            this.#waiters.delete(parentThreadId)
+          resolve()
+        })
       waiters.add(check)
     })
   }

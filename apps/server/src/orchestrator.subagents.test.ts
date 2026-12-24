@@ -391,7 +391,7 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
-  it('counts a sub-agent as work its parent chat goes on with, and as lost when the app ends it', async () => {
+  it('counts a sub-agent as work its parent chat goes on with, and as lost once the app has ended it for good', async () => {
     const h = harness()
     const { parent, childSession } = await runningChild(h, 'Review src/a.ts')
     const working = { agents: 1, commands: 0, since: expect.any(Number) }
@@ -407,6 +407,13 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
         onLogin: () => {},
         mcpConfig: new McpConfigStore(path.join(h.directory, 'mcp.json')),
       })
+    // The next start settles what the app had left open before it reads what is lost.
+    h.store.recoverInterruptedThreads()
+    const goesOn = restarted()
+    cleanups.push(() => goesOn.disposeAll())
+    expect(goesOn.lostBackground(parent.id)).toBeUndefined()
+    h.store.setSubagentsContinueAfterRestart(false)
+    h.store.recoverInterruptedThreads()
     const lost = restarted()
     cleanups.push(() => lost.disposeAll())
     expect(lost.lostBackground(parent.id)).toEqual({ count: 1, names: ['Review src/a.ts'] })
@@ -1483,8 +1490,11 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
     path.join(h.directory, '..', `${path.basename(h.directory)}-trees`)
 
   async function isolatedChild(h: ReturnType<typeof harness>) {
-    const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
-    await h.orchestrator.listModels('codex')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    // Not Codex: its list would start the real Codex CLI.
+    await h.orchestrator.listModels('claude-code')
     h.sessions[0]!.emit({
       type: 'turn.started',
       turn: { id: 'turn-0', threadId: parent.id, status: 'running', createdAt: Date.now() },
@@ -1557,8 +1567,10 @@ describe('a sub-agent in a checkout of its own', { timeout: 30_000 }, () => {
 
   it('says why one cannot start outside a repository', async () => {
     const h = harness({ worktrees: own })
-    const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
-    await h.orchestrator.listModels('codex')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    await h.orchestrator.listModels('claude-code')
     h.sessions[0]!.emit({
       type: 'turn.started',
       turn: { id: 'turn-0', threadId: parent.id, status: 'running', createdAt: Date.now() },
@@ -1637,13 +1649,20 @@ describe('sub-agents of sub-agents', { timeout: 30_000 }, () => {
 describe('sub-agents the app closed under', { timeout: 30_000 }, () => {
   it('go on in the next start and start the chat again with their result', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-db-'))
-    cleanups.push(() => rmSync(folder, { recursive: true, force: true, maxRetries: 3 }))
+    const stores: Store[] = []
+    cleanups.push(() => {
+      // Windows removes no file that is open.
+      for (const store of stores) store.close()
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+    })
     const file = path.join(folder, 'harness.db')
     const first = harness({ database: file })
+    stores.push(first.store)
     const { parent, childId } = await runningChild(first)
     await first.orchestrator.disposeAll()
 
     const second = harness({ database: file, directory: first.directory })
+    stores.push(second.store)
     second.store.recoverInterruptedThreads()
     expect(second.store.subagents.ofParent(parent.id)[0]!.state).toBe('running')
     await second.orchestrator.continueSubagents()
