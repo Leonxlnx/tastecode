@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import * as fsPromises from 'node:fs/promises'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -867,6 +868,68 @@ describe('restoreSnapshot', () => {
     expect(read('notes.txt')).toBe('checkpoint\n')
   })
 
+  describe.skipIf(!canCreateSymlinks())('when a folder of the checkpoint became a link', () => {
+    it('looks nothing up behind one to another computer', async () => {
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      mkdirSync(path.join(repo, 'sub', 'deep'), { recursive: true })
+      const behind = ['sub/f.txt', 'sub/deep/g.txt']
+      for (const file of behind) write(file, 'checkpoint\n')
+      git('add', '.')
+      git('commit', '-q', '-m', 'folders')
+      const before = await takeSnapshot(repo)
+      rmSync(path.join(repo, 'sub'), { recursive: true })
+      symlinkSync(share, path.join(repo, 'sub'), 'dir')
+      write('tracked.txt', 'agent\n')
+      const lstat = vi.mocked(fsPromises.lstat)
+      lstat.mockClear()
+
+      expect((await changedSince(repo, before.commit)).sort()).toEqual([
+        'sub',
+        ...behind.toSorted(),
+        'tracked.txt',
+      ])
+      expect(await patchSince(repo, before.commit, behind)).toContain('deleted file')
+      const again = await takeSnapshot(repo)
+      expect(git('ls-tree', again.commit, 'sub')).toMatch(/^120000 /)
+      await restoreSnapshot(repo, before.commit)
+
+      const through = path.join(realpathSync(repo), 'sub') + path.sep
+      expect(lstat.mock.calls.filter(([file]) => String(file).startsWith(through))).toEqual([])
+      for (const file of behind) expect(read(file)).toBe('checkpoint\n')
+      expect(read('tracked.txt')).toBe('original\n')
+    })
+
+    it('deletes no file behind it when the restore fails and is taken back', async () => {
+      const outside = path.join(repo, '..', `${path.basename(repo)}-outside`)
+      mkdirSync(outside)
+      try {
+        writeFileSync(path.join(outside, 'f.txt'), 'the user’s own\n')
+        mkdirSync(path.join(repo, 'sub'))
+        write('sub/f.txt', 'checkpoint\n')
+        const before = await takeSnapshot(repo)
+        rmSync(path.join(repo, 'sub'), { recursive: true })
+        symlinkSync(outside, path.join(repo, 'sub'), 'dir')
+        write('added.txt', 'agent\n')
+        const { rm } = await vi.importActual<typeof fsPromises>('node:fs/promises')
+        const removal = vi.spyOn(fsPromises, 'rm').mockImplementation(async (target, options) => {
+          if (path.basename(String(target)) === 'added.txt') throw new Error('file is locked')
+          return rm(target, options)
+        })
+        try {
+          await expect(restoreSnapshot(repo, before.commit)).rejects.toThrow('file is locked')
+        } finally {
+          removal.mockRestore()
+        }
+        expect(readFileSync(path.join(outside, 'f.txt'), 'utf8')).toBe('the user’s own\n')
+      } finally {
+        rmSync(outside, { recursive: true, force: true })
+      }
+    })
+  })
+
   it('backs up working edits to force-staged ignored files without changing their index', async () => {
     write('.gitignore', 'local.txt\n')
     git('add', '.gitignore')
@@ -1150,6 +1213,56 @@ describe('nested repositories', () => {
     write('tracked.txt', 'agent edit\n')
 
     expect(await changedSince(repo, checkpoint.commit)).toEqual(['tracked.txt'])
+  })
+
+  it.each([
+    ['without a commit', false],
+    ['with a commit', true],
+  ])('does not undo a restore over a file in one made since, %s', async (_, commit) => {
+    const before = await takeSnapshot(repo)
+    mkdirSync(path.join(repo, 'app'))
+    write('app/index.js', 'the agent made this\n')
+    const replaced = await restoreSnapshot(repo, before.commit)
+    const files = await filesRestored(repo, before.commit, replaced.commit)
+    expect(files).toEqual(['app/index.js'])
+    rmSync(path.join(repo, 'app'), { recursive: true, force: true })
+    initNested(commit)
+    const edited = () => changedSinceRestore(repo, before.commit, replaced.commit, files)
+    expect(await edited()).toEqual(['app/index.js'])
+    expect(read('app/index.js')).toBe('x\n')
+
+    // What the undo would write already stands there, or nothing does.
+    write('app/index.js', 'the agent made this\n')
+    expect(await edited()).toEqual([])
+    rmSync(path.join(repo, 'app', 'index.js'))
+    expect(await edited()).toEqual([])
+  })
+
+  it.each([
+    ['untracked', false],
+    ['committed as a gitlink', true],
+  ])('saves the file in one that a restore writes over, %s', async (_, gitlink) => {
+    mkdirSync(path.join(repo, 'app'))
+    write('app/index.js', 'checkpoint\n')
+    const checkpoint = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'app'), { recursive: true })
+    initNested(true)
+    write('app/index.js', 'edited, in no commit\n')
+    if (gitlink) {
+      git('add', 'app')
+      git('commit', '-q', '-m', 'add app')
+    }
+
+    const replaced = await restoreSnapshot(repo, checkpoint.commit)
+    expect(read('app/index.js')).toBe('checkpoint\n')
+    expect(git('show', `${replaced.commit}:app/index.js`)).toBe('edited, in no commit\n')
+    const files = await filesRestored(repo, checkpoint.commit, replaced.commit)
+    expect(files).toContain('app/index.js')
+    expect(await changedSinceRestore(repo, checkpoint.commit, replaced.commit, files)).toEqual([])
+
+    await restoreSnapshot(repo, replaced.commit, undefined, files)
+    expect(read('app/index.js')).toBe('edited, in no commit\n')
+    expect(nestedGit('log', '--format=%s')).toBe('scaffold\n')
   })
 
   it('refuses to restore a file where a nested repository now has its folder', async () => {

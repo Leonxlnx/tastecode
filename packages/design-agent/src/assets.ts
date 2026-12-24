@@ -7,6 +7,7 @@ import {
   workspaceEntries,
 } from './workspace-files.js'
 import path from 'node:path'
+import { staysOnThisComputerSync } from '@harness/proc/network-links'
 import { readRasterMetadata } from './raster-metadata.js'
 import type { PageBlueprint } from './page.js'
 import { member, optionalString, record, string, strings } from './parse.js'
@@ -407,9 +408,10 @@ export function relativizeAssetPaths(value: unknown, workspacePath: string) {
     return value
   // The workspace and a file in it may be named through a symlink or junction on either side:
   // macOS temp folders are /var/… for /private/var/…, and a project may sit behind a link.
+  // A path the model names is only followed on this computer.
   const real = (file: string) => {
     try {
-      return realpathSync(file)
+      return staysOnThisComputerSync(file, workspacePath) ? realpathSync(file) : undefined
     } catch {
       return undefined
     }

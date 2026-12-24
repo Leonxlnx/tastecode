@@ -7,6 +7,7 @@ import type { Theme, ThemePicture, ThemeSelection } from '@harness/contracts'
 import { isBuiltInTheme, namedFiles, readTheme } from '@harness/themes'
 import { useSyncExternalStore } from 'react'
 import { holdLook, shownLook, type Look } from '../../theme'
+import { LOOKS } from './choice'
 import { fileOf, wallpaperIn, withBothLooks, withWallpaper, type ThemeFile } from './file'
 import {
   chooseTheme,
@@ -237,9 +238,11 @@ export const editable = (theme: Theme): ThemeFile | undefined =>
 export async function editTheme(theme: Theme): Promise<void> {
   const file = editable(theme)
   if (!file) throw new Error('This theme’s file cannot be read.')
+  const { selection } = themesView()
   await chooseTheme(theme.id, { show: true, smooth: true })
   const kept = open ? undefined : unsavedTheme()
-  if (kept?.id === theme.id) return takeUp(theme, file, kept, await unsavedPictures(kept))
+  if (kept?.id === theme.id)
+    return takeUp(theme, file, kept, await unsavedPictures(kept), selection)
   end()
   begin(theme, file)
   show()
@@ -307,15 +310,30 @@ async function resume(): Promise<void> {
     return
   }
   const file = editable(theme)
-  if (file) takeUp(theme, file, kept, blobs, true)
+  if (file) takeUp(theme, file, kept, blobs, themesView().selection, true)
 }
 
-/** Opens a theme with the changes that were kept, unless something is open by now. */
+/**
+ * What a new theme that is thrown away leaves behind: what was chosen before it was made. A look the
+ * person has chosen another theme for since then, while the changes were on their way, keeps that one.
+ */
+function chosenBesides(theme: Theme, before: ThemeSelection, now: ThemeSelection): ThemeSelection {
+  const since = LOOKS.some((look) => theme.sides[look] && now[look] !== theme.id)
+  return {
+    follow: since ? now.follow : before.follow,
+    dark: now.dark === theme.id ? before.dark : now.dark,
+    light: now.light === theme.id ? before.light : now.light,
+  }
+}
+
+/** Opens a theme with the changes that were kept, unless something is open by now. `selection`:
+    what the person had chosen when it was asked for. */
 function takeUp(
   theme: Theme,
   file: ThemeFile,
   kept: Unsaved,
   blobs: ReadonlyMap<string, Blob>,
+  selection: ThemeSelection,
   resumed = false,
 ) {
   if (open) return
@@ -326,7 +344,7 @@ function takeUp(
   if (JSON.stringify([edited, programs]) !== JSON.stringify([file, theme.programs]))
     at.steps = [at.saved, step]
   at.at = at.steps.length - 1
-  at.fresh = kept.fresh
+  at.fresh = kept.fresh && chosenBesides(theme, kept.fresh, selection)
   at.resumed = resumed
   at.outside = kept.known !== at.known
   at.rested = read(at)

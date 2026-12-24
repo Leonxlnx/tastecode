@@ -1183,8 +1183,9 @@ export function ChatView({
   }
 
   const say = (text: string, passedOn?: true) => {
-    // One waits already, so no second is sent. Held by a Stop, or over a restart, it goes now.
-    if (text === CONTINUE && goesOn !== undefined) return void (held && sendQueuedNow(id, goesOn))
+    // One waits already, so no second is sent: that one goes now.
+    if (text === CONTINUE && goesOn !== undefined)
+      return void (!working && sendQueuedNow(id, goesOn))
     if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], info.setup)
   }
   // The items as they are when you ask: held here, every streamed piece would make this a new
@@ -1266,8 +1267,7 @@ export function ChatView({
         key={rowKey(row)}
         row={row}
         id={id}
-        // What waits to go on is as good as at work: the card it was asked for with is gone.
-        working={working || (goesOn !== undefined && !held)}
+        working={working}
         info={info}
         queue={queue}
         points={points}

@@ -47,6 +47,9 @@ it('lists the waiting messages in the order the server sends them, a new one las
   const waits = ['new', 'q1', 'continue'].map((id) => ({ id }))
   const queue = { items: ['continue', 'q1'], steer: false }
   expect(inOrder(waits, queue).map((one) => one.id)).toEqual(['continue', 'q1', 'new'])
+  // On its way to the agent it is in the server's list no longer, and still the first.
+  const gone = { items: ['q1'], steer: false, left: ['continue'] }
+  expect(inOrder(waits, gone).map((one) => one.id)).toEqual(['continue', 'q1', 'new'])
 })
 
 const { takeBack } = await import('../features/answers/drafts')

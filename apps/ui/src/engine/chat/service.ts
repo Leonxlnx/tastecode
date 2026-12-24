@@ -132,8 +132,8 @@ const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
 const LEFT_QUEUE_MS = 1500
 
 /** A message the server took without queueing it has its turn by now, and one it queued while no
-    turn runs and no Stop holds the queue gets it next: the chat counts as working until that
-    turn's start comes, and no longer than this if it never does. */
+    turn runs and no Stop holds the queue gets it next. The chat counts as working until that
+    turn starts; this often the server is asked whether it still comes (`starts`). */
 export const STARTED_MS = 10_000
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
@@ -220,6 +220,8 @@ type Open = {
   /** Read before anyone opened it (`chat.open` with `ahead`), and nothing has shown it since. */
   ahead?: boolean
   timer: ReturnType<typeof setTimeout> | undefined
+  /** When the server is asked next whether the turn that is to start still comes. */
+  due?: ReturnType<typeof setTimeout>
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
   /** Earlier turns are being read. */
@@ -251,6 +253,8 @@ type Open = {
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
+  /** A waiting message was asked to go now, and the server hasn't answered yet. */
+  picking?: boolean
   /** Setup changed before the server had the chat. */
   later: Partial<ChatSetup> | undefined
   /** Messages whose sending may or may not have reached the server. */
@@ -775,6 +779,8 @@ export function createChatService(deps: {
       tellList()
     }
     if (!chat) return
+    if (event.type === 'turn.started') settleLater(chat, waitList.began(chat))
+    if (event.type === 'thread.error') settleLater(chat, waitList.away(chat))
     // Also while its history is still read: a new chat's first turn can fail that soon.
     if (event.type === 'turn.completed' && event.status === 'failed')
       deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
@@ -812,7 +818,10 @@ export function createChatService(deps: {
     // Being read: the read applies it when it ends, if it's newer than what the read asked.
     else if (chat)
       chat.queueWhileRead = heardQueue({ items, canSteer, ...(held === undefined ? {} : { held }) })
-    if (chat) waitList.tell(chat, items, canSteer, held)
+    if (!chat) return
+    waitList.tell(chat, items, canSteer, held)
+    // Held by a Stop, or back because the agent did not take it: nothing starts any more.
+    if (chat.onTheWay === 0 && !chat.picking && waitList.rests(chat)) working(threadId, false)
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -860,16 +869,80 @@ export function createChatService(deps: {
         items.map((item) => item.id),
       )
     schedule(chat)
-    if (left.length === 0) return
-    // Each either went to the agent, and comes as an item with the same id in a moment, or
-    // was taken back in another window: then it's still waiting here, and goes.
-    setTimeout(() => {
-      for (const id of left) {
-        const row = chat.mirror.userRow(id)
-        if (row?.queued && !chat.mirror.confirmed(id)) chat.mirror.removeItem(id)
-      }
-      flush(chat)
-    }, LEFT_QUEUE_MS)
+    settleLater(chat, left)
+  }
+
+  /** Whether a turn of the chat runs or is being started, as the server has it. While it can't
+      be asked, that stays as it was: the next time says. */
+  const turnComes = (threadId: string): Promise<boolean> =>
+    request('thread.history', { threadId, peek: true, afterSeq: Number.MAX_SAFE_INTEGER }).then(
+      (history) => history.running,
+      () => connection.state !== 'open' || projects.session(threadId) !== undefined,
+    )
+
+  /**
+   * A turn is to start for what was sent. The server takes a restore point first (23 s on a busy
+   * computer) and says nothing until the agent has the message. So the chat works until the turn
+   * starts, the message is back in the server's list, a Stop holds it, or the server, asked every
+   * so often, says that no turn is being started.
+   */
+  function starts(chat: Open, threadId: string) {
+    clearTimeout(chat.due)
+    const waits = () => lives.get(threadId)?.starting === true
+    chat.due = setTimeout(async () => {
+      if (!waits()) return
+      const comes = await turnComes(threadId)
+      if (!waits()) return
+      // One sent or picked meanwhile is on its way itself.
+      if (comes || chat.onTheWay > 0 || chat.picking) return starts(chat, threadId)
+      working(threadId, false)
+      nothingStarts(chat, waitList.away(chat))
+    }, STARTED_MS)
+  }
+
+  /** No turn comes for what left the server's list: its rows go. */
+  function nothingStarts(chat: Open, left: readonly string[]) {
+    dropLeft(chat, left)
+    waitList.nothingStarts(chat)
+  }
+
+  /** Those that left the server's list and still stand here as waiting. */
+  const stillWaiting = (chat: Open, left: readonly string[]) =>
+    left.filter(
+      (id) =>
+        chat.mirror.userRow(id)?.queued && !chat.mirror.confirmed(id) && !waitList.lists(chat, id),
+    )
+
+  /** What was sent or picked does not go: the chat rests, unless another message is on its way. */
+  function restsUnlessStarting(chat: Open, threadId: string) {
+    if (stillWaiting(chat, waitList.away(chat)).length > 0) starts(chat, threadId)
+    else working(threadId, false)
+  }
+
+  function dropLeft(chat: Open, left: readonly string[]) {
+    for (const id of stillWaiting(chat, left)) chat.mirror.removeItem(id)
+    flush(chat)
+  }
+
+  function settleLater(chat: Open, left: readonly string[]) {
+    if (left.length > 0) setTimeout(() => void settleLeft(chat, left), LEFT_QUEUE_MS)
+  }
+
+  /** Each message that left the server's list either went to the agent, and comes as an item with
+      the same id once its turn starts, or was taken back in another window: then it's still
+      waiting here, and goes. */
+  async function settleLeft(chat: Open, left: readonly string[]): Promise<void> {
+    if (stillWaiting(chat, left).length === 0) return
+    const threadId = chat.thread
+    if (!threadId || chat.mirror.running) return dropLeft(chat, left)
+    // Something sent from here is being started: `starts` says what becomes of it.
+    if (lives.get(threadId)?.starting === true) return
+    const comes = await turnComes(threadId)
+    if (stillWaiting(chat, left).length === 0) return
+    if (!comes) return nothingStarts(chat, left)
+    if (chat.mirror.running) return dropLeft(chat, left)
+    working(threadId, true)
+    starts(chat, threadId)
   }
 
   /* ---------- Opening ---------- */
@@ -1634,14 +1707,11 @@ export function createChatService(deps: {
       chat.onTheWay--
       chat.mirror.setQueued(id, result.queued)
       // Waiting in the queue: the turn under way says whether the chat works. Started, or next in
-      // a queue that goes by itself (Continue, before what waited over a restart): `turn.started`
-      // ends the wait (and, should it never come, `STARTED_MS` does).
+      // a queue that goes by itself (Continue, before what waited over a restart): it works until
+      // that turn starts.
       const next = lives.get(threadId)?.running !== true && waitList.goes(chat)
       if (result.queued && !next) working(threadId, false)
-      else
-        setTimeout(() => {
-          if (lives.get(threadId)?.running !== true) working(threadId, false)
-        }, STARTED_MS)
+      else starts(chat, threadId)
       // Sent to steer: it waits only until the agent is handed it (where it can be; else it
       // waits its turn, as the classic client's).
       if (steer && result.queued && waitList.canSteer(chat))
@@ -1661,7 +1731,7 @@ export function createChatService(deps: {
         // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
         // nothing to stop. One written behind it is on its way still.
         if (started) {
-          if (chat.onTheWay === 0) working(started, false)
+          if (chat.onTheWay === 0) restsUnlessStarting(chat, started)
           if (number >= chat.stopTo && stopping(lives, started, false)) tellList()
         }
       }
@@ -1911,8 +1981,17 @@ export function createChatService(deps: {
       if (!threadId || !chat.mirror.userRow(item)?.queued) return
       try {
         if (chat.mirror.running) await request('thread.interrupt', { threadId })
+        // Its agent may have to start for it: the chat works from the press on.
+        chat.picking = true
+        working(threadId, true)
         await request('thread.steerQueuedTurn', { threadId, queuedTurnId: item })
+        chat.picking = false
+        // Back in the list by now: the agent did not take it.
+        if (waitList.rests(chat)) working(threadId, false)
+        else starts(chat, threadId)
       } catch (error) {
+        chat.picking = false
+        restsUnlessStarting(chat, threadId)
         note(chat, notSent(why(error)))
       }
     })

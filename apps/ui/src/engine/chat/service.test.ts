@@ -3633,23 +3633,165 @@ describe('a message on its way before its turn starts', () => {
     expect(stateOf(of, 'th-1')).toBe('idle')
   })
 
-  it('counts as working until its turn starts when it is next in a queue nothing holds', async () => {
-    // Continue after a restart: the server puts it before the message that waited, answers, and
-    // only then starts the agent.
-    const waits = (id: string) => ({ id, text: 'wait please', attachments: [], createdAt: 5 })
-    const { of, take, transport } = await slow(() => ({ queued: true, queuedTurn: waits('q1') }))
-    transport.emit('thread.queue', {
-      threadId: 'th-1',
-      items: [waits('q1'), waits('q0')],
-      canSteer: true,
-      held: false,
+  /**
+   * Continue after a restart, in the order the server tells it: it puts it before the message that
+   * waited, takes it out of the list at once, answers, and only then takes the restore point and
+   * starts the agent. `runs`: what the server says of the chat when it is asked meanwhile.
+   */
+  async function continued(runs: () => boolean = () => true) {
+    const waits = (id: string, text: string) => ({ id, text, attachments: [], createdAt: 5 })
+    let take: () => void = () => {}
+    let go = ''
+    const run = engine({
+      'thread.history': (params: { afterSeq?: number }) => ({
+        events: [],
+        running: params.afterSeq !== undefined && runs(),
+        page: { olderCursor: null, snapshotSeq: 0 },
+      }),
+      'thread.queue': () => ({ items: [waits('q1', 'tests')], canSteer: false, held: true }),
+      'thread.sendTurn': (params: { clientSubmissionId: string }) =>
+        new Promise((resolve) => {
+          go = params.clientSubmissionId
+          take = () => resolve({ queued: true, queuedTurn: waits(go, 'go on') })
+        }),
+      'thread.steerQueuedTurn': () => new Promise(() => {}),
+      'thread.interrupt': () => ({}),
     })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    run.service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'go on' }],
+      setup,
+      ahead: true,
+    })
+    await wait()
+    const list = (ids: string[], held = false) =>
+      run.transport.emit('thread.queue', {
+        threadId: 'th-1',
+        items: ids.map((id) => waits(id, id === go ? 'go on' : 'tests')),
+        canSteer: false,
+        held,
+      })
+    list([go, 'q1'])
+    list(['q1'])
     take()
     await wait()
-    expect(stateOf(of, 'th-1')).toBe('running')
-    // Should no turn come of it, the chat is at rest again.
+    /** The messages that wait in the window, as what it was told leaves them. */
+    const waiting = () => {
+      const rows = new Map<string, ChatItem>()
+      for (const message of run.out) {
+        if (message.type === 'chat.history') {
+          rows.clear()
+          for (const item of message.items) rows.set(item.id, item)
+        }
+        if (message.type === 'chat.events')
+          for (const event of message.events)
+            if ('item' in event) rows.set(event.item.id, event.item)
+      }
+      return [...rows.values()].flatMap((row) =>
+        row.kind === 'user' && row.queued ? [row.id] : [],
+      )
+    }
+    const state = () => stateOf(run.of, 'th-1')
+    const queue = () => run.of('chat.queue').at(-1)
+    return { ...run, go, list, waiting, state, queue }
+  }
+
+  it('works, with its row there, until the turn starts, however long that takes', async () => {
+    const { go, state, waiting, transport } = await continued()
+    for (let seconds = 0; seconds < 45; seconds++) {
+      await wait(1000)
+      expect(state()).toBe('running')
+      expect(waiting()).toContain(go)
+    }
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'item.completed',
+        item: {
+          id: go,
+          turnId: 't1',
+          type: 'message',
+          role: 'user',
+          status: 'completed',
+          text: 'go on',
+          createdAt: 1001,
+        },
+      },
+      seq: 2,
+    })
     await wait(STARTED_MS)
-    expect(stateOf(of, 'th-1')).toBe('idle')
+    expect(state()).toBe('running')
+    expect(waiting()).toEqual(['q1'])
+  })
+
+  it('rests with it in the list again when the agent did not take it, and it waits for you', async () => {
+    const { go, list, state, waiting, queue, service, asked } = await continued()
+    await wait(500)
+    // The server holds nothing, yet it does not try again by itself.
+    list([go, 'q1'])
+    await wait(FLUSH_MS)
+    expect(state()).toBe('idle')
+    expect(queue()).toMatchObject({ items: [go, 'q1'], held: true })
+    await wait(STARTED_MS)
+    expect(waiting().toSorted()).toEqual([go, 'q1'].toSorted())
+    // Sent again it goes, and the chat works from then on.
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: go })
+    await wait()
+    expect(asked('thread.steerQueuedTurn')).toEqual([{ threadId: 'th-1', queuedTurnId: go }])
+    expect(state()).toBe('running')
+    list(['q1'])
+    expect(queue()).toMatchObject({ items: ['q1'], held: false })
+    await wait(3 * STARTED_MS)
+    expect(state()).toBe('running')
+    expect(waiting()).toContain(go)
+  })
+
+  it('rests when a Stop holds it before its turn has started', async () => {
+    const { go, list, state, waiting } = await continued()
+    await wait(500)
+    list([go, 'q1'], true)
+    await wait(STARTED_MS)
+    expect(state()).toBe('idle')
+    expect(waiting()).toContain(go)
+  })
+
+  it('rests once the server says that no turn is being started', async () => {
+    let runs = true
+    const { go, state, waiting, queue } = await continued(() => runs)
+    await wait(STARTED_MS + 1000)
+    expect(state()).toBe('running')
+    runs = false
+    await wait(STARTED_MS)
+    expect(state()).toBe('idle')
+    expect(waiting()).not.toContain(go)
+    // Nor does anything send the other one.
+    expect(queue()).toMatchObject({ items: ['q1'], held: true })
+  })
+
+  it('works while a waiting message that it did not send itself is started', async () => {
+    let runs = true
+    const { list, state, waiting, transport } = await continued(() => runs)
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 2000 },
+      seq: 2,
+    })
+    list([])
+    await wait(STARTED_MS)
+    expect(state()).toBe('running')
+    expect(waiting()).toContain('q1')
+    // One that was taken back in another window starts nothing.
+    runs = false
+    await wait(STARTED_MS)
+    expect(state()).toBe('idle')
+    expect(waiting()).not.toContain('q1')
   })
 
   it('is at rest again after STARTED_MS when no turn start comes', async () => {

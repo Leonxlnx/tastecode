@@ -17,7 +17,7 @@ const QUEUED_TURN_LOG_BATCH = 10_000
 /**
  * The rows of deleted chats; entries of imported chats that a later read replaced; turn patches
  * a newer one repeats; and a log of queue changes that nothing ever read. `hiddenImports`
- * removes nothing: it gives chats back what the move to another provider hid, and only then
+ * removes nothing: it gives chats back what the move to another session hid, and only then
  * can the replaced entries be told from that.
  */
 export type CleanUpName =

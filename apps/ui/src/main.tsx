@@ -3,6 +3,8 @@
 import { isStartupBenchmark, reportStartupMilestone } from './engine/core/dev-runtime'
 // Then, before anything reads its setting: the classic interface's settings that mean the same.
 import './features/upgrade/classic-settings'
+// The chat text size you chose: the page that sets it is loaded only when Settings is opened.
+import './features/reading/size'
 import './styles/tokens.css'
 import './styles/desktop.css'
 import { StrictMode, useLayoutEffect } from 'react'
