@@ -997,7 +997,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* One class to a :where(), so the browser looks each rule up by it. With a list in it,
    `:where(.nd) :where(.a, .b)`, it can't: every element was tried against every one of these rules,
-   a fifth of the time a long chat's rows took to style as it was scrolled (where.css.test.ts). */
+   an eighth of the time a long chat's rows took to style (style-cost.css.test.ts). */
 :where(.nd) :where(.nd-nav__item),
 :where(.nd) :where(.nd-workspace),
 :where(.nd) :where(.yl-chats__organize),

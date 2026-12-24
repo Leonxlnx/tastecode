@@ -3,7 +3,7 @@ import { Tip } from '../../Tip'
 import { ACT, ACTS_GAP, Answer, OpenIt } from './Answer'
 import { answering, BELOW } from './Bands'
 import type { HomeEntry } from './data'
-import { Facts, lineOf, Mark, markWidth, nameOf, Said, SLACK, type Room } from './entry'
+import { Facts, hasCode, lineOf, Mark, markWidth, nameOf, Said, SLACK, type Room } from './entry'
 import { onListKey } from './keys'
 import {
   bandPath,
@@ -321,7 +321,7 @@ const Words = ({
   room: Room
 }) =>
   lineOf(entry) ? (
-    <span className="f-home__line">
+    <span className="f-home__line" data-code={hasCode(entry) || undefined}>
       <Said entry={entry} brief={brief} room={room} />
     </span>
   ) : null
