@@ -978,6 +978,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #queryCostUsd: number | undefined = 0
   /** What the main chain's latest request held in context, or 0 before the first one. */
   #contextTokens = 0
+  /** The window of the latest result that named one, for a reading between results. */
+  #contextWindow: number | undefined
   #disposed = false
   readonly #pendingApprovals = new Map<string, PendingApproval>()
   readonly #pendingUserInputs = new Map<string, PendingUserInput>()
@@ -1398,6 +1400,25 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * `over`: the stopped run reported or the turn ended, so a Stop still waiting for Claude's
    * answer is done. Otherwise only the deadline goes, and that answer still decides.
    */
+  /**
+   * The conversation was compacted (`/compact`, or Claude Code on its own), so the count of the
+   * last request before it no longer says what the context holds. With Claude's own count of
+   * what is left, that is the reading; without one, nothing is reported until the next answer
+   * rather than the old fill again at the end of the turn.
+   */
+  #onCompacted(after: number | undefined): void {
+    if (typeof after !== 'number' || !Number.isFinite(after) || after <= 0) {
+      this.#contextTokens = 0
+      return
+    }
+    this.#contextTokens = Math.floor(after)
+    if (!this.#contextWindow) return
+    this.emit('event', {
+      type: 'usage.updated',
+      usage: contextUsage(this.#contextTokens, this.#contextWindow, this.#reportedModel),
+    })
+  }
+
   #clearStopDeadline(over = true): void {
     const deadline = this.#stopDeadline
     if (!deadline) return
@@ -2488,6 +2509,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       // Last, so the latest usage a client replays is the context reading.
       const contextWindow = modelContextWindow(message.modelUsage, this.#reportedModel)
+      if (contextWindow) this.#contextWindow = contextWindow
       if (contextWindow && this.#contextTokens > 0) {
         this.emit('event', {
           type: 'usage.updated',
@@ -2712,6 +2734,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           .filter((one) => one.type === 'local_agent' || one.type === 'local_workflow')
           .map((one) => one.row),
       )
+      return
+    }
+
+    if (message.type === 'system' && message.subtype === 'compact_boundary') {
+      this.#onCompacted(message.compact_metadata.post_tokens)
       return
     }
 

@@ -3147,6 +3147,71 @@ describe('Claude Agent SDK session', () => {
       adapter.dispose()
     }
   })
+  describe('after a compaction', () => {
+    // Shapes as the SDK types them (sdk.d.ts SDKCompactBoundaryMessage); no live frame is captured.
+    const assistant = (input: number) =>
+      ({
+        type: 'assistant',
+        parent_tool_use_id: null,
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+        message: {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          model: 'claude-haiku-5-5',
+          type: 'message',
+          content: [{ type: 'text', text: 'OK' }],
+          usage: { input_tokens: input, output_tokens: 10 },
+        },
+      }) as unknown as SDKMessage
+    const result = () =>
+      ({
+        ...(resultMessage(false) as object),
+        modelUsage: { 'claude-haiku-5-5': { contextWindow: 200_000 } },
+      }) as SDKMessage
+    const boundary = (meta: object) =>
+      ({
+        type: 'system',
+        subtype: 'compact_boundary',
+        compact_metadata: { trigger: 'manual', pre_tokens: 150_010, ...meta },
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      }) as unknown as SDKMessage
+    const readings = (events: DomainEvent[]) =>
+      events.flatMap((event) =>
+        event.type === 'usage.updated' && event.usage.contextWindow
+          ? [event.usage.totalTokens]
+          : [],
+      )
+
+    async function compacted(meta: object) {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('/repo', { model: 'haiku' })
+      await adapter.sendTurn(thread.id, 'Work')
+      const query = fake.queries[0]!
+      query.emitMessage(assistant(150_000))
+      query.emitMessage(result())
+      await tick()
+      await adapter.sendTurn(thread.id, '/compact')
+      query.emitMessage(boundary(meta))
+      query.emitMessage(result())
+      await tick()
+      adapter.dispose()
+      return readings(events)
+    }
+
+    it("reports Claude's own count of what is left, not the fill before", async () => {
+      expect(await compacted({ post_tokens: 12_000 })).toEqual([150_010, 12_000, 12_000])
+    })
+
+    it('reports nothing until the next answer when Claude gives no count', async () => {
+      expect(await compacted({})).toEqual([150_010])
+    })
+  })
+
   it('drops the synthetic default, deduplicates context aliases, and keeps the catalog', async () => {
     const fake = harness([
       {
