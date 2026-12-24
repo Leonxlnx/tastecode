@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
+import { fireEvent, within } from '@testing-library/react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The window's shell without its heavy parts: only the page's own key handling is under test.
+// Keep the real tab strip, Settings and the window's key handling.
 const nothing = () => null
 vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
 vi.mock('../Composer', () => ({ Composer: () => <form className="yl-chat" /> }))
@@ -33,6 +34,8 @@ vi.mock('../PageTabs', async (original) => {
 })
 
 const { NewDesign } = await import('./NewDesign')
+// Load the lazy module before the first Settings query starts its timeout.
+await import('../Settings')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -133,5 +136,32 @@ describe('the window’s close key', () => {
     // The next press closes the next one.
     await press('w')
     expect(tabs.closed).toBe(2)
+  })
+})
+
+describe('the Settings tab', () => {
+  it('keeps the selected section when switching tabs and only handles Escape while active', async () => {
+    await act(async () => root.render(<NewDesign />))
+    const ui = within(host)
+    await press(',')
+    fireEvent.click(await ui.findByRole('button', { name: 'Appearance' }))
+    const newChat = ui.getByRole('tab', { selected: false })
+    const settings = ui.getByRole('tab', { selected: true })
+    const body = ui.getByRole('region', { name: 'Settings' }).closest('.nd-body')!
+    body.scrollTop = 120
+    fireEvent.click(newChat)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(tabs.closed).toBe(0)
+    fireEvent.click(settings)
+    expect(ui.getByRole('button', { name: 'Appearance', current: 'page' })).toBeTruthy()
+    expect(ui.getByRole('heading', { name: 'Background' })).toBeTruthy()
+    expect(body.scrollTop).toBe(120)
+
+    fireEvent.click(newChat)
+    await press('/')
+    expect(ui.getByRole('button', { name: 'Keyboard shortcuts', current: 'page' })).toBeTruthy()
+    expect(body.scrollTop).toBe(0)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(tabs.closed).toBe(1)
   })
 })

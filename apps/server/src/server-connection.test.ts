@@ -3094,10 +3094,13 @@ describe('phone links', () => {
         ['pause', 'schedules.setPaused', { id: 's', paused: false }],
         ['run', 'schedules.runNow', { id: 's' }],
         ['remove', 'schedules.remove', { id: 's' }],
+        ['continue', 'schedules.continueRun', { id: 's' }],
+        ['end', 'schedules.endRun', { id: 's' }],
+        ['webhook', 'schedules.webhook', { id: 's' }],
         ['list', 'schedules.list', {}],
       ] as const
       for (const [id, method, params] of writes) send(phone, { id, method, params })
-      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(5))
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(8))
       for (const frame of phone.frames.filter((one) => 'id' in one)) {
         expect(frame).toMatchObject({ error: { code: 'forbidden' } })
       }
@@ -3121,6 +3124,57 @@ describe('phone links', () => {
     }
   })
 
+  it('starts a schedule from its webhook address, which only the window is told', async () => {
+    const { port } = await listen(undefined, 'window-h')
+    const desktop = await desktopClient(port, 'window-h')
+    try {
+      const ask = async (id: string, method: string, params: object) => {
+        desktop.client.send(JSON.stringify({ id, method, params }))
+        await vi.waitFor(() =>
+          expect(desktop.messages.find((message) => message['id'] === id)).toBeDefined(),
+        )
+        return (desktop.messages.find((message) => message['id'] === id) as { result: unknown })
+          .result
+      }
+      const saved = (await ask('save', 'schedules.save', {
+        setup: {
+          projectPath: '/not-in-the-list',
+          name: 'On push',
+          prompt: 'Look at the push.',
+          provider: 'codex',
+          approval: 'ask',
+          rule: { kind: 'webhook' },
+        },
+      })) as { id: string }
+      const { url } = (await ask('hook', 'schedules.webhook', { id: saved.id })) as { url: string }
+      expect(url).toMatch(
+        new RegExp(`^http://127\\.0\\.0\\.1:${port}/hooks/${saved.id}/[\\w-]{32}$`),
+      )
+      const secret = url.split('/').at(-1)!
+      const wrong = url.replace(secret, 'x'.repeat(secret.length))
+      expect((await fetch(wrong, { method: 'POST' })).status).toBe(404)
+      expect(
+        (await fetch(url, { method: 'POST', headers: { origin: 'https://a.test' } })).status,
+      ).toBe(403)
+      expect((await fetch(url, { method: 'POST', body: '{"ref":"main"}' })).status).toBe(202)
+      // Its project is not in the list, so the run says that instead of starting an agent.
+      await vi.waitFor(() =>
+        expect(
+          desktop.messages.some(
+            (message) =>
+              message['channel'] === 'schedules.changed' &&
+              JSON.stringify(message).includes('"reason":"folderMissing"'),
+          ),
+        ).toBe(true),
+      )
+      // No push carried the secret.
+      const pushed = desktop.messages.filter((message) => 'channel' in message)
+      expect(JSON.stringify(pushed)).not.toContain(secret)
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
   it('refuses schedule changes from a local client without the window token', async () => {
     // As under `pnpm dev`, a headless server, or a process on this computer (an agent's shell).
     const { port } = await listen()
@@ -3139,18 +3193,21 @@ describe('phone links', () => {
         ['pause', 'schedules.setPaused', { id: 's', paused: true }],
         ['run', 'schedules.runNow', { id: 's' }],
         ['remove', 'schedules.remove', { id: 's' }],
+        ['continue', 'schedules.continueRun', { id: 's' }],
+        ['end', 'schedules.endRun', { id: 's' }],
+        ['webhook', 'schedules.webhook', { id: 's' }],
         ['list', 'schedules.list', {}],
       ] as const
       for (const [id, method, params] of calls) {
         local.client.send(JSON.stringify({ id, method, params }))
       }
       await vi.waitFor(() =>
-        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(5),
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(8),
       )
       const replies = Object.fromEntries(
         local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
       )
-      for (const id of ['save', 'pause', 'run', 'remove']) {
+      for (const id of ['save', 'pause', 'run', 'remove', 'continue', 'end', 'webhook']) {
         expect(replies[id]).toMatchObject({
           error: {
             code: 'forbidden',

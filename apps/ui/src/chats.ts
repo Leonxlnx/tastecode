@@ -26,6 +26,8 @@ export type Chat = {
   marks?: 'read' | 'unread'
   /** The agent the chat talks to: its mark shows on the row while a turn runs. */
   agent?: string
+  /** A failed chat can still be unread even though its mark shows the error. */
+  unread?: boolean
   real?: boolean
   /** Pinned, as TasteCode's server keeps it (every client shows it). None: the host keeps no
       pins, the list's own say. */
@@ -66,6 +68,7 @@ export function listed(chat: ChatSummary): Chat {
     status: statusOf(chat),
     state: chat.state,
     ...(marks ? { marks } : {}),
+    unread: chat.unread,
     ...(chat.agent ? { agent: chat.agent } : {}),
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
@@ -290,6 +293,24 @@ type Section =
 export type Hold = { id: string; status: ChatStatus }
 
 export const FIRST = { project: 4, group: 8 } as const
+
+/** Fold consecutive quiet chats together so Show more preserves the chosen sort order. */
+export function foldChats(chats: Chat[], first: number, selected: string | null) {
+  const rows: (Chat | Chat[])[] = []
+  let hidden = 0
+  for (const [index, chat] of chats.entries()) {
+    const active = chat.status === 'running' || chat.status === 'waiting'
+    if (index < first || chat.id === selected || active || chat.status === 'ready' || chat.unread) {
+      rows.push(chat)
+    } else {
+      const last = rows.at(-1)
+      if (Array.isArray(last)) last.push(chat)
+      else rows.push([chat])
+      hidden++
+    }
+  }
+  return { rows, hidden }
+}
 
 export const timeOf = (chat: Chat, sort: Sort) => (sort === 'created' ? chat.created : chat.updated)
 

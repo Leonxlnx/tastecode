@@ -7,6 +7,7 @@ import { isIPv4 } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
 import {
+  type DomainEvent,
   DEFAULT_ACCOUNT_ID,
   ErrorCode,
   methods,
@@ -42,6 +43,10 @@ import { AppCommandCoordinator } from './app-commands.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { limitWindowFull } from './limit-reset.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
+import { AgentToolError } from './agent-tools-mcp.js'
+import { AppAskRefusedError } from './app-asks.js'
+import { handleScheduleHook } from './schedule-hooks.js'
+import { ScheduleTools } from './schedule-tools.js'
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
@@ -101,6 +106,9 @@ import {
   ScheduleBook,
   ScheduleWindowOnlyError,
   startScheduledRun,
+  sendScheduledPrompt,
+  type ScheduledRunServer,
+  type StepEnd,
 } from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
@@ -359,7 +367,10 @@ export function startServer(
     allowedOrigin: (origin) => allowedOrigin(origin, options.accessToken, rendererOrigin),
   })
   const simulatorMcp = new SimulatorMcpServer(simulator, () => `http://${host}:${boundPort()}`)
+  /** Set once the schedules are read; until then no address starts one. */
+  let callScheduleHook: ScheduleBook['webhook'] = () => 'unknown'
   handleHttpRequest = async (req, res) => {
+    if (await handleScheduleHook(req, res, (...call) => callScheduleHook(...call))) return
     if (await simulatorMcp.handleHttp(req, res)) return
     if (await simulatorProxy.handleHttp(req, res)) return
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found')
@@ -469,6 +480,11 @@ export function startServer(
     checkoutChanged(resolveWorkspacePath(thread.worktreePath ?? thread.projectPath))
   }
   let notifyLifecycleScheduleChanged: (hint?: LifecycleScheduleHint) => void = () => {}
+  // Both belong to the schedules, which are read further down.
+  let noteScheduledTurn: (threadId: string, event: DomainEvent) => void = () => {}
+  let scheduleTools: () => ScheduleTools = () => {
+    throw new AgentToolError('Schedules are not ready yet. Try again shortly.')
+  }
   let usageHistory: Promise<UsageHistoryService> | undefined
   let usageHistoryClosing = false
   const usageHistoryService = () =>
@@ -514,6 +530,7 @@ export function startServer(
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
       }
+      noteScheduledTurn(threadId, event)
       if (serializedEvent === undefined) {
         push.broadcast('thread.event', { threadId, event, seq })
       } else {
@@ -548,6 +565,16 @@ export function startServer(
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
       themes: createThemeTools(themes, appCommands),
     },
+    // Without the app's own window nobody could allow what an agent asks for here.
+    ...(ownWindow
+      ? {
+          scheduleTools: {
+            list: (caller) => scheduleTools().list(caller),
+            save: (caller, args, signal) => scheduleTools().save(caller, args, signal),
+            remove: (caller, args, signal) => scheduleTools().remove(caller, args, signal),
+          },
+        }
+      : {}),
     // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
     // Only the desktop app's own server has it: without the window token (`pnpm dev`,
     // headless or CLI mode) no client can prove it is the person at the computer, so nobody
@@ -756,6 +783,26 @@ export function startServer(
     changed: (prompts) => push.broadcast('savedPrompts.changed', { prompts }),
   })
   let schedulesClosed = false
+  const scheduledChats: ScheduledRunServer = {
+    closing: () => schedulesClosed,
+    startThread: (one, options) => orchestrator.startThread(one.provider, one.projectPath, options),
+    prepare: (threadId, options, name) => {
+      store.markThreadThisRun(threadId, 'started')
+      store.setThreadSettings(threadId, options)
+      store.renameThread(threadId, name)
+      announceListChange()
+    },
+    loadHistory: async (threadId) => {
+      await loadProviderHistory(threadId)
+    },
+    trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
+    // Nobody sent it from this computer's window: computer use is not carried over.
+    submitTurn: (...args) => orchestrator.submitTurn(...args),
+    retitle: (threadId, name) => {
+      store.renameThread(threadId, name)
+      announceListChange()
+    },
+  }
   const schedules = new ScheduleBook({
     now: () => Date.now(),
     timeZone: localTimeZone,
@@ -782,41 +829,56 @@ export function startServer(
       }
     },
     busy: (threadId) => {
-      if (orchestrator.isTurnRunning(threadId)) return true
+      if (orchestrator.isWorking(threadId)) return true
       try {
         return orchestrator.queue(threadId).items.length > 0
       } catch {
         return false
       }
     },
-    start: (schedule, title) =>
-      startScheduledRun(
-        {
-          closing: () => schedulesClosed,
-          startThread: (one, options) =>
-            orchestrator.startThread(one.provider, one.projectPath, options),
-          prepare: (threadId, options, name) => {
-            store.markThreadThisRun(threadId, 'started')
-            store.setThreadSettings(threadId, options)
-            store.renameThread(threadId, name)
-            announceListChange()
-          },
-          loadHistory: async (threadId) => {
-            await loadProviderHistory(threadId)
-          },
-          trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
-          // Nobody sent it from this computer's window: computer use is not carried over.
-          submitTurn: (...args) => orchestrator.submitTurn(...args),
-          retitle: (threadId, name) => {
-            store.renameThread(threadId, name)
-            announceListChange()
-          },
-        },
-        schedule,
-        title,
-      ),
+    start: (schedule, title) => startScheduledRun(scheduledChats, schedule, title),
+    goOn: (threadId, prompt) =>
+      sendScheduledPrompt(scheduledChats, threadId, prompt, store.threadSettings(threadId)),
+    ask: (threadId, reason) => orchestrator.askInChat(threadId, reason),
     log: (line) => console.log(line),
   })
+  noteScheduledTurn = (threadId, event) => {
+    if (event.type !== 'turn.completed' && event.type !== 'thread.error') return
+    if (!schedules.follows(threadId)) return
+    const end: StepEnd =
+      event.type === 'thread.error'
+        ? { status: 'failed', error: event.message }
+        : {
+            status: event.status === 'interrupted' ? 'stopped' : event.status,
+            ...orchestrator.turnOutcome(threadId, event.turnId),
+          }
+    // Not inside the event: the chat is still settling the turn that ended.
+    setImmediate(() => schedules.chatEnded(threadId, end))
+  }
+  callScheduleHook = (id, secret, sent) => schedules.webhook(id, secret, sent)
+  let agentScheduleTools: ScheduleTools | undefined
+  scheduleTools = () =>
+    (agentScheduleTools ??= new ScheduleTools({
+      book: schedules,
+      chat: (threadId) => {
+        const thread = store.thread(threadId)
+        if (!thread || thread.closedAt !== undefined) return undefined
+        return {
+          projectPath: thread.projectPath,
+          provider: thread.provider,
+          agent: thread.agent,
+          connectionId: thread.connectionId,
+          accountId: thread.accountId,
+          settings: store.threadSettings(threadId),
+          approval: orchestrator.threadApproval(threadId),
+          planning: orchestrator.isPlanning(threadId),
+        }
+      },
+      sameProject: (a, b) => resolveWorkspacePath(a) === resolveWorkspacePath(b),
+      sourceName: (provider, agent) => orchestrator.sourceName(provider, agent),
+      ask: (threadId, reason) => orchestrator.askInChat(threadId, reason),
+      log: (line) => console.log(line),
+    }))
   const guard = new LoopGuard((line) => console.log(line))
   let historyClosing = false
   let historySessionStarts = 0
@@ -1084,6 +1146,7 @@ export function startServer(
     guard,
   })
   startWork.add('starting schedules', () => schedules.start())
+  startWork.add('going on with sub-agents', () => orchestrator.continueSubagents())
   startWork.add('looking for agents', async () => (await providerService()).prewarmProviders())
   // A previous run killed mid-session leaves git believing in checkouts that
   // are gone. Clearing that up at startup means the next session on that path
@@ -1538,7 +1601,7 @@ export function startServer(
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message)
         return
       }
-      if (error instanceof ComputerUseAllowRefusedError) {
+      if (error instanceof ComputerUseAllowRefusedError || error instanceof AppAskRefusedError) {
         respondError(socket, id, ErrorCode.FORBIDDEN, error.message)
         return
       }
@@ -2966,9 +3029,10 @@ export function startServer(
       case 'subagents.updateSettings': {
         const p = parseParams(method, params)
         store.setSubagentOtherProviders(p.otherProviders)
-        return p.accounts === undefined
-          ? store.subagentSettings()
-          : store.setSubagentAccounts(p.accounts)
+        if (p.accounts !== undefined) store.setSubagentAccounts(p.accounts)
+        if (p.continueAfterRestart !== undefined)
+          store.setSubagentsContinueAfterRestart(p.continueAfterRestart)
+        return store.subagentSettings()
       }
 
       case 'agentNotes.settings':
@@ -3059,6 +3123,17 @@ export function startServer(
 
       case 'schedules.runNow':
         return { threadId: await schedules.runNow(parseParams(method, params).id) }
+
+      case 'schedules.continueRun':
+        return schedules.continueRun(parseParams(method, params).id)
+
+      case 'schedules.endRun':
+        return schedules.endRun(parseParams(method, params).id)
+
+      case 'schedules.webhook': {
+        const p = parseParams(method, params)
+        return { url: `http://127.0.0.1:${boundPort()}${schedules.webhookPath(p.id, p.renew)}` }
+      }
 
       case 'simulator.state':
         return simulator.state()

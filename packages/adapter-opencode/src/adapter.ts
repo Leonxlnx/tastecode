@@ -1401,7 +1401,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     }
   }
 
-  #onV2Event(event: OpenCodeV2Event): void {
+  #onV2Event(event: OpenCodeV2Event, session: string | undefined): void {
     const data = event.data
     if (event.type === 'permission.asked') {
       const permission = PermissionAskedDataSchema.safeParse(data)
@@ -1410,7 +1410,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         id: permission.data.id,
         permission: permission.data.action ?? '',
         covers: permission.data.resources ?? [],
-        sessionId: sessionId(event) ?? this.#sessionId!,
+        sessionId: session ?? this.#sessionId!,
         createdAt: event.created ?? Date.now(),
       })
       return
@@ -1433,7 +1433,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       if (settled.success) this.#settleAsked(settled.data.id)
       return
     }
-    if (sessionId(event) === this.#sessionId) this.#turnSawActivity = true
+    if (session === this.#sessionId) this.#turnSawActivity = true
     if (this.#mapper) {
       for (const domainEvent of this.#mapper.translate(event)) this.emit('event', domainEvent)
     }
@@ -1589,7 +1589,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   /** What a sub-agent asks, an answer to it, or the end of its work, which withdraws it. */
   #onSubagentRequest(from: string, event: OpenCodeV2Event): void {
     if (V2_EXECUTION_ENDS.has(event.type)) this.#withdrawRequests(from)
-    else this.#onV2Event(event)
+    else this.#onV2Event(event, from)
   }
 
   /** Whether a session belongs to this chat; undefined when the server never said. */
@@ -1627,6 +1627,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
 
   #onEvent(event: OpenCodeWireEvent): void {
     this.#noteChildSession(event)
+    // Read once: every event passes here, and each read parses the event's fields again.
     const from = sessionId(event)
     // A sub-agent works in a session of its own. What it does stays out of this chat, but what
     // it asks waits for an answer without a limit, and the chat's turn waits for it.
@@ -1648,7 +1649,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       }
     }
     if ('data' in event) {
-      this.#onV2Event(event)
+      this.#onV2Event(event, from)
       return
     }
     if (event.type === 'permission.updated') {
@@ -1763,7 +1764,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       else this.#finishTurn('completed')
       return
     }
-    if (sessionId(event) === this.#sessionId) this.#turnSawActivity = true
+    if (from === this.#sessionId) this.#turnSawActivity = true
     if (event.type === 'message.updated' && event.properties.info.role === 'assistant') {
       this.#lastReply = event.properties.info.id
       // The refused reply is written once more as it is closed; only a new one goes on.

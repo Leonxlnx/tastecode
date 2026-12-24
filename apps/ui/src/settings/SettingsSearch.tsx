@@ -26,6 +26,7 @@ export type SearchEntry = {
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
+    { label: 'Close button', words: 'close tab x cross left right side' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
     { label: 'Chat', words: 'composer message' },
@@ -73,7 +74,8 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Read limits again', words: 'usage plan refresh quota' },
     { label: 'Add agents', words: 'install provider new agent' },
     { label: 'Found on this computer', words: 'detected installed agents' },
-    { label: 'Sub-agents', words: 'delegate helpers other agents' },
+    { label: 'Sub-agents', words: 'delegate helpers other agents accounts' },
+    { label: 'Go on after a restart', words: 'sub-agents helpers continue resume closed' },
     { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Computer use', words: 'screen mouse keyboard control' },
     { label: 'Let agents use this computer', words: 'screen mouse control' },
@@ -111,7 +113,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   ],
   schedules: [
     { label: 'Schedules', words: 'scheduled automatic timer repeat daily cron' },
-    { label: 'New schedule', words: 'chat start by itself time later' },
+    { label: 'New schedule', words: 'chat start by itself time later steps workflow webhook' },
   ],
   browser: [
     { label: 'Extensions', words: 'add-ons chrome unpacked' },

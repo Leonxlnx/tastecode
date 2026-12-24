@@ -195,6 +195,50 @@ export const SessionNotificationSchema = z.object({
   update: SessionUpdateSchema.optional(),
 })
 
+/** The fields a text chunk must not carry for the decoder below to take it. */
+const OTHER_UPDATE_KEYS = new Set(
+  Object.keys(SessionUpdateSchema.shape).filter(
+    (key) => key !== 'sessionUpdate' && key !== 'content',
+  ),
+)
+const OTHER_CONTENT_KEYS = new Set(
+  Object.keys(ContentBlockSchema.shape).filter((key) => key !== 'type' && key !== 'text'),
+)
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * What SessionNotificationSchema returns for a streamed text chunk, without
+ * the schema: an answer is hundreds of these a second, and each carries two of
+ * the fourteen fields the schema decodes. A frame with any other field the
+ * schema knows, or a field of the wrong type, is declined and left to the
+ * schema, so this has to be right only about the frames it takes.
+ */
+function decodeTextChunk(params: unknown): SessionNotification | undefined {
+  if (!isRecord(params)) return undefined
+  const { sessionId, update } = params
+  if (sessionId !== undefined && typeof sessionId !== 'string') return undefined
+  if (!isRecord(update)) return undefined
+  const { sessionUpdate, content } = update
+  if (sessionUpdate !== 'agent_message_chunk' && sessionUpdate !== 'agent_thought_chunk') {
+    return undefined
+  }
+  if (!isRecord(content)) return undefined
+  const { type, text } = content
+  if (typeof text !== 'string' || (type !== undefined && typeof type !== 'string')) return undefined
+  for (const key in update) if (OTHER_UPDATE_KEYS.has(key)) return undefined
+  for (const key in content) if (OTHER_CONTENT_KEYS.has(key)) return undefined
+  const decoded = { content: type === undefined ? { text } : { type, text }, sessionUpdate }
+  return sessionId === undefined ? { update: decoded } : { sessionId, update: decoded }
+}
+
+/** A `session/update` notification, or undefined when it is not one. */
+export function decodeSessionNotification(params: unknown): SessionNotification | undefined {
+  return decodeTextChunk(params) ?? SessionNotificationSchema.safeParse(params).data
+}
+
 export const PermissionOptionKindSchema = z.enum([
   'allow_once',
   'allow_always',

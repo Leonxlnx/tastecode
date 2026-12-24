@@ -1453,9 +1453,20 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --nd-tab-top: calc(var(--nd-head-h) / 2 - 14px);
 }
 
+/* The traffic lights are 14px wide, 9px apart, and end at 76px (luneri-window.ts). The parked
+   toggle continues their row: its panel is as tall as they are and starts 9px after the last
+   one, which is 7px into its 28px button. */
 [data-platform='darwin'] .nd {
   --nd-rail-w: 264px;
-  --nd-toggle-park: 82px;
+  --nd-toggle-park: 78px;
+}
+
+[data-platform='darwin'] :is(.nd-toggle, .nd-toggle-ghost) .nd-hicon--panel > rect {
+  x: 1px;
+  y: 1px;
+  width: 14px;
+  height: 14px;
+  rx: 3.9px;
 }
 
 [data-platform='darwin'] .nd-top {
@@ -4208,6 +4219,51 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-cm__btn--ink .yl-run {
   animation: yl-fade 200ms ease backwards;
+}
+
+.yl-cm[data-prompt] {
+  padding: 14px;
+  background-color: var(--nd-main-bg);
+}
+
+.yl-cm__question {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 600 14px / 18px var(--font-ui);
+}
+
+.yl-cm[data-prompt] .yl-cm__confirm-text {
+  margin: 5px 0 12px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+
+.yl-cm[data-prompt] .yl-cm__btn {
+  flex: 1;
+  justify-content: center;
+  height: 28px;
+  border-radius: var(--yl-r-control);
+}
+
+.yl-cm[data-prompt] .yl-cm__btn:first-child {
+  border-color: transparent;
+  background-color: var(--surface-2);
+  box-shadow: none;
+}
+
+.yl-cm[data-prompt] .yl-cm__btn:first-child:hover {
+  background-color: var(--surface-3);
+}
+
+.yl-cm[data-prompt] .yl-cm__btn--ink {
+  color: var(--nd-main-bg);
+}
+
+.yl-cm[data-prompt] .yl-cm__btn--ink:hover {
+  background-color: color-mix(in srgb, var(--nd-text) 90%, var(--nd-main-bg));
 }
 
 .yl-agents {

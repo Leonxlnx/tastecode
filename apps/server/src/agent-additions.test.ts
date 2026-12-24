@@ -25,9 +25,12 @@ const BUDGET = {
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the
       summaries say which video skill is which and that taste-skill also does dashboards). */
   catalogShipped: 351,
-  toolsAgent: 3_606,
-  toolsBrowser: 8_841,
-  toolsComputer: 14_361,
+  /** Grew on purpose (24 Dec): a sub-agent's own checkout and message_agent. */
+  toolsAgent: 4_422,
+  /** The schedule tools, which only the desktop app's own server offers. */
+  toolsSchedules: 6_601,
+  toolsBrowser: 9_657,
+  toolsComputer: 15_177,
 }
 
 type Modules = {
@@ -73,12 +76,17 @@ function post(url: string, body: string, authorization: string): Promise<string>
 /** The tools/list answer exactly as an agent receives it. */
 async function toolsList(
   modules: Modules,
-  { browser = false, computer = false }: { browser?: boolean; computer?: boolean } = {},
+  {
+    browser = false,
+    computer = false,
+    schedules = false,
+  }: { browser?: boolean; computer?: boolean; schedules?: boolean } = {},
 ): Promise<string> {
   const broker = {
     listModels: async () => ({}),
     start: async () => ({}),
     wait: async () => ({}),
+    message: async () => ({}),
     stop: async () => ({}),
     usageLimits: async () => ({}),
   }
@@ -86,6 +94,10 @@ async function toolsList(
     broker,
     browser ? { run: async () => ({ ok: true }) as never } : undefined,
     computer ? { offered: () => true, run: async () => ({}) as never } : undefined,
+    undefined,
+    schedules
+      ? { list: async () => ({}), save: async () => ({}), remove: async () => ({}) }
+      : undefined,
   )
   try {
     const url = await endpoint.url()
@@ -141,6 +153,7 @@ async function snapshot(root: string) {
     catalog: catalog.catalog,
     creatify: catalog.creatify,
     toolsAgent: await toolsList(modules),
+    toolsSchedules: await toolsList(modules, { schedules: true }),
     toolsBrowser: await toolsList(modules, { browser: true }),
     toolsComputer: await toolsList(modules, { browser: true, computer: true }),
   }
@@ -160,6 +173,7 @@ describe('what Syntax adds to every agent session', () => {
     expect(catalogLines).toHaveLength(2)
     for (const line of catalogLines) expect(line.length).toBeLessThanOrEqual(BUDGET.catalogPerSkill)
     expect(added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolsAgent)
+    expect(added.toolsSchedules.length).toBeLessThanOrEqual(BUDGET.toolsSchedules)
     expect(added.toolsBrowser.length).toBeLessThanOrEqual(BUDGET.toolsBrowser)
     expect(added.toolsComputer.length).toBeLessThanOrEqual(BUDGET.toolsComputer)
   })
@@ -211,6 +225,7 @@ describe('what Syntax adds to every agent session', () => {
       added.visualFormat,
       added.subagent,
       added.toolsAgent,
+      added.toolsSchedules,
       added.toolsBrowser,
       added.toolsComputer,
     ].join('\n')

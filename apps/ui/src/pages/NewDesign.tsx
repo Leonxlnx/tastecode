@@ -1,9 +1,9 @@
 import {
+  Activity,
   lazy,
   Suspense,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -559,18 +559,6 @@ export function NewDesign() {
     })
   }
   const focusAddress = () => focusShown(shownAddress)
-  // New chat is a page to write on: when it comes up and the focus is nowhere (a start, a tab that
-  // closed), its box is ready to type in. A focus that is somewhere by then, on a tab for one, stays.
-  const shownPage = pages.tabs.find((tab) => tab.id === pages.on)?.page
-  const readyToType = useEffectEvent(() =>
-    focusShown(shownChatBox, () => {
-      const { activeElement: active, body } = document
-      return !active || active === body || active.closest('[inert]') !== null
-    }),
-  )
-  useEffect(() => {
-    if (shownPage === 'new-chat') readyToType()
-  }, [shownPage, pages.on])
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -1364,6 +1352,7 @@ export function NewDesign() {
                   draft={tab.draft}
                   visible={on}
                   covered={covered}
+                  autoFocus={on}
                   onSent={(sent) => {
                     homeLeaves()
                     turn(`chat:${sent}`)
@@ -1391,6 +1380,7 @@ export function NewDesign() {
                   key={id}
                   id={id}
                   resting={rests(recent, tab.id)}
+                  active={on}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
                   onNew={() => {
@@ -1401,14 +1391,17 @@ export function NewDesign() {
                 />
               )}
               {tab.page === 'settings' && (
-                <Suspense fallback={null}>
-                  <Settings
-                    onClose={closeSettings}
-                    section={settingsAt.section}
-                    run={settingsAt.run}
-                    onSection={keepSettingsSection}
-                  />
-                </Suspense>
+                // Keep the section and drafts, but stop watches and the Escape handler while away.
+                <Activity mode={on ? 'visible' : 'hidden'}>
+                  <Suspense fallback={null}>
+                    <Settings
+                      onClose={closeSettings}
+                      section={settingsAt.section}
+                      run={settingsAt.run}
+                      onSection={keepSettingsSection}
+                    />
+                  </Suspense>
+                </Activity>
               )}
               {kind?.id === 'browser' && (
                 <section className="yl-pane yl-tabpane" data-on="" aria-label="Browser">

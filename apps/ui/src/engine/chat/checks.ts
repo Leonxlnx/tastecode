@@ -25,6 +25,7 @@ export function checkOf(
     agent: agent.provider ? sourceId({ provider: agent.provider, agent: agent.agent }) : '',
     ...(agent.model ? { model: agent.model } : {}),
     state,
+    ...(agent.queued ? { queued: true as const } : {}),
     at,
     ...(ms !== undefined ? { ms } : {}),
     ...(report ? { report } : {}),

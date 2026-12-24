@@ -13,9 +13,9 @@ import type { Agent, ChatCheck, ChatItem } from '@yolren/contracts'
 import { logoFor, useAgents, useAgentsSay, type Agents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { sameSource } from '../engine/core/sources'
-import { Clock } from '../features/subagents/parts'
+import { Clock, QUEUED } from '../features/subagents/parts'
 import { host, request } from '../host'
-import { FailedIcon, ReviewIcon, RunningIcon } from '../icons'
+import { FailedIcon, ReviewIcon, RunningIcon, WaitingIcon } from '../icons'
 import { agentOf, usable } from '../models'
 import { ProviderLogo } from '../ProviderLogo'
 import { Act } from './items'
@@ -218,7 +218,7 @@ export function CheckCards({
 }
 
 function CheckCard({
-  check: { agent: id, model, state, at, ms, report = '', changed },
+  check: { agent: id, model, state, queued, at, ms, report = '', changed },
   busy,
   onSay,
   onStop,
@@ -237,7 +237,7 @@ function CheckCard({
   const found = state === 'done' && !clean && report !== ''
   const title =
     state === 'running'
-      ? `${name} is checking the changes`
+      ? `${name} ${queued ? 'will check' : 'is checking'} the changes`
       : state === 'stopped'
         ? `${name} was stopped checking the changes`
         : clean
@@ -255,7 +255,11 @@ function CheckCard({
       <div className="yl-files__card">
         <div className="yl-files__head" role="status">
           {state === 'running' ? (
-            <RunningIcon />
+            queued ? (
+              <WaitingIcon />
+            ) : (
+              <RunningIcon />
+            )
           ) : failed ? (
             <FailedIcon />
           ) : (
@@ -267,7 +271,7 @@ function CheckCard({
             {state === 'running' && (
               <>
                 {facts.length > 0 && ' · '}
-                <Clock since={at} />
+                {queued ? QUEUED : <Clock since={at} />}
               </>
             )}
           </span>

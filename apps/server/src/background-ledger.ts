@@ -28,6 +28,8 @@ type LedgerDeps = {
   write: (value: string) => void
   /** Whether the chat still exists; a deleted one's work is dropped. */
   exists: (threadId: string) => boolean
+  /** The chat's sub-agents that go on after this restart, by the names they were kept with. */
+  goesOn?: (threadId: string) => readonly string[]
   /** What `running` or `lost` answers for a chat changed. */
   changed: (threadId: string) => void
   log: (line: string) => void
@@ -92,12 +94,21 @@ export class BackgroundLedger {
       this.#deps.log('The saved background work could not be read; it starts empty.')
       return
     }
-    // Whatever ran when it was saved ended with the server that saved it.
+    // Whatever ran when it was saved ended with the server that saved it, but for the
+    // sub-agents that go on.
     for (const [threadId, { running = [], lost = [] }] of Object.entries(parsed.data)) {
       if (!this.#deps.exists(threadId)) continue
+      const goesOn = running.some((one) => one.reported)
+        ? (this.#deps.goesOn?.(threadId) ?? []).map(nameOf)
+        : []
+      const ended = running.filter(({ name, reported }) => {
+        const at = reported ? goesOn.indexOf(name) : -1
+        if (at !== -1) goesOn.splice(at, 1)
+        return at === -1
+      })
       this.#setLost(
         threadId,
-        [...lost, ...running].map(({ name, reported }) => ({
+        [...lost, ...ended].map(({ name, reported }) => ({
           name,
           ...(reported ? { reported } : {}),
         })),

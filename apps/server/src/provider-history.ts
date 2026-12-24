@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts'
@@ -31,7 +32,7 @@ import {
   RESTORE_CONTEXT_NOTICES,
   withoutLostTasksNotice,
 } from './provider-session.js'
-import { withoutUnreadSubagentResults } from './subagent-broker.js'
+import { isSubagentWakePrompt, withoutUnreadSubagentResults } from './subagent-broker.js'
 
 type Source = {
   provider: ProviderId
@@ -495,7 +496,7 @@ export class ProviderHistory {
         return [resolve(id), thread] as const
       }),
     )
-    for (const thread of this.store.movedProviderThreads(provider)) {
+    for (const thread of this.store.movedProviderThreads(provider, resolve)) {
       const id = resolve(thread.providerSessionId!)
       if (thread.id !== `external:${provider}:${id}` && !threads.has(id)) threads.set(id, thread)
     }
@@ -571,8 +572,10 @@ export class ProviderHistory {
               // A listing that closing cut short may have left transcripts out.
               listing.save(!this.#closed)
               // The app's own background writing, saved by a provider that saves everything.
+              // Asked once: the default reads the environment again for every session.
+              const temporary = os.tmpdir()
               return sessions.map((session) =>
-                !session.internal && isBackgroundWorkspace(session.workspacePath)
+                !session.internal && isBackgroundWorkspace(session.workspacePath, temporary)
                   ? { ...session, internal: true }
                   : session,
               )
@@ -1319,6 +1322,16 @@ function* importSteps(
       isDesignPhasePrompt(withoutRestoreNotice(event.item.text))
     )
       echoed.add(id)
+    // Nor did the user write the prompt that finished sub-agents sent; the local log shows
+    // that turn already.
+    if (
+      !importedChat &&
+      (event.type === 'item.completed' || event.type === 'item.started') &&
+      event.item.role === 'user' &&
+      event.item.text !== undefined &&
+      isSubagentWakePrompt(event.item.text)
+    )
+      echoed.add(id)
   }
   const saved = events.flatMap((event) =>
     (event.type === 'item.completed' || event.type === 'item.started') &&
@@ -1413,9 +1426,12 @@ function* importSteps(
         type: 'item.completed',
         item: {
           ...event.item,
-          // A chat that ran in TasteCode before saved our wrappers around the user's words.
+          // A chat that ran in TasteCode before saved our wrappers around the user's words, and
+          // as a prompt what finished sub-agents sent by themselves: that is a line, no message.
           ...(importedChat && event.item.role === 'user' && event.item.text !== undefined
-            ? { text: shownWords(event.item.text) }
+            ? isSubagentWakePrompt(event.item.text)
+              ? { type: 'notice' as const, role: undefined, text: 'Sub-agents finished' }
+              : { text: shownWords(event.item.text) }
             : {}),
           id: `import:${event.item.id}`,
           turnId: `import:${event.item.turnId}`,

@@ -186,7 +186,7 @@
   flex: 0 1 auto;
   gap: 12px;
   min-width: 0;
-  height: calc(100% + 1px);
+  height: 100%;
   padding-right: var(--foot);
   overflow: auto hidden;
   scrollbar-width: none;
@@ -229,9 +229,9 @@
   position: absolute;
   z-index: 1;
   top: var(--nd-tab-top);
+  bottom: 0;
   left: 0;
   width: 0;
-  height: calc(var(--nd-head-h) - var(--nd-tab-top) + 1px);
   pointer-events: none;
   transition:
     --yl-on-x 320ms var(--nd-glide),
@@ -274,7 +274,7 @@
 .yl-on__r::after {
   content: '';
   position: absolute;
-  bottom: 1px;
+  bottom: 0;
   width: var(--foot);
   height: var(--foot);
   background:

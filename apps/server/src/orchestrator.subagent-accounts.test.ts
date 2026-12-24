@@ -118,8 +118,10 @@ beforeEach(() => {
   activeClaude = 'default'
 })
 
-function harness() {
+/** `spread`: the user lets sub-agents run on their other accounts, as most of these tests need. */
+function harness({ spread = true }: { spread?: boolean } = {}) {
   const store = new Store(':memory:')
+  if (spread) store.setSubagentAccounts('spread')
   const directory = mkdtempSync(path.join(root, 'project-'))
   const mcpConfig = new McpConfigStore(path.join(directory, 'mcp.json'))
   const sessions: FakeSession[] = []
@@ -212,7 +214,6 @@ async function readLimits(h: Harness, intent: 'visible' | 'refresh' = 'visible')
 /** A Claude Code chat on the Default account in a running turn. */
 async function parentInTurn(h: Harness) {
   await h.orchestrator.listModels('claude-code')
-  // Pinned: unpinned, a new chat would start on the account the pool recommends.
   const parent = await h.orchestrator.startThread('claude-code', h.directory, {
     approval: 'full',
     accountId: 'default',
@@ -267,14 +268,25 @@ describe('sub-agents on other accounts', { timeout: 30_000 }, () => {
     })
   })
 
-  it("keeps it on the chat's account when the user chose so", async () => {
-    const h = harness()
-    h.store.setSubagentAccounts('same')
-    claude.limits = { default: [session(90)], work: [session(10)] }
+  it("keeps it on the chat's account, also at a limit, until the user chose otherwise", async () => {
+    const h = harness({ spread: false })
+    claude.limits = { default: [session(100)], work: [session(10)] }
     await readLimits(h)
     const { options } = await parentInTurn(h)
-    const { child } = await startHelper(h, options)
+    const { child, result } = await startHelper(h, options)
     expect(child.accountHome).toBeUndefined()
+    expect(result).toMatchObject({ status: 'running', account: 'Default' })
+    // Its agent hears of no other account to go to either.
+    const listed = (await callTool(options, 'list_agent_models', {})) as {
+      providers: Array<{ accounts?: unknown }>
+    }
+    expect(listed.providers.every((entry) => entry.accounts === undefined)).toBe(true)
+    // Nor does it move when its account ends its turn.
+    const childSession = h.sessions.at(-1)!
+    const before = h.started.length
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'failed' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(h.started).toHaveLength(before)
   })
 
   it("keeps it on the chat's account when the project has an MCP server that signs in by itself", async () => {
@@ -369,7 +381,6 @@ describe('sub-agents on other accounts', { timeout: 30_000 }, () => {
         provider: 'claude-code',
         agent: 'Claude Code',
         account: 'Default',
-        another_account_recommended: 'Work',
       },
       providers: [
         {
@@ -391,7 +402,6 @@ describe('sub-agents on other accounts', { timeout: 30_000 }, () => {
               ],
             },
           ],
-          recommended: 'Work',
         },
       ],
     })

@@ -10,7 +10,13 @@
  * schedules answers the first read with an unknown method: Settings then says there's nowhere
  * to keep them.
  */
-import type { ClientMessage, ScheduledChat, ScheduleDraft, SchedulesState } from '@yolren/contracts'
+import type {
+  ClientMessage,
+  ScheduledChat,
+  ScheduleDraft,
+  ScheduleStep,
+  SchedulesState,
+} from '@yolren/contracts'
 import type { Schedule } from '../core/dev'
 import { sourceId } from '../core/sources'
 import type { Connection, Emit } from '../core/types'
@@ -22,6 +28,27 @@ export type SchedulesClientMessage = Extract<ClientMessage, { type: `schedules.$
 export const NO_AGENT = 'No agent is set up to run this schedule.'
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+type ServerStep = NonNullable<Schedule['steps']>[number]
+
+/** A step as the window shows it: its agent under the window's id. */
+function stepView(step: ServerStep): ScheduleStep {
+  return {
+    name: step.name,
+    prompt: step.prompt,
+    ...(step.ask ? { ask: true } : {}),
+    ...(step.provider
+      ? {
+          agent: sourceId({
+            provider: step.provider,
+            ...(step.agent ? { agent: step.agent } : {}),
+            ...(step.connectionId ? { connectionId: step.connectionId } : {}),
+          }),
+          model: step.model ?? '',
+        }
+      : {}),
+  }
+}
 
 /** A schedule as the window shows it. */
 export function scheduleView(schedule: Schedule): ScheduledChat {
@@ -42,6 +69,18 @@ export function scheduleView(schedule: Schedule): ScheduledChat {
     paused: schedule.paused,
     created: schedule.createdAt,
     ...(schedule.nextRunAt !== undefined ? { next: schedule.nextRunAt } : {}),
+    ...(schedule.steps ? { steps: schedule.steps.map(stepView) } : {}),
+    ...(schedule.progress
+      ? {
+          progress: {
+            step: schedule.progress.step,
+            of: schedule.progress.of,
+            state: schedule.progress.state,
+            chat: schedule.progress.threadId,
+            ...(schedule.progress.detail ? { detail: schedule.progress.detail } : {}),
+          },
+        }
+      : {}),
     ...(last
       ? {
           last:
@@ -99,6 +138,7 @@ export function createSchedulesService(deps: {
   }
   const failedNow = (): Failed | undefined => [...failures.values()].at(-1)
   let started: SchedulesState['started']
+  let webhook: SchedulesState['webhook']
   let watching = false
   let queued = false
 
@@ -109,6 +149,7 @@ export function createSchedulesService(deps: {
     ...(doing.size ? { busy: busyNow()! } : {}),
     ...(failures.size ? { failed: failedNow()! } : {}),
     ...(started ? { started } : {}),
+    ...(webhook ? { webhook } : {}),
   })
 
   /** Tells the window, once for however many changes came together. */
@@ -184,6 +225,38 @@ export function createSchedulesService(deps: {
     }
   }
 
+  /** The draft's steps as the server keeps them. One whose agent isn't changed keeps the effort
+      the window doesn't show. */
+  const serverSteps = ({ id, steps, setup }: ScheduleDraft): ServerStep[] => {
+    const before = (id && list?.find((one) => one.id === id)?.steps) || []
+    return (steps ?? []).map((step, index) => {
+      const words = {
+        name: step.name,
+        prompt: step.prompt,
+        ...(step.ask ? { ask: true as const } : {}),
+      }
+      if (!step.agent) return words
+      const kept = before[index]
+      const same = kept && stepView(kept)
+      if (kept && same?.agent === step.agent && same.model === (step.model ?? ''))
+        return { ...kept, ...words, ...(step.ask ? {} : { ask: undefined }) }
+      const runs = deps.serverSetup({
+        ...setup,
+        agent: step.agent,
+        model: step.model ?? '',
+        effort: '',
+      })
+      if (!runs) throw new Error(NO_AGENT)
+      return {
+        ...words,
+        provider: runs.provider,
+        ...(runs.agent ? { agent: runs.agent } : {}),
+        ...(runs.connectionId ? { connectionId: runs.connectionId } : {}),
+        ...(runs.model ? { model: runs.model } : {}),
+      }
+    })
+  }
+
   const replace = (schedule: Schedule) => {
     const others = (list ?? []).filter((one) => one.id !== schedule.id)
     accept([...others, schedule].sort((a, b) => a.createdAt - b.createdAt))
@@ -213,6 +286,7 @@ export function createSchedulesService(deps: {
           return act({ action: 'save', ...(draft.id ? { id: draft.id } : {}) }, async () => {
             const setup = keptSetup(draft) ?? deps.serverSetup(draft.setup)
             if (!setup) throw new Error(NO_AGENT)
+            const steps = serverSteps(draft)
             replace(
               await connection.request('schedules.save', {
                 ...(draft.id ? { id: draft.id } : {}),
@@ -222,6 +296,7 @@ export function createSchedulesService(deps: {
                   name: draft.name,
                   prompt: draft.prompt,
                   rule: draft.when,
+                  ...(steps.length ? { steps } : {}),
                 },
                 ...(draft.confirmFull ? { confirmFullAccess: true } : {}),
               }),
@@ -246,6 +321,22 @@ export function createSchedulesService(deps: {
           return act({ action: 'run', id: message.id }, async () => {
             const { threadId } = await connection.request('schedules.runNow', { id: message.id })
             started = { id: message.id, chat: threadId }
+          })
+        case 'schedules.continueRun':
+          return act({ action: 'continue', id: message.id }, async () => {
+            replace(await connection.request('schedules.continueRun', { id: message.id }))
+          })
+        case 'schedules.endRun':
+          return act({ action: 'end', id: message.id }, async () => {
+            replace(await connection.request('schedules.endRun', { id: message.id }))
+          })
+        case 'schedules.webhook':
+          return act({ action: 'webhook', id: message.id }, async () => {
+            const { url } = await connection.request('schedules.webhook', {
+              id: message.id,
+              ...(message.renew ? { renew: true } : {}),
+            })
+            webhook = { id: message.id, url }
           })
       }
     },

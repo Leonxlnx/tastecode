@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 /** Which rows were drawn (by item id), counted as the chat's parts are called. */
 const drawn = vi.hoisted(() => new Map<string, number>())
 const count = (id: string) => drawn.set(id, (drawn.get(id) ?? 0) + 1)
+/** How often the chat itself and the chat box under it were drawn. */
+const whole = vi.hoisted(() => ({ chat: 0, box: 0 }))
 /** The host the chat store listens to: what it hears is handed to it here. */
 const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
 
@@ -28,7 +30,12 @@ vi.mock('../host', async (original) => ({
 }))
 // The chat box, the error row, hints and the running mark aren't what's measured (and need
 // a browser's popovers and workers).
-vi.mock('../Composer', () => ({ Composer: () => null }))
+vi.mock('../Composer', () => ({
+  Composer: () => {
+    whole.box++
+    return null
+  },
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
@@ -45,6 +52,17 @@ vi.mock('./smooth', () => ({
     return <p>{item.text}</p>
   },
 }))
+// The chat works its rows out once each time it is drawn.
+vi.mock('./rows', async (original) => {
+  const rows = await original<typeof import('./rows')>()
+  return {
+    ...rows,
+    chatRowsOf: (...list: Parameters<typeof rows.chatRowsOf>) => {
+      whole.chat++
+      return rows.chatRowsOf(...list)
+    },
+  }
+})
 vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()
   return {
@@ -322,6 +340,14 @@ describe('the chat column while an answer streams', () => {
       if (was) Object.defineProperty(HTMLElement.prototype, 'offsetTop', was)
     }
   })
+  it('draws the chat once for a batch, and the chat box under it not at all', async () => {
+    whole.chat = 0
+    whole.box = 0
+    for (const piece of [' and', ' more', ' text'])
+      await tell({ type: 'chat.events', chat: 'c1', events: [{ add: 'x3', text: piece }] })
+    expect(whole).toEqual({ chat: 3, box: 0 })
+  })
+
   it('draws a row again when what it shows changed', async () => {
     drawn.clear()
     await tell({

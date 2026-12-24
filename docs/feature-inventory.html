@@ -464,7 +464,7 @@
                 >Rate limit windows in the account popup
                 <span
                   class="ui ui-yes"
-                  title="Limits where the server reports them: profile menu Usage card and Settings › Agents."
+                  title="Settings › General › Usage lets you show plan limits as Used (default) or Remaining for all accounts on this device. The profile menu, Settings › Agents, the account picker, /status and Chat info follow this choice. Warnings still start at 80% used."
                   >new UI</span
                 >
                 <span class="d"
@@ -1667,20 +1667,18 @@
                   window, Team (Standard) 1.25 and Team Premium 6.25 per session; Codex Plus, Team
                   and Business 1, Pro x5 5 and Pro x20 20 a week with no session window; an account
                   on any other plan stays out of the sum. The account whose weekly window resets
-                  soonest and that is not at a limit is marked Recommended, and a new chat starts on
-                  it until the user picks an account for new chats (model picker or Set active,
-                  remembered per provider in this app; a further account the server keeps active
-                  counts as picked); the app names that account when the chat starts, so the
-                  server's own recommendation (accounts.pool) never replaces a pick. Profile &gt;
-                  Accounts lists further accounts (Codex · Work, plan or Signed out, never an
-                  email). When a turn fails while the chat's account is at a plan limit (a window at
-                  100% that has not reset) and another account of the provider is signed in, the
-                  error offers Continue on Work (a menu, Continue on another account, when there are
-                  several); never automatic. It starts a new chat pinned to that account in the same
-                  project (an isolated chat's branch as base, in a checkout of its own that gets the
-                  earlier checkout's uncommitted changes copied in; when they cannot be copied, the
-                  first prompt and the new chat's note say which folder still holds them), with the
-                  failed request in its composer. Claude Code and Codex carry the earlier chat's own
+                  soonest and that is not at a limit is marked Recommended; that is only a hint: a
+                  new chat starts on the account the user made active (model picker or Set active),
+                  never on one the app chose by its room. Profile &gt; Accounts lists further
+                  accounts (Codex · Work, plan or Signed out, never an email). When a turn fails
+                  while the chat's account is at a plan limit (a window at 100% that has not reset)
+                  and another account of the provider is signed in, the error offers Continue on
+                  Work (a menu, Continue on another account, when there are several); never
+                  automatic. It starts a new chat pinned to that account in the same project (an
+                  isolated chat's branch as base, in a checkout of its own that gets the earlier
+                  checkout's uncommitted changes copied in; when they cannot be copied, the first
+                  prompt and the new chat's note say which folder still holds them), with the failed
+                  request in its composer. Claude Code and Codex carry the earlier chat's own
                   session on in the new account's folder (Claude Code a copy of its transcript under
                   a new id, Codex a fork of its rollout copied with the rollouts it was forked
                   from), so tool results and reasoning come along and the first prompt is just the
@@ -1829,7 +1827,8 @@
                 >Auto-growing prompt field with ordered optimistic queued sends while a turn runs
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >Thread, New chat, and composer controls respond to their pane width rather than
+                  >Opening a chat or returning to its tab puts the cursor in the message box.
+                  Thread, New chat, and composer controls respond to their pane width rather than
                   the whole window, remaining usable beside workspace tools down to 332 px;
                   permission and Design labels compact at a 620 px chat pane before toolbar controls
                   can overlap, and the permission chip keeps its icon when its label is hidden, also
@@ -2089,7 +2088,7 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >the composer model button shows the level by name only (High, Extra High), with
+                  >the composer model button shows the level by name only (High, Extra high), with
                   no dot row; its short model name keeps the GPT family and version (GPT-6 Astra,
                   GPT-5.6 Sol), while Claude and Grok names show as listed; the Fast switch shows
                   only in the chat box's picker, the one place where it does something</span
@@ -3794,11 +3793,14 @@
                   agent in the roster or a custom harness (start_agent agent), with its own sign-in;
                   list_agent_models offers every provider and agent whose models the app listed, a
                   provider's from its active account first; a subagent starts like a Side chat, in
-                  the chat's checkout at its access level with the project's MCP servers, and only
-                  one level deep (Side chats, ephemeral chats and subagents get no agent tools); a
-                  subagent's events stay out of the chat's stream; a sub-agent follows the chat's
-                  access level while it works; in a turn that only plans it only plans, and an
-                  engine without a plan mode is refused</span
+                  the chat's checkout at its access level with the project's MCP servers; with
+                  checkout own it gets a worktree on a branch of its own from the chat's last
+                  commit, whose work is committed there when it is done, the worktree removed and
+                  the branch named in its report (gone too when it changed nothing); subagents start
+                  their own up to three levels deep, with the subagent tools alone (Side chats and
+                  ephemeral chats get none); a subagent's events stay out of the chat's stream; a
+                  sub-agent follows the chat's access level while it works; in a turn that only
+                  plans it only plans, and an engine without a plan mode is refused</span
                 ></span
               ></label
             >
@@ -3829,19 +3831,19 @@
                 >Subagents on other accounts
                 <span
                   class="ui ui-yes"
-                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Sub-agents has a switch for it, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
+                  title="The Helpers row ends with the account&#8217;s address when a helper runs on the chat&#8217;s agent as another account, and on another agent with two or more accounts whichever it runs as; Settings &gt; Agents &gt; Sub-agents has a switch for it, off until turned on, shown when an agent has two or more accounts (#2729, #2757, feat/helpers-overview). Wording undecided."
                   >new UI</span
                 >
                 <span class="d"
-                  >a subagent TasteCode starts runs on the chat's own account while it has room and
-                  moves to another account of the same agent when the chat's is near a limit or
-                  several subagents run at once; never on a full, nearly full or signed-out account,
-                  and one that needs a project MCP sign-in stays on the chat's account; no account
-                  with room refuses the start at once and says when one has room again; one that
-                  fails on its account before it changed a file starts again once on another;
-                  list_agent_models tells the agent each account's room; subagents.updateSettings
-                  accounts same keeps them on the chat's account; an engine's own subagents stay
-                  where the engine runs them</span
+                  >a subagent TasteCode starts runs on the chat's own account; only when the user
+                  turned on Sub-agents on other accounts (off by default, since some providers'
+                  terms forbid it) it moves to another account of the same agent when the chat's is
+                  near a limit or several subagents run at once; never on a full, nearly full or
+                  signed-out account, and one that needs a project MCP sign-in stays on the chat's
+                  account; no account with room refuses the start at once and says when one has room
+                  again; one that fails on its account before it changed a file starts again once on
+                  another; list_agent_models tells the agent each account's room only while that is
+                  on; an engine's own subagents stay where the engine runs them</span
                 ></span
               ></label
             >
@@ -3857,9 +3859,9 @@
                   >a read-only agent tool on TasteCode's own agent tools: which account the chat
                   runs on, each account's held limit windows of the chat's provider and of the
                   providers subagents can use (share used, window length, reset, how old the reading
-                  is, stale), its room, and the account the pool would start new work on when it has
-                  room and is signed in; answers from held readings only and never asks a vendor;
-                  names accounts by their label, never by id, folder or email</span
+                  is, stale) and its room; it names no account to move to; answers from held
+                  readings only and never asks a vendor; names accounts by their label, never by id,
+                  folder or email</span
                 ></span
               ></label
             >
@@ -3930,10 +3932,79 @@
                   Stop the turn), naming the agent and model as the model picker does ("Start a
                   subagent on Kimi (Kimi K3)"), and an unanswered start ends with its turn; stopping
                   the chat stops its subagents, closing it ends them, deleting it deletes them, and
-                  Stop all settles them as stopped; after a restart an unfinished one shows as
-                  interrupted; results the agent never read go in front of the chat's next prompt,
-                  once; a result counts as read only once the agent really got it, so one that a
-                  Stop, Stop all or closing the chat cut off comes with the next prompt</span
+                  Stop all settles them as stopped; results the agent never read go in front of the
+                  chat's next prompt, once; a result counts as read only once the agent really got
+                  it, so one that a Stop, Stop all or closing the chat cut off comes with the next
+                  prompt</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Finished subagents start their chat again
+                <span
+                  class="ui ui-yes"
+                  title="The chat shows a line (2 sub-agents finished) and the agent's new turn; no setting."
+                  >new UI</span
+                >
+                <span class="d"
+                  >once none of a chat's subagents works any more, the results its agent has not
+                  read start a turn by themselves, with the chat's settings; not after a Stop or a
+                  failed turn, not with prompts waiting, not on an account at its limit, and at most
+                  twenty turns in a row without the user; then the results wait for the next
+                  prompt</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agents send subagents follow-ups (message_agent)
+                <span class="ui ui-na" title="An agent tool; the helper's conversation shows it."
+                  >server or adapter</span
+                >
+                <span class="d"
+                  >a running one gets the words in its turn where its engine takes that, else as its
+                  next turn; a finished one goes on in its own chat with all it knows, also in its
+                  own checkout, which is put back for that</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Subagents wait for room instead of being refused
+                <span
+                  class="ui ui-yes"
+                  title="The Helpers tool and the chat's row say Waiting its turn."
+                  >new UI</span
+                >
+                <span class="d"
+                  >as many work at once as the computer has gigabytes of memory (4 to 32); further
+                  ones wait their turn, at most 64 unfinished per chat; one whose provider was asked
+                  too much goes on by itself after a pause, with fewer at once there until it
+                  recovers; a plan limit still ends it</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Subagents go on after a restart
+                <span
+                  class="ui ui-yes"
+                  title="Settings &gt; Agents &gt; Sub-agents &gt; Go on after a restart. Wording undecided."
+                  >new UI</span
+                >
+                <span class="d"
+                  >subagents that worked when the app closed go on in their chats at its next start,
+                  within 12 hours and at most twice per subagent, and start their chat again when
+                  done; on unless the setting is off, then they show as interrupted</span
                 ></span
               ></label
             >
@@ -4193,19 +4264,19 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Delete all of a project's chats after a centered confirmation; project removal uses
-                its own confirmation and never deletes its folder or chats
+                >Confirm before deleting all chats in a project. Removing the project from the
+                sidebar keeps its folder and chats.
                 <span
                   class="ui ui-yes"
-                  title="Delete chats and Remove from sidebar in the project’s menu, each asked first in the menu (#2719); a removed project is no longer New chat&#8217;s or Settings&#8217; project, also over a relaunch (#2811)."
+                  title="Delete chats asks in the project menu (#2719). Remove from sidebar replaces the menu with a separate question. New chat and Settings stop using a removed project, even after a restart (#2811)."
                   >new UI</span
                 >
                 <span class="d"
-                  >both name the project, its folder path and chat count; removal says how to bring
-                  the chats back, warns when running chats will stop and is not styled as
-                  destructive; a delete is answered once the chat is hidden, and its rows go
-                  afterwards in a thread of their own; a chat that is still starting is stopped
-                  first; a delete that is refused says why</span
+                  >the removal prompt explains how to see the chats again and warns when active
+                  chats will stop. Cancel or Escape returns to the project menu; a delete is
+                  answered once the chat is hidden, and its rows go afterwards in a thread of their
+                  own; a chat that is still starting is stopped first; a delete that is refused says
+                  why</span
                 ></span
               ></label
             >
@@ -6121,27 +6192,83 @@
                 <span class="d"
                   >a schedule belongs to a project and holds a name, a prompt, the agent, model and
                   access level, and a time rule (once at a date and time, every day at a time, or
-                  chosen weekdays at a time, in the computer's own time zone; a daily time stays on
-                  the wall clock across daylight-saving changes); each run starts a new chat in the
-                  project titled with the schedule's name and the day, sends the prompt (kept as the
-                  chat's first message, shown and copied as a typed one), and is from then on a
-                  normal chat (its sidebar row stops showing Running when its turn ends, although
-                  the list naming it was announced while that turn ran); the server keeps schedules
-                  (they survive a restart) and runs them while the app runs, with or without a
-                  window; a run missed while the app was closed runs once at the next start if it is
-                  at most 12 hours late, else it is skipped and the list says so; a run is skipped,
-                  never queued, while the previous run's chat still works, when its account is at a
-                  plan limit, or when the project's folder is gone or the project was removed;
-                  nothing starts, and no run's agent is prompted, while the app quits; Full access
-                  needs a confirmation on every save, edits included; only the app's own window may
-                  make, change, pause, run or remove a schedule (not a phone, a page or a local
-                  process); a run never carries computer use; Settings › Schedules lists them with
-                  the next run, the last run's time and result, Run now, Pause or Resume, Edit and
-                  Remove; a project's menu has Schedules…, which opens that list with the project's
-                  schedules alone; a schedule runs once a day also when the clock or the time zone
-                  goes back, and at the right time in the hour a clock change skips or repeats;
-                  editing its name or time keeps effort, speed, account and model; one whose project
-                  was removed shows its folder as "name (removed)"</span
+                  chosen weekdays at a time, in the computer's own time zone, or whenever a program
+                  calls its webhook; a daily time stays on the wall clock across daylight-saving
+                  changes); each run starts a new chat in the project titled with the schedule's
+                  name and the day, sends the prompt (kept as the chat's first message, shown and
+                  copied as a typed one), and is from then on a normal chat (its sidebar row stops
+                  showing Running when its turn ends, although the list naming it was announced
+                  while that turn ran); the server keeps schedules (they survive a restart) and runs
+                  them while the app runs, with or without a window; a run missed while the app was
+                  closed runs once at the next start if it is at most 12 hours late, else it is
+                  skipped and the list says so; a run is skipped, never queued, while the previous
+                  run's chat still works, when its account is at a plan limit, or when the project's
+                  folder is gone or the project was removed; nothing starts, and no run's agent is
+                  prompted, while the app quits; Full access needs a confirmation on every save,
+                  edits included; only the app's own window may make, change, pause, run or remove a
+                  schedule (not a phone, a page or a local process); a run never carries computer
+                  use; Settings › Schedules lists them with the next run, the last run's time and
+                  result, Run now, Pause or Resume, Edit and Remove; a project's menu has
+                  Schedules…, which opens that list with the project's schedules alone; a schedule
+                  runs once a day also when the clock or the time zone goes back, and at the right
+                  time in the hour a clock change skips or repeats; editing its name or time keeps
+                  effort, speed, account and model; one whose project was removed shows its folder
+                  as "name (removed)"</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Schedules with steps
+                <span
+                  class="ui ui-new"
+                  title="Settings &gt; Schedules: New step in the form; the row says where a run stands, with Go on, Try again and End run. Wording undecided."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >up to nine steps after the prompt, each the next message of the same chat or a
+                  new chat on another agent, which gets the earlier answers as data; one starts when
+                  the chat before it is done, its subagents included; Ask me first puts a question
+                  on that chat and waits; a failed step stops the run, and Try again goes on from
+                  there; a run the app closed under goes on once</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Schedules a webhook starts
+                <span
+                  class="ui ui-new"
+                  title="Settings &gt; Schedules: Webhook under When; Show address, Copy and New address on its row. Wording undecided."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >a POST to the schedule's own address (127.0.0.1, a secret in the path) starts a
+                  run, one at a time and ten seconds apart; what was sent (up to 64 kB) goes to the
+                  agent as data; web pages are refused; the address is shown only when asked and can
+                  be renewed</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agents make schedules with the user's yes
+                <span
+                  class="ui ui-yes"
+                  title="An approval card in the chat, which stays after the turn."
+                  >new UI</span
+                >
+                <span class="d"
+                  >list_schedules, save_schedule and delete_schedule for the chat's project; every
+                  change is asked in the chat first, whatever its access level, and only the app's
+                  window on the computer may allow it (a phone may decline); it takes the chat's
+                  agent, model, account and access level; desktop app only</span
                 ></span
               ></label
             >
@@ -6397,32 +6524,34 @@
                 >Page tabs over the main card
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >chats, Pull requests and Settings each in a tab; reorder by drag (Escape puts a
-                  held tab back) or Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997),
-                  Ctrl/Cmd+T (or N), W and 1-9; each tab keeps its own right panel; tabs that don't
-                  fit fold into an N more button (#2780); a tab can also be a Browser or a Terminal
-                  (#2978 #2988 #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat tab at once,
-                  a Browser or Terminal tab opens from the palette (New Browser tab, New Terminal
-                  tab), the Browser pane's Open in a tab moves its page up, and a link's menu has
-                  Open in Tab; a Browser tab is named by its page, a Terminal tab keeps its shell
-                  while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from
-                  inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings ›
-                  Keyboard shortcuts says "not in a Terminal" beside those; from inside a Browser
-                  page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T,
-                  Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the
-                  same list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while
-                  the page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both
-                  come back after a restart in their order, a Browser tab on its address (one whose
-                  page flooded its console and was slowed down or ended shows that address over its
-                  start page and loads it only on Enter or Reload, and says why it waits); a chat
-                  tab further back than the one just left gives its rows back after a second and
-                  draws only what is on the screen when it comes back, at the same place; the
-                  window's top row is 44 px high (was 40), the tabs and the sidebar's and window's
-                  buttons 8 px under its upper edge (<code>PageTabs.tsx</code>,
-                  <code>pageKinds.tsx</code>, <code>tabs.ts</code>, <code>MoreTabs.tsx</code>,
-                  <code>pages/rest.ts</code>); each New chat tab keeps its own unsent text, also
-                  over a restart; the tab of a chat read from another app shows its title at once
-                  and comes back after a restart</span
+                  >chats, Pull requests and Settings each in a tab; Settings keeps its section,
+                  drafts and scroll position when you switch tabs; Settings › General › Tabs puts
+                  the close button on the left or the right (default) of every tab, the right
+                  panel's and the terminals' too; reorder by drag (Escape puts a held tab back) or
+                  Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997), Ctrl/Cmd+T (or N),
+                  W and 1-9; each tab keeps its own right panel; tabs that don't fit fold into an N
+                  more button (#2780); a tab can also be a Browser or a Terminal (#2978 #2988
+                  #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat tab at once, a Browser or
+                  Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
+                  Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
+                  a Browser tab is named by its page, a Terminal tab keeps its shell while another
+                  tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from inside a
+                  Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings › Keyboard
+                  shortcuts says "not in a Terminal" beside those; from inside a Browser page the
+                  tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T, Ctrl+N,
+                  Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the same
+                  list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while the
+                  page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both come
+                  back after a restart in their order, a Browser tab on its address (one whose page
+                  flooded its console and was slowed down or ended shows that address over its start
+                  page and loads it only on Enter or Reload, and says why it waits); a chat tab
+                  further back than the one just left gives its rows back after a second and draws
+                  only what is on the screen when it comes back, at the same place; the window's top
+                  row is 44 px high (was 40), the tabs and the sidebar's and window's buttons 8 px
+                  under its upper edge (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
+                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each
+                  New chat tab keeps its own unsent text, also over a restart; the tab of a chat
+                  read from another app shows its title at once and comes back after a restart</span
                 ></span
               ></label
             >
@@ -6524,8 +6653,10 @@
                 >Chat list organizing modes: Projects, Activity, Timeline, All
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >sort by activity or creation; Mark as unread, kept in the page
-                  (<code>ChatList.tsx</code>)</span
+                  >Sort by activity or creation. Mark a chat as unread. Projects show the first four
+                  chats and groups show the first eight. Running, waiting, unread and selected chats
+                  stay visible beyond those limits. Show more reveals the remaining chats in sort
+                  order (<code>ChatList.tsx</code>).</span
                 ></span
               ></label
             >

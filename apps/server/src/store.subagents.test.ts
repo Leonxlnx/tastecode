@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
+import { SUBAGENT_LIMITS, SUBAGENT_RESTART_LIMIT_MS } from './subagent-limits.js'
 import { RESTART_SUMMARY, type StoredSubagentRun } from './subagent-runs.js'
 
 const message = (text: string): DomainEvent => ({
@@ -194,9 +195,70 @@ describe('sub-agent chats in the store', () => {
     store.close()
   })
 
-  it('shows unfinished runs as interrupted on their parent after a restart', () => {
+  it('leaves the runs that go on after a restart running, and says so on their parent', () => {
     const store = new Store(':memory:')
     seed(store)
+    const lately = Date.now() - 60_000
+    store.subagents.add(
+      run({ createdAt: lately, snapshot: { id: 'a1', state: 'running', lastTool: 'Shell' } }),
+    )
+    // It took the app down with it twice already.
+    store.subagents.add(
+      run({
+        itemId: 'subagent-2',
+        shortId: 'a2',
+        threadId: undefined,
+        createdAt: lately,
+        restarts: SUBAGENT_LIMITS.restarts,
+        snapshot: { id: 'a2', state: 'running' },
+      }),
+    )
+    // The app was closed under it too long ago.
+    store.subagents.add(
+      run({
+        itemId: 'subagent-3',
+        shortId: 'a3',
+        threadId: undefined,
+        createdAt: Date.now() - SUBAGENT_RESTART_LIMIT_MS - 1_000,
+        snapshot: { id: 'a3', state: 'running' },
+      }),
+    )
+    // Its own sub-agent has nobody left to report to.
+    store.subagents.add(
+      run({
+        itemId: 'subagent-4',
+        shortId: 'a4',
+        threadId: 'gone',
+        state: 'waiting_for_approval',
+        createdAt: lately,
+        snapshot: { id: 'a4', state: 'running' },
+      }),
+    )
+    store.recoverInterruptedThreads()
+    const states = () => store.subagents.ofParent('main').map((one) => [one.shortId, one.state])
+    expect(Object.fromEntries(states())).toEqual({
+      a1: 'running',
+      a2: 'interrupted',
+      a3: 'interrupted',
+      a4: 'interrupted',
+    })
+    const last = store
+      .history('main')
+      .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
+      .findLast((item) => item.id === 'subagent-1')
+    expect(last?.subagent?.state).toBe('running')
+    // Turned off, none of them goes on.
+    store.setSubagentsContinueAfterRestart(false)
+    expect(store.subagentSettings()).toMatchObject({ continueAfterRestart: false })
+    store.recoverInterruptedThreads()
+    expect(store.subagents.get('subagent-1')?.state).toBe('interrupted')
+    store.close()
+  })
+
+  it('shows unfinished runs as interrupted on their parent after a restart that ends them', () => {
+    const store = new Store(':memory:')
+    seed(store)
+    store.setSubagentsContinueAfterRestart(false)
     store.subagents.add(run({ snapshot: { id: 'a1', state: 'running', lastTool: 'Shell' } }))
     store.recoverInterruptedThreads()
     const rows = store

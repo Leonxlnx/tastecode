@@ -24,3 +24,85 @@
   border-radius: 3px;
   object-fit: contain;
 }
+
+/* ---------- Tabs' close button on the left (Settings › General › Tabs, features/tabs) ----------
+   The cross comes in at the tab's start, and the icon and name move over for it: it never takes
+   the icon's place. Moved, not laid out again, so a tab keeps its width (tabs.ts measures it);
+   the name fades (--yl-cut) before the tab's end. */
+html[data-tab-close='left'] .yl-ptab .yl-ptab__close {
+  right: auto;
+  left: 5px;
+}
+
+html[data-tab-close='left']
+  .yl-ptab:hover:not([data-narrow])
+  :is(.yl-ptab__icon, .yl-ptab__label),
+/* Closed under the pointer, it folds away as it stood. */
+html[data-tab-close='left']
+  .yl-ptabs__list:hover
+  > .yl-ptab[data-leaving]
+  :is(.yl-ptab__icon, .yl-ptab__label) {
+  translate: 18px 0;
+}
+
+html[data-tab-close='left'] .yl-ptab:hover:not([data-narrow]) .yl-ptab__label {
+  --yl-cut: 24px;
+}
+
+/* On the way out the cross goes first, so the icon never slides back over it. */
+html[data-tab-close='left'] .yl-ptab:not(:hover) {
+  --yl-tab-back: 50ms;
+}
+
+html[data-tab-close='left'] .yl-ptab:not(:hover) .yl-ptab__close {
+  transition-duration: 70ms, 240ms, var(--dur-fast), var(--dur-fast);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-tab-close='left'] .yl-ptab[data-on] .yl-ptab__icon {
+    transition:
+      opacity 120ms ease,
+      translate 240ms var(--nd-glide) var(--yl-tab-back, 0s);
+  }
+
+  html[data-tab-close='left'] .yl-ptab:not([data-on]) .yl-ptab__icon {
+    transition: translate 240ms var(--nd-glide) var(--yl-tab-back, 0s);
+  }
+
+  html[data-tab-close='left'] .yl-ptab[data-on] .yl-ptab__label {
+    transition:
+      --yl-cut 120ms ease-out,
+      opacity 200ms ease,
+      translate 240ms var(--nd-glide) var(--yl-tab-back, 0s);
+  }
+
+  html[data-tab-close='left'] .yl-ptab:not([data-on]) .yl-ptab__label {
+    transition:
+      --yl-cut 120ms ease-out,
+      translate 240ms var(--nd-glide) var(--yl-tab-back, 0s);
+  }
+}
+
+/* A terminal's tab keeps room for its cross at all times: the room changes sides with it. */
+html[data-tab-close='left'] .yl-term-tab__name {
+  padding: 0 10px 0 24px;
+}
+
+html[data-tab-close='left'] .yl-term-tab__close {
+  right: auto;
+  left: 5px;
+}
+
+/* Its setting: the words, and Left or Right at the row's end (under them where it's narrow). */
+.f-tabs-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 52px;
+  padding: 9px 8px 10px 14px;
+}
+
+.f-tabs-side .yl-set__words {
+  flex-basis: 150px;
+}

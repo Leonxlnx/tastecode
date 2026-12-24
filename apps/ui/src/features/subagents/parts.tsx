@@ -88,6 +88,9 @@ export const STATE_WORDS: Record<ChatHelper['state'], string> = {
   stopped: 'Stopped',
 }
 
+/** One that starts by itself once there is room for it. */
+export const QUEUED = 'Waiting its turn'
+
 /** Words with ` · ` between them (some of them drawn, like a clock). */
 export function Joined({ parts }: { parts: ReactNode[] }) {
   return parts.flatMap((part, i) => (i === 0 ? [part] : [' · ', part]))
@@ -100,7 +103,9 @@ export function Joined({ parts }: { parts: ReactNode[] }) {
  */
 export function HelperMeta({ helper }: { helper: ChatHelper }) {
   const running = helper.state === 'running'
-  const time = running ? (
+  const time = helper.queued ? (
+    QUEUED
+  ) : running ? (
     <Clock key="time" since={helper.at} />
   ) : helper.ms !== undefined && helper.ms >= 1000 ? (
     took(helper.ms)

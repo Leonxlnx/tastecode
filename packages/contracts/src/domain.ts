@@ -108,6 +108,13 @@ export const SubagentSchema = z.object({
    * engine can be kept from what the user's own rules allow it unasked.
    */
   changedFiles: z.array(z.string().min(1)).optional(),
+  /** Its start waits: other sub-agents take the room, or its account was rate-limited. */
+  queued: z.literal(true).optional(),
+  /**
+   * The branch its work is on, for a sub-agent TasteCode started in a checkout of its own.
+   * Absent for one that works in its chat's checkout.
+   */
+  branch: z.string().min(1).optional(),
 })
 export type Subagent = z.infer<typeof SubagentSchema>
 
@@ -118,8 +125,9 @@ export type Subagent = z.infer<typeof SubagentSchema>
  * keeps the chat's account unless that account is close to a limit or several
  * sub-agents run at once, never picks an account that is at or nearly at a
  * limit or signed out, and keeps a sub-agent that needs a project MCP sign-in
- * on the chat's account. A sub-agent the engine runs itself always runs where
- * its chat runs.
+ * on the chat's account. Moving work between accounts by itself can go against
+ * a provider's terms, so `spread` holds only once the user chose it. A
+ * sub-agent the engine runs itself always runs where its chat runs.
  */
 export const SubagentAccountsSchema = z.enum(['same', 'spread'])
 export type SubagentAccounts = z.infer<typeof SubagentAccountsSchema>
@@ -129,11 +137,14 @@ export type SubagentAccounts = z.infer<typeof SubagentAccountsSchema>
  * other than the chat's own. It is absent until the user answers, and absent
  * counts as not allowed: then only a sub-agent on another provider that the
  * user's own prompt asks for may start. `accounts`: see
- * `SubagentAccountsSchema`; absent counts as `spread`.
+ * `SubagentAccountsSchema`; absent counts as `same`. `continueAfterRestart`:
+ * sub-agents that worked when the app closed go on at its next start; absent
+ * counts as on.
  */
 export const SubagentSettingsSchema = z.object({
   otherProviders: z.boolean().optional(),
   accounts: SubagentAccountsSchema.optional(),
+  continueAfterRestart: z.boolean().optional(),
 })
 export type SubagentSettings = z.infer<typeof SubagentSettingsSchema>
 

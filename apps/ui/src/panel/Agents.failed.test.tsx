@@ -80,3 +80,14 @@ describe('a failed helper in the Helpers overview', () => {
     expect(row.hasAttribute('title')).toBe(false)
   })
 })
+
+describe('a helper that waits its turn', () => {
+  it('says so in place of a time, and counts as running', async () => {
+    listed.helpers = [
+      { item: 'call-2', name: 'Fixer', state: 'running', queued: true, at: Date.now() - 60_000 },
+    ]
+    await act(async () => root.render(<HelpersPane active />))
+    expect(host.textContent).toContain('1 running')
+    expect(host.querySelector('.f-subagents-when')?.textContent).toBe('Waiting its turn')
+  })
+})

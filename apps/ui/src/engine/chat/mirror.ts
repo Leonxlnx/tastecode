@@ -722,12 +722,13 @@ export class ChatMirror {
       if (kept.status !== 'failed') delete turn.lastFailed
       else if (!turn.lastFailed?.includes(row)) (turn.lastFailed ??= []).push(row)
     }
+    // One row for both: an edit's diff is read once (mergeFiles copies what it keeps).
+    const made = this.stepRow(dev)
     if (kept.type === 'file_change' && kept.status === 'completed' && !dev.counted) {
       dev.counted = true
-      const made = toolRow(row, kept, this.cwd)
       if (made.file && this.turn) this.turn.files = mergeFiles(this.turn.files, [made.file])
     }
-    const shown = this.asking(this.stepRow(dev))
+    const shown = this.asking(made)
     this.put(shown)
     this.doingNow(shown, kept.timeoutMs)
   }

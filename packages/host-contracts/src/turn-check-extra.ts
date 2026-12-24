@@ -14,6 +14,8 @@ export type ChatCheck = {
   agent: AgentId
   model?: string
   state: 'running' | 'done' | 'failed' | 'stopped'
+  /** While it runs: it waits until fewer agents work at once. */
+  queued?: true
   /** When it started, and how long it took once it ended. */
   at: number
   ms?: number

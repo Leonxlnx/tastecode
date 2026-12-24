@@ -4,6 +4,7 @@ import { accountOf, logoFor, readLimits, resets, shortNameOf, useAgents, useNow 
 import { toneOf } from './logo-tones'
 import { accountUnread } from './engine/agents/limits'
 import { sameSource } from './engine/core/sources'
+import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { CloseIcon } from './pages/NavIcons'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -51,6 +52,7 @@ export function Close({ onClose, label }: { onClose: () => void; label: string }
 
 const short = (label: string) =>
   label
+    .replace(/^current session$/i, 'Session')
     .replace(/(\d+)\s*-?\s*hours?(\s+limit)?/i, '$1h')
     .replace(/weekly/i, 'Week')
     .replace(/\s*limit$/i, '')
@@ -68,6 +70,7 @@ export function StatusBand({
   onClose: () => void
 }) {
   const now = useNow()
+  const display = useLimitDisplay()
   const agent = useAgents().agents.find((one) => one.id === agentId || sameSource(one.id, agentId))
   const on = agent && accountOf(agent, account || agent.active)
   // Shows the account's limits, so those not read yet are read now, once.
@@ -93,27 +96,34 @@ export function StatusBand({
         <span className="yl-top__name">{on && agent ? shortNameOf(agent, on) : 'No account'}</span>
         {on?.plan && <span className="yl-top__plan">{on.plan}</span>}
       </span>
-      {on?.limits.map((limit) => (
-        <span
-          key={limit.id}
-          className="yl-top__item"
-          data-high={limit.percent >= HIGH || undefined}
-          title={`${limit.label}: ${limit.percent}% used. ${resets(limit.resetsAt, now)}`}
-        >
-          <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
-            <circle cx="8" cy="8" r="6" pathLength={100} />
-            <circle
-              cx="8"
-              cy="8"
-              r="6"
-              pathLength={100}
-              style={{ strokeDasharray: `${Math.max(2, limit.percent)} 100` }}
-            />
-          </svg>
-          <span className="yl-top__quiet">{short(limit.label)}</span>
-          <span className="yl-top__value">{limit.percent}%</span>
-        </span>
-      ))}
+      {on?.limits.map((limit) => {
+        const { percent, text, high } = showLimit(limit, display)
+        return (
+          <span
+            key={limit.id}
+            className="yl-top__item"
+            data-high={high || undefined}
+            title={`${limit.label}: ${text}. ${resets(limit.resetsAt, now)}`.trim()}
+          >
+            <svg className="yl-top__ring" viewBox="0 0 16 16" aria-hidden>
+              <circle cx="8" cy="8" r="6" pathLength={100} />
+              {percent > 0 && (
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  pathLength={100}
+                  style={{ strokeDasharray: `${percent} 100` }}
+                />
+              )}
+            </svg>
+            <span className="yl-top__quiet">{short(limit.label)}</span>
+            <span className="yl-top__value">
+              {percent}%<span className="yl-sr"> {display}</span>
+            </span>
+          </span>
+        )
+      })}
       {on && on.limits.length === 0 && (
         <span className="yl-top__item yl-top__quiet">
           {on.metered ? 'Billed by use' : 'Limits not read yet'}

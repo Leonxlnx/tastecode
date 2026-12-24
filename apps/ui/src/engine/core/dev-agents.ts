@@ -23,6 +23,6 @@ export {
   typeInto,
 } from '../lib/provider-install.js'
 export { ProviderIcon } from '../lib/ProviderIcon.js'
-/** For tests only: the classic client's fake transport, which checks every answer and push it
-    is given against the server's protocol. Unused in the page, so it's left out of the build. */
-export { TestTransport } from '../lib/test-transport.js'
+// The tests' fake transport (`../lib/test-transport.js`) isn't handed on from here: it takes
+// the server's schemas from the root entry, and a module the page loads that names it puts
+// every one of them, and its evaluation, into the launch bundle (`launch-bundle.test.ts`).

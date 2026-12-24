@@ -7,6 +7,10 @@
 import type { ChatEnding } from '@yolren/contracts'
 import type { DomainEvent } from '../core/dev'
 
+/** How the server's line begins that says results of sub-agents started a turn (WAKE_PREFIX in
+    apps/server/src/orchestrator.ts). */
+const RESULTS = 'subagents-done-'
+
 /** The most characters of the sentence; a notification shows about two lines. */
 const SENTENCE_MAX = 140
 /** Only the start of a long answer is read for it. */
@@ -89,7 +93,11 @@ export function createEndings(): Endings {
         case 'item.started':
         case 'item.completed': {
           const { item } = event
-          if (item.type === 'message' && item.role === 'user') {
+          // A turn that sub-agents' results started answers what you asked before it.
+          if (
+            (item.type === 'message' && item.role === 'user') ||
+            (item.type === 'notice' && item.id.startsWith(RESULTS))
+          ) {
             asked.set(threadId, item.turnId)
             return
           }

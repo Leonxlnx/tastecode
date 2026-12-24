@@ -21,7 +21,7 @@
     },
     {
       "files": "apps/desktop/src/github-release-provider.ts",
-      "pattern": "const name = `TasteCode-",
+      "pattern": "return `TasteCode-",
       "kind": "identity",
       "reason": "The installer name installed copies look up; becomes the legacy name beside a new one in the dual-name provider (RENAME-SPEC commit 8)."
     },
@@ -63,7 +63,7 @@
     },
     {
       "files": "apps/server/src/data-location.ts",
-      "pattern": "'TasteCode', 'tastecode\\.db'",
+      "pattern": "baseFolder\\(env\\), 'TasteCode'\\)|'TasteCode', 'tastecode\\.db'",
       "kind": "identity",
       "reason": "Database location of every installed copy (RENAME-SPEC 0.4, question 4)."
     },

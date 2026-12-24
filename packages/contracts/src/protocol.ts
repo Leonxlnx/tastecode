@@ -3202,13 +3202,14 @@ export const methods = {
     result: SubagentSettingsSchema,
   },
   /**
-   * Send the current `otherProviders` with a change of `accounts`; an absent
-   * `accounts` leaves it as it was.
+   * Send the current `otherProviders` with a change of the others; an absent
+   * `accounts` or `continueAfterRestart` leaves it as it was.
    */
   'subagents.updateSettings': {
     params: z.object({
       otherProviders: z.boolean(),
       accounts: SubagentAccountsSchema.optional(),
+      continueAfterRestart: z.boolean().optional(),
     }),
     result: SubagentSettingsSchema,
   },
@@ -3379,6 +3380,28 @@ export const methods = {
   'schedules.runNow': {
     params: z.object({ id: z.string().min(1).max(64) }),
     result: z.object({ threadId: z.string().min(1) }),
+  },
+  /**
+   * Take a run with steps on: start the step it asks about, or try the step it
+   * stopped at again (see `ScheduleProgressSchema`).
+   */
+  'schedules.continueRun': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: ScheduleSchema,
+  },
+  /** End a run with steps where it is. Its chats stay; a turn still going goes on. */
+  'schedules.endRun': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: ScheduleSchema,
+  },
+  /**
+   * The address that starts a schedule with the `webhook` rule. It holds the
+   * schedule's secret, so it is told only when asked for, never in a list or a
+   * push. `renew` replaces the secret: the address before stops working.
+   */
+  'schedules.webhook': {
+    params: z.object({ id: z.string().min(1).max(64), renew: z.boolean().optional() }),
+    result: z.object({ url: z.string().min(1) }),
   },
   ...themeMethods,
 } as const

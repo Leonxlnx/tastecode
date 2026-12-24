@@ -2,9 +2,9 @@ import type { Agent, AgentsSetup, HostMessage } from '@yolren/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createConnection } from '../core/connection'
 import type { MethodName } from '../core/dev'
-import { TestTransport } from '../core/dev-agents'
 import { resetInstalls } from '../core/dev-agentset'
 import { createRosterStore } from '../core/roster'
+import { TestTransport } from '../lib/test-transport.js'
 import { createAgentsService } from './service'
 import { createSetupService } from './setup'
 import { model, testServer } from './test-server'
@@ -97,6 +97,9 @@ function start(change: Partial<Extra> = {}) {
         return {
           otherProviders: extra.helpers,
           ...(extra.accounts ? { accounts: extra.accounts } : {}),
+          ...(typeof p['continueAfterRestart'] === 'boolean'
+            ? { continueAfterRestart: p['continueAfterRestart'] }
+            : {}),
         }
       case 'providers.updates':
         return {
@@ -340,21 +343,36 @@ describe('agents setup', () => {
     const { setup, last, asked } = start()
     setup.handle({ type: 'agents.setup.watch' })
     await settle()
-    // Never set: the server's default, which its contract says is spread (on).
-    expect(last().helperAccounts).toBe(true)
-    setup.handle({ type: 'agents.helperAccounts', on: false })
+    // Never set: the server's default, which its contract says is same (off).
+    expect(last().helperAccounts).toBe(false)
+    setup.handle({ type: 'agents.helperAccounts', on: true })
     await settle()
     // The contract wants otherProviders with every change: the current one goes along.
-    expect(asked('subagents.updateSettings')).toEqual([{ otherProviders: false, accounts: 'same' }])
-    expect(last().helperAccounts).toBe(false)
+    expect(asked('subagents.updateSettings')).toEqual([
+      { otherProviders: false, accounts: 'spread' },
+    ])
+    expect(last().helperAccounts).toBe(true)
     expect(last().helpers).toBe(false)
   })
 
-  it('reads an accounts setting the server keeps', async () => {
-    const { setup, last } = start({ accounts: 'same' })
+  it('reads and sets whether sub-agents go on after a restart', async () => {
+    const { setup, last, asked } = start()
     setup.handle({ type: 'agents.setup.watch' })
     await settle()
-    expect(last().helperAccounts).toBe(false)
+    expect(last().helpersGoOn).toBe(true)
+    setup.handle({ type: 'agents.helpersGoOn', on: false })
+    await settle()
+    expect(asked('subagents.updateSettings')).toEqual([
+      { otherProviders: false, continueAfterRestart: false },
+    ])
+    expect(last().helpersGoOn).toBe(false)
+  })
+
+  it('reads an accounts setting the server keeps', async () => {
+    const { setup, last } = start({ accounts: 'spread' })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().helperAccounts).toBe(true)
   })
 
   it('leaves the sub-agents switch out where the server has none', async () => {

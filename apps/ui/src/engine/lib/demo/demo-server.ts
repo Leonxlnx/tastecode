@@ -1129,8 +1129,8 @@ export class DemoServer {
         return this.#sidebar
       },
       'subagents.settings': () => this.#subagents,
-      'subagents.updateSettings': ({ otherProviders }) => {
-        this.#subagents = { otherProviders }
+      'subagents.updateSettings': (settings) => {
+        this.#subagents = { ...this.#subagents, ...settings }
         return this.#subagents
       },
       'phone.status': () => ({

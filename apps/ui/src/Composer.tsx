@@ -52,6 +52,7 @@ import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useHeldSend } from './features/composer/held'
 import { useServerStartFailure } from './features/sidebar/server-start'
+import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
@@ -225,6 +226,7 @@ export function Composer({
   covered = false,
   canSteer = false,
   draft: draftKey = '',
+  autoFocus,
   onSent,
   onCommand,
 }: {
@@ -238,6 +240,7 @@ export function Composer({
   canSteer?: boolean
   /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
   draft?: string
+  autoFocus?: boolean
   onSent?: (id: string) => void
   /** Runs /clear or /fork; the chat whose box opened for it (null: New chat's), if one did. */
   onCommand?: (name: 'clear' | 'fork') => string | null | void
@@ -356,6 +359,7 @@ export function Composer({
   const modelButton = useRef<HTMLButtonElement>(null)
   // The agents' models arrive from the agents service: read again when they change.
   const roster = useAgents()
+  const limitDisplay = useLimitDisplay()
   const { agents } = roster
   const starting = useMemo(() => startModel(roster), [roster])
   const model = chosenModel ?? starting
@@ -554,7 +558,6 @@ export function Composer({
     const from = boxCameFrom()
     const box = form.current
     if (!chat || !from || !box) return
-    field.current?.focus({ preventScroll: true })
     if (reducedMotion()) return
     const zoom = (box as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1
     const to = box.getBoundingClientRect()
@@ -573,8 +576,6 @@ export function Composer({
       boxes.delete(chat!.id)
       box.textContent = draft
       setParts(partsOf(box))
-      box.focus({ preventScroll: true })
-      caretAt(endOf(box))
       return
     }
     const was = boxes.get(boxKey)
@@ -968,9 +969,9 @@ export function Composer({
 
   const focusField = () => {
     const box = field.current
-    if (!box) return
+    if (!box || box.closest('[inert]')) return
     box.focus({ preventScroll: true })
-    caretAt(placeFor())
+    if (document.activeElement === box) caretAt(placeFor())
   }
 
   /** A message that couldn't go because files in it can't be read, back in the box as it was
@@ -1008,6 +1009,18 @@ export function Composer({
     box.focus({ preventScroll: true })
     caretAt(endOf(box))
   }
+
+  useLayoutEffect(() => {
+    if (!autoFocus) return
+    const before = document.activeElement
+    focusField()
+    if (document.activeElement === field.current) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === before || document.activeElement === document.body)
+        focusField()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [autoFocus])
 
   const send = (e: FormEvent) => {
     e.preventDefault()
@@ -1784,7 +1797,7 @@ export function Composer({
                 },
               ]),
           ...accounts.map((one) => {
-            const peak = tightest(one)?.percent
+            const limit = tightest(one)
             return {
               id: one.id,
               icon: (
@@ -1799,8 +1812,9 @@ export function Composer({
               ),
               label: accountName(one.id),
               detail:
-                [one.plan, peak !== undefined ? `${peak}% used` : ''].filter(Boolean).join(' · ') ||
-                'Signed in',
+                [one.plan, limit && showLimit(limit, limitDisplay).text]
+                  .filter(Boolean)
+                  .join(' · ') || 'Signed in',
             }
           }),
         ]}

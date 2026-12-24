@@ -19,11 +19,11 @@ export function showTerminalMenu(
 }
 
 /**
- * The native menu of a link or a picture. `openInTab`: where the window's own page opens a web
+ * The native menu of a link, a picture or a text field of the window's own page. `openInTab`: where the window's own page opens a web
  * address in a top tab of its own (the interface's Browser tab); given for the window's page
  * only, never for a web page shown in its Browser.
  */
-export function configureImageContextMenu(
+export function configureContextMenu(
   contents: WebContents,
   window: BrowserWindow,
   openInTab?: (url: string) => void,
@@ -45,6 +45,22 @@ export function configureImageContextMenu(
           : []),
         { type: 'separator' },
         { label: 'Copy Link', click: () => clipboard.writeText(url) },
+      ]).popup({ window })
+      return
+    }
+
+    if (params.isEditable && contents === window.webContents && params.mediaType !== 'image') {
+      const flags = params.editFlags
+      Menu.buildFromTemplate([
+        { role: 'undo', enabled: flags.canUndo },
+        { role: 'redo', enabled: flags.canRedo },
+        { type: 'separator' },
+        { role: 'cut', enabled: flags.canCut },
+        { role: 'copy', enabled: flags.canCopy },
+        { role: 'paste', enabled: flags.canPaste },
+        { role: 'delete', enabled: flags.canDelete },
+        { type: 'separator' },
+        { role: 'selectAll', enabled: flags.canSelectAll },
       ]).popup({ window })
       return
     }

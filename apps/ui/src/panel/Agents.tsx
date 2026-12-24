@@ -2,7 +2,8 @@
  * Helpers: the agents the chat on the card has its agent start for part of the work
  * (sub-agents). Running ones first, then the rest, newest first in each: each a row with its
  * mark, its name and its work, what it was asked to do, and how it stands at the end (its
- * time while it runs, "Needs you" while it waits for you, how it ended and when).
+ * time while it runs, "Needs you" while it waits for you, "Waiting its turn" while others
+ * have to finish first, how it ended and when).
  *
  * Pressing one opens it: what it was asked and its conversation, drawn as the side chat
  * draws one (its steps, what it wrote, what it asks, which can be answered here), kept
@@ -32,6 +33,7 @@ import {
   failureOf,
   Joined,
   nameOf,
+  QUEUED,
   STATE_WORDS,
   workOf,
 } from '../features/subagents/parts'
@@ -113,7 +115,8 @@ function Group({
 }
 
 function Mark({ helper }: { helper: ChatHelper }) {
-  if (helper.state === 'running') return helper.needs ? <WaitingIcon /> : <RunningIcon />
+  if (helper.state === 'running')
+    return helper.needs || helper.queued ? <WaitingIcon /> : <RunningIcon />
   if (helper.state === 'failed') return <FailedIcon />
   if (helper.state === 'stopped') return <StopIcon size={14} />
   return <CheckIcon size={14} />
@@ -126,6 +129,8 @@ function When({ helper, now }: { helper: ChatHelper; now: number }) {
       <span className="f-subagents-when" data-high="">
         Needs you
       </span>
+    ) : helper.queued ? (
+      <span className="f-subagents-when">{QUEUED}</span>
     ) : (
       <span className="f-subagents-when">{took(now - helper.at)}</span>
     )
@@ -188,12 +193,14 @@ function HelperRow({
 /** Its state and work in a line: "Running · 3 tools · 5.2k tokens · 41s". */
 function Status({ helper }: { helper: ChatHelper }) {
   const running = helper.state === 'running'
-  const time = running ? (
+  const time = helper.queued ? null : running ? (
     <Clock key="time" since={helper.at} />
   ) : helper.ms !== undefined && helper.ms >= 1000 ? (
     `Took ${took(helper.ms)}`
   ) : null
-  const parts = [helper.on, STATE_WORDS[helper.state], ...workOf(helper), time].filter(
+  const state = helper.queued ? QUEUED : STATE_WORDS[helper.state]
+  const branch = helper.branch && `On branch ${helper.branch}`
+  const parts = [helper.on, state, ...workOf(helper), time, branch].filter(
     (part) => part !== undefined && part !== null && part !== '',
   )
   return (

@@ -67,6 +67,11 @@ export const removeSchedule = (id: string) => host.send({ type: 'schedules.remov
 /** Reads the list again after a read that failed. */
 export const readSchedules = () => host.send({ type: 'schedules.watch' })
 export const runSchedule = (id: string) => host.send({ type: 'schedules.run', id })
+export const continueRun = (id: string) => host.send({ type: 'schedules.continueRun', id })
+export const endRun = (id: string) => host.send({ type: 'schedules.endRun', id })
+/** Asks for a schedule's address, which arrives in the state (`webhook`). */
+export const askWebhook = (id: string, renew = false) =>
+  host.send({ type: 'schedules.webhook', id, ...(renew ? { renew } : {}) })
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 /** Monday first, as a week is usually read. */
@@ -75,6 +80,7 @@ export const dayName = (day: number) => DAY_NAMES[day] ?? ''
 
 /** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, 2026-12-18 at 09:00". */
 export function whenText(when: ScheduleWhen): string {
+  if (when.kind === 'webhook') return 'When its webhook is called'
   if (when.kind === 'daily') return `Every day at ${when.time}`
   if (when.kind === 'once') return `Once, ${when.date} at ${when.time}`
   const days = WEEK.filter((day) => when.days.includes(day))
@@ -111,6 +117,14 @@ export function lastText(last: NonNullable<ScheduledChat['last']>): string {
   if (last.outcome === 'started') return `Ran ${runTime(last.at)}${last.manual ? ' (by hand)' : ''}`
   const base = `${SKIPPED[last.reason]} (${runTime(last.due)})`
   return last.detail && last.reason === 'error' ? `${base}: ${last.detail}` : base
+}
+
+/** Where a run with steps stands, in a line; its last step's words when it stopped. */
+export function progressText(progress: NonNullable<ScheduledChat['progress']>): string {
+  const step = `step ${progress.step} of ${progress.of}`
+  if (progress.state === 'asking') return `Waits for you before ${step}`
+  if (progress.state === 'running') return `Working on ${step}`
+  return progress.detail ?? `Stopped at ${step}`
 }
 
 /** Today's date as the form's date field takes it, in this computer's time zone. */

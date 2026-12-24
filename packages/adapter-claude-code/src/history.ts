@@ -137,26 +137,30 @@ export class LineSplitter {
 }
 
 /**
- * Every row of a transcript, split into lines as readline splits them but on bytes: readline
- * decoded the whole file into strings and ran a regular expression over them, which took
- * longer than parsing the rows. LF and CR never occur inside a UTF-8 sequence, so decoding
- * each line on its own gives the same text.
+ * Every line of a transcript, split as readline splits them but on bytes: readline decoded
+ * the whole file into strings and ran a regular expression over them, which took longer
+ * than parsing the rows. LF and CR never occur inside a UTF-8 sequence, so decoding each
+ * line on its own gives the same text.
  */
-async function records(file: string): Promise<SavedRecord[]> {
-  const rows: SavedRecord[] = []
-  const add = (bytes: Buffer) => {
-    const row = parseRecord(bytes.toString('utf8'))
-    if (row) rows.push(row)
-  }
+async function eachLine(file: string, take: (bytes: Buffer) => void): Promise<void> {
   const stream = createReadStream(file, { highWaterMark: SCAN_CHUNK_BYTES })
   const lines = new LineSplitter()
   try {
     for await (const chunk of stream as AsyncIterable<Buffer>)
-      for (const line of lines.push(chunk)) add(line)
-    for (const line of lines.end()) add(line)
+      for (const line of lines.push(chunk)) take(line)
+    for (const line of lines.end()) take(line)
   } finally {
     stream.destroy()
   }
+}
+
+/** Every row of a transcript. */
+async function records(file: string): Promise<SavedRecord[]> {
+  const rows: SavedRecord[] = []
+  await eachLine(file, (bytes) => {
+    const row = parseRecord(bytes.toString('utf8'))
+    if (row) rows.push(row)
+  })
   return rows
 }
 
@@ -199,15 +203,28 @@ async function isClaudeSessionFile(projects: string, locator: string): Promise<b
   )
 }
 
-export async function readClaudeSessionRecords(
+/**
+ * A session's rows, first to last, each handed to `visit` and none kept. `wanted` sees a
+ * row's bytes first, and only the rows it takes are decoded and parsed. False when the
+ * session has no transcript, or it could not be read to its end.
+ */
+export async function scanClaudeSessionRecords(
   sessionId: string,
-  options: ClaudeHistoryOptions = {},
-): Promise<SavedRecord[]> {
+  options: ClaudeHistoryOptions,
+  wanted: (line: Buffer) => boolean,
+  visit: (row: SavedRecord) => void,
+): Promise<boolean> {
   const file = await findClaudeSessionFile(sessionId, options)
+  if (!file) return false
   try {
-    return file ? await records(file) : []
+    await eachLine(file, (bytes) => {
+      if (!wanted(bytes)) return
+      const row = parseRecord(bytes.toString('utf8'))
+      if (row) visit(row)
+    })
+    return true
   } catch {
-    return []
+    return false
   }
 }
 

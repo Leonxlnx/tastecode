@@ -32,6 +32,15 @@ function after(...events: DomainEvent[]) {
 }
 
 describe('how a turn ended', () => {
+  it('is news where results of sub-agents started it: the answer you waited for', () => {
+    const events = [started('t2'), agent('t2', 'Both agree on the fix.'), completed('t2')]
+    expect(after(...events)).toEqual({ said: 'Both agree on the fix.', minor: true })
+    const results = item('t2', { id: 'subagents-done-1', type: 'notice', text: '2 finished' })
+    expect(after(events[0]!, results, ...events.slice(1))).toEqual({
+      said: 'Both agree on the fix.',
+    })
+  })
+
   it('is the first sentence of its last answer', () => {
     expect(
       after(

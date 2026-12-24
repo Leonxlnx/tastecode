@@ -5,7 +5,7 @@
  * one not installed, one whose chats all name a harness, ACP with one agent, API with one
  * connection) and what each answers.
  */
-import { TestTransport } from '../core/dev-agents'
+import { TestTransport } from '../lib/test-transport.js'
 import type { Capabilities, MethodName, Model, ResultOf } from '../core/dev'
 
 type Status = ResultOf<'providers.list'>['providers'][number]

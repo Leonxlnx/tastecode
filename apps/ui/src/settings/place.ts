@@ -1,7 +1,7 @@
 /**
- * TasteCode's: how far Settings was scrolled, kept while the app runs. Settings is drawn afresh
- * each time it comes up (pageKinds.tsx), so a page left for another tab and come back to would
- * start at its top. Only the last place is kept: the section it was in and the ask (`run`, see
+ * TasteCode's: how far Settings was scrolled, kept while the app runs. Settings is hidden while
+ * another tab is up and drawn afresh once its tab was closed (pages/NewDesign.tsx), so a page
+ * left and come back to would start at its top. Only the last place is kept: the section it was in and the ask (`run`, see
  * pages/NewDesign.tsx) it was shown for. A place that names a section on purpose is a new ask
  * and starts at the top; a new start of the app keeps nothing.
  */

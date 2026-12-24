@@ -52,7 +52,6 @@ async function rebrandMacBundle(sourceBundle) {
   const contents = path.join(sourceBundle, 'Contents')
   const appPlist = path.join(contents, 'Info.plist')
   const originalAppName = await plistValue(appPlist, 'CFBundleName')
-  const originalExecutable = await plistValue(appPlist, 'CFBundleExecutable')
   const frameworks = path.join(contents, 'Frameworks')
   const helperEntries = (await readdir(frameworks, { withFileTypes: true }))
     .filter(
@@ -85,18 +84,15 @@ async function rebrandMacBundle(sourceBundle) {
     await rename(helperBundle, path.join(frameworks, `${helperName}.app`))
   }
 
+  // The executable keeps its name: Electron calls an app packaged when its executable is not
+  // `Electron`, and a packaged app ignores HARNESS_DEV_SERVER (own-renderer.ts).
   await setPlistValues(appPlist, {
     CFBundleDisplayName: appName,
-    CFBundleExecutable: appName,
     CFBundleIdentifier: appBundleIdentifier,
     CFBundleName: appName,
     NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac:
       desktopPackage.build.mac.extendInfo.NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac,
   })
-  await rename(
-    path.join(contents, 'MacOS', originalExecutable),
-    path.join(contents, 'MacOS', appName),
-  )
 
   const brandedBundle = path.join(path.dirname(sourceBundle), `${appName}.app`)
   await rename(sourceBundle, brandedBundle)
@@ -108,7 +104,7 @@ export async function developmentElectronExecutable() {
   if (process.platform !== 'darwin') return electronExecutable
 
   const electronVersion = require('electron/package.json').version
-  const cacheKey = `${electronVersion}-${process.arch}-${appName.replaceAll(' ', '-')}-v4`
+  const cacheKey = `${electronVersion}-${process.arch}-${appName.replaceAll(' ', '-')}-v5`
   const cacheRoot = path.join(workspaceRoot, 'node_modules', '.cache', 'tastecode-electron')
   const cachedDirectory = path.join(cacheRoot, cacheKey)
   const cachedExecutable = path.join(
@@ -116,7 +112,7 @@ export async function developmentElectronExecutable() {
     `${appName}.app`,
     'Contents',
     'MacOS',
-    appName,
+    path.basename(electronExecutable),
   )
 
   try {

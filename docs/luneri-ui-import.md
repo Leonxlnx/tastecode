@@ -688,6 +688,21 @@ comes back as a card with Build it and Revise. His mode menu's reference has a P
   Why: for the first seconds after start (until the first full roster is in) Enter did nothing
   and said nothing; now the message goes as soon as its agent is known.
 
+### Remove from sidebar (2026-12-13)
+
+- `ChoiceMenu.tsx` lets an action with a confirmation title use the whole menu for its
+  question. `styles/desktop.css` gives the text and buttons the full width of that menu.
+  `features/sidebar/ProjectMenu.tsx` uses this for Remove from sidebar so Delete chats is
+  out of the way until the user confirms or cancels.
+
+### Plan limit display (2026-12-13)
+
+- `Settings.tsx` adds Used and Remaining to General › Usage. `ProfileMenu.tsx` and the Agents
+  section share `features/usage/LimitBar.tsx`. The account picker in `Composer.tsx`, the status
+  rings in `OverCards.tsx` and `panel/Info.tsx` use the same choice from
+  `features/usage/limitDisplay.ts`. Each account still shows its tightest shared limit.
+  Warnings still start at 80% used.
+
 ### Computer use (2026-12-11)
 
 An agent can use this computer's screen, mouse and keyboard through TasteCode's own tools
@@ -1273,6 +1288,55 @@ place is ours (`settings/place.ts`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
+
+### Settings tab (2026-12-13)
+
+- `pages/NewDesign.tsx` keeps Settings in a React Activity so a tab switch preserves the
+  selected section and drafts and pauses its listeners while hidden (`pageKinds.tsx`: the
+  Settings kind stays mounted). `Settings.tsx` restores the scroll position when the same
+  section returns, from `settings/place.ts`. `pages/NewDesign.test.tsx` covers switching tabs,
+  Escape and opening a specific section with a shortcut.
+
+### Tabs' close button, left or right (2026-12-24)
+
+- `Settings.tsx` adds Tabs › Close button (Left or Right, Right by default) to General.
+  `features/tabs/closeSide.ts` (ours) keeps it and marks the root `data-tab-close="left"`;
+  `main.tsx` starts it before anything is drawn. The rules are in `styles/features/tab-pages.css`
+  (ours) and cover the window's tabs, the right panel's and the terminals', so `PageTabs.tsx`,
+  `RightPanel.tsx`, `panel/Terminal.tsx` and `panel.css` are unchanged. On the left the icon and
+  name move over for the cross: `DESIGN.md` rules out a cross in the icon's place.
+
+### Sidebar chat visibility (2026-12-13)
+
+- `chats.ts` keeps the unread flag even when a chat shows an error. `foldChats` groups adjacent
+  quiet chats beyond the first rows. `ChatList.tsx` folds those groups in place so running,
+  waiting, unread and selected chats stay visible and Show more preserves the sort order.
+
+### Chat focus (2026-12-13)
+
+- `pages/NewDesign.tsx` passes the active tab to `chat/ChatView.tsx` and the New chat box.
+  `Composer.tsx` focuses the field after restoring the draft, except when Find is open or the
+  chat is hidden. If the tab is still hidden during the switch, it tries once on the next frame.
+
+### `apps/ui/src`: speed pass (perf, 2026-12-18)
+
+Files already counted above. Nothing is drawn differently.
+
+- `chat/ChatView.tsx`: `Stuck` keeps its own start time (it is told `pulse` and the steps the
+  agent waits for, and counts from their last change) and is mounted only while the chat runs (`quietSince` and its effect are gone); the follower sets `away` only when it
+  changes (`awayNow`); the chat box's fork turn is worked out while rendering (`forkLast`), so
+  `onCommand` no longer reads `data.items`. Why: with every streamed batch the chat drew three
+  times and the chat box with about 14 of its children once; now the chat draws once and the box
+  not at all, and an idle chat runs no 5-second timer.
+- `Composer.tsx`: the two lines that read and clear the module variable `sentFrom` moved out of
+  the layout effect into `takeSentFrom()`, the same statements in the same order. Why: a module
+  variable reassigned inside the effect made the React Compiler skip the whole component (since
+  #2775); typing rendered 25% more.
+- `panel/QuickOpen.tsx`: `shownKey` moved above the ResizeObserver effect; with nothing typed,
+  only the paths no deeper than the 50th shallowest are sorted (`shallowest()`). Why: with the
+  hook between them the compiler cached nothing from the query to `shownKey`, so each arrow key
+  sorted every file again (35-49 ms at 20,000 files, now about 3 ms); the shorter sort gives the
+  same list. Its test is in `panel/QuickOpen.test.ts` (ours).
 
 ### `apps/ui/src`: another agent checks a turn's changes (2026-12-22, w27)
 

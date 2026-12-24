@@ -296,9 +296,29 @@ const sizeOf = (item: ChatItem | undefined) => {
   }
 }
 
-/** How long nothing has come from the agent, once that is long. `overdue`: what runs is past its
-    own time limit since then. */
-function Stuck({ since, overdue }: { since: number; overdue?: boolean }) {
+const sameSteps = (a: readonly ChatItem[], b: readonly ChatItem[]) =>
+  a.length === b.length && a.every((step, at) => step === b[at])
+
+/** How long nothing has come from the agent, once that is long. It counts from the last change of
+    `pulse` or `steps` (what the agent waits for) by itself: the chat isn't drawn again for that
+    with every batch of an answer. `limit`: when what runs is past its own time limit; it is called
+    out only once it has printed nothing for as long as well. */
+function Stuck({
+  pulse,
+  steps,
+  limit = 0,
+}: {
+  pulse: string
+  steps: ChatItem[]
+  limit?: number | undefined
+}) {
+  const [heard, setHeard] = useState(() => ({ pulse, steps, at: Date.now() }))
+  useEffect(() => {
+    if (heard.pulse !== pulse || !sameSteps(heard.steps, steps))
+      setHeard({ pulse, steps, at: Date.now() })
+  }, [heard, pulse, steps])
+  const overdue = limit > 0
+  const since = Math.max(heard.at, limit - STUCK_MS)
   const [now, setNow] = useState(() => Date.now())
   const late = now - since >= STUCK_MS
   useEffect(() => {
@@ -676,6 +696,7 @@ const HeadChanges = memo(
 
 export function ChatView({
   id,
+  active,
   onInfo,
   onChanges,
   onNew,
@@ -685,6 +706,8 @@ export function ChatView({
   id: string
   /** In a tab further back than the one just left (pages/rest.ts): its rows may rest. */
   resting?: boolean
+  /** Whether its tab is the one that's up: its chat box then takes the keyboard. */
+  active?: boolean
   onInfo: () => void
   onChanges: () => void
   onNew: () => void
@@ -732,8 +755,8 @@ export function ChatView({
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const last = data.items[data.items.length - 1]
   const busy = atWork(data.items, info?.doing)
+  const overdue = info?.overdue ?? 0
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
-  const [quietSince, setQuietSince] = useState(() => Date.now())
   // The row the working line stood under last (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
   // What the agent is doing now, in the column right under the message it answers, or under its
@@ -750,16 +773,6 @@ export function ChatView({
     const timer = setTimeout(() => setLineFor(null), 1500)
     return () => clearTimeout(timer)
   }, [working, lineFor])
-  useEffect(() => setQuietSince(Date.now()), [pulse])
-  const heard = useRef<ChatItem[]>([])
-  useEffect(() => {
-    const was = heard.current
-    const now = (heard.current = awaited(data.items))
-    if (now.length !== was.length || now.some((step, at) => step !== was[at]))
-      setQuietSince(Date.now())
-  }, [data.items])
-  // What runs is called out only once it has printed nothing for as long as well.
-  const overdue = info?.overdue ? Math.max(quietSince, info.overdue - STUCK_MS) : 0
   const goal = useGoal(id)
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
@@ -838,11 +851,18 @@ export function ChatView({
     })
   }, [leaving])
   const [away, setAway] = useState(false)
+  // What `away` was last set to. The follower says how far the end is on every frame it
+  // scrolls, and the same value again would still draw the chat once more after each batch.
+  const awayNow = useRef(false)
   useEffect(() => {
     const box = scroller.current
     const inner = column.current
     if (!box || !inner) return
-    const following = followEnd(box, inner, (far) => setAway(far > 280))
+    const following = followEnd(box, inner, (far) => {
+      if (far > 280 === awayNow.current) return
+      awayNow.current = far > 280
+      setAway(far > 280)
+    })
     follower.current = following
     return () => {
       following.stop()
@@ -1180,6 +1200,10 @@ export function ChatView({
       data.items
         .slice(placeOf(turn) + 1)
         .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
+  // The chat box's fork: from the newest turn. Worked out here, so the box keeps the same
+  // handler while an answer streams and isn't drawn again with every batch.
+  const newest = data.items.findLast((item) => item.kind === 'turn')
+  const forkLast = newest?.kind === 'turn' && forkable(newest) ? newest.id : undefined
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
     (row) =>
@@ -1200,8 +1224,9 @@ export function ChatView({
         </span>
         {info?.since ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
-        {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
-        {!waiting && busy && overdue > 0 && <Stuck key={overdue} since={overdue} overdue />}
+        {working && !waiting && (!busy || overdue > 0) && (
+          <Stuck pulse={pulse} steps={awaited(data.items)} limit={busy ? overdue : 0} />
+        )}
         <span className="yl-thread__gap" />
         <StopTurn chat={id} />
       </div>
@@ -1544,13 +1569,13 @@ export function ChatView({
           chat={summary}
           info={info}
           canSteer={queue.steer}
+          autoFocus={active && !finding}
           onCommand={(name) => {
             if (name === 'clear') {
               onNew()
               return null
             }
-            const turn = data.items.findLast((item) => item.kind === 'turn')
-            return turn?.kind === 'turn' && forkable(turn) ? fork({ after: turn.id }) : undefined
+            return forkLast ? fork({ after: forkLast }) : undefined
           }}
         />
       </div>

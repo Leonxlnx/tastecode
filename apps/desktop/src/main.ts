@@ -81,7 +81,7 @@ import {
   type WindowChord,
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
-import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
+import { configureContextMenu, showTerminalMenu } from './context-menu.js'
 import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
@@ -1043,11 +1043,8 @@ function createWindow(): void {
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
   configureEmbeddedBrowser(window.webContents, browserProfile.services)
-  configureImageContextMenu(window.webContents, window, (url) =>
-    window.webContents.send(LUNERI_CHANNELS.openTab, url),
-  )
   window.webContents.on('did-attach-webview', (_event, guest) => {
-    configureImageContextMenu(guest, window)
+    configureContextMenu(guest, window)
     forwardBrowserShortcuts(
       guest,
       window.webContents,
@@ -1075,7 +1072,7 @@ function createWindow(): void {
 
   if (restoredWindowState.maximized && !restoredWindowState.fullScreen && !offscreen)
     window.maximize()
-  configureLuneriWindow(window)
+  configureLuneriWindow(window, (url) => window.webContents.send(LUNERI_CHANNELS.openTab, url))
   configureWindowClose(window, {
     platform: process.platform,
     isEnding: () => appIsQuitting || installingUpdate,
@@ -1243,8 +1240,9 @@ function luneriWebPreferences(): Electron.WebPreferences {
  * Browser panel's webviews are hardened, its title stays the app's, and its drawn window
  * buttons hear about maximise and full screen.
  */
-function configureLuneriWindow(window: BrowserWindow): void {
+function configureLuneriWindow(window: BrowserWindow, openInTab?: (url: string) => void): void {
   const contents = window.webContents
+  configureContextMenu(contents, window, openInTab)
   const openHttps = (url: string) => {
     if (isHttpsUrl(url)) void shell.openExternal(url)
   }

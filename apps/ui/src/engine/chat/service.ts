@@ -1427,7 +1427,7 @@ export function createChatService(deps: {
       can: canOf(sourceOf(source), false),
       ...(account ? { account } : {}),
     })
-    // Without one named, the server picked the account (its recommended one): its list says.
+    // Without one named, the server took the account made active there: its list says.
     if (!account) {
       const listed = projects.session(threadId)
       if (listed) chat.mirror.patchInfo({ account: listed.session.accountId ?? 'default' })

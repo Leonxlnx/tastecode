@@ -286,13 +286,17 @@ const SKIP_LABELS: NodeFilter = {
 /** The characters of a root's text a reader is shown (not the code blocks' labels): what
     `appended` counts. */
 export function textLength(root: HTMLElement): number {
-  // The browser counts all of it at once (a long code block has thousands of text nodes, and a
-  // walk over them in script ran on every batch of a streaming block); the labels' text is taken
-  // off again, each outermost label once.
-  let count = root.textContent?.length ?? 0
+  if (root.closest(LABEL_SELECTOR)) return 0
+  // The browser's own count of all its text, less the labels': the same sum as a walk over the
+  // text nodes SKIP_LABELS accepts, with no script run per node (a painted code block has
+  // thousands, and is counted again with every batch of text).
+  let count = root.textContent.length
+  let last: Element | null = null
   for (const label of root.querySelectorAll(LABEL_SELECTOR)) {
-    const outer = label.parentElement?.closest(LABEL_SELECTOR)
-    if (!outer || outer === root || !root.contains(outer)) count -= label.textContent?.length ?? 0
+    // A label inside a label is already taken off with the outer one.
+    if (last?.contains(label)) continue
+    count -= label.textContent.length
+    last = label
   }
   return count
 }
@@ -396,6 +400,20 @@ class TextPosition {
     }
     // From where it got (the text node holding the place, or the root's start), the rest.
     this.seek(target)
+  }
+
+  /** Finds its place again by its count, going on from `from` (in the same root, already
+      found again): the place a walk from the start finds. False, and not moved, when `from`
+      is past it. */
+  refindFrom(from: TextPosition): boolean {
+    const count = this.count
+    if (from.count > count) return false
+    this.walker.currentNode = from.node ?? this.root
+    this.node = from.node
+    this.offset = from.offset
+    this.count = from.count
+    this.seek(count)
+    return true
   }
 
   /** A range boundary here. */
@@ -540,8 +558,15 @@ class Cursor implements RevealCursor {
    */
   private refind(): void {
     if (this.edge.lost || this.trail.some((position) => position.lost)) {
-      this.edge.refind()
-      for (const position of this.trail) position.refind()
+      // One walk from the root's start, not four (a painted code block has thousands of text
+      // nodes): the band starts, farthest first, then the edge, each going on from the one
+      // before. While boxes wait for the edge, it walks from the start: it lets go of those
+      // it passes.
+      const [nearest, middle, farthest] = this.trail
+      farthest.refind()
+      if (!middle.refindFrom(farthest)) middle.refind()
+      if (!nearest.refindFrom(middle)) nearest.refind()
+      if (this.held.size > 0 || !this.edge.refindFrom(nearest)) this.edge.refind()
     }
   }
 

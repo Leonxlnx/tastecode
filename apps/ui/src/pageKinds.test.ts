@@ -46,11 +46,8 @@ describe('the kinds of top tab', () => {
     expect(loadPages().tabs[0]!.state).toEqual({ url: A, session: 'user', flooded: A })
   })
 
-  it('say which pages stay mounted once visited: all but Settings and Profile', () => {
-    expect(PAGE_KINDS.filter((kind) => !kind.stays).map((kind) => kind.id)).toEqual([
-      'settings',
-      'profile',
-    ])
+  it('say which pages stay mounted once visited: all but Profile', () => {
+    expect(PAGE_KINDS.filter((kind) => !kind.stays).map((kind) => kind.id)).toEqual(['profile'])
   })
 
   it('name their tabs, a chat by its title', () => {

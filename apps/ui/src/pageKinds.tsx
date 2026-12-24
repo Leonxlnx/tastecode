@@ -88,8 +88,8 @@ const SETTINGS: PageKind = {
   id: 'settings',
   owns: (page) => page === 'settings',
   shown: () => ({ label: 'Settings', look: 'settings', icon: <SettingsIcon /> }),
-  // Settings is drawn afresh each time it comes up.
-  stays: false,
+  // It keeps its section and drafts; NewDesign.tsx pauses it while another tab is up.
+  stays: true,
   dataPage: 'settings',
 }
 

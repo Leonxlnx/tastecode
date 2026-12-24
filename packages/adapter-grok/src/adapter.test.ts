@@ -1340,3 +1340,52 @@ describe('a further Grok account', () => {
     expect(homes).toEqual([path.join(os.tmpdir(), 'grok-work'), undefined])
   })
 })
+
+describe('Grok delta frames', () => {
+  // A `text` or `thought` that holds only its `data` is decoded ahead of the
+  // schema. This pins every other delta, and every malformed one, to the
+  // verdict the schema gives it.
+  it('gives a delta the same result whatever else its frame holds', async () => {
+    const child = new FakeChild()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const deltas: string[] = []
+    const logs: string[] = []
+    const completed = new Promise<void>((resolve) => {
+      adapter.on('event', (event) => {
+        if (event.type === 'item.delta') deltas.push(event.textDelta)
+        if (event.type === 'turn.completed') resolve()
+      })
+    })
+    adapter.on('log', (line) => logs.push(line))
+    const thread = await adapter.startThread('C:\\repo')
+    await adapter.sendTurn(thread.id, 'go')
+
+    const accepted = [
+      { type: 'thought', data: 'plain thought' },
+      { type: 'thought', data: ' with a session', sessionId: 'session-1' },
+      { type: 'text', data: 'plain' },
+      { type: 'text', data: ' with an unknown field', index: 3 },
+      { type: 'text', data: ' with a null status', status: null },
+    ]
+    const silent = [{ type: 'text', data: '' }, { type: 'text' }, { data: 'no type' }]
+    const refused = [
+      { type: 'thought', data: ' with a bad session', sessionId: 5 },
+      { type: 'text', data: ' with a bad status', status: 5 },
+      { type: 'text', data: 5 },
+      { type: 'text', data: null },
+      { type: 5, data: ' typed wrong' },
+      ['text', 'an array'],
+      'text',
+      null,
+    ]
+    const frames = [...accepted, ...silent, ...refused, { type: 'end', stopReason: 'end_turn' }]
+    child.stdout.end(frames.map((frame) => JSON.stringify(frame)).join('\n'))
+    await completed
+
+    expect(deltas).toEqual(accepted.map((frame) => frame.data))
+    expect(logs.filter((line) => line.startsWith('unrecognized'))).toEqual(
+      refused.map((frame) => `unrecognized Grok frame: ${JSON.stringify(frame)}`),
+    )
+    await adapter.dispose()
+  })
+})

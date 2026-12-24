@@ -1,0 +1,52 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ChatSummary } from '@yolren/contracts'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as store from '../chat/store'
+import { keepDraft } from '../features/drafts/kept'
+import { NewDesign } from './NewDesign'
+
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel() {}, finish() {} })
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  localStorage.clear()
+})
+
+const chat = (id: string): ChatSummary => ({
+  id,
+  title: id,
+  cwd: '',
+  agent: 'codex',
+  created: 1,
+  updated: 1,
+  state: 'idle',
+  unread: false,
+})
+
+it('focuses an opened chat after restoring its draft and when returning to its tab', async () => {
+  const chats = [chat('First'), chat('Second')]
+  vi.spyOn(store, 'useChats').mockReturnValue(chats)
+  vi.spyOn(store, 'useSummary').mockImplementation((id) => chats.find((c) => c.id === id) ?? null)
+  keepDraft('First', 'Unfinished')
+  render(<NewDesign />)
+  fireEvent.click(screen.getByText('First'))
+  const first = screen.getByRole('textbox', { name: 'Message' })
+  expect(document.activeElement).toBe(first)
+  expect(first.textContent).toBe('Unfinished')
+  expect(window.getSelection()?.getRangeAt(0).startOffset).toBe(first.childNodes.length)
+  fireEvent.click(screen.getByText('Second'), { ctrlKey: true })
+  expect(document.activeElement).not.toBe(first)
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Message')
+
+  // With reduced motion the tab can still be hidden for the first focus attempt.
+  vi.spyOn(first, 'focus').mockImplementationOnce(() => {})
+  fireEvent.click(screen.getByRole('tab', { selected: false }))
+  await waitFor(() => expect(document.activeElement).toBe(first))
+})

@@ -9,7 +9,6 @@ import {
   nameOf,
   refreshAgents,
   removeAccount,
-  resets,
   signIn,
   signOut,
   tightest,
@@ -42,6 +41,14 @@ import {
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { WAITING_WORDS } from './features/waiting/items'
 import { WAITING_PAGE_KEYS } from './features/waiting/keys'
+import { setCloseSide, useCloseSide, type CloseSide } from './features/tabs/closeSide'
+import { LimitBar } from './features/usage/LimitBar'
+import {
+  setLimitDisplay,
+  showLimit,
+  useLimitDisplay,
+  type LimitDisplay,
+} from './features/usage/limitDisplay'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
 import {
@@ -99,14 +106,13 @@ const MAC = navigator.userAgent.includes('Mac')
 
 const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
-const HIGH = 80
-
 /** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
     point of the line; the name gives way instead), so it is said short, as the sidebar's
     limit card says it ("Back 6:19 PM"), and in full on hover (`title`). */
 export function standingText(
   account: AgentAccount,
   now: number,
+  display: LimitDisplay = 'used',
 ): { text: string; title?: string; high?: boolean; whole?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
@@ -125,7 +131,8 @@ export function standingText(
   }
   const limit = tightest(account)
   if (!limit) return { text: 'Signed in' }
-  return { text: `${limit.percent}% · ${limit.label}`, high: limit.percent >= HIGH }
+  const { text, high } = showLimit(limit, display)
+  return { text: `${text} · ${limit.label}`, high }
 }
 
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
@@ -140,7 +147,8 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const editing = useRef(false)
   useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
-  const state = standingText(account, now)
+  const display = useLimitDisplay()
+  const state = standingText(account, now, display)
   const name = nameOf(agent, account)
   const canRename = agent.can?.accounts === true
   const startRename = () => {
@@ -267,27 +275,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             {account.limits.map((limit) => (
-              <div
-                key={limit.id}
-                className="yl-limit"
-                data-high={limit.percent >= HIGH ? '' : undefined}
-              >
-                <div className="yl-limit__top">
-                  <span>{limit.label}</span>
-                  <span className="yl-limit__value">{limit.percent}%</span>
-                </div>
-                <span
-                  className="yl-limit__track"
-                  role="progressbar"
-                  aria-label={`${name}, ${limit.label}`}
-                  aria-valuenow={limit.percent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
-                </span>
-                <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
-              </div>
+              <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
             ))}
             {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
               <p className="yl-set__note">
@@ -516,12 +504,35 @@ const WHILE: { id: WhileWorking; label: string; detail: string }[] = [
 
 function General() {
   const [level, setLevel] = useState(notifyLevel)
+  const display = useLimitDisplay()
+  const closeSide = useCloseSide()
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
   const thoughts = useThoughtsShown()
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
+      <Heading title="Tabs" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <div className="f-tabs-side">
+            <span className="yl-set__words">
+              <span className="yl-set__label">Close button</span>
+              <span className="yl-set__about">The side of a tab its × shows on.</span>
+            </span>
+            <Segments<CloseSide>
+              label="Close button"
+              value={closeSide}
+              onChange={setCloseSide}
+              options={[
+                { id: 'left', label: 'Left' },
+                { id: 'right', label: 'Right' },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+
       <Heading title="Notifications" />
       <p className="yl-set__hint">
         When a chat stops working while you’re in another app, a notification says so. Pressing it
@@ -572,6 +583,27 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+      <Heading title="Usage" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <div className="f-usage-limits">
+            <span className="yl-set__words">
+              <span className="yl-set__label">Plan limits</span>
+              <span className="yl-set__about">Applies to all accounts on this device.</span>
+            </span>
+            <Segments<LimitDisplay>
+              label="Plan limits"
+              value={display}
+              onChange={setLimitDisplay}
+              options={[
+                { id: 'used', label: 'Used' },
+                { id: 'remaining', label: 'Remaining' },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+
       <ArchiveSetting />
 
       <Heading title="Chat" />
@@ -1033,25 +1065,31 @@ export function Settings({
 
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
-  // TasteCode's: drawn afresh when it comes back, it is put back where it was scrolled
-  // (settings/place.ts); another section starts at its top.
+  // TasteCode's: when it comes back, it is put back where it was scrolled (settings/place.ts);
+  // another section starts at its top.
   const place = useRef({ section, run })
   place.current = { section, run }
   const puttingBack = useRef<(() => void) | null>(null)
-  const drawn = useRef(false)
+  const drawn = useRef<SettingsSection | null>(null)
   useLayoutEffect(() => {
     const body = page.current?.closest<HTMLElement>('.nd-body')
     if (!body) return
     puttingBack.current?.()
-    const top = drawn.current ? 0 : settingsScrollFor(section, run)
-    drawn.current = true
-    if (top <= 0) {
-      body.scrollTo({ top: 0 })
-      return
+    // Its tab coming back runs this again for the section it left; only another one starts
+    // at its top.
+    const top =
+      drawn.current === null || drawn.current === section ? settingsScrollFor(section, run) : 0
+    drawn.current = section
+    if (top <= 0) body.scrollTo({ top: 0 })
+    else {
+      let stop = () => {}
+      puttingBack.current = () => stop()
+      stop = putBack(body, top, () => (puttingBack.current = null))
     }
-    let stop = () => {}
-    puttingBack.current = () => stop()
-    stop = putBack(body, top, () => (puttingBack.current = null))
+    return () => {
+      // Read before its tab hides it: hidden, it has no height left to be scrolled in.
+      if (!puttingBack.current) keepSettingsScroll(section, place.current.run, body.scrollTop)
+    }
   }, [section])
   useEffect(() => {
     const body = page.current?.closest<HTMLElement>('.nd-body')

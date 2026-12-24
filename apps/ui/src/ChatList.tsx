@@ -28,6 +28,7 @@ import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import {
   ago,
   FIRST,
+  foldChats,
   listed,
   loadChats,
   loadView,
@@ -1300,22 +1301,25 @@ export function ChatList({
     aim && `chat:${aim.id}`,
   ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
-    const shown = all.filter((chat, index) => index < first || chat.id === selected)
-    const rest = all.filter((chat) => !shown.includes(chat))
+    const { rows, hidden } = foldChats(all, first, selected)
     const more = view.more.includes(key)
     return (
       <>
-        {shown.map((chat) => row(chat))}
-        {rest.length > 0 && (
-          <>
-            <div className="yl-acc" data-open={more || undefined} inert={!more}>
+        {rows.map((entry) =>
+          Array.isArray(entry) ? (
+            <div
+              key={`fold:${entry[0]!.id}`}
+              className="yl-acc"
+              data-open={more || undefined}
+              inert={!more}
+            >
               <div className="yl-acc__inner">
                 {/* Opened, a project's rest can be thousands of rows: only those near the
                     visible part are made (2,001 rows took 2.8 s to appear). */}
                 <FoldedRows open={more}>
                   {() => (
                     <WindowedRows
-                      items={rest}
+                      items={entry}
                       flipOf={(chat) => `chat:${chat.id}`}
                       step={STEP}
                       scroller={scroller}
@@ -1327,16 +1331,20 @@ export function ChatList({
                 </FoldedRows>
               </div>
             </div>
-            <button
-              className="yl-chats__more"
-              data-flip={`more:${key}`}
-              aria-expanded={more}
-              onClick={() => toggle('more', key)}
-            >
-              <span>{more ? 'Show less' : `Show ${rest.length} more`}</span>
-              <ChevronIcon size={12} className="yl-chats__more-chevron" />
-            </button>
-          </>
+          ) : (
+            row(entry)
+          ),
+        )}
+        {hidden > 0 && (
+          <button
+            className="yl-chats__more"
+            data-flip={`more:${key}`}
+            aria-expanded={more}
+            onClick={() => toggle('more', key)}
+          >
+            <span>{more ? 'Show less' : `Show ${hidden} more`}</span>
+            <ChevronIcon size={12} className="yl-chats__more-chevron" />
+          </button>
         )}
       </>
     )

@@ -3,6 +3,7 @@ import type { ChatSummary } from '@yolren/contracts'
 import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
 import { pickerModel } from '../chat/outgoing'
 import { sameSource } from '../engine/core/sources'
+import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
 import {
   COMMIT,
   count,
@@ -111,6 +112,7 @@ export function InfoPane({ open }: PaneProps) {
   const chat = useSummary(id)
   const info = useChatInfo(id)
   const { agents } = useAgents()
+  const display = useLimitDisplay()
   const now = useNow()
 
   if (!chat || !info) {
@@ -155,7 +157,7 @@ export function InfoPane({ open }: PaneProps) {
           {agent && account && <Row name="Account">{nameOf(agent, account)}</Row>}
           {limit && (
             <Row name={limit.label}>
-              {Math.round(limit.percent)}% used
+              {showLimit(limit, display).text}
               {limit.resetsAt ? ` · ${resets(limit.resetsAt, now).replace(/^R/, 'r')}` : ''}
             </Row>
           )}
