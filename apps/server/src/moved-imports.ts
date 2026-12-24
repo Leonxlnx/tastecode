@@ -122,14 +122,17 @@ export class HiddenImports {
     const starts: Returned[] = []
     /** Entries that a newer row of the same provider holds. */
     let names = new Set<string>()
-    let newer: { session: Session | undefined; rows: ImportedRow[] } | undefined
+    /** What the later sessions brought that ran on the same provider without another between. */
+    let later: ImportedRow[][] = []
+    let newer: { session: Session | undefined } | undefined
     for (let first = 0; first < this.#reads.length;) {
       const { start } = this.#reads[first]!
       const session = sessionOf(start)
-      let end = first + 1
-      while (end < this.#reads.length && sameSession(session, this.#reads[end]!.start)) end += 1
-      const sameProvider = session && session.provider === newer?.session?.provider
-      if (!sameProvider) names = new Set()
+      const end = yield* this.#endOfSession(first)
+      if (session?.provider !== newer?.session?.provider) {
+        names = new Set()
+        later = []
+      }
       const reads = this.#reads.slice(first, end).map((read) => ({
         start: read.start,
         rows: read.rows.filter(({ seq, key, active }) => {
@@ -147,7 +150,9 @@ export class HiddenImports {
       const left = newer === undefined ? !start.active : newer.session !== undefined
       if (session && left && rows.some(({ active }) => !active)) {
         const held = yield* this.#lastHeld(reads)
-        if (!sameProvider || !(yield* this.#copied(held, newer!.rows)))
+        let copied = false
+        for (const copy of later) copied ||= yield* this.#copied(held, copy)
+        if (!copied)
           for (const { seq, key, active } of held) {
             if (active || back.has(key) || isShown(shown, key)) continue
             back.add(key)
@@ -155,10 +160,40 @@ export class HiddenImports {
             found.push({ seq, provider: session.provider })
           }
       }
-      newer = { session, rows }
+      later.push(rows)
+      newer = { session }
       first = end
     }
     this.hidden.push(...starts)
+  }
+
+  /**
+   * The first read, going back, that is not of the same session: those of a session that began at
+   * another time and has none of its turns. One carried to another account can keep their names.
+   */
+  *#endOfSession(first: number): Generator<void, number> {
+    const keys = new Set<string>()
+    const turns = new Set<string | undefined>()
+    for (let from = first; ;) {
+      const session = sessionOf(this.#reads[from]!.start)
+      let end = from + 1
+      while (session && sameSession(session, this.#reads[end]?.start)) end += 1
+      const older = this.#reads[end]
+      if (!session || !older || sessionOf(older.start)?.provider !== session.provider) return end
+      for (const { rows } of this.#reads.slice(from, end))
+        for (const row of rows) {
+          if (keys.has(row.key)) continue
+          keys.add(row.key)
+          turns.add(turnName(row, yield* this.#item(row)))
+        }
+      turns.delete(undefined)
+      const next = sessionOf(older.start)!
+      let shared = false
+      for (let read = end; !shared && sameSession(next, this.#reads[read]?.start); read += 1)
+        shared = this.#reads[read]!.rows.some((row) => turns.has(turnName(row)))
+      if (!shared) return end
+      from = end
+    }
   }
 
   /**
@@ -175,10 +210,9 @@ export class HiddenImports {
     const turnOf = new Map<number, ReadTurn>()
     for (const [index, { rows }] of reads.entries())
       for (const row of rows) {
-        const { seq, key, at } = row
+        const { seq, at } = row
         const item = yield* this.#item(row)
-        const id = item?.turn ?? /^(?:start|[a-z]+\.[a-z]+):(import:.*)$/s.exec(key)?.[1]
-        const name = id ?? (key.startsWith('usage:') ? `import:${usageTurn(key)}` : undefined)
+        const name = turnName(row, item)
         if (name === undefined) continue
         let turn = turns.get(name)
         if (!turn) {
@@ -239,33 +273,39 @@ export class HiddenImports {
   }
 
   /**
-   * Whether the next session of the same provider is a copy of what the chat showed: it brings
+   * Whether a later session of the same provider is a copy of what the chat showed: it brings
    * every prompt along, in their order, each with one of its own (see `keepEarlierImports`).
+   * A short prompt is often asked again, but not answered in the same words.
    */
   *#copied(
     earlier: readonly ImportedRow[],
     later: readonly ImportedRow[],
   ): Generator<void, boolean> {
-    const prompts = yield* this.#prompts(earlier)
+    const { prompts, answers } = yield* this.#messages(earlier)
     if (prompts.length === 0) return false
-    const copies = yield* this.#prompts(later)
+    const copy = yield* this.#messages(later)
     let next = 0
     for (const prompt of prompts) {
-      while (next < copies.length && copies[next] !== prompt) next += 1
-      if (next === copies.length) return false
+      while (next < copy.prompts.length && copy.prompts[next] !== prompt) next += 1
+      if (next === copy.prompts.length) return false
       next += 1
     }
-    return true
+    return answers.size === 0 || [...answers].some((answer) => copy.answers.has(answer))
   }
 
-  *#prompts(rows: readonly ImportedRow[]): Generator<void, string[]> {
+  *#messages(
+    rows: readonly ImportedRow[],
+  ): Generator<void, { prompts: string[]; answers: Set<string> }> {
     const prompts: Array<{ at: number; seq: number; text: string }> = []
+    const answers = new Set<string>()
     for (const row of rows) {
       const item = yield* this.#item(row)
-      if (item?.role === 'user' && item.text !== null)
-        prompts.push({ at: row.at, seq: row.seq, text: item.text })
+      if (item?.text == null) continue
+      if (item.role === 'user') prompts.push({ at: row.at, seq: row.seq, text: item.text })
+      else answers.add(item.text)
     }
-    return prompts.sort((a, b) => a.at - b.at || a.seq - b.seq).map(({ text }) => text)
+    prompts.sort((a, b) => a.at - b.at || a.seq - b.seq)
+    return { prompts: prompts.map(({ text }) => text), answers }
   }
 
   *#item({ seq, key }: ImportedRow): Generator<void, ImportedItem | undefined> {
@@ -290,13 +330,16 @@ function sessionOf({ start }: ImportedRow): Session | undefined {
   }
 }
 
-function sameSession(session: Session | undefined, start: ImportedRow): boolean {
-  const other = sessionOf(start)
-  return (
-    session !== undefined &&
-    session.provider === other?.provider &&
-    session.createdAt === other.createdAt
-  )
+function sameSession(session: Session, start: ImportedRow | undefined): boolean {
+  const other = start && sessionOf(start)
+  return session.provider === other?.provider && session.createdAt === other.createdAt
+}
+
+/** The turn a row belongs to. The key of an `item` does not tell. */
+function turnName({ key }: ImportedRow, item?: ImportedItem): string | undefined {
+  const usage = usageTurn(key)
+  if (usage !== undefined) return `import:${usage}`
+  return item?.turn ?? /^(?:start|[a-z]+\.[a-z]+):(import:.*)$/s.exec(key)?.[1]
 }
 
 /** The turn a `usage` key names, without what an import puts before it. */
