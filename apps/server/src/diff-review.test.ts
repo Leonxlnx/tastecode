@@ -610,6 +610,132 @@ describe('structured diff review', () => {
     expect(readFileSync(path.join(repo, 'staged.txt'), 'utf8')).toBe('original\n')
   })
 
+  it('reverses multi-section sequential rename+edit, create+rename, and create-empty+fill without corruption (S046)', async () => {
+    rmSync(path.join(repo, 'file.txt'))
+    writeFileSync(path.join(repo, 'moved.txt'), lines({ 2: 'first edit', 18: 'second edit' }))
+    writeFileSync(path.join(repo, 'final.txt'), 'created then renamed\n')
+    writeFileSync(path.join(repo, 'empty.txt'), 'filled later\n')
+
+    const patch = [
+      [
+        'diff --git a/file.txt b/moved.txt',
+        'rename from file.txt',
+        'rename to moved.txt',
+        '--- a/file.txt',
+        '+++ b/moved.txt',
+        '@@ -1,3 +1,3 @@',
+        ' line 1',
+        '-line 2',
+        '+first edit',
+        ' line 3',
+      ].join('\n'),
+      [
+        'diff --git a/moved.txt b/moved.txt',
+        '--- a/moved.txt',
+        '+++ b/moved.txt',
+        '@@ -17,3 +17,3 @@',
+        ' line 17',
+        '-line 18',
+        '+second edit',
+        ' line 19',
+      ].join('\n'),
+      [
+        'diff --git a/first.txt b/first.txt',
+        'new file mode 100644',
+        '--- /dev/null',
+        '+++ b/first.txt',
+        '@@ -0,0 +1,1 @@',
+        '+created then renamed',
+      ].join('\n'),
+      'diff --git a/first.txt b/final.txt\nrename from first.txt\nrename to final.txt',
+      'diff --git a/empty.txt b/empty.txt\nnew file mode 100644',
+      [
+        'diff --git a/empty.txt b/empty.txt',
+        '--- a/empty.txt',
+        '+++ b/empty.txt',
+        '@@ -0,0 +1,1 @@',
+        '+filled later',
+      ].join('\n'),
+      '',
+    ].join('\n')
+
+    await reverseUnifiedDiff(repo, patch)
+
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(lines())
+    expect(existsSync(path.join(repo, 'moved.txt'))).toBe(false)
+    expect(existsSync(path.join(repo, 'first.txt'))).toBe(false)
+    expect(existsSync(path.join(repo, 'final.txt'))).toBe(false)
+    expect(existsSync(path.join(repo, 'empty.txt'))).toBe(false)
+  })
+
+  it('reverses multi-section delete+recreate, rename+recreate, and swaps atomically (S046)', async () => {
+    writeFileSync(path.join(repo, 'staged.txt'), 'recreated\n')
+    writeFileSync(path.join(repo, 'a.txt'), 'from b\n')
+    writeFileSync(path.join(repo, 'b.txt'), 'from a\n')
+    writeFileSync(path.join(repo, 'moved-src.txt'), 'old src\n')
+    writeFileSync(path.join(repo, 'src.txt'), 'new at old path\n')
+
+    const patch = [
+      'diff --git a/staged.txt b/staged.txt\ndeleted file mode 100644\n--- a/staged.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-original',
+      'diff --git a/staged.txt b/staged.txt\nnew file mode 100644\n--- /dev/null\n+++ b/staged.txt\n@@ -0,0 +1,1 @@\n+recreated',
+      'diff --git a/a.txt b/tmp.txt\nrename from a.txt\nrename to tmp.txt',
+      'diff --git a/b.txt b/a.txt\nrename from b.txt\nrename to a.txt',
+      'diff --git a/tmp.txt b/b.txt\nrename from tmp.txt\nrename to b.txt',
+      'diff --git a/src.txt b/moved-src.txt\nrename from src.txt\nrename to moved-src.txt',
+      'diff --git a/src.txt b/src.txt\nnew file mode 100644\n--- /dev/null\n+++ b/src.txt\n@@ -0,0 +1,1 @@\n+new at old path',
+      '',
+    ].join('\n')
+
+    await reverseUnifiedDiff(repo, patch)
+
+    expect(readFileSync(path.join(repo, 'staged.txt'), 'utf8')).toBe('original\n')
+    expect(readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe('from a\n')
+    expect(readFileSync(path.join(repo, 'b.txt'), 'utf8')).toBe('from b\n')
+    expect(existsSync(path.join(repo, 'tmp.txt'))).toBe(false)
+    expect(readFileSync(path.join(repo, 'src.txt'), 'utf8')).toBe('old src\n')
+    expect(existsSync(path.join(repo, 'moved-src.txt'))).toBe(false)
+  })
+
+  it('refuses a multi-section overlapping patch without touching disk if any step fails (S046)', async () => {
+    rmSync(path.join(repo, 'file.txt'))
+    // Line 2 was modified by the user so section 1 (rename+edit) fails even though section 2 succeeds.
+    writeFileSync(path.join(repo, 'moved.txt'), lines({ 2: 'user edited', 18: 'second edit' }))
+
+    const patch = [
+      [
+        'diff --git a/file.txt b/moved.txt',
+        'rename from file.txt',
+        'rename to moved.txt',
+        '--- a/file.txt',
+        '+++ b/moved.txt',
+        '@@ -1,3 +1,3 @@',
+        ' line 1',
+        '-line 2',
+        '+first edit',
+        ' line 3',
+      ].join('\n'),
+      [
+        'diff --git a/moved.txt b/moved.txt',
+        '--- a/moved.txt',
+        '+++ b/moved.txt',
+        '@@ -17,3 +17,3 @@',
+        ' line 17',
+        '-line 18',
+        '+second edit',
+        ' line 19',
+      ].join('\n'),
+      '',
+    ].join('\n')
+
+    await expect(reverseUnifiedDiff(repo, patch)).rejects.toThrow('Could not apply diff decision')
+
+    // Neither moved.txt nor file.txt was partially modified.
+    expect(existsSync(path.join(repo, 'file.txt'))).toBe(false)
+    expect(readFileSync(path.join(repo, 'moved.txt'), 'utf8')).toBe(
+      lines({ 2: 'user edited', 18: 'second edit' }),
+    )
+  })
+
   it('keeps the blank line that ends a binary patch before the next file', async () => {
     writeFileSync(path.join(repo, 'asset.bin'), Buffer.from([0, 1, 2, 3]))
     git('add', 'asset.bin')
