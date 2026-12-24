@@ -19,6 +19,7 @@
  * Every agent and API connection counts the same: only the chat's activity is read.
  */
 import type { ChatActivity, ChatSummary } from '@yolren/contracts'
+import { helpersAsking } from './chat/background-words'
 import { COMMAND_AWAKE_MS, holds } from './engine/shell/background'
 import { isMuted } from './features/sidebar/muted'
 import type {
@@ -44,7 +45,12 @@ function activityOf(chat: ChatSummary): ChatActivity | undefined {
 
 /** What the shell's notifications care about; undefined is at rest. */
 export function reportedState(chat: ChatSummary): ReportedChatState | undefined {
-  switch (activityOf(chat)) {
+  const activity = activityOf(chat)
+  // One of its helpers waits for you, while its agent works or rests.
+  const asks = chat.waiting?.find((one) => one.helper !== undefined)
+  if (asks && activity !== 'approval' && activity !== 'input')
+    return asks.kind === 'question' ? 'input' : 'approval'
+  switch (activity) {
     case 'starting':
     case 'working':
     case 'queued':
@@ -76,14 +82,20 @@ export function runningCount(chats: readonly ChatSummary[]): number {
 
 /** Whether a chat keeps the computer awake: its agent works, or its helpers or commands go on
     after the turn (a command for a while: background.ts). One waiting on you does only while
-    more helpers go on than ask: the rest of it moves once you answer. */
+    more helpers go on than ask: the rest of it moves once you answer. So does one at rest whose
+    helpers go on, and ask in conversations of their own. */
 function keepsAwake(chat: ChatSummary, now: number): boolean {
   const activity = activityOf(chat)
   if (activity === 'approval' || activity === 'input') {
     const asks = chat.waiting?.filter((one) => one.kind !== 'plan').length ?? 0
     return (chat.background?.agents ?? 0) > Math.max(asks, 1)
   }
-  return WORKING.has(activity) || holds(chat.background, now, COMMAND_AWAKE_MS)
+  const { background } = chat
+  const moving = background && {
+    ...background,
+    agents: Math.max(0, background.agents - helpersAsking(chat)),
+  }
+  return WORKING.has(activity) || holds(moving, now, COMMAND_AWAKE_MS)
 }
 
 /** Chats the computer stays awake for. */

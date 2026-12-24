@@ -612,6 +612,9 @@ export type ChatWaiting = {
   /** `text` is all there is to an ask: a command of one short line, run in the chat's own folder.
       Only such an ask may be answered where nothing else of it is shown. */
   whole?: true
+  /** The helper that asks, by the row of the call that started it (`ChatHelper.item`): the ask or
+      question is in the helper's own conversation, and is answered there. */
+  helper?: string
   /** When it began to wait. */
   since: number
 }

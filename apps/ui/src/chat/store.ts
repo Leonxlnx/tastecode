@@ -19,7 +19,7 @@ import { isTalk } from '../features/subagents/talk'
 import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
-import { finishedWords, lostWords } from './background-words'
+import { finishedWords, helpersAsking, lostWords } from './background-words'
 import { armedNow, CONTINUE, disarmResume } from './resume'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -208,22 +208,22 @@ const finishOwed = new Map<string, ReturnType<typeof setTimeout> | undefined>()
 
 const helping = (chat: ChatSummary) => (chat.background?.agents ?? 0) > 0
 
-function tellOf(chat: ChatSummary) {
+/** `asks`: it is told because it waits for you, itself or through a helper of its agent. */
+function tellOf(chat: ChatSummary, asks = chat.state === 'waiting') {
   if (document.hasFocus() || isMuted(chat.id)) return
   const level = notifyLevel()
-  if (level === 'off' || (level === 'needs-you' && chat.state !== 'waiting')) return
+  if (level === 'off' || (level === 'needs-you' && !asks)) return
   // What it asks, and what it answered; the bare words where the chat says neither.
-  const asks = chat.waiting?.at(-1)?.text
-  const body =
-    chat.state === 'waiting'
-      ? asks
-        ? `Needs you: ${asks}`
-        : 'Needs you'
-      : chat.state === 'failed'
-        ? 'Stopped on an error'
-        : chat.lost
-          ? lostWords(chat.lost.count)
-          : finishedWords(chat.background, chat.ended?.said)
+  const asked = chat.waiting?.at(-1)?.text
+  const body = asks
+    ? asked
+      ? `Needs you: ${asked}`
+      : 'Needs you'
+    : chat.state === 'failed'
+      ? 'Stopped on an error'
+      : chat.lost
+        ? lostWords(chat.lost.count)
+        : finishedWords(chat.background, chat.ended?.said)
   showNotification(chat.title || 'New chat', body, chat.id)
 }
 
@@ -240,8 +240,12 @@ function notify(was: ChatSummary[], now: ChatSummary[]) {
       clearTimeout(finishOwed.get(chat.id))
       finishOwed.set(chat.id, undefined)
     }
-    const before = held.get(chat.id)?.state
-    if (before === 'running' && chat.state !== 'running') {
+    const old = held.get(chat.id)
+    const before = old?.state
+    if (old && helpersAsking(chat) > helpersAsking(old)) {
+      // A helper asks, in a turn of the chat or after it: the chat's own state stays as it is.
+      tellOf(chat, true)
+    } else if (before === 'running' && chat.state !== 'running') {
       if (chat.state === 'idle' && helping(chat)) finishOwed.set(chat.id, undefined)
       else {
         if (chat.state !== 'waiting') finishOwed.delete(chat.id)

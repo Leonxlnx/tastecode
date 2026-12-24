@@ -147,7 +147,9 @@ export function ChoiceMenu({
   onPoint?: (id: string | null) => void
   onPick: (id: string) => void
   onCreate?: (name: string) => void
-  onClose: (returnFocus: boolean) => void
+  /** `returnFocus`: it was closed with the keys, so the focus goes back to its button. `picked`:
+      a choice closed it; one made with the mouse takes the focus along with the menu. */
+  onClose: (returnFocus: boolean, picked?: boolean) => void
 }) {
   const actions = actionsIn ?? []
   const twoLine = twoLineIn ?? false
@@ -363,13 +365,13 @@ export function ChoiceMenu({
       setActive(row.key)
     } else if (row.kind === 'choice') {
       onPick(row.choice.id)
-      onClose(returnFocus)
+      onClose(returnFocus, true)
     } else if (row.kind === 'create') {
       onCreate?.(typed)
-      onClose(returnFocus)
+      onClose(returnFocus, true)
     } else if (row.kind === 'option') {
       row.action.onChange(row.option.id)
-      onClose(returnFocus)
+      onClose(returnFocus, true)
     } else if ('options' in row.action) {
       const opening = unfolded !== row.action.id
       setOpened(opening ? row.action : null)

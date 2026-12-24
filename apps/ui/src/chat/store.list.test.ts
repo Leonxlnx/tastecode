@@ -179,4 +179,18 @@ describe('the notification of a finished chat', () => {
     settle()
     expect(said).toEqual(['Needs you'])
   })
+
+  it('says what a helper asks, in a turn of the chat and after it, once each', async () => {
+    const { said, settle } = await away()
+    const asks = (id: string) => ({ kind: 'approval', id, text: `Beans: ${id}`, helper: id })
+    list(chat('a', running))
+    list(chat('a', { ...running, waiting: [asks('one')] }))
+    list(chat('a', { ...running, waiting: [asks('one')], updated: 2 }))
+    expect(said).toEqual(['Needs you: Beans: one'])
+    list(chat('a', running))
+    list(chat('a', helpers))
+    list(chat('a', { ...helpers, waiting: [asks('two')] }))
+    settle()
+    expect(said).toEqual(['Needs you: Beans: one', 'Needs you: Beans: two'])
+  })
 })

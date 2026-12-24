@@ -32,6 +32,23 @@ const subscribe = (listener: () => void) => {
   }
 }
 
+/** How many views of this window follow a list or a conversation. The engine keeps one of each: a
+    view that goes must not end it for another that still shows it (the Helpers tool beside the
+    page of what needs you). */
+const followed = new Map<string, number>()
+
+/** Follows one: asked for each time, which tells it again, and let go with its last view. */
+function follow(key: string, ask: (on: boolean) => void) {
+  followed.set(key, (followed.get(key) ?? 0) + 1)
+  ask(true)
+  return () => {
+    const left = followed.get(key)! - 1
+    if (left > 0) return void followed.set(key, left)
+    followed.delete(key)
+    ask(false)
+  }
+}
+
 /**
  * A chat's helpers, running ones first, newest first in each; kept current while `watch`.
  * `null` until the engine has said, so nothing flashes empty first.
@@ -39,8 +56,7 @@ const subscribe = (listener: () => void) => {
 export function useHelpers(chat: string | null, watch: boolean): readonly ChatHelper[] | null {
   useEffect(() => {
     if (!chat || !watch || !host.engine) return
-    host.send({ type: 'chat.helpers', chat, watch: true })
-    return () => host.send({ type: 'chat.helpers', chat, watch: false })
+    return follow(chat, (watch) => host.send({ type: 'chat.helpers', chat, watch }))
   }, [chat, watch])
   return useSyncExternalStore(subscribe, () =>
     !host.engine || !chat ? NONE : (lists.get(chat) ?? null),
@@ -61,8 +77,7 @@ export function useHelperTalk(
   const as = talkId(chat, item)
   useEffect(() => {
     if (!open || !transcript || !host.engine) return
-    host.send({ type: 'chat.helper', chat, item, as, open: true })
-    return () => host.send({ type: 'chat.helper', chat, item, as, open: false })
+    return follow(as, (open) => host.send({ type: 'chat.helper', chat, item, as, open }))
   }, [chat, item, as, open, transcript])
   return as
 }

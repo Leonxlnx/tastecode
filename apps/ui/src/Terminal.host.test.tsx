@@ -10,6 +10,7 @@ const at = vi.hoisted(() => ({
   build: undefined as number | undefined,
   options: {} as { windowsPty?: { buildNumber?: number } },
   listeners: new Set<(message: HostMessage) => void>(),
+  focused: 0,
 }))
 vi.mock('./host', () => ({
   host: {
@@ -34,7 +35,9 @@ vi.mock('@xterm/xterm', () => ({
     attachCustomKeyEventHandler() {}
     loadAddon() {}
     open() {}
-    focus() {}
+    focus() {
+      at.focused += 1
+    }
     write() {}
     dispose() {}
     onData() {
@@ -67,6 +70,7 @@ const show = () =>
 
 beforeEach(() => {
   at.build = undefined
+  at.focused = 0
   at.listeners.clear()
   Object.defineProperty(document, 'fonts', {
     configurable: true,
@@ -100,4 +104,47 @@ it('tells it later when the host answers only then', async () => {
   } as const
   for (const listener of at.listeners) listener(ready)
   expect(at.options.windowsPty).toEqual({ backend: 'conpty', buildNumber: 26100 })
+})
+
+it('says of a shell that ended whether it ever came up', async () => {
+  const ended = vi.fn()
+  const draw = (id: string) =>
+    act(async () => {
+      createRoot(document.body.appendChild(document.createElement('div'))).render(
+        <Terminal id={id} active onExit={ended} />,
+      )
+    })
+  const hear = (message: HostMessage) => {
+    for (const listener of at.listeners) listener(message)
+  }
+  // Windows sets its terminal up before the shell writes a word.
+  await draw('one')
+  hear({ type: 'pty.data', id: 'one', data: '\x1b[?9001h\x1b[?1004h\x1b[2J\x1b]0;pwsh.exe\x07' })
+  hear({ type: 'pty.exit', id: 'one', code: -1 })
+  expect(ended).toHaveBeenLastCalledWith(-1, true)
+  await draw('two')
+  hear({ type: 'pty.data', id: 'two', data: 'PS E:\\p> exit' })
+  hear({ type: 'pty.exit', id: 'two', code: 0 })
+  expect(ended).toHaveBeenLastCalledWith(0, false)
+  // Nothing written for a while is a shell that waits, not one that never came up.
+  await draw('three')
+  const later = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60_000)
+  hear({ type: 'pty.exit', id: 'three', code: 1 })
+  later.mockRestore()
+  expect(ended).toHaveBeenLastCalledWith(1, false)
+})
+
+it('takes the typing as it comes up, unless it is told to leave it', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  const draw = (active: boolean, takesFocus: boolean) =>
+    act(async () => root.render(<Terminal active={active} takesFocus={takesFocus} />))
+  await draw(true, false)
+  await draw(false, false)
+  await draw(true, false)
+  expect(at.focused).toBe(0)
+  await draw(false, false)
+  await draw(true, true)
+  expect(at.focused).toBe(1)
+  await show()
+  expect(at.focused).toBeGreaterThan(1)
 })

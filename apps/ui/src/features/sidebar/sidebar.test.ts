@@ -63,6 +63,22 @@ describe('listed', () => {
     expect(listed(summary({ id: 'a', lost, unread: true, stopped: true })).status).toBe('stopped')
   })
 
+  it('says a chat needs you while a helper of it asks, at work or at rest', () => {
+    const waiting = [
+      { id: 'helper:h', kind: 'approval' as const, text: 'Beans', helper: 'h', since: 1 },
+    ]
+    const background = { agents: 1, commands: 0, since: 1, busy: true }
+    for (const over of [{ state: 'running' as const }, { background }, { unread: true }]) {
+      const chat = listed(summary({ id: 'a', ...over, waiting }))
+      expect(chat.status).toBe('waiting')
+      // The chat's own state stays what it is: its box and its Stop go by that.
+      expect(chat.state).toBe(over.state ?? 'idle')
+    }
+    // A plan that waits is no question of a helper.
+    const plan = [{ id: 'plan:t', kind: 'plan' as const, text: 'Plan', since: 1 }]
+    expect(listed(summary({ id: 'a', waiting: plan })).status).toBe('idle')
+  })
+
   it('lets a chat at rest be archived and marked, whatever goes on after its turn', () => {
     const offers = (over: Partial<ChatSummary>) => {
       const chat = listed(summary({ id: 'a', archived: false, ...over }))
