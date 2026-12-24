@@ -17,8 +17,10 @@ const root = path.resolve(import.meta.dirname, '../../..')
 
 const SOURCE = /\.[cm]?tsx?$/
 const NOT_SHIPPED = /\.(?:test|test-support|bench|d)\.[cm]?tsx?$/
-const START =
-  /(?<![.\w]|function )(?:promisify\(execFile\)|spawn|spawnSync|exec|execSync|execFile|execFileSync|execFileAsync|fork)\(/g
+const MODULE = `['"](?:node:)?child_process['"]`
+const STARTS = '(?:spawn|exec|execFile)(?:Sync)?|fork'
+/** `promisify(execFile)`, or with the module's own name before it. */
+const PROMISED = `(?:\\w+\\.)?promisify\\(\\s*(?:\\w+\\.)?(?:${STARTS})\\s*,?\\s*\\)`
 
 /** Starts that say nothing about a window: `file: program`, and why that is right. */
 const SHOWN_OR_NOT_WINDOWS = [
@@ -32,6 +34,7 @@ const SHOWN_OR_NOT_WINDOWS = [
   "apps/desktop/src/dmg-update.ts: '/usr/bin/hdiutil'",
   "apps/desktop/src/host/panel.ts: systemProgram('open')",
   "apps/desktop/src/host/panel.ts: systemProgram('xcrun')",
+  "apps/desktop/src/host/sim-input.ts: systemProgram('xcode-select')",
   "apps/desktop/src/host/sim-input.ts: systemProgram('xcrun')",
   'apps/desktop/src/host/sim-input.ts: HELPER',
   'apps/desktop/src/host/tools.ts: shell',
@@ -55,12 +58,35 @@ function upTo(text: string, open: number, comma: boolean): string {
   return text.slice(open + 1)
 }
 
+/** Everything that starts a program in this source, also under a name of its own there. */
+function startsIn(code: string): RegExp {
+  const names = (pattern: string) =>
+    [...code.matchAll(new RegExp(pattern, 'g'))].map((match) => match[1]!)
+  const loaded = `(?:(?:await\\s+)?import|require)\\(\\s*${MODULE}\\s*\\)`
+  const own = [
+    ...names(`\\b(?:const|let|var)\\s+(\\w+)(?:\\s*:[^=;\\n]*)?\\s*=\\s*${PROMISED}(?!\\s*\\()`),
+    // import { spawn as start }, const { spawn: start }
+    ...names(
+      `\\b(?:${STARTS})\\s*(?:\\bas\\b|:)\\s*(\\w+)(?=[^{}]*\\}\\s*(?:from\\s*${MODULE}|=\\s*${loaded}))`,
+    ),
+  ]
+  const modules = [
+    ...names(`\\bimport\\s+(?:\\*\\s*as\\s+)?(\\w+)(?:\\s*,\\s*\\{[^}]*\\})?\\s+from\\s*${MODULE}`),
+    ...names(`\\b(?:const|let|var)\\s+(\\w+)\\s*=\\s*${loaded}`),
+  ]
+  const member = modules.length > 0 ? `|(?:${modules.join('|')})\\.(?:${STARTS})` : ''
+  return new RegExp(
+    `(?<![.\\w]|function )(?:${[PROMISED, STARTS, ...own].join('|')}${member})\\(`,
+    'g',
+  )
+}
+
 /** The program of every start in this source that does not hide its console. */
 function shownStarts(text: string): string[] {
   // A type alone starts nothing.
-  const code = text.replace(/import type [^;]*? from ['"](?:node:)?child_process['"]/g, '')
-  if (!/['"](?:node:)?child_process['"]/.test(code)) return []
-  return [...text.matchAll(START)].flatMap((match) => {
+  const code = text.replace(new RegExp(`import type [^;]*? from ${MODULE}`, 'g'), '')
+  if (!new RegExp(MODULE).test(code)) return []
+  return [...text.matchAll(startsIn(code))].flatMap((match) => {
     const open = match.index + match[0].length - 1
     return upTo(text, open, false).includes('windowsHide: true')
       ? []
@@ -104,6 +130,24 @@ describe('a start of the app itself', () => {
     ])
     expect(shownStarts(source(`spawn(tool, [], { windowsHide: true })`))).toEqual([])
     expect(shownStarts(source(`function spawn(tool: string) {}; /x/.exec(text)`))).toEqual([])
+  })
+
+  it.each([
+    [`import { execFile } from 'node:child_process'\nlet a\nconst go = promisify(execFile)`, 'go'],
+    [
+      `import { execFile } from 'node:child_process'\nconst go: Run = util.promisify(\n  execFile,\n)`,
+      'go',
+    ],
+    [`import { execFile } from 'node:child_process'`, 'promisify(execFile)'],
+    [`import * as cp from 'node:child_process'`, 'cp.spawn'],
+    [`import cp from 'child_process'`, 'cp.execFile'],
+    [`import cp, { fork } from 'node:child_process'`, 'cp.spawnSync'],
+    [`import { fork, spawn as start } from 'node:child_process'`, 'start'],
+    [`const cp = require('node:child_process')`, 'cp.exec'],
+    [`const { spawn: start, fork } = await import('node:child_process')`, 'start'],
+  ])('would be noticed behind %s', (head, start) => {
+    expect(shownStarts(`${head}\nawait ${start}('tool.exe', ['x'])`)).toEqual([`'tool.exe'`])
+    expect(shownStarts(`${head}\n${start}('tool.exe', [], { windowsHide: true })`)).toEqual([])
   })
 })
 
