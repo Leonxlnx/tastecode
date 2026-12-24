@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { commandEnvironment, setCommandEnvironment } from '@harness/proc/cli'
 import { afterEach, describe, expect, it } from 'vitest'
-import { dataFolder } from './data-location.js'
+import { dataFolder } from '@harness/proc/data-folder'
 import {
   agentHistoryHome,
   enterSignedOutStart,

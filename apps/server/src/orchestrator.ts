@@ -22,13 +22,14 @@ import {
   type SwitchedModel,
   type TurnOptions,
 } from './runtime-loader.js'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { isChatFolder } from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import os from 'node:os'
 import path from 'node:path'
+import { checkoutsFolder, dataFolder } from '@harness/proc/data-folder'
 import {
   changedSince,
   changedSinceRestore,
@@ -240,7 +241,6 @@ import {
   isEmptyInboxProjection,
   type InboxProjection,
 } from './inbox-projection.js'
-import { dataFolder } from './data-location.js'
 import {
   filesLeftOut,
   limitTurnDiff,
@@ -563,7 +563,8 @@ function checkpointFolder(entry: { projectPath: string; worktreePath?: string })
  */
 function privateCheckoutPath(worktreePath: string): string {
   const root = canonicalCheckoutRoot(worktreePath)
-  const marker = statSync(path.join(root, '.git'), { throwIfNoEntry: false })
+  // The entry itself: a `.git` that is a link is no worktree's, wherever it leads.
+  const marker = lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })
   return marker?.isFile() ? root : worktreePath
 }
 
@@ -1128,9 +1129,7 @@ export class Orchestrator {
       onLog: (message) => this.#onLog(message),
     })
     this.#onDiskFull = handlers.onDiskFull ?? (() => {})
-    this.#worktreeRoot =
-      handlers.worktreeRoot ??
-      (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
+    this.#worktreeRoot = handlers.worktreeRoot ?? checkoutsFolder()
     this.#attachmentPath = handlers.attachmentPath ?? ((file) => file)
     this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot

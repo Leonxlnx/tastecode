@@ -1,7 +1,9 @@
 import { open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { locateCommand } from './cli.js'
+import { checkoutsFolder } from './data-folder.js'
 import { nativeOnly } from './locate.js'
+import { existsOnThisComputer, type LookedAt, staysOnThisComputer } from './network-links.js'
 
 /**
  * Which settings of an opened repository name a program git would start, and what they are
@@ -16,6 +18,17 @@ import { nativeOnly } from './locate.js'
  * git-lfs and git-crypt write their filter there, and a snapshot without them would store
  * whole binaries or decrypted text. They are kept by name when they are the ones on PATH.
  */
+
+/**
+ * The `.git` of a folder leads to another computer, by a link or by the name in it. It came with
+ * the folder, so nobody chose to go there: such a folder counts as one without a repository.
+ */
+export class RepositoryElsewhere extends Error {
+  constructor() {
+    super('its .git leads to another computer')
+    this.name = 'RepositoryElsewhere'
+  }
+}
 
 /** One setting; `trusted` when it is not the repository's own. */
 export type ConfigEntry = { key: string; value: string; trusted: boolean }
@@ -247,6 +260,14 @@ export function parseScopedConfig(listed: string): ConfigEntry[] {
   return entries
 }
 
+/** Rejects with a `RepositoryElsewhere` when git started in `cwd` would use such a repository. */
+export async function refuseRepositoryElsewhere(
+  cwd: string,
+  gitDir: string | undefined,
+): Promise<void> {
+  await configTexts(cwd, gitDir)
+}
+
 /**
  * The text of every config git could take for `cwd`: each `.git` on the way up, because git
  * goes on past one it cannot use. Included files are not read here.
@@ -257,20 +278,53 @@ async function configTexts(cwd: string, gitDir: string | undefined): Promise<str
     folders.push(at)
     if (path.dirname(at) === at) break
   }
-  const found = await Promise.all([
-    ...folders.map(async (folder) => repositoryTexts(await repositoryFolder(folder))),
-    ...(gitDir
-      ? [repositoryTexts({ path: path.resolve(cwd, gitDir), named: true, doubtful: false })]
-      : []),
-  ])
-  return found.flat()
+  const found = await Promise.all(
+    folders.map((folder) => repositoryFolder(folder).then(repositoryTexts).catch(orElsewhere)),
+  )
+  const away = found.findIndex((texts) => texts instanceof RepositoryElsewhere)
+  // Git looks no further up than the first repository that works.
+  if (away >= 0 && !(await anyWorks(folders.slice(0, away)))) throw new RepositoryElsewhere()
+  const texts = found.flatMap((one) => (one instanceof RepositoryElsewhere ? [] : one))
+  if (gitDir) {
+    const named = path.resolve(cwd, gitDir)
+    texts.push(
+      ...(await repositoryTexts({ path: named, opened: cwd, named: true, doubtful: false })),
+    )
+  }
+  return texts
+}
+
+/** Takes a repository on another computer for an answer; any other failure stays one. */
+function orElsewhere(error: unknown): RepositoryElsewhere {
+  if (error instanceof RepositoryElsewhere) return error
+  throw error
+}
+
+/** Whether git would use the repository of one of these folders, by what it asks of one itself. */
+async function anyWorks(folders: readonly string[]): Promise<boolean> {
+  for (const folder of folders) {
+    const gitDir = await repositoryFolder(folder)
+    if (gitDir === undefined) continue
+    const { shared } = await sharedFolder(gitDir)
+    const head = await readText(path.join(gitDir.path, 'HEAD'), gitDir.opened)
+    if (
+      typeof head === 'string' &&
+      /^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(head) &&
+      ['objects', 'refs'].every((name) =>
+        existsOnThisComputer(path.join(shared.path, name), gitDir.opened),
+      )
+    )
+      return true
+  }
+  return false
 }
 
 /**
  * A repository's folder; `named` when a path written in a file or a variable led there, and
- * `doubtful` when git may take that path for another folder.
+ * `doubtful` when git may take that path for another folder. `opened`: the folder it was found
+ * from, on whose computer it may lie too.
  */
-type GitFolder = { path: string; named: boolean; doubtful: boolean }
+type GitFolder = { path: string; opened: string; named: boolean; doubtful: boolean }
 
 /** Windows drops the dots and spaces that end a name for git, and Node opens it as written. */
 const SHORTENED = /(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)/
@@ -278,34 +332,73 @@ const SHORTENED = /(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)/
 /** Where the `.git` in `folder` keeps the repository: itself, or the folder its file names. */
 async function repositoryFolder(folder: string): Promise<GitFolder | undefined> {
   const dotGit = path.join(folder, '.git')
-  const file = await readText(dotGit, 4096)
+  const file = await readText(dotGit, folder, 4096)
   if (file === undefined) return undefined
-  if (file === null) return { path: dotGit, named: false, doubtful: false }
+  if (file === null) return { path: dotGit, opened: folder, named: false, doubtful: false }
   const named = /^gitdir: ([\s\S]+)/.exec(file)?.[1]
-  return named ? namedFolder(folder, named) : undefined
+  if (!named) return undefined
+  const { name, at } = writtenFolder(folder, named)
+  if (await staysHere(at, folder)) return namedFolder(name, at, folder)
+  const project = await projectOfCheckout(folder)
+  if (project !== undefined && (await staysHere(at, project))) return namedFolder(name, at, project)
+  throw new RepositoryElsewhere()
+}
+
+/**
+ * For a folder in a checkout the app made for a chat, where the repository of its project is. The
+ * user opened that project, which may lie on a network share.
+ */
+async function projectOfCheckout(folder: string): Promise<string | undefined> {
+  const checkouts = await realpath(checkoutsFolder()).catch(() => undefined)
+  if (checkouts === undefined) return undefined
+  const inside = path.relative(checkouts, folder)
+  const [checkout = ''] = inside.split(path.sep)
+  if (checkout === '' || checkout === '..' || path.isAbsolute(inside)) return undefined
+  const file = await readText(path.join(checkouts, checkout, '.git'), checkouts, 4096)
+  const named = /^gitdir: ([\s\S]+)/.exec(file ?? '')?.[1]
+  return named && writtenFolder(path.join(checkouts, checkout), named).at
+}
+
+/** Whether git can look there without asking another computer than that of `opened`. */
+function staysHere(at: string, opened: string, looked?: LookedAt): Promise<boolean> {
+  // What cannot be looked at here cannot lead anywhere either.
+  return staysOnThisComputer(at, opened, looked).catch(() => true)
 }
 
 /**
  * The folder a `.git` file or a `commondir` names, read as git reads it: only line ends at
  * the end are dropped, a NUL ends the name, and links are followed before a `..` after them.
  */
-async function namedFolder(from: string, text: string): Promise<GitFolder> {
+function writtenFolder(from: string, text: string): { name: string; at: string } {
   const name = text.replace(/[\r\n]+$/, '').split('\0')[0]!
-  const folder = path.isAbsolute(name) ? name : `${from}${path.sep}${name}`
+  return { name, at: path.isAbsolute(name) ? name : `${from}${path.sep}${name}` }
+}
+
+async function namedFolder(name: string, at: string, opened: string): Promise<GitFolder> {
   return {
-    path: await realpath(folder).catch(() => folder),
+    path: await realpath(at).catch(() => at),
+    opened,
     named: true,
     doubtful: UNREADABLE.test(name) || (process.platform === 'win32' && SHORTENED.test(name)),
   }
 }
 
+/** Where a repository keeps what its checkouts share: in itself, or in the folder `commondir` names. */
+async function sharedFolder(gitDir: GitFolder, looked?: LookedAt) {
+  const common = await readText(path.join(gitDir.path, 'commondir'), gitDir.opened, 4096, looked)
+  if (typeof common !== 'string') return { common, shared: gitDir }
+  const { name, at } = writtenFolder(gitDir.path, common)
+  if (!(await staysHere(at, gitDir.opened, looked))) throw new RepositoryElsewhere()
+  return { common, shared: await namedFolder(name, at, gitDir.opened) }
+}
+
 async function repositoryTexts(gitDir: GitFolder | undefined): Promise<string[]> {
   if (gitDir === undefined) return []
-  const common = await readText(path.join(gitDir.path, 'commondir'), 4096)
-  const shared = typeof common === 'string' ? await namedFolder(gitDir.path, common) : gitDir
+  const looked: LookedAt = new Map()
+  const { common, shared } = await sharedFolder(gitDir, looked)
   const [config, own] = await Promise.all([
-    readText(path.join(shared.path, 'config')),
-    readText(path.join(gitDir.path, 'config.worktree')),
+    readText(path.join(shared.path, 'config'), gitDir.opened, undefined, looked),
+    readText(path.join(gitDir.path, 'config.worktree'), gitDir.opened, undefined, looked),
   ])
   // Git may find a config behind a written path that leads nowhere here, or to another one.
   const named = gitDir.named || common !== undefined
@@ -319,7 +412,13 @@ async function repositoryTexts(gitDir: GitFolder | undefined): Promise<string[]>
 }
 
 /** A file's text; null for a folder, undefined when there is nothing to read. */
-async function readText(file: string, limit = 4 * 1024 * 1024): Promise<string | null | undefined> {
+async function readText(
+  file: string,
+  opened: string,
+  limit = 4 * 1024 * 1024,
+  looked?: LookedAt,
+): Promise<string | null | undefined> {
+  if (!(await staysHere(file, opened, looked))) throw new RepositoryElsewhere()
   try {
     const handle = await open(file, 'r')
     try {
@@ -362,7 +461,8 @@ async function submoduleEntries(
       const gitDir = '.git'
       const entries = await configEntries(folder, git, gitDir)
       // Without a .gitmodules of its own, a nested submodule is skipped like a clean one.
-      if (all || (await readText(path.join(folder, '.gitmodules'), 1)) !== undefined)
+      const modules = readText(path.join(folder, '.gitmodules'), folder, 1).catch(orElsewhere)
+      if (all || (await modules) !== undefined)
         entries.push(
           ...(await submoduleEntries(
             folder,
@@ -424,7 +524,9 @@ async function submodulesIn(
 async function indexState(cwd: string): Promise<string | undefined> {
   const states: string[] = []
   for (let at = path.resolve(cwd); ; at = path.dirname(at)) {
-    const gitDir = await repositoryFolder(at)
+    // One further up may lead to another computer: git found its repository before it.
+    const gitDir = await repositoryFolder(at).catch(orElsewhere)
+    if (gitDir instanceof RepositoryElsewhere) return states.join('\0') || undefined
     if (gitDir?.doubtful) return undefined
     if (gitDir !== undefined) {
       const index = path.join(gitDir.path, 'index')
