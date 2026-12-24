@@ -9,7 +9,6 @@ import {
   nameOf,
   refreshAgents,
   removeAccount,
-  resets,
   signIn,
   signOut,
   tightest,
@@ -39,6 +38,13 @@ import {
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { setCloseSide, useCloseSide, type CloseSide } from './features/tabs/closeSide'
+import { LimitBar } from './features/usage/LimitBar'
+import {
+  setLimitDisplay,
+  showLimit,
+  useLimitDisplay,
+  type LimitDisplay,
+} from './features/usage/limitDisplay'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
 import {
@@ -93,14 +99,13 @@ const MAC = navigator.userAgent.includes('Mac')
 
 const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
-const HIGH = 80
-
 /** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
     point of the line; the name gives way instead), so it is said short, as the sidebar's
     limit card says it ("Back 6:19 PM"), and in full on hover (`title`). */
 export function standingText(
   account: AgentAccount,
   now: number,
+  display: LimitDisplay = 'used',
 ): { text: string; title?: string; high?: boolean; whole?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
@@ -119,7 +124,8 @@ export function standingText(
   }
   const limit = tightest(account)
   if (!limit) return { text: 'Signed in' }
-  return { text: `${limit.percent}% · ${limit.label}`, high: limit.percent >= HIGH }
+  const { text, high } = showLimit(limit, display)
+  return { text: `${text} · ${limit.label}`, high }
 }
 
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
@@ -134,7 +140,8 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const editing = useRef(false)
   useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
-  const state = standingText(account, now)
+  const display = useLimitDisplay()
+  const state = standingText(account, now, display)
   const name = nameOf(agent, account)
   const canRename = agent.can?.accounts === true
   const startRename = () => {
@@ -261,27 +268,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
             {account.limits.map((limit) => (
-              <div
-                key={limit.id}
-                className="yl-limit"
-                data-high={limit.percent >= HIGH ? '' : undefined}
-              >
-                <div className="yl-limit__top">
-                  <span>{limit.label}</span>
-                  <span className="yl-limit__value">{limit.percent}%</span>
-                </div>
-                <span
-                  className="yl-limit__track"
-                  role="progressbar"
-                  aria-label={`${name}, ${limit.label}`}
-                  aria-valuenow={limit.percent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
-                </span>
-                <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
-              </div>
+              <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
             ))}
             {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
               <p className="yl-set__note">
@@ -572,6 +559,7 @@ const WHILE: { id: WhileWorking; label: string; detail: string }[] = [
 
 function General() {
   const [level, setLevel] = useState(notifyLevel)
+  const display = useLimitDisplay()
   const closeSide = useCloseSide()
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
@@ -651,6 +639,27 @@ function General() {
           Nothing came? Allow {PRODUCT_NAME}’s notifications in System Settings, Notifications.
         </p>
       )}
+      <Heading title="Usage" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <div className="f-usage-limits">
+            <span className="yl-set__words">
+              <span className="yl-set__label">Plan limits</span>
+              <span className="yl-set__about">Applies to all accounts on this device.</span>
+            </span>
+            <Segments<LimitDisplay>
+              label="Plan limits"
+              value={display}
+              onChange={setLimitDisplay}
+              options={[
+                { id: 'used', label: 'Used' },
+                { id: 'remaining', label: 'Remaining' },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+
       <ArchiveSetting />
 
       <Heading title="Chat" />

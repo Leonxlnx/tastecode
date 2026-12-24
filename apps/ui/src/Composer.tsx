@@ -52,6 +52,7 @@ import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useHeldSend } from './features/composer/held'
 import { useServerStartFailure } from './features/sidebar/server-start'
+import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
@@ -355,6 +356,7 @@ export function Composer({
   const modelButton = useRef<HTMLButtonElement>(null)
   // The agents' models arrive from the agents service: read again when they change.
   const roster = useAgents()
+  const limitDisplay = useLimitDisplay()
   const { agents } = roster
   const starting = useMemo(() => startModel(roster), [roster])
   const model = chosenModel ?? starting
@@ -1759,7 +1761,7 @@ export function Composer({
                 },
               ]),
           ...accounts.map((one) => {
-            const peak = tightest(one)?.percent
+            const limit = tightest(one)
             return {
               id: one.id,
               icon: (
@@ -1774,8 +1776,9 @@ export function Composer({
               ),
               label: accountName(one.id),
               detail:
-                [one.plan, peak !== undefined ? `${peak}% used` : ''].filter(Boolean).join(' · ') ||
-                'Signed in',
+                [one.plan, limit && showLimit(limit, limitDisplay).text]
+                  .filter(Boolean)
+                  .join(' · ') || 'Signed in',
             }
           }),
         ]}

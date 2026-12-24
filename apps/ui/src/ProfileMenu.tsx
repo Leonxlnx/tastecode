@@ -34,7 +34,6 @@ import {
   chooseAccount,
   logoFor,
   readLimits,
-  resets,
   shortNameOf,
   tightest,
   useAgents,
@@ -50,12 +49,13 @@ import { Tip } from './Tip'
 import { light } from './menu'
 import { toneOf } from './logo-tones'
 import { profilePick, profileRows } from './features/entries'
+import { LimitBar } from './features/usage/LimitBar'
+import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 
 const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
-const HIGH = 80
 /** Before an account's key: the row that puts new chats on it. */
 const USE = 'use:'
 /** "Ctrl /" is wider than "⌘/", so the Windows and Linux menu is a little wider to fit the row. */
@@ -90,6 +90,7 @@ export function ProfileMenu({
   const id = useId()
   const me = useMe()
   const { agents } = useAgents()
+  const display = useLimitDisplay()
   const now = useNow()
   const usage = agents.flatMap((agent) => {
     const signedIn = agent.accounts.filter((account) => account.signedIn)
@@ -326,8 +327,11 @@ export function ProfileMenu({
           </div>
         </div>
 
-        <div className="yl-dd__heading" role="presentation">
+        <div className="yl-dd__heading f-usage-heading" role="presentation">
           Usage
+          {usage.some(({ account }) => account.limits.length > 0) && (
+            <span>{display === 'remaining' ? 'Remaining' : 'Used'}</span>
+          )}
         </div>
 
         {usage.length === 0 && (
@@ -350,7 +354,8 @@ export function ProfileMenu({
           </div>
         )}
         {usage.map(({ key, agent, account, name }) => {
-          const peak = tightest(account)?.percent
+          const limit = tightest(account)
+          const peak = limit && showLimit(limit, display)
           // An agent that reports no plan limits has nothing to open.
           const opens = agent.can?.limits !== false
           const use = `${USE}${key}`
@@ -369,9 +374,13 @@ export function ProfileMenu({
                     )}
                   {account.plan && <span className="yl-dd__plan">{account.plan}</span>}
                 </span>
-                {peak !== undefined && (
-                  <span className="yl-dd__end" data-high={peak >= HIGH ? '' : undefined}>
-                    {peak}%
+                {peak && (
+                  <span
+                    className="yl-dd__end"
+                    data-high={peak.high ? '' : undefined}
+                    title={peak.text}
+                  >
+                    {peak.percent}%<span className="yl-sr"> {display}</span>
                   </span>
                 )}
               </>,
@@ -382,27 +391,13 @@ export function ProfileMenu({
                 key,
                 <div className="yl-usage">
                   {account.limits.map((limit) => (
-                    <div
+                    <LimitBar
                       key={limit.id}
-                      className="yl-limit"
-                      data-high={limit.percent >= HIGH ? '' : undefined}
-                    >
-                      <div className="yl-limit__top">
-                        <span>{limit.label}</span>
-                        <span className="yl-limit__value">{limit.percent}%</span>
-                      </div>
-                      <span
-                        className="yl-limit__track"
-                        role="progressbar"
-                        aria-label={`${name}, ${limit.label}`}
-                        aria-valuenow={limit.percent}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                      >
-                        <span className="yl-limit__fill" style={{ width: `${limit.percent}%` }} />
-                      </span>
-                      <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
-                    </div>
+                      name={name}
+                      limit={limit}
+                      display={display}
+                      now={now}
+                    />
                   ))}
                   {account.limits.length === 0 && (
                     <div className="yl-limit__resets">
