@@ -356,10 +356,11 @@ type LiveRun = {
   inputs: Set<string>
   /** The parent's turn ended while it ran. */
   background: boolean
-  /** Time it worked before the user reopened it; the wait between turns is not work. */
+  /** Time it worked before its current stretch of work. */
   priorMs: number
-  /** When its current stretch of work began: its start, or the turn that reopened it. */
-  spanStart: number
+  /** When that stretch began. None while it waits: for the user's yes, for room, or once it has
+      finished for more to do. That is no work. */
+  spanStart?: number | undefined
   sentAt: number
   timer?: ReturnType<typeof setTimeout> | undefined
   /** Stop was asked before the child chat existed. */
@@ -1156,6 +1157,7 @@ export class SubagentBroker implements AgentToolsBroker {
     const now = this.#mayRun(live)
     live.next = now ? undefined : next
     if (now) this.#startsNow(live, next)
+    else this.#stopsClock(live, this.#now())
     this.#changed(live)
     if (now) this.#step(live, next)
     else this.#lookAgain()
@@ -1167,10 +1169,22 @@ export class SubagentBroker implements AgentToolsBroker {
    */
   #startsNow(live: LiveRun, next: NextStep): void {
     const at = this.#now()
-    if (next.kind !== 'launch' || at === live.run.createdAt) return
-    live.spanStart = at
+    live.spanStart ??= at
+    if (next.kind === 'launch') this.#dates(live, at)
+  }
+
+  /** When its row says that it began. */
+  #dates(live: LiveRun, at: number): void {
+    if (at === live.run.createdAt) return
     live.run.createdAt = at
     this.#runs.update(live.run.itemId, { createdAt: at })
+  }
+
+  /** It finished, or its next step has to wait: until that begins, no time counts as its work. */
+  #stopsClock(live: LiveRun, at: number): void {
+    if (live.spanStart === undefined) return
+    live.priorMs += Math.max(0, at - live.spanStart)
+    live.spanStart = undefined
   }
 
   #step(live: LiveRun, next: NextStep): void {
@@ -1284,7 +1298,6 @@ export class SubagentBroker implements AgentToolsBroker {
         live.background = true
         live.tools = run.snapshot.toolUses ?? 0
         live.tokens = run.snapshot.tokens ?? 0
-        live.spanStart = this.#now()
         run.restarts = (run.restarts ?? 0) + 1
         this.#runs.update(run.itemId, { restarts: run.restarts })
         if (run.threadId !== undefined) this.#byChild.set(run.threadId, live)
@@ -1309,6 +1322,7 @@ export class SubagentBroker implements AgentToolsBroker {
         this.#begin(live, { kind: 'launch', spec })
       } else if (this.#openOf(run.threadId).length > 0) {
         live.held = { state: 'completed' }
+        live.spanStart = this.#now()
         this.#flush(live)
       } else this.#begin(live, { kind: 'prompt', text: AFTER_RESTART })
     }
@@ -1524,6 +1538,7 @@ export class SubagentBroker implements AgentToolsBroker {
     const live = this.#resume(stored, shorten(prompt, FOLLOW_UP_CHARACTERS))
     // The parent did not start this turn; it carries on beside the parent's work.
     live.background = true
+    live.spanStart = this.#now()
     this.#flush(live)
     return live
   }
@@ -1538,13 +1553,10 @@ export class SubagentBroker implements AgentToolsBroker {
       live.tools = stored.snapshot.toolUses ?? 0
       live.tokens = stored.snapshot.tokens ?? 0
       live.branch = stored.snapshot.branch
-      // Its row kept the time it worked; the whole of it ended when it finished.
+      // Its row kept the time it worked.
       live.priorMs = stored.snapshot.durationMs ?? 0
-      live.spanStart = stored.finishedAt ?? stored.createdAt
     }
     const { run } = live
-    live.priorMs = this.#workedMs(run) ?? live.priorMs
-    live.spanStart = this.#now()
     run.state = 'running'
     delete run.finishedAt
     delete run.deliveredAt
@@ -1573,7 +1585,6 @@ export class SubagentBroker implements AgentToolsBroker {
       inputs: new Set(),
       background: false,
       priorMs: 0,
-      spanStart: run.createdAt,
       sentAt: 0,
       stopRequested: false,
       messages: [],
@@ -1849,6 +1860,9 @@ export class SubagentBroker implements AgentToolsBroker {
     live.next = undefined
     live.held = undefined
     const at = this.#now()
+    // Declined, or stopped while it waited to start: it never began, and it ended just now.
+    if (live.spanStart === undefined && live.run.threadId === undefined) this.#dates(live, at)
+    this.#stopsClock(live, at)
     live.run.state = state
     live.run.finishedAt = at
     live.approvals.clear()
@@ -2015,12 +2029,12 @@ export class SubagentBroker implements AgentToolsBroker {
 
   /**
    * How long a finished run worked: its stretches of work, without the time it
-   * waited between them for the user's follow-up.
+   * waited before and between them, for the user or for room.
    */
   #workedMs(run: StoredSubagentRun): number | undefined {
     if (run.finishedAt === undefined) return undefined
     const live = this.#live.get(run.itemId)
-    if (live) return live.priorMs + Math.max(0, run.finishedAt - live.spanStart)
+    if (live) return live.priorMs
     return run.snapshot.durationMs ?? Math.max(0, run.finishedAt - run.createdAt)
   }
 

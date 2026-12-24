@@ -1045,6 +1045,64 @@ describe('a sub-agent the user prompts from its own chat', () => {
     })
   })
 
+  it('says that one which never began worked no time, however long it waited', async () => {
+    const f = fixture({ slots: 1 })
+    f.state.parent = { ...f.state.parent, approval: 'ask' }
+    const never = { state: 'interrupted', durationMs: 0 }
+    // Declined after more than three minutes.
+    await start(f.broker)
+    const asked = f.approvals()[0] as Extract<DomainEvent, { type: 'approval.requested' }>
+    f.tick(218_000)
+    f.broker.answer('parent', asked.request.id, 'deny')
+    // It ended just now, which is counted from its start and the time it worked.
+    expect(f.lastRow()).toMatchObject({ createdAt: 219_000, subagent: never })
+    await expect(waitOnce(f)).resolves.toMatchObject({ agents: [{ duration_seconds: 0 }] })
+
+    // Stopped with the question still open, and while it waited for a place.
+    await start(f.broker)
+    f.tick(10_000)
+    await f.broker.stop(caller, { agent_id: 'a2' })
+    expect(f.lastRow()).toMatchObject({ createdAt: 229_000, subagent: never })
+    f.state.parent = { ...f.state.parent, approval: 'auto' }
+    await start(f.broker)
+    await start(f.broker)
+    await settle()
+    f.tick(10_000)
+    await f.broker.stop(caller, { agent_id: 'a4' })
+    expect(f.lastRow()).toMatchObject({ createdAt: 239_000, subagent: { id: 'a4', ...never } })
+    expect(f.broker.list('parent')[0]).toMatchObject({ createdAt: 239_000, subagent: never })
+  })
+
+  it('counts no time in which its next turn waited for a free place', async () => {
+    const f = fixture({ slots: 1 })
+    const first = () => f.rows().findLast((row) => row.subagent?.id === 'a1')
+    await start(f.broker)
+    await settle()
+    f.tick(4_000)
+    completeChild(f)
+    await start(f.broker, 'Check the docs.')
+    await settle()
+    await expect(
+      f.broker.message(caller, { agent_id: 'a1', message: 'Now fix it.' }),
+    ).resolves.toMatchObject({ status: 'queued' })
+    // Five minutes in the queue, then two seconds of work.
+    f.tick(300_000)
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    startChildTurn(f)
+    f.tick(2_000)
+    completeChild(f, 'child-turn-2')
+    expect(first()).toMatchObject({ createdAt: 1_000, subagent: { durationMs: 6_000 } })
+
+    // Stopped before it got a place, it worked no longer than before.
+    await start(f.broker, 'Check the links.')
+    await settle()
+    await f.broker.message(caller, { agent_id: 'a1', message: 'Once more.' })
+    f.tick(300_000)
+    await f.broker.stop(caller, { agent_id: 'a1' })
+    expect(first()).toMatchObject({ subagent: { state: 'interrupted', durationMs: 6_000 } })
+  })
+
   it('counts the time it worked, not the wait for the user’s follow-up, also after a restart', async () => {
     const f = fixture()
     await start(f.broker)
