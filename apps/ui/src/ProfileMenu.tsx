@@ -30,8 +30,18 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { chooseAccount, logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
+import {
+  chooseAccount,
+  logoFor,
+  readLimits,
+  resets,
+  shortNameOf,
+  tightest,
+  useAgents,
+  useNow,
+} from './agents'
 import { openLink } from './chat/store'
+import { accountUnread } from './engine/agents/limits'
 import { HELP_LINKS, helpLinkOf } from './help'
 import { faceOf, shownName, useMe } from './me'
 import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './icons'
@@ -89,7 +99,7 @@ export function ProfileMenu({
         key: `${agent.id}:${account.id}`,
         agent,
         account,
-        name: signedIn.length > 1 ? nameOf(agent, account).replace(/@.*$/, '') : agent.name,
+        name: signedIn.length > 1 ? shortNameOf(agent, account) : agent.name,
       }))
   })
   const [shown, setShown] = useState(open)
@@ -166,8 +176,12 @@ export function ProfileMenu({
       .filter((row) => !row.closest('.yl-acc:not([data-open])'))
       .map((row) => row.dataset['row'] ?? '')
 
-  const toggle = (key: string, to?: boolean) =>
-    setExpanded((all) => ({ ...all, [key]: to ?? !all[key] }))
+  const toggle = (key: string, to = !expanded[key]) => {
+    setExpanded((all) => ({ ...all, [key]: to }))
+    // A row that opens shows its account's limits, so those not read yet are read now.
+    const row = to && !expanded[key] ? usage.find((one) => one.key === key) : undefined
+    if (row && accountUnread(row.agent, row.account)) readLimits(row.agent.id, row.account.id)
+  }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const keys = reachable()

@@ -27,6 +27,7 @@ import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
   askFind,
+  leaveChatsAhead,
   leaveCrashedChat,
   onNotified,
   searchMessages,
@@ -119,6 +120,7 @@ import {
   type PanelState,
   type TabId,
 } from '../RightPanel'
+import { askToClose, paneKey } from '../panel/leave'
 import { useFolder } from '../panel/parts'
 import { askRun, useScripts } from '../panel/scripts'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
@@ -142,7 +144,7 @@ import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
 import { homeLeaves } from '../features/home/flight'
 import { Home } from '../features/home/Home'
-import { useEditing, usePageCovered } from '../features/themes/editor'
+import { editorView, resumeEditor, useEditing, usePageCovered } from '../features/themes/editor'
 import { LeavingTheme } from '../features/themes/LeavingTheme'
 import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
@@ -157,6 +159,9 @@ const easePanelOut = bezier(0.5, 0, 0.75, 0.6)
 const PANEL_IN_MS = 480
 const PANEL_OUT_MS = 300
 const WIDE_MS = 520
+/** The least a chat can be used at beside the right panel at its narrowest; under it the panel
+    covers the chat. */
+const LEAST_CHAT_WIDTH = 300
 
 const PEEK_INSET = 8
 const PEEK_HIDE = PEEK_INSET + 32
@@ -248,9 +253,16 @@ export function NewDesign() {
   const hovering = useRef(false)
   const peekTimer = useRef<number | undefined>(undefined)
   const [panelWidth, setPanelWidth] = useState(() => loadPanel().width)
+  // The panel as the tab keeps it, and as it is shown: with no room for a chat beside it (a small
+  // or zoomed window) it covers the chat, as Hide chat does, and gives it back when there is room.
+  const kept = pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT
+  const [cramped, setCramped] = useState(false)
+  // A theme is edited: its editor takes room at the window's right edge (`--yl-side`).
+  const editing = useEditing()
   const panel: PanelState = {
-    ...(pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT),
+    ...kept,
     width: panelWidth,
+    wide: kept.open && (kept.wide || cramped),
   }
   const [panelShown, setPanelShown] = useState(panel.open)
   const [wideShown, setWideShown] = useState(panel.open && panel.wide)
@@ -259,13 +271,15 @@ export function NewDesign() {
   const keepPanel = ({ width, ...change }: Partial<PanelState>) => {
     if (width !== undefined) {
       setPanelWidth(width)
-      savePanel({ ...panel, width })
+      savePanel({ ...panel, wide: kept.wide, width })
     }
     if (Object.keys(change).length) setPages((was) => withPanel(was, was.on, change))
   }
 
   const setWide = (wide: boolean) => {
     if (!panel.open || wide === panel.wide) return
+    // No room for both: the chat shown means the panel put away.
+    if (!wide && cramped) return setPanelOpen(false)
     keepPanel({ wide })
     const root = shell.current
     const column = panelColumn.current
@@ -294,8 +308,10 @@ export function NewDesign() {
   }
 
   const [panelFor, setPanelFor] = useState(pages.on)
-  if (panelFor !== pages.on) {
+  const [crampedFor, setCrampedFor] = useState(cramped)
+  if (panelFor !== pages.on || crampedFor !== cramped) {
     setPanelFor(pages.on)
+    setCrampedFor(cramped)
     setPanelShown(panel.open)
     setWideShown(panel.open && panel.wide)
   }
@@ -307,11 +323,21 @@ export function NewDesign() {
     root?.style.removeProperty('--yl-main-now')
     const slide = panelColumn.current?.firstElementChild as HTMLElement | null | undefined
     slide?.style.removeProperty('width')
-  }, [pages.on])
+  }, [pages.on, cramped])
 
   const cssPx = (name: string, fallback: number) =>
     parseFloat(getComputedStyle(shell.current!).getPropertyValue(name)) || fallback
   const railWidth = () => cssPx('--nd-rail-w', 240)
+  useLayoutEffect(() => {
+    const look = () =>
+      setCramped(
+        window.innerWidth - (railOpen ? railWidth() : 0) - cssPx('--yl-side', 0) - PANEL_WIDTH.min <
+          LEAST_CHAT_WIDTH,
+      )
+    look()
+    window.addEventListener('resize', look)
+    return () => window.removeEventListener('resize', look)
+  }, [railOpen, editing])
 
   const setRail = (open: boolean) => {
     window.clearTimeout(peekTimer.current)
@@ -460,7 +486,10 @@ export function NewDesign() {
   useEffect(() => {
     if (!peek) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !peekBusy()) hidePeek()
+      if (e.key !== 'Escape' || peekBusy()) return
+      // Spent on the sidebar: it stops no agent (ChatView).
+      e.preventDefault()
+      hidePeek()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -490,7 +519,7 @@ export function NewDesign() {
   // the chat hidden the right panel lies over it, and it looked as if nothing had happened.
   const show = (change: (was: Pages) => Pages) => {
     if (panel.open && panel.wide && change(pages).on === pages.on) setWide(false)
-    setPages((was) => inView(change(was)))
+    setPages((was) => inView(change(was), cramped))
   }
 
   const go = (page: string) => {
@@ -593,7 +622,7 @@ export function NewDesign() {
   const openSettings = (section?: SettingsSection) => {
     if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
     if (active === 'settings') return
-    if (panel.open && panel.wide) setWide(false)
+    if (kept.open && kept.wide) setWide(false)
     settingsOpener.current = document.activeElement
     setBefore(pages.on)
     inTab('settings', true)
@@ -609,14 +638,15 @@ export function NewDesign() {
   })
   // A theme that is edited (features/themes/ThemeEditor.tsx) stands beside the page it is seen on: New
   // chat, which has its wallpaper. From there the person goes wherever they want to look.
-  const editing = useEditing()
   const covered = usePageCovered()
   const wasEditing = useRef(editing)
   useEffect(() => {
     if (editing === wasEditing.current) return
     wasEditing.current = editing
-    if (editing) go('new-chat')
+    if (editing && !editorView()?.resumed) go('new-chat')
   })
+  // Changes of a theme the app quit with: the editor is there again, beside the page that is up.
+  useEffect(() => void resumeEditor(), [])
   const askAgent = (words: string, frames = 12): void => {
     go('new-chat')
     requestAnimationFrame(() => {
@@ -627,7 +657,7 @@ export function NewDesign() {
   }
   const openProfile = () => {
     if (active === 'profile') return
-    if (panel.open && panel.wide) setWide(false)
+    if (kept.open && kept.wide) setWide(false)
     setBefore(pages.on)
     inTab('profile', true)
   }
@@ -647,6 +677,15 @@ export function NewDesign() {
     if (open) setPanelShown(true)
     const slide = column.firstElementChild as HTMLElement | null
     if (slide) slide.style.width = ''
+    // Over the chat, where there is no room beside it: as wide as all that is left of the window.
+    const over = open && cramped
+    if (over && slide) {
+      const rest =
+        window.innerWidth -
+        (rail.current?.getBoundingClientRect().width ?? 0) -
+        cssPx('--yl-side', 0)
+      slide.style.width = `${rest - (railOpen ? 0 : cssPx('--nd-card-inset', 8))}px`
+    }
     const full = slide?.getBoundingClientRect().width ?? 0
     const from = column.getBoundingClientRect().width
     const to = open ? full : 0
@@ -660,6 +699,7 @@ export function NewDesign() {
       panelSliding.current = null
       root.style.removeProperty('--yl-panel-now')
       if (slide) slide.style.width = ''
+      if (over) flushSync(() => setWideShown(true))
       if (!open) setPanelShown(false)
     }
     frame(from)
@@ -677,7 +717,7 @@ export function NewDesign() {
 
   // A new tab: New chat (its key, the strip's +), or another kind the palette offers.
   const newTab = (page = 'new-chat') => {
-    if (panel.open && panel.wide) setWide(false)
+    if (kept.open && kept.wide) setWide(false)
     setPages((was) => openTab(was, page))
     if (page === 'new-chat') focusBox()
     else if (page === 'browser') focusAddress()
@@ -689,7 +729,7 @@ export function NewDesign() {
   useEffect(() => {
     openAsked.current = ({ page, state }) => {
       if (!kindOf(page)) return
-      if (panel.open && panel.wide) setWide(false)
+      if (kept.open && kept.wide) setWide(false)
       setPages((was) => openTab(was, page, false, state))
     }
   })
@@ -708,17 +748,25 @@ export function NewDesign() {
     if (tab !== panel.pane) keepPanel({ pane: tab })
   }
 
-  const openTool = (tool: PaneId, another = false) => {
-    const pane = tabForTool(panel.tabs, tool, another)
+  const openTool = (tool: PaneId, another = false, tab?: TabId) => {
+    const pane = tab ?? tabForTool(panel.tabs, tool, another)
     const tabs = panel.tabs.includes(pane) ? panel.tabs : [...panel.tabs, pane]
     if (panel.open) keepPanel({ tabs, pane })
     else setPanelOpen(true, { tabs, pane })
   }
 
   const closeTool = (tab: TabId) => {
-    const at = panel.tabs.indexOf(tab)
-    const tabs = panel.tabs.filter((one) => one !== tab)
-    keepPanel({ tabs, pane: panel.pane === tab ? (tabs[at] ?? tabs[at - 1] ?? null) : panel.pane })
+    const { on } = pages
+    const close = () =>
+      setPages((was) => {
+        const had = was.tabs.find((one) => one.id === on)?.panel ?? SHUT
+        const at = had.tabs.indexOf(tab)
+        const tabs = had.tabs.filter((one) => one !== tab)
+        const pane = had.pane === tab ? (tabs[at] ?? tabs[at - 1] ?? null) : had.pane
+        return withPanel(was, on, { tabs, pane })
+      })
+    if (askToClose(paneKey(on, tab), close)) showPane(tab)
+    else close()
   }
 
   const toolKey = (tool: PaneId) => {
@@ -951,6 +999,30 @@ export function NewDesign() {
     ]
   }
 
+  // Where the user was last: what had the focus can go (a page that closed itself, a bar that
+  // folded away), and the keys still mean the panel then.
+  const lastInPanel = useRef(false)
+  // The panel is each tab's own: another tab's tools stay mounted in it, inert, and one of them
+  // can still hold the focus right after the switch.
+  const shownFocus = () => {
+    const at = document.activeElement
+    return !at || at === document.body || at.closest('[inert]') ? null : at
+  }
+  useEffect(() => {
+    const note = (e: Event) => {
+      lastInPanel.current = panelColumn.current?.contains(e.target as Node) ?? false
+    }
+    document.addEventListener('focusin', note)
+    document.addEventListener('pointerdown', note, true)
+    return () => {
+      document.removeEventListener('focusin', note)
+      document.removeEventListener('pointerdown', note, true)
+    }
+  }, [])
+  useEffect(() => {
+    lastInPanel.current = panelColumn.current?.contains(shownFocus()) ?? false
+  }, [pages.on])
+
   // The keys below also work while a Browser page has the focus.
   useEffect(() => windowKeysFromPages(windowChords()), [])
 
@@ -988,7 +1060,8 @@ export function NewDesign() {
             e.preventDefault()
             return
           }
-          const inPanel = panelColumn.current?.contains(document.activeElement)
+          const at = shownFocus()
+          const inPanel = at ? panelColumn.current?.contains(at) : lastInPanel.current
           if (panel.open && panel.pane && (inPanel || chatHidden)) {
             e.preventDefault()
             closeTool(panel.pane)
@@ -1123,7 +1196,10 @@ export function NewDesign() {
 
   // The app kept crashing with a chat up: it started without it, and says so.
   useEffect(() => {
-    if (leftChatOut()) sayNotice(CHAT_LEFT_OUT)
+    const left = leftChatOut()
+    if (!left) return
+    leaveCrashedChat(left)
+    sayNotice(CHAT_LEFT_OUT)
   }, [])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
@@ -1135,6 +1211,7 @@ export function NewDesign() {
   useEffect(
     () =>
       shellBridge()?.onCrashedRepeatedly?.(() => {
+        leaveChatsAhead()
         const left = chatOf(pageOn(pages))
         if (!left) return
         flushSync(() => {
@@ -1229,7 +1306,12 @@ export function NewDesign() {
           <ChatList
             selected={chat}
             folderOver={folderDrop.over}
-            onSelect={(id, another) => (another ? inTab(`chat:${id}`) : go(`chat:${id}`))}
+            onSelect={(id, another) => {
+              if (another) inTab(`chat:${id}`)
+              else go(`chat:${id}`)
+              // Into its box, as from the palette: typing, Escape and Ctrl+F are the chat's.
+              focusShown(shownChatBox)
+            }}
             onNewChat={(project, another) => {
               void chooseProject(project)
               if (another) inTab('new-chat')
@@ -1269,7 +1351,7 @@ export function NewDesign() {
               className="nd-body yl-page"
               data-page={kind?.dataPage}
               data-on={on || undefined}
-              data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
+              data-panel-open={(tab.panel?.open && !tab.panel.wide && !cramped) || undefined}
               inert={!on}
             >
               {tab.page === 'new-chat' && editing && (
@@ -1347,7 +1429,7 @@ export function NewDesign() {
               {kind?.id === 'terminal' && (
                 <section className="yl-pane yl-tabpane" data-on="" aria-label="Terminal">
                   <Suspense fallback={null}>
-                    <TerminalPane active={on && !(panel.open && panel.wide)} />
+                    <TerminalPane active={on && !(panel.open && panel.wide)} chat={null} />
                   </Suspense>
                 </section>
               )}
@@ -1371,6 +1453,7 @@ export function NewDesign() {
               {tab.page === 'pull-requests' && (
                 <Suspense fallback={null}>
                   <PullRequests
+                    active={on && !(panel.open && panel.wide)}
                     onChat={(sent) => turn(`chat:${sent}`)}
                     onSettings={() => openSettings('github')}
                   />
@@ -1424,6 +1507,7 @@ export function NewDesign() {
       <RightPanel
         ref={panelColumn}
         owner={pages.on}
+        chat={chat}
         held={pages.tabs.map((tab) => ({ owner: tab.id, tabs: tab.panel?.tabs ?? [] }))}
         open={panel.open}
         shown={panelShown}

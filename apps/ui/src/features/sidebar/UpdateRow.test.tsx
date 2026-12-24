@@ -133,6 +133,24 @@ describe('the update row at the sidebar foot', () => {
     expect(row()!.disabled).toBe(false)
   })
 
+  it('speaks of one chat when one runs, and of several when they do', async () => {
+    await push(READY)
+    act(() => updates.reportRunningChats(1))
+    await act(async () => row()!.click())
+    await settle()
+    expect(menuText()).toContain('Update when it finishes')
+    expect(menuText()).toContain('Installs by itself once 1 chat ends')
+    expect(menuText()).toContain('Its turn ends now and Syntax restarts.')
+    act(() => updates.cancelInstall())
+    await settle()
+
+    act(() => updates.reportRunningChats(2))
+    await act(async () => row()!.click())
+    await settle()
+    expect(menuText()).toContain('Update when they finish')
+    expect(menuText()).toContain('Their turns end now and Syntax restarts.')
+  })
+
   it('says why it failed, and retries', async () => {
     await push({
       status: 'error',

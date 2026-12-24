@@ -3,7 +3,7 @@
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
 import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
-import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
+import type { ChatDraftMessage, ChatDraftSentMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
@@ -33,7 +33,7 @@ import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extr
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
-import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { ChangesClientMessage, ChangesExtras, PatchExtras } from './changes-extra'
 import type { PromptsClientMessage, PromptsHostMessage } from './prompts-extra'
 import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
@@ -89,8 +89,18 @@ export type ClientMessage =
   | { type: 'git.read'; id: string; path: string }
   | { type: 'fs.list'; id: string; path: string }
   | { type: 'fs.files'; id: string; path: string }
-  | { type: 'fs.read'; id: string; path: string }
-  | { type: 'fs.write'; id: string; path: string; text: string; mtime?: number }
+  /** `since`: the `mtime` of the file the window has; the answer is `unchanged`, with no text,
+      while the file still has it. */
+  | { type: 'fs.read'; id: string; path: string; since?: number }
+  | {
+      type: 'fs.write'
+      id: string
+      path: string
+      text: string
+      mtime?: number
+      /** As `fs.file` gave it: the text is written back in the encoding it was read in. */
+      encoding?: 'windows-1252'
+    }
   | { type: 'fs.create'; id: string; path: string; dir: boolean }
   | { type: 'fs.rename'; id: string; from: string; to: string }
   | { type: 'fs.copy'; id: string; from: string; to: string }
@@ -107,6 +117,8 @@ export type ClientMessage =
   | { type: 'sim.input'; udid: string; input: SimInput }
   | { type: 'agents.watch' }
   | { type: 'agents.refresh'; now?: boolean }
+  /** Reads one account's plan limits: a view that shows them has none yet. */
+  | { type: 'agents.readLimits'; agent: AgentId; account: string }
   | { type: 'agents.add'; agent: AgentId }
   | { type: 'agents.remove'; agent: AgentId; account: string }
   | { type: 'agents.use'; agent: AgentId; account: string }
@@ -223,8 +235,7 @@ export type ClientMessage =
       name: string
       description: string
     }
-  | { type: 'prs.list'; folders: string[] }
-  | { type: 'prs.checkout'; id: string; cwd: string; repo: string; number: number }
+  | { type: 'prs.list'; id: string; folders: string[] }
   | { type: 'prs.detail'; id: string; repo: string; number: number }
   | { type: 'github.status' }
   | { type: 'github.signin' }
@@ -270,7 +281,8 @@ export type ClientMessage =
   | ParallelClientMessage
 
 export type HostMessage =
-  | { type: 'ready'; platform: string; shell: string }
+  /** `windowsBuild`: the build of Windows, which a terminal's screen has to know. */
+  | { type: 'ready'; platform: string; shell: string; windowsBuild?: number }
   | { type: 'pty.data'; id: string; data: string }
   | { type: 'pty.exit'; id: string; code: number }
   | {
@@ -288,12 +300,18 @@ export type HostMessage =
       id: string
       path: string
       kind: 'text' | 'image' | 'binary' | 'missing'
+      /** With `missing`, for a file that is there but could not be read: another program holds
+          it, this user may not read it, or the disk gave an error. */
+      why?: 'locked' | 'denied' | 'failed'
+      unchanged?: true
       size: number
       text?: string
       truncated?: boolean
       data?: Uint8Array
       mime?: string
       mtime?: number
+      /** The text isn't UTF-8 and was read as this. */
+      encoding?: 'windows-1252'
     }
   | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
   | ({
@@ -304,7 +322,7 @@ export type HostMessage =
       branch: string | null
       files: Change[]
     } & ChangesExtras)
-  | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
+  | ({ type: 'git.patch'; id: string; patch: string | null; truncated?: boolean } & PatchExtras)
   | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
   | {
       type: 'sim.devices'
@@ -330,30 +348,39 @@ export type HostMessage =
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
   | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
-  /** `failed`: its log could not be read, `items` says why; `chat.open` reads it again. */
+  /** `failed`: its log couldn't be read, and why. `items` says so too, over what came in
+      since; `chat.open` reads it again. */
   | {
       type: 'chat.history'
       chat: string
       items: ChatItem[]
       info: ChatInfo
       missing?: boolean
-      failed?: boolean
+      failed?: string
     }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
+  | ChatDraftSentMessage
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }
   | { type: 'skills.created'; id: string; path?: string; error?: string }
   | {
       type: 'prs.list'
+      id: string
       state: 'ok' | 'no-gh' | 'signed-out' | 'failed'
       prs: PullRequest[]
       login?: string
       error?: string
     }
-  | { type: 'prs.done'; id: string; ok: boolean; error?: string }
-  | { type: 'prs.detail'; id: string; detail?: PullRequestDetail; error?: string }
+  /** `row`: the pull request itself, as `prs.list` has it (without its `folder`). */
+  | {
+      type: 'prs.detail'
+      id: string
+      detail?: PullRequestDetail
+      row?: PullRequest
+      error?: string
+    }
   | ({ type: 'github.status' } & GitHubStatus)
   | {
       type: 'github.signin'
@@ -480,10 +507,14 @@ export type ChatSetup = {
 } & ChatSetupExtras
 
 export type ChatPart =
-  /** `passedOn`: another agent's words (chat/Check.tsx), or a log's, which you send on
-      (TasteCode's). */
-  | { text: string; passedOn?: true }
-  | { image: { name: string; mime: string; data: string; thumb?: string } }
+  /**
+   * `passedOn`: another agent's words (chat/Check.tsx), or a log's, which you send on
+   * (TasteCode's). `formReply`: `Label: answer` lines, your answers to a form the agent drew
+   * (TasteCode's).
+   */
+  | { text: string; passedOn?: true; formReply?: true }
+  /** `path`: where it is on disk, if it is a file there. */
+  | { image: { name: string; mime: string; data: string; thumb?: string; path?: string } }
   | { file: { name: string; path?: string; text?: string } }
 
 export type ChatCommand = {
@@ -535,7 +566,8 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
-  /** The chat's own checkout (a private git worktree of its project, on `branch`): the
+  /** The chat's own checkout (a private git worktree of its project, on `branch`), or the one
+      of the chat it was started beside (a side chat's; no `branch` then): the
       folder its agent works in, and the one its files, changes, terminals and commits are
       in. Absent when it works in `cwd` itself (or in `work`). */
   checkout?: string
@@ -651,7 +683,12 @@ export type PullRequestDetail = {
   }[]
   labels: string[]
   mergeable: 'yes' | 'conflicts' | 'unknown'
+  /** The first hundred of them, those that need a look first. */
   checks: PullRequestCheck[]
+  /** How many there are. */
+  checksTotal: number
+  /** What all of them come to, as GitHub folds them; '' when there are none. */
+  rollup: PullRequest['checks']
   reviews: {
     who: string
     avatar?: string
@@ -771,6 +808,9 @@ export type ChatItem =
       limit?: boolean
       /** What other agents, asked to check its changes, found: oldest first. */
       checks?: ChatCheck[]
+      /** It ran in another app, whose saved chat this is read from: its steps are folded
+          however it ended, for nobody here saw them happen. */
+      elsewhere?: boolean
     }
 
 export type ChatInfo = {
@@ -866,6 +906,8 @@ export type DesktopBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  /** Shows the menu of a right click in a terminal: Copy (of what is selected) and Paste. */
+  terminalMenu(selected: boolean): void
   theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
   /** The ground each look's theme gives the window, kept for the next start; a look that is not
       named has the app's own. Missing in a desktop app from before themes. */

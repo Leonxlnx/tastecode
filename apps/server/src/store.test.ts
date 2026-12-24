@@ -438,6 +438,80 @@ describe('composer defaults', () => {
   })
 })
 
+describe('files attached to messages', () => {
+  const sent = (id: string, attachments: string[]): DomainEvent => {
+    const event = userMessage(id)
+    if (event.type !== 'item.completed') throw new Error('a message was expected')
+    return { ...event, item: { ...event.item, attachments } }
+  }
+
+  it('lists what a chat attached, and tells what no chat names any more', async () => {
+    store.addProject('/repo')
+    for (const id of ['one', 'two'])
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    store.append('one', sent('a', ['/data/attachments/a.png', '/data/attachments/b.png']))
+    store.append('one', userMessage('plain'))
+    store.enqueueQueuedTurn({
+      id: 'q',
+      threadId: 'one',
+      text: 'later',
+      attachments: ['/data/attachments/c.png'],
+      options: {},
+      createdAt: 1,
+    })
+    store.append('two', sent('d', ['/data/attachments/b.png']))
+
+    const attached = store.threadAttachments('one')
+    expect(attached.map((file) => path.basename(file))).toEqual(['a.png', 'b.png', 'c.png'])
+    expect(store.unnamedAttachments(attached)).toEqual([])
+    expect(store.threadAttachments('none')).toEqual([])
+
+    store.beginThreadDelete('one')
+    await store.finishThreadDeletes()
+    expect(store.unnamedAttachments(attached)).toEqual([
+      '/data/attachments/a.png',
+      '/data/attachments/c.png',
+    ])
+  })
+
+  it('counts a deleted chat as naming no file before its rows are removed', async () => {
+    store.addProject('/repo')
+    store.addThread({ id: 'one', projectPath: '/repo', provider: 'codex', title: 'one' })
+    store.append('one', sent('a', ['/data/attachments/a.png']))
+    const attached = store.threadAttachments('one')
+    expect(store.unnamedAttachments(attached)).toEqual([])
+
+    // The server asks right after this call; the rows go in batches later.
+    store.beginThreadDelete('one')
+    expect(store.unnamedAttachments(attached)).toEqual(['/data/attachments/a.png'])
+    await store.finishThreadDeletes()
+    expect(store.unnamedAttachments(attached)).toEqual(['/data/attachments/a.png'])
+  })
+
+  it('keeps a file of a deleted chat that a live chat names too', () => {
+    store.addProject('/repo')
+    for (const id of ['one', 'sent', 'waiting'])
+      store.addThread({ id, projectPath: '/repo', provider: 'codex', title: id })
+    const files = ['a.png', 'b.png', 'c.png'].map((name) => `/data/attachments/${name}`)
+    store.append('one', sent('a', files))
+    store.append('sent', sent('b', [files[1]!]))
+    store.enqueueQueuedTurn({
+      id: 'q',
+      threadId: 'waiting',
+      text: 'later',
+      attachments: [files[2]!],
+      options: {},
+      createdAt: 1,
+    })
+
+    store.beginThreadDelete('one')
+    expect(store.unnamedAttachments(files)).toEqual([files[0]])
+    // The last chat that names a file takes it along.
+    store.beginThreadDelete('sent')
+    expect(store.unnamedAttachments(files)).toEqual([files[0], files[1]])
+  })
+})
+
 describe('durable queued turns', () => {
   const queued = (id: string, text = 'Repeat this.') => ({
     id,
@@ -1736,6 +1810,24 @@ describe('threads', () => {
 
     expect(() => store.deleteThread('isolated')).toThrow('discard the isolated session checkout')
     expect(store.thread('isolated')).toBeDefined()
+  })
+
+  it('offers an archived chat that worked in another chat’s checkout for cleanup', () => {
+    const add = (id: string, worktreeBranch?: string) => {
+      store.addThread({
+        id,
+        projectPath: '/repo',
+        provider: 'codex',
+        title: id,
+        worktreePath: '/trees/isolated',
+        ...(worktreeBranch ? { worktreeBranch } : {}),
+      })
+      store.closeThread(id)
+    }
+    add('owner', 'harness/isolated')
+    add('beside')
+
+    expect(store.historyCleanupCandidates(Date.now() + 1000)).toEqual(['beside'])
   })
 
   it('lists newest first', () => {

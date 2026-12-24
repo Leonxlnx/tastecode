@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Connection } from '../core/types'
 import { readImage, withPaths } from './images'
-import { userParts } from './items'
+import { sentWords, userParts } from './items'
 
 const asked = { id: 'ask-1', chat: 'chat-1', path: 'C:\\shots\\a.png' }
 
@@ -44,6 +44,36 @@ describe('where pictures were saved', () => {
       { file: 'notes.txt', path: '/tmp/notes.txt' },
       { text: 'look' },
     ])
+  })
+
+  it('puts what the words name back where it stood among them', () => {
+    const words = 'use the logo from [Image 1] on [Image 2], as [File: notes.txt] says'
+    const attachments = ['/s/1.png', '/s/2.png', '/w/notes.txt']
+    const parts = userParts({ text: words, attachments })
+    expect(parts).toEqual([
+      { text: 'use the logo from ' },
+      { image: '1.png', path: '/s/1.png' },
+      { text: ' on ' },
+      { image: '2.png', path: '/s/2.png' },
+      { text: ', as ' },
+      { file: 'notes.txt', path: '/w/notes.txt' },
+      { text: ' says' },
+    ])
+    expect(sentWords(parts)).toBe(words)
+    // Not all of them are named: the name there is only a word.
+    expect(userParts({ text: 'like [Image 1]', attachments: ['/s/1.png', '/s/2.png'] })).toEqual([
+      { image: '1.png', path: '/s/1.png' },
+      { image: '2.png', path: '/s/2.png' },
+      { text: 'like [Image 1]' },
+    ])
+  })
+
+  it('names nothing in the words when all of it comes before them, or after', () => {
+    const [image, file, text] = [{ image: 'a.png' }, { file: 'b.ts' }, { text: 'look ' }]
+    expect(sentWords([image, file, text])).toBe('look ')
+    expect(sentWords([text, image, { text: ' ' }, file, { text: ' ' }])).toBe('look   ')
+    expect(sentWords([image, { text: ' ' }, file])).toBe(' ')
+    expect(sentWords([image, text, file])).toBe('[Image 1]look [File: b.ts]')
   })
 
   it('a picture another app kept inside the message is drawn from there', () => {

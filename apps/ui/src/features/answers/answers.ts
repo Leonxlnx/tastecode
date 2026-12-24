@@ -80,8 +80,10 @@ export function withOwn(
   }
 }
 
-/** What the tray says to do: the card's own words, except where there's nothing to pick. */
-export function trayWords(questions: ChatQuestion[], quick: boolean): string {
-  if (questions.every(wordsOnly)) return 'Write, then answer'
+/** What the tray says to do: the card's own words, except where there's nothing to pick, or
+    nothing any more, as your own words are the answer. */
+export function trayWords(questions: ChatQuestion[], quick: boolean, own: Own): string {
+  if (questions.every((one) => wordsOnly(one) || (quick && ownChosen(one, own))))
+    return 'Write, then answer'
   return quick ? 'Pick one to answer' : 'Pick, then answer'
 }

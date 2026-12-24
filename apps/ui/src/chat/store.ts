@@ -15,10 +15,11 @@ import type {
 } from '@yolren/contracts'
 import { isMuted, setMuted } from '../features/sidebar/muted'
 import { isTalk } from '../features/subagents/talk'
+import { NOT_READ } from '../engine/chat/words'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { finishedWords, lostWords } from './background-words'
-import { armedNow, disarmResume } from './resume'
+import { armedNow, CONTINUE, disarmResume } from './resume'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -27,8 +28,8 @@ type ChatData = {
   info: ChatInfo | null
   loaded: boolean
   missing?: boolean
-  /** Its log could not be read: `items` says why, and `openChat` asks for it again. */
-  failed?: boolean
+  /** Its log couldn't be read, and why: `items` says so too, and `openChat` asks again. */
+  failed?: string
 }
 
 type State = {
@@ -83,6 +84,9 @@ const subscribe = (listener: () => void) => {
 }
 
 const BLANK: ChatData = { items: [], info: null, loaded: false }
+
+/** Nothing of a chat is here: no row at all, or only the one that says it couldn't be read. */
+export const isBlank = (data: ChatData) => data.items.every((item) => item.id === NOT_READ)
 
 function apply(data: ChatData, events: ChatEvent[]): ChatData {
   let items = data.items
@@ -318,7 +322,7 @@ function hear(message: HostMessage) {
           info: message.missing ? null : message.info,
           loaded: true,
           ...(message.missing ? { missing: true } : {}),
-          ...(message.failed ? { failed: true } : {}),
+          ...(message.failed === undefined ? {} : { failed: message.failed }),
         },
       },
     })
@@ -436,7 +440,8 @@ const readers = new Map<string, number>()
 const outOfSight = new Set<string>()
 /** Let go of: what the engine still says about one is not for this window. */
 const closed = new Set<string>()
-/** Left because the server kept stopping with it in front: not read ahead, only opened. */
+/** Left because the server kept stopping with it in front, or not read when it was read ahead:
+    the pointer reads it no more, only opening it does. */
 const crashing = new Set<string>()
 
 /** Whether a chat can be read again as it is: at rest, with nothing of it only here. */
@@ -488,8 +493,8 @@ function drop(gone: string[], talks: string[] = []) {
   set({ open })
 }
 
-/** The server kept stopping with this chat in front (NewDesign): it is let go of whatever is under
-    way in it, and read again only when it is opened again. */
+/** Reading this chat may be what stops the server (NewDesign, `cameAhead`): it is let go of
+    whatever is under way in it, and read again only when it is opened again. */
 export function leaveCrashedChat(id: string) {
   outOfSight.delete(id)
   ahead.delete(id)
@@ -499,6 +504,11 @@ export function leaveCrashedChat(id: string) {
   const { [id]: _left, ...open } = state.open
   set({ open })
   send({ type: 'chat.close', chat: id, crashed: true })
+}
+
+/** The server kept stopping: so are the chats that were read ahead, which nobody asked for. */
+export function leaveChatsAhead() {
+  for (const id of ahead) leaveCrashedChat(id)
 }
 
 /** Counts a view of a chat until the answer is called. */
@@ -604,11 +614,11 @@ export function openChat(id: string) {
     outOfSight.delete(id)
     outOfSight.add(id)
   }
-  if (held && !held.failed) return
+  if (held && held.failed === undefined) return
   closed.delete(id)
-  // One whose log could not be read is asked for again each time it is opened; what it shows
-  // stays until the answer comes.
-  const { failed: _failed, ...shown } = held ?? BLANK
+  // One whose log could not be read is asked for again each time it is opened; what is here of
+  // it stays until the answer comes.
+  const { failed: _failed, ...shown } = held && !isBlank(held) ? held : BLANK
   set({ open: { ...state.open, [id]: shown } })
   send({ type: 'chat.open', chat: id })
 }
@@ -647,8 +657,9 @@ export function readAhead(id: string) {
 
 /** A chat's history came: the next one is read ahead, and the oldest nobody opened go. */
 function cameAhead(id: string) {
-  // One that could not be read isn't kept: it's asked for again when it is opened.
-  if (ahead.has(id) && state.open[id]?.failed) drop([id])
+  // One that could not be read isn't kept, and it's asked for again only when it is opened: the
+  // server may have gone down over it, and would each time the pointer rests on its row.
+  if (ahead.has(id) && state.open[id]?.failed !== undefined) leaveCrashedChat(id)
   for (const one of ahead) {
     if (!state.open[one]) ahead.delete(one)
     else if (ahead.size > AHEAD && settled(one)) drop([one])
@@ -738,6 +749,9 @@ export function sendMessage(
       ],
     })
   }
+  // Continue means the work that was cut off, not a message that has waited since.
+  const [only] = parts
+  const ahead = !!chat && parts.length === 1 && !!only && 'text' in only && only.text === CONTINUE
   send({
     type: 'chat.send',
     chat: id,
@@ -748,6 +762,7 @@ export function sendMessage(
     ...(!chat && kind ? { kind } : {}),
     ...(!chat && where ? { where } : {}),
     ...(chat && steer ? { steer: true } : {}),
+    ...(ahead ? { ahead: true } : {}),
     ...(!chat && from ? { from } : {}),
     ...(!chat && account ? { account } : {}),
   })

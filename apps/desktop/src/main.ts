@@ -63,7 +63,12 @@ import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
-import { ChatNotifier, requestWindowAttention, type ShownNotification } from './chat-notifier.js'
+import {
+  ChatNotifier,
+  flashUntilFocus,
+  requestWindowAttention,
+  type ShownNotification,
+} from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
@@ -76,7 +81,7 @@ import {
   type WindowChord,
 } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
-import { configureImageContextMenu } from './image-context-menu.js'
+import { configureImageContextMenu, showTerminalMenu } from './image-context-menu.js'
 import { commandLineAnswer } from './command-line.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
@@ -103,6 +108,7 @@ import {
   isRendererFileUrl,
   rendererFileUrl,
 } from './own-renderer.js'
+import { canHideWindows, OwnWindowsHidden } from './own-windows-hidden.js'
 import { configurePreviewNavigation } from './preview-navigation.js'
 import { savePastedFile } from './pasted-file.js'
 import {
@@ -507,6 +513,29 @@ async function openCrashLog(): Promise<void> {
   if ((await shell.openPath(file)) !== '') shell.showItemInFolder(file)
 }
 
+/** The host (terminals, files, Git) keeps ending: started again, or its pages told that it stays off. */
+function showHostFailureNotice(): void {
+  void diagnostics?.record('host', 'The host process keeps exiting')
+  const window = mainWindow
+  if (!window || window.isDestroyed()) return luneriHost?.leaveStopped()
+  void dialog
+    .showMessageBox(window, {
+      type: 'error',
+      title: nativeAppName,
+      message: 'Terminals, files and Git stopped working.',
+      detail: 'Restart them to try again. If this keeps happening, reinstall the app.',
+      buttons: ['Restart', 'Not now'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    .then(({ response }) => response === 0)
+    .catch(() => false)
+    .then((again) => {
+      if (appIsQuitting) return
+      if (again) luneriHost?.restart()
+      else luneriHost?.leaveStopped()
+    })
+}
 let diagnostics: LocalDiagnostics | undefined
 let appUpdater: AppUpdateController | undefined
 let updateProgressWindow: UpdateProgressWindowController | undefined
@@ -562,6 +591,7 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+let computerUsePill: BrowserWindow | undefined
 /** Over every app while an agent uses the computer, with the key that stops it. */
 const computerUseOverlay = new ComputerUseOverlay({
   words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
@@ -595,6 +625,7 @@ const computerUseOverlay = new ComputerUseOverlay({
     // The agent's clicks go to the app under it, and its screenshots do not show it.
     window.setIgnoreMouseEvents(true)
     window.setContentProtection(true)
+    computerUsePill = window
     if (process.platform === 'darwin')
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -622,10 +653,19 @@ const computerUseOverlay = new ComputerUseOverlay({
 app.once('will-quit', () => computerUseOverlay.dispose())
 /** The app's notifications wait while an agent uses the computer (they name chats). */
 const toastHold = new ToastHold()
-/** The pill (and the held notifications) follow the server's word on computer use. */
+/** This app's windows are left out of the agent's screenshots, before it takes the first one. */
+const ownWindowsHidden = new OwnWindowsHidden(() =>
+  BrowserWindow.getAllWindows().filter((window) => window !== computerUsePill),
+)
+if (canHideWindows(process.platform, process.getSystemVersion()))
+  // A window created meanwhile: once its creator is done with it (the pill is known by then).
+  app.on('browser-window-created', () => setImmediate(() => ownWindowsHidden.update()))
+/** The pill, the held notifications and the hidden windows follow the server's word on
+    computer use. */
 function showComputerUse(using: boolean): boolean {
   const up = computerUseOverlay.update(using)
   toastHold.setHeld(up)
+  if (canHideWindows(process.platform, process.getSystemVersion())) ownWindowsHidden.set(up)
   return up
 }
 let waitingForUpdateCleanup = false
@@ -875,6 +915,8 @@ function startOwnedServer(): boolean {
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => showComputerUse(using),
+    // A checkout is about to be deleted: on Windows a shell in it would keep its folder.
+    onEndTerminals: (folder: string) => luneriHost?.endTerminals(folder) ?? Promise.resolve(),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -1184,6 +1226,8 @@ function luneriWebPreferences(): Electron.WebPreferences {
     webSecurity: true,
     // The right panel's Browser is a <webview>, hardened by configureEmbeddedBrowser.
     webviewTag: true,
+    // A Browser page in full screen fills this window; the window itself stays as it is.
+    disableHtmlFullscreenWindowResize: true,
     spellcheck: false,
     preload: path.join(here, 'preload.cjs'),
     additionalArguments: [
@@ -1288,7 +1332,7 @@ function startLuneriHost(): void {
         hostProcesses.get(pid) ?? { pid, exitCode: null, signalCode: null, kill: () => true },
       ),
     onLog: (line) => console.warn('[host]', line),
-    onGaveUp: () => void diagnostics?.record('host', 'The host process keeps exiting'),
+    onGaveUp: showHostFailureNotice,
   })
   luneriHost.start()
 }
@@ -1342,6 +1386,9 @@ function launchLuneriHost() {
     postMessage: (message: unknown, transfer?: unknown[]) =>
       child.postMessage(message, transfer as Electron.MessagePortMain[] | undefined),
     kill: () => child.kill(),
+    onMessage: (listener: (message: unknown) => void) => {
+      child.on('message', listener)
+    },
     onExit: (listener: (code: number) => void) => {
       child.on('exit', listener)
     },
@@ -1350,10 +1397,8 @@ function launchLuneriHost() {
 
 function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
   const asking = BrowserWindow.fromWebContents(sender)
-  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused()) {
-    asking.flashFrame(true)
-    asking.once('focus', () => asking.flashFrame(false))
-  }
+  if (process.platform === 'win32' && asking && !asking.isDestroyed() && !asking.isFocused())
+    flashUntilFocus(asking)
   if (!Notification.isSupported()) return
   const shown = new Notification({ title: note.title, body: note.body })
   luneriNotes.add(shown)
@@ -1428,6 +1473,8 @@ registerLuneriIpc({
   protectedDirectory: productDataPath,
   homeDirectory: os.homedir(),
   popOut: openSideChatWindow,
+  terminalMenu: (contents, selected) =>
+    showTerminalMenu(contents, BrowserWindow.fromWebContents(contents), selected),
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
   setTheme: applyLuneriTheme,

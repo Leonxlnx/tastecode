@@ -186,7 +186,7 @@
 .nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
   > .f-home
   .f-home__list
-  > li:not(:hover, :focus-within, [data-gone], :has([data-reason='waiting']))
+  > li:not(:hover, :focus-within, [data-gone], li:has([data-reason='waiting']))
   .f-home__words,
 .nd-body:has(> .yl-chat [aria-expanded='true'])
   > .f-home

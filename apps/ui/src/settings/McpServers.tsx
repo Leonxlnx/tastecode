@@ -83,10 +83,12 @@ function ServerRow({
 }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [again, setAgain] = useState(false)
   const [busy, setBusy] = useState<AgentMcpAction | null>(null)
   const [error, setError] = useState('')
   const [said, setSaid] = useState('')
   useEscapeCloses(removing, () => setRemoving(false))
+  useEscapeCloses(again, () => setAgain(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
   const end = stateOf(server, waiting)
@@ -99,6 +101,7 @@ function ServerRow({
     const done = await serverDo(state.agent, state.cwd, server.id, action)
     setBusy(null)
     setRemoving(false)
+    setAgain(false)
     if (!done.ok) {
       setError(done.error ?? 'That didn’t work.')
       setOpen(true)
@@ -130,6 +133,7 @@ function ServerRow({
           onClick={() => {
             setOpen(!open)
             setRemoving(false)
+            setAgain(false)
           }}
         >
           <span className="yl-set__icon yl-set__status" data-status={dotOf(server)}>
@@ -152,7 +156,7 @@ function ServerRow({
           <ChevronIcon className="yl-dd__chevron" />
         </button>
         {waiting ? (
-          // Always: no agent declares it can cancel on its side, and without this a sign-in
+          // Always, also for an agent that cannot cancel on its side: without this a sign-in
           // left in the browser kept the row waiting with every button off. Cancel stops the
           // waiting here (and asks the agent to stop where it can).
           <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
@@ -257,13 +261,41 @@ function ServerRow({
                   Remove
                 </button>
               </div>
+            ) : again && !waiting ? (
+              <div className="yl-set__ask">
+                <span>
+                  Sign in to {server.name} again? The sign-in it has now may end, also if you
+                  cancel.
+                </span>
+                <button
+                  className="yl-set__btn"
+                  disabled={busy !== null}
+                  onClick={() => setAgain(false)}
+                >
+                  Keep it
+                </button>
+                <button
+                  className="yl-set__btn"
+                  data-ink=""
+                  disabled={busy !== null}
+                  onClick={() => void run('signIn')}
+                >
+                  {busy === 'signIn' && <RunningIcon />}
+                  Sign in again
+                </button>
+              </div>
             ) : (
               Object.keys(server.can).length > 0 && (
                 <div className="yl-set__ask">
-                  {server.can.signIn &&
-                    server.auth !== 'needed' &&
-                    !waiting &&
-                    act('Sign in again', 'signIn')}
+                  {server.can.signIn && server.auth !== 'needed' && !waiting && (
+                    <button
+                      className="yl-set__btn"
+                      disabled={busy !== null}
+                      onClick={() => setAgain(true)}
+                    >
+                      Sign in again
+                    </button>
+                  )}
                   {server.can.reconnect && act('Reconnect', 'reconnect', () => 'Reconnected.')}
                   {server.can.signOut && act('Sign out', 'signOut', () => 'Signed out.')}
                   {server.can.turnOff &&

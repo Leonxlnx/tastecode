@@ -30,11 +30,13 @@ export type RepoState = {
       outside git. */
   branch?: string
   /** Commits its upstream doesn't have (`upstream` set), or a branch never pushed that can
-      be published to origin (`ahead` 0, no `upstream`). */
-  push?: { ahead: number; upstream?: string }
+      be published (`ahead` 0, no `upstream`): to `remote`, else to origin. */
+  push?: { ahead: number; upstream?: string; remote?: string }
   /** The pushed, up-to-date branch can open a pull request into `base` (absent: the
       repository's default branch). */
   create?: { branch: string; base?: string }
+  /** The folder's repository is a fork: its pull requests go to this one, into `base`. */
+  into?: { repo: string; base?: string }
   /** The branch's pull request, open or not. */
   pr?: RepoPullRequest
   /** Why GitHub couldn't be asked about it: gh isn't installed or isn't signed in, the
@@ -61,7 +63,12 @@ export type RepoClientMessage =
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
   | { type: 'repo.push'; id: string; path: string; inChat?: string }
-  /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
+  /** Stops the commit or the push that runs in the folder. Not answered itself: what it
+      stops answers, with an error. */
+  | { type: 'repo.stop'; path: string; inChat?: string }
+  /** Opens a pull request from the pushed branch. `repo`: where the form said it goes when that
+      isn't the folder's own repository (`into`); it is never opened anywhere else. Answered by
+      `repo.opened`. */
   | {
       type: 'repo.pr'
       id: string
@@ -71,6 +78,7 @@ export type RepoClientMessage =
       body: string
       draft: boolean
       base?: string
+      repo?: string
     }
 
 /** Engine → window. `error`: what didn't happen, in words to show. */

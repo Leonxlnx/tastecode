@@ -7,19 +7,37 @@
  *
  * Why it wasn't sent: for a chat that's there, the chat's own notice says it, just above the
  * box. A chat that wasn't started has no chat to say it in, so New chat's box says it over
- * itself, as it says why it can't send (.yl-chat__note), until the next send.
+ * itself, as it says why it can't send (.yl-chat__note), until the next send. So does a box
+ * that was handed words with a note about them (/clear, with a file that can't be read).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatDraftMessage } from '@yolren/contracts'
-import { caretAt, endOf } from '../../message'
-import { fileOf, onHandedBack, takeBack } from './drafts'
+import { caretAt, endOf, inView } from '../../message'
+import { keepBox } from '../drafts/kept'
+import { fileOf, onHandedBack, takeAll, whenTaken, withoutKept } from './drafts'
 
 /** The box's own way to set files into its text at a place (Composer's `attach`). */
 type Attach = (files: Iterable<File>, at?: Range | null) => void
 
+/** Takes what a message put in its box (`nodes`, holding `words`) out again, unless you changed
+    it there: then it's yours. */
+function takeOut(chat: string, nodes: ChildNode[], words: (string | null)[]) {
+  // The box as it is now: drawn anew, it took up what the one before held.
+  const box = nodes[0]?.parentElement
+  if (!box) return
+  if (nodes.some((node, at) => node.parentNode !== box || node.textContent !== words[at])) return
+  const before = nodes[0]!.previousSibling
+  if (before instanceof Text && before.data === '\n\n') before.remove()
+  for (const node of nodes) node.remove()
+  if (box.isConnected) box.dispatchEvent(new Event('input', { bubbles: true }))
+  // Its tab shows another chat: the box takes up what it still holds when it's drawn again.
+  else keepBox(chat, box)
+}
+
 /** Puts a message's parts back at the end of the field, and tells the box it changed. */
 function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
   if (field.textContent !== '' || field.querySelector('.yl-inline')) field.append('\n\n')
+  const first = field.childNodes.length
   for (const part of draft.parts) {
     if ('text' in part) {
       field.append(part.text)
@@ -31,19 +49,18 @@ function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
     const gap = field.lastChild
     if (gap instanceof Text && gap.data === ' ') gap.remove()
   }
+  if (draft.item) {
+    const nodes = [...field.childNodes].slice(first)
+    const words = nodes.map((node) => node.textContent)
+    whenTaken(draft.item, () => takeOut(draft.chat, nodes, words))
+  }
   field.dispatchEvent(new Event('input', { bubbles: true }))
   // In view: you're in it, at its end, to send it again or change it.
-  if (field.checkVisibility({ visibilityProperty: true })) {
+  if (inView(field)) {
     field.focus({ preventScroll: true })
     caretAt(endOf(field))
+    field.scrollTop = field.scrollHeight
   }
-}
-
-/** The box holds exactly the message's words, and the message is words only. */
-function inBoxAlready(field: HTMLElement, draft: ChatDraftMessage) {
-  if (!draft.parts.every((part) => 'text' in part)) return false
-  const words = draft.parts.map((part) => ('text' in part ? part.text : '')).join('')
-  return words !== '' && field.textContent === words && !field.querySelector('.yl-inline')
 }
 
 export function DraftBack({
@@ -67,13 +84,14 @@ export function DraftBack({
       const box = field.current
       if (!box) return
       // New chat's: only the box in view (another New chat tab, out of sight, isn't it).
-      if (chat === null && !box.checkVisibility({ visibilityProperty: true })) return
-      const draft = takeBack(chat)
-      if (!draft) return
-      // Its words were kept as the box's draft (drafts.ts), which the box may have put in
-      // already as it was drawn: not twice.
-      if (!inBoxAlready(box, draft)) putBack(box, draft, attaching.current)
-      if (draft.gone) setWhy(draft.why)
+      if (chat === null && !inView(box)) return
+      const drafts = takeAll(chat)
+      withoutKept(box, drafts)
+      for (const draft of drafts) {
+        if (draft.parts.length > 0) putBack(box, draft, attaching.current)
+        if (draft.gone) setWhy(draft.why)
+        if (draft.note) setWhy(draft.note)
+      }
     }
     take()
     // The field comes after this in the box, so on the box's first draw it isn't there yet: a

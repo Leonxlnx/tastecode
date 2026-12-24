@@ -24,7 +24,13 @@ vi.mock('../chat/ChatView', () => ({
   ),
 }))
 vi.mock('../Composer', () => ({ Composer: () => box('home-box') }))
-vi.mock('../ChatList', () => ({ ChatList: nothing }))
+vi.mock('../ChatList', () => ({
+  ChatList: ({ onSelect }: { onSelect: (id: string, another?: boolean) => void }) => (
+    <button id="row" onClick={(e) => onSelect('other', e.ctrlKey)}>
+      Another chat
+    </button>
+  ),
+}))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
 vi.mock('../Welcome', async () => {
@@ -174,6 +180,17 @@ describe('opening New chat puts the focus in its chat box', () => {
     expect(focused()).toBe('nav-new')
     await click('welcome-done')
     expect(focused()).toBe('home-box')
+  })
+})
+
+describe('a chat opened from the sidebar', () => {
+  it('takes the keys in its chat box, not the row that was clicked', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await click('row')
+    expect(document.querySelector('.yl-page[data-on] #chat-box')).toBeTruthy()
+    expect(focused()).toBe('chat-box')
   })
 })
 

@@ -3,7 +3,8 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { spawnCli } from '@harness/proc/cli'
 import { killTree } from '@harness/proc/kill'
-import { runGh } from './pull-requests.js'
+import { gitGuardEnvironment } from '@harness/proc/git'
+import { GhError, runGh } from './pull-requests.js'
 
 vi.mock('@harness/proc/cli', () => ({ spawnCli: vi.fn(), isInstalled: vi.fn() }))
 vi.mock('@harness/proc/kill', () => ({ killTree: vi.fn(async () => {}) }))
@@ -21,6 +22,30 @@ function processFixture() {
   vi.mocked(spawnCli).mockReturnValue(child as ReturnType<typeof spawnCli>)
   return child
 }
+
+describe('GitHub CLI in a folder of the user', () => {
+  it('works there, with the guards for the git it runs and git speaking English', async () => {
+    const child = processFixture()
+    const output = runGh(['pr', 'checkout', '7'], { cwd: '/work/app' })
+    child.emit('close', 0)
+    await output
+    expect(spawnCli).toHaveBeenCalledExactlyOnceWith('gh', ['pr', 'checkout', '7'], {
+      cwd: '/work/app',
+      env: expect.objectContaining({ ...gitGuardEnvironment(), LC_ALL: 'C' }),
+    })
+  })
+
+  it('keeps everything it said when it fails, for the reason further down', async () => {
+    const child = processFixture()
+    const output = runGh(['pr', 'checkout', '7'], { cwd: '/work/app' })
+    child.stderr.write('From https://github.com/owner/app\n')
+    child.stderr.write('error: the reason\nfailed to run git: exit status 1\n')
+    child.emit('close', 1)
+    const error: unknown = await output.catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(GhError)
+    expect((error as GhError).stderr).toContain('error: the reason')
+  })
+})
 
 describe('GitHub CLI binary image output', () => {
   it('rejects a broken stdin pipe once and keeps later pipe errors handled', async () => {

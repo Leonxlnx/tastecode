@@ -1,7 +1,7 @@
 /**
  * Where a link in a reply goes when it's clicked (the user's rules):
- * - a web address opens in the app's own browser (the right panel's Browser, the first one,
- *   made if there's none); Ctrl+click (⌘+click on a Mac) opens it in the system's browser.
+ * - a web address opens in the app's own browser (the right panel's Browser, the first one
+ *   that isn't the agent's, made if there's none); Ctrl+click (⌘+click on a Mac) opens it in the system's browser.
  *   An address the app's browser doesn't load (http to another machine, mailto) always goes
  *   to the system's.
  * - a file or folder in the chat's folder, wherever it's named (a reply, a tool row, the card

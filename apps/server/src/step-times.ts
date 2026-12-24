@@ -26,6 +26,8 @@ const isStep = (item: Item) =>
 
 export class StepTimes {
   readonly #chats = new Map<string, Chat>()
+  /** What each event was handed on as: one that could not be saved comes again (unsaved-events.ts). */
+  readonly #handed = new WeakMap<DomainEvent, DomainEvent>()
   readonly #now: () => number
 
   constructor(now: () => number = Date.now) {
@@ -35,6 +37,14 @@ export class StepTimes {
   /** Takes in an event of a chat (not its streamed text) and hands it on, a finished step's with
       the time it took and an approval's answer with its time. */
   timed(threadId: string, event: DomainEvent): DomainEvent {
+    const before = this.#handed.get(event)
+    if (before) return before
+    const timed = this.#timed(threadId, event)
+    this.#handed.set(event, timed)
+    return timed
+  }
+
+  #timed(threadId: string, event: DomainEvent): DomainEvent {
     if (event.type === 'item.started' || event.type === 'item.completed')
       return isStep(event.item) ? this.#step(threadId, event) : event
     if (event.type === 'approval.requested' || event.type === 'user_input.requested') {

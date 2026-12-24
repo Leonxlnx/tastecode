@@ -40,6 +40,22 @@ it('reads the saved prompts, keeps a new one and hears of a change elsewhere', a
   expect(t.last().list).toEqual([])
 })
 
+it('says nothing more of a first read that failed once the prompts are here', async () => {
+  let busy = true
+  const t = setup(() => {
+    if (busy) throw new Error('The database is busy.')
+    return { prompts: [REVIEW] }
+  })
+  t.prompts.handle({ type: 'prompts.watch' })
+  await settle()
+  expect(t.last().failed).toBe('The database is busy.')
+  busy = false
+  t.transport.emitState('reconnecting')
+  t.transport.emitState('open')
+  await settle()
+  expect(t.last()).toEqual({ known: true, available: true, list: [REVIEW] })
+})
+
 it('says why a save did not happen, and offers none where the server keeps none', async () => {
   const t = setup((method) => {
     if (method === 'savedPrompts.list') return { prompts: [REVIEW] }

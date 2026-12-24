@@ -85,8 +85,10 @@ export function useDevicesPanel(open: (tool: 'simulator') => void) {
   }, [])
 }
 
-/** "Android 15", "iOS 18.2": a device's system, as its row says it. */
+/** "Android 15", "iOS 18.2": a device's system, as its row says it. The server names the system in
+    most versions itself ("Android 16.0"). */
 export function systemOf(device: { platform: 'ios' | 'android'; version: string }) {
   const name = device.platform === 'ios' ? 'iOS' : 'Android'
+  if (device.version.startsWith(name)) return device.version
   return device.version ? `${name} ${device.version}` : name
 }

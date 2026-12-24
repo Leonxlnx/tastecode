@@ -45,13 +45,16 @@ import {
 } from '../icons'
 import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
+import { typesText } from '../pages/focusReturn'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { Tip } from '../Tip'
 import { AgentChip } from '../AgentChip'
 import { useOwnBand } from '../features/home/slot'
 import { BesideRow } from './BesideRow'
+import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
+import { FindLeaves, whenFindLeft } from './folds'
 import { followEnd, type Follower } from './follow'
 import { Counts } from './Counts'
 import {
@@ -79,6 +82,7 @@ import {
   folderOf,
   doneFind,
   forkChat,
+  isBlank,
   olderChat,
   rewindable,
   sendMessage,
@@ -110,6 +114,8 @@ import {
   type WorkRow,
 } from './rows'
 import { KeepPlace } from './KeepPlace'
+import { LongRows } from './LongRows'
+import { Nothing } from './Nothing'
 import { useTurnWindow } from './window'
 import { stopUntil, UntilCard } from './Until'
 import {
@@ -126,7 +132,7 @@ import { ChatName } from './ChatName'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
-import { VisualAnswer } from './visualKit'
+import { VisualAnswer, type VisualReply } from './visualKit'
 import { atWork, awaited, nowWord, stepsSaid } from './words'
 import { useLineGlide } from './lineGlide'
 import { REVEAL } from '../system'
@@ -294,7 +300,7 @@ const sizeOf = (item: ChatItem | undefined) => {
 
 /** How long nothing has come from the agent, once that is long. `overdue`: what runs is past its
     own time limit since then. */
-function Stuck({ since, overdue = false }: { since: number; overdue?: boolean }) {
+function Stuck({ since, overdue }: { since: number; overdue?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   const late = now - since >= STUCK_MS
   useEffect(() => {
@@ -342,10 +348,42 @@ const px = (value: string) => parseFloat(value) || 0
 /** This far from the end (in px) the way back to it shows. */
 const AWAY_PX = 120
 
+/** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
+const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
+
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
   const done = tasks.filter((task) => task.state === 'done').length
-  const current = tasks.find((task) => task.state === 'running')
+  const at = tasks.findIndex((task) => task.state === 'running')
+  const current = tasks[at]
+  // A long list scrolls in its card (chat.css): as the agent goes on to another task, that one
+  // is brought to its middle if it isn't in it. The list's own scroll only, so the chat above it
+  // never moves. While the card unfolds the list grows from nothing, so the task is kept in the
+  // middle of whatever height there is, until you scroll the list yourself.
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    const box = list.current
+    if (!open || at < 0 || !box) return
+    let bring = false
+    const place = () => {
+      const row = box.children[at]
+      if (!(row instanceof HTMLElement)) return
+      const top = row.offsetTop - (box.firstElementChild as HTMLElement).offsetTop
+      const room = box.clientHeight - row.offsetHeight
+      if (top < box.scrollTop || top > box.scrollTop + room) bring = true
+      if (bring) box.scrollTop = top - Math.max(0, room / 2)
+    }
+    place()
+    const sizes = new ResizeObserver(place)
+    const leave = () => sizes.disconnect()
+    sizes.observe(box)
+    const byHand = ['wheel', 'pointerdown', 'keydown'] as const
+    for (const kind of byHand) box.addEventListener(kind, leave, { passive: true })
+    return () => {
+      leave()
+      for (const kind of byHand) box.removeEventListener(kind, leave)
+    }
+  }, [at, open])
   return (
     <section className="yl-plan" aria-label="Tasks">
       <button
@@ -367,7 +405,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
-          <ol className="yl-plan__list">
+          <ol className="yl-plan__list" ref={list}>
             {tasks.map((task, i) => (
               <li key={i} className="yl-plan__task" data-state={task.state}>
                 <span className="yl-plan__mark">
@@ -392,6 +430,12 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
 }
 
 const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
+
+/** About how many steps' height a row inside a finished turn's work takes. */
+const heftOf = (row: Row) =>
+  row.kind === 'steps'
+    ? row.items.length
+    : 1 + Math.floor((row.item.kind === 'text' ? row.item.text.length : 0) / 200)
 
 /** One row inside a finished turn's work: its steps (each its own row) and its short texts.
     `stood`: as it stood in the column, while it folds up in front of the reader. */
@@ -442,7 +486,11 @@ function WorkView({
       gather={gather}
       stood={whole ? undefined : rowViews(stood, chat, true)}
     >
-      {rowViews(row.rows, chat)}
+      {row.rows.length > 0 && (
+        <LongRows count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
+          {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />}
+        </LongRows>
+      )}
     </Work>
   )
 }
@@ -755,17 +803,24 @@ export function ChatView({
       )
   }
   const [searching, setSearching] = useState(false)
+  // Find has no words any more: what was drawn for it goes over some frames, then the folds.
+  const [leaving, setLeaving] = useState(false)
+  const follower = useRef<Follower | null>(null)
   const folds = {
     opened,
     searching,
-    set: (key: string, open: boolean) =>
+    set: (key: string, open: boolean) => {
+      // A finished turn's work is opened to be read from its start: the view stays at its line
+      // instead of following the end, which can be thousands of steps further down.
+      if (open && key.startsWith('work:') && !working) follower.current?.hold()
       setOpened((was) => {
         if (was.has(key) === open) return was
         const next = new Set(was)
         if (open) next.add(key)
         else next.delete(key)
         return next
-      }),
+      })
+    },
   }
 
   const [finding, setFinding] = useState(false)
@@ -777,8 +832,14 @@ export function ChatView({
   }
   const scroller = useRef<HTMLDivElement>(null)
   useLineGlide(column, nowAfter)
+  useEffect(() => {
+    if (!leaving) return
+    return whenFindLeft(column, () => {
+      setSearching(false)
+      setLeaving(false)
+    })
+  }, [leaving])
   const [away, setAway] = useState(false)
-  const follower = useRef<Follower | null>(null)
   useEffect(() => {
     const box = scroller.current
     const inner = column.current
@@ -840,6 +901,9 @@ export function ChatView({
     resting: rested,
   })
   useLayoutEffect(() => {
+    if (!rested) follower.current?.redrawn()
+  }, [rested])
+  useLayoutEffect(() => {
     narrowRef.current = span.narrow
   })
   // What a step to one of your messages reads when a key is pressed (navigator.ts): nothing
@@ -880,8 +944,8 @@ export function ChatView({
     const box = scroller.current
     if (!box || !info) return
     const take = (e: Event) => {
-      const text = (e as CustomEvent<string>).detail
-      if (text) sendMessage(id, [{ text }], info.setup)
+      const said = (e as CustomEvent<VisualReply>).detail
+      if (said.text) sendMessage(id, [said], info.setup)
     }
     box.addEventListener('yl-visual-reply', take)
     return () => box.removeEventListener('yl-visual-reply', take)
@@ -892,8 +956,10 @@ export function ChatView({
       if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) || e.key.toLowerCase() !== 'f') return
       const box = scroller.current
       if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      // From the sidebar and the tabs too: the row just clicked to open this chat has the focus.
       const focus = document.activeElement
-      if (focus && focus !== document.body && !focus.closest('.nd-main')) return
+      if (focus && !focus.closest('.nd-main') && (focus.closest(OWN_FIND) || typesText(focus)))
+        return
       e.preventDefault()
       setFinding(true)
       box.closest('.yl-thread')?.querySelector<HTMLInputElement>('.yl-find__field')?.select()
@@ -901,6 +967,18 @@ export function ChatView({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
+  // Escape stops the agent from inside the chat (the thread's own onKeyDown) and with the focus
+  // nowhere, as a click into the text leaves it. With Find open that key closes Find (FindBar).
+  useEffect(() => {
+    if (!working || finding) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!looseEscape(e, scroller.current)) return
+      e.preventDefault()
+      stopChat(id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [id, working, finding])
 
   // Where the view's top is for a step: below the fade at the column's top, where the chat's
   // first message sits when it's scrolled to the top.
@@ -922,6 +1000,13 @@ export function ChatView({
     const end = all.find((row) => row.kind === 'item' && row.item.id === `turn:${hit.turn}`)
     const first = all[(end ? firsts[end.turn] : working ? firsts.at(-1) : undefined) ?? -1]
     return first ? col.querySelector(`[data-turn="${CSS.escape(rowKey(first))}"]`) : null
+  }
+  // Whether that message may still come: Find's rows are only just asked for, or those of its
+  // turn come in some with each frame (LongRows).
+  const comes = (hit: { item: string; turn?: string }) => {
+    const col = column.current
+    if (!col || (hit.item && itemEl(col, hit.item))) return false
+    return !searching || leaving || Boolean((boxOf(hit) ?? col).querySelector('[data-filling]'))
   }
   // Puts one of your messages at the view's top, drawing its turn first if it isn't drawn.
   const land = (item: string, turn: number) => {
@@ -1086,6 +1171,7 @@ export function ChatView({
   const fork = (at: { before: string } | { after: string }) => {
     const made = forkChat(id, at)
     if (made) onFork(made)
+    return made ?? undefined
   }
   const placeOf = (item: ChatItem) => data.items.indexOf(item)
   const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
@@ -1173,7 +1259,7 @@ export function ChatView({
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
-        folded={item?.kind === 'turn' && folded}
+        folded={item?.kind === 'turn' && folded && item.state !== 'failed'}
         gather={
           sawWorking === id &&
           (row.kind === 'work'
@@ -1218,10 +1304,9 @@ export function ChatView({
       className="yl-thread"
       data-band={band}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.defaultPrevented || !working) return
-        // Escape that drops a half-typed word of an input method doesn't stop the agent.
-        if (e.nativeEvent.isComposing) return
-        if (document.querySelector('.yl-dd:not([data-warm]), .nd-menu')) return
+        if (!working || !freeEscape(e.nativeEvent)) return
+        // Pressed in the text (a step just clicked) with Find open, it closes Find first.
+        if (finding && scroller.current?.contains(e.target as Node)) return
         e.preventDefault()
         stopChat(id)
       }}
@@ -1294,7 +1379,11 @@ export function ChatView({
             whole={data.loaded && !more}
             live={working}
             boxOf={boxOf}
-            onSearch={setSearching}
+            comes={comes}
+            onSearch={(on) => {
+              if (on) setSearching(true)
+              setLeaving(!on)
+            }}
             onReveal={(keys) => {
               follower.current?.hold()
               for (const key of keys) folds.set(key, true)
@@ -1316,26 +1405,34 @@ export function ChatView({
       <span className="yl-strip" aria-hidden />
 
       <KeepPlace chat={id} first={first} whole={!more} ended={lastTurn} box={scroller} />
-      <div className="yl-thread__scroll" ref={scroller}>
+      <div
+        className="yl-thread__scroll"
+        ref={scroller}
+        data-stacked={plan || queued.length > 0 || undefined}
+      >
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            <FilesRoot value={summary ? chatFolder(summary) : null}>
-              {rested ? (
-                <div aria-hidden data-space="rest" style={{ height: rest }} />
-              ) : (
-                <>
-                  {data.loaded && !more && data.items.length > 0 && (
-                    <ChatName title={summary.title} scroller={scroller} />
-                  )}
-                  {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-                  {drawnTurns}
-                  {nowAfter === undefined && nowLine}
-                  <GoesOn chat={summary} items={data.items} onSay={say} />
-                  <Restored chat={id} working={working} lastUser={lastUser} />
-                </>
-              )}
-            </FilesRoot>
+            <FindLeaves value={leaving}>
+              <FilesRoot value={summary ? chatFolder(summary) : null}>
+                {rested ? (
+                  <div aria-hidden data-space="rest" style={{ height: rest }} />
+                ) : (
+                  <>
+                    {data.loaded && !more && data.items.length > 0 && (
+                      <ChatName title={summary.title} scroller={scroller} />
+                    )}
+                    {span.above !== null && (
+                      <div data-space="above" style={{ height: span.above }} />
+                    )}
+                    {isBlank(data) && !nowLine ? <Nothing chat={id} data={data} /> : drawnTurns}
+                    {nowAfter === undefined && nowLine}
+                    <GoesOn chat={summary} items={data.items} onSay={say} />
+                    <Restored chat={id} working={working} lastUser={lastUser} />
+                  </>
+                )}
+              </FilesRoot>
+            </FindLeaves>
           </Folds>
         </div>
       </div>
@@ -1412,7 +1509,7 @@ export function ChatView({
                               </span>
                             ) : (
                               <span key={i} className="yl-msg__chip" title={part.file}>
-                                {part.file}
+                                <span className="yl-msg__name">{part.file}</span>
                               </span>
                             ),
                           )
@@ -1452,9 +1549,12 @@ export function ChatView({
           info={info}
           canSteer={queue.steer}
           onCommand={(name) => {
-            if (name === 'clear') return onNew()
+            if (name === 'clear') {
+              onNew()
+              return null
+            }
             const turn = data.items.findLast((item) => item.kind === 'turn')
-            if (turn?.kind === 'turn' && forkable(turn)) fork({ after: turn.id })
+            return turn?.kind === 'turn' && forkable(turn) ? fork({ after: turn.id }) : undefined
           }}
         />
       </div>

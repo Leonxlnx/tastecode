@@ -27,6 +27,9 @@ vi.mock('@xterm/xterm', () => ({
     onResize() {
       return { dispose() {} }
     }
+    hasSelection() {
+      return false
+    }
   },
 }))
 vi.mock('@xterm/addon-fit', () => ({

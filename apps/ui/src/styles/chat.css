@@ -23,8 +23,12 @@
   justify-content: center;
 }
 
-.yl-thread[data-empty] .yl-empty {
+:is(.yl-thread[data-empty], .yl-thread__col) .yl-empty {
   min-height: 0;
+}
+
+.yl-thread__col .yl-empty {
+  padding-block: 72px;
 }
 
 .yl-thread__head {
@@ -295,6 +299,64 @@ html[data-render='soft']
 
 .yl-thread__dock > :is(.yl-acc, .yl-chat) {
   width: min(720px, 100%);
+}
+
+/* A long task list or many waiting messages scroll in their own cards, and where the window is
+   low those cards give up their height first: the chat box, with Send and Stop in it, always
+   stays whole in the window, and some of the chat stays in sight over them. */
+.yl-thread__scroll[data-stacked] {
+  min-height: min(96px, 12vh);
+}
+
+.yl-thread__dock {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock > * {
+  flex-shrink: 0;
+}
+
+.yl-thread__dock > :is(.yl-thread__plan, .yl-thread__queue) {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+/* The tasks first, down to their head: the queue's line with Send next now stays readable. */
+.yl-thread__dock > .yl-thread__plan {
+  flex-shrink: 20;
+}
+
+.yl-thread__dock :is(.yl-plan, .yl-queue) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan__head, .yl-queue__tray, .yl-queue__row) {
+  flex: none;
+}
+
+.yl-thread__dock .yl-plan > .yl-acc {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.yl-thread__dock :is(.yl-plan__list, .yl-queue__card) {
+  min-height: 0;
+  max-height: min(30vh, 220px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+@media (max-height: 640px) {
+  .yl-thread__dock > .yl-thread__plan[data-open] {
+    min-height: 46px;
+  }
+
+  .yl-thread__dock > .yl-thread__queue[data-open] {
+    min-height: 51px;
+  }
 }
 
 /* The box's note (.yl-chat__note) hangs over the box out of its layout; the rows stacked over
@@ -770,6 +832,7 @@ html[data-render='soft']
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: calc(100% - 2px);
   height: 22px;
   margin: 0 1px;
   padding: 0 7px 0 4px;
@@ -779,6 +842,17 @@ html[data-render='soft']
   font: 500 12.5px / 1 var(--font-ui);
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.yl-msg__chip > .nd-icon {
+  flex: none;
+}
+
+.yl-msg__name {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 18px;
+  text-overflow: ellipsis;
 }
 
 .yl-msg__chip img {
@@ -1259,11 +1333,17 @@ html[data-render='soft']
   font-variant-numeric: tabular-nums;
 }
 
+/* A cell's words stay whole wherever Markdown is drawn: with the text's `overflow-wrap: anywhere`
+   a column could be squeezed down to one letter, so a wide one beside it broke its words
+   ("somethin" / "g"), and in an answer that arrives row by row every row above grew a line taller
+   at once. A column is never narrower than its longest word, and what is too wide scrolls in the
+   table's own box. */
 .yl-md :is(th, td) {
   padding: 6px 24px 6px 0;
   border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .yl-md :is(th, td)[data-align='end'] {
@@ -1310,6 +1390,20 @@ html[data-render='soft']
 
 :where(.yl-steps > .yl-acc > .yl-acc__inner) > .yl-tl {
   margin-bottom: 1px;
+}
+
+/* A long list (LongRows.tsx) in boxes of about 20 rows, laid out as the rows alone would be. */
+.yl-long {
+  display: contents;
+  gap: inherit;
+}
+
+.yl-long > div {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
 }
 
 .yl-tl__row {
@@ -1507,8 +1601,9 @@ html[data-render='soft']
   opacity: 1;
 }
 
-/* A row that does not open ends where the words of the others do. */
-.yl-steps > .yl-acc .yl-tl__row:not(:has(> .yl-tl__chev)) {
+/* A row that does not open ends where the words of the others do. Not found by :has(.yl-tl__chev):
+   each step that comes in with one had the browser work out the styles of the whole page again. */
+.yl-steps > .yl-acc .yl-tl__row:is(.yl-steps__sum, :not([aria-expanded])) {
   padding-right: 30px;
 }
 
@@ -1826,6 +1921,11 @@ html[data-render='soft']
   text-wrap: pretty;
 }
 
+/* Answered from the keyboard: of several questions, the one the digits go to stands out. */
+.yl-q__card[data-keys] .yl-q__one:not([aria-current]) .yl-q__ask {
+  color: var(--nd-text-3);
+}
+
 .yl-q__opt {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
@@ -2093,7 +2193,7 @@ html[data-render='soft']
   border-radius: 0;
 }
 
-.yl-files__file:last-child .yl-th__diff {
+.yl-files__file[data-ends] .yl-th__diff {
   margin-bottom: -4px;
   border-bottom: 0;
 }
@@ -2136,7 +2236,11 @@ html[data-render='soft']
 
 .yl-turn__error {
   min-width: 0;
+  max-height: 240px;
+  overflow-y: auto;
   color: var(--nd-text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -2167,6 +2271,7 @@ html[data-render='soft']
 }
 
 .yl-turn[data-state='failed'] > svg {
+  flex: none;
   color: var(--yl-warn);
 }
 
@@ -2184,6 +2289,12 @@ html[data-render='soft']
 }
 
 .yl-work__head:is(:hover, :focus-visible, [aria-expanded='true']) .yl-tl__detail {
+  color: var(--nd-text-2);
+}
+
+/* The work of a turn that was stopped has the sign and the ink of its ending (`.yl-turn`). */
+.yl-work[data-state='stopped'] > .yl-work__head,
+.yl-work[data-state='stopped'] > .yl-work__head .yl-tl__detail {
   color: var(--nd-text-2);
 }
 
@@ -2221,8 +2332,9 @@ html[data-render='soft']
   color: var(--nd-text-2);
 }
 
-/* Already there when the work folds: no step comes in again. */
+/* Already there when the work folds, or back in a long list: no step comes in again. */
 .yl-work .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
+.yl-long .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
 .yl-work .yl-say {
   animation: none;
 }
@@ -2266,8 +2378,15 @@ html[data-render='soft']
   margin: 0;
   color: var(--nd-text-3);
   font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
   text-align: center;
   text-wrap: pretty;
+}
+
+/* A chat with nothing to show yet (Nothing.tsx): said only once it takes a moment, so a chat
+   that opens at once shows no line first. */
+.yl-note--wait {
+  animation: yl-fade 200ms ease-out 400ms backwards;
 }
 
 .yl-note[data-tone='warn'] {
@@ -2523,11 +2642,13 @@ html[data-render='soft']
   rotate: 180deg;
 }
 
-::highlight(yl-find) {
+/* On the column, whose text takes them over: a bare ::highlight() is worked out for every element
+   (stream.css.test.ts). */
+.yl-thread__col::highlight(yl-find) {
   background-color: rgb(var(--yl-fg) / 10%);
 }
 
-::highlight(yl-find-now) {
+.yl-thread__col::highlight(yl-find-now) {
   background-color: var(--nd-text);
   color: var(--yl-on-ink);
 }
@@ -5771,8 +5892,10 @@ html[data-render='soft']
 }
 
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
-   its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
-.yl-work__head:has(.yl-tl__chev) {
+   its chevron hangs into the margin (as a list marker does) instead of pushing the words in.
+   Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
+   out the styles of the whole page again. */
+.yl-work__head:not(:disabled) {
   margin-left: -24px;
 }
 

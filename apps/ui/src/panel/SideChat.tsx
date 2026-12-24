@@ -32,6 +32,7 @@ import type { ChatSetup, ChatSummary } from '@yolren/contracts'
 import { ago } from '../chats'
 import { Markdown } from '../chat/Markdown'
 import { Notice, Question, Steps } from '../chat/items'
+import { Nothing } from '../chat/Nothing'
 import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
@@ -39,6 +40,7 @@ import { nowWord } from '../chat/words'
 import {
   deleteChat,
   folderOf,
+  isBlank,
   openChat,
   sendMessage,
   stopChat,
@@ -48,6 +50,16 @@ import {
   useSummary,
   wordsOf,
 } from '../chat/store'
+import {
+  after,
+  NEW_SIDE_CHAT,
+  onHandedBack,
+  takeAll,
+  whenTaken,
+  withoutLast,
+  wordsIn,
+} from '../features/answers/drafts'
+import { keepDraft, keptDraft } from '../features/drafts/kept'
 import { play, QUICK_LEAVE, snapshot, type Snapshot } from '../flip'
 import {
   ArrowIcon,
@@ -148,6 +160,8 @@ export function SideChatPane({
   const [picker, setPicker] = useState<{ fromKeys: boolean } | null>(null)
   const [pinned, setPinned] = useState(() => windowed && localStorage.getItem(PINNED) === '1')
   const [returnRun, setReturnRun] = useState(0)
+  // Why a new side chat didn't start, until the next one: it has no thread to say it in.
+  const [why, setWhy] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
   const thread = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -175,6 +189,27 @@ export function SideChatPane({
 
   useEffect(() => {
     if (current) openChat(current)
+  }, [current])
+
+  // A question that wasn't sent comes back to the box, after what was typed there since: this
+  // chat's, and that of a new one that didn't start, which leaves nothing else behind.
+  useEffect(() => {
+    const put = (words: string) => setText((typed) => after(typed.trim() ? typed : '', words))
+    const take = () => {
+      const own = current ? takeAll(current) : []
+      // Its words are kept too: from before a restart, when no box had taken them.
+      const kept = current ? keptDraft(current) : ''
+      if (current) keepDraft(current, '')
+      if (kept && own.length === 0) put(kept)
+      for (const back of [...takeAll(NEW_SIDE_CHAT), ...own]) {
+        const words = wordsIn(back.parts)
+        put(words)
+        if (back.gone) setWhy(back.why)
+        if (back.item) whenTaken(back.item, () => setText((typed) => withoutLast(typed, words)))
+      }
+    }
+    take()
+    return onHandedBack(take)
   }, [current])
 
   const adopt = (handoff: Handoff) => {
@@ -286,6 +321,7 @@ export function SideChatPane({
     if (!current) setCurrent(id)
     setOpened(null)
     setText('')
+    setWhy('')
   }
 
   const startNew = () => {
@@ -324,6 +360,8 @@ export function SideChatPane({
 
   const writing = last?.kind === 'text' && last.live
   const doing = data.info?.doing
+  // Nothing to show yet, and why: it is being read, it couldn't be, or it is empty.
+  const blank = isBlank(data) && (data.failed !== undefined || !working)
 
   return (
     <>
@@ -413,7 +451,8 @@ export function SideChatPane({
               </div>
             ) : (
               <div className="yl-side__rows">
-                {rows.map((row, i) => {
+                {blank && <Nothing chat={chat.id} data={data} />}
+                {(blank ? [] : rows).map((row, i) => {
                   const style = {
                     '--i': opened?.id === chat.id && i < opened.count ? Math.min(i, 8) : 0,
                   } as CSSProperties
@@ -482,6 +521,11 @@ export function SideChatPane({
               </div>
             )}
           </div>
+          {why && (
+            <p className="yl-side__failed" role="status">
+              {why}
+            </p>
+          )}
           <form
             className="yl-side__box"
             onSubmit={(e) => {

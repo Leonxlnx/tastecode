@@ -615,4 +615,30 @@ describe('a chat tab that rests (pages/rest.ts)', () => {
     }
     expect(drawn()[0]).toBe('u1')
   })
+
+  it('stands at its end again when its last row is as tall as it was only a moment later', async () => {
+    const card = () => [...document.querySelectorAll<HTMLElement>('[data-row="turn12"]')].at(-1)!
+    await open(turns(1, 12))
+    // The last turn's files: read for its row after that is drawn.
+    card().dataset.grown = '145'
+    const laidOut = () => act(() => resized.forEach((then) => then()))
+    await laidOut()
+    await wait(600)
+    const end = box().scrollHeight - VIEW
+    expect(scrollTopNow()).toBe(end)
+    await draw(true)
+    await wait(1100)
+    expect(document.querySelector('[data-space="rest"]')).not.toBeNull()
+    await draw(false)
+    // The column is shorter: the browser pulls the view up with it, and says so in the next
+    // frame, when the files are there.
+    box().scrollTop = scrollTopNow()
+    expect(scrollTopNow()).toBe(end - 145)
+    card().dataset.grown = '145'
+    await act(() => {
+      box().dispatchEvent(new Event('scroll'))
+    })
+    await laidOut()
+    expect(scrollTopNow()).toBe(end)
+  })
 })

@@ -7,11 +7,16 @@ const task = { threadId: 'th1', id: 'b1', description: 'python -m http.server 87
 
 function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>) {
   const told: HostMessage[] = []
+  const server = { listed, down: false }
+  const resyncs = new Set<() => void>()
   const pushes = new Map<string, (data: never) => void>()
   const asked: { method: string; params: unknown }[] = []
   const request = vi.fn(async (method: string, params: unknown) => {
     asked.push({ method, params })
-    if (method === 'backgroundTasks.list') return { tasks: listed }
+    if (method === 'backgroundTasks.list') {
+      if (server.down) throw new Error('Not connected.')
+      return { tasks: server.listed }
+    }
     if (method === 'backgroundTasks.stop') return stop ? stop() : {}
     throw new Error(`No answer for ${method}`)
   })
@@ -29,7 +34,11 @@ function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>) {
     },
   } as unknown as Pick<ProjectsStore, 'session' | 'subscribe'>
   const service = createTasksService({
-    connection: { request, on } as unknown as Pick<Connection, 'request' | 'on'>,
+    connection: {
+      request,
+      on,
+      onResync: (listener: () => void) => resyncs.add(listener),
+    } as unknown as Pick<Connection, 'request' | 'on' | 'onResync'>,
     projects,
     emit: (message) => told.push(message),
   })
@@ -39,7 +48,8 @@ function tasks(listed: (typeof task)[], stop?: () => Promise<unknown>) {
     title = next
     for (const listener of changed) listener()
   }
-  return { told, asked, service, push, rename }
+  const reconnect = () => resyncs.forEach((listener) => listener())
+  return { told, asked, service, push, rename, server, reconnect }
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -70,6 +80,36 @@ describe('background tasks for the Tasks tool', () => {
     const count = told.length
     push({ tasks: [task] })
     expect(told).toHaveLength(count)
+  })
+
+  it('reads the list again after a reconnect, and keeps it when that read fails', async () => {
+    const { told, asked, service, server, reconnect } = tasks([task])
+    // Nobody watches: a reconnect asks nothing.
+    reconnect()
+    expect(asked).toEqual([])
+    service.handle({ type: 'tasks.watch' })
+    await flush()
+    // The connection drops again during the read: the tasks may well still run.
+    server.down = true
+    reconnect()
+    await flush()
+    expect(told.at(-1)).toEqual({ type: 'tasks.list', tasks: [{ ...task, chat: 'Small game' }] })
+    // The server started again: its agents and their tasks are gone.
+    server.down = false
+    server.listed = []
+    reconnect()
+    await flush()
+    expect(told.at(-1)).toEqual({ type: 'tasks.list', tasks: [] })
+  })
+
+  it('takes a task off that the server no longer knew when it was stopped', async () => {
+    const { told, service, server } = tasks([task])
+    service.handle({ type: 'tasks.watch' })
+    await flush()
+    server.listed = []
+    service.handle({ type: 'tasks.stop', threadId: 'th1', taskId: 'b1' })
+    await flush()
+    expect(told.at(-1)).toEqual({ type: 'tasks.list', tasks: [] })
   })
 
   it('asks the server to stop one, and says so when it cannot', async () => {

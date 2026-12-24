@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Changes, Done } from '../host'
+import type { ClientMessage } from '@yolren/contracts'
+import type { Changes, Done, Patch } from '../host'
 
 const FOLDER = 'E:/work/notes'
 const NO_REPO: Changes = { repo: false, root: FOLDER, branch: null, files: [] }
@@ -18,6 +19,7 @@ const answers = {
   changes: NO_REPO as Changes,
   start: { ok: true } as Done,
   patch: '' as string,
+  nothing: undefined as Patch['nothing'],
 }
 /** Set: git takes until this is done to answer. */
 const hold: { wait?: (() => Promise<void>) | undefined } = {}
@@ -26,15 +28,21 @@ const started: string[] = []
 const read: string[] = []
 const chat: { checkout?: string } = {}
 
+/** The server is there: what Changes lists can be committed. */
+const desktop = vi.hoisted(() => ({ engine: false, available: true }))
 vi.mock('../host', () => ({
-  host: { engine: false, available: true },
+  host: desktop,
   readChanges: async (path: string) => {
     read.push(path)
     await hold.wait?.()
     return answers.changes
   },
-  readPatch: async () => ({ patch: answers.patch }),
-  request: async () => ({}),
+  readPatch: async (): Promise<Patch> => ({
+    patch: answers.patch,
+    ...(answers.nothing ? { nothing: answers.nothing } : {}),
+  }),
+  request: async (make: (id: string) => ClientMessage) =>
+    make('ask').type === 'repo.draft' ? { message: 'fix: keep the thing' } : {},
   startRepository: async (path: string) => {
     started.push(path)
     if (answers.start.ok) answers.changes = STARTED
@@ -46,6 +54,7 @@ vi.mock('../chat/store', () => ({
   useSummary: (id: string | null) =>
     id ? { id, cwd: FOLDER, title: 'A chat', state: 'idle', ...chat } : null,
   useChatInfo: () => null,
+  chatNow: () => ({ data: null }),
   sendMessage: () => 'c1',
 }))
 vi.mock('../workspace', () => ({
@@ -72,9 +81,11 @@ const draw = async () => {
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  desktop.engine = false
   answers.changes = NO_REPO
   answers.start = { ok: true }
   answers.patch = ''
+  answers.nothing = undefined
   started.length = 0
   read.length = 0
   delete chat.checkout
@@ -186,6 +197,24 @@ describe('Changes of a chat with its own checkout', () => {
   })
 })
 
+describe('A diff without lines', () => {
+  it.each([
+    ['renamed', 'Renamed from old.md. No lines changed.'],
+    ['empty', 'An empty file'],
+    ['mode', 'Only its permissions changed.'],
+    ['unread', "Couldn't read this file's changes."],
+  ] as const)('says so for %s, and does not look as if it still loads', async (nothing, words) => {
+    const change = { file: 'new.md', from: 'old.md', status: 'renamed', added: 0, removed: 0 }
+    answers.changes = { ...STARTED, files: [change as Changes['files'][number]] }
+    answers.nothing = nothing
+    await draw()
+    await act(async () => place.querySelector<HTMLButtonElement>('.yl-chg__row')!.click())
+    await settle()
+    expect(text()).toContain(words)
+    expect(place.querySelector('[aria-busy]')).toBeNull()
+  })
+})
+
 describe('A diff edited outside the app', () => {
   const ONE: Changes = {
     repo: true,
@@ -211,4 +240,37 @@ describe('A diff edited outside the app', () => {
     expect(diffText()).toContain('the agent wrote this')
     expect(diffText()).not.toContain('the agnet wrote this')
   })
+})
+
+it('a drafted message outlives a switch to a window tab whose Changes has an older list', async () => {
+  desktop.engine = true
+  answers.changes = STARTED
+  const tabs = async (front: 'first' | 'second') => {
+    await act(async () =>
+      root.render(
+        ['first', 'second'].map((key) => (
+          <section key={key} id={key}>
+            <ChangesPane active={key === front} close={() => {}} open={() => {}} />
+          </section>
+        )),
+      ),
+    )
+    await settle()
+  }
+  const message = () => place.querySelector<HTMLTextAreaElement>('#second textarea')!.value
+  await tabs('first')
+  answers.changes = { ...STARTED, files: [{ ...STARTED.files[0]!, added: 4 }] }
+  await tabs('second')
+  await act(async () =>
+    place.querySelector<HTMLElement>('#second [aria-label="Draft a message"]')!.click(),
+  )
+  await settle()
+  expect(message()).toBe('fix: keep the thing')
+  await tabs('first')
+  expect(message()).toBe('fix: keep the thing')
+  // The changes moved on: now it goes.
+  answers.changes = STARTED
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await settle()
+  expect(message()).toBe('')
 })

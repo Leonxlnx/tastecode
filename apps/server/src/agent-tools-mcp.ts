@@ -55,11 +55,19 @@ export type WaitForAgentsArgs = z.infer<typeof WaitForAgentsArgsSchema>
 export const StopAgentArgsSchema = z.object({ agent_id: z.string().min(1) })
 export type StopAgentArgs = z.infer<typeof StopAgentArgsSchema>
 
+/** Takes what to do once the tool's answer went out to the agent; never run when it did not. */
+export type OnSent = (then: () => void) => void
+
 /** What the tools do; the orchestration behind them is someone else's. */
 export interface AgentToolsBroker {
   listModels(caller: AgentToolsCaller): Promise<unknown>
   start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown>
-  wait(caller: AgentToolsCaller, args: WaitForAgentsArgs, signal: AbortSignal): Promise<unknown>
+  wait(
+    caller: AgentToolsCaller,
+    args: WaitForAgentsArgs,
+    signal: AbortSignal,
+    onSent: OnSent,
+  ): Promise<unknown>
   stop(caller: AgentToolsCaller, args: StopAgentArgs): Promise<unknown>
   /** The plan limits already held for the accounts the chat can use; never asks a vendor. */
   usageLimits(caller: AgentToolsCaller): Promise<unknown>
@@ -116,7 +124,7 @@ const TOOLS = [
   {
     name: 'start_agent',
     description: [
-      'Start a sub-agent on a provider and model listed by list_agent_models. It works in the same checkout as you, with your access level, and cannot start sub-agents of its own.',
+      'Start a sub-agent on a provider and model listed by list_agent_models. It works in the same checkout as you, with your access level, and cannot start sub-agents of its own. In plan mode it only plans too.',
       'Without provider it runs on your own provider (and agent) with its default model.',
       `Use your own provider unless the user asks for another provider or model: when their message names one for a sub-agent, use it. Another provider is also allowed when list_agent_models says the user allows other providers and it fits the task better; otherwise ${PRODUCT_NAME} refuses the start.`,
       'It returns at once with an agent_id; call wait_for_agents to get its result. Give each sub-agent a complete, self-contained task, and do not give two agents (or yourself) overlapping files.',
@@ -657,14 +665,19 @@ export class AgentToolsEndpoint {
     // The caller gave up on a wait: the socket closed before the answer went out.
     response.once('close', abort)
     this.#waits.add(wait)
+    const sent: Array<() => void> = []
     try {
       const messages = Array.isArray(body) ? body : [body]
       const answers: JsonRpcResponse[] = []
       for (const message of messages) {
-        const answer = await this.#handle(caller, message, wait.signal)
+        const answer = await this.#handle(caller, message, wait.signal, (then) => sent.push(then))
         if (answer) answers.push(answer)
       }
       if (wait.signal.aborted) return
+      // Only when the whole answer went out: a closed socket or a quit never gets here.
+      response.once('finish', () => {
+        for (const then of sent) then()
+      })
       if (answers.length === 0) response.writeHead(202).end()
       else this.#send(response, Array.isArray(body) ? answers : answers[0]!)
     } finally {
@@ -690,6 +703,7 @@ export class AgentToolsEndpoint {
     caller: AgentToolsCaller | 'unbound',
     message: unknown,
     signal: AbortSignal,
+    onSent: OnSent,
   ): Promise<JsonRpcResponse | undefined> {
     const parsed = RequestSchema.safeParse(message)
     if (!parsed.success) {
@@ -724,7 +738,7 @@ export class AgentToolsEndpoint {
           ],
         })
       case 'tools/call':
-        return ok(await this.#call(caller, request, signal))
+        return ok(await this.#call(caller, request, signal, onSent))
       default:
         return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }
     }
@@ -734,6 +748,7 @@ export class AgentToolsEndpoint {
     caller: AgentToolsCaller | 'unbound',
     request: Request,
     signal: AbortSignal,
+    onSent: OnSent,
   ): Promise<ToolResult> {
     const name = request.params?.['name']
     const input = request.params?.['arguments'] ?? {}
@@ -761,7 +776,7 @@ export class AgentToolsEndpoint {
     if (!tool) return toolError(`Unknown tool: ${String(name)}`)
     if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
     try {
-      const result = await this.#run(tool.name, caller, input, signal)
+      const result = await this.#run(tool.name, caller, input, signal, onSent)
       return { content: [{ type: 'text', text: JSON.stringify(result) }] }
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -774,14 +789,20 @@ export class AgentToolsEndpoint {
     }
   }
 
-  #run(name: ToolName, caller: AgentToolsCaller, input: unknown, signal: AbortSignal) {
+  #run(
+    name: ToolName,
+    caller: AgentToolsCaller,
+    input: unknown,
+    signal: AbortSignal,
+    onSent: OnSent,
+  ) {
     switch (name) {
       case 'list_agent_models':
         return this.#broker.listModels(caller)
       case 'start_agent':
         return this.#broker.start(caller, StartAgentArgsSchema.parse(input))
       case 'wait_for_agents':
-        return this.#broker.wait(caller, WaitForAgentsArgsSchema.parse(input), signal)
+        return this.#broker.wait(caller, WaitForAgentsArgsSchema.parse(input), signal, onSent)
       case 'stop_agent':
         return this.#broker.stop(caller, StopAgentArgsSchema.parse(input))
       case 'usage_limits':

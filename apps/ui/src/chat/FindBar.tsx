@@ -4,13 +4,15 @@
  * folds say (items.tsx `Folds.searching`); a match it stands on inside closed folds has them
  * opened. What was found is kept per box of the column (a turn is one): text that streams in,
  * or a code block that gets its colours, has only its own box read again, before the browser
- * paints, and the match stood on stays the same one.
+ * paints, and the match stood on stays the same one. Of a turn with thousands of steps, whose
+ * rows come in some at a time (LongRows.tsx), only those rows are read.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { SearchIcon } from '../icons'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { SwapText } from '../pages/SwapText'
+import { freeEscape, looseEscape } from './escape'
 
 const ALL = 'yl-find'
 const NOW = 'yl-find-now'
@@ -32,26 +34,50 @@ const FOLD_MS = 260
 /** A message that was asked for and has none of the words: how long what's drawn may change
     before it is shown itself. */
 const SETTLE_MS = 200
+/** A glide has ended by then, also on a busy machine. */
+const GLIDED_MS = 3000
 
 /** Closed folds that Find can open, by their `data-fold` (items.tsx). */
 const CLOSED = '.yl-acc[data-fold]:not([data-open]), .yl-msg__bubble[data-fold]:not([data-open])'
 /** Not on the screen, and nothing to open: a hidden element (a drawn diagram's source,
     Mermaid.tsx), a row that is shut for now. */
 const AWAY = '[hidden], .yl-acc:not([data-open]):not([data-fold])'
+/** Some rows of a long list, which come and go together (LongRows.tsx). */
+const PART = 'data-chunk'
 /** Boxes in a row that scroll by themselves. */
 const SCROLLS = '.yl-tl__full, .yl-tl__out'
 
-function findIn(root: Element, query: string, most: number): Range[] {
+/** What was found in each part of the long lists: it is read again only when it changed. */
+type Parts = WeakMap<Element, Range[]>
+
+function findIn(root: Element, query: string, most: number, parts: Parts): Range[] {
   const found: Range[] = []
+  let part: Element | null = null
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (node) =>
-      node.nodeType === Node.TEXT_NODE
+    acceptNode: (node) => {
+      // A part was read by itself, below.
+      if (part && node.parentNode === part) return NodeFilter.FILTER_REJECT
+      if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT
+      if ((node as Element).matches(AWAY)) return NodeFilter.FILTER_REJECT
+      return (node as Element).hasAttribute(PART)
         ? NodeFilter.FILTER_ACCEPT
-        : (node as Element).matches(AWAY)
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_SKIP,
+        : NodeFilter.FILTER_SKIP
+    },
   })
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    if (node.nodeType !== Node.TEXT_NODE) {
+      part = node as Element
+      const left = most - found.length
+      let own = parts.get(part)
+      if (!own) {
+        own = findIn(part, query, left, parts)
+        // One that was not read to its end is read again.
+        if (own.length < left) parts.set(part, own)
+      }
+      found.push(...own.slice(0, left))
+      if (found.length >= most) return found
+      continue
+    }
     const text = node.nodeValue?.toLowerCase() ?? ''
     for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + query.length)) {
       const range = document.createRange()
@@ -67,29 +93,49 @@ function findIn(root: Element, query: string, most: number): Range[] {
 /** What was found, by the column's boxes in their order. */
 type Found = { box: Element; ranges: Range[] }[]
 
-/** Reads the column again: of the boxes known (`was`) only those that `changed`. */
-function look(column: Element, query: string, was: Found, changed: ReadonlySet<Element>): Found {
+/** Reads the column again: of the boxes known (`was`) only those that `changed`, and in them
+    only the `parts` that did. */
+function look(
+  column: Element,
+  query: string,
+  was: Found,
+  changed: ReadonlySet<Element>,
+  parts: Parts,
+): Found {
+  for (const box of changed) parts.delete(box)
   const known = new Map(was.map((one) => [one.box, one.ranges]))
   let left = MOST
   return [...column.children].map((box) => {
     const kept = changed.has(box) ? undefined : known.get(box)
-    const ranges = kept ? kept.slice(0, left) : left > 0 ? findIn(box, query, left) : []
+    const ranges = kept ? kept.slice(0, left) : left > 0 ? findIn(box, query, left, parts) : []
     left -= ranges.length
     return { box, ranges }
   })
 }
 
-/** Where the match at `at` is now: the same one of its box. */
-function placeOf(at: number, was: Found, now: Found): number {
+/** Where the match at `at` is now: the same one of its box, by its number or, where it was
+    `chosen`, by its place in the text (rows of its turn can come in above it). */
+function placeOf(at: number, was: Found, now: Found, chosen: boolean): number {
   let nth = at
   const from = was.find(({ ranges }) => {
     if (nth < ranges.length) return true
     nth -= ranges.length
     return false
   })
+  const stood = chosen ? from?.ranges[nth] : undefined
   let before = 0
   for (const { box, ranges } of now) {
-    if (box === from?.box) return before + Math.max(0, Math.min(nth, ranges.length - 1))
+    if (box === from?.box) {
+      const same =
+        stood && !stood.collapsed
+          ? ranges.findIndex(
+              (range) =>
+                range.startContainer === stood.startContainer &&
+                range.startOffset === stood.startOffset,
+            )
+          : -1
+      return before + (same >= 0 ? same : Math.max(0, Math.min(nth, ranges.length - 1)))
+    }
     before += ranges.length
   }
   return at
@@ -119,6 +165,7 @@ export function FindBar({
   whole,
   live,
   boxOf,
+  comes,
   onSearch,
   onReveal,
   onClose,
@@ -132,6 +179,8 @@ export function FindBar({
   live: boolean
   /** The message a search hit is in, or its turn; null while it isn't drawn. */
   boxOf: (ask: Asked) => Element | null
+  /** That message isn't drawn yet and rows of its turn are still coming in. */
+  comes: (ask: Asked) => boolean
   /** There are words to look for (closed folds are to be drawn), or none any more. */
   onSearch: (on: boolean) => void
   /** The current match is about to be shown: the view leaves the end, these folds open. */
@@ -145,6 +194,8 @@ export function FindBar({
   const [taken, setTaken] = useState(ask?.run ?? 0)
   const [aim, setAim] = useState<Asked | null>(ask ?? null)
   const [jump, setJump] = useState(0)
+  /** Counts the frames it waits for the message of a hit. */
+  const [waits, setWaits] = useState(0)
   if (ask && ask.run !== taken) {
     setTaken(ask.run)
     setQuery(ask.query)
@@ -157,12 +208,22 @@ export function FindBar({
   const [closing, setClosing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  // A hit of the palette brings the chat and this bar up together: the column, further down the
+  // page, is there only once the bar's own layout effects have run.
+  const [root, setRoot] = useState(column.current)
+  useEffect(() => setRoot(column.current), [column])
+  /** The match it stands on is a hit's or one stepped to, not just the first of the words. */
+  const chosen = useRef(false)
   /** What the effects and timers below call, as of the last render. */
   const latest = useRef({
     onSearch,
     bring: (_: ScrollBehavior): void => {},
     show: (): boolean => false,
+    close: (): void => {},
   })
+  /** The glide to a match that is under way. */
+  const glide = useRef<AbortController | null>(null)
+  useEffect(() => () => glide.current?.abort(), [])
   const q = query.trim().toLowerCase()
   const ranges = q && held.q === q ? held.ranges : NONE
   const current = ranges.length ? Math.min(at, ranges.length - 1) : -1
@@ -195,6 +256,7 @@ export function FindBar({
     const icon = el?.querySelector<HTMLElement>('.yl-find__icon')
     const rest = el?.querySelector<HTMLElement>('.yl-find__rest')
     if (closing || !el) return
+    glide.current?.abort()
     setClosing(true)
     if (!inner || !icon || !rest || reducedMotion()) return onClose()
     rest.animate([{ opacity: 1 }, { opacity: 0 }], {
@@ -225,12 +287,13 @@ export function FindBar({
   }
 
   useLayoutEffect(() => {
-    const root = column.current
-    if (!root || !q) return
+    // On its way out it reads no more: the rows that were there for it are leaving.
+    if (!root || !q || closing) return
     let found: Found = []
+    const parts: Parts = new WeakMap()
     const take = (changed: ReadonlySet<Element>) => {
       const was = found
-      found = look(root, q, was, changed)
+      found = look(root, q, was, changed, parts)
       const next = found.flatMap((one) => one.ranges)
       const moved = found
       setHeld((was) =>
@@ -240,21 +303,26 @@ export function FindBar({
           ? was
           : { q, ranges: next },
       )
-      if (was.length) setAt((n) => placeOf(n, was, moved))
+      const own = chosen.current
+      if (was.length) setAt((n) => placeOf(n, was, moved, own))
     }
     take(new Set())
     const watch = new MutationObserver((records) => {
       const changed = new Set<Element>()
       for (const { target } of records) {
         let node: Node | null = target
-        while (node && node.parentNode !== root) node = node.parentNode
+        while (node && node.parentNode !== root) {
+          if (node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute(PART))
+            changed.add(node as Element)
+          node = node.parentNode
+        }
         if (node) changed.add(node as Element)
       }
       take(changed)
     })
     watch.observe(root, { childList: true, subtree: true, characterData: true })
     return () => watch.disconnect()
-  }, [q, column])
+  }, [q, root, closing])
 
   const searching = q !== '' && !closing
   useEffect(() => {
@@ -270,8 +338,15 @@ export function FindBar({
     if (!aim) return
     const box = boxOf(aim)
     if (!box && !whole) return
+    // A long turn's rows come in some with each frame: until its message is there, or all of
+    // them are, a match in the turn can be another one's.
+    if (q && comes(aim)) {
+      const frame = requestAnimationFrame(() => setWaits((n) => n + 1))
+      return () => cancelAnimationFrame(frame)
+    }
     const first = box ? ranges.findIndex((range) => box.contains(range.startContainer)) : -1
     const start = (n: number) => {
+      chosen.current = true
       setAim(null)
       setAt(n)
       setJump((was) => was + 1)
@@ -287,7 +362,7 @@ export function FindBar({
       view.scrollTo({ top: view.scrollTop + top - view.getBoundingClientRect().top - 48 })
     }, SETTLE_MS)
     return () => clearTimeout(timer)
-  }, [aim, ranges, whole])
+  }, [aim, ranges, whole, waits, root])
 
   useLayoutEffect(() => {
     if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
@@ -310,9 +385,28 @@ export function FindBar({
     [],
   )
 
+  /** A match can move while the view glides to it (earlier turns come in above it), and what keeps
+      a turn in its place then ends the glide: as it ends, the view goes there if it isn't yet. A
+      reader who takes the view meanwhile has it. */
+  const arrive = (scroll: HTMLElement) => {
+    const { signal } = (glide.current = new AbortController())
+    const until = performance.now() + GLIDED_MS
+    const over = () => glide.current?.abort()
+    scroll.addEventListener(
+      'scrollend',
+      () => {
+        over()
+        if (performance.now() < until) latest.current.bring('auto')
+      },
+      { signal },
+    )
+    for (const taken of ['wheel', 'pointerdown', 'touchstart', 'keydown'])
+      scroll.addEventListener(taken, over, { signal, passive: true })
+  }
   // Brings the current match into view: after a step, a hit asked for, or the first one of new
   // words; not when the page changed under it.
   const bring = (behavior: ScrollBehavior) => {
+    glide.current?.abort()
     const now = ranges[current]
     const scroll = scroller.current
     if (!scroll || !now || now.collapsed) return
@@ -324,10 +418,12 @@ export function FindBar({
     const view = scroll.getBoundingClientRect()
     if (r.top >= view.top + 24 && r.bottom <= view.bottom - 24) return
     onReveal([])
+    // An answer that streams in is followed at the end: a slow start from there is taken back.
+    const smooth = behavior === 'smooth' && !live
+    if (smooth) arrive(scroll)
     scroll.scrollTo({
       top: scroll.scrollTop + r.top - view.top - view.height / 3,
-      // An answer that streams in is followed at the end: a slow start from there is taken back.
-      behavior: live ? 'auto' : behavior,
+      behavior: smooth ? 'smooth' : 'auto',
     })
   }
   /** Whether folds open for it: once they have, it may have to be looked for again. */
@@ -341,8 +437,21 @@ export function FindBar({
     return folds.length > 0
   }
   useLayoutEffect(() => {
-    latest.current = { onSearch, bring, show }
+    latest.current = { onSearch, bring, show, close }
   })
+  // A click into the text takes the focus out of the bar: Escape still closes it from there,
+  // before the next one stops the agent (ChatView).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const text = scroller.current
+      const inText = text?.contains(e.target as Node) && !text.closest('[inert]')
+      if (inText ? !freeEscape(e) : !looseEscape(e, text)) return
+      e.preventDefault()
+      latest.current.close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [scroller])
   const has = current >= 0
   useLayoutEffect(() => {
     if (!has || !latest.current.show()) return
@@ -360,6 +469,7 @@ export function FindBar({
 
   const step = (by: 1 | -1) => {
     if (!ranges.length) return
+    chosen.current = true
     setDir(by)
     setAim(null)
     setAt((current + by + ranges.length) % ranges.length)
@@ -392,6 +502,7 @@ export function FindBar({
             aria-label="Find in chat"
             spellCheck={false}
             onChange={(e) => {
+              chosen.current = false
               setQuery(e.target.value)
               setAim(null)
               setDir(1)

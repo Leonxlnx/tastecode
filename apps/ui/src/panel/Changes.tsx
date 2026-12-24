@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
-import { readChanges, readPatch, startRepository, type Changes } from '../host'
+import { readChanges, readPatch, startRepository, type Changes, type Patch } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon, CheckIcon } from '../pages/NavIcons'
 import { useFileMenu } from '../features/links/FileMenu'
@@ -71,8 +71,6 @@ function split(path: string) {
  */
 const keyOf = (change: Change) => `${change.file}:${change.status}:${change.from ?? ''}`
 
-type Patch = { patch: string | null; truncated?: boolean }
-
 /** Which of the folder's changes are listed: those you haven't looked at, those of the chat's
     newest turn, or all. */
 type Scope = 'new' | 'turn' | 'all'
@@ -82,6 +80,8 @@ const NONE: ReadonlySet<string> = new Set()
 export function ChangesPane({ active }: PaneProps) {
   const folder = useFolder()
   const [data, setData] = useState<Changes | null>(null)
+  /** `data` was read since the tool came up. */
+  const [upToDate, setUpToDate] = useState(false)
   const [openFiles, setOpenFiles] = useState<string[]>([])
   const [patches, setPatches] = useState<Record<string, Patch>>({})
   const [more, setMore] = useState(false)
@@ -175,6 +175,7 @@ export function ChangesPane({ active }: PaneProps) {
         return
       }
       setUnread(null)
+      setUpToDate(true)
       const sign = JSON.stringify(next)
       if (sign !== last.current || opened.current.length > 0) setRound(++rounds.current)
       if (sign === last.current) return
@@ -187,6 +188,7 @@ export function ChangesPane({ active }: PaneProps) {
     window.addEventListener('focus', look)
     return () => {
       alive = false
+      setUpToDate(false)
       window.clearTimeout(timer)
       window.removeEventListener('focus', look)
     }
@@ -213,7 +215,12 @@ export function ChangesPane({ active }: PaneProps) {
           if (shownPath.current !== place) return
           settle(change.file, askedAt)
           const before = shownPatches.current[key]
-          if (before?.patch === patch.patch && before.truncated === patch.truncated) return
+          if (
+            before?.patch === patch.patch &&
+            before.truncated === patch.truncated &&
+            before.nothing === patch.nothing
+          )
+            return
           setPatches((all) => ({ ...all, [key]: patch }))
           // Its lines changed while the list stayed the same: the chat's hunks are read again too.
           if (before?.patch && listRound.current !== round)
@@ -517,6 +524,7 @@ export function ChangesPane({ active }: PaneProps) {
           path={folder.path}
           changes={data}
           active={active}
+          upToDate={upToDate}
           onChanged={() => setSpins((n) => n + 1)}
         />
       )}
@@ -593,7 +601,7 @@ function ChangeRow({
         title={change.from ? `${change.from} → ${change.file}` : change.file}
         onClick={(e) => {
           if (named && keyedClick(named, e)) return
-          onToggle(patch !== undefined && patch.patch !== '')
+          onToggle(!!patch && (patch.nothing ? patch.nothing !== 'unread' : patch.patch !== ''))
         }}
         {...(named ? menuOn(named) : {})}
       >
@@ -624,7 +632,7 @@ function ChangeRow({
         <div className="yl-acc__inner">
           {drawn && (
             <Diff
-              file={change.file}
+              change={change}
               patch={patch}
               since={since}
               review={review}
@@ -678,14 +686,22 @@ function parse(patch: string): Line[] {
   return lines
 }
 
+const NO_LINES: Record<NonNullable<Patch['nothing']>, string> = {
+  renamed: 'Renamed, no lines changed.',
+  empty: 'An empty file: no lines to show.',
+  mode: 'Only its permissions changed.',
+  same: 'No lines changed.',
+  unread: "Couldn't read this file's changes.",
+}
+
 function Diff({
-  file,
+  change,
   patch,
   since,
   review: hunks,
   seen,
 }: {
-  file: string
+  change: Change
   patch: Patch | undefined
   /** What is new since you looked at it: undefined while it's read, null when there is only
       the whole diff to show. */
@@ -698,13 +714,13 @@ function Diff({
   const [whole, setWhole] = useState(false)
   // Kept hunks the user opened again; every other kept one is folded to its header.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
-  const review = useLineComments(file)
+  const review = useLineComments(change.file)
   // What's new is cut from what you saw, not from the last commit: the hunks that Keep and Undo
   // stand for aren't in it, and the file's own two would take more with them than is shown.
   const cut = typeof since === 'string' && !whole
   const shown = cut ? undefined : hunks
   const actions = (shown || seen) && <FileActions review={shown} seen={seen} />
-  if (!patch || patch.patch === '' || since === undefined) {
+  if (!patch || (patch.patch === '' && !patch.nothing) || since === undefined) {
     return (
       <div className="yl-diff yl-diff--wait" aria-busy>
         <i />
@@ -734,17 +750,26 @@ function Diff({
           </button>
         </div>
       )}
-      <DiffLines
-        file={file}
-        patch={cut ? since : patch.patch}
-        truncated={patch.truncated === true && !cut}
-        hunks={shown}
-        review={review}
-        all={all}
-        onAll={() => setAll(true)}
-        unfolded={unfolded}
-        onUnfold={setUnfolded}
-      />
+      {patch.nothing && !cut ? (
+        <p className="yl-diff__quiet">
+          {patch.nothing === 'renamed' && change.from
+            ? `Renamed from ${change.from}. No lines changed.`
+            : NO_LINES[patch.nothing]}
+        </p>
+      ) : (
+        <DiffLines
+          file={change.file}
+          patch={cut ? since : patch.patch}
+          part={cut}
+          truncated={patch.truncated === true && !cut}
+          hunks={shown}
+          review={review}
+          all={all}
+          onAll={() => setAll(true)}
+          unfolded={unfolded}
+          onUnfold={setUnfolded}
+        />
+      )}
     </>
   )
 }
@@ -753,6 +778,7 @@ function Diff({
 function DiffLines({
   file,
   patch,
+  part,
   truncated,
   hunks,
   review,
@@ -763,6 +789,8 @@ function DiffLines({
 }: {
   file: string
   patch: string
+  /** Only what's new in the file since you looked, not all its changes. */
+  part: boolean
   truncated: boolean
   hunks: FileReview | undefined
   review: ReturnType<typeof useLineComments>
@@ -774,7 +802,7 @@ function DiffLines({
   const lines = useMemo(() => parse(patch), [patch])
   const shown = useMemo(() => (all ? lines : lines.slice(0, FIRST_LINES)), [lines, all])
   const { box, at } = useDiffInk(file, shown)
-  const marks = review?.marks(shown)
+  const marks = review?.marks(shown, lines, part)
   // The server's hunk each header stands for; a kept one folds the lines under it.
   let folded = false
   return (

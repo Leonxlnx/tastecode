@@ -211,7 +211,11 @@ looping. The packaged server takes its port from the renderer's compiled CSP, so
 Durable user data never lives in the OS temp folder, which the system may clean at any time.
 Pasted attachments are written under the app's data folder, because chat history keeps their
 paths; files pasted by older builds into `<temp>/TasteCode/pasted-files` stay readable. They
-are never pruned by age: only chat history knows whether a file is still referenced. New
+are never pruned by age: only chat history knows whether a file is still referenced. Pictures
+sent with a message (`attachments.saveImage`) lie in `attachments` beside the database. What
+older builds saved in the temp folder is brought over at the start under the same name, which is
+how a stored path is still found once the system has cleaned that folder. Deleting a chat removes
+its pictures unless a message of another chat names them. New
 isolated chat checkouts live in `trees` beside the database for the same reason
 (`HARNESS_WORKTREE_DIR` overrides it); existing checkouts keep their stored paths.
 
@@ -320,6 +324,15 @@ change and a protocol round trip for data no other client reads; and Chromium's 
 guest partition, which Electron exposes only as each guest's back and forward list, gone with
 the tab.
 
+**The user's page is never taken away without a word** _(2026-12-23)._ An agent works in a Browser
+tab of its own beside the user's; a link of a chat opens in the user's tab. What main refuses, or
+turns into a download, it says to the window that shows the page (`browser-page-notice.ts`), and so
+does a page with unsaved changes: the question is drawn by the window, because a native box would
+stop every window. A page may write to the clipboard or fill the app's window only right after a
+click or key press on it. A page of the chat's folder keeps its opaque origin, so it gets
+`localStorage` in memory instead of `allow-same-origin`, which would let it read its folder. Its
+address rests while the tab shows the web and works again only for that tab's own way back.
+
 ### Desktop update assets
 
 The desktop updater finds releases in `Leonxlnx/tastecode` through the public release Atom
@@ -376,7 +389,9 @@ app is gone, so the app writes down which version it was installing
 try again unasked. Starting the app while it is still quitting opens it again afterwards.
 
 On Windows a ready update does not end the search: the hourly check fetches a newer one beside it,
-and the older one stays installable until the newer one is whole and verified. Someone who leaves
+and the older one stays installable until the newer one is whole and verified. A quit or Update
+stops that fetch, but not the last step, in which electron-updater copies the newer installer into
+the folder of the older one: stopped there, it would delete both. Someone who leaves
 the app open over several releases restarts once. On macOS the first ready update stays, because
 Squirrel.Mac already holds it and what a second one does to it has not been tried on a Mac.
 
@@ -416,7 +431,10 @@ After two crashes within ten minutes (counted in `recent-crashes.json`, so also 
 the window opens on New chat instead of the chat that was in front, because that chat may be
 the cause. A window that is up when the server goes down the second time leaves the chat in front
 the same way, without loading its page again: what was typed or attached stays, and any other
-page stays in front. The note about it waits until the server answers.
+page stays in front. The note about it waits until the server answers. Chats that were only read
+ahead (the pointer rested on their row) are let go of then too, and one whose reading the server
+did not survive at once: neither a reconnect nor the pointer reads such a chat again, only
+opening it does.
 
 A closed output is no crash: whatever started the app may be gone before it, so the app, its
 server and its host ignore a broken stdout or stderr (`packages/proc/src/output.ts`). What the
@@ -1452,3 +1470,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |
 | 2026-12-22 | Added an always-on local crash log, and started on New chat instead of the last chat after two crashes within ten minutes.                                                                                                                                                                                |
 | 2026-12-22 | The work of a start runs one job after the other once the window is served (`StartWork`), and old rows are deleted in a thread with its own database connection instead of batches on the server’s thread.                                                                                                |
+| 2026-12-23 | Gave the agent's Browser tab a place beside the user's, and had main tell the window what a Browser page was refused, downloaded or would lose.                                                                                                                                                           |

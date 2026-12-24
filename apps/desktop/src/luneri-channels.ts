@@ -11,6 +11,8 @@ export const LUNERI_CHANNELS = {
   pin: 'luneri:pin',
   notify: 'luneri:notify',
   notificationClick: 'luneri:notificationClick',
+  /** A right click in a terminal: main shows Copy and Paste. */
+  terminalMenu: 'luneri:terminalMenu',
   minimize: 'luneri:minimize',
   toggleMaximize: 'luneri:toggleMaximize',
   close: 'luneri:close',

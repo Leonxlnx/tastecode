@@ -16,6 +16,8 @@ import type { ApprovalRequest } from '@harness/contracts'
  *   desktop answers a click once a navigation it started has committed, and gives no address
  *   when that did not happen in time), and after a step that failed;
  * - a step while the page shows another site than the one allowed;
+ * - an ask that comes back after it was allowed without a card: the agent did not take that
+ *   answer, and the same one again would only go round;
  * - anything once the turn has ended, after a no to any Browser card of the turn, and every
  *   tool that is not the app's Browser.
  * Downloads, file uploads and a page's own permission prompts are not tools an agent calls:
@@ -90,6 +92,8 @@ export class BrowserTurnGrants {
   readonly #shown = new Map<string, string>()
   /** Browser asks waiting for the user, by approval id. */
   readonly #asks = new Map<string, Ask>()
+  /** The asks the grant covered, by approval id, with their chat. */
+  readonly #covered = new Map<string, string>()
 
   /** The site a yes to this ask would allow, when it would allow one. */
   #grantSite(threadId: string, turnId: string | undefined, ask: BrowserAsk): string | undefined {
@@ -115,9 +119,12 @@ export class BrowserTurnGrants {
       site &&
       grant &&
       grant.turnId === turnId &&
-      grant.site === site
-    )
+      grant.site === site &&
+      this.#covered.get(request.id) !== threadId
+    ) {
+      this.#covered.set(request.id, threadId)
       return true
+    }
     this.#asks.set(request.id, {
       threadId,
       turnId,
@@ -181,5 +188,6 @@ export class BrowserTurnGrants {
   ended(threadId: string): void {
     this.#grants.delete(threadId)
     for (const [id, ask] of this.#asks) if (ask.threadId === threadId) this.#asks.delete(id)
+    for (const [id, chat] of this.#covered) if (chat === threadId) this.#covered.delete(id)
   }
 }

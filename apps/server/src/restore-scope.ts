@@ -135,6 +135,12 @@ function gitHeaderPaths(rest: string): string[] {
     : []
 }
 
+/** The file a patch's `--- ` or `+++ ` line names; undefined for none (/dev/null). */
+export function patchedFile(named: string): string | undefined {
+  const file = unquote(named.replace(/\t.*$/, ''))
+  return file === '/dev/null' ? undefined : withoutSide(file)
+}
+
 function withoutSide(file: string): string {
   return /^[ab]\//.test(file) ? file.slice(2) : file
 }

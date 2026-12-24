@@ -27,11 +27,12 @@ export type GitOptions = {
   userAction?: boolean
   /** On top of the app's own environment; undefined removes a variable. */
   env?: Readonly<Record<string, string | undefined>>
-  /** The whole process tree is stopped at this limit. */
+  /** The whole process tree is stopped at this limit (20 seconds unless told). */
   timeoutMs?: number
   /**
-   * In place of `timeoutMs`, for a command nobody can say the length of (a clone with
-   * `--progress`): it is stopped once it has printed nothing for this long.
+   * It is also stopped once it has printed nothing for this long (a push reports its progress).
+   * Without a `timeoutMs` beside it there is no other limit: for a command nobody can say the
+   * length of (a clone with `--progress`).
    */
   quietMs?: number
   /** Aborted, the whole process tree is stopped too (a clone's index-pack and remote helper). */
@@ -203,16 +204,17 @@ function elsewhere(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !own.test(name)))
 }
 
-/** Commands that change nothing, whatever follows them. */
+/** Commands that change nothing, whatever follows them. Not `ls-remote`: it asks another computer,
+    which may take its time. */
 const READS = new Set([
   'cat-file',
+  'check-attr',
   'check-ignore',
   'check-ref-format',
   'diff',
   'for-each-ref',
   'log',
   'ls-files',
-  'ls-remote',
   'ls-tree',
   'merge-base',
   'rev-list',
@@ -355,13 +357,14 @@ export async function outputOf(
   againMs = AGAIN_MS,
 ): Promise<GitOutput<Buffer>> {
   const { quietMs } = options
-  const timeoutMs = quietMs ?? options.timeoutMs ?? TIMEOUT_MS
+  const timeoutMs = options.timeoutMs ?? (quietMs === undefined ? TIMEOUT_MS : undefined)
   const maxBuffer = options.maxBuffer ?? STDOUT_LIMIT
   const name = `git ${args[commandIndex(args)] ?? ''}`.trim()
   const words = (run: Run) => Buffer.concat(run.stderr).toString('utf8')
   return new Promise((resolve, reject) => {
     const runs: Run[] = []
     let limit: NodeJS.Timeout | undefined
+    let quiet: NodeJS.Timeout | undefined
     let again: NodeJS.Timeout | undefined
     let settled = false
     /** True once: for whatever decides the outcome. */
@@ -369,24 +372,25 @@ export async function outputOf(
       if (settled) return false
       settled = true
       clearTimeout(limit)
+      clearTimeout(quiet)
       clearTimeout(again)
       options.signal?.removeEventListener('abort', callOff)
       return true
     }
     /** Stops one start, and where the caller removes what it wrote waits until it is gone. */
-    const ended = async ({ child }: Run) => {
+    const ended = async ({ child }: Run, silent: boolean) => {
       await killTree(child).catch(() => undefined)
       const running = child.pid && child.exitCode === null && child.signalCode === null
-      const removed = options.signal?.aborted || quietMs !== undefined
+      const removed = options.signal?.aborted || silent
       // A slow taskkill outlives killTree's wait, and git writes on until it is through.
       if (removed && running) await new Promise<void>((gone) => child.once('close', () => gone()))
     }
-    const stop = (error: GitError) => {
+    const stop = (error: GitError, silent = false) => {
       if (!settle()) return
-      void Promise.all(runs.map(ended)).then(() => reject(error))
+      void Promise.all(runs.map((run) => ended(run, silent))).then(() => reject(error))
     }
     /** Stopped before its end, with what the start that got furthest had printed. */
-    const cutShort = (message: string, timedOut: boolean) => {
+    const cutShort = (message: string, timedOut: boolean, silent = false) => {
       const [most] = [...runs].sort((a, b) => b.size - a.size)
       stop(
         new GitError(
@@ -396,12 +400,15 @@ export async function outputOf(
           most && Buffer.concat(most.stdout),
           timedOut,
         ),
+        silent,
       )
     }
     const callOff = () => cutShort(`${name} was called off`, false)
-    const heard = () => {
-      if (quietMs !== undefined) limit?.refresh()
-    }
+    const late = (what: string, ms: number, silent = false) =>
+      setTimeout(
+        () => cutShort(`${name} ${what} ${Math.round(ms / 1000)} seconds`, true, silent),
+        ms,
+      )
     const launch = () => {
       const run: Run = { child: start(), stdout: [], stderr: [], size: 0, said: 0 }
       const { child, stdout, stderr } = run
@@ -409,7 +416,7 @@ export async function outputOf(
       const others = () => runs.filter((one) => one !== run)
       child.stdout.on('data', (chunk: Buffer) => {
         if (settled) return
-        heard()
+        quiet?.refresh()
         run.size += chunk.length
         stdout.push(chunk)
         if (run.size > maxBuffer)
@@ -423,7 +430,7 @@ export async function outputOf(
       })
       child.stderr.on('data', (chunk: Buffer) => {
         if (settled) return
-        heard()
+        quiet?.refresh()
         run.said += chunk.length
         stderr.push(chunk)
         while (run.said - stderr[0]!.length >= STDERR_KEPT) run.said -= stderr.shift()!.length
@@ -454,14 +461,8 @@ export async function outputOf(
       child.stdin.end(options.input)
     }
     launch()
-    limit = setTimeout(() => {
-      const seconds = Math.round(timeoutMs / 1000)
-      const why =
-        quietMs === undefined
-          ? `did not finish within ${seconds} seconds`
-          : `printed nothing for ${seconds} seconds`
-      cutShort(`${name} ${why}`, true)
-    }, timeoutMs)
+    if (timeoutMs !== undefined) limit = late('did not finish within', timeoutMs)
+    if (quietMs !== undefined) quiet = late('printed nothing for', quietMs, true)
     options.signal?.addEventListener('abort', callOff, { once: true })
     if (options.signal?.aborted) return callOff()
     if (options.userAction || !onlyReads(args)) return
@@ -472,12 +473,13 @@ export async function outputOf(
         try {
           launch()
           limit?.refresh()
+          quiet?.refresh()
         } catch (error) {
           // The first one may still answer, unless it never ran.
           if (runs.length === 0 && settle()) reject(error)
         }
       },
-      Math.min(againMs, timeoutMs / 2),
+      Math.min(againMs, Math.min(timeoutMs ?? Infinity, quietMs ?? Infinity) / 2),
     )
   })
 }

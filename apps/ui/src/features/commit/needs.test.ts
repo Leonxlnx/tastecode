@@ -7,6 +7,7 @@ const pr = (more: Partial<PullRequest>) =>
   ({
     url: 'https://github.com/o/r/pull/1',
     state: 'open',
+    mine: true,
     reviewing: false,
     review: '',
     checks: 'passing',
@@ -30,6 +31,8 @@ describe('what a pull request needs of you', () => {
     expect(needsFix(pr({ checks: 'failing' }))).toBe(true)
     expect(needsFix(pr({ checks: 'failing', reviewing: true }))).toBe(false)
     expect(needsFix(pr({ checks: 'failing', state: 'closed' }))).toBe(false)
+    // One you reviewed is not yours to repair.
+    expect(needsFix(pr({ checks: 'failing', mine: false }))).toBe(false)
   })
 
   it('is counted from the list as it was read last, and forgotten after a day', async () => {

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { onlyReads } from './git.js'
 
 /**
  * git runs in folders the user merely opened, so it is started in one place that finds it
@@ -33,9 +34,9 @@ const STARTS_PROCESSES = [
   'apps/server/src/computer-use/windows-driver.ts',
   // The launcher it writes to disk starts the app's own Node.js.
   'apps/server/src/simulator/agent-shim.ts',
-  'apps/server/src/terminal.ts',
   'packages/proc/src/desktop-path.ts',
   'packages/proc/src/kill.ts',
+  'packages/proc/src/terminal-processes.ts',
 ]
 
 type Source = { file: string; text: string }
@@ -61,6 +62,38 @@ const NAMES_GIT = /[\w$)\]]\s*\(\s*(['"`])git(?:\.exe)?\1/g
 const STARTS =
   /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|exec|execSync|fork)\(\s*(['"`])([^'"`]+)\1/g
 const IMPORTS = /(?:from|require\(|import\()\s*['"](?:node:)?child_process['"]/
+
+/** git's own commands, however rarely the app uses one: `[ 'show-ref', '--verify'` is found by it. */
+const GIT_COMMANDS =
+  'add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-ref-format checkout checkout-index cherry cherry-pick clean clone commit commit-tree config count-objects describe diff diff-files diff-index diff-tree fetch for-each-ref fsck gc grep hash-object init log ls-files ls-remote ls-tree merge merge-base merge-file merge-tree mv name-rev notes pack-refs prune pull push range-diff read-tree rebase reflog remote repack replace reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit version worktree write-tree'
+    .split(' ')
+    .join('|')
+const GIT_LINE = new RegExp(`(?<![\\w$.)\\]])\\[\\s*'(?:${GIT_COMMANDS})'(?:,\\s*'[^'\\n]*')*`, 'g')
+/**
+ * What the app runs that must not be started a second time when it is slow: it changes something,
+ * or asks another computer, which may take its time.
+ */
+const RUN_ONCE = [
+  'add',
+  'apply',
+  'branch',
+  'clone',
+  'commit',
+  'commit-tree',
+  'init',
+  'ls-remote',
+  'push',
+  'read-tree',
+  'reset',
+  'restore',
+  'switch',
+  'update-index',
+  'update-ref',
+  'worktree add',
+  'worktree prune',
+  'worktree remove',
+  'write-tree',
+]
 
 const lineOf = ({ text }: Source, index: number) => text.slice(0, index).split('\n').length
 
@@ -100,6 +133,23 @@ describe('every program the app starts', () => {
         .sort(),
       'use spawnCli or spawnOwned from @harness/proc, or say here why not',
     ).toEqual([...STARTS_PROCESSES].sort())
+  }, 120_000)
+
+  it('says of every git command it runs whether a hanging one is started again', () => {
+    const once = new Set<string>()
+    let reads = 0
+    // Only these run git; elsewhere such a list is something else (ways to merge).
+    const app = /^(?:apps\/(?:desktop|server)|packages\/proc)\//
+    for (const { text } of sources().filter(({ file }) => app.test(file)))
+      for (const [line] of text.matchAll(GIT_LINE)) {
+        const args = [...line.matchAll(/'([^']*)'/g)].map(([, word]) => word!)
+        if (onlyReads(args)) reads += 1
+        else once.add(args.slice(0, args[0] === 'worktree' ? 2 : 1).join(' '))
+      }
+    expect(reads).toBeGreaterThan(40)
+    expect([...once].sort(), 'a command that only reads belongs in READS (git.ts)').toEqual(
+      RUN_ONCE,
+    )
   }, 120_000)
 
   it('would be noticed otherwise', () => {

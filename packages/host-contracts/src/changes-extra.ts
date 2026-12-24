@@ -9,6 +9,11 @@
     `repo` and `files` say nothing about the folder. Absent: git answered. */
 export type ChangesExtras = { git?: 'missing' | 'failed'; error?: string }
 
+/** Added to `git.patch` when the patch is empty because there is nothing to read in it: a file only
+    renamed, an empty one, one whose permissions alone changed, one that is as it was, or one
+    that could not be read. */
+export type PatchExtras = { nothing?: 'renamed' | 'empty' | 'mode' | 'same' | 'unread' }
+
 /** Window → host. `git.init`: starts a repository (branch main) in a folder that is in none.
     Answered by `fs.done`. */
 export type ChangesClientMessage = { type: 'git.init'; id: string; path: string }

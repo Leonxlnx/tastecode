@@ -1,0 +1,808 @@
+// @vitest-environment happy-dom
+import {
+  CREATIFY_PATH,
+  type Agent,
+  type ChatInfo,
+  type ChatSummary,
+  type ClientMessage,
+} from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// React's act() outside a test renderer.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+const sent = vi.hoisted(() => [] as ClientMessage[])
+
+vi.mock('./host', async (original) => ({
+  ...(await original<typeof import('./host')>()),
+  host: {
+    available: true,
+    engine: false,
+    demo: false,
+    send: (message: ClientMessage) => sent.push(message),
+    on: (listener: (message: unknown) => void) => {
+      heard.add(listener)
+      return () => heard.delete(listener)
+    },
+  },
+  listAllFiles: async () => ({ files: ['README.md', 'src/app.ts'], truncated: false }),
+}))
+/** Whether the server has groups of runs, and how a start of one goes. */
+const runs = vi.hoisted(() => ({ on: false, starts: true }))
+vi.mock('./features/parallel/parallel', async (original) => ({
+  ...(await original<typeof import('./features/parallel/parallel')>()),
+  useParallelEnabled: () => runs.on,
+  runParallel: async (_rest: string, here: { onStarted?: () => void }) => {
+    if (!runs.starts) return 'Those runs could not start.'
+    here.onStarted?.()
+    return '2 runs started.'
+  },
+}))
+/** What is kept on the disk beside the window's storage: happy-dom has none. */
+const onShelf = vi.hoisted(() => new Map<string, unknown>())
+vi.mock('./features/drafts/shelf', () => ({
+  shelf: () => ({
+    get: async (key: string) => onShelf.get(key),
+    put: async (key: string, value: unknown) => !!onShelf.set(key, value),
+    drop: async (key: string) => void onShelf.delete(key),
+    keys: async () => [...onShelf.keys()],
+  }),
+}))
+vi.mock('./running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./Tip', () => ({ Tip: () => null }))
+
+const { Composer } = await import('./Composer')
+const { handedBack, takeBack } = await import('./features/answers/drafts')
+const { boxes, keptDraft } = await import('./features/drafts/kept')
+
+const agent = {
+  id: 'claude',
+  name: 'Claude Code',
+  logo: 'anthropic',
+  installed: true,
+  active: 'default',
+  chosen: 'default',
+  can: { plan: true },
+  accounts: [{ id: 'default', builtIn: true, signedIn: true, limits: [], standing: 'ready' }],
+  models: [{ id: 'opus', name: 'Opus', default: true, efforts: ['low', 'high'] }],
+  modes: ['ask', 'auto', 'full'],
+} as Agent
+/** Each test has a chat of its own: a box keeps what it holds when it goes. */
+let made = 0
+const chatOf = (over: Partial<ChatSummary> = {}): ChatSummary => ({
+  id: `chat-${made}`,
+  title: 'A chat',
+  cwd: 'E:/p',
+  agent: 'claude',
+  created: 1,
+  updated: 1,
+  state: 'idle',
+  unread: false,
+  ...over,
+})
+const info = {
+  setup: { agent: 'claude', model: 'opus', effort: 'high', mode: 'ask' },
+  tasks: [],
+  files: [],
+  turns: 1,
+  worked: 0,
+  tokens: { in: 0, out: 0, cached: 0 },
+  cost: 0,
+} as ChatInfo
+
+let root: Root
+let shell: HTMLElement
+let field: HTMLElement
+const realExec = document.execCommand
+const realModify = Selection.prototype.modify
+
+const wait = (ms = 0) => act(async () => await new Promise((resolve) => setTimeout(resolve, ms)))
+const tell = (message: unknown) =>
+  act(async () => {
+    for (const listener of heard) listener(message)
+  })
+
+beforeEach(() => {
+  made += 1
+  sent.length = 0
+  runs.on = false
+  runs.starts = true
+  localStorage.clear()
+  // New chat's box keeps nothing from the test before.
+  takeBack(null)
+  boxes.clear()
+  // happy-dom draws nothing: a box counts as in view unless its page is put aside.
+  HTMLElement.prototype.checkVisibility = function () {
+    return !this.closest('[inert]')
+  }
+  Element.prototype.animate ??= function () {
+    return { finished: Promise.resolve(), cancel() {} } as unknown as Animation
+  }
+  shell = document.createElement('div')
+  shell.className = 'nd'
+  document.body.append(shell)
+  root = createRoot(shell)
+  // happy-dom has no editing commands: they act on the selection, as the browser's do.
+  document.execCommand = ((command: string, _ui: boolean, text?: string) => {
+    const range = getSelection()!.getRangeAt(0)
+    range.deleteContents()
+    if (command === 'insertText' && text) {
+      const node = document.createTextNode(text)
+      range.insertNode(node)
+      range.setStartAfter(node)
+      range.collapse(true)
+    }
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: command }))
+    return true
+  }) as typeof document.execCommand
+  Selection.prototype.modify = function (this: Selection) {
+    const range = this.getRangeAt(0)
+    const next = document.createRange()
+    next.setStart(range.startContainer, range.startOffset - 1)
+    next.setEnd(range.endContainer, range.endOffset)
+    this.removeAllRanges()
+    this.addRange(next)
+  }
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  shell.remove()
+  document.execCommand = realExec
+  delete (HTMLElement.prototype as Partial<HTMLElement>).checkVisibility
+  Selection.prototype.modify = realModify
+})
+
+type Props = Parameters<typeof Composer>[0]
+async function draw(over: Partial<ChatSummary> | null = {}, props: Partial<Props> = {}) {
+  await act(async () =>
+    root.render(<Composer chat={over && chatOf(over)} info={over && info} {...props} />),
+  )
+  await tell({ type: 'agents.state', complete: true, agents: [agent] })
+  await wait()
+  field = shell.querySelector<HTMLElement>('.yl-chat__field')!
+  field.focus()
+}
+/** The caret in the box's first text, as a click or an arrow leaves it. */
+const caret = (at: number) =>
+  act(async () => {
+    const range = document.createRange()
+    range.setStart(field.firstChild!, at)
+    range.collapse(true)
+    getSelection()!.removeAllRanges()
+    getSelection()!.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+async function type(words: string) {
+  field.textContent = words
+  if (words) await caret(words.length)
+  await act(async () => field.dispatchEvent(new InputEvent('input', { bubbles: true })))
+  await wait()
+}
+async function press(key: string, more: KeyboardEventInit = {}) {
+  await act(async () =>
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
+    ),
+  )
+  await wait()
+}
+const note = () => shell.querySelector('.yl-chat__note')?.textContent ?? ''
+const chips = () => [...field.querySelectorAll<HTMLElement>('.yl-inline')]
+/** A paste with what a program put on the clipboard: its words, its files, or both. */
+async function paste(files: File[], words = '') {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      files,
+      types: [...(words ? ['text/plain'] : []), ...(files.length ? ['Files'] : [])],
+      getData: (type: string) => (type === 'text/plain' ? words : ''),
+    },
+  })
+  await act(async () => field.dispatchEvent(event))
+  return event
+}
+const png = (name = 'image.png') => new File([new Uint8Array(4)], name, { type: 'image/png' })
+/** One that was deleted since it was attached. */
+const gonePng = (name: string) => {
+  const photo = png(name)
+  photo.arrayBuffer = () => Promise.reject(new Error('NotReadableError'))
+  return photo
+}
+const notes = () =>
+  [...shell.querySelectorAll('.yl-chat__note')].map((one) => one.textContent ?? '')
+const messages = () => sent.filter((one) => one.type === 'chat.send')
+/** The words of each message sent, in the order they went. */
+const said = () =>
+  messages().map((one) => one.parts.map((part) => ('text' in part ? part.text : '[]')).join(''))
+
+describe('a command picked from the menu', () => {
+  it('runs with Enter, though only its first letters were typed', async () => {
+    const ran: string[] = []
+    await draw({}, { onCommand: (name) => void ran.push(name) })
+    await type('/cle')
+    await press('Enter')
+    expect(ran).toEqual(['clear'])
+    expect(said()).toEqual([])
+    expect(field.textContent).toBe('')
+  })
+
+  it('runs when it was reached with the arrows, or clicked', async () => {
+    const ran: string[] = []
+    await draw({}, { onCommand: (name) => void ran.push(name) })
+    await type('/')
+    await press('ArrowDown')
+    await press('Enter')
+    expect(ran).toEqual(['fork'])
+    await type('/cle')
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
+      one.textContent?.includes('clear'),
+    )!
+    await act(async () => row.click())
+    expect(ran).toEqual(['fork', 'clear'])
+    expect(said()).toEqual([])
+  })
+
+  it('of the agent’s goes to the agent by its whole name', async () => {
+    await draw()
+    await tell({
+      type: 'chat.commands',
+      cwd: 'E:/p',
+      commands: [{ name: 'review', description: 'Reviews the changes' }],
+    })
+    await type('/revi')
+    await press('Enter')
+    expect(said()).toEqual(['/review'])
+  })
+})
+
+describe('a command with words after it', () => {
+  const plans = () =>
+    sent.flatMap((one) =>
+      one.type === 'chat.setup' && one.setup.plan !== undefined ? [one.setup.plan] : [],
+    )
+
+  it('/plan turns plan mode on and sends the words in it', async () => {
+    await draw()
+    await type('/plan rework the sign-in page')
+    await press('Enter')
+    expect(plans()).toEqual([true])
+    expect(said()).toEqual(['rework the sign-in page'])
+    expect(messages()[0]?.setup.plan).toBe(true)
+  })
+
+  it('/plan never turns plan mode off for a prompt', async () => {
+    await draw({}, { info: { ...info, setup: { ...info.setup, plan: true } } })
+    await type('/plan rework the sign-in page')
+    await press('Enter')
+    expect(plans()).toEqual([])
+    expect(messages()[0]?.setup.plan).toBe(true)
+  })
+
+  it('/plan takes a file set in after it along', async () => {
+    await draw()
+    await type('/plan rework @app')
+    await press('Enter')
+    await press('Enter')
+    expect(said()).toEqual(['rework @src/app.ts '])
+    expect(messages()[0]?.setup.plan).toBe(true)
+  })
+
+  it('/plan on and /plan off only switch', async () => {
+    await draw()
+    await type('/plan on')
+    await press('Enter')
+    await type('/plan off')
+    await press('Enter')
+    expect(plans()).toEqual([true, false])
+    expect(said()).toEqual([])
+    expect(field.textContent).toBe('')
+  })
+
+  it('/new and /clear take the words to New chat’s box, after what waits there', async () => {
+    localStorage.setItem('yolren.drafts', JSON.stringify({ '': { text: 'half a thought', at: 1 } }))
+    await draw({}, { onCommand: () => null })
+    await type('/new fix the login bug')
+    await press('Enter')
+    expect(field.textContent).toBe('')
+    // The tab turns to New chat, whose box is another one.
+    await act(async () => root.render(null))
+    await draw(null)
+    expect(field.textContent).toBe('half a thought\n\nfix the login bug')
+    expect(said()).toEqual([])
+  })
+
+  const leftOut = '“shot.png” can’t be read any more. Add it again.'
+
+  it.each([
+    ['words', '/clear compare this', 'compare this'],
+    ['nothing else', '/clear ', ''],
+  ])('/clear names a file that can’t come along with %s', async (_with, typed, there) => {
+    await draw({}, { onCommand: () => null })
+    await type(typed)
+    await paste([gonePng('shot.png')])
+    await press('Enter')
+    await act(async () => root.render(null))
+    await draw(null)
+    expect(field.textContent?.trim()).toBe(there)
+    expect(chips()).toHaveLength(0)
+    expect(notes()).toContain(leftOut)
+    await press('Enter')
+    expect(notes()).not.toContain(leftOut)
+  })
+
+  it('/clear leaves them in the box where the chat is new already', async () => {
+    await draw(null)
+    await type('/clear fix the login bug')
+    await press('Enter')
+    expect(field.textContent).toBe('fix the login bug')
+  })
+
+  it('/fork takes them to the fork’s box', async () => {
+    await draw({}, { onCommand: () => 'chat-fork' })
+    await type('/fork try it with a worker')
+    await press('Enter')
+    expect(field.textContent).toBe('')
+    expect(takeBack('chat-fork')?.parts).toEqual([{ text: 'try it with a worker' }])
+  })
+
+  it('/fork keeps everything in the box, and says so, where the chat can’t be forked', async () => {
+    await draw({}, { onCommand: () => undefined })
+    await type('/fork try it with a worker')
+    await press('Enter')
+    expect(field.textContent).toBe('/fork try it with a worker')
+    expect(note()).toBe('This chat can’t be forked yet.')
+    await type('try it with a worker')
+    expect(note()).toBe('')
+  })
+
+  it('/status leaves them in the box', async () => {
+    await draw()
+    await type('/status why is it slow')
+    await press('Enter')
+    expect(field.textContent).toBe('why is it slow')
+    expect(shell.querySelector('form')?.hasAttribute('data-status')).toBe(true)
+    expect(said()).toEqual([])
+  })
+
+  it('/parallel gives its prompt back when the runs can’t start', async () => {
+    runs.on = true
+    runs.starts = false
+    await draw()
+    await type('/parallel 2 fix the header')
+    await press('Enter')
+    expect(field.textContent).toBe('/parallel 2 fix the header')
+    expect(note()).toBe('Those runs could not start.')
+    runs.starts = true
+    await press('Enter')
+    expect(field.textContent).toBe('')
+  })
+})
+
+describe('a command’s name in a sentence', () => {
+  it.each([
+    'please add a /rename command to the CLI',
+    'fix the crash in the /model picker',
+    'write a test for /effort high',
+  ])('goes to the agent as written: %s', async (words) => {
+    await draw()
+    await type(words)
+    await press('Enter')
+    expect(said()).toEqual([words])
+    expect(sent.some((one) => one.type === 'chat.rename' || one.type === 'chat.setup')).toBe(false)
+  })
+
+  it('keeps a name written out in full: the command runs, the word stays', async () => {
+    await draw()
+    await type('add a health route at /status')
+    await press('Enter')
+    expect(field.textContent).toBe('add a health route at /status')
+    expect(said()).toEqual([])
+    await press('Enter')
+    expect(said()).toEqual(['add a health route at /status'])
+  })
+
+  it('runs one that was put in from the menu, and leaves the rest', async () => {
+    await draw()
+    await type('tidy up /ren')
+    await press('Enter')
+    expect(field.textContent).toBe('tidy up /rename ')
+    await type('tidy up /rename Sidebar')
+    await press('Enter')
+    expect(sent.find((one) => one.type === 'chat.rename')).toMatchObject({ title: 'Sidebar' })
+    expect(field.textContent).toBe('tidy up ')
+    expect(said()).toEqual([])
+  })
+
+  it('is a word again in the next message, once the one it was put into has gone', async () => {
+    await draw()
+    await type('tidy up /ren')
+    await press('Enter')
+    await press('Enter')
+    expect(said()).toEqual(['tidy up /rename '])
+    // In one go, as a paste puts it in.
+    await type('please add a /rename command to the CLI')
+    await press('Enter')
+    expect(said()).toEqual(['tidy up /rename ', 'please add a /rename command to the CLI'])
+    expect(sent.some((one) => one.type === 'chat.rename')).toBe(false)
+  })
+})
+
+describe('a model or a level that isn’t there', () => {
+  it('stays in the box, and the note says so', async () => {
+    await draw()
+    await type('/model opsu')
+    await press('Enter')
+    expect(field.textContent).toBe('/model opsu')
+    expect(note()).toBe('Claude Code has no model called “opsu”. Type /model to see them all.')
+    await type('/effort max')
+    expect(note()).toBe('')
+    await press('Enter')
+    expect(field.textContent).toBe('/effort max')
+    expect(note()).toBe('Opus has no “max” level. Its levels: Low, High.')
+    expect(said()).toEqual([])
+  })
+
+  const picked = async (after: string) => {
+    await draw()
+    await type('write a test for /eff')
+    await press('Enter')
+    expect(field.textContent).toBe('write a test for /effort ')
+    await type(`write a test for /effort ${after}`)
+    await press('Enter')
+  }
+
+  it('is said once for one picked in a sentence, which then goes as it is written', async () => {
+    await picked('handling')
+    expect(note()).toBe('Opus has no “handling” level. Its levels: Low, High.')
+    expect(said()).toEqual([])
+    await press('Enter')
+    expect(said()).toEqual(['write a test for /effort handling'])
+    expect(field.textContent).toBe('')
+    expect(note()).toBe('')
+  })
+
+  it('runs from the sentence once it is put right', async () => {
+    await picked('lwo')
+    await type('write a test for /effort low')
+    expect(note()).toBe('')
+    await press('Enter')
+    expect(sent.find((one) => one.type === 'chat.setup')).toMatchObject({
+      setup: { effort: 'low' },
+    })
+    expect(field.textContent).toBe('write a test for ')
+    expect(said()).toEqual([])
+  })
+})
+
+describe('the menus and the caret', () => {
+  it('let go of the @ when the caret goes back into the sentence', async () => {
+    await draw()
+    await type('fix the bug in @app')
+    expect(document.querySelector('.yl-mention:not([data-closing])')).toBeTruthy()
+    await caret(7)
+    await wait()
+    expect(document.querySelector('.yl-mention:not([data-closing])')).toBeNull()
+    await press('Enter')
+    expect(said()).toEqual(['fix the bug in @app'])
+  })
+
+  it('let go of a slash command in a sentence the same way', async () => {
+    await draw()
+    await type('tidy up /sta')
+    await caret(3)
+    await wait()
+    await press('Enter')
+    expect(said()).toEqual(['tidy up /sta'])
+  })
+
+  const slashMenu = () => document.querySelector('.yl-slash:not([data-closing])')
+  const slashRow = async () => {
+    await act(async () => shell.querySelector<HTMLElement>('[aria-label="Attach"]')!.click())
+    const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) =>
+      one.textContent?.includes('Slash commands'),
+    )!
+    await act(async () => row.click())
+    await wait(20)
+  }
+
+  it('open from the + menu after a word', async () => {
+    await draw()
+    await type('fix the header')
+    await slashRow()
+    expect(field.textContent).toBe('fix the header /')
+    expect(slashMenu()).toBeTruthy()
+  })
+
+  it('open again for a slash after an earlier one was closed with Escape', async () => {
+    await draw()
+    await type('/')
+    await press('Escape')
+    expect(slashMenu()).toBeNull()
+    await type('')
+    await type('/')
+    expect(slashMenu()).toBeTruthy()
+  })
+})
+
+describe('a paste', () => {
+  it('of words that come with a picture of themselves is the words', async () => {
+    await draw()
+    const event = await paste([png()], 'Name\tTotal')
+    // Left to the browser, which puts the words in.
+    expect(event.defaultPrevented).toBe(false)
+    expect(chips()).toHaveLength(0)
+  })
+
+  it('of a picture alone attaches it', async () => {
+    await draw()
+    const event = await paste([png()])
+    expect(event.defaultPrevented).toBe(true)
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('of a file attaches it, though its name comes with it as words', async () => {
+    await draw()
+    await paste([new File(['x'], 'notes.txt', { type: 'text/plain' })], 'notes.txt')
+    expect(chips()).toHaveLength(1)
+  })
+})
+
+describe('a picture in a message that isn’t sent', () => {
+  // Walk through 0.6.9, W069-8: the words came back, the picture beside them did not.
+  it('is in the box again after a restart, and goes with the message', async () => {
+    await draw()
+    await type('make it like this')
+    await paste([png('sketch.png')])
+    await act(async () => root.unmount())
+    // What the window held goes with it.
+    boxes.clear()
+    root = createRoot(shell)
+    await draw()
+    expect(chips().map((chip) => chip.title)).toEqual(['sketch.png · 4 B'])
+    await press('Enter')
+    await wait(20)
+    expect(messages().at(-1)!.parts).toMatchObject([
+      { text: 'make it like this ' },
+      { image: { name: 'sketch.png' } },
+      { text: ' ' },
+    ])
+    expect(onShelf.size).toBe(0)
+  })
+})
+
+describe('a file dropped on a chip', () => {
+  it.each([
+    ['its first half', -1, ['b.txt', 'a.txt']],
+    ['its second half', 1, ['a.txt', 'b.txt']],
+  ])('goes beside it, on %s', async (_where, clientX, order) => {
+    await draw()
+    await paste([new File(['a'], 'a.txt', { type: 'text/plain' })])
+    const over = document.createRange()
+    over.setStart(field.querySelector('.yl-inline__name')!.firstChild!, 1)
+    document.caretRangeFromPoint = () => over.cloneRange()
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(drop, {
+      clientX,
+      clientY: 0,
+      dataTransfer: { types: ['Files'], files: [new File(['b'], 'b.txt')] },
+    })
+    await act(async () => field.dispatchEvent(drop))
+    expect(chips().map((chip) => chip.textContent)).toEqual(order)
+    expect(field.querySelector('.yl-inline .yl-inline')).toBeNull()
+    await press('Enter')
+    expect(messages()[0]?.parts.filter((part) => 'file' in part)).toHaveLength(2)
+  })
+})
+
+describe('a message handed back to a box out of sight', () => {
+  it('leaves the caret where you type', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <div className="aside" inert>
+            <Composer chat={chatOf({ id: 'chat-a' })} info={info} />
+          </div>
+          <div className="up">
+            <Composer chat={chatOf({ id: 'chat-b' })} info={info} />
+          </div>
+        </>,
+      ),
+    )
+    await tell({ type: 'agents.state', complete: true, agents: [agent] })
+    field = shell.querySelector<HTMLElement>('.up .yl-chat__field')!
+    field.focus()
+    await type('typing here')
+    await act(async () =>
+      handedBack({
+        type: 'chat.draft',
+        chat: 'chat-a',
+        parts: [{ text: 'look ' }, { image: { name: 'a.png', mime: 'image/png', data: 'AAAA' } }],
+        why: 'No.',
+      }),
+    )
+    const aside = shell.querySelector('.aside .yl-chat__field')!
+    expect(aside.textContent).toContain('look ')
+    expect(aside.querySelectorAll('.yl-inline')).toHaveLength(1)
+    expect(field.contains(getSelection()!.anchorNode)).toBe(true)
+  })
+})
+
+describe('messages sent one right after another', () => {
+  it('reach the chat in that order, also when the first has a picture to read', async () => {
+    await draw()
+    const photo = png()
+    let read = (_bytes: ArrayBuffer) => {}
+    photo.arrayBuffer = () => new Promise((resolve) => (read = resolve))
+    await paste([photo])
+    await press('Enter')
+    await type('and make it blue')
+    await press('Enter')
+    expect(messages()).toHaveLength(0)
+    read(new ArrayBuffer(4))
+    await wait(20)
+    expect(messages().map((one) => Object.keys(one.parts[0]!)[0])).toEqual(['image', 'text'])
+  })
+})
+
+describe('a message handed back', () => {
+  const look = [
+    { text: 'make it like this ' },
+    { image: { name: 'a.png', mime: 'image/png', data: 'AAAA' } },
+  ]
+  const back = (chat: string, over: object = {}) =>
+    act(async () => handedBack({ type: 'chat.draft', chat, parts: look, why: 'Lost.', ...over }))
+
+  it('is in a box drawn later once, its words and its picture', async () => {
+    await back(`chat-${made}`)
+    await draw()
+    await wait()
+    expect(field.textContent).toBe('make it like this ')
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('has no file for Creatify, which the box has a switch for', async () => {
+    await draw()
+    await back(`chat-${made}`, {
+      parts: [{ text: 'make a poster' }, { file: { name: 'Creatify', path: CREATIFY_PATH } }],
+    })
+    expect(field.textContent).toBe('make a poster')
+    expect(chips()).toHaveLength(0)
+  })
+
+  it('goes after what was typed there, also after a restart', async () => {
+    await draw()
+    await type('typed')
+    await act(async () => root.render(null))
+    await back(`chat-${made}`)
+    // What a restarted window finds.
+    expect(keptDraft(`chat-${made}`)).toBe('typed\n\nmake it like this ')
+    await draw()
+    await wait()
+    expect(field.textContent).toBe('typed\n\nmake it like this ')
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('goes out of the box again when it was taken after all', async () => {
+    const chat = `chat-${made}`
+    await draw()
+    await type('typed')
+    await back(chat, { item: 'late-1' })
+    expect(chips()).toHaveLength(1)
+    await tell({ type: 'chat.draftSent', chat, item: 'late-1' })
+    await wait()
+    expect(field.textContent).toBe('typed')
+    expect(chips()).toHaveLength(0)
+    expect(keptDraft(chat)).toBe('typed')
+  })
+
+  it('goes too when the tab shows another chat meanwhile', async () => {
+    const chat = `chat-${made}`
+    await draw()
+    await back(chat, { item: 'late-2' })
+    await act(async () => root.render(null))
+    await tell({ type: 'chat.draftSent', chat, item: 'late-2' })
+    await draw()
+    await wait()
+    expect(field.textContent).toBe('')
+    expect(chips()).toHaveLength(0)
+  })
+
+  it('stays when you changed it there', async () => {
+    const chat = `chat-${made}`
+    await draw()
+    await back(chat, { item: 'late-3', parts: [{ text: 'fix it' }] })
+    await type('fix it, and the footer')
+    await tell({ type: 'chat.draftSent', chat, item: 'late-3' })
+    expect(field.textContent).toBe('fix it, and the footer')
+  })
+})
+
+describe('a file that can’t be read any more', () => {
+  it('keeps the message from going, and its words come back', async () => {
+    await draw()
+    await type('make it like this')
+    await paste([gonePng('shot.png')])
+    await press('Enter')
+    expect(said()).toEqual([])
+    expect(field.textContent).toContain('make it like this')
+    expect(note()).toBe(
+      'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
+    )
+    // Sent without the picture: the note was about the message before.
+    await press('Enter')
+    expect(said().map((words) => words.trim())).toEqual(['make it like this'])
+    expect(field.textContent).toBe('')
+    expect(note()).toBe('')
+  })
+
+  it('leaves the box empty when it was all there was', async () => {
+    await draw()
+    await paste([gonePng('shot.png')])
+    await press('Enter')
+    expect(field.childNodes).toHaveLength(0)
+    expect(note()).toBe(
+      'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
+    )
+  })
+
+  it.each([
+    ['left', false],
+    ['left and opened again', true],
+  ])('gives the words back, and says why, in a chat you %s meanwhile', async (_how, again) => {
+    await draw()
+    await type('make it like this')
+    const photo = png('shot.png')
+    let fail = (_why: Error) => {}
+    photo.arrayBuffer = () => new Promise((_resolve, reject) => (fail = reject))
+    await paste([photo])
+    await press('Enter')
+    await act(async () => root.render(null))
+    if (again) await draw()
+    fail(new Error('NotReadableError'))
+    await wait()
+    if (!again) await draw()
+    await wait()
+    expect(field.textContent?.trim()).toBe('make it like this')
+    expect(chips()).toHaveLength(0)
+    expect(notes()).toContain(
+      'This message wasn’t sent: “shot.png” can’t be read any more. Add it again.',
+    )
+    expect(said()).toEqual([])
+  })
+})
+
+describe('Send now, while the agent works', () => {
+  it('stops what was sent before, never the message itself', async () => {
+    localStorage.setItem('yolren.chat.whileWorking', 'now')
+    await draw({ state: 'running' })
+    await type('use the other file')
+    await press('Enter')
+    expect(
+      sent.map((one) => one.type).filter((one) => one === 'chat.send' || one === 'chat.stop'),
+    ).toEqual(['chat.stop', 'chat.send'])
+  })
+})
+
+describe('a picture for an agent that takes none', () => {
+  it('is said over the box as soon as it is in', async () => {
+    const pi = { ...agent, id: 'pi', name: 'Pi', can: { images: false } } as Agent
+    await draw({ agent: 'pi' }, { info: { ...info, setup: { ...info.setup, agent: 'pi' } } })
+    await tell({ type: 'agents.state', complete: true, agents: [pi] })
+    expect(note()).toBe('')
+    await paste([png()])
+    expect(note()).toBe('Pi takes no pictures here. It gets only their names.')
+    await act(async () => chips()[0]!.querySelector<HTMLElement>('.yl-inline__remove')!.click())
+    await wait(20)
+    expect(note()).toBe('')
+  })
+
+  it('says nothing for an agent that takes them', async () => {
+    await draw()
+    await paste([png()])
+    expect(note()).toBe('')
+  })
+})

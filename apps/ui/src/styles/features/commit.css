@@ -231,8 +231,11 @@
 
 /* Under the box (or the branch's row): why it waits, what went wrong, what was done. */
 .f-commit-note {
+  /* A hook's output can be many lines: they scroll, and the list above keeps its room. */
+  max-height: 200px;
   margin: -6px 12px 0;
   padding: 0 14px;
+  overflow-y: auto;
   text-wrap: pretty;
 }
 

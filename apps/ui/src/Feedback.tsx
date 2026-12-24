@@ -10,7 +10,8 @@
  * Nothing leaves the computer until Send (the classic client's FeedbackDialog.tsx, same
  * rules): a new draft is a new send, a lost answer sends the same one again, a wait the
  * server names is counted down on the button. Escape (a menu first), Cancel or a press
- * outside closes it, and focus goes back where it was. State: features/feedback/feedback.ts.
+ * outside closes it, and focus goes back where it was; a text not sent is there again when it
+ * opens, together with one that was kept before it. State: features/feedback/feedback.ts.
  * Styles: styles/features/feedback.css.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -18,11 +19,16 @@ import { createPortal } from 'react-dom'
 import type { FeedbackDraft, FeedbackKind } from '@yolren/contracts'
 import { ChoiceMenu } from './ChoiceMenu'
 import {
+  FEEDBACK_MAX,
   closeFeedback,
+  keepFeedback,
+  keptFeedback,
   previewFeedback,
+  resumeSend,
   sendFeedback,
   useFeedback,
   type FeedbackRequest,
+  type Sent,
 } from './features/feedback/feedback'
 import { ChatIcon, RunningIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
@@ -38,9 +44,8 @@ const KINDS: { id: FeedbackKind; label: string; detail: string }[] = [
   { id: 'other', label: 'Other', detail: 'Anything else' },
 ]
 
-/** The server's longest message (`FEEDBACK_MESSAGE_MAX`), and where a count starts showing. */
-const MAX = 4000
-const COUNT_FROM = MAX - 500
+/** Where a count starts showing. */
+const COUNT_FROM = FEEDBACK_MAX - 500
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** Typing rests this long before the preview is asked for again. */
 const PREVIEW_MS = 300
@@ -61,9 +66,11 @@ export function FeedbackSheet() {
 function Feedback({ request }: { request: FeedbackRequest }) {
   const { status } = useFeedback()
   const error = request.error
-  const [kind, setKind] = useState<FeedbackKind>(error ? 'bug' : 'other')
-  const [message, setMessage] = useState(request.message ?? '')
-  const [email, setEmail] = useState('')
+  // What was written and not sent, unless this opening brings its own words or error.
+  const [held] = useState(() => (error || request.message ? undefined : keptFeedback()))
+  const [kind, setKind] = useState<FeedbackKind>(error ? 'bug' : (held?.kind ?? 'other'))
+  const [message, setMessage] = useState(request.message || held?.message || '')
+  const [email, setEmail] = useState(held?.email ?? '')
   const [includeError, setIncludeError] = useState(error !== undefined)
   const [includeDiagnostics, setIncludeDiagnostics] = useState(true)
   const [showing, setShowing] = useState(false)
@@ -85,7 +92,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
   /** Where focus was: it goes back there. */
   const before = useRef<Element | null>(null)
   /** This draft's id: kept for a send whose answer was lost, new for a changed draft. */
-  const submission = useRef<string | undefined>(undefined)
+  const submission = useRef<string | undefined>(held?.submission)
 
   const trimmed = email.trim()
   const draft: FeedbackDraft = {
@@ -100,10 +107,36 @@ function Feedback({ request }: { request: FeedbackRequest }) {
   }
   const key = JSON.stringify(draft)
 
-  // A new draft is a new send.
+  // A new draft is a new send; the one it opened with is the one kept.
+  const drafted = useRef(key)
   useEffect(() => {
+    if (drafted.current === key) return
+    drafted.current = key
     submission.current = undefined
   }, [key])
+
+  // Closed without being sent, however it closed: what was written is kept.
+  const unsent = useRef({ kind, message, email, sent })
+  const keptAs = useRef(held)
+  /** Send was pressed. */
+  const tried = useRef(false)
+  useEffect(() => {
+    unsent.current = { kind, message, email, sent }
+  })
+  useEffect(
+    () => () => {
+      const { sent, ...draft } = unsent.current
+      const id = submission.current
+      // Closed with only the words it was opened with: a text kept before stays as it is.
+      const untouched = draft.message === request.message && !tried.current
+      if (!keptAs.current && untouched && keptFeedback()) return
+      keptAs.current = keepFeedback(
+        sent ? undefined : { ...draft, ...(id ? { submission: id } : {}) },
+        keptAs.current,
+      )
+    },
+    [request.message],
+  )
 
   useEffect(() => {
     before.current = document.activeElement
@@ -167,9 +200,13 @@ function Feedback({ request }: { request: FeedbackRequest }) {
     if (!ready) return
     submission.current ??= crypto.randomUUID()
     const id = submission.current
+    tried.current = true
     setSending(true)
     setFailure('')
-    const answer = await sendFeedback(id, draft)
+    answered(await sendFeedback(id, draft))
+  }
+
+  const answered = (answer: Sent) => {
     setSending(false)
     // Answered (either way): the next send of this draft is a new one. Lost: the same.
     if (!answer.lost) submission.current = undefined
@@ -184,6 +221,21 @@ function Feedback({ request }: { request: FeedbackRequest }) {
       setWaitUntil(answer.waitUntil)
     }
   }
+
+  // Closed and opened again while it was being sent: it still is.
+  useEffect(() => {
+    if (!held?.submission) return
+    const under = resumeSend(request.id)
+    if (!under) return
+    setSending(true)
+    let live = true
+    void under.then((answer) => {
+      if (live) answered(answer)
+    })
+    return () => {
+      live = false
+    }
+  }, [held, request.id])
 
   const the = KINDS.find((one) => one.id === kind)!
   const problem = paused
@@ -247,7 +299,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
                   ref={field}
                   className="f-feedback__message"
                   value={message}
-                  maxLength={MAX}
+                  maxLength={FEEDBACK_MAX}
                   rows={3}
                   placeholder={
                     kind === 'bug' ? 'What happened? What did you expect?' : 'What’s on your mind?'
@@ -262,7 +314,8 @@ function Feedback({ request }: { request: FeedbackRequest }) {
                   Goes to the {PRODUCT_NAME} team’s inbox
                   {message.length >= COUNT_FROM && (
                     <span className="f-feedback__count">
-                      {message.length.toLocaleString('en-US')} / {MAX.toLocaleString('en-US')}
+                      {message.length.toLocaleString('en-US')} /{' '}
+                      {FEEDBACK_MAX.toLocaleString('en-US')}
                     </span>
                   )}
                 </span>

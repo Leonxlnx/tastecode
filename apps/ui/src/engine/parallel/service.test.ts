@@ -166,6 +166,11 @@ describe('parallel runs in the engine', () => {
     service.handle({ type: 'parallel.list', id: 'l', cwd: 'E:/work/shop' })
     const [message] = await answered()
     expect(asked[0]).toEqual({ method: 'runGroups.list', params: { projectPath: 'E:/work/shop' } })
+    service.handle({ type: 'parallel.list', id: 'l2', cwd: 'E:/work/shop', groups: ['g1'] })
+    expect(asked[1]).toEqual({
+      method: 'runGroups.list',
+      params: { projectPath: 'E:/work/shop', groupIds: ['g1'] },
+    })
     const runs = message?.type === 'parallel.groups' ? message.groups[0]?.runs : []
     expect(runs?.map((one) => one.state)).toEqual(['done', 'needs_you', 'failed'])
     expect(runs?.[0]?.result).toEqual({

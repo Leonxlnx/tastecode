@@ -31,6 +31,8 @@ type PendingDelta = {
 export class RecordedDeltaBuffer {
   #pending = new Map<string, PendingDelta>()
   #timer: ReturnType<typeof setTimeout> | undefined
+  /** The last write failed: only the timer tries again, not every further piece of text. */
+  #failed = false
   readonly #delayMs: number
   readonly #maximumTextLength: number
   readonly #maximumEventCount: number
@@ -68,10 +70,16 @@ export class RecordedDeltaBuffer {
     }
 
     if (
-      pending.text.length >= this.#maximumTextLength ||
-      pending.eventCount >= this.#maximumEventCount
+      !this.#failed &&
+      (pending.text.length >= this.#maximumTextLength ||
+        pending.eventCount >= this.#maximumEventCount)
     ) {
-      this.flush(threadId)
+      try {
+        this.flush(threadId)
+      } catch {
+        // The text is in the buffer: a caller told of a failure would hand it in twice.
+        this.#failed = true
+      }
     }
   }
 
@@ -79,6 +87,7 @@ export class RecordedDeltaBuffer {
     const pending = this.#pending.get(threadId)
     if (!pending) return
     this.#commit(threadId, pending)
+    this.#failed = false
     this.#pending.delete(threadId)
     if (this.#pending.size === 0) this.#clearTimer()
   }
@@ -112,6 +121,7 @@ export class RecordedDeltaBuffer {
     try {
       this.#commitPending()
     } catch (error) {
+      this.#failed = true
       console.error('Could not save streamed text; buffered changes will be retried.', error)
       this.#schedule(RETRY_DELAY_MS)
     }
@@ -146,6 +156,7 @@ export class RecordedDeltaBuffer {
       })
     }
     this.#commitBatch(records)
+    this.#failed = false
     pending.clear()
   }
 

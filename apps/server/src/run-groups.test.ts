@@ -6,15 +6,18 @@ import path from 'node:path'
 import type { ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CHAT_NOT_ON_A_BRANCH,
   lastTurnFailure,
   RUN_INTERRUPTED,
   RUN_STOPPED_BEFORE_START,
   RunGroups,
   runGroupsEnabled,
+  runName,
   type RunCheckout,
   type RunGroupStarts,
 } from './run-groups.js'
 import { Store } from './store.js'
+import { runGitCommand } from './workspace-git.js'
 import { createWorktree, removeWorktree } from './worktree.js'
 
 const roots: string[] = []
@@ -57,17 +60,21 @@ function chats(repo: string, trees: string) {
   const statuses = new Map<string, ThreadInboxStatus>()
   const prompts: Array<{ threadId: string; prompt: string }> = []
   const failing = new Set<number>()
+  const names: string[] = []
+  const submissions: string[] = []
   let started = 0
   const starts: RunGroupStarts = {
-    async startChat({ baseRef }) {
+    async startChat({ baseRef, name }) {
       const position = started++
+      names.push(name)
       if (failing.has(position)) throw new Error('Grok is not installed.')
       const threadId = `thread-${position}`
       const tree = await createWorktree(repo, threadId, trees, baseRef)
       checkouts.set(threadId, { path: tree.workPath, branch: tree.branch, repoPath: repo })
       return threadId
     },
-    async sendPrompt(threadId, prompt) {
+    async sendPrompt(threadId, prompt, submission) {
+      submissions.push(submission)
       prompts.push({ threadId, prompt })
       statuses.set(threadId, 'working')
     },
@@ -82,6 +89,7 @@ function chats(repo: string, trees: string) {
     },
     failure: (threadId: string) => failures.get(threadId),
     folder: (threadId: string) => folders.get(threadId),
+    whileIdle: <T>(_folder: string, work: () => Promise<T>) => work(),
     checkout: (threadId: string) => {
       const checkout = checkouts.get(threadId)
       return checkout ? { path: checkout.path, branch: checkout.branch } : undefined
@@ -100,6 +108,8 @@ function chats(repo: string, trees: string) {
     prompts,
     statuses,
     failing,
+    names,
+    submissions,
     checkouts,
     interrupted,
     failures,
@@ -114,6 +124,13 @@ function open(database: string): Store {
 }
 
 const PROMPT = 'Keep the cart when a signed-out person checks out.'
+
+/** Starts a group and waits until each of its runs was started; `start` answers before that. */
+async function startAll(groups: RunGroups, ...request: Parameters<RunGroups['start']>) {
+  const { id } = await groups.start(...request)
+  await groups.whenStarted(id)
+  return (await groups.get(id))!
+}
 
 /** Every file under a folder (its .git left out) with a hash of its bytes. */
 function hashFolder(folder: string): string {
@@ -145,7 +162,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
 
-    const group = await groups.start(
+    const group = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -183,6 +201,46 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(fake.prompts).toEqual(
       group.runs.map((run) => ({ threadId: run.threadId, prompt: PROMPT })),
     )
+    // Each prompt is kept as its chat's first message, under an id of its own.
+    expect(new Set(fake.submissions).size).toBe(3)
+    expect(fake.submissions.every((id) => /^local:.+/.test(id))).toBe(true)
+    // The chat list tells the runs apart and says what they are about.
+    expect(fake.names).toEqual([`Run 1: ${PROMPT}`, `Run 2: ${PROMPT}`, `Run 3: ${PROMPT}`])
+  })
+
+  it('names a run after its number and the start of the prompt, on one line', () => {
+    expect(runName(1, '  Fix the cart.\n\nIt loses items. ')).toBe(
+      'Run 2: Fix the cart. It loses items.',
+    )
+    const long = runName(0, 'word '.repeat(50))
+    expect([...long].length).toBeLessThanOrEqual(64)
+    expect(long).toMatch(/^Run 1: word word .*…$/)
+  })
+
+  it('answers with the group before its runs have started', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const group = await groups.start(
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      {
+        ...fake.starts,
+        async startChat(input) {
+          // A checkout that takes minutes.
+          await gate
+          return fake.starts.startChat(input)
+        },
+      },
+    )
+    expect(group.runs.map((run) => run.state)).toEqual(['starting', 'starting'])
+    expect(fake.prompts).toEqual([])
+    release()
+    await groups.whenStarted(group.id)
+    const after = await groups.get(group.id)
+    expect(after?.runs.map((run) => run.state)).toEqual(['working', 'working'])
+    expect(fake.prompts).toHaveLength(2)
   })
 
   it('keeps a run that cannot start as failed and starts the others', async () => {
@@ -191,7 +249,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     fake.failing.add(1)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
 
-    const group = await groups.start(
+    const group = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -210,7 +269,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -251,7 +311,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -301,7 +362,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const first = open(database)
-    const started = await new RunGroups(first.runGroups, fake.reads).start(
+    const started = await startAll(
+      new RunGroups(first.runGroups, fake.reads),
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       fake.starts,
     )
@@ -324,7 +386,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const first = open(database)
     const groups = new RunGroups(first.runGroups, fake.reads)
     let midway: Awaited<ReturnType<RunGroups['list']>> = []
-    await groups.start(
+    await startAll(
+      groups,
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       {
         ...fake.starts,
@@ -358,7 +421,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -386,15 +450,16 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     let groupId = ''
     const starts: RunGroupStarts = {
       startChat: fake.starts.startChat,
-      async sendPrompt(threadId, prompt) {
-        await fake.starts.sendPrompt(threadId, prompt)
+      async sendPrompt(threadId, prompt, submission) {
+        await fake.starts.sendPrompt(threadId, prompt, submission)
         if (!groupId) {
           groupId = (await groups.list(repo))[0]!.id
           await groups.stop(groupId)
         }
       },
     }
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
       starts,
     )
@@ -403,12 +468,55 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(fake.prompts).toHaveLength(1)
   })
 
+  it('never prompts a run whose chat was still being started when the group was stopped', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const starts: RunGroupStarts = {
+      async startChat(input) {
+        const threadId = await fake.starts.startChat(input)
+        await groups.stop((await groups.list(repo))[0]!.id)
+        return threadId
+      },
+      sendPrompt: fake.starts.sendPrompt,
+    }
+    const { id } = await groups.start(
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      starts,
+    )
+    await groups.whenStarted(id)
+    const stopped = (await groups.get(id))!
+    expect(fake.prompts).toEqual([])
+    expect(stopped.runs.map((run) => run.state)).toEqual(['stopped', 'failed'])
+    expect(stopped.runs[0]?.threadId).toBe('thread-0')
+  })
+
+  it('stops a run whose chat starts to work only after the group was stopped', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const stopped = await startAll(
+      groups,
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }] },
+      {
+        startChat: fake.starts.startChat,
+        async sendPrompt(threadId, prompt, submission) {
+          await groups.stop((await groups.list(repo))[0]!.id)
+          await fake.starts.sendPrompt(threadId, prompt, submission)
+        },
+      },
+    )
+    expect(fake.interrupted).toEqual(['thread-0'])
+    expect(stopped.runs[0]?.state).toBe('stopped')
+  })
+
   it('writes nothing to the project until one run is kept, then only that run and every checkout goes', async () => {
     const { repo, trees, database } = fixture()
     const fake = chats(repo, trees)
     const groups = new RunGroups(open(database).runGroups, fake.reads)
     const before = hashFolder(repo)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -454,7 +562,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const groups = new RunGroups(open(database).runGroups, fake.reads)
     const source = await createWorktree(repo, 'source', trees)
     fake.folders.set('source', source.workPath)
-    const started = await groups.start(
+    const started = await startAll(
+      groups,
       {
         projectPath: repo,
         prompt: PROMPT,
@@ -479,6 +588,66 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     await groups.keep(started.id, started.runs[0]!.threadId!)
     expect(readFileSync(path.join(source.workPath, 'file.txt'), 'utf8')).toBe('run\n')
     expect(hashFolder(repo)).toBe(repoBefore)
+  })
+
+  it('starts from the branch of a source chat that has its own checkout', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const source = await fake.starts.startChat({
+      projectPath: repo,
+      setup: { provider: 'codex' },
+      name: 'The chat',
+    })
+    const checkout = fake.checkouts.get(source)!
+    fake.folders.set(source, checkout.path)
+    writeFileSync(path.join(checkout.path, 'new.test.txt'), 'the test we just added\n')
+    git(checkout.path, 'add', '.')
+    git(checkout.path, 'commit', '-m', 'add a test')
+    const request = { projectPath: repo, prompt: PROMPT, sourceThreadId: source }
+
+    const group = await startAll(groups, { ...request, runs: [{ provider: 'codex' }] }, fake.starts)
+    expect(group.baseRef).toBe(checkout.branch)
+    expect(group.runs[0]?.baseCommit).toBe(git(checkout.path, 'rev-parse', 'HEAD'))
+    expect(existsSync(path.join(group.runs[0]!.checkout!, 'new.test.txt'))).toBe(true)
+
+    // Not on a branch, there is nothing the runs and Keep could both mean.
+    git(checkout.path, 'checkout', '--detach')
+    await expect(
+      groups.start({ ...request, runs: [{ provider: 'codex' }] }, fake.starts),
+    ).rejects.toThrow(CHAT_NOT_ON_A_BRANCH)
+  })
+
+  it('asks git about a finished group once, and leaves it out while others are waited for', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const asked: string[] = []
+    const groups = new RunGroups(open(database).runGroups, {
+      ...fake.reads,
+      git: (cwd, args, options) => {
+        asked.push(args[0]!)
+        return runGitCommand(cwd, args, options)
+      },
+    })
+    const request = { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' as const }] }
+    const old = await startAll(groups, request, fake.starts)
+    writeFileSync(path.join(old.runs[0]!.checkout!, 'new.txt'), 'new\n')
+    fake.statuses.set(old.runs[0]!.threadId!, 'ready')
+    await groups.removeCheckout(old.id, old.runs[0]!.threadId!, false)
+    const now = await startAll(groups, request, fake.starts)
+
+    const first = (await groups.list(repo)).find((group) => group.id === old.id)
+    expect(first?.runs[0]?.result).toMatchObject({ commits: 1, changedFiles: ['new.txt'] })
+    asked.length = 0
+    const again = (await groups.list(repo)).find((group) => group.id === old.id)
+    expect(again).toEqual(first)
+    expect(asked.filter((command) => command === 'rev-parse')).toHaveLength(1)
+    // The working run's checkout is the only one compared again.
+    expect(asked.filter((command) => command === 'diff')).toHaveLength(1)
+
+    // A group that works is read although it was not named; one at rest only when named.
+    expect((await groups.list(repo, [])).map((group) => group.id)).toEqual([now.id])
+    expect((await groups.list(repo, [old.id])).map((group) => group.id)).toEqual([now.id, old.id])
   })
 
   it('says why the last turn failed: the server error or the agent error row, first line', () => {

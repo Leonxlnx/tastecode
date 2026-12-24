@@ -3,9 +3,10 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
-import { host } from './host'
+import { host, windowsPty } from './host'
 import { PRODUCT_NAME } from './product'
 import { terminalPaint } from './features/themes/store'
+import { copiesByKey, terminalMenu } from './terminalCopy'
 import { onLook, shownLook, type Look } from './theme'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
@@ -166,9 +167,10 @@ function mount(
     cursorWidth: 2,
     scrollback: 5000,
     allowProposedApi: false,
+    windowsPty: windowsPty() ?? {},
   })
   // false: xterm skips the key and it goes on to the window's own shortcuts.
-  term.attachCustomKeyEventHandler((e) => !leftToApp(e))
+  term.attachCustomKeyEventHandler((e) => !leftToApp(e) && !copiesByKey(term, e))
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.open(container)
@@ -189,9 +191,11 @@ function mount(
   })
   resizeObserver.observe(container)
   const stopLook = followLook(term, () => fit.fit())
+  const stopMenu = terminalMenu(term, container)
 
   const teardown = () => {
     stopLook()
+    stopMenu()
     cancelAnimationFrame(frame)
     resizeObserver.disconnect()
     term.dispose()
@@ -204,7 +208,8 @@ function mount(
 
   const id = idIn ?? crypto.randomUUID()
   const off = host.on((message) => {
-    if (message.type === 'pty.data' && message.id === id) term.write(message.data)
+    if (message.type === 'ready') term.options.windowsPty = windowsPty() ?? {}
+    else if (message.type === 'pty.data' && message.id === id) term.write(message.data)
     else if (message.type === 'pty.exit' && message.id === id) {
       term.write(`\r\n\x1b[90m[process exited with code ${message.code}]\x1b[0m\r\n`)
       onExit(message.code)

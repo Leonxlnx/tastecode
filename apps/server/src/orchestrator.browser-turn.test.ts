@@ -19,6 +19,8 @@ class FakeSession implements AgentSession {
     images: false,
   }
   answered: Array<[string, string]> = []
+  /** What the agent does with an answer. */
+  onAnswer?: (approvalId: string) => void
   #listeners: Array<(event: DomainEvent) => void> = []
   emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
@@ -29,6 +31,7 @@ class FakeSession implements AgentSession {
   async interrupt(): Promise<void> {}
   respondToApproval(approvalId: string, decision: string): void {
     this.answered.push([approvalId, decision])
+    this.onAnswer?.(approvalId)
   }
   dispose(): void {}
   on(_event: 'event' | 'log', listener: (value: never) => void): void {
@@ -135,6 +138,16 @@ async function chatInAskFirst() {
       }),
     })
   }
+  /** The adapter could not deliver the answer to an ask, and asks it again (OpenCode's does). */
+  const again = (id: string, tool: string) => {
+    session.emit({ type: 'approval.resolved', id })
+    session.emit({
+      type: 'approval.requested',
+      request: { id, kind: 'permissions', reason: `mcp__tastecode__${tool}\n{}`, createdAt: 1 },
+    })
+  }
+  const settled = () =>
+    events.flatMap((event) => (event.type === 'approval.resolved' ? [event.id] : []))
   const cards = () =>
     events.flatMap((event) => (event.type === 'approval.requested' ? [event.request.id] : []))
   const reasons = () =>
@@ -142,7 +155,20 @@ async function chatInAskFirst() {
       event.type === 'approval.requested' ? [event.request.reason ?? ''] : [],
     )
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  return { orchestrator, chat, session, browser, turn, ask, step, cards, reasons, settle }
+  return {
+    orchestrator,
+    chat,
+    session,
+    browser,
+    turn,
+    ask,
+    step,
+    again,
+    settled,
+    cards,
+    reasons,
+    settle,
+  }
 }
 
 describe('one Browser card per turn', { timeout: 30_000 }, () => {
@@ -163,6 +189,32 @@ describe('one Browser card per turn', { timeout: 30_000 }, () => {
     ])
     // The open card named the site its yes extends to.
     expect(c.reasons()[0]).toMatch(/\n@turn-site https:\/\/example\.com$/)
+  })
+
+  it('shows a card when the answer it gave by itself does not arrive', async () => {
+    const c = await chatInAskFirst()
+    const open = c.ask('browser_open', { url: 'https://example.com/a' })
+    c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
+    await c.step('browser_open', { url: 'https://example.com/a' })
+    // The agent takes no answer: each one fails and the ask comes back.
+    let answers = 0
+    c.session.onAnswer = (id) => {
+      if (++answers < 20) c.again(id, 'browser_screenshot')
+    }
+    const look = c.ask('browser_screenshot')
+    await c.settle()
+
+    expect(c.session.answered).toEqual([
+      [open, 'approve'],
+      [look, 'approve'],
+    ])
+    expect(c.cards()).toEqual([open, look])
+    expect(c.settled()).toEqual([])
+
+    delete c.session.onAnswer
+    c.orchestrator.respondToApproval(c.chat.id, look, 'approve', 'desktop')
+    c.session.emit({ type: 'approval.resolved', id: look })
+    expect(c.settled()).toEqual([look])
   })
 
   // Review finding 3 in the real order: the click's answer reads the address before the new

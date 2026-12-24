@@ -5,7 +5,7 @@
  */
 
 /** Whether an element takes typed text: a field, a text area, an editable region. */
-const typesText = (el: Element) =>
+export const typesText = (el: Element) =>
   el instanceof HTMLInputElement ||
   el instanceof HTMLTextAreaElement ||
   (el instanceof HTMLElement && el.isContentEditable)

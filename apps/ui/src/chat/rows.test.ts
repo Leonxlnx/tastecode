@@ -364,6 +364,88 @@ describe('chatRowsOf', () => {
     expect(early(list, { state: 'failed', limit: true })).toEqual(as)
   })
 
+  describe('a turn read from the saved chat of another app', () => {
+    const ended = (state: string) =>
+      ({ id: 'turn1', kind: 'turn', state, files: [], elsewhere: true }) as unknown as ChatItem
+
+    it('is folded however it ended: a message, one line, the answer', () => {
+      for (const state of ['done', 'stopped', 'failed']) {
+        const list = [user('u1'), tool('t1'), text('x1', 'a'), tool('t2'), text('x2', 'b')]
+        expect(chatRowsOf([...list, ended(state)]).rows.map(name)).toEqual([
+          'u1',
+          'work[steps:1,x1,steps:1]',
+          'x2',
+          'turn1',
+        ])
+      }
+    })
+
+    it('keeps its last words in sight when more steps came after them', () => {
+      const list = [user('u1'), text('x1', 'a'), tool('t1'), text('x2', 'b'), tool('t2')]
+      const before = chatRowsOf([...list, ended('stopped')])
+      expect(before.rows.map(name)).toEqual(['u1', 'x1', 'work[steps:1,steps:1]', 'x2', 'turn1'])
+    })
+
+    it('keeps all it wrote and thought in sight where no line could say what is folded', () => {
+      const thought = (id: string, more: object) =>
+        ({ id, kind: 'thinking', ...more }) as unknown as ChatItem
+      const untimed = (over: object) =>
+        ({ ...turn('turn1'), ms: 0, elsewhere: true, ...over }) as ChatItem
+      const chat = (end: ChatItem, ...more: ChatItem[]) =>
+        chatRowsOf([
+          user('u1'),
+          text('x0', 'On it.'),
+          thought('th1', { text: 'Hm' }),
+          text('x1', 'First, the important warning.'),
+          thought('th2', {}),
+          ...more,
+          text('x2', 'Done.'),
+          end,
+        ]).rows.map(name)
+      expect(chat(untimed({}))).toEqual(['u1', 'work[]', 'x0', 'steps:1', 'x1', 'x2', 'turn1'])
+      // Its steps, its time or that it was stopped is something to say.
+      const line = ['u1', 'x0', 'work[steps:1,x1]', 'x2', 'turn1']
+      expect(chat(untimed({ ms: 5000 }))).toEqual(line)
+      expect(chat(untimed({ state: 'stopped' }))).toEqual(line)
+      expect(chat(untimed({}), tool('t1'))).toEqual([
+        'u1',
+        'x0',
+        'work[steps:1,x1,steps:2]',
+        'x2',
+        'turn1',
+      ])
+      // A thought from before its first words stays over them.
+      const thoughtFirst = [
+        user('u1'),
+        thought('th1', { text: 'Hm' }),
+        text('x1', 'On it.'),
+        thought('th2', { text: 'So' }),
+        text('x2', 'Done.'),
+        untimed({}),
+      ]
+      const { rows } = chatRowsOf(thoughtFirst)
+      const drawn = rows.flatMap((row) => (row.kind === 'work' ? row.rows : [row]))
+      expect(
+        drawn.map((row) => (row.kind === 'item' ? row.item.id : row.kind === 'steps' && row.id)),
+      ).toEqual(['u1', 'th1', 'x1', 'th2', 'x2', 'turn1'])
+      // Folded before, the same rows come back.
+      expect(chatRowsOf([...thoughtFirst, user('u2')]).rows.slice(0, -1)).toEqual(rows)
+    })
+
+    it('shows only the line of its work where it wrote nothing', () => {
+      expect(
+        chatRowsOf([user('u1'), tool('t1'), text('x1', ' '), ended('stopped')]).rows.map(name),
+      ).toEqual(['u1', 'work[steps:1]', 'x1', 'turn1'])
+    })
+  })
+
+  it('keeps the last words of a finished turn in sight when it tidied up after them', () => {
+    const list = [user('u1'), tool('t1'), text('x1', 'All done.'), tool('t2'), turn('turn1')]
+    const before = chatRowsOf(list)
+    expect(before.rows.map(name)).toEqual(['u1', 'work[steps:1,steps:1]', 'x1', 'turn1'])
+    expect(chatRowsOf([...list, user('u2')]).rows[1]).toBe(before.rows[1])
+  })
+
   it('gives a turn with nothing to open an empty work row (its line over the answer)', () => {
     const thought = { id: 'th1', kind: 'thinking', ms: 900 } as unknown as ChatItem
     expect(

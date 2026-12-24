@@ -264,7 +264,7 @@ export function askedWith(
     "List issues". */
 function plain(name: string): string {
   const last = name.startsWith('mcp__') ? (name.split('__').pop() ?? name) : name
-  const words = last.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+  const words = last.replace(/[._-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
 }
 
@@ -557,9 +557,34 @@ function rowOf(id: string, item: Item, cwd: string): ToolRow {
     kind: 'tool',
     tool: 'other',
     name: item.type,
-    title: TOOL.event,
+    ...unnamed(item.text?.trim() ?? ''),
     state: stateOf(item),
-    ...clip(item.text),
+  }
+}
+
+/** A step no reader knew, in one plain line. It comes as the agent's own record of it: what
+    that calls itself is its title, the record itself (names of fields, ids) is nobody's words. */
+function unnamed(text: string): Pick<ToolRow, 'title' | 'detail' | 'output' | 'cut'> {
+  if (/^[[{]/.test(text)) {
+    let record: Record<string, unknown> = {}
+    try {
+      const read: unknown = JSON.parse(text)
+      if (read && !Array.isArray(read)) record = read as Record<string, unknown>
+    } catch {
+      // Cut short on its way here: its type stands near its start.
+      record = { type: /"type"\s*:\s*"([^"\\]+)"/.exec(text)?.[1] }
+    }
+    const [title, detail] = [record['type'], record['kind'], record['name']]
+      .map(str)
+      .filter((word) => /^[\w. -]{1,60}$/.test(word))
+      .map(plain)
+    return { title: title ?? TOOL.event, ...(detail && detail !== title ? { detail } : {}) }
+  }
+  const line = oneLine(text, 120)
+  return {
+    title: TOOL.event,
+    ...(line ? { detail: line } : {}),
+    ...(line === text ? {} : clip(text)),
   }
 }
 
@@ -570,15 +595,56 @@ function attached(path: string): ShownPart {
   return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path), path }
 }
 
+/** The names of a message's attachments in its words, one per part (none for words): what the
+    chat box calls each. */
+function namesOf(parts: readonly ShownPart[]): string[] {
+  let images = 0
+  return parts.map((part) =>
+    'text' in part ? '' : 'image' in part ? `[Image ${++images}]` : `[File: ${part.file}]`,
+  )
+}
+
 /**
- * A message of yours as the chat shows it, read from the server: what was attached with it,
- * then its words. The server keeps the words and the attachments apart, not where each
- * attachment sat in the text. In front (where the classic client showed them, above the
- * words), a picture pasted before the question reads after a relaunch as it did when it was
- * sent; one set after the words moves in front of them.
+ * What stands in a message's words for each of its parts that isn't words: the server and the
+ * agents take the words and the attachments apart, so "use the logo from [Image 1] in [Image 2]"
+ * would reach them with holes in it. Nothing stands there when everything attached comes before
+ * the words, or after them: then nothing is lost.
+ */
+export function marksOf(parts: readonly ShownPart[]): string[] {
+  const words = parts.map((part) => 'text' in part && part.text.trim() !== '')
+  const first = words.indexOf(true)
+  const last = words.lastIndexOf(true)
+  const files = parts.flatMap((part, at) => ('text' in part ? [] : [at]))
+  const among = files.some((at) => at > first) && files.some((at) => at < last)
+  return among ? namesOf(parts) : parts.map(() => '')
+}
+
+/** A message's words as they were sent, with what stands there for its attachments. */
+export function sentWords(parts: readonly ShownPart[]): string {
+  const marks = marksOf(parts)
+  return parts.map((part, at) => ('text' in part ? part.text : marks[at])).join('')
+}
+
+/**
+ * A message of yours as the chat shows it, read from the server, which keeps the words and the
+ * attachments apart. What the words name (`marksOf`) goes back to its place among them. Else
+ * what was attached comes first, then the words: in front (where the classic client showed
+ * them, above the words), a picture pasted before the question reads after a relaunch as it
+ * did when it was sent; one set after the words moves in front of them.
  */
 export function userParts(item: Pick<Item, 'text' | 'attachments'>): ShownPart[] {
-  const parts = (item.attachments ?? []).map(attached)
-  if (item.text) parts.push({ text: item.text })
+  const files = (item.attachments ?? []).map(attached)
+  const text = item.text ?? ''
+  const parts: ShownPart[] = []
+  let from = 0
+  for (const [index, name] of namesOf(files).entries()) {
+    const at = text.indexOf(name, from)
+    // One of them isn't named, or not in this order: the names are only words.
+    if (at < 0) return [...files, ...(text ? [{ text }] : [])]
+    if (at > from) parts.push({ text: text.slice(from, at) })
+    parts.push(files[index]!)
+    from = at + name.length
+  }
+  if (from < text.length) parts.push({ text: text.slice(from) })
   return parts.length ? parts : [{ text: '' }]
 }

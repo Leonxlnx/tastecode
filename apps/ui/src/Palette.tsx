@@ -202,8 +202,7 @@ export function Palette({
                 } else if (e.key === 'Escape') {
                   e.preventDefault()
                   e.stopPropagation()
-                  if (query) setQuery('')
-                  else leave()
+                  leave()
                 } else if (e.key === 'Tab') {
                   e.preventDefault()
                   leave()

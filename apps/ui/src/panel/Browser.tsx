@@ -3,10 +3,16 @@ import {
   appZoom,
   Downloads,
   FindBar,
+  FullScreenNote,
   nextZoom,
+  PageBar,
   useBrowserKeys,
+  useBrowserPageNotice,
   useBrowserPageState,
+  useZoomChange,
+  zoomChanged,
   ZoomLevel,
+  type PageAct,
   type PageView,
 } from '../features/browser/BrowserTools'
 import { browserShell, type BrowserKey } from '../features/browser/shell'
@@ -22,7 +28,8 @@ import {
 } from '../features/browser/PageNotes'
 import { critiqueParts, pageWidth } from '../features/browser/critique'
 import { handToBox } from '../features/answers/drafts'
-import { takeAsk, usePanelAsk } from '../features/links/open'
+import { openOutside, takeAsk, usePanelAsk } from '../features/links/open'
+import { webLinkKind } from '../features/links/refs'
 import { useChatTakesImages, useCurrentChat } from '../chat/store'
 import { host, listPorts } from '../host'
 import {
@@ -43,6 +50,7 @@ import {
   AGENT_BLANK,
   SESSION_PARTITION,
   useAgentBrowser,
+  useBrowserHolds,
   type BrowserSessionKind,
 } from './AgentBrowser'
 import { Empty, Tool } from './parts'
@@ -86,14 +94,19 @@ const TROUBLE: Record<Trouble, { title: string; detail: string }> = {
   },
 }
 
-function toUrl(text: string) {
-  const typed = text.trim()
+/** A server on this computer, or a bare IP address: http, never a search. */
+const LOCAL =
+  /^(?:(?:[\w-]+\.)*localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?::\d+)?(?:[/?#].*)?$/i
+
+export function toUrl(text: string) {
+  // 0.0.0.0 is where a dev server says it listens; it answers at 127.0.0.1.
+  const typed = text
+    .trim()
+    .replace(/^(?<scheme>http:\/\/|)0\.0\.0\.0(?=[:/?#]|$)/i, '$<scheme>127.0.0.1')
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(typed) || typed.startsWith('about:')) return typed
   if (/^\d{2,5}$/.test(typed)) return `http://localhost:${typed}`
   if (/^:\d{2,5}/.test(typed)) return `http://localhost${typed}`
-  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?([/?#].*)?$/i.test(typed)) {
-    return `http://${typed}`
-  }
+  if (LOCAL.test(typed)) return `http://${typed}`
   if (/^[^\s/]+\.[a-z]{2,}([/:?#]\S*)?$/i.test(typed)) return `https://${typed}`
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
@@ -154,6 +167,17 @@ export function loadFailure(
   }
 }
 
+/** How long a load that failed as a refused one does may wait for the shell to say it is a file. */
+const FILE_SAID_MS = 1_000
+/** Whether two addresses are the same one, however they were written. */
+const sameUrl = (one: string, other: string) => {
+  try {
+    return new URL(one).href === new URL(other).href
+  } catch {
+    return one === other
+  }
+}
+
 /** What the address field says of a page in the agent's session, before its address. */
 const AGENT_WORD = 'Agent'
 const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
@@ -208,6 +232,29 @@ export type BrowserTab = {
   chat?: string | null
 }
 
+/**
+ * What can be done with an address the Browser doesn't open: the system's browser (or mail app)
+ * takes it when it is one of theirs. Nothing for any other.
+ */
+function outside(url: string, then?: () => void): PageAct | undefined {
+  if (webLinkKind(url) !== 'outside') return undefined
+  return {
+    label: /^mailto:/i.test(url) ? 'Open in your mail app' : 'Open in your browser',
+    onClick: () => {
+      openOutside(url)
+      then?.()
+    },
+  }
+}
+/** How long the Browser says that a link on the page can't open here. */
+const REFUSED_MS = 10_000
+/** How long a page left without saving may be pressed again (LEAVE_MS in apps/desktop). */
+const LEFT_MS = 10_000
+
+/** What the Browser says of the page on screen: its address, and its own title and icon. */
+type Shown = { url: string; title: string | undefined; icon: string | undefined }
+const NOTHING_SHOWN: Shown = { url: '', title: undefined, icon: undefined }
+
 const notesCount = (count: number) => (count === 1 ? '1 note' : `${count} notes`)
 /** How long the Browser says where its notes went. */
 const SAID_MS = 3_000
@@ -239,7 +286,7 @@ if (typeof window !== 'undefined') {
  */
 export const FLOOD_FORGET_MS = 10_000
 
-export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserTab }) {
+export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: BrowserTab }) {
   const real = host.available
   const start = tab?.start.url
     ? { url: tab.start.url, session: real ? (tab.start.session ?? 'user') : ('user' as const) }
@@ -288,6 +335,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     typed.current = false
     setAddress(text)
   }
+  /** The address the page itself went to: not over the words the user is typing right now. */
+  const showPageAddress = (text: string) => {
+    if (!typed.current || document.activeElement !== field.current) showAddress(text)
+  }
   const [loading, setLoading] = useState(false)
   const [line, setLine] = useState<'run' | 'done' | null>(null)
   const [runs, setRuns] = useState(0)
@@ -295,6 +346,18 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const [nav, setNav] = useState({ back: false, forward: false })
   const [failed, setFailed] = useState<{ url: string; reason: string; code: number } | null>(null)
   const [trouble, setTrouble] = useState<Trouble | null>(null)
+  // The address of a link on the page that can't open here: said under the address, the page
+  // stays up. (An address asked for in the Browser itself is said over the page: `failed`.)
+  const [refusedLink, setRefusedLink] = useState<string | null>(null)
+  // What the user last asked of the page, until it brings a document: an address (`url`), and
+  // what the page on screen was, to put back when the address brings none.
+  const asking = useRef<{ url: string; was: Shown } | null>(
+    start && !waiting ? { url: start.url, was: NOTHING_SHOWN } : null,
+  )
+  // How to do again what the user last asked of the page (an address, Back, Reload), until the
+  // page goes: one with unsaved changes is kept up, and is asked about first.
+  const repeat = useRef<(() => void) | null>(null)
+  const [unsaved, setUnsaved] = useState<{ again: (() => void) | null; left?: true } | null>(null)
   // A restart ends a page that doesn't answer before it loads it again: that end is no crash.
   const restarting = useRef(false)
   const [ports, setPorts] = useState<{ port: number; command: string }[] | null>(null)
@@ -315,14 +378,17 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const [notesOn, setNotesOn] = useState(false)
   const [round, setRound] = useState<NotesState>({ notes: [], status: 'empty' })
   const [said, setSaid] = useState<string | null>(null)
-  // The newest of these for a page event heard in an effect (a navigation ends the round).
+  // The newest of these for a page event heard in an effect (another address ends the round).
+  const here = useRef(url)
   const notesNow = useRef<{ on: boolean; notes: PageNote[]; chat: string | null }>({
     on: false,
     notes: [],
     chat: null,
   })
   useLayoutEffect(() => {
-    notesNow.current = { on: notesOn, notes: round.notes, chat: boxChat }
+    const notes = round.writing ? [...round.notes, round.writing] : round.notes
+    notesNow.current = { on: notesOn, notes, chat: boxChat }
+    here.current = url
   })
   /** Ends the mode; its notes go into the chat box, where the user sends them. */
   const endNotes = () => {
@@ -343,6 +409,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // An agent's commands are run by the panel's Browser only, never a tab's.
   const agent = useAgentBrowser({
     active: active && !tab,
+    place: tab ? null : place,
     view,
     ready,
     hasPage: !!first,
@@ -350,11 +417,14 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     mount: page?.mount ?? 0,
     open: (to, by) => go(to, by),
   })
-  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  // An address being typed makes an empty Browser the user's.
+  useBrowserHolds(place, first ? session : editing ? 'user' : 'nothing')
+  // A link clicked in a chat (features/links), taken by the Browser that's up; one with the
+  // agent's page leaves it to the Browser the panel brings up for it.
   const asked = usePanelAsk('browser')
   useEffect(() => {
-    if (active && !tab && asked && takeAsk(asked.id)) go(asked.url)
-  }, [active, asked, tab])
+    if (active && !tab && !agentPage && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked, tab, agentPage])
 
   // Where a tab's page is, told to the tab when it changes (the latest teller is called).
   const tell = useRef(tab?.onPage)
@@ -385,12 +455,17 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   }, [flooded, floodedHere, waiting, first, url, trouble])
 
   // `by`: whose page it is. The user's own (address field, start page, a chat link) always
-  // loads in the user's session, an agent's in the agent's; a view in the other session is
-  // replaced by a new one in the right session.
+  // loads in the user's session, an agent's in the agent's; the user's address replaces an
+  // agent's view with a new one in the right session, an agent's never replaces the user's page.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
+    if (by === 'agent' && first && session === 'user') return
     const asked = ++loads.current
+    asking.current = { url: target, was: asking.current?.was ?? { url, title, icon } }
+    repeat.current = () => go(target, by)
     endNotes()
     setWaiting(false)
+    setRefusedLink(null)
+    setUnsaved(null)
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     if (target !== url) {
@@ -401,25 +476,44 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     // keeps saying so until a page answers in it.
     setTrouble((was) => (was === 'crashed' ? null : was))
     setUrl(target)
-    showAddress(shownIn(target, by))
-    // A view main refused at attach is gone: the next address needs a new one.
-    if (!first || refused.current || (real && session !== by)) {
+    if (by === 'agent') showPageAddress(shownIn(target, by))
+    else showAddress(shownIn(target, by))
+    // A view main refused at attach is gone: the next address needs a new one. So does one whose
+    // first page never came (still loading, stopped, or a file): it takes no address yet, and it
+    // has no page that could be lost.
+    if (!first || refused.current || (real && (!ready.current || session !== by))) {
       refused.current = false
       ready.current = false
       setGuest(null)
       setLoading(false)
       setNav({ back: false, forward: false })
+      setFind((was) => ({ ...was, open: false }))
       mounts.current += 1
       setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
-    } else if (real && view.current && ready.current) {
+    } else if (real && view.current) {
       void view.current.loadURL(target).catch((error: unknown) => {
         // The Browser's own rules (https, and http only on this computer) cancel such a load
         // before it starts: no did-fail-load comes, the view shows an empty error page. Only its
         // rejection says so; without this the pane stayed blank without a word.
-        if (asked === loads.current && isBlocked(error))
-          setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
+        if (!isBlocked(error)) return
+        const refuse = () => {
+          if (asked === loads.current)
+            setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
+        }
+        // An address the Browser does open failed so because it is a file, or leads elsewhere:
+        // the shell says which (useBrowserPageNotice), at the same moment.
+        if (webLinkKind(target) === 'page') window.setTimeout(refuse, FILE_SAID_MS)
+        else refuse()
       })
     } else if (frame.current) frame.current.src = target
+  }
+
+  // The keys go on in the page after the address field or the find bar: it gets the focus back,
+  // or as soon as it is ready when it is a new one (`onReady`), unless the user went elsewhere.
+  const wantsFocus = useRef(false)
+  const focusPage = () => {
+    wantsFocus.current = !ready.current
+    if (ready.current) view.current?.focus()
   }
 
   const submit = (e: FormEvent) => {
@@ -437,6 +531,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     if (waiting && start && !typed.current) {
       field.current?.blur()
       go(start.url, start.session)
+      focusPage()
       return
     }
     const target = toUrl(address)
@@ -450,15 +545,30 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     field.current?.blur()
     if (again) go(url, session)
     else go(target)
+    focusPage()
+  }
+
+  /** What was asked for brought no document: the page on screen is the one from before. */
+  const putBack = ({ url, title, icon }: Shown) => {
+    loads.current += 1
+    setUrl(url)
+    showPageAddress(shownIn(url, session))
+    setTitle(title)
+    setIcon(icon)
+    setFailed(null)
   }
 
   const closePage = () => {
+    asking.current = null
+    repeat.current = null
     endNotes()
+    setRefusedLink(null)
+    setUnsaved(null)
     setPage(null)
     setTitle(undefined)
     setIcon(undefined)
     setUrl('')
-    showAddress('')
+    showPageAddress('')
     setLoading(false)
     setFailed(null)
     setTrouble(null)
@@ -471,6 +581,20 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     refused.current = false
   }
 
+  /** Asks the page on screen to go: again once the user leaves it without saving. */
+  const move = (way: () => void) => {
+    repeat.current = way
+    way()
+  }
+  const goBack = () => move(() => view.current?.goBack())
+  const goForward = () => move(() => view.current?.goForward())
+  const leave = async () => {
+    const again = unsaved?.again
+    setUnsaved(again ? null : { again: null, left: true })
+    if (guest !== null) await browserShell().leaveBrowserPage?.(guest)
+    again?.()
+  }
+
   const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
   const zoomPage = (key: 'zoomIn' | 'zoomOut' | 'zoomReset') => {
     const el = view.current
@@ -480,7 +604,17 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     const level = nextZoom(el.getZoomFactor() / base, key)
     el.setZoomFactor(level * base)
     setZoom(level)
+    // Another open page of the same site is zoomed with it, and shows so.
+    zoomChanged()
   }
+  const readZoom = () => {
+    if (view.current && ready.current) setZoom(view.current.getZoomFactor() / appZoom())
+  }
+  useZoomChange(readZoom)
+  // Another window may have changed it meanwhile.
+  useEffect(() => {
+    if (active) readZoom()
+  }, [active])
   const onKey = (key: BrowserKey) => {
     const el = view.current
     if (key === 'address') {
@@ -490,10 +624,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     else if (key === 'find') openFind()
     else if (key === 'zoomIn' || key === 'zoomOut' || key === 'zoomReset') zoomPage(key)
     else if (!el) return
-    else if (key === 'back') el.goBack()
-    else if (key === 'forward') el.goForward()
+    else if (key === 'back') goBack()
+    else if (key === 'forward') goForward()
     else if (key === 'reload') reload()
-    else if (key === 'hardReload') el.reloadIgnoringCache()
+    else if (key === 'hardReload') move(() => view.current?.reloadIgnoringCache())
   }
   useBrowserKeys(guest, onKey)
   useBrowserPageState(guest, (state) => {
@@ -508,6 +642,45 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       state === 'unresponsive' ? (was ?? 'unresponsive') : was === 'unresponsive' ? null : was,
     )
   })
+
+  // What the shell did with the page: it stopped it from going to an address the Browser
+  // doesn't open, the address asked for is a file, or it kept a page with unsaved changes up.
+  useBrowserPageNotice(guest, (notice, to) => {
+    const asked = asking.current
+    if (notice === 'unsaved') {
+      const again = repeat.current ?? (to ? () => go(to, session) : null)
+      asking.current = null
+      repeat.current = null
+      if (asked) putBack(asked.was)
+      setRefusedLink(null)
+      setUnsaved({ again })
+      return
+    }
+    if (notice === 'download') {
+      // A file the page itself offers changes nothing here; the list of downloads shows it.
+      if (!asked || !sameUrl(asked.url, to)) return
+      asking.current = null
+      // The view that was to show it never had a page: back to the start page.
+      if (ready.current) putBack(asked.was)
+      else closePage()
+      return
+    }
+    if (!asked) return setRefusedLink(to)
+    // The address asked for led there: said over the page, as an address that is refused itself.
+    asking.current = null
+    loads.current += 1
+    setFailed({ url: to || url, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
+  })
+  useEffect(() => {
+    if (refusedLink === null) return
+    const timer = window.setTimeout(() => setRefusedLink(null), REFUSED_MS)
+    return () => clearTimeout(timer)
+  }, [refusedLink])
+  useEffect(() => {
+    if (!unsaved?.left) return
+    const timer = window.setTimeout(() => setUnsaved(null), LEFT_MS)
+    return () => clearTimeout(timer)
+  }, [unsaved])
 
   // Loads the page again in a new process: the shell ends one that doesn't answer first (a plain
   // reload would wait for it). Outside the desktop shell a reload is all there is.
@@ -536,13 +709,28 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       setGuest(el.getWebContentsId())
       setZoom(el.getZoomFactor() / appZoom())
       sync()
+      const at = document.activeElement
+      if (
+        wantsFocus.current &&
+        (at === document.body || at?.closest('form') === field.current?.form)
+      )
+        el.focus()
+      wantsFocus.current = false
     }
     // The page is known by its webContents as soon as it is attached: a page that floods its
     // console from its first script may say so (useBrowserPageState) before its DOM is ready.
+    // Electron says 'did-attach' a task before the view can answer with that id.
+    let naming = 0
     const onAttach = () => {
       try {
         setGuest(el.getWebContentsId())
-      } catch {}
+      } catch {
+        naming = window.setTimeout(() => {
+          try {
+            setGuest(el.getWebContentsId())
+          } catch {}
+        }, 0)
+      }
     }
     const onStart = () => {
       setLoading(true)
@@ -552,23 +740,32 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       setLoading(false)
       sync()
     }
+    // The page lets go of what it showed: nothing asked of it waits for the user any more.
+    const onGoing = (e: Event) => {
+      if ((e as NavEvent).isMainFrame) repeat.current = null
+    }
     const onNavigate = (e: Event) => {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
       // Another document: its own icon comes with it (the title too, or the address stands).
       // A document came in: the page's process is up and answering.
       if (e.type === 'did-navigate') {
-        // Notes were about the page that went.
-        endNotes()
+        asking.current = null
+        repeat.current = null
+        setRefusedLink(null)
+        setUnsaved(null)
+        // Notes were about the page that went. The same page loaded again keeps them, and the
+        // one being written: a dev server reloads it under an agent's edits.
+        if (!sameUrl(to, here.current)) endNotes()
         setTitle(undefined)
         setIcon(undefined)
         restarting.current = false
         setTrouble(null)
         // A new document has not flooded (yet).
         setFloodedHere(false)
-      }
+      } else if (asking.current && sameUrl(asking.current.url, to)) asking.current = null
       setUrl(to)
-      showAddress(shownIn(to, session))
+      showPageAddress(shownIn(to, session))
       sync()
       // Zoom is kept per site, so another site can bring another level.
       if (ready.current) setZoom(el.getZoomFactor() / appZoom())
@@ -576,6 +773,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     const onFail = (e: Event) => {
       const fail = e as FailEvent
       if (!fail.isMainFrame || fail.errorCode === -3) return
+      asking.current = null
       endNotes()
       restarting.current = false
       setTrouble(null)
@@ -616,6 +814,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       ['dom-ready', onReady],
       ['did-start-loading', onStart],
       ['did-stop-loading', onStop],
+      ['did-start-navigation', onGoing],
       ['did-navigate', onNavigate],
       ['did-navigate-in-page', onNavigate],
       ['did-fail-load', onFail],
@@ -625,9 +824,16 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     ]
     for (const [name, handler] of events) el.addEventListener(name, handler)
     return () => {
+      clearTimeout(naming)
       for (const [name, handler] of events) el.removeEventListener(name, handler)
     }
   }, [real, first, page?.mount])
+
+  // A page that fills the window gives it back when another tab or chat comes up.
+  useEffect(() => {
+    if (!active && view.current && document.fullscreenElement === view.current)
+      void document.exitFullscreen().catch(() => {})
+  }, [active])
 
   const [wasLoading, setWasLoading] = useState(false)
   if (loading !== wasLoading) {
@@ -690,9 +896,11 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
 
   // The page goes up to a top tab of its own and leaves this Browser: it is shown once, in the
   // tab (a page can't move between views, so the tab loads its address again), in the session
-  // it ran in here: an agent's page stays the agent's there.
+  // it ran in here: an agent's page stays the agent's there. A file of the chat's folder has an
+  // address for this one view only: it can't be moved, and has no button for it.
+  const movable = !!first && /^https?:\/\//i.test(url)
   const moveToTab = () => {
-    if (!first || !/^https?:\/\//i.test(url)) return
+    if (!movable) return
     if (askTab({ page: 'browser', state: { url, session, ...(title ? { title } : {}) } }))
       closePage()
   }
@@ -737,19 +945,21 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const reload = () => {
     if (waiting && start) go(start.url, start.session)
     else if (trouble && real) restart()
-    else if (loading) view.current?.stop()
-    else if (failed) go(failed.url, session)
-    else if (real) view.current?.reload()
+    else if (loading) {
+      asking.current = null
+      view.current?.stop()
+    } else if (failed) go(failed.url, session)
+    else if (real) move(() => view.current?.reload())
     else if (frame.current) frame.current.src = url
   }
 
   return (
     <>
       <header className="yl-pane__head yl-browser__head">
-        <Tool label="Back" disabled={!nav.back} onClick={() => view.current?.goBack()}>
+        <Tool label="Back" disabled={!nav.back} onClick={goBack}>
           <ArrowIcon />
         </Tool>
-        <Tool label="Forward" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
+        <Tool label="Forward" disabled={!nav.forward} onClick={goForward}>
           <ArrowIcon forward />
         </Tool>
         <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first && !waiting} onClick={reload}>
@@ -790,8 +1000,11 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
+                  // Spent on the address: it stops no agent (ChatView).
+                  e.preventDefault()
                   showAddress(url ? shownIn(url, session) : '')
                   e.currentTarget.blur()
+                  if (ready.current) view.current?.focus()
                 }
               }}
             />
@@ -834,7 +1047,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
           </span>
         )}
         {!tab && canAskTab() && (
-          <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
+          <span className="yl-browser__close" data-shown={movable || undefined} inert={!movable}>
             <Tool label="Open in a tab" onClick={moveToTab}>
               <NewTabIcon />
             </Tool>
@@ -847,13 +1060,36 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         </span>
       </header>
       <AgentBar use={agent.use} onStop={agent.stop} />
+      <PageBar
+        says={
+          unsaved?.left
+            ? { words: 'Press again to leave' }
+            : unsaved
+              ? {
+                  words: 'Leave without saving?',
+                  other: { label: 'Stay', onClick: () => setUnsaved(null) },
+                  act: { label: 'Leave', onClick: () => void leave() },
+                }
+              : refusedLink === null
+                ? null
+                : {
+                    words: "This link can't open here",
+                    about: refusedLink,
+                    act: outside(refusedLink, () => setRefusedLink(null)),
+                  }
+        }
+      />
       <NotesBar on={notesOn} round={round} images={images} said={said} onDone={endNotes} />
       {real && (
         <FindBar
+          key={page?.mount}
           view={view}
           open={find.open && !!first}
           ask={find.ask}
-          onClose={() => setFind((was) => ({ ...was, open: false }))}
+          onClose={() => {
+            setFind((was) => ({ ...was, open: false }))
+            view.current?.focus()
+          }}
         />
       )}
       <div className="yl-pane__body yl-browser">
@@ -890,11 +1126,13 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
           <div className="yl-browser__over">
             <Empty
               {...loadFailure(failed.code, failed.reason, failed.url)}
-              action={{
-                label: 'Try again',
-                icon: <RefreshIcon />,
-                onClick: () => go(failed.url, session),
-              }}
+              action={
+                (failed.code === -20 && outside(failed.url)) || {
+                  label: 'Try again',
+                  icon: <RefreshIcon />,
+                  onClick: () => go(failed.url, session),
+                }
+              }
             />
           </div>
         )}
@@ -910,6 +1148,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
       </div>
       {real && <Downloads />}
+      {real && <FullScreenNote view={view} />}
     </>
   )
 }

@@ -127,6 +127,7 @@ describe('registerLuneriIpc', () => {
       popOut: vi.fn(),
       isSideChatWindow: () => false,
       notify: vi.fn(),
+      terminalMenu: vi.fn(),
       setTheme: vi.fn(() => true),
       setGrounds: vi.fn(),
     }
@@ -136,6 +137,18 @@ describe('registerLuneriIpc', () => {
       listeners.get(channel)!({ sender, senderFrame: {} }, value)
     return { deps, call, sender }
   }
+
+  it('shows the menu of a terminal only for an allowed sender', () => {
+    const allowed = setup(true)
+    allowed.call(LUNERI_CHANNELS.terminalMenu, true)
+    allowed.call(LUNERI_CHANNELS.terminalMenu, 'yes')
+    expect(allowed.deps.terminalMenu).toHaveBeenNthCalledWith(1, allowed.sender, true)
+    expect(allowed.deps.terminalMenu).toHaveBeenNthCalledWith(2, allowed.sender, false)
+
+    const refused = setup(false)
+    refused.call(LUNERI_CHANNELS.terminalMenu, true)
+    expect(refused.deps.terminalMenu).not.toHaveBeenCalled()
+  })
 
   it('hands the host port only to an allowed sender', () => {
     const allowed = setup(true)

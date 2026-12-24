@@ -91,7 +91,7 @@ const fresh = (was: readonly string[] = [SHARED]): Pages => {
 export function loadPages(): Pages {
   const pages = savedPages()
   const next = shellBridge()?.crashedRepeatedly === true ? leaveChat(pages) : pages
-  leftOut = next !== pages
+  leftOut = next === pages ? null : chatOf(pageOn(pages))
   return next
 }
 
@@ -104,8 +104,8 @@ export function leaveChat(pages: Pages): Pages {
     : openTab(pages, 'new-chat')
 }
 
-let leftOut = false
-/** Whether this window started without the chat that was up, because the app kept crashing. */
+let leftOut: string | null = null
+/** The chat that was up and that this window started without, because the app kept crashing. */
 export const leftChatOut = () => leftOut
 
 function savedPages(): Pages {
@@ -223,10 +223,12 @@ export function withPanel(pages: Pages, id: string, change: Partial<TabPanel>): 
   }
 }
 
-/** The tab up with its page in view: a right panel that covered it gives it its place back. */
-export function inView(pages: Pages): Pages {
+/** The tab up with its page in view: a right panel that covered it gives it its place back. Where
+    the window has no room for both (`cramped`) an open panel always covers it, and is put away. */
+export function inView(pages: Pages, cramped = false): Pages {
   const panel = pages.tabs.find((tab) => tab.id === pages.on)?.panel
-  return panel?.open && panel.wide ? withPanel(pages, pages.on, { wide: false }) : pages
+  if (!panel?.open || !(panel.wide || cramped)) return pages
+  return withPanel(pages, pages.on, cramped ? { open: false, wide: false } : { wide: false })
 }
 
 /** A tab's kind's own state, replaced (none: dropped). */

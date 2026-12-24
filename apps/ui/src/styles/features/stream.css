@@ -1,7 +1,8 @@
 /* TasteCode's (chat/smooth.tsx, chat/reveal-clock.ts): an answer that is still arriving is laid
    out as it lands; the part not shown yet is painted in transparent ink, so its line breaks are
-   already final when it appears. */
-::highlight(yl-veil) {
+   already final when it appears. On the answer, whose words take it over: a bare ::highlight()
+   is worked out for every element. */
+.yl-say::highlight(yl-veil) {
   color: transparent;
   text-decoration-color: transparent;
 }
@@ -26,26 +27,17 @@
   opacity: 0;
 }
 
-/* A table arrives row by row, and every row is laid out as it lands. With the text's
-   `overflow-wrap: anywhere` a cell could be squeezed down to one letter, so a longer row coming in
-   took width from a short column and broke its words ("change" / "d"), and every row above grew a
-   line taller at once. A cell's words now stay whole: a column is never narrower than its longest
-   word, and what is too wide scrolls in the table's own box. */
-.yl-say .yl-md :is(th, td) {
-  overflow-wrap: break-word;
-}
-
 /* The soft leading edge (chat/reveal-clock.ts, SOFT_EDGE): the newest characters arrive through
    three bands of ink, faintest at the edge, so words fade in instead of appearing at a hard line.
    Colour only: nothing moves or lays out again. */
-::highlight(yl-fresh-1) {
+.yl-say::highlight(yl-fresh-1) {
   color: rgb(var(--yl-fg) / 22%);
 }
 
-::highlight(yl-fresh-2) {
+.yl-say::highlight(yl-fresh-2) {
   color: rgb(var(--yl-fg) / 48%);
 }
 
-::highlight(yl-fresh-3) {
+.yl-say::highlight(yl-fresh-3) {
   color: rgb(var(--yl-fg) / 74%);
 }

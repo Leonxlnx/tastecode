@@ -18,7 +18,8 @@ vi.mock('./store', async (actual) => ({
   sendMessage,
 }))
 
-const { PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX } = await import('../engine/core/dev')
+const { FORM_REPLY_PREFIX, PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX } =
+  await import('../engine/core/dev')
 const { TRY_AGAIN, tryAgain } = await import('./again')
 
 const info = (can: Partial<NonNullable<ChatInfo['can']>> = {}) =>
@@ -109,6 +110,13 @@ describe('Try again under a failed turn', () => {
       expect(await resent(user(`${prefix}1`, { text: 'Codex failed' }))).toEqual([
         { text: 'Codex failed', passedOn: true },
       ])
+  })
+
+  it("keeps the labels of an agent's form from counting as your wish", async () => {
+    const answers = { text: 'Use Codex for the review?: No' }
+    expect(await resent(user(`${FORM_REPLY_PREFIX}1`, answers))).toEqual([
+      { ...answers, formReply: true },
+    ])
   })
 
   it('sends one message for two presses while a picture is still read', async () => {

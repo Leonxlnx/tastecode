@@ -20,27 +20,39 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
   const state = {
     stands: 'rests' as 'rests' | 'busy' | 'held',
     refuse: undefined as Error | undefined,
+    lost: undefined as Error | undefined,
+    /** Holds a prompt on its way to the agent. */
+    way: undefined as Promise<void> | undefined,
   }
   const ran: string[] = []
   const signals: AbortSignal[] = []
   const prompts: string[] = []
+  /** What takes each prompt back. */
+  const taking: AbortSignal[] = []
   const said: string[] = []
   const kept: unknown[] = []
+  const logs: string[] = []
   const views: Array<ThreadUntil | null> = []
   const runs = new UntilRuns({
-    stands: async () => state.stands,
+    stands: async () => {
+      if (state.lost) throw state.lost
+      return state.stands
+    },
     run: async (threadId, command, signal) => {
       ran.push(`${threadId}: ${command}`)
       signals.push(signal)
       return answers.shift() ?? FAILED
     },
-    prompt: async (_threadId, text) => {
+    prompt: async (_threadId, text, signal) => {
+      taking.push(signal)
+      await state.way
       if (state.refuse) throw state.refuse
       prompts.push(text)
     },
     say: (_threadId, text) => said.push(text),
     changed: (_threadId, until) => views.push(until),
     keep: (list) => kept.push(list),
+    log: (message) => logs.push(message),
     now: () => 7,
   })
   /** The agent works on what it was sent and finishes. */
@@ -49,7 +61,7 @@ function fixture(...answers: Array<UntilCheck | Promise<UntilCheck>>) {
     runs.turnEnded('chat', well)
     await settle()
   }
-  return { runs, state, ran, signals, prompts, said, kept, views, turn }
+  return { runs, state, ran, signals, prompts, taking, said, kept, logs, views, turn }
 }
 
 describe('working until a command passes', () => {
@@ -157,6 +169,21 @@ describe('working until a command passes', () => {
     expect(f.said).toEqual(['“pnpm test” still fails. The agent is signed out.'])
   })
 
+  it('logs what keeps it from going on, and goes on after the next turn', async () => {
+    let answer!: (check: UntilCheck) => void
+    const f = fixture(new Promise((resolve) => (answer = resolve)), { kind: 'passed' })
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    f.state.lost = new Error('The chat could not be restored.')
+    answer(FAILED)
+    await settle()
+    expect(f.logs).toEqual(['Could not go on with “pnpm test”: The chat could not be restored.'])
+    expect(f.views.at(-1)?.phase).toBe('paused')
+    f.state.lost = undefined
+    await f.turn()
+    expect(f.said).toEqual(['“pnpm test” passes.'])
+  })
+
   it('ends when there is no such command', async () => {
     const f = fixture({ kind: 'missing', output: '"nope" is no\r\nknown command.\r\n' })
     f.runs.set('chat', 'nope')
@@ -175,6 +202,29 @@ describe('working until a command passes', () => {
     expect(f.runs.view('chat')).toBeNull()
     expect(f.said).toEqual([])
     expect(f.kept).toEqual([[{ threadId: 'chat', command: 'pnpm test' }], []])
+  })
+
+  it('takes back a prompt that is on its way, on Stop and for another command', async () => {
+    const f = fixture()
+    f.state.way = new Promise(() => {})
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([false])
+    f.runs.set('chat', 'pnpm lint')
+    await settle()
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([true, false])
+    f.runs.stop('chat')
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([true, true])
+    expect(f.said).toEqual([])
+  })
+
+  it('leaves the turn alone that has begun when it is stopped', async () => {
+    const f = fixture()
+    f.runs.set('chat', 'pnpm test')
+    await settle()
+    f.runs.turnStarted('chat')
+    f.runs.stop('chat')
+    expect(f.taking.map(({ aborted }) => aborted)).toEqual([false])
   })
 
   it('takes the place of the one the chat had', async () => {

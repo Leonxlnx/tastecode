@@ -5,15 +5,15 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { PullRequest } from '@yolren/contracts'
-
-export const isOpen = (pr: PullRequest) => pr.state === 'open' || pr.state === 'draft'
+import { isOpen } from '../../pr/known'
 
 /** A review is asked of you, and it is your turn: with changes asked for it is the author's. */
 export const wantsReview = (pr: PullRequest) =>
   isOpen(pr) && pr.reviewing && pr.review !== 'changes'
 
 /** Yours, and its checks failed. */
-export const needsFix = (pr: PullRequest) => isOpen(pr) && !pr.reviewing && pr.checks === 'failing'
+export const needsFix = (pr: PullRequest) =>
+  isOpen(pr) && pr.mine && !pr.reviewing && pr.checks === 'failing'
 
 const KEY = 'yolren.prs.needs'
 /** So long an answer is worth saying: a day later nobody knows. */

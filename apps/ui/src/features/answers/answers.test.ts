@@ -79,9 +79,22 @@ describe('a question’s answers as they’re given', () => {
   })
 
   it('says on the tray what to do', () => {
-    expect(trayWords([one()], true)).toBe('Pick one to answer')
-    expect(trayWords([one({ other: true })], true)).toBe('Pick one to answer')
-    expect(trayWords([one({ options: [], other: true })], true)).toBe('Write, then answer')
-    expect(trayWords([one(), one({ question: 'Two?' })], false)).toBe('Pick, then answer')
+    expect(trayWords([one()], true, {})).toBe('Pick one to answer')
+    expect(trayWords([one({ other: true })], true, {})).toBe('Pick one to answer')
+    expect(trayWords([one({ options: [], other: true })], true, {})).toBe('Write, then answer')
+    expect(trayWords([one(), one({ question: 'Two?' })], false, {})).toBe('Pick, then answer')
+  })
+
+  it('asks for no pick any more once "Something else" is chosen', () => {
+    const question = one({ other: true })
+    const chosen = { 'Which way?': { on: true, text: '' } }
+    expect(trayWords([question], true, chosen)).toBe('Write, then answer')
+    expect(trayWords([question], true, { 'Which way?': { on: true, text: 'north' } })).toBe(
+      'Write, then answer',
+    )
+    // Put down again: an option was picked after all.
+    expect(trayWords([question], true, afterPick('Which way?', false, chosen))).toBe(
+      'Pick one to answer',
+    )
   })
 })

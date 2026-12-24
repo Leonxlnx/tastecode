@@ -73,6 +73,32 @@ const press = (init: KeyboardEventInit) =>
       .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
   })
 
+describe('a menu in a modal dialog', () => {
+  it('hangs in the dialog, whose outside is out of reach, and in the window otherwise', () => {
+    const anchor = createRef<HTMLButtonElement>()
+    const menu = (
+      <>
+        <button ref={anchor}>From when</button>
+        <ChoiceMenu
+          open
+          fromKeys={false}
+          anchor={anchor}
+          label="From when"
+          width={240}
+          choices={[{ id: 'week', label: 'Last 7 days', icon: null }]}
+          value="week"
+          onPick={onPick}
+          onClose={() => {}}
+        />
+      </>
+    )
+    act(() => root.render(<dialog open>{menu}</dialog>))
+    expect(host.querySelector('.yl-cm')?.parentElement?.localName).toBe('dialog')
+    act(() => root.render(<section>{menu}</section>))
+    expect(host.querySelector('.yl-cm')?.parentElement).toBe(host)
+  })
+})
+
 describe('a menu of folders', () => {
   it('opens on the chosen folder and brings its row into view', () => {
     open(FOLDERS[1]!)
@@ -96,5 +122,94 @@ describe('a menu of folders', () => {
     open(FOLDERS[0]!)
     press({ key: 'Enter', isComposing: true })
     expect(onPick).not.toHaveBeenCalled()
+  })
+})
+
+describe('the menu of a row', () => {
+  const onClose = vi.fn<(returnFocus: boolean) => void>()
+  /** Opened with the right button (at the pointer), or with the row's own button. */
+  function openRow(point: { x: number; y: number } | null) {
+    onClose.mockClear()
+    const row = createRef<HTMLDivElement>()
+    const more = createRef<HTMLButtonElement>()
+    act(() =>
+      root.render(
+        <>
+          <div ref={row}>
+            <button data-pin>Pin</button>
+            <button ref={more} data-more>
+              <i>…</i>
+            </button>
+          </div>
+          <ChoiceMenu
+            open
+            fromKeys={false}
+            anchor={point ? row : more}
+            point={point}
+            label="Chat"
+            width={184}
+            choices={[{ id: 'mute', label: 'Mute', icon: null }]}
+            value=""
+            onPick={onPick}
+            onClose={onClose}
+          />
+        </>,
+      ),
+    )
+  }
+  const pressOn = (selector: string) =>
+    act(() => {
+      host
+        .querySelector(selector)!
+        .dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }))
+    })
+
+  it('closes when another button of that row is pressed', () => {
+    openRow({ x: 40, y: 40 })
+    pressOn('[data-pin]')
+    expect(onClose.mock.calls).toEqual([[false]])
+  })
+
+  it('leaves a press on the button it hangs from to that button, which closes it', () => {
+    openRow(null)
+    pressOn('[data-more] i')
+    expect(onClose).not.toHaveBeenCalled()
+    pressOn('[data-pin]')
+    expect(onClose.mock.calls).toEqual([[false]])
+  })
+
+  it('closes on Escape also when the focus is not in it, and nothing else gets that key', () => {
+    openRow({ x: 40, y: 40 })
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    const others = vi.fn()
+    window.addEventListener('keydown', others)
+    const key = (init: KeyboardEventInit) =>
+      act(() => {
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+        )
+      })
+    key({ key: 'Escape', isComposing: true })
+    expect(onClose).not.toHaveBeenCalled()
+    others.mockClear()
+    key({ key: 'Escape' })
+    window.removeEventListener('keydown', others)
+    expect(onClose.mock.calls).toEqual([[true]])
+    expect(others).not.toHaveBeenCalled()
+  })
+
+  it('shows all its rows above the pointer where they are cut off below it', () => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains('yl-mp__view') ? 240 : 300
+      })
+    try {
+      openRow({ x: 40, y: innerHeight - 250 })
+      expect(host.querySelector<HTMLElement>('.yl-cm')?.dataset['side']).toBe('above')
+      expect(host.querySelector<HTMLElement>('.yl-mp__view')?.style.maxHeight).toBe('')
+    } finally {
+      height.mockRestore()
+    }
   })
 })

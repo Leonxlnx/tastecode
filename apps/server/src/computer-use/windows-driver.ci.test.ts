@@ -376,9 +376,12 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
     await driver.key({ modifiers: [], key: 'home' }, signal)
     await driver.key({ modifiers: ['shift'], key: 'end' }, signal)
     await driver.type('Grüße 123 ✓', signal)
+    // Characters that need Shift arrive as themselves, not as their key without it.
+    await driver.key({ modifiers: [], key: '?' }, signal)
+    await driver.key({ modifiers: [], key: '!' }, signal)
     await driver.scroll({ x: fillX, y: fillY }, 0, 2, signal)
     await driver.key({ modifiers: [], key: 'enter' }, signal)
     const text = Buffer.from(await reported, 'base64').toString('utf8')
-    expect(text).toBe('Grüße 123 ✓')
+    expect(text).toBe('Grüße 123 ✓?!')
   }, 90_000)
 })

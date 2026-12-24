@@ -10,6 +10,7 @@ import {
   useState,
   type ComponentType,
   type CSSProperties,
+  type FocusEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -36,15 +37,19 @@ import {
   WarningIcon,
 } from '../icons'
 import { CheckIcon, ChevronIcon, CloseIcon } from '../pages/NavIcons'
+import { reachable, shownChatBox } from '../pages/focusReturn'
 import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { DiffLine, useDiffInk } from './DiffLine'
+import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
+import { FEW, LongRows } from './LongRows'
 import { Markdown } from './Markdown'
 import { useThoughtsShown } from './thoughts'
 import { refill } from './refill'
+import { isUntimed } from './rows'
 import { RunOut } from './RunOut'
 import { ServedPage } from './ServedPage'
 import { StepSays, StepTime } from './StepSays'
@@ -126,6 +131,36 @@ function linesOf(hunks: ChatHunk[]): Line[] {
   return lines
 }
 
+/** A card that asks takes its buttons along once it is answered, and the focus with them if one
+    was pressed: the box of the chat it asked in gets it then, where typing is heard (and, in the
+    main chat, Escape stops the agent). A helper's view has no box: nothing takes the focus there,
+    least of all another chat's box. */
+function useFocusOnward(asking: boolean) {
+  /** The chat around the card while the card has the focus: the thread, or the side chat. */
+  const held = useRef<Element | null>(null)
+  useLayoutEffect(() => {
+    if (!asking) return
+    return () => {
+      const chat = held.current
+      held.current = null
+      if (!chat) return
+      requestAnimationFrame(() => {
+        if (reachable(document.activeElement)) return
+        const box = chat.querySelector('.yl-side__field') ?? shownChatBox(document)
+        if (chat.contains(box) && reachable(box)) box.focus({ preventScroll: true })
+      })
+    }
+  }, [asking])
+  return {
+    onFocus: (e: FocusEvent) => {
+      held.current = e.currentTarget.closest('.yl-thread, .yl-side')
+    },
+    onBlur: () => {
+      held.current = null
+    },
+  }
+}
+
 const FIRST_LINES = 60
 
 /** A file's changes, as the agent's step made them. `file`: its name, for its colours. Drawn
@@ -155,13 +190,7 @@ export const Patch = memo(function Patch({ hunks, file }: { hunks: ChatHunk[]; f
   )
 })
 
-export const Folds = createContext<{
-  opened: ReadonlySet<string>
-  set: (id: string, open: boolean) => void
-  /** Find in chat has words to look for: what a closed fold says is drawn too (FindBar.tsx
-      reads the page, and opens the folds around a match it stands on by their `data-fold`). */
-  searching?: boolean
-} | null>(null)
+export { Folds }
 
 /** Whether the fold around has been opened once: until then only what Find reads is in it. */
 const FoldSeen = createContext(true)
@@ -182,10 +211,10 @@ export function useOpen(id: string): [boolean, (open: boolean) => void] {
 const promptFold = (item: string) => `prompt:${item}`
 export const isPromptFold = (fold: string) => fold.startsWith('prompt:')
 /** Whether a fold is one of the item's: its own, a run's that starts with it, a turn's work, a
-    long message's, a changed file's. */
+    long message's, all the files a turn changed, one of them. */
 export const isFoldOf = (fold: string, item: string) =>
   fold === item ||
-  ['steps', 'work', 'prompt'].some((kind) => fold === `${kind}:${item}`) ||
+  ['steps', 'work', 'prompt', 'files'].some((kind) => fold === `${kind}:${item}`) ||
   fold.startsWith(`file:${item}:`)
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -308,6 +337,8 @@ function ReadOut({ lines, cut }: { lines: ReadLine[]; cut: boolean }) {
   )
 }
 
+const NO_TOOLS: Tool[] = []
+
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
@@ -377,6 +408,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     if (unread) wholeStep(chat, item.id)
   }, [unread, chat, item.id])
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
+  const onward = useFocusOnward(asking)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
       <div className="yl-tl__paper">
@@ -452,16 +484,18 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </OnceOpened>
           {kids.length > 0 && (
             <div className="yl-tl__kids">
-              {kids.map((kid) => (
-                <ToolRow key={kid.id} chat={chat} item={kid} kids={[]} />
-              ))}
+              <LongRows count={kids.length}>
+                {(at) => (
+                  <ToolRow key={kids[at]!.id} chat={chat} item={kids[at]!} kids={NO_TOOLS} />
+                )}
+              </LongRows>
             </div>
           )}
         </Fold>
       </div>
       {item.undo && item.state === 'done' && !card && <UndoSetting undo={item.undo} />}
       {card && (
-        <div className="yl-tl__ask" inert={!asking}>
+        <div className="yl-tl__ask" inert={!asking} {...onward}>
           <span className="yl-tl__q">{ASKS[item.tool]}</span>
           <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
             Deny
@@ -560,12 +594,15 @@ export function summary(tools: Tool[]) {
 }
 
 const LOOSE = 3
+/** Of a long run that is folded, the newest steps under its line are there (one may still be on
+    its way in); the others are made when it is opened. */
+const FOLDING = 8
 
 export function Steps({
   chat,
   items,
   live,
-  flat = false,
+  flat,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
@@ -576,10 +613,17 @@ export function Steps({
 }) {
   const fold = `steps:${items[0]?.id ?? ''}`
   const [opened, setOpened] = useOpen(fold)
+  const searching = useContext(Folds)?.searching
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
   const ids = new Set(tools.map((tool) => tool.id))
-  const tops = tools.filter((tool) => !tool.parent || !ids.has(tool.parent))
-  const kidsOf = (id: string) => tools.filter((tool) => tool.parent === id)
+  const tops: Tool[] = []
+  // A helper's steps by the step that started it, in one walk: a run can be thousands long.
+  const kids = new Map<string, Tool[]>()
+  for (const tool of tools) {
+    if (!tool.parent || !ids.has(tool.parent)) tops.push(tool)
+    else if (kids.has(tool.parent)) kids.get(tool.parent)!.push(tool)
+    else kids.set(tool.parent, [tool])
+  }
   const asking = tools.some((tool) => tool.state === 'asking')
   const unfinished = tops.findIndex((tool) => tool.state === 'running' || tool.state === 'asking')
   // The header counts what has ended: a step still running stays a row of its own, also once
@@ -598,11 +642,18 @@ export function Steps({
   const thoughts = useThoughtsShown()
   const top = new Set(tops)
   let before = 0
-  const rows = items.flatMap((item): { item: (typeof items)[number]; at: number }[] => {
-    if (item.kind === 'thinking') return thoughts && item.text ? [{ item, at: before }] : []
-    return top.has(item) ? [{ item, at: before++ }] : []
-  })
+  const rows: { item: (typeof items)[number]; at: number }[] = []
+  for (const item of items) {
+    if (item.kind === 'thinking') {
+      if (thoughts && item.text) rows.push({ item, at: before })
+    } else if (top.has(item)) {
+      rows.push({ item, at: before })
+      before += 1
+    }
+  }
   if (rows.length === 0) return null
+  const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
+  const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -618,15 +669,20 @@ export function Steps({
           <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
         </button>
       </StepFold>
-      {rows.map(({ item, at }) => (
-        <StepFold key={item.id} id={fold} open={!folds || opened || at >= count}>
-          {item.kind === 'thinking' ? (
-            <ThoughtRow item={item} />
-          ) : (
-            <ToolRow chat={chat} item={item} kids={kidsOf(item.id)} />
-          )}
-        </StepFold>
-      ))}
+      <LongRows count={rows.length - from} within="yl-steps">
+        {(nth) => {
+          const { item, at } = rows[from + nth]!
+          return (
+            <StepFold key={item.id} id={fold} open={!folds || opened || at >= count}>
+              {item.kind === 'thinking' ? (
+                <ThoughtRow item={item} />
+              ) : (
+                <ToolRow chat={chat} item={item} kids={kids.get(item.id) ?? NO_TOOLS} />
+              )}
+            </StepFold>
+          )
+        }}
+      </LongRows>
     </div>
   )
 }
@@ -662,6 +718,13 @@ export const workedFor = (
   turn: Pick<Of<'turn'>, 'ms'> & { state?: Of<'turn'>['state'] },
   did = '',
 ) => [`${ENDED[turn.state ?? 'done']} ${took(turn.ms)}`, did].filter(Boolean).join(' · ')
+
+/** What the line over a turn's answer says: how it ended and after how long, and what it did; that
+    alone where the app it ran in saved no times. */
+function headOf(end: Of<'turn'>, did = '') {
+  if (!isUntimed(end)) return workedFor(end, did)
+  return end.state === 'stopped' ? ['Stopped', did].filter(Boolean).join(' · ') : did
+}
 
 /**
  * An ended turn's work, folded into one line over its answer ("Worked for 44s · Read 3 files,
@@ -720,8 +783,10 @@ export function Work({
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
+  const head = headOf(end, did)
+  if (!head) return null
   return (
-    <div className="yl-work" ref={root} data-open={open || undefined}>
+    <div className="yl-work" ref={root} data-open={open || undefined} data-state={end.state}>
       <button
         className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
         aria-expanded={has ? opened : undefined}
@@ -737,7 +802,7 @@ export function Work({
           className="yl-tl__detail"
           title={end.tokens ? `${count(end.tokens)} tokens` : undefined}
         >
-          {workedFor(end, did)}
+          {head}
         </span>
       </button>
       {has && (
@@ -1189,7 +1254,7 @@ export function UserMessage({
               ) : (
                 <span key={i} className="yl-msg__chip" title={part.file}>
                   <FileIcon size={13} />
-                  {part.file}
+                  <span className="yl-msg__name">{part.file}</span>
                 </span>
               ),
             )}
@@ -1262,9 +1327,10 @@ export function isLongPrompt(text: string): boolean {
 
 /** An open question's card, answered from the keyboard of the page it's on (features/waiting). */
 export type QuestionKeys = {
-  /** The nth option of the first question without an answer; with all answered, of the last. */
+  /** The nth option of the question the digits go to (`Question`, `current`). */
   pick: (nth: number) => void
-  /** What was picked, once every question has an answer. */
+  /** What was picked, once every question has an answer; until then the digits go on to the next
+      question without one. */
   send: () => void
   skip: () => void
 }
@@ -1280,22 +1346,51 @@ export function Question({
 }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
+  /** The question picked in last: the digits stay on it while it takes several answers. */
+  const [last, setLast] = useState<string | null>(null)
   const done = item.state !== 'open'
+  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
+  const send = (from: Record<string, string[]>) =>
+    answerAsk(chat, item.id, true, { answers: answers(from) })
+  const quick = item.questions.length === 1 && !item.questions[0]!.multi
+  const complete = answeredAll(item.questions, picked, own)
+  // The question the digits go to: the first without an answer. One that takes several answers
+  // keeps them until A, or its second tick would land in the next question.
+  const held = item.questions.find((one) => one.question === last)
+  const current =
+    held && (held.multi || complete)
+      ? held
+      : (item.questions.find((one) => !answeredAll([one], picked, own)) ?? item.questions.at(-1))
+  const pick = (question: string, label: string, multi: boolean) => {
+    setLast(question)
+    setOwn(afterPick(question, multi, own))
+    const was = picked[question] ?? []
+    const next = {
+      ...picked,
+      [question]: multi
+        ? was.includes(label)
+          ? was.filter((one) => one !== label)
+          : [...was, label]
+        : [label],
+    }
+    setPicked(next)
+    if (quick) send(next)
+  }
   useImperativeHandle(keys, () => ({
     pick: (nth) => {
-      if (done) return
-      const open = item.questions.find((one) => !answeredAll([one], picked, own))
-      const one = open ?? item.questions.at(-1)
-      const option = one?.options[nth]
-      if (one && option) pick(one.question, option.label, one.multi)
+      const option = done ? undefined : current?.options[nth]
+      if (current && option) pick(current.question, option.label, current.multi)
     },
     send: () => {
-      if (!done && complete) send(picked)
+      if (done) return
+      if (complete) send(picked)
+      else setLast(null)
     },
     skip: () => {
       if (!done) answerAsk(chat, item.id, false)
     },
   }))
+  const onward = useFocusOnward(!done)
   const root = useRef<HTMLElement>(null)
   const height = useRef(0)
   const closing = useRef<Animation | null>(null)
@@ -1361,30 +1456,17 @@ export function Question({
       </section>
     )
   }
-  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
-  const send = (from: Record<string, string[]>) =>
-    answerAsk(chat, item.id, true, { answers: answers(from) })
-  const quick = item.questions.length === 1 && !item.questions[0]!.multi
-  const complete = answeredAll(item.questions, picked, own)
-  const pick = (question: string, label: string, multi: boolean) => {
-    setOwn(afterPick(question, multi, own))
-    const was = picked[question] ?? []
-    const next = {
-      ...picked,
-      [question]: multi
-        ? was.includes(label)
-          ? was.filter((one) => one !== label)
-          : [...was, label]
-        : [label],
-    }
-    setPicked(next)
-    if (quick) send(next)
-  }
   return (
-    <section className="yl-q" aria-label="A question from the agent" ref={root}>
-      <div className="yl-q__card">
+    <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
+      <div className="yl-q__card" data-keys={(keys && item.questions.length > 1) || undefined}>
         {item.questions.map((one) => (
-          <div key={one.question} className="yl-q__one" role="group" aria-label={one.question}>
+          <div
+            key={one.question}
+            className="yl-q__one"
+            role="group"
+            aria-label={one.question}
+            aria-current={(keys && one === current) || undefined}
+          >
             <p className="yl-q__ask">{one.question}</p>
             {one.options.map((option) => (
               <button
@@ -1414,7 +1496,7 @@ export function Question({
         ))}
       </div>
       <div className="yl-q__tray">
-        <span className="yl-tl__q">{trayWords(item.questions, quick)}</span>
+        <span className="yl-tl__q">{trayWords(item.questions, quick, own)}</span>
         <button className="yl-set__btn" onClick={() => answerAsk(chat, item.id, false)}>
           Skip
         </button>
@@ -1443,10 +1525,13 @@ function FileRow({
   file,
   hunks,
   acts,
+  ends,
 }: {
   id: string
   /** The only file changed: its row is the card's head, and has what can be done with the card. */
   acts?: ReactNode
+  /** The last file of the card, however its rows are boxed (Show all, LongRows). */
+  ends?: boolean
   chat?: string | undefined
   turn: string
   file: ChatFile
@@ -1463,7 +1548,11 @@ function FileRow({
   const named = inFolder(useContext(FilesRoot), file.path)
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
   return (
-    <div className="yl-files__file" data-alone={acts ? '' : undefined}>
+    <div
+      className="yl-files__file"
+      data-alone={acts ? '' : undefined}
+      data-ends={ends || undefined}
+    >
       <div className="yl-files__line" data-open={shown || undefined}>
         <button
           className="yl-files__row yl-hov"
@@ -1497,6 +1586,9 @@ function FileRow({
   )
 }
 
+/** The files a turn's card lists before Show all (with two more, it simply lists them). */
+const FIRST_FILES = 10
+
 export function Turn({
   chat,
   setup,
@@ -1515,7 +1607,7 @@ export function Turn({
   more,
   undo,
   checks,
-  folded = false,
+  folded,
 }: {
   item: Of<'turn'>
   /** Its work is folded over its answer, whose line already says how long it worked. */
@@ -1571,6 +1663,10 @@ export function Turn({
   const folder = useContext(ChatFolder)
   const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
   const git = repo?.repo === true
+  // A turn that changed hundreds of files doesn't push its answer and your next message away.
+  const allId = `files:${item.id}`
+  const [allFiles, setAllFiles] = useOpen(allId)
+  const first = item.files.length <= FIRST_FILES + 2 ? item.files.length : FIRST_FILES
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   const alone = item.files.length === 1
@@ -1609,6 +1705,21 @@ export function Turn({
       )}
     </span>
   )
+  const fileRow = (at: number) => {
+    const file = item.files[at]!
+    return (
+      <FileRow
+        key={file.path}
+        id={`file:${item.id}:${file.path}`}
+        chat={chat}
+        turn={item.id}
+        file={file}
+        hunks={patches.get(file.path) ?? []}
+        acts={alone ? acts : undefined}
+        ends={at === item.files.length - 1}
+      />
+    )
+  }
   return (
     <>
       {item.files.length > 0 && (
@@ -1622,17 +1733,17 @@ export function Turn({
                 {acts}
               </div>
             )}
-            {item.files.map((file) => (
-              <FileRow
-                key={file.path}
-                id={`file:${item.id}:${file.path}`}
-                chat={chat}
-                turn={item.id}
-                file={file}
-                hunks={patches.get(file.path) ?? []}
-                acts={alone ? acts : undefined}
-              />
-            ))}
+            <LongRows count={first}>{fileRow}</LongRows>
+            {first < item.files.length && (
+              <Fold id={allId} open={allFiles}>
+                <LongRows count={item.files.length - first}>{(at) => fileRow(first + at)}</LongRows>
+              </Fold>
+            )}
+            {first < item.files.length && !allFiles && (
+              <button className="yl-more yl-hov" onClick={() => setAllFiles(true)}>
+                Show all {item.files.length} files
+              </button>
+            )}
           </div>
         </section>
       )}

@@ -227,6 +227,13 @@ describe('checkout pull-request contracts', () => {
       remote: 'origin',
     })
     expect(push.result.safeParse({ branch: 'feature/pr-chip' }).success).toBe(false)
+
+    const stop = methods['workspace.stopWrites']
+    expect(stop.params.safeParse({ projectPath: 'D:\\project', threadId: 'th1' }).success).toBe(
+      true,
+    )
+    expect(stop.params.safeParse({ projectPath: '' }).success).toBe(false)
+    expect(stop.result.parse({ stopped: true })).toEqual({ stopped: true })
   })
 
   it('starts a new branch by a plain name only', () => {
@@ -239,6 +246,21 @@ describe('checkout pull-request contracts', () => {
     expect(create.params.safeParse({ branch: 'x' }).success).toBe(false)
     expect(create.result.parse({ branch: 'fix-the-login' })).toEqual({ branch: 'fix-the-login' })
     expect(create.result.safeParse({}).success).toBe(false)
+  })
+
+  it('checks out a pull request of a GitHub repository into a folder', () => {
+    const checkout = methods['pullRequests.checkout']
+    const params = { path: 'D:\\project', repository: 'owner/app', number: 7 }
+    expect(checkout.params.parse(params)).toEqual(params)
+    for (const bad of [
+      { path: '' },
+      { repository: '../app' },
+      { repository: '--force' },
+      { number: 0 },
+      { number: 1.5 },
+    ])
+      expect(checkout.params.safeParse({ ...params, ...bad }).success).toBe(false)
+    expect(checkout.result.parse({ branch: 'fix' })).toEqual({ branch: 'fix' })
   })
 
   it('creates a pull request with bounded text and a plain base branch', () => {
@@ -254,6 +276,8 @@ describe('checkout pull-request contracts', () => {
     expect(create.params.parse(params)).toEqual(params)
     const { base: _base, ...withoutBase } = params
     expect(create.params.parse(withoutBase).base).toBeUndefined()
+    const named = { ...params, repository: 'owner/app' }
+    expect(create.params.parse(named)).toEqual(named)
     for (const change of [
       { title: '' },
       { title: '   ' },
@@ -262,6 +286,7 @@ describe('checkout pull-request contracts', () => {
       { base: '' },
       { base: '--force' },
       { base: 'two words' },
+      { repository: '--force' },
       { draft: undefined },
     ])
       expect(create.params.safeParse({ ...params, ...change }).success).toBe(false)

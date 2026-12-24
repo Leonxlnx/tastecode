@@ -12,7 +12,9 @@ import '@xterm/xterm/css/xterm.css'
 import type { AgentId, SignInTerminal } from '@yolren/contracts'
 import { useEffect, useRef } from 'react'
 import { sizeSignIn, typeSignIn } from '../agents'
+import { windowsPty } from '../host'
 import { followLook, terminalLook } from '../Terminal'
+import { copiesByKey, terminalMenu } from '../terminalCopy'
 import '../styles/features/agentset.css'
 
 /** Opens a page in your browser (the desktop shell sends a window.open there). */
@@ -54,7 +56,10 @@ export default function SignInScreen({
       cursorWidth: 2,
       scrollback: 1000,
       allowProposedApi: false,
+      windowsPty: windowsPty() ?? {},
     })
+    made.attachCustomKeyEventHandler((e) => !copiesByKey(made, e))
+    const stopMenu = terminalMenu(made, container)
     const fit = new FitAddon()
     made.loadAddon(fit)
     made.open(container)
@@ -79,6 +84,7 @@ export default function SignInScreen({
     const stopLook = followLook(made, size)
     return () => {
       stopLook()
+      stopMenu()
       cancelAnimationFrame(frame)
       observer.disconnect()
       input.dispose()

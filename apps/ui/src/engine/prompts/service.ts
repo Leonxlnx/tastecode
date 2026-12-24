@@ -37,6 +37,7 @@ export function createPromptsService(deps: { connection: Connection; emit: Emit 
     connection.request('savedPrompts.list', {}).then(
       ({ prompts }) => {
         available = true
+        failed = undefined
         accept(prompts)
       },
       (error: unknown) => {

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProjectScript } from '@yolren/contracts'
 import { play, snapshot, type Snapshot } from '../flip'
 import { ChoiceMenu } from '../ChoiceMenu'
+import { useSummary } from '../chat/store'
 import { host, shellName } from '../host'
 import { PlayIcon, PlusIcon, RefreshIcon, StopIcon, TerminalIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
@@ -30,8 +31,12 @@ const nextMade = () => ++made
 /** From how many scripts on the menu has a search. */
 const SEARCH_AFTER = 9
 
-export function TerminalPane({ active }: PaneProps) {
-  const folder = useFolder()
+export function TerminalPane({ active, chat }: PaneProps) {
+  const folder = useFolder(chat)
+  // A shell stays in the folder it starts in. Beside a chat the list has not brought yet (after
+  // a restart), that folder is not known: until it is, none is opened.
+  const summary = useSummary(chat ?? null)
+  const waiting = host.available && !!chat && !summary
   const [sessions, setSessions] = useState<Session[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [started, setStarted] = useState(false)
@@ -84,7 +89,7 @@ export function TerminalPane({ active }: PaneProps) {
   // The palette's Run: whichever terminal is in view takes it.
   useAsked()
   useEffect(() => {
-    if (!active) return
+    if (!active || waiting) return
     const script = takeAsked(folder.path)
     if (!started) setStarted(true)
     if (script) run(script)
@@ -98,7 +103,7 @@ export function TerminalPane({ active }: PaneProps) {
 
   const on = sessions.find((one) => one.id === current)
 
-  const scripts = useScripts(folder.path, active)
+  const scripts = useScripts(waiting ? null : folder.path, active)
   const running = (script: ProjectScript) =>
     sessions.some(
       (one) =>
@@ -133,7 +138,7 @@ export function TerminalPane({ active }: PaneProps) {
             <PlayIcon />
           </Tool>
         )}
-        <Tool label="New terminal" onClick={() => open()}>
+        <Tool label="New terminal" disabled={waiting} onClick={() => open()}>
           <PlusIcon />
         </Tool>
       </PaneHead>

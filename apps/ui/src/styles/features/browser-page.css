@@ -31,6 +31,22 @@
   color: var(--nd-text);
 }
 
+/* Over a page that fills the window: the zoom level's pill, at the same place. */
+.f-bpage-full {
+  bottom: auto;
+  margin-block: 0;
+  padding: 0;
+}
+
+.f-bpage-full:not(:popover-open) {
+  display: none;
+}
+
+.f-bpage-full__words {
+  padding: 6px 10px;
+  font: 500 13px / 16px var(--font-ui);
+}
+
 .f-bpage-downloads {
   display: flex;
   flex: none;

@@ -167,6 +167,30 @@ describe('RecordedDeltaBuffer', () => {
     }
   })
 
+  it('keeps long text that cannot be saved once, and leaves the next try to the timer', async () => {
+    vi.useFakeTimers()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    let full = true
+    const commit = vi.fn(() => {
+      if (full) throw new Error('database is full')
+    })
+    const buffer = new RecordedDeltaBuffer(commit, { maximumTextLength: 4 })
+    try {
+      buffer.push('thread-1', delta('long '))
+      buffer.push('thread-1', delta('text'))
+      expect(commit).toHaveBeenCalledOnce()
+      full = false
+      await vi.advanceTimersByTimeAsync(4)
+      expect(commit).toHaveBeenCalledTimes(2)
+      expect(commit).toHaveBeenLastCalledWith('thread-1', delta('long text'))
+      buffer.push('thread-1', delta('more'))
+      expect(commit).toHaveBeenCalledTimes(3)
+    } finally {
+      buffer.discardAll()
+      log.mockRestore()
+    }
+  })
+
   it('retains an atomic failed batch for an explicit retry', () => {
     const batch = vi.fn().mockImplementationOnce(() => {
       throw new Error('database is locked')

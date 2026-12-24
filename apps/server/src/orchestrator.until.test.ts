@@ -26,9 +26,19 @@ class FakeSession implements AgentSession {
   early = false
   /** It takes a Stop without ending the turn yet. */
   slowToStop = false
+  /** Holds a turn before its prompt goes to the agent, and before the agent begins it. */
+  preparing: Promise<void> | undefined
+  beginning: Promise<void> | undefined
+  prepared = 0
+  taken = 0
+  stops = 0
   #listeners: Array<(event: DomainEvent) => void> = []
   #emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
+  }
+  prepareTurn(): Promise<void> | undefined {
+    this.prepared += 1
+    return this.preparing
   }
   async sendTurn(
     threadId: string,
@@ -36,6 +46,8 @@ class FakeSession implements AgentSession {
     _attachments?: string[],
     options?: TurnOptions,
   ): Promise<string> {
+    this.taken += 1
+    await this.beginning
     const turnId = `turn-${this.sent.length + 1}`
     this.sent.push({ text, options, turnId })
     this.#emit({
@@ -51,6 +63,7 @@ class FakeSession implements AgentSession {
   }
   async steer(): Promise<void> {}
   async interrupt(): Promise<void> {
+    this.stops += 1
     if (!this.slowToStop) this.end('interrupted')
   }
   respondToApproval(): void {}
@@ -65,11 +78,17 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
+interface Hooks {
+  /** Called as the work towards a command goes on, before anything is sent for it. */
+  until?: (until: ThreadUntil | null) => void
+}
+
 async function harness(store = new Store(':memory:')) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-until-'))
   const session = new FakeSession()
   const said: string[] = []
   const heard: Array<ThreadUntil | null> = []
+  const on: Hooks = {}
   /** What the chat's session was opened again with. */
   const resumed: StartOptions[] = []
   /** The command's runs, each held open until the test answers it. */
@@ -96,7 +115,10 @@ async function harness(store = new Store(':memory:')) {
     },
     onLog: () => {},
     onLogin: () => {},
-    onUntil: (_threadId, until) => heard.push(until),
+    onUntil: (_threadId, until) => {
+      heard.push(until)
+      on.until?.(until)
+    },
     runUntilCheck: (command, folder) =>
       new Promise((answer) => runs.push({ command, folder, answer })),
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
@@ -107,7 +129,7 @@ async function harness(store = new Store(':memory:')) {
     () => rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
     () => orchestrator.disposeAll(),
   )
-  return { store, orchestrator, session, directory, said, heard, runs, resumed }
+  return { store, orchestrator, session, directory, said, heard, on, runs, resumed }
 }
 
 /** A turn starts once git has kept where its files stood. */
@@ -256,6 +278,86 @@ describe('a chat that works until a command passes', () => {
     expect(h.orchestrator.until(id)).toBeNull()
   })
 
+  it('holds its message back when it is stopped before that has reached the agent', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    let go!: () => void
+    h.session.preparing = new Promise((resolve) => (go = resolve))
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.runs).toHaveLength(1))
+    h.runs[0]!.answer(FAILS)
+    await soon(() => expect(h.session.prepared).toBe(1))
+    h.orchestrator.stopUntil(id)
+    // What the user writes meanwhile still goes.
+    await h.orchestrator.submitTurn(id, 'Look at something else', [], {})
+    h.session.preparing = undefined
+    go()
+    await soon(() => expect(h.session.sent).toHaveLength(1))
+    expect(h.session.sent[0]!.text).toBe('Look at something else')
+    expect(h.said).toEqual([])
+    expect(h.orchestrator.until(id)).toBeNull()
+  })
+
+  it('ends the turn the agent was only beginning when it is stopped', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    let go!: () => void
+    h.session.beginning = new Promise((resolve) => (go = resolve))
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.runs).toHaveLength(1))
+    h.runs[0]!.answer(FAILS)
+    await soon(() => expect(h.session.taken).toBe(1))
+    h.orchestrator.stopUntil(id)
+    go()
+    await soon(() => expect(h.session.stops).toBe(1))
+    await soon(() => expect(h.orchestrator.isTurnRunning(id)).toBe(false))
+    expect(h.said).toEqual([])
+  })
+
+  it('takes its message out of the queue when it is stopped behind one of the user’s', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    h.on.until = (until) => {
+      if (until?.round !== 1) return
+      delete h.on.until
+      void h.orchestrator.submitTurn(id, 'Look at something else', [], {})
+    }
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.runs).toHaveLength(1))
+    h.runs[0]!.answer(FAILS)
+    await soon(() => expect(h.orchestrator.queue(id).items).toHaveLength(1))
+    await soon(() => expect(h.session.sent).toHaveLength(1))
+    expect(h.session.sent[0]!.text).toBe('Look at something else')
+    h.orchestrator.stopUntil(id)
+    expect(h.orchestrator.queue(id).items).toEqual([])
+  })
+
+  it('holds its message back when it is stopped as that leaves the queue', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    h.on.until = (until) => {
+      if (until?.round !== 1) return
+      delete h.on.until
+      void h.orchestrator.submitTurn(id, 'Look at something else', [], {})
+    }
+    h.orchestrator.setUntil(id, 'pnpm test')
+    await soon(() => expect(h.runs).toHaveLength(1))
+    h.runs[0]!.answer(FAILS)
+    await soon(() => expect(h.orchestrator.queue(id).items).toHaveLength(1))
+    await soon(() => expect(h.session.sent).toHaveLength(1))
+    let go!: () => void
+    h.session.preparing = new Promise((resolve) => (go = resolve))
+    h.session.end()
+    await soon(() => expect(h.session.prepared).toBe(2))
+    h.orchestrator.stopUntil(id)
+    await h.orchestrator.submitTurn(id, 'Rename it too', [], {})
+    h.session.preparing = undefined
+    go()
+    await soon(() => expect(h.session.sent).toHaveLength(2))
+    expect(h.session.sent[1]!.text).toBe('Rename it too')
+    expect(h.orchestrator.queue(id).items).toEqual([])
+  })
+
   it('waits for the user’s word on a plan', async () => {
     const h = await harness()
     const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
@@ -266,6 +368,29 @@ describe('a chat that works until a command passes', () => {
     await h.orchestrator.submitTurn(id, 'Do it', [], {})
     h.session.end()
     await soon(() => expect(h.runs).toHaveLength(1))
+  })
+
+  it('ends on a full disk as it would with space, and keeps that once there is some', async () => {
+    const h = await harness()
+    const { id } = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    await h.orchestrator.submitTurn(id, 'Fix the tests', [], {})
+    h.orchestrator.setUntil(id, 'pnpm test')
+    h.session.end()
+    await soon(() => expect(h.runs).toHaveLength(1))
+    const keep = vi.spyOn(h.store, 'setUntilRuns').mockImplementation(() => {
+      throw Object.assign(new Error('database or disk is full'), { errcode: 13 })
+    })
+    h.runs[0]!.answer({ kind: 'passed' })
+    await soon(() => expect(h.said).toEqual(['“pnpm test” passes.']))
+    expect(h.heard.at(-1)).toBeNull()
+    expect(h.orchestrator.until(id)).toBeNull()
+
+    // One set meanwhile runs all the same.
+    expect(h.orchestrator.setUntil(id, 'pnpm lint')).toMatchObject({ command: 'pnpm lint' })
+    await soon(() => expect(h.runs).toHaveLength(2))
+    expect(h.store.untilRuns()).toEqual([{ threadId: id, command: 'pnpm test' }])
+    keep.mockRestore()
+    await soon(() => expect(h.store.untilRuns()).toEqual([{ threadId: id, command: 'pnpm lint' }]))
   })
 
   it('says at the next start that it ended with the app', async () => {

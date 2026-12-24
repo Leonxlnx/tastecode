@@ -4,8 +4,8 @@ import {
   accountOf,
   limitName,
   logoFor,
-  nameOf,
   resets,
+  shortNameOf,
   settled,
   tightest,
   useAgents,
@@ -64,7 +64,7 @@ const namesOf = (named: Agent[], of: number) =>
 
 const short = (agent: Agent, id: string) => {
   const account = accountOf(agent, id)
-  return account ? nameOf(agent, account).replace(/@.*$/, '') : 'another account'
+  return account ? shortNameOf(agent, account) : 'another account'
 }
 
 /** The limits every chat of the account counts against, and has nearly used up. */

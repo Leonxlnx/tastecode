@@ -21,7 +21,7 @@ export function useHeldSend(at: {
   form: RefObject<HTMLFormElement | null>
   /** The app's server couldn't start: nothing sent now would go. */
   failed?: boolean
-}): { hold: () => void; unsent: boolean } {
+}): { hold: (sent: readonly Part[]) => void; unsent: boolean } {
   const { parts, ready, settled, form, failed = false } = at
   // The words that were sent (as `keyOf` has them), while they wait.
   const [held, setHeld] = useState<string | null>(null)
@@ -48,10 +48,11 @@ export function useHeldSend(at: {
   }, [held, parts, ready, settled, form, failed])
 
   return {
-    hold: () => {
-      if (parts.length === 0) return
-      if (failed) setUnsent(keyOf(parts))
-      else if (!settled) setHeld(keyOf(parts))
+    /** `sent`: what the box held as it was sent, which may not be drawn yet. */
+    hold: (sent) => {
+      if (sent.length === 0) return
+      if (failed) setUnsent(keyOf(sent))
+      else if (!settled) setHeld(keyOf(sent))
     },
     // Only while the server is down: once it is back the words can simply be sent.
     unsent: failed && unsent !== null && unsent === now,

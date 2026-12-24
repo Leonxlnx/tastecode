@@ -1214,6 +1214,15 @@ export const PASSED_ON_PREFIX = 'local:passed-on:'
  */
 export const UNTIL_PROMPT_PREFIX = 'until-'
 
+/**
+ * How the `clientSubmissionId` of a message starts that answers a form an agent drew in the
+ * chat: `Label: answer` lines, whose labels are the agent's words and whose answers the user's.
+ */
+export const FORM_REPLY_PREFIX = 'local:form-reply:'
+
+/** How the line ends that says where the code stands which the editor sends with a request. */
+export const EDITOR_PLACE_END = ' (selected in the editor), currently:'
+
 /** What stands before the files a message lists at its end, with the text of those pasted in. */
 export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
 
@@ -1884,6 +1893,19 @@ export const methods = {
     result: PullRequestCreateResultSchema,
   },
   /**
+   * Put a pull request's branch into a project folder (`gh pr checkout`), from
+   * a fork too. Refused while a chat works in that folder. `branch` is the
+   * local branch gh made or switched to. Older servers answer `unknown method`.
+   */
+  'pullRequests.checkout': {
+    params: z.object({
+      path: z.string().min(1),
+      repository: GitHubRepositoryNameSchema,
+      number: z.number().int().positive(),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Load a repository file or upload embedded as an image. The
    * renderer has no GitHub session, so the server fetches the bytes through
    * the authenticated CLI and private repositories render like public ones.
@@ -2104,6 +2126,17 @@ export const methods = {
       branch: z.string().min(1),
       remote: z.string().min(1),
     }),
+  },
+  /**
+   * Stop the commit or push that runs in the checkout, with every hook it
+   * started; that request then fails. `stopped` is false when none runs.
+   */
+  'workspace.stopWrites': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+    }),
+    result: z.object({ stopped: z.boolean() }),
   },
   /** `accountId` asks as that account, whose plan may offer other models. Absent means default. */
   'models.list': {
@@ -2875,10 +2908,18 @@ export const methods = {
     params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({}),
   },
-  /** Whether a session's private checkout holds work nobody has committed. */
+  /**
+   * Whether a session's private checkout holds work nobody has committed.
+   * `unchecked`: git could not say (it took too long, or failed), so `uncommitted`
+   * is true for safety, not because something was found.
+   */
   'thread.unsavedWork': {
     params: z.object({ threadId: z.string() }),
-    result: z.object({ isolated: z.boolean(), uncommitted: z.boolean() }),
+    result: z.object({
+      isolated: z.boolean(),
+      uncommitted: z.boolean(),
+      unchecked: z.literal(true).optional(),
+    }),
   },
   /**
    * Remove a session's private checkout. Fails when it holds uncommitted work
@@ -2921,9 +2962,16 @@ export const methods = {
     }),
     result: z.object({ group: RunGroupSchema }),
   },
-  /** The stored groups, newest first, each run with its state and result read now. */
+  /**
+   * The stored groups, newest first, each run with its state and result read now. With
+   * `groupIds`, only those and the groups a run of which works now: what a client that
+   * knows the rest asks while it waits for the runs.
+   */
   'runGroups.list': {
-    params: z.object({ projectPath: z.string().min(1).optional() }),
+    params: z.object({
+      projectPath: z.string().min(1).optional(),
+      groupIds: z.array(z.string().min(1)).max(1_000).optional(),
+    }),
     result: z.object({ groups: z.array(RunGroupSchema) }),
   },
   /**
@@ -2984,6 +3032,12 @@ export const methods = {
        * turn that runs it carries `plan` on its `turn.started`.
        */
       plan: z.boolean().optional(),
+      /**
+       * It carries on the work that was cut off. Where queued prompts wait for the user (after
+       * a Stop, at a plan limit, since a restart), it goes before them, and they follow it in
+       * their order. Anywhere else it takes its turn, as any prompt does.
+       */
+      ahead: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),
@@ -3479,6 +3533,11 @@ export const channels = {
   }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
+  /**
+   * Chats cannot be saved because the server's disk is full. It keeps what they said and saves
+   * it once there is space; sent again at most every few minutes. Older clients ignore it.
+   */
+  'storage.full': z.object({}),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */

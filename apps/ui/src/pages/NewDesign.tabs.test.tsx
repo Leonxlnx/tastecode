@@ -18,9 +18,13 @@ vi.mock('../Composer', () => ({
 }))
 // One chat for the palette to offer.
 const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
+// The chats let go of because the server kept stopping, and those only read ahead.
+const left = vi.hoisted(() => ({ chat: vi.fn(), ahead: vi.fn() }))
 vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useChats: () => listed,
+  leaveCrashedChat: left.chat,
+  leaveChatsAhead: left.ahead,
 }))
 // The folder picker: whether a folder was chosen in it.
 const folder = vi.hoisted(() => ({ chosen: false, asked: 0 }))
@@ -358,6 +362,65 @@ describe('closing the tab in front with its key', () => {
     )
   })
 })
+
+describe('the close key with the panel’s Browser up', () => {
+  const panelBrowser = () => host.querySelector('.yl-panel .stub-browser')
+  const open = async () => {
+    await start()
+    await press('t')
+    await press('b', { shiftKey: true })
+    await vi.waitFor(() => expect(panelBrowser()).toBeTruthy())
+  }
+
+  it('closes it, not the chat’s tab, when what had the focus in it is gone', async () => {
+    await open()
+    const field = panelBrowser()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      field.blur()
+    })
+    expect(document.activeElement).toBe(document.body)
+    await press('w')
+    expect(panelBrowser()).toBeNull()
+    expect(labels()).toEqual(['New chat', 'New chat'])
+  })
+
+  it('closes the chat’s tab once the user is back in the chat', async () => {
+    await open()
+    await act(async () => {
+      panelBrowser()!.querySelector('input')!.focus()
+      ;(document.activeElement as HTMLElement).blur()
+      host
+        .querySelector('.yl-page[data-on]')!
+        .dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    })
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+  })
+
+  it.each([
+    ['the focus fell to the body', true],
+    ['the hidden tool still holds the focus', false],
+  ])('closes the tab switched to by key, not its panel’s tool, when %s', async (_name, blurred) => {
+    await open()
+    await press('Tab')
+    await press('b', { shiftKey: true })
+    const shown = () => host.querySelector('.yl-panel .yl-pane[data-on] .stub-browser')
+    await vi.waitFor(() => expect(shown()).toBeTruthy())
+    const field = shown()!.querySelector('input')!
+    await act(async () => {
+      field.focus()
+      if (blurred) field.blur()
+    })
+    await press('Tab')
+    expect(document.querySelectorAll('.yl-panel .yl-ptab[data-on]')).toHaveLength(1)
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    // The tab left behind still has its tool: the key closed no tool.
+    expect(shown()).toBeTruthy()
+  })
+})
+
 describe('a Browser tab among the others', () => {
   it('takes its title from its page and saves its address', async () => {
     await start()
@@ -449,6 +512,8 @@ describe('the server stopping twice with the window up', () => {
   })
   afterEach(() => {
     delete shell.harness
+    left.chat.mockClear()
+    left.ahead.mockClear()
   })
   const box = () => host.querySelector<HTMLTextAreaElement>('.yl-page[data-on] .yl-chat__field')!
   const notice = () => host.querySelector('.stub-line')!.textContent
@@ -463,6 +528,18 @@ describe('the server stopping twice with the window up', () => {
     expect(box().value).toBe('half a message')
     expect(labels()).toEqual(['New chat'])
     expect(notice()).toBe('')
+    // One the pointer had rested on may be the cause: those go whatever is in front.
+    expect(left.ahead).toHaveBeenCalledTimes(1)
+    expect(left.chat).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the chat a start leaves out, so that the pointer does not read it', async () => {
+    localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:c1' }], on: 0 }))
+    shell.harness = { crashedRepeatedly: true }
+    await start()
+    expect(onLabel()).toBe('New chat')
+    expect(left.chat.mock.calls).toEqual([['c1']])
+    expect(notice()).toContain('It’s still in the list.')
   })
 
   it('puts New chat in front of the chat that was up, whose tab stays, and says so', async () => {

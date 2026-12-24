@@ -29,6 +29,7 @@ import { FolderPlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
 import { Tip } from '../Tip'
+import { useEscapeCloses } from './escape'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 import { possessive } from '../possessive'
@@ -132,6 +133,7 @@ function SkillRow({
 function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: string) => void }) {
   const [typing, setTyping] = useState(false)
   const [folder, setFolder] = useState('')
+  useEscapeCloses(typing, () => setTyping(false))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const agentName = state.agents.find((one) => one.id === state.agent)?.name ?? ''

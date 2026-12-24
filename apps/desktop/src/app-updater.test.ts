@@ -458,6 +458,19 @@ describe('app update controller', () => {
       expect(controller.state().status).toBe('error')
     })
 
+    it('installs the newer one when it takes the place while the app quits', async () => {
+      const { updater, controller, finds, hour } = await ready()
+      finds('0.6.2')
+      await hour()
+      // Called off too late: it is being copied into the place of the ready one.
+      expect(controller.installable()).toBe(true)
+      controller.prepareForQuit(false)
+      expect(controller.installsOnQuit()).toBe('0.6.1')
+      updater.emit('update-downloaded', { version: '0.6.2' })
+      expect(controller.installsOnQuit()).toBe('0.6.2')
+      expect(controller.install()).toBe(true)
+    })
+
     it('goes on looking when Update was pressed while it asked and nothing was installed', async () => {
       const { updater, controller, hour } = await ready()
       let answer!: () => void

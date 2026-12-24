@@ -180,12 +180,12 @@ const items = () => [...page.querySelectorAll<HTMLButtonElement>('[data-home-ite
 const names = () => items().map((one) => one.getAttribute('aria-label'))
 const order = () => items().map((one) => one.dataset['chat'])
 const box = () => page.querySelector<HTMLElement>('.yl-chat__field')!
-const press = (key: string, more: KeyboardEventInit = {}) =>
-  act(async () => {
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
-    )
-  })
+/** Answers whether the page used the key, so that the browser does nothing more with it. */
+const press = async (key: string, more: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })
+  await act(async () => void document.activeElement!.dispatchEvent(event))
+  return event.defaultPrevented
+}
 
 describe('New chat with chats', () => {
   it('shows what waits for you first, each as a button with a full name', async () => {
@@ -226,15 +226,16 @@ describe('New chat with chats', () => {
     const said = 'I read the store and the save path.'
     state.chats = [asks('a', 'pnpm test'), chat('c', { said }), chat('d'), chat('e'), chat('f')]
     await show()
-    // A window of little height shows four of them. What a chat asks comes right after its name.
+    // A window of little height shows four of them. Beside the button of one that asks there is room
+    // for what it asks alone.
     expect(items().map((one) => one.querySelector('.f-home__words')!.textContent)).toEqual([
-      'Chat aAsks for pnpm testNeeds youwebsite2h',
+      'Chat aNeeds youAsks for pnpm test',
       `Chat c${said}website2h`,
       'Chat dwebsite2h',
       'Chat ewebsite2h',
     ])
     const where = [...page.querySelectorAll('.f-home__where')].map((one) => one.textContent)
-    expect(where).toEqual(Array(4).fill('website2h'))
+    expect(where).toEqual(Array(3).fill('website2h'))
     // Quiet has project and time in two columns, and the words under them.
     await act(async () => setHomeLook('quiet'))
     expect(items()[0]!.textContent).toBe('Chat awebsite2hNeeds youAsks for pnpm testOpen')
@@ -413,7 +414,8 @@ describe('New chat with chats', () => {
     const field = page.querySelector<HTMLInputElement>('input')!
     expect(field.value).toBe('Chat a')
     field.value = '  Better name '
-    await press('Enter')
+    // The key is used up: the button that has the focus next would take it for a click.
+    expect(await press('Enter')).toBe(true)
     expect(state.renamed).toEqual([['a', 'Better name']])
     expect(page.querySelector('input')).toBeNull()
     expect(document.activeElement).toBe(items()[0])
@@ -440,6 +442,55 @@ describe('New chat with chats', () => {
     await act(async () => box().focus())
     expect(state.renamed).toEqual([['b', 'Typed']])
     expect(document.activeElement).toBe(box())
+  })
+})
+
+describe('a chat’s menu that has closed', () => {
+  /** The menu of a chat, up and with the focus in it as the sidebar's list has it. */
+  const openMenu = async () => {
+    state.chats = [chat('a'), chat('b'), chat('c')]
+    await show()
+    let ask: ChatMenuAsk | undefined
+    const stop = onChatMenuAsk((one) => ((ask = one), true))
+    act(() =>
+      items()[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })),
+    )
+    stop()
+    const sheet = document.createElement('div')
+    sheet.className = 'nd-menu'
+    sheet.tabIndex = -1
+    page.append(sheet)
+    sheet.focus()
+    return { ask: ask!, sheet }
+  }
+
+  it('hands the focus to the chat box, not to nothing', async () => {
+    const { ask, sheet } = await openMenu()
+    // Archive, picked with the mouse: the menu fades out, and the chat goes.
+    await act(async () => ask.onClose())
+    sheet.remove()
+    await change({
+      chats: [state.chats[0], chat('b', { archived: true } as Partial<ChatSummary>)],
+    })
+    expect(document.activeElement).toBe(box())
+  })
+
+  it('leaves it where it went meanwhile', async () => {
+    const { ask } = await openMenu()
+    const elsewhere = document.createElement('input')
+    page.append(elsewhere)
+    elsewhere.focus()
+    await act(async () => ask.onClose())
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it('leaves it to the chat that opened in a tab', async () => {
+    const { ask, sheet } = await openMenu()
+    await act(async () => {
+      ask.onOpened()
+      ask.onClose()
+    })
+    expect(document.activeElement).toBe(sheet)
   })
 })
 
@@ -509,7 +560,7 @@ describe('a chat that waits', () => {
     await show()
     expect(buttons()).toHaveLength(0)
     expect(items().map((one) => one.querySelector('.f-home__act')?.textContent)).toEqual([
-      'Open',
+      'Open chat',
       'Open',
       undefined,
     ])

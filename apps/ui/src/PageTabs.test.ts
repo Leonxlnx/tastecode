@@ -124,7 +124,7 @@ describe('the top tabs after repeated crashes', () => {
     const pages = loadPages()
     expect(pageOn(pages)).toBe('new-chat')
     expect(pagesOf(pages)).toEqual(['chat:a', 'new-chat'])
-    expect(leftChatOut()).toBe(true)
+    expect(leftChatOut()).toBe('a')
   })
 
   it('come back as they were when another page was up, or after a single crash', () => {
@@ -134,12 +134,12 @@ describe('the top tabs after repeated crashes', () => {
     )
     shell.harness = { crashedRepeatedly: true }
     expect(pageOn(loadPages())).toBe('settings')
-    expect(leftChatOut()).toBe(false)
+    expect(leftChatOut()).toBeNull()
 
     localStorage.setItem(KEY, JSON.stringify({ tabs: [{ page: 'chat:a' }], on: 0 }))
     delete shell.harness
     expect(pageOn(loadPages())).toBe('chat:a')
-    expect(leftChatOut()).toBe(false)
+    expect(leftChatOut()).toBeNull()
   })
 
   it('do the same with the window up, and only when a chat is in front', () => {
@@ -164,6 +164,17 @@ describe('a page that is asked for', () => {
     expect(shown.tabs[1]!.panel).toEqual({ ...SHUT, open: true, wide: false })
     expect(shown.tabs[0]).toBe(tabs[0])
     expect(inView(shown)).toBe(shown)
+  })
+
+  it('puts an open panel away where there is no room for both', () => {
+    const tabs = [
+      { id: 'a', page: 'new-chat', panel: { ...SHUT, open: true } },
+      { id: 'b', page: 'chat:1', panel: { ...SHUT, open: true } },
+    ]
+    const shown = inView({ tabs, on: 'b' }, true)
+    expect(shown.tabs[1]!.panel).toEqual(SHUT)
+    expect(shown.tabs[0]).toBe(tabs[0])
+    expect(inView(shown, true)).toBe(shown)
   })
 })
 

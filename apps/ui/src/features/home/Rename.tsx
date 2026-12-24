@@ -44,9 +44,10 @@ export function Rename({
         style={type}
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.nativeEvent.isComposing) return
-          if (e.key === 'Enter') end(e.currentTarget.value, true)
-          else if (e.key === 'Escape') end(null, true)
+          if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+          // The chat's button has the focus next, and would take the same key for a click.
+          e.preventDefault()
+          end(e.key === 'Enter' ? e.currentTarget.value : null, true)
         }}
         onChange={(e) => {
           typed.current = e.currentTarget.value

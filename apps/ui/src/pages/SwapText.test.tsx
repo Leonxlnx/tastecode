@@ -49,3 +49,26 @@ describe('a word that isn’t there', () => {
     expect(shown()).toContain('High')
   })
 })
+
+describe('a long text', () => {
+  const pace = async (from: string, to: string) => {
+    await act(async () => root.render(<SwapText text={from} />))
+    await act(async () => root.render(<SwapText text={to} />))
+    return parseFloat(
+      page.querySelector<HTMLElement>('.nd-swap')!.style.getPropertyValue('--yl-swap-step'),
+    )
+  }
+
+  it('swaps as fast as a short one: its letters set off closer together', async () => {
+    const title = 'A chat with a very long title '.repeat(6)
+    expect((await pace(title, 'Another chat')) * title.length).toBeLessThanOrEqual(441)
+    await act(async () => new Promise((done) => setTimeout(done, 1000)))
+    // Nothing of the old title is left on the new one.
+    expect(page.querySelectorAll('.nd-swap__word')).toHaveLength(1)
+    expect(page.querySelector('.nd-swap__word')!.textContent).toBe('Another chat')
+  })
+
+  it('and a short label keeps its pace', async () => {
+    expect(await pace('Low', 'Extra high')).toBe(22)
+  })
+})

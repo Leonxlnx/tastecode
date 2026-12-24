@@ -40,10 +40,10 @@ const port = (): Port => ({
 })
 
 /** Hands the page a port, as the preload does. */
-function give(to: Port) {
+function give(to?: Port) {
   const event = new MessageEvent('message', { data: 'yolren:host-port' })
   Object.defineProperty(event, 'source', { value: window })
-  Object.defineProperty(event, 'ports', { value: [to] })
+  Object.defineProperty(event, 'ports', { value: to ? [to] : [] })
   window.dispatchEvent(event)
 }
 
@@ -60,12 +60,12 @@ window.addEventListener = ((
   listen(type, listener, options)
 }) as typeof window.addEventListener
 
-async function load() {
+async function load(connect = () => {}) {
   vi.resetModules()
   for (const [type, listener] of listening.splice(0)) window.removeEventListener(type, listener)
   engine.sent.length = 0
   engine.listeners.clear()
-  Object.assign(window, { yolren: { connect: () => {} } })
+  Object.assign(window, { yolren: { connect } })
   return (await import('./host')).host
 }
 
@@ -129,6 +129,54 @@ describe('host', () => {
       { type: 'sim.watch', udid: 'sim-1' },
       { type: 'fs.read', id: 'ask-2', path: '/b' },
       { type: 'mcp.list', cwd: '/p' },
+    ])
+  })
+
+  it('does not ask a read again that two hosts have ended over', async () => {
+    const host = await load()
+    const heard: HostMessage[] = []
+    host.on((message) => heard.push(message))
+    give(port())
+    host.send({ type: 'git.status', id: 'ask-1', path: '/a' })
+    const second = port()
+    give(second)
+    expect(second.posted.map((message) => message.type)).toEqual(['git.status'])
+    host.send({ type: 'fs.list', id: 'ask-2', path: '/b' })
+    const third = port()
+    give(third)
+    expect(third.posted).toEqual([{ type: 'fs.list', id: 'ask-2', path: '/b' }])
+    expect(heard).toEqual([expect.objectContaining({ type: 'git.changes', git: 'failed' })])
+  })
+
+  it('ends terminals and reads when the host stays down, and tries it for a new terminal', async () => {
+    const connect = vi.fn()
+    const host = await load(connect)
+    connect.mockClear()
+    const first = port()
+    give(first)
+    const heard: HostMessage[] = []
+    host.on((message) => heard.push(message))
+    host.send({ type: 'pty.open', id: 'term-1', cols: 80, rows: 24 })
+    host.send({ type: 'fs.list', id: 'ask-1', path: '/a' })
+    host.send({ type: 'fs.read', id: 'ask-2', path: '/b' })
+    give()
+    expect(first.closed).toBe(true)
+    host.send({ type: 'git.status', id: 'ask-3', path: '/a' })
+    expect(heard).toEqual([
+      { type: 'pty.exit', id: 'term-1', code: -1 },
+      expect.objectContaining({ type: 'fs.entries', id: 'ask-1', error: expect.any(String) }),
+      expect.objectContaining({ type: 'git.changes', id: 'ask-3', git: 'failed' }),
+    ])
+    expect(connect).not.toHaveBeenCalled()
+
+    host.send({ type: 'pty.open', id: 'term-2', cols: 80, rows: 24 })
+    expect(connect).toHaveBeenCalledOnce()
+    const second = port()
+    give(second)
+    // A file's answer cannot say that it failed, so it is read now.
+    expect(second.posted).toEqual([
+      { type: 'fs.read', id: 'ask-2', path: '/b' },
+      { type: 'pty.open', id: 'term-2', cols: 80, rows: 24 },
     ])
   })
 })

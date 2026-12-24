@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   imageFileName,
   keepPicture,
+  KeptAttachments,
   materializeAttachment,
   MAX_ATTACHMENT_BYTES,
   readAttachmentImage,
+  temporaryAttachments,
 } from './uploaded-attachment.js'
 
 const directories: string[] = []
@@ -81,12 +83,12 @@ describe('remote attachment materialization', () => {
   })
 
   it.skipIf(process.platform === 'win32')(
-    'keeps the default directory per user instead of one shared temp name',
+    'names the temp folder per user instead of one shared name',
     async () => {
-      const target = await materializeAttachment({
-        name: 'image.png',
-        data: Buffer.from('png').toString('base64'),
-      })
+      const target = await materializeAttachment(
+        { name: 'image.png', data: Buffer.from('png').toString('base64') },
+        temporaryAttachments(),
+      )
       await rm(target)
 
       expect(path.dirname(target)).toBe(
@@ -128,6 +130,61 @@ async function temporaryDirectory(): Promise<string> {
   directories.push(directory)
   return directory
 }
+
+describe('files kept beside the database', () => {
+  const picture = { name: 'image.png', data: Buffer.from('png').toString('base64') }
+
+  it('brings over what an earlier build left in the temp folder, and finds it by its old path', async () => {
+    const root = await temporaryDirectory()
+    const earlier = path.join(root, 'temp')
+    const directory = path.join(root, 'attachments')
+    const old = await materializeAttachment(picture, earlier)
+    await writeFile(path.join(earlier, 'notes.txt'), 'not one of ours')
+    const kept = new KeptAttachments(directory, earlier)
+    // There already: read where the chat says it is.
+    expect(kept.find(old)).toBe(old)
+
+    await kept.carryOver()
+    await kept.carryOver()
+    expect(readdirSync(directory)).toEqual([path.basename(old)])
+    expect(kept.find(old)).toBe(old)
+
+    // The system cleans its folder.
+    await rm(earlier, { recursive: true })
+    const found = kept.find(old)
+    expect(path.dirname(found)).toBe(directory)
+    expect(readFileSync(found, 'utf8')).toBe('png')
+    await kept.carryOver()
+    expect(kept.find(old)).toBe(found)
+  })
+
+  it('leaves the path of anything else alone', async () => {
+    const root = await temporaryDirectory()
+    const kept = new KeptAttachments(path.join(root, 'attachments'), path.join(root, 'temp'))
+    for (const file of ['tastecode://creatify', path.join(root, 'gone.png')])
+      expect(kept.find(file)).toBe(file)
+    await kept.carryOver()
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('removes only files of its own', async () => {
+    const root = await temporaryDirectory()
+    const earlier = path.join(root, 'temp')
+    const directory = path.join(root, 'attachments')
+    const old = await materializeAttachment(picture, earlier)
+    const kept = new KeptAttachments(directory, earlier)
+    await kept.carryOver()
+    const saved = await kept.save(picture)
+    const mine = path.join(root, path.basename(saved))
+    await writeFile(mine, 'mine')
+    const stays = await kept.save(picture)
+
+    await kept.remove([old, saved, mine])
+    expect(readdirSync(earlier)).toEqual([])
+    expect(readdirSync(directory)).toEqual([path.basename(stays)])
+    expect(readFileSync(mine, 'utf8')).toBe('mine')
+  })
+})
 
 describe('the name of a saved picture', () => {
   // An agent reads the kind from the extension: SVG text called image.png can't be opened.

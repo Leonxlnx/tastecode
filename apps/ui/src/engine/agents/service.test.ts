@@ -208,6 +208,66 @@ describe('agents service', () => {
     ])
   })
 
+  it('adds one account for a double press', async () => {
+    let letGo: () => void = () => {}
+    const { service, transport } = start(undefined, {
+      around: (method, answer) =>
+        method === 'accounts.create'
+          ? new Promise((resolve) => (letGo = () => resolve(answer())))
+          : answer(),
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    letGo()
+    await settle()
+    expect(asked(transport, 'accounts.create')).toHaveLength(1)
+    expect(asked(transport, 'auth.startLogin')).toHaveLength(1)
+
+    // Once it is there, the next press adds the next one.
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(asked(transport, 'accounts.create')).toHaveLength(2)
+  })
+
+  it('says why an account could not be added, and on no other account', async () => {
+    let refuse = true
+    const { service, agent } = start(undefined, {
+      around: (method, answer) => {
+        if (method === 'accounts.create' && refuse) throw new Error('No room for its folder')
+        return answer()
+      },
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(agent('claude-code')?.addProblem).toBe('No room for its folder')
+    expect(agent('claude-code')?.accounts.map((one) => one.problem)).toEqual([undefined])
+    expect(agent('claude-code')?.problem).toBeUndefined()
+    expect(agent('codex')?.addProblem).toBeUndefined()
+
+    refuse = false
+    service.handle({ type: 'agents.add', agent: 'claude-code' })
+    await settle()
+    expect(agent('claude-code')?.addProblem).toBeUndefined()
+  })
+
+  it("reads one account's limits for a view that shows them", async () => {
+    const { service, transport } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'usage.summary').length
+    service.handle({ type: 'agents.readLimits', agent: 'codex', account: 'default' })
+    service.handle({ type: 'agents.readLimits', agent: 'codex', account: 'nobody' })
+    await settle()
+    expect(asked(transport, 'usage.summary').slice(before)).toEqual([
+      { provider: 'codex', intent: 'visible' },
+    ])
+  })
+
   it('signs in through the browser and hears when it is done', async () => {
     const { service, transport, agent, state } = start()
     service.handle({ type: 'agents.watch' })
@@ -503,6 +563,28 @@ describe('agents service', () => {
     transport.emit('terminal.exit', { terminalId: 'login-term', exitCode: 0 })
     await settle()
     expect(agent('pi')?.accounts[0]?.signInTerminal).toBeUndefined()
+    resetInstalls()
+  })
+
+  it('leaves the page to a CLI that opens it itself, and keeps its address', async () => {
+    for (const itself of [false, true]) {
+      resetInstalls()
+      const opened: string[] = []
+      vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
+      const { service, transport, agent } = start((state) => {
+        const setup = state.providers.find((one) => one.id === 'pi')!.setup!
+        setup.loginOpensBrowser = itself
+      })
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
+      await settle()
+      const page = 'https://example.test/oauth/authorize?state=1'
+      transport.emit('terminal.output', { terminalId: 'login-term', data: `Go to ${page}\r\n` })
+      await settle()
+      expect(opened).toEqual(itself ? [] : [page])
+      expect(agent('pi')?.accounts[0]?.signInTerminal?.url).toBe(page)
+    }
     resetInstalls()
   })
 

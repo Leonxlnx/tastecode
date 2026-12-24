@@ -25,6 +25,7 @@ import { IMAGE_NOT_ATTACHED } from '../engine/chat/words'
 import { handedBack } from '../features/answers/drafts'
 import { host, request } from '../host'
 import { PencilIcon, SendIcon } from '../icons'
+import { inView } from '../message'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { Act } from './items'
@@ -136,7 +137,11 @@ const wordsOf = (item: Said) => item.parts.map((part) => ('text' in part ? part.
 
 /** Puts words at the start of a chat's box, before what's typed there, as typing would (the
     box's ↑ puts your last message back the same way), and leaves you in it. */
-function putInBox(box: HTMLElement, words: string) {
+function putInBox(chat: string, box: HTMLElement | null, words: string) {
+  // The chat was left, or its tab put behind another one, before the server answered: the box
+  // takes them when it is drawn, or where it is.
+  if (!box?.isConnected || !inView(box))
+    return handedBack({ type: 'chat.draft', chat, parts: [{ text: words }], why: '' })
   const typed = (box.textContent ?? '').trim() !== '' || box.querySelector('.yl-inline') !== null
   box.focus({ preventScroll: true })
   const start = document.createRange()
@@ -199,7 +204,7 @@ export async function editQueued(chat: string, item: Said, box: HTMLElement | nu
   const parts = plain ? null : await draftOf(chat, item)
   if (!(await unqueue(chat, item.id))) return false
   if (parts) handedBack({ type: 'chat.draft', chat, parts, why: '' })
-  else if (box?.isConnected) putInBox(box, wordsOf(item))
+  else putInBox(chat, box, wordsOf(item))
   return true
 }
 
@@ -270,9 +275,7 @@ export function QueuedActs({
     // The box is this chat's: found now, while the message is still in the chat.
     const box = root.current?.closest('.yl-thread')?.querySelector<HTMLElement>('.yl-chat__field')
     const words = wordsOf(item)
-    void takeBack(() => {
-      if (box?.isConnected) putInBox(box, words)
-    })
+    void takeBack(() => putInBox(chat, box ?? null, words))
   }
 
   const move = (direction: 'up' | 'down') =>

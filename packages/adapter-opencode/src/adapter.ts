@@ -1458,25 +1458,25 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       )
       return
     }
-    const form = new OpenCodeForm(created.data.form)
     let step = 0
-    const ask = (questions: UserInputQuestion[]): void => {
+    const ask = (form: OpenCodeForm): void => {
       step += 1
-      this.#askQuestion(step === 1 ? id : `${id}:${step}`, questions, {
+      let open = form
+      this.#askQuestion(step === 1 ? id : `${id}:${step}`, open.questions(), {
         sessionId: sessionID,
         asked: id,
         answer: async (answers) => {
-          const more = form.take(answers) ? form.next() : []
-          if (more.length > 0) ask(more)
-          else await close(form.answer())
+          const next = open.after(answers)
+          if (next.questions().length > 0) ask(next)
+          else await close(next.answer())
         },
         refused: (reason) => {
-          form.restart()
-          return form.next(reason)
+          open = new OpenCodeForm(created.data.form)
+          return open.questions(reason)
         },
       })
     }
-    ask(form.next())
+    ask(new OpenCodeForm(created.data.form))
   }
 
   /** Sends a form's answer, or cancels it with a reason that its asker reads. */

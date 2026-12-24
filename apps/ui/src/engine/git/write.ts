@@ -1,7 +1,7 @@
 /**
  * The `repo.*` messages: commit, push and open a pull request from the right panel's
  * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.createBranch`,
- * `workspace.push`,
+ * `workspace.push`, `workspace.stopWrites`,
  * `backgroundModel.generateCommitMessage`, `pullRequests.forCheckout`,
  * `pullRequests.create`), which owns the git and gh command lines. The desktop host only
  * reads git; it writes nothing.
@@ -103,17 +103,27 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   const github = checkout.reason ? GITHUB[checkout.reason] : undefined
   if (!checkout.branch || (checkout.reason && NO_BRANCH.has(checkout.reason)))
     return github ? { github } : {}
-  const { branch, upstream, ahead = 0, repository, defaultBranch } = checkout
+  const { branch, upstream, ahead = 0, repository, defaultBranch, target } = checkout
+  // A fork's pull requests go where it was forked from.
+  const base = target ? target.defaultBranch : defaultBranch
   const pr = checkout.available && checkout.pullRequest ? checkout.pullRequest : undefined
+  // The server pushes a branch to one of its own name, whatever it tracks: a branch made from
+  // origin/main tracks that one, and is on no remote yet under its own.
+  // A checked out pull request goes to that one's own branch ("mara:feature", "pull request #7":
+  // no branch of a remote is written so).
+  const pulled = upstream !== undefined && /[: ]/.test(upstream)
+  const [remote, ...tracked] = !pulled && upstream?.includes('/') ? upstream.split('/') : []
+  const own = pulled || tracked.join('/') === branch
   // A branch never pushed is published to origin, which only a GitHub checkout is known to
   // have; another host needs its first push from a terminal.
-  const push = upstream
-    ? ahead > 0
-      ? { ahead, upstream }
-      : undefined
-    : repository
-      ? { ahead: 0 }
-      : undefined
+  const push =
+    own && upstream
+      ? ahead > 0
+        ? { ahead, upstream }
+        : undefined
+      : repository || remote
+        ? { ahead: 0, ...(remote ? { remote } : {}) }
+        : undefined
   // gh finds the head by name on origin, so only a branch pushed there under its own name
   // and fully up to date can open one.
   const canCreate =
@@ -126,7 +136,8 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
   return {
     branch,
     ...(push ? { push } : {}),
-    ...(canCreate ? { create: { branch, ...(defaultBranch ? { base: defaultBranch } : {}) } } : {}),
+    ...(canCreate ? { create: { branch, ...(base ? { base } : {}) } } : {}),
+    ...(target ? { into: { repo: target.repository, ...(base ? { base } : {}) } } : {}),
     ...(pr ? { pr: pullRequestOf(pr) } : {}),
     ...(github ? { github } : {}),
     ...(defaultBranch ? { defaultBranch } : {}),
@@ -270,6 +281,13 @@ export function createRepoService(deps: {
     }
   }
 
+  async function stop(message: Extract<RepoClientMessage, { type: 'repo.stop' }>) {
+    // A server from before this, or no commit running any more: nothing to say.
+    await placeOf(message.path, message.inChat)
+      .then((place) => connection.request('workspace.stopWrites', place))
+      .catch(() => undefined)
+  }
+
   async function open(message: Extract<RepoClientMessage, { type: 'repo.pr' }>) {
     try {
       const place = await placeOf(message.path, message.inChat)
@@ -279,6 +297,7 @@ export function createRepoService(deps: {
         body: message.body,
         draft: message.draft,
         ...(message.base ? { base: message.base } : {}),
+        ...(message.repo ? { repository: message.repo } : {}),
       })
       answer({
         type: 'repo.opened',
@@ -303,6 +322,8 @@ export function createRepoService(deps: {
           return void branch(message)
         case 'repo.push':
           return void push(message)
+        case 'repo.stop':
+          return void stop(message)
         case 'repo.pr':
           return void open(message)
       }

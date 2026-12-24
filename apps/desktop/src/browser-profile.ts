@@ -28,6 +28,7 @@ import {
   BROWSER_PARTITION,
   configureBrowserSession,
   configuredBrowserSession,
+  leaveBrowserPage,
   type BrowserSessionServices,
 } from './embedded-browser.js'
 
@@ -117,6 +118,12 @@ export function createBrowserProfile(options: {
         own(event)
         if (!Number.isSafeInteger(guestId)) return false
         return restartBrowserPage(webContents.fromId(guestId as number), event.sender)
+      })
+
+      ipcMain.handle('harness:leaveBrowserPage', (event, guestId: unknown) => {
+        own(event)
+        if (!Number.isSafeInteger(guestId)) return false
+        return leaveBrowserPage(webContents.fromId(guestId as number), event.sender)
       })
 
       ipcMain.handle('harness:browserDownloadAction', (event, id: unknown, action: unknown) => {
