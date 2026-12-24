@@ -23,6 +23,19 @@ export const notSteered = (why: string) =>
 /** What the queue needs of an opened chat. */
 export type Queued = { ui: string; thread: string | undefined; mirror: ChatMirror }
 
+/** What the server last said of a chat's waiting messages, and what became of those that left. */
+type Told = {
+  items: string[]
+  steer: boolean
+  held: boolean | undefined
+  /** Those that left the server's list and whose turn has not started: on their way to the
+      agent, or taken back in another window. */
+  away: Set<string>
+  /** One of them is in the list again without a turn, so the agent did not take it. The server
+      does not try again by itself, though it holds nothing: they go once you send. */
+  back: boolean
+}
+
 export function createQueue<C extends Queued>(deps: {
   request: Connection['request']
   emit: Emit
@@ -41,22 +54,71 @@ export function createQueue<C extends Queued>(deps: {
   /** The server's list of a chat's waiting messages, as the window takes it. */
   function tell(chat: C, items: readonly QueuedTurn[], steer: boolean, held?: boolean) {
     steerable.set(chat.ui, steer)
-    const said = { items: items.map((item) => item.id), steer, held }
+    const now = items.map((item) => item.id)
+    const was = told.get(chat.ui)
+    const away = was?.away ?? new Set<string>()
+    const returned = now.filter((id) => away.delete(id))
+    // One that is taken back here goes nowhere.
+    const left = was?.items.filter((id) => !now.includes(id) && !taking.has(id)) ?? []
+    for (const id of left) away.add(id)
+    const stays = was?.held === false && was.back && left.length === 0 && now.length > 0
+    const back = held === false && (stays || (returned.length > 0 && !chat.mirror.running))
+    const said = { items: now, steer, held, away, back }
     told.set(chat.ui, said)
     say(chat, said)
   }
 
   /** What the server last said of each chat's waiting messages. */
-  const told = new Map<string, { items: string[]; steer: boolean; held: boolean | undefined }>()
-  function say(chat: C, said: { items: string[]; steer: boolean; held: boolean | undefined }) {
+  const told = new Map<string, Told>()
+  /** Those being taken back in this window. */
+  const taking = new Set<string>()
+  function say(chat: C, said: Told) {
+    const held = said.back || said.held
     emit({
       type: 'chat.queue',
       chat: chat.ui,
       items: said.items,
       steer: said.steer,
-      // Whether a Stop holds them, where the server says.
-      ...(said.held === undefined ? {} : { held: said.held }),
+      // Whether they wait for you, where the server says.
+      ...(held === undefined ? {} : { held }),
     })
+  }
+
+  /** Whether the server sends a chat's waiting messages by itself: no Stop holds them, and the
+      agent did not turn the last one away. False where the server doesn't say. */
+  const goes = (chat: C) => {
+    const said = told.get(chat.ui)
+    return said?.held === false && !said.back
+  }
+  /** Whether a chat's waiting messages go only once you send again. */
+  const rests = (chat: C) => {
+    const said = told.get(chat.ui)
+    return said !== undefined && said.items.length > 0 && (said.held === true || said.back)
+  }
+  const lists = (chat: C, item: string) => told.get(chat.ui)?.items.includes(item) === true
+  const away = (chat: C): string[] => [...(told.get(chat.ui)?.away ?? [])]
+
+  /** A turn started: what was on its way is there. Gives what that was. */
+  function began(chat: C): string[] {
+    const said = told.get(chat.ui)
+    const were = away(chat)
+    said?.away.clear()
+    if (said?.back) {
+      said.back = false
+      say(chat, said)
+    }
+    return were
+  }
+
+  /** No turn runs or starts, the server says: nothing is on its way, and what still waits does so
+      until you send again. */
+  function nothingStarts(chat: C) {
+    const said = told.get(chat.ui)
+    if (!said) return
+    said.away.clear()
+    if (said.held !== false || said.back || said.items.length === 0) return
+    said.back = true
+    say(chat, said)
   }
 
   /** The window asked to stop the chat: the server holds what waits on every Stop, so they
@@ -88,6 +150,7 @@ export function createQueue<C extends Queued>(deps: {
   async function unqueue(id: string, chat: C | undefined, item: string) {
     const threadId = chat?.thread
     if (!chat || !threadId) return emit({ type: 'chat.unqueued', id, ok: false })
+    taking.add(item)
     try {
       await request('thread.deleteQueuedTurn', { threadId, queuedTurnId: item })
       // Gone from the server's list: its row goes at once (the list's own push says so too).
@@ -97,6 +160,8 @@ export function createQueue<C extends Queued>(deps: {
     } catch (error) {
       note(chat, notTakenBack(why(error)))
       emit({ type: 'chat.unqueued', id, ok: false, error: why(error) })
+    } finally {
+      taking.delete(item)
     }
   }
 
@@ -130,6 +195,12 @@ export function createQueue<C extends Queued>(deps: {
     handle,
     stopping,
     stopRefused,
+    goes,
+    rests,
+    lists,
+    away,
+    began,
+    nothingStarts,
     canSteer: (chat: C) => steerable.get(chat.ui) === true,
   }
 }

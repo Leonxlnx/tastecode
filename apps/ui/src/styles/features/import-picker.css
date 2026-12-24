@@ -383,6 +383,11 @@
   margin-left: 0;
 }
 
+/* In Settings a switch is larger (styles/desktop.css). */
+.yl-set .yl-ip__slot {
+  width: 36px;
+}
+
 /* The designer's switch as it is; only its timing: a crisp knob, 140 ms ease-out, the track
    colour with it. */
 .yl-ip .yl-switch::after {

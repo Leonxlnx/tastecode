@@ -48,14 +48,15 @@ describe("a tray chip's word", () => {
 })
 
 describe("the model's line's words", () => {
-  it('are readable or absent, the effort giving way first and the chevron staying', () => {
+  it('are cut in the model’s name alone, the effort’s word whole and the chevron staying', () => {
     const buttons = rule(
       /\n\.yl-chat__model \.yl-chat__part--model,\n\.yl-chat__model \.nd-effort-trigger/,
     )
     expect(buttons).toMatch(/flex-direction:\s*row-reverse/)
     expect(buttons).toMatch(/flex-wrap:\s*wrap/)
     expect(buttons).toMatch(/overflow:\s*hidden/)
-    expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex:\s*0 100000 auto/)
+    expect(rule(/\n\.yl-chat__model > \.yl-chat__part--model/)).toMatch(/flex:\s*0 1 auto/)
+    expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex:\s*none/)
     // The effort's own padding rule comes later and must not reset the gap between lines.
     expect(rule(/\n\.yl-chat__model \.nd-effort-trigger/)).toBeDefined()
     expect(css).toMatch(/\.yl-chat__model \.nd-effort-trigger \{\s*row-gap:\s*20px;/)

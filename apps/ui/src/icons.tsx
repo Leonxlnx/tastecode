@@ -470,10 +470,15 @@ export function UnreadIcon({ size: sizeIn }: { size?: number }) {
 
 export function WaitingIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 12
+  const cut = useMaskId('waiting')
   return (
     <svg className="yl-mark-waiting" width={size} height={size} viewBox="0 0 12 12" aria-hidden>
-      <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="6" cy="6" r="2" fill="currentColor" />
+      <defs>
+        <Cut id={cut}>
+          <circle cx="6" cy="6" r="2.9" fill="none" stroke="#000" strokeWidth="1.3" />
+        </Cut>
+      </defs>
+      <circle mask={`url(#${cut})`} cx="6" cy="6" r="5.5" fill="currentColor" />
     </svg>
   )
 }
@@ -490,8 +495,17 @@ export function ThoughtIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
-/** Work under way: the app's one sign for it (running.worker.ts). */
-export function RunningIcon() {
+/** Work under way: the app's one sign for it (running.worker.ts). `still` where the same work is
+    already seen moving: one thing moves for one thing that runs. */
+export function RunningIcon({ still }: { still?: boolean | undefined }) {
+  if (still)
+    return (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+        <path d="M0 6h4v4H0Z" opacity="0.45" />
+        <path d="M6 6h4v4H6Z" opacity="0.7" />
+        <path d="M12 6h4v4h-4Z" />
+      </svg>
+    )
   return (
     <span className="yl-run" aria-hidden>
       <span
@@ -569,11 +583,14 @@ export function ChangesIcon({ size: sizeIn }: { size?: number }) {
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <defs>
         <Cut id={cut}>
-          <path d="M8 3.9v3.6M6.2 5.7h3.6" strokeWidth="1.5" {...cutLine} />
-          <path d="M6.2 10.6h3.6" strokeWidth="1.5" {...cutLine} />
+          <path d="M7.6 6v4M5.6 8h4M5.6 12h4" strokeWidth="1.4" {...cutLine} />
         </Cut>
       </defs>
-      <rect mask={`url(#${cut})`} x="1.5" y="1.5" width="13" height="13" rx="3.6" />
+      {/* A sheet with its corner folded over, what came and what went cut out of it. */}
+      <g mask={`url(#${cut})`}>
+        <path d="M4.6 1.2h4.6v2.6a2 2 0 0 0 2 2h2.3v6.6a2.4 2.4 0 0 1-2.4 2.4H4.6a2.4 2.4 0 0 1-2.4-2.4V3.6a2.4 2.4 0 0 1 2.4-2.4Z" />
+      </g>
+      <path d="M10.6 1.5v2.3c0 .33.27.6.6.6h2.2c-.1-.24-.25-.46-.44-.65l-1.7-1.8a2.4 2.4 0 0 0-.66-.45Z" />
     </svg>
   )
 }
@@ -691,13 +708,10 @@ export function RefreshIcon({ size: sizeIn }: { size?: number }) {
 export function ImportIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <path d="M8 2.2v6.6M5.3 6.3 8 9l2.7-2.7" strokeWidth="1.5" {...line} />
-      <path
-        d="M2.4 9.6v1.6a2.4 2.4 0 0 0 2.4 2.4h6.4a2.4 2.4 0 0 0 2.4-2.4V9.6"
-        strokeWidth="1.5"
-        {...line}
-      />
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+      <path d="M8 1.7v3.5" strokeWidth="1.9" {...line} />
+      <path d="M4.9 4.9h6.2c.5 0 .74.6.4.95l-3 3.05a.7.7 0 0 1-1 0l-3-3.05a.56.56 0 0 1 .4-.95Z" />
+      <path d="M2 9.6c0-.4.3-.7.7-.7h1.5c.26 0 .5.13.63.35l.72 1.17c.13.21.36.33.6.33h3.7c.24 0 .47-.12.6-.33l.72-1.17a.74.74 0 0 1 .63-.35h1.5c.4 0 .7.3.7.7v1.9a2.6 2.6 0 0 1-2.6 2.6H4.6A2.6 2.6 0 0 1 2 11.5Z" />
     </svg>
   )
 }
@@ -705,10 +719,26 @@ export function ImportIcon({ size: sizeIn }: { size?: number }) {
 /** What runs by itself on its day. */
 export function CalendarIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
+  const cut = useMaskId('calendar')
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <rect x="2.2" y="3.2" width="11.6" height="10.6" rx="2.6" strokeWidth="1.5" {...line} />
-      <path d="M2.4 6.6h11.2M5.4 1.8v2.6M10.6 1.8v2.6" strokeWidth="1.5" {...line} />
+      <defs>
+        <Cut id={cut}>
+          <path d="M1 7h14" strokeWidth="1.3" {...cutLine} />
+          <path d="M5.2 1.6v2.6M10.8 1.6v2.6" strokeWidth="3.6" {...cutLine} />
+          <circle cx="8" cy="10.6" r="1.15" fill="#000" />
+        </Cut>
+      </defs>
+      <rect
+        mask={`url(#${cut})`}
+        x="1.75"
+        y="2.6"
+        width="12.5"
+        height="11.65"
+        rx="3"
+        fill="currentColor"
+      />
+      <path d="M5.2 1.7v2.4M10.8 1.7v2.4" strokeWidth="1.6" {...line} />
     </svg>
   )
 }

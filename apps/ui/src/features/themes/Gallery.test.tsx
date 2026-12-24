@@ -190,12 +190,35 @@ describe('the gallery', () => {
     await press(button('Make your own'))
     expect(button('Make your own').disabled).toBe(true)
     expect(app.editorView()).toBeUndefined()
+    const word = () => page.querySelector('.yl-themes__note[role="status"]')?.textContent
+    expect(word()).toContain('unsaved changes to “Harbour” come back')
     line.host!.quiet = false
     await act(async () => line.host!.tell())
     expect(app.editorView()).toMatchObject({ id: 'harbour', dirty: true, leaving: true })
+    expect(word()).toBeUndefined()
     await act(() => app.finishLeaving(true))
     await act(() => vi.waitFor(() => expect(app.editorView()?.id).toBe('my-harbour')))
     act(() => app.closeEditor())
+    act(() => before.closeEditor())
+  })
+
+  it('keeps a theme chosen while a new one was on its way back, when that one is discarded', async () => {
+    const before = await open([{ ...night, name: 'Harbour' }])
+    await act(async () => before.makeOwnTheme((await before.themeById('harbour'))!))
+    window.dispatchEvent(new Event('pagehide'))
+    act(() => root.unmount())
+    root = createRoot(page)
+    line.host!.quiet = true
+    const app = await open()
+    void app.resumeEditor()
+    await press(tile('Pixel'))
+    await act(() => vi.waitFor(() => expect(app.themesView().selection.dark).toBe('pixel')))
+    line.host!.quiet = false
+    await act(async () => line.host!.tell())
+    expect(app.editorView()).toMatchObject({ id: 'my-harbour', fresh: true })
+    await act(() => app.discardEditor())
+    expect(app.themesView().selection).toMatchObject({ dark: 'pixel', light: 'pixel' })
+    expect(names()).not.toContain('My Harbour')
     act(() => before.closeEditor())
   })
 

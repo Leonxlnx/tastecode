@@ -26,8 +26,21 @@ describe("a group of steps' closed header", () => {
       file: { path: 'app.ts', added: 1, removed: 1 },
     })
     expect(summary([write, edit, row({ tool: 'run', title: 'Run', detail: 'ls' })])).toBe(
-      'Wrote 1 file, made 1 edit, ran 1 command',
+      'Wrote 1 file, edited 1, ran 1 command',
     )
+  })
+
+  it('counts the files that were edited, not the edits', () => {
+    const edit = (path: string) =>
+      row({ tool: 'edit', title: 'Edit', detail: path, file: { path, added: 1, removed: 0 } })
+    expect(
+      summary([
+        row({ tool: 'read', title: 'Read', detail: 'a.ts' }),
+        edit('a.ts'),
+        edit('a.ts'),
+        edit('b.ts'),
+      ]),
+    ).toBe('Read 1 file, edited 2')
   })
 
   it("counts Claude Code's own plan file as the plan, not as an edit or another tool", () => {

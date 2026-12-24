@@ -448,6 +448,20 @@
   transition-delay: 60ms, 60ms, 0s, 0s;
 }
 
+/* The tab that is up keeps its close mark, with room of its own beside the name. */
+.yl-ptab[data-on] .yl-ptab__close {
+  opacity: 1;
+  scale: 1;
+}
+
+.yl-ptab[data-on]:not([data-narrow]) .yl-ptab__main {
+  padding-right: 28px;
+}
+
+.yl-ptab[data-on]:hover .yl-ptab__label {
+  --yl-cut: 0px;
+}
+
 .yl-ptab__close:hover {
   color: var(--nd-text);
 }
@@ -1290,7 +1304,7 @@
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__n {
-  color: var(--th-added, var(--yl-faint));
+  color: color-mix(in srgb, var(--th-added, var(--yl-faint)) 70%, var(--yl-faint));
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__sign {
@@ -1303,7 +1317,7 @@
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__n {
-  color: var(--th-removed, var(--yl-faint));
+  color: color-mix(in srgb, var(--th-removed, var(--yl-faint)) 70%, var(--yl-faint));
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__sign {
@@ -1316,11 +1330,11 @@
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__word {
-  background: rgb(var(--yl-add-rgb) / 20%);
+  background: var(--th-added-word, rgb(var(--yl-add-rgb) / 20%));
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__word {
-  background: rgb(var(--yl-del-rgb) / 18%);
+  background: var(--th-removed-word, rgb(var(--yl-del-rgb) / 18%));
 }
 
 .yl-diff__line[data-kind='hunk'] {
@@ -1483,8 +1497,13 @@
   color: var(--nd-text-2);
 }
 
-.yl-tree__row[data-changed]:not([data-ignored]) {
+.yl-tree__row[data-changed='mine']:not([data-ignored]) {
   color: var(--nd-text);
+}
+
+/* Changed, but not by the chat that is up: its counts stand back as its name does. */
+.yl-tree__row[data-changed='other']:not(:hover, :focus-visible) > .yl-th__counts {
+  opacity: 0.6;
 }
 
 .yl-tree__row > .yl-th__counts {
@@ -1525,6 +1544,10 @@
   margin: 0 8px 0 auto;
   border-radius: 50%;
   background: var(--nd-text);
+}
+
+.yl-tree__row[data-changed='other'] > .yl-tree__dot {
+  background: var(--th-text-faint, light-dark(#a9aab0, #656567));
 }
 
 .yl-tree__kids {
@@ -1770,6 +1793,8 @@
 
 .yl-terms__body {
   overflow: hidden;
+  /* A theme's own terminal colour fills the pane to its edges. */
+  background: var(--th-terminal, transparent);
   animation: none;
   mask-image: none;
 }
@@ -4632,12 +4657,75 @@ button.yl-ask__key:hover {
 }
 
 /* Files: the filter over the tree, and what it found. */
-.yl-filter {
+.yl-filter__bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 30px;
+  gap: 6px;
   margin: 2px 8px 6px;
+}
+
+/* Only what changed: a switch beside the filter, there while something is. */
+.yl-filter__changed {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 13px / 16px var(--font-ui);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-filter__changed > span,
+.yl-filter__group > span {
+  color: var(--nd-text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-filter__changed:hover {
+  color: var(--nd-text);
+}
+
+.yl-filter__changed[aria-pressed='true'] {
+  background: rgb(var(--yl-fg) / 10%);
+  color: var(--nd-text);
+}
+
+.yl-filter__changed[aria-pressed='true'] > span {
+  color: var(--nd-text-2);
+}
+
+.yl-filter__changed:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.yl-filter__group {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 10px 6px;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 16px var(--font-ui);
+}
+
+section + section > .yl-filter__group {
+  padding-top: 18px;
+}
+
+.yl-filter {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
   padding: 0 10px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -4664,7 +4752,7 @@ button.yl-ask__key:hover {
   color: var(--nd-text-3);
 }
 
-.yl-filter__list > .yl-tree__row {
+.yl-filter__list .yl-tree__row {
   padding-left: 10px;
 }
 

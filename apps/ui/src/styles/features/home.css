@@ -99,19 +99,21 @@
   transform-origin: var(--f-bend);
 }
 
-/* A wallpaper is quieter where the bands come apart over it, and around the chat box: the veil has
-   the bend of the last of them, and ends softly a little past it. */
+/* A wallpaper is a good deal quieter where the bands come apart over it, so that their last cells are
+   seen, and around the chat box: the veil has the bend of the last of them, and ends softly past it.
+   Its two parts are as strong as each other where they meet, or an edge stands under the box. */
 .f-home__veil {
   position: absolute;
   z-index: 0;
   inset: 0;
   background:
-    linear-gradient(rgb(var(--f-ground) / 50%), rgb(var(--f-ground) / 50%)) 0 0 / var(--f-level)
-      100% no-repeat,
+    linear-gradient(90deg, rgb(var(--f-ground) / 50%) 40%, rgb(var(--f-ground) / 66%)) 0 0 /
+      var(--f-level) 100% no-repeat,
     radial-gradient(
-        ellipse calc(var(--f-wide) * 1.1) calc(var(--f-high) * 1.1) at 0 var(--f-high),
-        rgb(var(--f-ground) / 50%) 62%,
-        rgb(var(--f-ground) / 32%) 84%,
+        circle calc(var(--f-high) * 1.14) at 0 var(--f-high),
+        rgb(var(--f-ground) / 66%) 58%,
+        rgb(var(--f-ground) / 54%) 78%,
+        rgb(var(--f-ground) / 26%) 90%,
         transparent
       )
       var(--f-level) 0 no-repeat;
@@ -347,6 +349,21 @@
   height: 2.8em;
 }
 
+/* A chat that waits says who asks, where and since when right under its name, in one line. */
+.f-home__meta[data-asks] {
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+.f-home__meta[data-asks] > * {
+  flex: none;
+}
+
+.f-home__meta[data-asks] > * + *::before {
+  content: '·';
+  margin: 0 0.45em;
+}
+
 .f-home__where {
   display: flex;
   flex: none;
@@ -476,8 +493,10 @@
 }
 
 /* A command stands on a ground of its own, a little higher than the line. Too long, it ends in dots
-   on that ground, which is always whole. */
-.f-home__line:has(code) {
+   on that ground, which is always whole. Marked, not found by :has(code): each piece of code that
+   came in anywhere, as in a long chat being scrolled, then had the browser look around it for this
+   line, a third of all the time the rows took to style (style-cost.css.test.ts). */
+.f-home__line[data-code] {
   display: flex;
   align-items: baseline;
   gap: 0.4em;
@@ -485,7 +504,7 @@
   white-space: nowrap;
 }
 
-.f-home__line:has(code) > span {
+.f-home__line[data-code] > span {
   flex: none;
 }
 
@@ -533,12 +552,26 @@
 
 .f-home__acts[data-under] {
   justify-content: flex-start;
-  height: 38px;
+  height: var(--f-act);
   margin-top: 0;
 }
 
 .f-home__acts[data-under] > .f-home__act {
-  height: 38px;
+  width: auto;
+  min-width: calc(var(--f-act) * 2.2);
+  height: var(--f-act);
+  padding: 0 20px;
+  font-size: 16px;
+}
+
+/* The way into the chat is words alone, until it is pointed at. */
+.f-home__acts[data-under] > .f-home__act[data-quiet] {
+  padding: 0 16px;
+  background: none;
+}
+
+.f-home__acts[data-under] > .f-home__act[data-quiet]:hover {
+  background: rgb(var(--f-ink) / 10%);
 }
 
 .f-home__acts[data-sent] {
@@ -619,7 +652,7 @@ button.f-home__act[data-fill]:hover {
 }
 
 .f-home__rename::selection {
-  background: rgb(var(--f-ink) / 30%);
+  background: var(--th-selection, rgb(var(--f-ink) / 30%));
 }
 
 .f-home__keys {
@@ -704,7 +737,28 @@ button.f-home__act[data-fill]:hover {
   --home-title: var(--font-display);
 }
 
-/* Over the names as well: they stay on their bands and go with them, cell by cell. */
+/* The words first (HUSH_MS in flight.ts), so that no letter is ever cut into cells, nor read under
+   those of the chat. */
+.f-home-leave :is(.f-home__list, .f-home__quiet) {
+  animation: f-home-hush 60ms linear forwards;
+}
+
+@keyframes f-home-hush {
+  to {
+    opacity: 0;
+  }
+}
+
+/* The chat that opens is read once nothing of New chat is left behind it. */
+.nd-body .yl-thread__scroll {
+  transition: opacity 90ms ease-out;
+}
+
+.nd-body:has(> .f-home-leave) .yl-thread__scroll {
+  opacity: 0;
+  transition: none;
+}
+
 .f-home-leave__film {
   position: absolute;
   z-index: 5;
@@ -753,8 +807,10 @@ button.f-home__act[data-fill]:hover {
   content: '';
   position: absolute;
   inset: 0;
+  /* Over all of it a veil: here a picture is a quiet neighbour of the list. */
   background:
     linear-gradient(var(--nd-main-bg), transparent 80px),
+    linear-gradient(color-mix(in srgb, var(--nd-main-bg) 50%, transparent) 0 0),
     linear-gradient(
       90deg,
       var(--nd-main-bg) var(--f-end),
@@ -998,7 +1054,7 @@ button.f-home__act[data-fill]:hover {
 /* The same distance all around the pictures and between them (the card has 4 px of its own). */
 .f-home-mini__looks {
   gap: 16px;
-  padding: 12px;
+  padding: 14px 14px 12px;
 }
 
 /* The chosen one, as every other choice on the page (features/backdrop.css, `.yl-bg__looks`). */

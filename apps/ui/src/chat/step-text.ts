@@ -54,6 +54,17 @@ export function shortDetail(tool: string, detail: string, file?: string): string
   return firstWords(detail, tool === 'run' ? COMMAND_SHORT : DETAIL_SHORT)
 }
 
+/** Commands that are a check by themselves, and what runs one by its name. */
+const CHECKS = 'vitest|jest|pytest|playwright|mocha|tsc|eslint|oxlint|biome|ruff|mypy|clippy'
+const CHECK = new RegExp(
+  String.raw`(?:^|[;&|]\s*)(?:(?:${CHECKS})(?=\s|$)|(?:npx|npm|pnpm|yarn|bun|deno|cargo|go|make|just|uv|dotnet|gradle|mvn|swift|python3?)\s[^;&|]*?(?:^|[\s:/-])(?:${CHECKS}|tests?|lint|typecheck|check)(?=[\s:]|$))`,
+  'i',
+)
+
+/** Whether a command is one that passes or fails (tests, a lint, a type check): only such a step says
+    that it passed; that a listing worked is nothing to say. */
+export const isCheck = (command: string) => CHECK.test(command.slice(0, 400))
+
 export type ReadLine = { n: string; text: string }
 
 /**

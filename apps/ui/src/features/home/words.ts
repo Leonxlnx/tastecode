@@ -28,6 +28,8 @@ export const ANSWER_WORDS = {
   allow: 'Allow',
   /** What it asks is not all there: it is read in the chat. */
   open: 'Open',
+  /** The same, where there is room to say it. */
+  chat: 'Open chat',
 } as const
 
 /** What the field a chat is renamed in says of its keys. */

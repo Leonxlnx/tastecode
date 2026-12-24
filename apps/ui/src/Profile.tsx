@@ -23,7 +23,6 @@ import type { SettingsSection } from './Settings'
 import { Tip } from './Tip'
 import { useChats } from './chat/store'
 import { projectFolders, useWorkspace } from './workspace'
-import { useBand } from './features/home/slot'
 import './styles/chat.css'
 import './styles/features/strip.css'
 
@@ -736,7 +735,6 @@ export function Profile({
   const say = (text: string) => setNotice((was) => ({ text, run: (was?.run ?? 0) + 1 }))
 
   const year = yearOf(stats?.days ?? [], today)
-  const band = useBand('profile')
 
   const take = (picked: File | undefined) => {
     if (!picked) return
@@ -764,7 +762,7 @@ export function Profile({
         <div className="yl-prof__col">
           <header className="yl-prof__head">
             <h1 className="yl-prof__title">Profile</h1>
-            <span className="yl-strip" data-band={band} aria-hidden />
+            <span className="yl-strip" data-band="page" aria-hidden />
           </header>
 
           <div className="yl-set__sheet">

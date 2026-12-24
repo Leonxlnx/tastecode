@@ -1,5 +1,6 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { staysOnThisComputerSync } from '@harness/proc/network-links'
 
 const SECRET_NAMES = new Set([
   '.npmrc',
@@ -125,6 +126,8 @@ function contained(workspace: string, relativePath: string): string {
   if (path.isAbsolute(relativePath)) throw new Error('workspace path must be relative')
   const target = path.resolve(workspace, relativePath)
   assertContained(workspace, target)
+  // Asked here, before anything looks the path up and follows its links.
+  if (!staysOnThisComputerSync(target, workspace)) throw new Error('path escapes the workspace')
   return target
 }
 

@@ -68,7 +68,8 @@ const CHAT: PageKind = {
       look: status ?? 'chat',
       icon:
         status === 'running' ? (
-          <RunningIcon />
+          // Its row in the sidebar moves, or the chat itself does.
+          <RunningIcon still />
         ) : status === 'waiting' ? (
           <WaitingIcon />
         ) : status === 'failed' ? (

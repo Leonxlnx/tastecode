@@ -87,23 +87,27 @@ export type ClientMessage =
   | { type: 'pty.resize'; id: string; cols: number; rows: number }
   | { type: 'pty.close'; id: string }
   | { type: 'git.read'; id: string; path: string }
-  | { type: 'fs.list'; id: string; path: string }
+  /** `root`, in every `fs` message that has it: the folder that is open (empty: none), which the
+      file is, or lies in. It may lie on a network share; a link in it that leads to another
+      computer is not followed. */
+  | { type: 'fs.list'; id: string; path: string; root: string }
   | { type: 'fs.files'; id: string; path: string }
   /** `since`: the `mtime` of the file the window has; the answer is `unchanged`, with no text,
       while the file still has it. */
-  | { type: 'fs.read'; id: string; path: string; since?: number }
+  | { type: 'fs.read'; id: string; path: string; root: string; since?: number }
   | {
       type: 'fs.write'
       id: string
       path: string
+      root: string
       text: string
       mtime?: number
       /** As `fs.file` gave it: the text is written back in the encoding it was read in. */
       encoding?: 'windows-1252'
     }
-  | { type: 'fs.create'; id: string; path: string; dir: boolean }
-  | { type: 'fs.rename'; id: string; from: string; to: string }
-  | { type: 'fs.copy'; id: string; from: string; to: string }
+  | { type: 'fs.create'; id: string; path: string; root: string; dir: boolean }
+  | { type: 'fs.rename'; id: string; from: string; to: string; root: string }
+  | { type: 'fs.copy'; id: string; from: string; to: string; root: string }
   | { type: 'git.status'; id: string; path: string }
   | { type: 'git.diff'; id: string; root: string; change: Change }
   | { type: 'ports.list'; id: string }

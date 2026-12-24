@@ -38,6 +38,27 @@ describe('the words that changed in a line', () => {
     ).toEqual({ old: ['it was'], now: ['we had left'] })
   })
 
+  it('marks one change once, with no crumbs of what stayed between its words', () => {
+    expect(
+      between(
+        "expect(rows).toEqual(['a', 'b']) // once",
+        "expect(rows).toHaveLength(2, 'c') // once",
+      ),
+    ).toEqual({ old: ["toEqual(['a', 'b'])"], now: ["toHaveLength(2, 'c')"] })
+  })
+
+  it('never ends inside a pair of brackets', () => {
+    expect(
+      between(
+        'const kept = await store.open(path) as Store',
+        'const kept = await cache.read(path) as Store',
+      ),
+    ).toEqual({ old: ['store.open'], now: ['cache.read'] })
+    expect(
+      between('run(first, second) // twice a day', 'run(all(first), second) // twice a day'),
+    ).toEqual({ old: [], now: ['all(first)'] })
+  })
+
   it('reads letters outside ASCII as part of their word', () => {
     expect(between('Zeige die Größe des Fensters an', 'Zeige die Höhe des Fensters an')).toEqual({
       old: ['Größe'],

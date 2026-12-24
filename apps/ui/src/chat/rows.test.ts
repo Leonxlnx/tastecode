@@ -329,19 +329,39 @@ describe('chatRowsOf', () => {
     ).toEqual(['u1', 'work[steps:1,q1,steps:1,q2,steps:3]', 'x1', 'turn1'])
   })
 
-  it('leaves a turn that stopped as it was', () => {
-    const stopped = {
-      id: 'turn1',
-      kind: 'turn',
-      state: 'stopped',
-      files: [],
-    } as unknown as ChatItem
-    expect(chatRowsOf([user('u1'), tool('t1'), text('x1', 'a'), stopped]).rows.map(name)).toEqual([
+  const ended = (over: object) =>
+    ({ id: 'turn1', kind: 'turn', files: [], ...over }) as unknown as ChatItem
+  const early = (list: ChatItem[], over: object) =>
+    chatRowsOf([...list, ended(over)]).rows.map(name)
+
+  it('folds the work of a turn that was stopped once it had its say', () => {
+    expect(early([user('u1'), tool('t1'), text('x1', 'a')], { state: 'stopped' })).toEqual([
       'u1',
+      'work[steps:1]',
+      'x1',
+      'turn1',
+    ])
+  })
+
+  it('has the line of a turn that ended early over its steps, which stay in sight', () => {
+    const list = [user('u1'), text('x0', 'On it'), tool('t1'), text('x1', 'a'), tool('t2')]
+    const open = ['u1', 'x0', 'work[]', 'steps:1', 'x1', 'steps:1', 'turn1']
+    expect(early(list, { state: 'stopped' })).toEqual(open)
+    expect(early(list, { state: 'failed' })).toEqual(open)
+    expect(early([user('u1'), tool('t1'), text('x1', 'a')], { state: 'failed' })).toEqual([
+      'u1',
+      'work[]',
       'steps:1',
       'x1',
       'turn1',
     ])
+  })
+
+  it('leaves a turn with a card of its own (the app closed, a limit) as it was', () => {
+    const list = [user('u1'), tool('t1'), text('x1', 'a')]
+    const as = ['u1', 'steps:1', 'x1', 'turn1']
+    expect(early(list, { state: 'stopped', cut: true })).toEqual(as)
+    expect(early(list, { state: 'failed', limit: true })).toEqual(as)
   })
 
   describe('a turn read from the saved chat of another app', () => {
@@ -531,11 +551,22 @@ describe('the earlier work of a turn that goes on', () => {
   it('stays folded in a turn that was cut off, and does not come back when a turn ends well', () => {
     const stopped = { id: 'e1', kind: 'turn', state: 'stopped', files: [] } as unknown as ChatItem
     const list = [...long, text('x3', 'The footer')]
-    const folded = ['u1', 'x0', 'earlier[steps:1,x1,steps:2]', 'x2', 'steps:1', 'x3', 'e1']
-    expect(view([...list, stopped]).map(name)).toEqual(folded)
-    const later = chatRowsOf([...list, stopped, user('u2'), text('x4', 'Yes')])
+    const cut = [...list, tool('t5')]
+    const folded = [
+      'u1',
+      'x0',
+      'work[]',
+      'earlier[steps:1,x1,steps:2]',
+      'x2',
+      'steps:1',
+      'x3',
+      'steps:1',
+      'e1',
+    ]
+    expect(view([...cut, stopped]).map(name)).toEqual(folded)
+    const later = chatRowsOf([...cut, stopped, user('u2'), text('x4', 'Yes')])
     expect(later.rows.map(name)).toEqual([...folded, 'u2', 'x4'])
-    expect(later.starts).toEqual([0, 7])
+    expect(later.starts).toEqual([0, 9])
 
     const done = chatRowsOf([...list, turn('e1')]).rows[2]!
     expect(name(done)).toBe('work[steps:1,x1,steps:2,x2,steps:1]')

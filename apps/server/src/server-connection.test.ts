@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
@@ -86,6 +87,10 @@ const state = vi.hoisted(() => ({
   composerDefaults: null as Record<string, unknown> | null,
   phoneAccessState: undefined as string | undefined,
   simulatorSettings: undefined as string | undefined,
+  /** Hears of a chat whose hidden turns came back. */
+  turnsReturned: (_threadId: string) => {},
+  /** In order: the start's two steps for old import rows, and the chats somebody opened. */
+  importCleanUps: [] as string[],
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
   /** Who sent each prompt, as the server told the orchestrator. */
@@ -97,6 +102,10 @@ const state = vi.hoisted(() => ({
 }))
 const temporary: string[] = []
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, stat: vi.fn(actual.stat) }
+})
 // Exercise the real listener without opening user data or starting providers.
 vi.mock('./data-location.js', () => ({ storeLocation: () => state.location }))
 vi.mock('./data-lease.js', () => ({ acquireDataLease: () => () => undefined }))
@@ -249,7 +258,17 @@ vi.mock('./store.js', () => ({
       if (state.finishDeletesError) throw state.finishDeletesError
       await state.finishDeletes
     }
+    onTurnsReturned(listener: (threadId: string) => void) {
+      state.turnsReturned = listener
+    }
+    async returnHiddenImports() {
+      state.importCleanUps.push('returned')
+    }
+    async returnHiddenImportsOf(threadId: string) {
+      state.importCleanUps.push(threadId)
+    }
     async removeReplacedImports() {
+      state.importCleanUps.push('removed')
       return 0
     }
     async cleanUpSupersededEvents() {}
@@ -635,6 +654,7 @@ afterEach(async () => {
   state.prewarmed = 0
   state.startWorkDone = 0
   state.recovered = 0
+  state.importCleanUps.length = 0
   state.historyScans.clear()
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
@@ -1786,6 +1806,68 @@ describe('attached images', () => {
       await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
     }
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    'reads an image through a link on this computer, never through one to a network place',
+    async () => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'linked-image-'))
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      try {
+        const local = path.join(directory, 'local.png')
+        await mkdir(path.join(directory, 'shots'))
+        await writeFile(path.join(directory, 'shots', 'a.png'), Buffer.from('png bytes'))
+        await symlink(path.join('shots', 'a.png'), local, 'file')
+        const file = path.join(directory, 'file.png')
+        await symlink(path.join(share, 'a.png'), file, 'file')
+        await symlink(share, path.join(directory, 'folder'), 'dir')
+        const inFolder = path.join(directory, 'folder', 'a.png')
+        const again = path.join(directory, 'again.png')
+        await symlink('file.png', again, 'file')
+        const linked = [file, inFolder, again]
+        const item = (id: string, fields: object) => ({
+          seq: 1,
+          event: {
+            type: 'item.completed',
+            item: { id, turnId: 't1', status: 'completed', createdAt: 1, ...fields },
+          },
+        })
+        const text = [local, ...linked].map((shown) => `![shot](<${shown}>)`).join('\n')
+        state.historyEvents.push(
+          item('a', { type: 'message', role: 'assistant', text }),
+          item('v', { type: 'tool_call', attachments: linked }),
+        )
+        const { port } = await listen()
+        vi.mocked(stat).mockClear()
+        expect(await read(port, { threadId: 't', path: local })).toMatchObject({
+          result: { data: Buffer.from('png bytes').toString('base64') },
+        })
+        for (const shown of linked) {
+          expect((await read(port, { threadId: 't', path: shown })).error?.message).toContain(
+            'no such image',
+          )
+        }
+        const looked = () => vi.mocked(stat).mock.calls.map(([asked]) => asked)
+        expect(looked()).toContain(local)
+        for (const shown of linked) expect(looked()).not.toContain(shown)
+
+        // What the user attached is read from wherever the user picked it.
+        state.historyEvents.push(
+          item('u', { type: 'message', role: 'user', text: 'look', attachments: [file] }),
+        )
+        vi.mocked(stat).mockImplementation(async () => {
+          throw new Error('looked there')
+        })
+        await read(port, { threadId: 't', path: file })
+        expect(looked()).toContain(file)
+      } finally {
+        vi.mocked(stat).mockReset()
+        await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+      }
+    },
+  )
 })
 
 describe('paged history requests', () => {
@@ -2319,6 +2401,41 @@ describe('background startup work', () => {
     }
     expect(state.historySources).toHaveLength(1)
     expect(state.historyLoads).toEqual(['external:codex:s'])
+  })
+
+  it('returns hidden turns before it reads saved chats and removes replaced rows', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
+    state.historyPage.mockResolvedValue({ events: [], page: { olderCursor: null, snapshotSeq: 0 } })
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      const open = { id: 'chat', method: 'thread.history', params: { threadId: 'local', page: {} } }
+      client.send(JSON.stringify(open))
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(expect.objectContaining({ id: 'chat' })),
+      )
+      // Only the chat somebody opens does not wait for the start.
+      expect(state.importCleanUps).toEqual(['local'])
+      await askForProjects(port)
+      await backgroundWork(() => expect(state.startWorkDone).toBe(1))
+      expect(state.importCleanUps).toEqual(['local', 'returned', 'removed'])
+
+      state.turnsReturned('external:codex:moved')
+      expect(state.invalidated).toEqual(['external:codex:moved'])
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({
+            channel: 'providerHistory.changed',
+            data: { threadIds: ['external:codex:moved'] },
+          }),
+        ),
+      )
+    } finally {
+      client.terminate()
+    }
   })
 
   it('never starts once the server closed', async () => {

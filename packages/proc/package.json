@@ -20,6 +20,10 @@
       "types": "./dist/cli.d.ts",
       "default": "./dist/cli.js"
     },
+    "./data-folder": {
+      "types": "./dist/data-folder.d.ts",
+      "default": "./dist/data-folder.js"
+    },
     "./git": {
       "types": "./dist/git.d.ts",
       "default": "./dist/git.js"
@@ -31,6 +35,10 @@
     "./kill": {
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"
+    },
+    "./network-links": {
+      "types": "./dist/network-links.d.ts",
+      "default": "./dist/network-links.js"
     },
     "./output": {
       "types": "./dist/output.d.ts",

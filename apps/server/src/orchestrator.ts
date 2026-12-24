@@ -22,16 +22,18 @@ import {
   type SwitchedModel,
   type TurnOptions,
 } from './runtime-loader.js'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { isChatFolder } from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import os from 'node:os'
 import path from 'node:path'
+import { checkoutsFolder, dataFolder } from '@harness/proc/data-folder'
 import {
   changedSince,
   changedSinceRestore,
+  filesRestored,
   patchSince,
   restoreSnapshot,
   takeSnapshot,
@@ -92,6 +94,7 @@ import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
+import { hasDesignBrief } from './design-brief.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread } from './store.js'
 import {
   carryUncommittedChanges,
@@ -247,7 +250,6 @@ import {
   isEmptyInboxProjection,
   type InboxProjection,
 } from './inbox-projection.js'
-import { dataFolder } from './data-location.js'
 import {
   filesLeftOut,
   limitTurnDiff,
@@ -572,7 +574,8 @@ function checkpointFolder(entry: { projectPath: string; worktreePath?: string })
  */
 function privateCheckoutPath(worktreePath: string): string {
   const root = canonicalCheckoutRoot(worktreePath)
-  const marker = statSync(path.join(root, '.git'), { throwIfNoEntry: false })
+  // The entry itself: a `.git` that is a link is no worktree's, wherever it leads.
+  const marker = lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })
   return marker?.isFile() ? root : worktreePath
 }
 
@@ -1154,9 +1157,7 @@ export class Orchestrator {
       onLog: (message) => this.#onLog(message),
     })
     this.#onDiskFull = handlers.onDiskFull ?? (() => {})
-    this.#worktreeRoot =
-      handlers.worktreeRoot ??
-      (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
+    this.#worktreeRoot = handlers.worktreeRoot ?? checkoutsFolder()
     this.#attachmentPath = handlers.attachmentPath ?? ((file) => file)
     this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
@@ -3227,6 +3228,8 @@ export class Orchestrator {
       }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
+      // The next agent is told the whole conversation, also what an earlier move hid.
+      await this.#store.returnHiddenImportsOf(threadId)
       this.#assertCheckoutWhole(stored)
       const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
       if (!stored.worktreePath) this.#assertFolderExists(workspacePath)
@@ -4824,7 +4827,7 @@ export class Orchestrator {
           throw new Error('turn cancelled during provider configuration')
         }
       }
-      const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
+      const brief = hasDesignBrief(this.#repoPath(threadId))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.
@@ -7133,6 +7136,8 @@ export class Orchestrator {
         throw new Error('no such checkpoint')
       }
 
+      // What a move hid in the chat is told by rows the restore can take out.
+      await this.#store.returnHiddenImportsOf(threadId)
       const repoPath = this.#repoPath(threadId)
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,
@@ -7157,7 +7162,9 @@ export class Orchestrator {
         this.#releaseLater(release)
         return { undo }
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
+        const files =
+          replaced.files ?? (await filesRestored(repoPath, checkpoint.commit, replaced.commit))
+        await restoreSnapshot(repoPath, replaced.commit, undefined, files)
         throw error
       }
     })
@@ -7193,21 +7200,26 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
-      const edited = undo.restored
-        ? await changedSinceRestore(repoPath, undo.restored, undo.commit, undo.files)
-        : []
+      // The files the restore put back, and no others. An undo saved by an older version does
+      // not say what was restored, so it brings the whole folder back as it did then.
+      const files =
+        undo.files ??
+        (undo.restored ? await filesRestored(repoPath, undo.restored, undo.commit) : undefined)
+      const edited =
+        undo.restored && files
+          ? await changedSinceRestore(repoPath, undo.restored, undo.commit, files)
+          : []
       if (edited.length > 0) {
         const more = edited.length > 3 ? ` and ${edited.length - 3} more` : ''
         throw new Error(
           `${edited.slice(0, 3).join(', ')}${more} changed since the restore, so nothing was undone.`,
         )
       }
-      // The files the restore put back, and no others.
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,
         repoPath,
         undo.commit,
-        undo.files,
+        files,
       )
       try {
         const release = this.checkpointRelease(threadId, [replaced.commit])

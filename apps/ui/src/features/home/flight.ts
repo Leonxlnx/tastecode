@@ -1,22 +1,28 @@
 /**
- * New chat's leaving, when a chat opens from it: its band goes up with its title and becomes the
- * top of the chat, and the others go cell by cell, in the order they are drawn with, from the chat
- * box outwards. All of it lives outside the page's own tree, so the chat opens at once and nothing
- * waits for it. (The chat box's own way there is Composer.tsx's.)
+ * New chat's leaving, when a chat opens from it, in an order that never has two pages over each
+ * other: the other bands' words go first, then those bands, cell by cell, in the order they are drawn
+ * with, from the chat box outwards, while the chosen one goes up with its title in its middle; once
+ * it stands at the top of the chat, what was said there comes up, and the band goes and leaves its
+ * line under the head. All of it lives outside the page's own tree, so the chat opens at once and
+ * nothing waits for it. (The chat box's own way there is Composer.tsx's.)
  */
 import { reducedMotion } from '../../pages/motion'
 import { ORDER } from './paint'
 import type { Rgb } from './palette'
 
-/** The bands are gone before the chat is read: their colours are full until then, never grey. */
-export const LEAVE_MS = 170
+/** The words on the bands have gone by the time the first cells of those do (home.css has it too). */
+const HUSH_MS = 60
+/** Then the bands, before the chat is read: their colours are full until then, never grey. */
+export const LEAVE_MS = 150
 /** In so many pictures. */
 export const FRAMES = 9
-/** The title and the chat box take a moment longer: they are what the eye follows. */
-export const FLIGHT_MS = 240
-/** Then the band, which is the chat's head by now, closes to a line under it, and goes. */
-const CLOSE_MS = 60
-const FADE_MS = 40
+/** The title, its band and the chat box: they are what the eye follows. */
+export const FLIGHT_MS = 210
+/** Then the band goes, and leaves its line at the foot of the chat's head (strip.css). */
+const GO_MS = 90
+/** When so little of the band is left that its title takes the chat's own ink: one step, as every
+    colour between the two would be read on neither. */
+const TURN = 0.4
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 /** How long a chat that is slow to appear is waited for before the title gives up, in frames. */
 const PATIENCE = 60
@@ -96,21 +102,41 @@ export function carryOff(section: HTMLElement, leaving: Leaving) {
   const strip = cover ? Math.ceil(height / leaving.cell) * leaving.cell * (FRAMES - 1) : 0
   const out = cover
     ? cover.animate([{ transform: 'none' }, { transform: `translateY(${-strip}px)` }], {
+        delay: HUSH_MS,
         duration: LEAVE_MS,
         easing: `steps(${FRAMES}, jump-none)`,
         fill: 'forwards',
       })
-    : stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, fill: 'forwards' })
+    : stage.animate([{ opacity: 1 }, { opacity: 0 }], {
+        delay: HUSH_MS,
+        duration: LEAVE_MS,
+        fill: 'forwards',
+      })
   const gone = () => layer.remove()
   void out.finished.then(gone, gone)
   // A window that stops drawing never ends an animation.
-  setTimeout(gone, LEAVE_MS * 5)
+  setTimeout(gone, (HUSH_MS + LEAVE_MS) * 4)
 }
 
+/** The title the chat opens with: the large one at the start of its column where that is in sight
+    (ChatName.tsx), else the one in its head. */
 const shownTitle = (root: Element) =>
-  [...root.querySelectorAll<HTMLElement>('.nd-body[data-on] .yl-thread__title')].find(
-    (one) => one.getClientRects().length > 0,
+  [
+    ...root.querySelectorAll<HTMLElement>(
+      '.nd-body[data-on] :is(.yl-thread__title, .yl-thread__big)',
+    ),
+  ].find(
+    (one) =>
+      one.getClientRects().length > 0 &&
+      one.matches(one.closest('[data-named]') ? '.yl-thread__big' : '.yl-thread__title'),
   )
+
+/** A chat's own words come a moment after its head: until then, which title it has is not known. */
+const READING = 5
+const stillReading = (title: HTMLElement) => {
+  const chat = title.closest('.yl-thread')
+  return chat !== null && !chat.querySelector('[data-turn]')
+}
 
 /** The title in the clothes of `one`, on a layer over the page, standing where `one` stands. */
 function copyOf(one: HTMLElement, text: string, rect: DOMRect, zoom: number): HTMLElement {
@@ -165,26 +191,20 @@ function bandOf(title: HTMLElement, zoom: number): HTMLElement | null {
   return copy
 }
 
-/** How much of the chat's head is left of the band when it has closed. */
-const STRIP = 6
-
 /**
- * The band goes up with its title and becomes the chat's head; there it closes to a line at the
- * head's foot. It keeps the title's pace, so its name stands on it all the way.
+ * The band goes up with its title and stands at the top of the chat, as far under the title as it is
+ * over it; there it goes. It keeps the title's pace, so its name stands in it all the way.
  */
-function carryBand(band: HTMLElement, head: DOMRect, zoom: number) {
+function carryBand(band: HTMLElement, from: number, middle: number, zoom: number) {
   const { top, height } = band.getBoundingClientRect()
-  const to = (from: number, tall: number) =>
-    `translateY(${from}px) scaleY(${(tall * zoom) / Math.max(1, height)})`
-  const over = to((head.top - top) / zoom, head.height / zoom)
-  const flat = to((head.bottom - top) / zoom - STRIP, STRIP)
-  const duration = FLIGHT_MS + CLOSE_MS + FADE_MS
+  const tall = (2 * (middle - from)) / Math.max(1, height)
+  const over = `translateY(${(from - top) / zoom}px) scaleY(${tall})`
+  const duration = FLIGHT_MS + GO_MS
   return band.animate(
     [
       { transform: 'none', opacity: 1, easing: EASE },
       { transform: over, opacity: 1, offset: FLIGHT_MS / duration },
-      { transform: flat, opacity: 1, offset: (FLIGHT_MS + CLOSE_MS) / duration },
-      { transform: flat, opacity: 0 },
+      { transform: over, opacity: 0 },
     ],
     { duration, fill: 'both' },
   )
@@ -219,41 +239,52 @@ export function flyTitle(title: HTMLElement) {
   let frames = 0
   const look = () => {
     const target = shownTitle(root)
-    if (!target) {
+    if (!target || (frames < READING && stillReading(target))) {
       if (++frames < PATIENCE) return void requestAnimationFrame(look)
       return land()
     }
     const end = target.getBoundingClientRect()
-    const scale = parseFloat(getComputedStyle(target).fontSize) / size
+    const looks = getComputedStyle(target)
+    const scale = parseFloat(looks.fontSize) / size
     // The chat's title is set in the interface's face: the copy ends as wide as that one is, if it
     // says as much.
     const [own, its] = [lettersOf(copy), lettersOf(target)]
     const same = title.dataset['lines'] !== '2' && title.dataset['cut'] === undefined
     const wide = same && own > 0 && its > 0 ? its / own : scale
     const x = (end.left - start.left) / zoom
-    // The first line's middle lands on the middle of the chat's title.
-    const y = (end.top + end.height / 2 - start.top) / zoom - (line * scale) / 2
-    const head = target.closest('.yl-thread__head')?.getBoundingClientRect()
-    const carried = band && head ? carryBand(band, head, zoom) : null
+    // The first line's middle lands on the middle of the first line there.
+    const above = parseFloat(looks.paddingTop) || 0
+    const row = (parseFloat(looks.lineHeight) || end.height - above) * zoom
+    const middle = end.top + above * zoom + row / 2
+    const y = (middle - start.top) / zoom - (line * scale) / 2
+    const head = target
+      .closest('.yl-thread')
+      ?.querySelector('.yl-thread__head')
+      ?.getBoundingClientRect()
+    const carried = band && head ? carryBand(band, head.top, middle, zoom) : null
     copy.animate(
       [{ transform: 'none' }, { transform: `translate(${x}px, ${y}px) scale(${wide}, ${scale})` }],
       { duration: FLIGHT_MS, easing: EASE, fill: 'both' },
     )
-    // It has its band's ink for as long as it stands on it, and the chat's as that closes.
-    const [ink, after] = [copy.style.color, getComputedStyle(target).color]
-    const stay = carried ? FLIGHT_MS + CLOSE_MS : FLIGHT_MS
+    // It has its band's ink for as long as it stands on it, and the chat's once that is nearly gone.
+    const [ink, after] = [copy.style.color, looks.color]
+    const stay = carried ? FLIGHT_MS + GO_MS : FLIGHT_MS
+    const turn = carried ? (FLIGHT_MS + (1 - TURN) * GO_MS) / stay : 0.5
     const turned = copy.animate(
-      carried
-        ? [{ color: ink }, { color: ink, offset: FLIGHT_MS / stay }, { color: after }]
-        : [{ color: ink }, { color: after, offset: 0.5 }, { color: after }],
+      [
+        { color: ink },
+        { color: ink, offset: turn },
+        { color: after, offset: turn },
+        { color: after },
+      ],
       { duration: stay, fill: 'both' },
     )
     target.animate([{ opacity: 0 }, { opacity: 0 }], { duration: stay })
-    // What stands beside the title comes up as the band closes; the chat itself is there from the
-    // first moment, and has its full strength as the last cells of the bands go.
-    for (const beside of target.parentElement?.children ?? []) if (beside !== target) comeUp(beside)
-    const talk = target.closest('.nd-body')?.querySelector('.yl-thread__scroll')
-    talk?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: LEAVE_MS })
+    // What stands in the head beside the title comes up with nothing over it any more; the chat's own
+    // words wait for the bands (home.css), and there it is read at once.
+    const beside = target.closest('.yl-thread')?.querySelector('.yl-thread__head') ?? null
+    for (const one of (beside ?? target.parentElement)?.children ?? [])
+      if (one !== target) comeUp(one, stay)
     const seen = () => copy.remove()
     void turned.finished.then(carried ? seen : land, land)
     if (carried) void carried.finished.then(land, land)
@@ -262,7 +293,9 @@ export function flyTitle(title: HTMLElement) {
   requestAnimationFrame(look)
 }
 
-const comeUp = (one: Element) =>
-  one.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], {
-    duration: FLIGHT_MS,
+/** How long what comes up takes to. */
+const UP_MS = 120
+const comeUp = (one: Element, after: number) =>
+  one.animate([{ opacity: 0 }, { opacity: 0, offset: after / (after + UP_MS) }, {}], {
+    duration: after + UP_MS,
   })

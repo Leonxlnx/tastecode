@@ -78,7 +78,7 @@ describe('host', () => {
     const host = await load()
     const first = port()
     host.send({ type: 'chat.watch' })
-    host.send({ type: 'fs.list', id: 'a', path: '/x' })
+    host.send({ type: 'fs.list', id: 'a', path: '/x', root: '/' })
     give(first)
     host.send({ type: 'agents.watch' })
     host.send({ type: 'pty.input', id: 't', data: 'ls' })
@@ -110,10 +110,10 @@ describe('host', () => {
     host.send({ type: 'pty.open', id: 'term-1', cols: 80, rows: 24 })
     host.send({ type: 'pty.open', id: 'term-2', cols: 80, rows: 24 })
     host.send({ type: 'pty.close', id: 'term-2' })
-    host.send({ type: 'fs.list', id: 'ask-1', path: '/a' })
-    host.send({ type: 'fs.read', id: 'ask-2', path: '/b' })
+    host.send({ type: 'fs.list', id: 'ask-1', path: '/a', root: '/' })
+    host.send({ type: 'fs.read', id: 'ask-2', path: '/b', root: '/' })
     host.send({ type: 'mcp.list', cwd: '/p' })
-    host.send({ type: 'fs.write', id: 'ask-3', path: '/c', text: 'x' })
+    host.send({ type: 'fs.write', id: 'ask-3', path: '/c', root: '/', text: 'x' })
     host.send({ type: 'sim.watch', udid: 'sim-1' })
     // One of the reads is answered before the host goes.
     first.onmessage?.({ data: { type: 'fs.entries', id: 'ask-1', path: '/a', entries: [] } })
@@ -127,7 +127,7 @@ describe('host', () => {
     // The watch and the reads still unanswered, and never the write.
     expect(second.posted).toEqual([
       { type: 'sim.watch', udid: 'sim-1' },
-      { type: 'fs.read', id: 'ask-2', path: '/b' },
+      { type: 'fs.read', id: 'ask-2', path: '/b', root: '/' },
       { type: 'mcp.list', cwd: '/p' },
     ])
   })
@@ -141,10 +141,10 @@ describe('host', () => {
     const second = port()
     give(second)
     expect(second.posted.map((message) => message.type)).toEqual(['git.status'])
-    host.send({ type: 'fs.list', id: 'ask-2', path: '/b' })
+    host.send({ type: 'fs.list', id: 'ask-2', path: '/b', root: '/' })
     const third = port()
     give(third)
-    expect(third.posted).toEqual([{ type: 'fs.list', id: 'ask-2', path: '/b' }])
+    expect(third.posted).toEqual([{ type: 'fs.list', id: 'ask-2', path: '/b', root: '/' }])
     expect(heard).toEqual([expect.objectContaining({ type: 'git.changes', git: 'failed' })])
   })
 
@@ -157,8 +157,8 @@ describe('host', () => {
     const heard: HostMessage[] = []
     host.on((message) => heard.push(message))
     host.send({ type: 'pty.open', id: 'term-1', cols: 80, rows: 24 })
-    host.send({ type: 'fs.list', id: 'ask-1', path: '/a' })
-    host.send({ type: 'fs.read', id: 'ask-2', path: '/b' })
+    host.send({ type: 'fs.list', id: 'ask-1', path: '/a', root: '/' })
+    host.send({ type: 'fs.read', id: 'ask-2', path: '/b', root: '/' })
     give()
     expect(first.closed).toBe(true)
     host.send({ type: 'git.status', id: 'ask-3', path: '/a' })
@@ -175,7 +175,7 @@ describe('host', () => {
     give(second)
     // A file's answer cannot say that it failed, so it is read now.
     expect(second.posted).toEqual([
-      { type: 'fs.read', id: 'ask-2', path: '/b' },
+      { type: 'fs.read', id: 'ask-2', path: '/b', root: '/' },
       { type: 'pty.open', id: 'term-2', cols: 80, rows: 24 },
     ])
   })

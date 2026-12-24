@@ -1,56 +1,25 @@
 /**
  * What stands beside the editor in place of the New chat page: a chat and a changed file made up to
  * look at, in the chat's own styles, so every colour of a theme can be seen without looking for a
- * chat that has them all. A switch over the page turns between them.
+ * chat that has them all. The editor turns between them (ThemeEditor.tsx).
  */
-import { useLayoutEffect, useRef } from 'react'
 import { CodeBlock } from '../../chat/CodeBlock'
-import { Segments } from '../../Settings'
 import { ChatBackdrop } from '../backdrop/home'
-import { turnToScene, useEditor, type Scene } from './editor'
+import { useEditor } from './editor'
 import '../../styles/chat.css'
 import '../../styles/panel.css'
 import '../../styles/features/themes.css'
 
-const SCENES: { id: Scene; label: string }[] = [
-  { id: 'start', label: 'New chat' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'code', label: 'Code' },
-]
-
 export default function ThemeSample() {
-  const view = useEditor()
-  const turn = useRef<HTMLDivElement>(null)
-  const scene = view?.scene
-  // The page under an example is inert, so a focus that was in it is nowhere: the switch takes it.
-  useLayoutEffect(() => {
-    if (!scene || scene === 'start') return
-    const { activeElement: active, body } = document
-    if (active && active !== body && !active.closest('[inert]')) return
-    turn.current
-      ?.querySelector<HTMLElement>('[aria-checked="true"]')
-      ?.focus({ preventScroll: true })
-  }, [scene])
-  if (!view) return null
+  const scene = useEditor()?.scene
+  if (!scene || scene === 'start') return null
   return (
-    <>
-      {view.scene !== 'start' && (
-        <div className="yl-sample" aria-label="An example">
-          <ChatBackdrop />
-          <div className="yl-sample__page" key={view.scene} inert>
-            {view.scene === 'chat' ? <Chat /> : <Code />}
-          </div>
-        </div>
-      )}
-      <div className="yl-sample__turn" ref={turn}>
-        <Segments<Scene>
-          label="Show the theme on"
-          value={view.scene}
-          onChange={(scene) => turnToScene(scene)}
-          options={SCENES}
-        />
+    <div className="yl-sample" aria-label="An example">
+      <ChatBackdrop />
+      <div className="yl-sample__page" key={scene} inert>
+        {scene === 'chat' ? <Chat /> : <Code />}
       </div>
-    </>
+    </div>
   )
 }
 

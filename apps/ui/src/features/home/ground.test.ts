@@ -47,6 +47,13 @@ describe('who leads on New chat', () => {
     expect(at({ own: true, source: 'off', look: 'quiet' })).toEqual(['off', false])
   })
 
+  it('is the bands alone on a page with no room for a theme’s picture beside the words', () => {
+    expect(at({ wallpaper: program, roomy: false })).toEqual(['bands', false])
+    expect(at({ look: 'quiet', wallpaper: program, roomy: false })).toEqual(['bands', false])
+    // The person's own goes over the whole page, however wide that is.
+    expect(at({ own: true, source: 'picture', roomy: false })).toEqual(['picture', true])
+  })
+
   it('leaves the new page to everybody who had a background before it', () => {
     expect(at({ source: 'gradient' })).toEqual(['bands', false])
     expect(at({ source: 'gradient', look: 'quiet' })).toEqual(['gradient', true])

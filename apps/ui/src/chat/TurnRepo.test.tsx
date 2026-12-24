@@ -81,7 +81,7 @@ describe('the card of changed files', () => {
     git.repo = false
     render()
     expect(git.asked).toContain('/work/chat')
-    expect(buttons()).toContain('Review changes')
+    expect(buttons()).toContain('Review')
     expect(buttons()).not.toContain('Commit')
     expect(buttons()).not.toContain('Create PR')
   })

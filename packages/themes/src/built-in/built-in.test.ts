@@ -1,7 +1,7 @@
 import { THEME_LOOKS, ThemeSchema } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { contrast, over, parseColour, toLch, type Rgb } from '../color.js'
-import { BODY, deriveTheme, OFF, SEEN } from '../derive.js'
+import { BODY, deriveTheme, OFF, QUIET, SEEN } from '../derive.js'
 import { COLOUR_NAMES, kindOf, type ColourName } from '../names.js'
 import { BUILT_IN_THEME_IDS, builtInTheme, builtInThemes, isBuiltInTheme } from './index.js'
 
@@ -71,6 +71,16 @@ describe.each(
       expect(contrast(at(mark), fill), mark).toBeGreaterThanOrEqual(BODY)
       for (const name of COLOUR_NAMES.filter((one) => kindOf(one) === 'code'))
         expect(contrast(at(name), fill), `${name} on ${mark}`).toBeGreaterThanOrEqual(BODY)
+    }
+  })
+
+  it('has its terminal on the panel’s own colour, with all of its colours to be read there', () => {
+    expect(colours.terminal).toBe(colours.base)
+    for (const name of COLOUR_NAMES.filter((one) => /^terminal-(?!selection|cursor)/.test(one))) {
+      // Black is a ground on a dark look, and the greys are quiet words.
+      if (name === 'terminal-black' && look === 'dark') continue
+      const least = kindOf(name) === 'terminal-quiet' ? QUIET : BODY
+      expect(contrast(at(name), at('terminal')), name).toBeGreaterThanOrEqual(least)
     }
   })
 

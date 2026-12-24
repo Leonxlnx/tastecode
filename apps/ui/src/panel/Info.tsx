@@ -61,7 +61,7 @@ function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }
     return (
       <>
         <WaitingIcon />
-        Waiting for you
+        Needs you
       </>
     )
   if (chat.state === 'failed')

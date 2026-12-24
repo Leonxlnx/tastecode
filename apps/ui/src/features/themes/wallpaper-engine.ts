@@ -24,6 +24,8 @@ export type WallpaperScene = {
   shade?: number | undefined
   /** 0 to 1 from the bottom left; null while it is away. */
   pointer: readonly [number, number] | null
+  /** How fast its time goes, 1 by itself. */
+  pace?: number | undefined
 }
 
 export type WallpaperStart = {
@@ -385,7 +387,8 @@ export class WallpaperEngine {
       }
       this.#due = false
       const now = performance.now()
-      if (moving && before) this.#clock += Math.min(100, now - before) / 1000
+      if (moving && before)
+        this.#clock += (Math.min(100, now - before) / 1000) * (this.#scene.pace ?? 1)
       before = now
       this.#aim(moving)
       const { width, height, density } = this.#scene

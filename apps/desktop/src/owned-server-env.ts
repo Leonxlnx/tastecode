@@ -63,14 +63,27 @@ export function withDefaultSkills(
 
 export type BuildEdition = 'release' | 'dev'
 
+/** What a build script writes into the packaged package.json, still to be checked. */
+export type PackagedManifest = { tastecodeEdition?: unknown; tastecodeTestBuild?: unknown }
+
 /**
  * Which providers a packaged build offers, from the `tastecodeEdition` field
  * electron-builder writes into the packaged package.json. Only the dev scripts
  * set it, so a package built any other way, or with a value we do not know,
  * is a release build.
  */
-export function packagedEdition(packageJson: { tastecodeEdition?: unknown }): BuildEdition {
+export function packagedEdition(packageJson: PackagedManifest): BuildEdition {
   return packageJson.tastecodeEdition === 'dev' ? 'dev' : 'release'
+}
+
+/**
+ * Whether this is the team's test build of one commit ("Test builds" in docs/RELEASING.md):
+ * tools/scripts/test-build.js writes that commit into the packaged package.json. Such a build
+ * never looks for updates, because whatever a feed offers is not the commit under test. Any
+ * value counts, so a damaged one cannot turn the updater on.
+ */
+export function packagedTestBuild(packageJson: PackagedManifest): boolean {
+  return packageJson.tastecodeTestBuild !== undefined
 }
 
 /**

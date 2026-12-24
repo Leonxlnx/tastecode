@@ -1,6 +1,8 @@
 import { Pace, STEP_MS } from './clean-up-steps.js'
 import { DELETE_RUNS_OF_EVENTS } from './history-order.js'
 import { HISTORY_STATE_EVENT_TYPES } from './history-tail.js'
+import { MovedImports } from './moved-imports.js'
+import { ReplacedImports } from './replaced-imports.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 import { SupersededEvents } from './superseded-events.js'
 import { ThreadDeletes } from './thread-deletes.js'
@@ -14,24 +16,50 @@ const QUEUED_TURN_LOG_BATCH = 10_000
 
 /**
  * The rows of deleted chats; entries of imported chats that a later read replaced; turn patches
- * a newer one repeats; and a log of queue changes that nothing ever read.
+ * a newer one repeats; and a log of queue changes that nothing ever read. `hiddenImports`
+ * removes nothing: it gives chats back what the move to another session hid, and only then
+ * can the replaced entries be told from that.
  */
-export type CleanUpName = 'deletedChats' | 'replacedImports' | 'supersededEvents' | 'queuedTurnLog'
+export type CleanUpName =
+  'deletedChats' | 'hiddenImports' | 'replacedImports' | 'supersededEvents' | 'queuedTurnLog'
 /** How much a step removed, in rows or chats, and whether there is more to do. */
-export type CleanUpStep = { removed: number; more: boolean }
+export type CleanUpStep = {
+  removed: number
+  more: boolean
+  /** Chats whose search for hidden turns ended, and whether some came back or it failed. */
+  searched?: Array<{ threadId: string; returned?: boolean; failure?: string }>
+}
 
-/** Remove imported events, given as a JSON array of sequences, with everything built from them. */
-export const DELETE_IMPORTED_EVENTS = [
-  'DELETE FROM session_search WHERE rowid IN (SELECT value FROM json_each(?))',
+const HIDDEN_IMPORT = 'SELECT 1 FROM provider_history_events WHERE active = 0'
+
+const NAMED = '(SELECT value FROM json_each(?))'
+
+/** What is built from imported events, given as a JSON array of sequences, and outlives them. */
+const FORGET_IMPORTED_EVENTS = [
+  `DELETE FROM session_search WHERE rowid IN ${NAMED}`,
   // With the types the whole key is known. By chat and sequence alone, each removed row read
   // every state row of its chat.
   `DELETE FROM history_state_events WHERE (thread_id, type, seq) IN
      (SELECT thread_id, type.value, seq
       FROM events, json_each('${JSON.stringify([...HISTORY_STATE_EVENT_TYPES])}') type
-      WHERE seq IN (SELECT value FROM json_each(?)))`,
+      WHERE seq IN ${NAMED})`,
   DELETE_RUNS_OF_EVENTS,
-  'DELETE FROM events WHERE seq IN (SELECT value FROM json_each(?))',
-] as const
+]
+
+/** Remove imported events, given as a JSON array of sequences, with everything built from them. */
+export const DELETE_IMPORTED_EVENTS = [
+  ...FORGET_IMPORTED_EVENTS,
+  `DELETE FROM events WHERE seq IN ${NAMED}`,
+]
+
+/** The same for events that stay stored, but that the chat no longer shows. */
+export const HIDE_IMPORTED_EVENTS = [
+  ...FORGET_IMPORTED_EVENTS,
+  ...['usage_events', 'inbox_events', 'user_submission_items', 'turn_diff_events'].map(
+    (table) => `DELETE FROM ${table} WHERE event_seq IN ${NAMED}`,
+  ),
+  `UPDATE provider_history_events SET active = 0 WHERE event_seq IN ${NAMED}`,
+]
 
 /**
  * The clean-ups that remove what is no longer needed: gigabytes, on some computers. Each step is
@@ -43,15 +71,14 @@ export class CleanUps {
   #db: DatabaseSync
   #deletes: ThreadDeletes
   #superseded: SupersededEvents
-  #replaced: StatementSync
+  #movedImports: MovedImports | undefined
+  #replaced: ReplacedImports
   #deleteImported: StatementSync[]
   #deleteQueueLog: StatementSync
   #length: StatementSync
   #readsAhead: boolean
   #replacedPace = new Pace(READ_AHEAD_ROWS)
   #queueLogPace = new Pace(QUEUED_TURN_LOG_BATCH)
-  /** The last replaced entry removed, so that one that will not go is not tried for ever. */
-  #replacedThrough = 0
   /** The events read last. */
   #read = new Set<number>()
 
@@ -64,10 +91,7 @@ export class CleanUps {
     this.#deletes = options.deletes ?? new ThreadDeletes(db)
     this.#readsAhead = options.readsAhead ?? false
     this.#superseded = new SupersededEvents(db)
-    this.#replaced = db.prepare(
-      `SELECT event_seq FROM provider_history_events
-       WHERE active = 0 AND event_seq > ? ORDER BY event_seq LIMIT ?`,
-    )
+    this.#replaced = new ReplacedImports(db)
     this.#deleteImported = DELETE_IMPORTED_EVENTS.map((statement) => db.prepare(statement))
     this.#deleteQueueLog = db.prepare(
       `DELETE FROM queued_turn_events WHERE seq IN
@@ -77,20 +101,31 @@ export class CleanUps {
     this.#length = db.prepare('SELECT length(payload) AS length FROM events WHERE seq = ?')
   }
 
-  /** Whether there may be something to do, at the cost of a look-up. */
-  needed(name: CleanUpName): boolean {
+  /** Whether there may be something to do, at the cost of a look-up. `chat`: see `step`. */
+  needed(name: CleanUpName, chat?: string): boolean {
     if (name === 'deletedChats') return this.#deletes.hasWork()
+    if (name === 'hiddenImports') return this.#moved().needed(chat)
     if (name === 'supersededEvents') return this.#superseded.cleanUpNeeded()
-    if (name === 'replacedImports') return this.#nextReplaced(1).length > 0
-    return this.#db.prepare('SELECT 1 FROM queued_turn_events LIMIT 1').get() !== undefined
+    // Rows that stay, because nothing tells what they are, are for the thread to pass over.
+    const any = name === 'replacedImports' ? HIDDEN_IMPORT : 'SELECT 1 FROM queued_turn_events'
+    return this.#db.prepare(`${any} LIMIT 1`).get() !== undefined
   }
 
-  step(name: CleanUpName): CleanUpStep {
+  /** `chat`: the only one whose hidden turns to look for. */
+  step(name: CleanUpName, chat?: string): CleanUpStep {
     if (name === 'deletedChats') return this.#removeDeleted()
+    if (name === 'hiddenImports') return this.#moved().step(chat)
     if (name === 'replacedImports') return this.#removeReplaced()
     if (name === 'queuedTurnLog') return this.#removeQueueLog()
     if (this.#readsAhead) this.#readAhead(this.#superseded.upcoming())
     return { removed: 0, more: this.#superseded.cleanUpSlice() }
+  }
+
+  #moved(): MovedImports {
+    this.#movedImports ??= new MovedImports(this.#db, (seqs) =>
+      this.#readsAhead ? this.#readAhead(seqs) : seqs.length,
+    )
+    return this.#movedImports
   }
 
   #removeDeleted(): CleanUpStep {
@@ -102,22 +137,26 @@ export class CleanUps {
 
   /**
    * Builds before 0.6.4 kept every imported entry that a later read replaced, marked inactive.
-   * One Codex chat that was read twenty times held 2.4 GB of them.
+   * One Codex chat that was read twenty times held 2.4 GB of them. What may be more than
+   * replaced is marked the same way and stays, see `ReplacedImports`.
    */
   #removeReplaced(): CleanUpStep {
-    const next = this.#nextReplaced(READ_AHEAD_ROWS)
+    const { seqs: next, more } = this.#replaced.next(READ_AHEAD_ROWS)
+    if (next.length === 0) return { removed: 0, more }
     const ready = this.#readsAhead ? this.#readAhead(next) : next.length
-    if (ready === 0) return { removed: 0, more: false }
     let removed = 0
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       const began = performance.now()
-      for (let at = began; removed < ready && at - began < STEP_MS;) {
-        const seqs = this.#nextReplaced(Math.min(this.#replacedPace.rows, ready - removed))
-        if (seqs.length === 0) break
-        for (const statement of this.#deleteImported) statement.run(JSON.stringify(seqs))
-        this.#replacedThrough = seqs.at(-1)!
+      for (let at = began, tried = 0; tried < ready && at - began < STEP_MS;) {
+        const count = Math.min(this.#replacedPace.rows, ready - tried)
+        const seqs = this.#replaced.take(count)
+        if (seqs.length > 0)
+          for (const statement of this.#deleteImported) statement.run(JSON.stringify(seqs))
         removed += seqs.length
+        tried += count
+        // Something changed the chat, which is looked through again.
+        if (seqs.length < count) break
         this.#replacedPace.took(performance.now() - at)
         at = performance.now()
       }
@@ -127,12 +166,6 @@ export class CleanUps {
       throw error
     }
     return { removed, more: true }
-  }
-
-  #nextReplaced(limit: number): number[] {
-    return this.#replaced
-      .all(this.#replacedThrough, limit)
-      .map((row) => Number((row as { event_seq: number | bigint }).event_seq))
   }
 
   /** Older builds appended every queue change to a log, which nothing ever read. */

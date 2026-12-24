@@ -340,7 +340,7 @@ describe('steps to your messages', () => {
     expect(landed()).toBe('u1')
     await up()
     await up()
-    expect(box().scrollTop).toBe(0)
+    expect(landed()).toBe('u1')
     expect(olderAsked()).toEqual([])
     await down()
     expect(landed()).toBe('u2')

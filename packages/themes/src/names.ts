@@ -89,7 +89,7 @@ export const COLOURS = {
   'code-punctuation': ['code-quiet', 'Brackets and operators.'],
   'code-comment': ['code', 'Comments.'],
   // The terminal.
-  terminal: ['surface', 'The terminal’s ground.'],
+  terminal: ['surface', 'The terminal’s ground; by itself the panel’s.'],
   'terminal-text': ['terminal', 'Its words.'],
   'terminal-cursor': ['terminal-quiet', 'Its cursor.'],
   'terminal-selection': ['free', 'Selected text in it.'],

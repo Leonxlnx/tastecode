@@ -9,7 +9,15 @@ import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from '../../icons'
 import { Heading, Segments } from '../../Settings'
 import { setThemeChoice, shownLook, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
-import { editable, editorResumed, editorView, editTheme, leaveEditor, makeOwnTheme } from './editor'
+import {
+  editable,
+  editorResumed,
+  editorView,
+  editTheme,
+  leaveEditor,
+  makeOwnTheme,
+  useComingBack,
+} from './editor'
 import {
   chooseTheme,
   isBuiltInTheme,
@@ -33,6 +41,7 @@ export function Gallery() {
   const selection = useThemeSelection()
   const shown = useShownLook()
   const current = useCurrentTheme()
+  const comingBack = useComingBack()
   const [failed, setFailed] = useState<string>()
   const [busy, setBusy] = useState(false)
 
@@ -141,24 +150,33 @@ export function Gallery() {
           />
         </span>
       </Heading>
+      {comingBack !== undefined && (
+        <p className="yl-themes__note" role="status">
+          {`Your unsaved changes to “${comingBack}” come back as soon as the app has finished starting.`}
+        </p>
+      )}
       {failed && (
         <p className="yl-themes__note" role="alert">
           {failed}
         </p>
       )}
-      {own.length > 0 && (
-        <>
-          <h3 className="yl-themes__title">Yours</h3>
-          {group('Your themes', own)}
-          <h3 className="yl-themes__title">Included</h3>
-        </>
-      )}
-      {group('Included themes', shipped)}
-      {turns && (
-        <p className="yl-themes__note">
-          {`${nameOf(selection.dark)} while the system is dark, ${nameOf(selection.light)} while it is light.`}
-        </p>
-      )}
+      <div className="yl-set__sheet">
+        <div className="yl-set__card yl-themes__card">
+          {own.length > 0 && (
+            <>
+              <h3 className="yl-themes__title">Yours</h3>
+              {group('Your themes', own)}
+              <h3 className="yl-themes__title">Included</h3>
+            </>
+          )}
+          {group('Included themes', shipped)}
+          {turns && (
+            <p className="yl-themes__note">
+              {`${nameOf(selection.dark)} while the system is dark, ${nameOf(selection.light)} while it is light.`}
+            </p>
+          )}
+        </div>
+      </div>
     </>
   )
 }

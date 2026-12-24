@@ -10,6 +10,7 @@ import { NewProjectIcon, PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
 import { useChats } from './chat/store'
 import { WaitingIcon } from './icons'
+import { usePullRequestNeeds } from './features/commit/needs'
 import { WAITING_WORDS, waitingCount } from './features/waiting/items'
 
 type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }> }
@@ -75,7 +76,11 @@ export function ModuleNav({
   onSelect: (id: string) => void
 }) {
   const [order, setOrder] = useState(loadOrder)
-  const waiting = waitingCount(useChats())
+  // How much of a row's page needs you, said on the row.
+  const needs: Record<string, number> = {
+    waiting: waitingCount(useChats()),
+    'pull-requests': usePullRequestNeeds(),
+  }
   const [drag, setDrag] = useState<Drag | null>(null)
   const card = useRef<HTMLSpanElement>(null)
   const placedOrder = useRef(order)
@@ -189,7 +194,7 @@ export function ModuleNav({
               <Icon />
               <span className="nd-nav__label">{label}</span>
             </span>
-            {id === 'waiting' && waiting > 0 && <span className="nd-nav__count">{waiting}</span>}
+            {!!needs[id] && <span className="nd-nav__count">{needs[id]}</span>}
           </button>
         )
       })}

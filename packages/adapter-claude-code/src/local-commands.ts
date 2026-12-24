@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { ProviderCommand } from '@harness/contracts'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 
 /**
  * The skills and custom commands Claude Code reads from files, listed without
@@ -33,8 +34,8 @@ export async function listClaudeLocalCommands(
     environment.CLAUDE_CONFIG_DIR?.trim() || path.join(options.home ?? os.homedir(), '.claude')
   const project = path.join(projectPath, '.claude')
   const found: ProviderCommand[][] = await Promise.all([
-    readSkills(path.join(project, 'skills')),
-    readCommands(path.join(project, 'commands')),
+    readSkills(path.join(project, 'skills'), '', projectPath),
+    readCommands(path.join(project, 'commands'), '', projectPath),
     readSkills(path.join(config, 'skills')),
     readCommands(path.join(config, 'commands')),
     readPlugins(config),
@@ -46,11 +47,16 @@ export async function listClaudeLocalCommands(
   return [...commands.values()]
 }
 
-async function readSkills(folder: string, prefix = ''): Promise<ProviderCommand[]> {
+/** `project`: the opened folder these come with (see `followed`). */
+async function readSkills(
+  folder: string,
+  prefix = '',
+  project?: string,
+): Promise<ProviderCommand[]> {
   const skills = await Promise.all(
-    (await entries(folder)).map(async (entry) => {
+    (await entries(folder, project)).map(async (entry) => {
       if (!entry.isDirectory()) return undefined
-      const markdown = await text(path.join(folder, entry.name, 'SKILL.md'))
+      const markdown = await text(path.join(folder, entry.name, 'SKILL.md'), project)
       if (markdown === undefined) return undefined
       const fields = frontmatter(markdown)
       if (fields.userInvocable?.toLowerCase() === 'false') return undefined
@@ -64,13 +70,17 @@ async function readSkills(folder: string, prefix = ''): Promise<ProviderCommand[
 }
 
 /** Each `*.md` directly in the folder runs as `/<file name>`. */
-async function readCommands(folder: string, prefix = ''): Promise<ProviderCommand[]> {
+async function readCommands(
+  folder: string,
+  prefix = '',
+  project?: string,
+): Promise<ProviderCommand[]> {
   const commands = await Promise.all(
-    (await entries(folder)).map(async (entry) => {
+    (await entries(folder, project)).map(async (entry) => {
       if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) return undefined
       const base = entry.name.slice(0, -'.md'.length)
       if (!NAME.test(base)) return undefined
-      const markdown = await text(path.join(folder, entry.name))
+      const markdown = await text(path.join(folder, entry.name), project)
       if (markdown === undefined) return undefined
       return command(
         `${prefix}${base}`,
@@ -187,19 +197,29 @@ function firstLine(markdown: string): string {
   return ''
 }
 
-async function entries(folder: string): Promise<Dirent[]> {
+/**
+ * A link that came with a project is only followed to a place on this computer; how the user's
+ * own config folder is reached is the user's choice.
+ */
+async function followed(location: string, project: string | undefined): Promise<string> {
+  if (project !== undefined && !(await staysOnThisComputer(location, project)))
+    throw new Error('Network file paths are not allowed')
+  return location
+}
+
+async function entries(folder: string, project?: string): Promise<Dirent[]> {
   try {
-    const found = await readdir(folder, { withFileTypes: true })
+    const found = await readdir(await followed(folder, project), { withFileTypes: true })
     return found.sort((left, right) => left.name.localeCompare(right.name))
   } catch {
     return []
   }
 }
 
-async function text(file: string): Promise<string | undefined> {
+async function text(file: string, project?: string): Promise<string | undefined> {
   try {
     // A byte order mark would hide the frontmatter, and JSON.parse rejects it.
-    return (await readFile(file, 'utf8')).replace(/^\uFEFF/, '')
+    return (await readFile(await followed(file, project), 'utf8')).replace(/^\uFEFF/, '')
   } catch {
     return undefined
   }

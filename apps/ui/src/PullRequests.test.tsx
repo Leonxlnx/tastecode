@@ -89,11 +89,12 @@ const key = async (name: string) => {
   })
   await settle(50)
 }
-/** The rows under a group's name. */
+/** What stands under a group's name: its rows, and the first review's band. */
 const under = (name: string) =>
   [...place.querySelectorAll('.yl-prs__group')]
     .filter((group) => group.querySelector('.yl-cgroup__name')?.textContent === name)
-    .flatMap((group) => [...group.querySelectorAll('.yl-pr__title')].map((row) => row.textContent))
+    .flatMap((group) => [...group.querySelectorAll('.yl-pr__title, .yl-prlead__title')])
+    .map((title) => title.textContent)
 const row = (pr: FakePr) => $(`[data-url="${urlOf(pr)}"]`)
 const openRow = async (pr: FakePr) => {
   await click(row(pr))

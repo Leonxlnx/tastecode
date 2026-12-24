@@ -995,66 +995,78 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-:where(.nd)
-  :where(
-    .nd-nav__item,
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-cproj,
-    .yl-crow,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part,
-    .yl-chat__model .nd-effort-trigger,
-    .yl-chat__chip,
-    .yl-mp__pin,
-    .yl-tool,
-    .yl-textbtn,
-    .yl-chip,
-    .yl-row,
-    .yl-more,
-    .yl-launch__row,
-    .yl-hist,
-    .yl-starter,
-    .yl-task__row,
-    .yl-status__item,
-    .yl-view__action:not([data-ink]),
-    .yl-sim__answer,
-    .yl-ptab__close,
-    .yl-term-tab__close,
-    .yl-hist__delete,
-    .yl-task__stop,
-    .yl-off__device,
-    .yl-set__row,
-    .yl-set__btn:not([data-ink]),
-    .yl-set__add,
-    .yl-set__toggle,
-    .yl-agents__go[data-quiet],
-    .yl-hov
-  ) {
+/* One class to a :where(), so the browser looks each rule up by it. With a list in it,
+   `:where(.nd) :where(.a, .b)`, it can't: every element was tried against every one of these rules,
+   an eighth of the time a long chat's rows took to style (style-cost.css.test.ts). */
+:where(.nd) :where(.nd-nav__item),
+:where(.nd) :where(.nd-workspace),
+:where(.nd) :where(.yl-chats__organize),
+:where(.nd) :where(.yl-cproj),
+:where(.nd) :where(.yl-crow),
+:where(.nd) :where(.yl-crow__act),
+:where(.nd) :where(.yl-chat__btn),
+:where(.nd) :where(.yl-chat__part),
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger),
+:where(.nd) :where(.yl-chat__chip),
+:where(.nd) :where(.yl-mp__pin),
+:where(.nd) :where(.yl-tool),
+:where(.nd) :where(.yl-textbtn),
+:where(.nd) :where(.yl-chip),
+:where(.nd) :where(.yl-row),
+:where(.nd) :where(.yl-more),
+:where(.nd) :where(.yl-launch__row),
+:where(.nd) :where(.yl-hist),
+:where(.nd) :where(.yl-starter),
+:where(.nd) :where(.yl-task__row),
+:where(.nd) :where(.yl-status__item),
+:where(.nd) :where(.yl-view__action:not([data-ink])),
+:where(.nd) :where(.yl-sim__answer),
+:where(.nd) :where(.yl-ptab__close),
+:where(.nd) :where(.yl-term-tab__close),
+:where(.nd) :where(.yl-hist__delete),
+:where(.nd) :where(.yl-task__stop),
+:where(.nd) :where(.yl-off__device),
+:where(.nd) :where(.yl-set__row),
+:where(.nd) :where(.yl-set__btn:not([data-ink])),
+:where(.nd) :where(.yl-set__add),
+:where(.nd) :where(.yl-set__toggle),
+:where(.nd) :where(.yl-agents__go[data-quiet]),
+:where(.nd) :where(.yl-hov) {
   --yl-hover: var(--yl-menu-hover);
   --yl-hover-from: 0.9;
   position: relative;
   isolation: isolate;
 }
 
-:where(.nd) :where(.nd-nav__item, .nd-workspace, .yl-chats__organize, .yl-cproj, .yl-crow) {
+:where(.nd) :where(.nd-nav__item),
+:where(.nd) :where(.nd-workspace),
+:where(.nd) :where(.yl-chats__organize),
+:where(.nd) :where(.yl-cproj),
+:where(.nd) :where(.yl-crow) {
   --yl-hover: var(--nd-row-hover);
 }
 
-:where(.nd) :where(.yl-crow__act, .yl-mp__pin, .yl-term-tab__close, .yl-task__stop) {
+:where(.nd) :where(.yl-crow__act),
+:where(.nd) :where(.yl-mp__pin),
+:where(.nd) :where(.yl-term-tab__close),
+:where(.nd) :where(.yl-task__stop) {
   --yl-hover: rgb(var(--yl-fg) / 6%);
 }
 
-:where(.nd) :where(.yl-set__add, .yl-set__btn:not([data-ink]), .yl-agents__go[data-quiet]) {
+:where(.nd) :where(.yl-set__add),
+:where(.nd) :where(.yl-set__btn:not([data-ink])),
+:where(.nd) :where(.yl-agents__go[data-quiet]) {
   --yl-hover: rgb(var(--yl-fg) / 5%);
 }
 
-:where(.nd) :where(.yl-ptab__close, .yl-hist__delete) {
+:where(.nd) :where(.yl-ptab__close),
+:where(.nd) :where(.yl-hist__delete) {
   --yl-hover: rgb(var(--yl-fg) / 7%);
 }
 
-:where(.nd) :where(.yl-chat__btn, .yl-chat__part, .yl-chat__model .nd-effort-trigger) {
+:where(.nd) :where(.yl-chat__btn),
+:where(.nd) :where(.yl-chat__part),
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger) {
   --yl-hover: var(--yl-chat-hover);
 }
 
@@ -1062,58 +1074,68 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-hover: var(--yl-chat-tray-hover);
 }
 
-:where(.nd) :where(.nd-nav__item, .yl-cproj, .yl-crow, .yl-chats__organize) {
+:where(.nd) :where(.nd-nav__item),
+:where(.nd) :where(.yl-cproj),
+:where(.nd) :where(.yl-crow),
+:where(.nd) :where(.yl-chats__organize) {
   --yl-hover-from: 0.93 0.9;
 }
 
-:where(.nd) :where(.yl-row, .yl-more, .yl-launch__row, .yl-hist, .yl-starter, .yl-task__row) {
+:where(.nd) :where(.yl-row),
+:where(.nd) :where(.yl-more),
+:where(.nd) :where(.yl-launch__row),
+:where(.nd) :where(.yl-hist),
+:where(.nd) :where(.yl-starter),
+:where(.nd) :where(.yl-task__row) {
   --yl-hover-from: 0.965 0.9;
 }
 
-:where(.nd) :where(.yl-tl__row, .yl-files__row, .yl-q__opt, .yl-plan__head) {
+:where(.nd) :where(.yl-tl__row),
+:where(.nd) :where(.yl-files__row),
+:where(.nd) :where(.yl-q__opt),
+:where(.nd) :where(.yl-plan__head) {
   --yl-hover-from: 0.985 0.9;
 }
 
-:where(.nd) :where(.yl-set__row, .yl-set__add, .yl-set__toggle) {
+:where(.nd) :where(.yl-set__row),
+:where(.nd) :where(.yl-set__add),
+:where(.nd) :where(.yl-set__toggle) {
   --yl-hover-from: 0.98 0.9;
 }
 
-:where(.nd)
-  :where(
-    .nd-nav__item,
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-cproj,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part,
-    .yl-chat__model .nd-effort-trigger,
-    .yl-chat__chip,
-    .yl-mp__pin,
-    .yl-tool,
-    .yl-textbtn,
-    .yl-chip,
-    .yl-row,
-    .yl-more,
-    .yl-launch__row,
-    .yl-hist,
-    .yl-starter,
-    .yl-task__row,
-    .yl-status__item,
-    .yl-view__action:not([data-ink]),
-    .yl-sim__answer,
-    .yl-ptab__close,
-    .yl-term-tab__close,
-    .yl-hist__delete,
-    .yl-task__stop,
-    .yl-off__device,
-    .yl-set__row,
-    .yl-set__btn:not([data-ink]),
-    .yl-set__add,
-    .yl-set__toggle,
-    .yl-agents__go[data-quiet],
-    .yl-hov
-  )::before,
+:where(.nd) :where(.nd-nav__item)::before,
+:where(.nd) :where(.nd-workspace)::before,
+:where(.nd) :where(.yl-chats__organize)::before,
+:where(.nd) :where(.yl-cproj)::before,
+:where(.nd) :where(.yl-crow__act)::before,
+:where(.nd) :where(.yl-chat__btn)::before,
+:where(.nd) :where(.yl-chat__part)::before,
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger)::before,
+:where(.nd) :where(.yl-chat__chip)::before,
+:where(.nd) :where(.yl-mp__pin)::before,
+:where(.nd) :where(.yl-tool)::before,
+:where(.nd) :where(.yl-textbtn)::before,
+:where(.nd) :where(.yl-chip)::before,
+:where(.nd) :where(.yl-row)::before,
+:where(.nd) :where(.yl-more)::before,
+:where(.nd) :where(.yl-launch__row)::before,
+:where(.nd) :where(.yl-hist)::before,
+:where(.nd) :where(.yl-starter)::before,
+:where(.nd) :where(.yl-task__row)::before,
+:where(.nd) :where(.yl-status__item)::before,
+:where(.nd) :where(.yl-view__action:not([data-ink]))::before,
+:where(.nd) :where(.yl-sim__answer)::before,
+:where(.nd) :where(.yl-ptab__close)::before,
+:where(.nd) :where(.yl-term-tab__close)::before,
+:where(.nd) :where(.yl-hist__delete)::before,
+:where(.nd) :where(.yl-task__stop)::before,
+:where(.nd) :where(.yl-off__device)::before,
+:where(.nd) :where(.yl-set__row)::before,
+:where(.nd) :where(.yl-set__btn:not([data-ink]))::before,
+:where(.nd) :where(.yl-set__add)::before,
+:where(.nd) :where(.yl-set__toggle)::before,
+:where(.nd) :where(.yl-agents__go[data-quiet])::before,
+:where(.nd) :where(.yl-hov)::before,
 :where(.nd) :where(.yl-crow)::after {
   content: '';
   position: absolute;
@@ -1130,57 +1152,54 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 280ms var(--nd-glide);
 }
 
-:where(.nd)
-  :where(
-    .nd-nav__item:not([aria-current='page']),
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-cproj,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part,
-    .yl-chat__model .nd-effort-trigger,
-    .yl-chat__chip,
-    .yl-mp__pin,
-    .yl-tool:not(:disabled),
-    .yl-textbtn,
-    .yl-chip,
-    .yl-row,
-    .yl-more,
-    .yl-launch__row,
-    .yl-hist,
-    .yl-starter,
-    .yl-task__row,
-    .yl-status__item,
-    .yl-view__action:not([data-ink]),
-    .yl-sim__answer:not(:disabled),
-    .yl-ptab__close,
-    .yl-term-tab__close,
-    .yl-hist__delete,
-    .yl-task__stop,
-    .yl-off__device,
-    .yl-set__row,
-    .yl-set__btn:not([data-ink]),
-    .yl-set__add,
-    .yl-set__toggle,
-    .yl-agents__go[data-quiet],
-    .yl-hov:not(:disabled)
-  ):hover::before,
-:where(.nd)
-  :where(
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part--model,
-    .yl-chat__chip,
-    .yl-chip,
-    .yl-status__item,
-    .yl-off__device
-  )[aria-expanded='true']::before,
-:where(.nd) :where(.yl-hist:focus-within, .yl-status__item:focus-visible)::before,
+:where(.nd) :where(.nd-nav__item:not([aria-current='page'])):hover::before,
+:where(.nd) :where(.nd-workspace):hover::before,
+:where(.nd) :where(.yl-chats__organize):hover::before,
+:where(.nd) :where(.yl-cproj):hover::before,
+:where(.nd) :where(.yl-crow__act):hover::before,
+:where(.nd) :where(.yl-chat__btn):hover::before,
+:where(.nd) :where(.yl-chat__part):hover::before,
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger):hover::before,
+:where(.nd) :where(.yl-chat__chip):hover::before,
+:where(.nd) :where(.yl-mp__pin):hover::before,
+:where(.nd) :where(.yl-tool:not(:disabled)):hover::before,
+:where(.nd) :where(.yl-textbtn):hover::before,
+:where(.nd) :where(.yl-chip):hover::before,
+:where(.nd) :where(.yl-row):hover::before,
+:where(.nd) :where(.yl-more):hover::before,
+:where(.nd) :where(.yl-launch__row):hover::before,
+:where(.nd) :where(.yl-hist):hover::before,
+:where(.nd) :where(.yl-starter):hover::before,
+:where(.nd) :where(.yl-task__row):hover::before,
+:where(.nd) :where(.yl-status__item):hover::before,
+:where(.nd) :where(.yl-view__action:not([data-ink])):hover::before,
+:where(.nd) :where(.yl-sim__answer:not(:disabled)):hover::before,
+:where(.nd) :where(.yl-ptab__close):hover::before,
+:where(.nd) :where(.yl-term-tab__close):hover::before,
+:where(.nd) :where(.yl-hist__delete):hover::before,
+:where(.nd) :where(.yl-task__stop):hover::before,
+:where(.nd) :where(.yl-off__device):hover::before,
+:where(.nd) :where(.yl-set__row):hover::before,
+:where(.nd) :where(.yl-set__btn:not([data-ink])):hover::before,
+:where(.nd) :where(.yl-set__add):hover::before,
+:where(.nd) :where(.yl-set__toggle):hover::before,
+:where(.nd) :where(.yl-agents__go[data-quiet]):hover::before,
+:where(.nd) :where(.yl-hov:not(:disabled)):hover::before,
+:where(.nd) :where(.nd-workspace)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chats__organize)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-crow__act)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chat__btn)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chat__part--model)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chat__chip)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chip)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-status__item)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-off__device)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-hist:focus-within)::before,
+:where(.nd) :where(.yl-status__item:focus-visible)::before,
 :where(.nd) :where(.yl-cproj__row:hover > .yl-cproj)::before,
-:where(.nd) :where(.yl-crow:hover, .yl-crow[data-menu])::after {
+:where(.nd) :where(.yl-crow:hover)::after,
+:where(.nd) :where(.yl-crow[data-menu])::after,
+:where(.nd) :where(.yl-crow[data-pointed])::after {
   opacity: 1;
   scale: 1;
 }
@@ -1483,6 +1502,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .nd.nd,
   [data-platform='darwin'][data-fullscreen] .nd {
     --nd-rail-w: 280px;
+  }
+}
+
+@media (width >= 1800px) {
+  .nd.nd,
+  [data-platform='darwin'][data-fullscreen] .nd {
+    --nd-rail-w: 312px;
   }
 }
 
@@ -1867,11 +1893,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* In a narrow box the model's line sits on its own line, above the band Send stands on, so it
-   takes the row's whole width. Its two buttons' words are readable or absent, never a letter
-   or two and an ellipsis: the effort's word gives way first, then the model's; a word with
-   less room than about four letters and the ellipsis wraps onto a second line the button's
-   height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
-   first in the flow and drawn last (row-reverse), so it is the one that stays. */
+   takes the row's whole width. The effort's word is always whole; the model's name gives way to
+   it, cut with an ellipsis. A name with less room than about four letters and the ellipsis wraps
+   onto a second line the button's height cuts off, leaving the chevron (the name stays in the
+   button's label and title). The chevron is first in the flow and drawn last (row-reverse), so
+   it is the one that stays. */
 @container yl-chat (width < 300px) {
   .yl-chat__model {
     max-width: 100%;
@@ -1924,8 +1950,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__model > .nd-effort-trigger {
-  flex: 0 100000 auto;
-  min-width: 30px;
+  flex: none;
 }
 
 .yl-chat__part,
@@ -3601,7 +3626,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-crow:is([data-current], [data-status='ready'], [data-status='waiting'], [data-status='failed'])
   .yl-crow__main,
-.yl-crow:hover .yl-crow__main {
+.yl-crow:is(:hover, [data-pointed]) .yl-crow__main {
   color: var(--nd-text);
 }
 
@@ -3631,7 +3656,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 6px;
   height: 6px;
   border-radius: calc(50% * var(--th-round, 1));
-  background: var(--th-mark, currentColor);
+  background: var(--yl-news, var(--th-mark, currentColor));
 }
 
 .yl-mark-waiting,
@@ -3665,7 +3690,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  mask-image: linear-gradient(to left, transparent, #000 18px);
+  mask-image: linear-gradient(to left, transparent, #000 32px);
 }
 
 .yl-crow__text {
@@ -3674,6 +3699,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-crow__end {
   display: grid;
+  padding-left: 7px;
   align-items: center;
   justify-items: end;
 }
@@ -4697,6 +4723,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-wrap: pretty;
 }
 
+/* A switch of a setting of its own is a thing to press; in a menu it is only the row's sign. */
+.yl-set .yl-switch {
+  width: 36px;
+  height: 20px;
+  border-radius: calc(10px * var(--th-round, 1));
+}
+
+.yl-set .yl-switch::after {
+  width: 16px;
+  height: 16px;
+  border-radius: calc(8px * var(--th-round, 1));
+}
+
+.yl-set .yl-switch[data-on]::after {
+  translate: 16px 0;
+}
+
 .yl-set__toggle .yl-switch {
   margin-left: 0;
 }
@@ -5488,7 +5531,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-prs {
   --yl-pr-edge: var(--yl-edge);
-  --yl-pr-col: min(100% - 48px, 760px);
+  --yl-pr-col: min(100% - 68px, 740px);
   position: relative;
   width: 100%;
   height: 100%;
@@ -5526,7 +5569,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   gap: 6px;
   position: relative;
   height: 32px;
-  margin: 0 2px 20px 10px;
+  margin: 0 0 20px;
 }
 
 /* The pages' names are set in the face of the titles on New chat. */
@@ -5643,9 +5686,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__rows {
-  width: var(--yl-pr-col);
+  /* The page's name, its search, the groups' names and the rows' first signs stand on one edge: a
+     row's plate goes out past it on both sides. */
+  width: calc(var(--yl-pr-col) + 20px);
   margin: 0 auto;
-  padding: 16px 0 56px;
+  padding: 20px 0 56px;
   animation: yl-prs-rows 220ms ease-out backwards;
 }
 
@@ -5669,12 +5714,147 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-prs__group + .yl-prs__group {
-  margin-top: 18px;
+  margin-top: 24px;
 }
 
-/* Its name begins where the titles under it do. */
 .yl-prs .yl-cgroup {
-  gap: 12px;
+  gap: 8px;
+  font: 500 13px / 16px var(--font-ui);
+}
+
+.yl-prs .yl-cgroup__count {
+  margin: 0;
+}
+
+/* What is asked of you is said as strongly as on the sidebar: in the same badge. */
+.yl-prs__group[data-group='review'] > .yl-cgroup {
+  margin-bottom: 6px;
+  color: var(--nd-text);
+}
+
+.yl-prs__group[data-group='review'] .yl-cgroup__count {
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: calc(9px * var(--th-round, 1));
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
+  font: 600 11.5px / 18px var(--font-ui);
+  text-align: center;
+}
+
+/* The next review (PullRequests.tsx, Lead). */
+.yl-prlead {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 124px;
+  margin-bottom: 8px;
+  padding: 20px 28px;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
+  text-align: left;
+  transition: background-color 160ms ease;
+}
+
+.yl-prlead:is(:hover, [data-on]) {
+  background: var(--th-action-hover, var(--yl-ink-hover));
+}
+
+.yl-prlead:focus-visible {
+  outline: 2px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.yl-prlead__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.yl-prlead__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font: 600 28px / 33px var(--font-display);
+  letter-spacing: -0.026em;
+  text-wrap: balance;
+}
+
+.yl-prlead__from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font: 400 14px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
+/* On the band everything has the band's one ink: its sign says how its checks went. */
+.yl-prlead .yl-pr__check,
+.yl-prlead .yl-pr__check > .nd-icon {
+  color: inherit;
+}
+
+.yl-prlead .yl-pr__check {
+  font: inherit;
+}
+
+.yl-prlead__act {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: var(--th-on-action, var(--yl-on-ink));
+  color: var(--th-action, var(--nd-text));
+  font: 560 15px / 1 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* A row, and the one thing it needs of you. */
+.yl-prow {
+  position: relative;
+}
+
+.yl-prow__act {
+  position: absolute;
+  top: calc(50% - 14px);
+  right: 10px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--th-fill, light-dark(#e5e7eb, rgb(255 255 255 / 9%)));
+  color: var(--nd-text);
+  font: 500 13px / 1 var(--font-ui);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.yl-prow:is(:hover, :focus-within) > .yl-prow__act {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.yl-prow__act:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.yl-prow[data-acts]:is(:hover, :focus-within) .yl-pr__size {
+  opacity: 0;
 }
 
 .yl-prs .yl-cgroup:disabled {
@@ -5788,6 +5968,22 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
+/* How its checks went stands on the title's line, the review's word under it where that word does. */
+.yl-pr__stand {
+  align-self: start;
+  justify-content: flex-start;
+  gap: 3px;
+  margin-top: 10px;
+}
+
+.yl-pr__stand > .yl-pr__word {
+  padding-left: 18px;
+}
+
+.yl-pr__stand > .yl-pr__word:first-child {
+  padding-top: 1px;
+}
+
 .yl-pr__from {
   display: flex;
   align-items: center;
@@ -5868,6 +6064,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
   .yl-pr__branch {
     display: none;
+  }
+
+  .yl-prlead {
+    flex-wrap: wrap;
+    padding: 20px;
   }
 }
 
@@ -6745,23 +6946,33 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 /* TasteCode's: search across Settings (settings/SettingsSearch.tsx). */
+/* The app's one search field: soft, with its glass (Pull requests, the Files panel's filter). */
 .yl-set__find {
   position: relative;
   flex: 1;
   max-width: 320px;
   margin: 0;
+  color: var(--nd-text-3);
+}
+
+.yl-set__find > svg {
+  position: absolute;
+  top: 9px;
+  left: 11px;
+  pointer-events: none;
 }
 
 .yl-set__search {
+  display: block;
   width: 100%;
-  height: 28px;
-  padding: 0 10px;
-  border: 0.5px solid var(--yl-card-line);
+  height: 32px;
+  padding: 0 10px 0 34px;
+  border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--yl-menu-tray);
+  background: var(--yl-menu-hover);
   color: var(--nd-text);
-  font: 400 13px / 16px var(--font-ui);
+  font: 400 14px / 18px var(--font-ui);
   user-select: text;
 }
 

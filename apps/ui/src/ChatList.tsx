@@ -158,19 +158,31 @@ const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
 /** A chat at work: the app's one sign for it, in the colour its head has (features/home/slot.ts). */
-function Busy({ id }: { id: string }) {
+function Busy({ id, still }: { id: string; still: boolean }) {
   return (
     <span className="yl-crow__busy" data-band={useBand(id)}>
-      <RunningIcon />
+      <RunningIcon still={still} />
     </span>
   )
 }
 
-function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
-  if (status === 'running') return <Busy id={id} />
+/** Something new in a chat: a dot in the colour of its band. */
+const News = ({ id }: { id: string }) => <span className="yl-dot" data-band={useBand(id)} />
+
+function Mark({
+  status,
+  id,
+  still: stillIn,
+}: {
+  status: ChatStatus | null
+  id: string
+  /** The chat is up: it says itself that it is at work, and its row stands still. */
+  still?: boolean
+}) {
+  if (status === 'running') return <Busy id={id} still={stillIn ?? false} />
   if (status === 'failed') return <FailedIcon />
   if (status === 'waiting') return <WaitingIcon />
-  if (status === 'ready') return <span className="yl-dot" />
+  if (status === 'ready') return <News id={id} />
   return null
 }
 
@@ -1190,7 +1202,8 @@ export function ChatList({
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
-    const meta = ago(timeOf(chat, view.sort), now)
+    // What is being written now is not two hours old.
+    const meta = ago(chat.status === 'running' ? now : timeOf(chat, view.sort), now)
     const menuOpen = menu === 'chat' && menuChat === chat.id && !menuThere
     const isRenaming = renaming === chat.id
     return (
@@ -1233,10 +1246,10 @@ export function ChatList({
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
           <span className="yl-crow__mark" key={chat.status}>
-            <Mark status={chat.status} id={chat.id} />
+            <Mark status={chat.status} id={chat.id} still={current} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
-          <span className="yl-crow__title">
+          <span className="yl-crow__title" title={chat.title}>
             <span className="yl-crow__text">{chat.title}</span>
           </span>
           <span className="yl-crow__end">

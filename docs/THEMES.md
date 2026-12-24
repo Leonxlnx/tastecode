@@ -25,7 +25,7 @@ breath of it in your words and the chosen row). Colours are `#rrggbb`, `rgb()`, 
 | `look`                          | `"dark"`, `"light"`, or `"both"` with a `dark` and a `light` block.           |
 | `base`, `text`, `accent`        | The three colours. Without `accent`, the text's colour is the emphasis.       |
 | `colors`                        | Any single colour by name, over the worked-out one (names below).             |
-| `fonts.interface`, `fonts.code` | An installed font by name.                                                    |
+| `fonts.interface`, `fonts.code` | An installed font by name; without one, the app's title font.                 |
 | `corners`                       | `0` square, `1` as the app, `2` twice as round. The prompt bar keeps its own. |
 | `grain`                         | New chat's cells: `0.5` fine, `1` as the app; from `1.5` with stepped edges.  |
 | `wallpaper`                     | Behind the New chat page: a program, a picture or a colour (below).           |
@@ -52,9 +52,10 @@ Pressed and chosen: `accent-hover` `on-accent` `ink-hover` `on-ink` `focus` `sel
 
 New chat: `band-1` `band-2` `band-3` `band-4` `band-5`, one for each chat's band from the prompt bar
 outwards, and `band-light`, the light on them (on a light look the ink of their words). Any five
-colours work: the bands are mixed from them so that words read at 4.5, the first the strongest. Left
-out, they walk on from the accent. A chat keeps the colour of the band it was opened from: over its
-title, on its tab and on its row while it works.
+colours work: the bands are mixed from them so that words read at 4.5, the first the strongest. A
+first band of a light colour (lightness .74 and up, as `#ff9c63`) is worn as it is, with dark words.
+Left out, they walk on from the accent. A chat keeps the colour of the band it was opened from: over
+its title, on its tab and on its row while it works.
 
 States: `attention` `warning` `error` `added` `removed` `added-fill` `removed-fill`
 
@@ -63,6 +64,7 @@ Code: `code-keyword` `code-string` `code-number` `code-type` `code-function` `co
 
 Terminal: `terminal` `terminal-text` `terminal-cursor` `terminal-selection`, and `terminal-black`
 `-red` `-green` `-yellow` `-blue` `-magenta` `-cyan` `-white`, each also as `terminal-bright-…`
+Left out, `terminal` is the panel’s own colour, `base`.
 
 Makers' marks: `mark-anthropic` `mark-grok`
 
@@ -104,8 +106,9 @@ no `#` lines, `while`, `uniform`, textures or names starting with `gl_`; functio
 use; 32 KB. It holds still while the window is hidden or motion is reduced. A program that does not
 build, or draws too slowly for this computer, is stopped and says why.
 
-Chats and the prompt bar stand at the left and low: put what is worth seeing at the right, keep the
-left calm, dark on a dark look and light on a light one. Move slowly.
+Chats and the prompt bar stand at the left and low, and the bands turn down where the picture begins:
+put what is worth seeing in the right third, keep the left calm, dark on a dark look and light on a
+light one. Move slowly. A narrow window shows the bands without it.
 
 ## A complete theme
 

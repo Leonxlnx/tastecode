@@ -1,5 +1,6 @@
-import { statSync, watch as watchFolder, type FSWatcher } from 'node:fs'
+import { lstatSync, watch as watchFolder, type FSWatcher } from 'node:fs'
 import path from 'node:path'
+import { staysOnThisComputerSync } from '@harness/proc/network-links'
 
 /** A folder watched without recursion, and the entries in it that matter (all when absent). */
 export type InventoryWatchTarget = { directory: string; names?: readonly string[] | undefined }
@@ -87,6 +88,7 @@ export class InventoryWatcher {
     }
     if (this.#projects.get(projectPath) !== project || project.generation !== generation) return
     for (const target of targets) {
+      if (!watchable(target.directory, projectPath)) continue
       const names = target.names && new Set(target.names.map(entryKey))
       try {
         const watcher = this.#watch(target.directory, (_event, filename) => {
@@ -138,6 +140,20 @@ export class InventoryWatcher {
   }
 }
 
+/**
+ * A folder of the project can be a link that came with it: one that leads to another computer is
+ * not watched. The user's own folders are watched wherever they lie.
+ */
+function watchable(directory: string, projectPath: string): boolean {
+  const inside = path.relative(projectPath, directory)
+  if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return true
+  try {
+    return staysOnThisComputerSync(directory, projectPath)
+  } catch {
+    return false
+  }
+}
+
 /** Some file systems keep modification times to the second or two. */
 const TIME_SLACK_MS = 2_000
 
@@ -147,12 +163,13 @@ const TIME_SLACK_MS = 2_000
  * probed again. A real change writes, adds, removes or renames the entry, so
  * it moves the entry's modification or status-change time, or the entry is
  * gone. A stat reads neither content nor access time; the events it filters
- * are rare, and the names filter has already dropped unrelated entries.
+ * are rare, and the names filter has already dropped unrelated entries. Of a
+ * link it is the link's own entry: what it leads to is not looked up.
  */
 function written(directory: string, filename: string | null, since: number): boolean {
   if (!filename) return true
   try {
-    const stats = statSync(path.join(directory, filename))
+    const stats = lstatSync(path.join(directory, filename))
     return Math.max(stats.mtimeMs, stats.ctimeMs) >= since - TIME_SLACK_MS
   } catch {
     return true

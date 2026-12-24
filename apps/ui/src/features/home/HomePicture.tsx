@@ -63,8 +63,6 @@ function Bands({
             below: height - layout.cy,
             cell: cell * (colours.grain ?? 1),
             open: open && !bare,
-            hole: layout.hole,
-            squeeze: layout.squeeze,
           }}
           layout={layout}
         />

@@ -30,6 +30,7 @@ import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { Act } from './items'
 import { pictureOf } from './Lightbox'
+import { CONTINUE } from './resume'
 import type { Row } from './rows'
 import '../styles/features/chatflow.css'
 
@@ -39,8 +40,14 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 type Said = Extract<ChatItem, { kind: 'user' }>
 
 /** A chat's waiting messages by their items' ids, in the order they go; `steer`: one can go
-    to the agent now. */
-export type Queue = { items: readonly string[]; steer: boolean; held?: boolean }
+    to the agent now; `left`: those the server had in its list and has no longer, so the last of
+    them is the one on its way to the agent. */
+export type Queue = {
+  items: readonly string[]
+  steer: boolean
+  held?: boolean
+  left?: readonly string[]
+}
 
 const NONE: Queue = { items: [], steer: false }
 const queues = new Map<string, Queue>()
@@ -48,16 +55,19 @@ const listeners = new Set<() => void>()
 
 host.on((message) => {
   if (message.type !== 'chat.queue') return
-  const was = queues.get(message.chat)?.items ?? []
+  const before = queues.get(message.chat)
+  const was = before?.items ?? []
   const moved =
     was.length === message.items.length &&
     was.some((id, at) => message.items[at] !== id) &&
     was.every((id) => message.items.includes(id))
   const from = moved ? places(was) : null
+  const left = [...(before?.left ?? []), ...was].filter((id) => !message.items.includes(id))
   queues.set(message.chat, {
     items: message.items,
     steer: message.steer,
     ...(message.held === undefined ? {} : { held: message.held }),
+    ...(left.length > 0 ? { left } : {}),
   })
   for (const listener of listeners) listener()
   if (from) requestAnimationFrame(() => glide(from))
@@ -104,6 +114,18 @@ export const useQueue = (chat: string) =>
 const waiting = (row: Row): row is Extract<Row, { kind: 'item' }> & { item: Said } =>
   row.kind === 'item' && row.item.kind === 'user' && row.item.queued === true
 
+/** Waiting messages in the order they'll go. One that has left the server's list is on its way,
+    so before the others until its turn starts; one the server hasn't listed yet (just sent) goes
+    after those it has. */
+export function inOrder<T extends { id: string }>(waits: readonly T[], queue: Queue): T[] {
+  const place = ({ id }: T) => {
+    const at = queue.items.indexOf(id)
+    if (at >= 0) return at
+    return queue.left?.includes(id) ? -1 : queue.items.length
+  }
+  return waits.toSorted((a, b) => place(a) - place(b))
+}
+
 /**
  * The chat's rows with its waiting messages last, in the order they'll go: they go one per
  * turn, after everything that's there now. Nothing is looked through while none wait.
@@ -127,6 +149,20 @@ export function queuedLast(rows: Row[], queue: Queue): Row[] {
     of a queue it sends, no turn runs, yet nothing waits for you. Where it does not say: none
     goes while no turn runs. */
 export const waitsForYou = (working: boolean, queue: Queue) => queue.held ?? !working
+
+/**
+ * What the chat view needs of a chat's waiting messages: them in the order they'll go, whether
+ * they wait for you, and the Continue among them. A hook, so the rows that take a part of it are
+ * not drawn again with every piece that streams (ChatView.rows.test.tsx).
+ */
+export function useWaiting(items: ChatItem[], queue: Queue, working: boolean) {
+  const waits = items.filter((item): item is Said => item.kind === 'user' && item.queued === true)
+  return {
+    queued: inOrder(waits, queue),
+    held: waitsForYou(working, queue),
+    goesOn: waits.find((item) => wordsOf(item) === CONTINUE)?.id,
+  }
+}
 
 /** What a waiting message's note says: the designer's while the turn runs; after a Stop,
     that it waits for you. */

@@ -19,6 +19,7 @@ import { notifyLevel, setBullets, whileWorking } from '../../chat/store'
 import { setThemeChoice, shownLook, themeChoice } from '../../theme'
 import { missingFonts } from '../themes/fonts'
 import { chooseTheme, restoreSelection, themeById, themesView } from '../themes/store'
+import { WAITING_WORDS } from '../waiting/items'
 
 const FORMAT_KEY = 'yolren.chat.bullets'
 const bulletsOn = () => localStorage.getItem(FORMAT_KEY) !== 'off'
@@ -101,7 +102,7 @@ export function undoAppSetting(key: string, value: string | boolean): boolean {
 function page(): string {
   const tab = document.querySelector('[role=tab][aria-selected=true]')
   const name = (tab?.textContent ?? '').trim()
-  return name === 'Settings' ? 'settings' : name === 'Waiting' ? 'waiting' : 'chat'
+  return name === 'Settings' ? 'settings' : name === WAITING_WORDS.title ? 'waiting' : 'chat'
 }
 
 export async function answer(

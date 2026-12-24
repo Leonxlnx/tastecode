@@ -13,6 +13,7 @@ import {
 import { Avatar } from './Avatar'
 import { ChoiceMenu, type Choice } from './ChoiceMenu'
 import { useAskedPullRequest, type AskedPullRequest } from './features/commit/ask'
+import { needsFix, tellNeeds, wantsReview } from './features/commit/needs'
 import { useReadAgain } from './features/commit/status'
 import { checkOutPr } from './features/git/prs'
 import { GitHubSignIn } from './GitHubSignIn'
@@ -50,7 +51,6 @@ import { useDetail } from './pr/useDetail'
 import { Tip } from './Tip'
 import { projectFolders, useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
-import { useBand } from './features/home/slot'
 import './styles/chat.css'
 import './styles/features/strip.css'
 import { copyText } from './clipboard'
@@ -108,11 +108,7 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
     })
   }
   return [
-    {
-      key: 'review',
-      name: 'Needs your review',
-      prs: latest.filter((pr) => isOpen(pr) && pr.reviewing),
-    },
+    { key: 'review', name: 'Needs your review', prs: latest.filter(wantsReview) },
     {
       key: 'yours',
       name: 'Yours',
@@ -122,6 +118,12 @@ function grouped(prs: PullRequest[], organize: Organize): Group[] {
       key: 'reviewed',
       name: 'Reviewed by you',
       prs: latest.filter((pr) => isOpen(pr) && !pr.reviewing && !pr.mine),
+    },
+    // You asked for changes: it is their turn.
+    {
+      key: 'author',
+      name: 'Waiting for the author',
+      prs: latest.filter((pr) => isOpen(pr) && pr.reviewing && !wantsReview(pr)),
     },
     { key: 'closed', name: 'Merged and closed', prs: latest.filter((pr) => !isOpen(pr)) },
   ].filter((group) => group.prs.length)
@@ -233,22 +235,65 @@ function Ghost({ lines }: { lines: number[] }) {
   )
 }
 
+/** The review that is asked of you next, on a band of its own over the calm list, as a chat that
+    waits has one on New chat: what it is in large letters, where it comes from, and Review. */
+function Lead({
+  pr,
+  now,
+  on,
+  onPick,
+}: {
+  pr: PullRequest
+  now: number
+  on: boolean
+  onPick: () => void
+}) {
+  return (
+    <button className="yl-prlead" data-url={pr.url} data-on={on || undefined} onClick={onPick}>
+      <span className="yl-prlead__words">
+        <span className="yl-prlead__title">{pr.title}</span>
+        <span className="yl-prlead__from">
+          <span>
+            {pr.repo.split('/')[1]} #{pr.number}
+          </span>
+          {!pr.mine && pr.author && <span>{pr.author}</span>}
+          {pr.checks && <CheckWord checks={pr.checks} />}
+          <span>
+            +{pr.added} −{pr.removed}
+          </span>
+          <span>{ago(pr.updated, now)}</span>
+        </span>
+      </span>
+      <span className="yl-prlead__act" aria-hidden>
+        Review
+      </span>
+    </button>
+  )
+}
+
 function Row({
   pr,
   now,
   on,
   bare,
   onPick,
+  onFix,
 }: {
   pr: PullRequest
   now: number
   on: boolean
   bare: boolean
   onPick: () => void
+  onFix: () => void
 }) {
   const open = isOpen(pr)
   const word = reviewWord(pr)
-  return (
+  const act = needsFix(pr)
+    ? { label: 'Fix with agent', go: onFix }
+    : wantsReview(pr)
+      ? { label: 'Review', go: onPick }
+      : null
+  const row = (
     <button
       className="yl-pr yl-pr--two yl-hov"
       data-url={pr.url}
@@ -291,6 +336,17 @@ function Row({
         <span className="yl-pr__time">{ago(pr.updated, now)}</span>
       </span>
     </button>
+  )
+  // What it needs of you comes up in place of its size while the row is pointed at or has the focus.
+  return (
+    <div className="yl-prow" data-acts={act ? '' : undefined}>
+      {row}
+      {act && (
+        <button className="yl-prow__act" onClick={act.go}>
+          {act.label}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -924,7 +980,6 @@ export function PullRequests({
   const workspace = useWorkspace()
   const prefs = useGitHubPrefs()
   const account = useGitHubAccount()
-  const band = useBand('pull-requests')
   /** The last list GitHub gave this account. */
   const [answer, setAnswer] = useState<Answer | null>(() =>
     cache?.account === account ? cache.answer : null,
@@ -1066,6 +1121,10 @@ export function PullRequests({
     return terms.every((term) => all.includes(term))
   }
   const searching = terms.length > 0
+  // The sidebar says how many of these need you.
+  useEffect(() => {
+    if (answer?.state === 'ok') tellNeeds(prs)
+  }, [answer, prs])
   const groups = grouped(prs.filter(found), view.organize)
   const unfolded = (group: Group) => searching || !group.name || !view.folded.includes(group.key)
   const reachable = groups.flatMap((group) => (unfolded(group) ? group.prs : []))
@@ -1133,10 +1192,13 @@ export function PullRequests({
     if (next) open(next)
   }
 
-  const chatAbout = (pr: PullRequest, review: boolean) => {
-    const text = review
-      ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
-      : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
+  const chatAbout = (pr: PullRequest, about: 'work' | 'review' | 'fix') => {
+    const text =
+      about === 'fix'
+        ? `The checks of my pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}) fail. Read what failed with gh, find the cause and fix it on its branch. Tell me what it was before you push.`
+        : about === 'review'
+          ? `Review the pull request ${pr.url} ("${pr.title}"). Read its diff with gh, look for bugs, risky changes and anything missing, and tell me what you'd change. Don't post anything on GitHub.`
+          : `I want to work on the pull request ${pr.url} ("${pr.title}", ${pr.branch} into ${pr.base}). Read it with gh first.`
     const id = sendMessage(
       null,
       [{ text, passedOn: true }],
@@ -1229,7 +1291,7 @@ export function PullRequests({
       ) : (
         <>
           <div className="yl-prs__side" inert={opened}>
-            <div className="yl-prs__top" data-band={band}>
+            <div className="yl-prs__top" data-band="page">
               <header className="yl-prs__head">
                 <h1 className="yl-prs__title">Pull requests</h1>
                 {answer && prs.length > 0 && (
@@ -1336,8 +1398,21 @@ export function PullRequests({
                       on={byKeys && pr.url === cursor}
                       bare={view.organize === 'repo'}
                       onPick={() => open(pr)}
+                      onFix={() => chatAbout(pr, 'fix')}
                     />
                   ))
+                  // The first review asked of you leads the page, unless something is looked for.
+                  const first = group.key === 'review' && !searching ? group.prs[0] : undefined
+                  if (first)
+                    rows[0] = (
+                      <Lead
+                        key={first.url}
+                        pr={first}
+                        now={now}
+                        on={byKeys && first.url === cursor}
+                        onPick={() => open(first)}
+                      />
+                    )
                   if (!group.name)
                     return (
                       <section key={group.key} className="yl-prs__group">
@@ -1345,18 +1420,18 @@ export function PullRequests({
                       </section>
                     )
                   return (
-                    <section key={group.key} className="yl-prs__group">
+                    <section key={group.key} className="yl-prs__group" data-group={group.key}>
                       <button
                         className="yl-cgroup"
                         aria-expanded={shown}
                         disabled={searching}
                         onClick={() => fold(group.key)}
                       >
+                        <span className="yl-cgroup__name">{group.name}</span>
+                        <Count n={group.prs.length} />
                         <span className="yl-cgroup__icon">
                           <ChevronIcon className="yl-cgroup__chevron" />
                         </span>
-                        <span className="yl-cgroup__name">{group.name}</span>
-                        <Count n={group.prs.length} />
                       </button>
                       <div className="yl-acc" data-open={shown || undefined} inert={!shown}>
                         <div className="yl-acc__inner">{rows}</div>
@@ -1392,7 +1467,7 @@ export function PullRequests({
                   place={place}
                   onBack={back}
                   onStep={step}
-                  onChat={(review) => chatAbout(current, review)}
+                  onChat={(review) => chatAbout(current, review ? 'review' : 'work')}
                   onCheckout={() => void checkout(current)}
                   onSay={say}
                   onRow={learn}

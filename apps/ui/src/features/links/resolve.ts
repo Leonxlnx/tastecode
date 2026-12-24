@@ -106,12 +106,12 @@ function inList(list: List, path: string, fold: boolean): string | null {
   return dir ? `${dir}/` : null
 }
 
-function entriesOf(dir: string, budget: { left: number }) {
+function entriesOf(dir: string, root: string, budget: { left: number }) {
   const kept = folders.get(dir)
   if (kept && Date.now() - kept.at < FOLDER_MS) return kept.entries
   if (budget.left <= 0) return Promise.resolve(null)
   budget.left--
-  const entries = listFolder(dir)
+  const entries = listFolder(dir, root)
     .then(({ entries: all, error }) =>
       error ? null : new Map(all.map((one) => [one.name, one.dir] as const)),
     )
@@ -131,7 +131,7 @@ async function onDisk(
   const spelled: string[] = []
   let dir = root
   for (const [i, part] of parts.entries()) {
-    const entries = await entriesOf(dir, budget)
+    const entries = await entriesOf(dir, root, budget)
     if (!entries) return null
     let name: string | undefined = entries.has(part) ? part : undefined
     if (name === undefined && fold)

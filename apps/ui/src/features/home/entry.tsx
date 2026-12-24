@@ -1,4 +1,6 @@
 /** What New chat's two looks share of a chat: its state, what it said, its name for a screen reader. */
+import { useAgents } from '../../agents'
+import { knownAs } from '../../engine/agents/known-as'
 import { FailedIcon, WaitingIcon } from '../../icons'
 import type { HomeEntry } from './data'
 import type { HomeChat, Reason } from './order'
@@ -73,6 +75,9 @@ export function askOf({ ask, line, request }: HomeChat) {
     : { before: ASK_WORDS.approval, code: line, after: '' }
 }
 
+/** Its line has a command or a file in it, which stands on a ground of its own (home.css). */
+export const hasCode = (entry: HomeEntry) => entry.kind === 'chat' && askOf(entry.chat) !== null
+
 /** How wide that is in letters of this size: the commands' face has one width for all of them. */
 export function askWidth(chat: HomeChat, face: Face, brief = false): number {
   const ask = askOf(chat)
@@ -119,6 +124,25 @@ export function Facts({ entry }: { entry: HomeEntry }) {
   )
 }
 
+/** Who asks: the agent by its own name (AgentChip.tsx has the same). */
+function Agent({ id }: { id: string }) {
+  const { agents } = useAgents()
+  return <span>{agents.find((one) => one.id === id)?.name ?? knownAs(id).name}</span>
+}
+
+/** The line under the name of a chat that waits: its state, and who asks, where and since when. */
+export function AskLine({ entry }: { entry: Extract<HomeEntry, { kind: 'chat' }> }) {
+  const { agent, folder } = entry.chat
+  return (
+    <>
+      <Mark reason={entry.reason} />
+      {agent && <Agent id={agent} />}
+      {folder && <span className="f-home__folder">{folder}</span>}
+      <span>{entry.age}</span>
+    </>
+  )
+}
+
 /**
  * The small print of a band, in one order everywhere. On the left its state and what was said, on
  * one line or two; its project and its time in two columns that end where the chat box does, so no
@@ -144,13 +168,14 @@ export function SmallLine({
   const left = room.width - facts - markWidth(reason, room)
   // The end of a first line may stay empty by as much as the word that did not fit on it.
   const width = lines === 2 ? left + room.width - facts - 5 * room.size : left
-  const code = entry.kind === 'chat' && askOf(entry.chat) !== null
+  const code = hasCode(entry)
   const said = <Said entry={entry} brief={brief} room={{ ...room, width }} />
   return (
     <>
       <span
         className="f-home__line"
         data-lines={lines}
+        data-code={code || undefined}
         style={facts ? { maxWidth: room.width - facts } : undefined}
       >
         {code ? (
