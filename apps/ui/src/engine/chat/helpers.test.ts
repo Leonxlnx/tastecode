@@ -29,6 +29,16 @@ const helper = (over: Partial<ChatHelper> & { item: string }): ChatHelper => ({
 })
 
 describe('helperOf', () => {
+  it('says that one waits its turn only until it is over, and names its branch', () => {
+    const at = { id: 'c', createdAt: 0 }
+    const waiting = agent({ state: 'running', queued: true, branch: 'harness/abc' })
+    expect(helperOf(at, waiting)).toMatchObject({ queued: true, branch: 'harness/abc' })
+    const done = helperOf(at, { ...waiting, state: 'completed' })
+    expect(done).not.toHaveProperty('queued')
+    expect(done.branch).toBe('harness/abc')
+    expect(endedWithTurn(helperOf(at, waiting), 'stopped')).not.toHaveProperty('queued')
+  })
+
   it('says what the row shows of a running helper', () => {
     const one = helperOf(
       { id: 'c1', createdAt: 1000 },

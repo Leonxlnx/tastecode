@@ -142,4 +142,4 @@ it returns as its own draft pull request. The phone app and the server side are 
 ## Not doing
 
 Cloud execution of your code · team/multi-user features · reselling tokens · a full IDE ·
-agents that dispatch agents (v3 at the earliest)
+a multi-agent system that decides by itself who works on what

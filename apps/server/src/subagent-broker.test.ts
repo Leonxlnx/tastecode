@@ -5,8 +5,10 @@ import type { DomainEvent, Item, Subagent } from '@harness/contracts'
 import { AgentToolError } from './agent-tools-mcp.js'
 import {
   SubagentBroker,
+  isSubagentWakePrompt,
   mentions,
   shorten,
+  withoutUnreadSubagentResults,
   type AgentModelChoice,
   type SubagentAccountFailure,
   type SubagentChildSpec,
@@ -18,6 +20,7 @@ import {
 } from './subagent-broker.js'
 import type { AgentAccountRoom } from './subagent-account.js'
 import { SUBAGENT_LIMITS } from './subagent-limits.js'
+import type { StoredSubagentRun } from './subagent-runs.js'
 import { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
@@ -42,7 +45,7 @@ type FixtureState = {
 }
 
 /** `accounts`: the host places sub-agents on accounts, as the orchestrator does. */
-function fixture({ accounts = false }: { accounts?: boolean } = {}) {
+function fixture({ accounts = false, slots }: { accounts?: boolean; slots?: number } = {}) {
   const store = new Store(':memory:')
   const recorded: Array<{ parentThreadId: string; event: DomainEvent }> = []
   const created: SubagentChildSpec[] = []
@@ -117,7 +120,10 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
     }
     host.accountRooms = (provider) => (provider === 'codex' ? state.rooms : undefined)
   }
-  const broker = new SubagentBroker(store.subagents, host, { now: () => clock })
+  const broker = new SubagentBroker(store.subagents, host, {
+    now: () => clock,
+    ...(slots === undefined ? {} : { slots }),
+  })
   const rows = () =>
     recorded.flatMap(({ event }) => (event.type === 'item.completed' ? [event.item] : []))
   const approvals = () =>
@@ -157,6 +163,16 @@ const start = (broker: SubagentBroker, task = 'Check the tests.') =>
 const toolCompleted = (id: string): DomainEvent => ({
   type: 'item.completed',
   item: { id, turnId: 'child-turn', type: 'command', status: 'completed', text: 'pnpm test' },
+})
+
+const completed: DomainEvent = {
+  type: 'turn.completed',
+  turnId: 'child-turn',
+  status: 'completed',
+}
+const turnStarted = (id: string): DomainEvent => ({
+  type: 'turn.started',
+  turn: { id, threadId: 'child-1', status: 'running', createdAt: 1 },
 })
 
 afterEach(() => {
@@ -641,26 +657,53 @@ describe('SubagentBroker', () => {
     expect(f.created).toEqual([])
   })
 
-  it('holds the running and per-turn limits', async () => {
-    const f = fixture()
-    for (let index = 0; index < SUBAGENT_LIMITS.runningPerChat; index += 1) await start(f.broker)
+  it('refuses no start for want of room: it waits its turn', async () => {
+    const f = fixture({ slots: 2 })
+    await start(f.broker, 'one')
+    await start(f.broker, 'two')
+    await expect(start(f.broker, 'three')).resolves.toMatchObject({
+      agent_id: 'a3',
+      status: 'queued',
+      note: expect.stringContaining('starts by itself'),
+    })
+    // Another chat's own waits too, and goes before the third of the chat that has two at work.
+    await f.broker.start({ threadId: 'other' }, { provider: 'codex', task: 'theirs' })
+    await settle()
+    expect(f.created.map((spec) => spec.task)).toEqual(['one', 'two'])
+    expect(f.store.subagents.ofParent('parent')[0]!.snapshot).toMatchObject({
+      state: 'running',
+      queued: true,
+    })
+    f.broker.childEvent('child-1', completed)
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    expect(f.created.map((spec) => spec.task)).toEqual(['one', 'two', 'theirs', 'three'])
+    expect(f.store.subagents.ofParent('parent')[0]!.snapshot).not.toHaveProperty('queued')
+  })
+
+  it('stops an agent that starts sub-agents in a loop', async () => {
+    const f = fixture({ slots: 1 })
+    for (let index = 0; index < SUBAGENT_LIMITS.openPerChat; index += 1) await start(f.broker)
     await expect(start(f.broker)).rejects.toThrow(
-      `At most ${SUBAGENT_LIMITS.runningPerChat} sub-agents of one chat run at once`,
+      `This chat has ${SUBAGENT_LIMITS.openPerChat} unfinished sub-agents already`,
     )
-    // Another chat may run its own, up to the app-wide limit.
-    const other = { threadId: 'other' }
-    for (
-      let index = 0;
-      index < SUBAGENT_LIMITS.runningInApp - SUBAGENT_LIMITS.runningPerChat;
-      index += 1
-    ) {
-      await f.broker.start(other, { provider: 'codex', task: 'x' })
-    }
     await expect(
-      f.broker.start({ threadId: 'third' }, { provider: 'codex', task: 'x' }),
-    ).rejects.toThrow(
-      `${PRODUCT_NAME} runs at most ${SUBAGENT_LIMITS.runningInApp} sub-agents at once`,
-    )
+      f.broker.start({ threadId: 'other' }, { provider: 'codex', task: 'x' }),
+    ).resolves.toMatchObject({ status: 'queued' })
+  })
+
+  it('gives the room of one that waits for the user to the next', async () => {
+    const f = fixture({ slots: 1 })
+    await start(f.broker, 'one')
+    await start(f.broker, 'two')
+    await settle()
+    expect(f.created).toHaveLength(1)
+    f.broker.childEvent('child-1', {
+      type: 'approval.requested',
+      request: { id: 'ask', kind: 'command', command: 'rm', createdAt: 1 },
+    })
+    await settle()
+    expect(f.created).toHaveLength(2)
   })
 
   it('updates the parent row at most once a second, and at once on a state change', async () => {
@@ -753,7 +796,7 @@ describe('SubagentBroker', () => {
     controller.abort()
     await expect(waiting).resolves.toMatchObject({
       agents: [{ agent_id: 'a1', status: 'running' }],
-      note: 'Some sub-agents are still running. Call wait_for_agents again.',
+      note: expect.stringContaining('Call wait_for_agents again, or end your turn'),
     })
     await expect(
       f.broker.wait(
@@ -1436,5 +1479,371 @@ describe('sub-agents on other accounts', () => {
       'accounts',
     )
     expect(listed.accounts).toContain(`${PRODUCT_NAME} chooses the account`)
+  })
+})
+
+describe('results that start the chat again', () => {
+  const wakes = () => {
+    const f = fixture()
+    const woken: Array<{ threadId: string; plan?: true }> = []
+    let takes = true
+    f.host.wakeParent = async (threadId, options) => {
+      woken.push({ threadId, ...options })
+      return takes
+    }
+    return { ...f, woken, refuse: () => (takes = false) }
+  }
+
+  it('do so once all of its sub-agents are done, not one by one', async () => {
+    const f = wakes()
+    await start(f.broker, 'one')
+    await start(f.broker, 'two')
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    f.broker.parentTurnEnded('parent', 'completed')
+    await settle()
+    expect(f.woken).toEqual([])
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    expect(f.woken).toEqual([{ threadId: 'parent' }])
+    const block = f.broker.unreadResults('parent', true)!
+    expect(block.itemIds).toHaveLength(2)
+    expect(isSubagentWakePrompt(block.text)).toBe(true)
+    // The user's own next prompt with the same results in front of it is not one.
+    const typed = `${f.broker.unreadResults('parent')!.text}Go on`
+    expect(isSubagentWakePrompt(typed)).toBe(false)
+    expect(withoutUnreadSubagentResults(typed)).toBe('Go on')
+  })
+
+  it('do so when the turn ends with results its agent never read', async () => {
+    const f = wakes()
+    await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    // While its turn runs the chat takes none; the end of the turn asks again.
+    f.woken.length = 0
+    f.broker.parentTurnEnded('parent', 'completed')
+    await settle()
+    expect(f.woken).toEqual([{ threadId: 'parent' }])
+    f.broker.markRead(f.broker.unreadResults('parent')!.itemIds)
+    f.woken.length = 0
+    f.broker.parentTurnEnded('parent', 'completed')
+    await settle()
+    expect(f.woken).toEqual([])
+  })
+
+  it('stay for the next prompt after a Stop, a failed turn or a follow-up of the user', async () => {
+    const f = wakes()
+    await start(f.broker, 'one')
+    await start(f.broker, 'two')
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    f.woken.length = 0
+    await f.broker.stopFor('parent')
+    f.broker.parentTurnEnded('parent', 'stopped')
+    f.broker.parentTurnEnded('parent', 'failed')
+    await settle()
+    expect(f.woken).toEqual([])
+    expect(f.broker.unreadResults('parent')?.itemIds).toHaveLength(2)
+
+    f.broker.markRead(f.broker.unreadResults('parent')!.itemIds)
+    f.broker.userPrompted('child-1', 'And why?')
+    f.broker.childEvent('child-1', turnStarted('child-turn-2'))
+    f.broker.childEvent('child-1', { ...completed, turnId: 'child-turn-2' })
+    await settle()
+    expect(f.woken).toEqual([])
+    expect(f.broker.unreadResults('parent')?.itemIds).toHaveLength(1)
+  })
+
+  it('plan when the turn that asked for them only planned', async () => {
+    const f = wakes()
+    f.state.parent.planning = true
+    await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    expect(f.woken).toEqual([{ threadId: 'parent', plan: true }])
+  })
+
+  it('end a sub-agent only after the turn its own sub-agents started', async () => {
+    const f = wakes()
+    await start(f.broker, 'outer')
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    f.state.outcome = { answer: 'I wait for mine.', changedPaths: ['a.ts'] }
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('running')
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    expect(f.woken).toEqual([{ threadId: 'child-1' }])
+    f.broker.markRead(f.broker.unreadResults('child-1', true)!.itemIds)
+    f.broker.childEvent('child-1', turnStarted('child-turn-2'))
+    f.state.outcome = { answer: 'All of it is done.', changedPaths: ['b.ts'] }
+    f.broker.childEvent('child-1', { ...completed, turnId: 'child-turn-2' })
+    await settle()
+    expect(f.store.subagents.ofParent('parent')[0]).toMatchObject({
+      state: 'completed',
+      result: 'All of it is done.',
+    })
+    const waited = (await f.broker.wait(
+      caller,
+      { return_when: 'all', timeout_seconds: 1 },
+      new AbortController().signal,
+      received,
+    )) as { agents: unknown[] }
+    expect(waited.agents[0]).toMatchObject({ changed_paths: ['a.ts', 'b.ts'] })
+  })
+
+  it('leave a sub-agent done as it was when its chat cannot be started again', async () => {
+    const f = wakes()
+    f.refuse()
+    await start(f.broker, 'outer')
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    expect(f.store.subagents.ofParent('parent')[0]).toMatchObject({
+      state: 'completed',
+      result: 'All done.',
+    })
+  })
+
+  it('do not count a sub-agent against the room its own need', async () => {
+    const f = fixture({ slots: 1 })
+    await start(f.broker, 'outer')
+    await settle()
+    // It waits for this one, which could otherwise never start.
+    await expect(
+      f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' }),
+    ).resolves.toMatchObject({ status: 'running' })
+    await expect(start(f.broker, 'next')).resolves.toMatchObject({ status: 'queued' })
+  })
+})
+
+describe('a message to a sub-agent', () => {
+  it('joins the running turn where the engine takes it, else is the next turn', async () => {
+    const f = fixture()
+    const steered: string[] = []
+    let steers = true
+    f.host.steerChild = async (_threadId, text) => {
+      if (steers) steered.push(text)
+      return steers
+    }
+    await start(f.broker)
+    await settle()
+    await expect(
+      f.broker.message(caller, { agent_id: 'a1', message: 'Skip the docs.' }),
+    ).resolves.toMatchObject({ status: 'running', delivered: 'in its running turn' })
+    expect(steered).toEqual(['Skip the docs.'])
+
+    steers = false
+    await f.broker.message(caller, { agent_id: 'a1', message: 'Then run the tests.' })
+    expect(f.sent).toHaveLength(1)
+    f.broker.childEvent('child-1', turnStarted('child-turn'))
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    expect(f.sent.at(-1)).toEqual({ threadId: 'child-1', task: 'Then run the tests.' })
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('running')
+    f.broker.childEvent('child-1', turnStarted('child-turn-2'))
+    f.broker.childEvent('child-1', { ...completed, turnId: 'child-turn-2' })
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('completed')
+  })
+
+  it('sends one that is done on in its own chat, with a new result', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    f.broker.markRead(f.broker.unreadResults('parent')!.itemIds)
+    await expect(
+      f.broker.message(caller, { agent_id: 'a1', message: 'Now fix it.' }),
+    ).resolves.toMatchObject({ status: 'running' })
+    await settle()
+    expect(f.created).toHaveLength(1)
+    expect(f.sent.at(-1)).toEqual({ threadId: 'child-1', task: 'Now fix it.' })
+    f.broker.childEvent('child-1', turnStarted('child-turn-2'))
+    f.state.outcome = { answer: 'Fixed.', changedPaths: [] }
+    f.broker.childEvent('child-1', { ...completed, turnId: 'child-turn-2' })
+    // The agent asked for it, so it is no follow-up of the user.
+    const block = f.broker.unreadResults('parent')!
+    expect(block.text).toContain('Fixed.')
+    expect(block.text).not.toContain('follow-up of their own')
+  })
+
+  it('needs one that started', async () => {
+    const f = fixture({ slots: 1 })
+    await start(f.broker)
+    await start(f.broker)
+    await settle()
+    await expect(f.broker.message(caller, { agent_id: 'a2', message: 'Hi' })).rejects.toThrow(
+      'It has not started yet',
+    )
+    await f.broker.stop(caller, { agent_id: 'a2' })
+    await expect(f.broker.message(caller, { agent_id: 'a2', message: 'Hi' })).rejects.toThrow(
+      'It never started',
+    )
+  })
+
+  it('has one that builds do nothing in a turn that only plans', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    f.broker.childEvent('child-1', completed)
+    f.state.parent.planning = true
+    await expect(f.broker.message(caller, { agent_id: 'a1', message: 'Go' })).rejects.toThrow(
+      'only plans',
+    )
+  })
+})
+
+describe('a provider that is asked too much', () => {
+  const refused: DomainEvent = { type: 'turn.completed', turnId: 'child-turn', status: 'failed' }
+
+  it('gets the run again after a moment, in the same chat', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const f = fixture()
+    await start(f.broker, 'one')
+    await start(f.broker, 'two')
+    await settle()
+    f.state.outcome = { error: 'API Error: 529 overloaded', changedPaths: ['a.ts'] }
+    f.broker.childEvent('child-1', turnStarted('child-turn'))
+    f.broker.childEvent('child-1', refused)
+    // Some engines tell the same end twice.
+    f.broker.childEvent('child-1', {
+      type: 'thread.error',
+      threadId: 'child-1',
+      message: 'API Error: 529 overloaded',
+    })
+    await settle()
+    expect(f.store.subagents.ofParent('parent')[1]).toMatchObject({
+      state: 'running',
+      snapshot: { queued: true },
+    })
+    expect(f.sent).toHaveLength(2)
+    // A new start on that account waits as well; one elsewhere does not.
+    await expect(start(f.broker, 'three')).resolves.toMatchObject({ status: 'queued' })
+    await expect(
+      f.broker.start(caller, { provider: 'claude-code', task: 'four' }),
+    ).resolves.toMatchObject({ status: 'running' })
+    f.tick(5_000)
+    await vi.advanceTimersByTimeAsync(5_000)
+    // Half of the two that ran there may run now, and "two" still does.
+    expect(f.sent.map((one) => one.threadId)).toEqual(['child-1', 'child-2', 'child-3'])
+    f.state.outcome = { answer: 'Done.', changedPaths: [] }
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    // It ended well, so one more may run there: the refused one first, then the new one.
+    expect(f.sent.slice(3)).toEqual([
+      { threadId: 'child-1', task: expect.stringContaining('Go on with your task') },
+      { threadId: 'child-4', task: 'three' },
+    ])
+  })
+
+  it('gives up after some tries, and at a plan limit at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const f = fixture()
+    f.state.outcome = { error: '429 Too Many Requests', changedPaths: [] }
+    await start(f.broker)
+    await settle()
+    for (let index = 0; index < SUBAGENT_LIMITS.rateLimitRetries; index += 1) {
+      f.broker.childEvent('child-1', turnStarted(`turn-${index}`))
+      f.broker.childEvent('child-1', { ...refused, turnId: `turn-${index}` })
+      expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('running')
+      f.tick(120_000)
+      await vi.advanceTimersByTimeAsync(120_000)
+    }
+    f.broker.childEvent('child-1', turnStarted('last'))
+    f.broker.childEvent('child-1', { ...refused, turnId: 'last' })
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('failed')
+
+    const full = fixture()
+    full.host.accountFull = () => true
+    full.state.outcome = { error: 'Rate limit reached', changedPaths: [] }
+    await start(full.broker)
+    await settle()
+    full.broker.childEvent('child-1', refused)
+    expect(full.store.subagents.ofParent('parent')[0]!.state).toBe('failed')
+  })
+})
+
+describe('a sub-agent in a checkout of its own', () => {
+  it('is done once its work is saved, and names the branch', async () => {
+    const f = fixture()
+    f.host.createChild = async (spec) => {
+      f.created.push(spec)
+      return { threadId: 'child-1', branch: 'harness/abc' }
+    }
+    let save: () => void = () => {}
+    f.host.settleCheckout = () =>
+      new Promise((resolve) => {
+        save = () => resolve({ branch: 'harness/abc', text: 'On harness/abc (1 commit).' })
+      })
+    await f.broker.start(caller, { provider: 'codex', task: 'Try it', checkout: 'own' })
+    await settle()
+    expect(f.created[0]).toMatchObject({ isolated: true })
+    expect(f.lastRow().subagent.branch).toBe('harness/abc')
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('running')
+    save()
+    await settle()
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('completed')
+    expect(f.broker.unreadResults('parent')!.text).toContain('On harness/abc (1 commit).')
+  })
+
+  it('stops at once and names the branch when git is done', async () => {
+    const f = fixture()
+    f.host.settleCheckout = async () => ({ branch: 'harness/abc', text: 'On harness/abc.' })
+    await f.broker.start(caller, { provider: 'codex', task: 'Try it', checkout: 'own' })
+    await settle()
+    await expect(f.broker.stop(caller, { agent_id: 'a1' })).resolves.toMatchObject({
+      status: 'stopped',
+    })
+    await settle()
+    expect(f.lastRow().subagent).toMatchObject({ state: 'interrupted', branch: 'harness/abc' })
+  })
+})
+
+describe('sub-agents the app closed under', () => {
+  it('go on in their chats, start if they never did, and wait for their own', async () => {
+    const f = fixture()
+    const add = (over: Partial<StoredSubagentRun>) =>
+      f.store.subagents.add({
+        itemId: `item-${over.shortId}`,
+        parentThreadId: 'parent',
+        shortId: 'a1',
+        turnId: 'turn-1',
+        provider: 'codex',
+        task: 'Work',
+        state: 'running',
+        snapshot: { id: over.shortId ?? 'a1', state: 'running' },
+        createdAt: 1,
+        ...over,
+      })
+    add({ shortId: 'a1', threadId: 'left-1', options: { effort: 'high' } })
+    add({ shortId: 'a2', task: 'Never started' })
+    add({ shortId: 'a3', threadId: 'left-3' })
+    add({ shortId: 'a4', parentThreadId: 'left-3', threadId: 'left-4' })
+    f.broker.continueAfterRestart()
+    await settle()
+    expect(f.created.map((spec) => spec.task)).toEqual(['Never started'])
+    expect(f.sent.map((one) => one.threadId).sort()).toEqual(['child-1', 'left-1', 'left-4'])
+    expect(f.sent.find((one) => one.threadId === 'left-1')!.task).toContain(
+      'closed while you worked',
+    )
+    expect(f.store.subagents.get('item-a1')).toMatchObject({
+      restarts: 1,
+      snapshot: { background: true },
+    })
+    // Nothing starts them twice.
+    f.broker.continueAfterRestart()
+    await settle()
+    expect(f.sent).toHaveLength(3)
   })
 })

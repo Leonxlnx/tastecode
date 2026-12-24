@@ -25,9 +25,10 @@ const BUDGET = {
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the
       summaries say which video skill is which and that taste-skill also does dashboards). */
   catalogShipped: 351,
-  toolsAgent: 3_606,
-  toolsBrowser: 8_841,
-  toolsComputer: 14_361,
+  /** Grew on purpose (24 Dec): a sub-agent's own checkout and message_agent. */
+  toolsAgent: 4_422,
+  toolsBrowser: 9_657,
+  toolsComputer: 15_177,
 }
 
 type Modules = {
@@ -79,6 +80,7 @@ async function toolsList(
     listModels: async () => ({}),
     start: async () => ({}),
     wait: async () => ({}),
+    message: async () => ({}),
     stop: async () => ({}),
     usageLimits: async () => ({}),
   }

@@ -1202,7 +1202,7 @@ describe('removing an account', () => {
 })
 
 describe('the account pool', () => {
-  it('starts a chat the user did not pin on the account whose weekly allowance refills first', async () => {
+  it('starts a chat the user did not pin on the active account, whichever refills first', async () => {
     const hour = 60 * 60 * 1000
     claude.limits = (accountHome) => ({
       status: 'ready',
@@ -1237,7 +1237,6 @@ describe('the account pool', () => {
     }
     const { orchestrator, store } = setup(accounts)
     try {
-      // Before any limits are held, the provider's active account decides.
       const before = await orchestrator.startThread('claude-code', root)
       expect(store.thread(before.id)?.accountId).toBeUndefined()
 
@@ -1256,10 +1255,10 @@ describe('the account pool', () => {
       expect(claude.calls.filter(([kind]) => kind === 'limits')).toHaveLength(reads)
 
       const after = await orchestrator.startThread('claude-code', root)
-      expect(store.thread(after.id)?.accountId).toBe('work')
-      // An account the user picked wins.
-      const pinned = await orchestrator.startThread('claude-code', root, { accountId: 'default' })
-      expect(store.thread(pinned.id)?.accountId).toBeUndefined()
+      // The pool ranks Work first; only the user moves work there.
+      expect(store.thread(after.id)?.accountId).toBeUndefined()
+      const pinned = await orchestrator.startThread('claude-code', root, { accountId: 'work' })
+      expect(store.thread(pinned.id)?.accountId).toBe('work')
     } finally {
       claude.limits = undefined
       await orchestrator.disposeAll()
