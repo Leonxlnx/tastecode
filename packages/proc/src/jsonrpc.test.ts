@@ -1,7 +1,12 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough, Writable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { StdioJsonRpc, type ServerRequestHandler, type StdioJsonRpcProcess } from './jsonrpc.js'
+import {
+  JsonRpcError,
+  StdioJsonRpc,
+  type ServerRequestHandler,
+  type StdioJsonRpcProcess,
+} from './jsonrpc.js'
 
 const transports: StdioJsonRpc[] = []
 
@@ -362,5 +367,90 @@ describe('JSON-RPC incoming request handler failures', () => {
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'progress' })}\n`)
 
     expect(write).not.toHaveBeenCalled()
+  })
+})
+
+describe('JSON-RPC envelope verdicts', () => {
+  // A frame without an `error` is accepted ahead of the schema, so every way an
+  // envelope can be wrong is pinned here to the verdict the schema gives it.
+  it.each([
+    ['an array', '[1,2]'],
+    ['a string', '"progress"'],
+    ['null', 'null'],
+    ['a null id', '{"id":null,"method":"approve"}'],
+    ['a boolean id', '{"id":true,"result":{}}'],
+    ['an id beyond the number range', '{"id":1e999,"method":"approve"}'],
+    ['a numeric method', '{"method":5}'],
+    ['a null method', '{"id":1,"method":null}'],
+    ['a null error', '{"id":1,"error":null}'],
+    ['an error that is not an object', '{"id":1,"error":"failed"}'],
+    ['an error with a text code', '{"id":1,"error":{"code":"E"}}'],
+  ])('reports %s as invalid and handles nothing', async (_name, line) => {
+    const process = child()
+    const rpc = transport(process)
+    const log = vi.fn()
+    const notification = vi.fn()
+    const request = vi.fn<ServerRequestHandler>()
+    rpc.onStderr(log)
+    rpc.onNotification(notification)
+    rpc.onServerRequest(request)
+    let settled = false
+    const settle = () => {
+      settled = true
+    }
+    void rpc.request('first').then(settle, settle)
+
+    process.stdout.write(`${line}\n`)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(log).toHaveBeenCalledExactlyOnceWith(`invalid JSON-RPC on stdout: ${line}`)
+    expect(notification).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+    expect(settled).toBe(false)
+  })
+
+  it('hands over what a valid frame carries, whatever else it holds', async () => {
+    const process = child()
+    const rpc = transport(process)
+    const log = vi.fn()
+    const notification = vi.fn()
+    const request = vi.fn<ServerRequestHandler>()
+    rpc.onStderr(log)
+    rpc.onNotification(notification)
+    rpc.onServerRequest(request)
+    const first = rpc.request('first')
+    const second = rpc.request('second')
+    const third = rpc.request('third').catch((cause: unknown) => cause)
+
+    for (const frame of [
+      { method: 'progress', params: [1, { nested: null }], extra: true },
+      { jsonrpc: '2.0', method: 'idle' },
+      { id: 'approval-1', method: 'approve', params: null },
+      { jsonrpc: '2.0', id: 1, result: { ok: true } },
+      { id: 2 },
+      { id: 3, error: { code: -32000, message: 'refused', data: { why: 'quota' } } },
+      {},
+      { result: 5 },
+      { id: 99, result: 1 },
+    ]) {
+      process.stdout.write(`${JSON.stringify(frame)}\n`)
+    }
+
+    expect(notification.mock.calls).toEqual([
+      ['progress', [1, { nested: null }]],
+      ['idle', undefined],
+    ])
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      'approve',
+      null,
+      expect.any(Function),
+      'approval-1',
+    )
+    await expect(first).resolves.toEqual({ ok: true })
+    await expect(second).resolves.toBeUndefined()
+    const refusal = await third
+    expect(refusal).toBeInstanceOf(JsonRpcError)
+    expect(refusal).toMatchObject({ code: -32000, message: 'refused', data: { why: 'quota' } })
+    expect(log).not.toHaveBeenCalled()
   })
 })

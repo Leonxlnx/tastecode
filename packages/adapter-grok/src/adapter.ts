@@ -21,6 +21,7 @@ import {
   ProtocolFrameError,
   spawnOwned,
   readNdjson,
+  type JsonRpcValue,
 } from '@harness/proc'
 import { captureCli, commandOverride, spawnCli } from '@harness/proc/cli'
 import { startsWithAcpCommand } from '@harness/adapter-acp/commands'
@@ -343,6 +344,20 @@ const GrokFrameSchema = z.object({
 
 type GrokFrame = z.infer<typeof GrokFrameSchema>
 
+/**
+ * What GrokFrameSchema returns for the frame a streamed answer is made of: a
+ * `text` or `thought` holding its `data` and nothing else. The schema walks
+ * fourteen keys to say so, hundreds of times a second. Every other frame is
+ * declined and left to the schema.
+ */
+function grokDelta(value: JsonRpcValue): GrokFrame | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const { type, data } = value
+  if ((type !== 'text' && type !== 'thought') || typeof data !== 'string') return undefined
+  for (const key in value) if (key !== 'type' && key !== 'data') return undefined
+  return { type, data }
+}
+
 type OpenTool = {
   /** Grok's id for the call; a subagent's snapshot is keyed by it. */
   toolCallId: string
@@ -637,12 +652,11 @@ export class GrokAdapter extends EventEmitter<GrokAdapterEvents> {
       child.stdout,
       (value) => {
         if (terminal) return
-        const parsed = GrokFrameSchema.safeParse(value)
-        if (!parsed.success) {
+        const frame = grokDelta(value) ?? GrokFrameSchema.safeParse(value).data
+        if (!frame) {
           this.emit('log', `unrecognized Grok frame: ${JSON.stringify(value).slice(0, 200)}`)
           return
         }
-        const frame = parsed.data
         if (
           this.#child === child &&
           (frame.type === 'thought' ||
