@@ -40,7 +40,8 @@ export function homeChat(summary: ChatSummary, names: ReadonlyMap<string, string
   const first = summary.waiting?.[0]
   const line = first?.text || summary.said
   if (line) chat.line = line
-  if (first?.text) chat.ask = first.kind
+  // A helper's line is its name and its task, not what it asks: it stands as plain words.
+  if (first?.text && first.helper === undefined) chat.ask = first.kind
   if (first?.kind === 'approval' && first.whole) chat.request = first.id
   return chat
 }

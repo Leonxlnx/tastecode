@@ -14,7 +14,14 @@
  * The list and the conversations are the engine's (features/subagents/store.ts); a tab that
  * isn't up neither watches nor follows.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import type { ChatHelper } from '@yolren/contracts'
 import { Markdown } from '../chat/Markdown'
 import { followEnd, type Follower } from '../chat/follow'
@@ -27,6 +34,7 @@ import { CheckIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool } from './parts'
 import { useHelpers, useHelperTalk } from '../features/subagents/store'
+import { askedIn } from '../features/waiting/items'
 import {
   ago,
   Clock,
@@ -270,7 +278,11 @@ function HelperView({
         <div className="f-subagents-talk" ref={inner}>
           <Status helper={helper} />
           {talk ? (
-            <Talk as={as} items={data.items} running={running} helper={helper} />
+            <Talk as={as} items={data.items} running={running} helper={helper}>
+              {active && helper.asking && (
+                <AskedBelow key={helper.asking} chat={chat} helper={helper} />
+              )}
+            </Talk>
           ) : helper.transcript && !data.loaded ? null : (
             <Known helper={helper} missing={data.missing === true} />
           )}
@@ -320,17 +332,37 @@ function Known({ helper, missing }: { helper: ChatHelper; missing: boolean }) {
   )
 }
 
-/** A helper's conversation, drawn as the side chat draws one. */
+/** What a helper of this one asks, answered here as its own asks are: it is in a conversation
+    that nothing here opens. */
+function AskedBelow({ chat, helper }: { chat: string; helper: ChatHelper }) {
+  const as = useHelperTalk(chat, helper.item, true, helper.transcript, helper.asking)
+  const row = askedIn(useChat(as).items)
+  if (!row) return null
+  const style = { '--i': 0 } as CSSProperties
+  return row.kind === 'question' ? (
+    <div className="yl-side__card" style={style}>
+      <Question chat={as} item={row} />
+    </div>
+  ) : (
+    <div className="yl-side__steps" style={style}>
+      <Steps chat={as} items={[row]} live={false} />
+    </div>
+  )
+}
+
+/** A helper's conversation, drawn as the side chat draws one. `children`: after its rows. */
 function Talk({
   as,
   items,
   running,
   helper,
+  children,
 }: {
   as: string
   items: Parameters<typeof rowsOf>[0]
   running: boolean
   helper: ChatHelper
+  children?: ReactNode
 }) {
   const { rows } = rowsOf(items)
   const last = items.at(-1)
@@ -392,6 +424,7 @@ function Talk({
             return null
         }
       })}
+      {children}
       {running && !writing && (
         <div className="yl-msg yl-msg--agent" data-thinking>
           {helper.needs ? <WaitingIcon /> : <RunningIcon />}

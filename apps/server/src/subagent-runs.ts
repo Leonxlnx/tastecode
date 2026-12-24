@@ -340,6 +340,7 @@ export class SubagentRunTable {
         summary: RESTART_SUMMARY,
       }
       delete snapshot.attention
+      delete snapshot.askingThreadId
       delete snapshot.lastTool
       delete snapshot.queued
       this.update(run.itemId, { state: 'interrupted', snapshot, finishedAt: at })
