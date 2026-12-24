@@ -6,6 +6,7 @@ import {
   REVEAL_VEIL,
   createRevealClock,
   stalls,
+  textLength,
 } from './reveal-clock'
 import { fakeRevealEnvironment as fakeEnvironment, visibleText } from './reveal-clock.fixture'
 
@@ -598,5 +599,119 @@ describe('reveal clock held boxes', () => {
     paragraph.append(another)
     cursor.holdBox(another)
     expect(another.hasAttribute(REVEAL_PENDING_ATTRIBUTE)).toBe(false)
+  })
+})
+
+describe('reveal clock positions once the DOM is drawn again', () => {
+  const text = (node: Node) => !node.parentElement?.closest('.f-code-bar')
+
+  /** Characters of shown text before (node, offset), code block labels skipped. */
+  function countOf(root: HTMLElement, node: Node, offset: number): number {
+    if (node === root) return 0
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let count = 0
+    for (let one = walker.nextNode(); one; one = walker.nextNode()) {
+      if (!text(one)) continue
+      if (one === node) return count + offset
+      count += (one as Text).length
+    }
+    throw new Error('not in the root')
+  }
+
+  /** Where a walk from the root's start stops `count` characters in. */
+  function placeOf(root: HTMLElement, count: number): [Node, number] {
+    if (count === 0) return [root, 0]
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let seen = 0
+    for (let one = walker.nextNode(); one; one = walker.nextNode()) {
+      const length = (one as Text).length
+      if (!text(one) || length === 0) continue
+      if (seen + length >= count) return [one, count - seen]
+      seen += length
+    }
+    throw new Error('past the end')
+  }
+
+  /** The reply drawn anew, every node replaced (as a painted code block is), in pieces of a
+      size that changes with `turn`, after a code block's label. */
+  function draw(root: HTMLElement, shown: string, turn: number) {
+    const size = 3 + (turn % 5)
+    const code = document.createElement('code')
+    for (let at = 0; at < shown.length; at += size) {
+      const piece = document.createElement('span')
+      piece.textContent = shown.slice(at, at + size)
+      code.append(piece)
+    }
+    const pre = document.createElement('pre')
+    pre.append(code)
+    const label = document.createElement('span')
+    label.className = 'f-code-bar'
+    label.textContent = 'ts Copy'
+    const list = document.createElement('ul')
+    list.innerHTML = '<li></li>'
+    root.replaceChildren(label, pre, list)
+    return list.firstElementChild!
+  }
+
+  for (const holding of [false, true])
+    it(`finds the edge and the bands where a walk from the start does${holding ? ', a box held' : ''}`, () => {
+      const fake = fakeEnvironment()
+      const root = document.createElement('div')
+      document.body.append(root)
+      const cursor = createRevealClock(fake.env).attach(root)
+      const all = prose(900)
+      let checked = 0
+      const check = () => {
+        for (const name of [REVEAL_VEIL, ...REVEAL_FRESH])
+          for (const range of fake.ranges(name)) {
+            const ends: Array<[Node, number]> = [[range.startContainer, range.startOffset]]
+            if (name !== REVEAL_VEIL) ends.push([range.endContainer, range.endOffset])
+            for (const [node, offset] of ends) {
+              const [there, at] = placeOf(root, countOf(root, node, offset))
+              expect(node).toBe(there)
+              expect(offset).toBe(at)
+              checked += 1
+            }
+          }
+      }
+      for (let turn = 0; turn < 60; turn += 1) {
+        const box = draw(root, all.slice(0, 15 * (turn + 1)), turn)
+        cursor.appended(15)
+        if (holding) cursor.holdBox(box)
+        check()
+        fake.frame(16)
+        check()
+      }
+      expect(fake.ranges(REVEAL_FRESH[2]).length).toBe(1)
+      expect(checked).toBeGreaterThan(400)
+      root.remove()
+    })
+})
+
+describe('the text a root is counted for', () => {
+  /** What the cursor walks: every text node that isn't in a code block's label. */
+  function walked(root: HTMLElement): number {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let count = 0
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      if (!node.parentElement?.closest('.f-code-bar')) count += (node as Text).length
+    return count
+  }
+
+  it('is the text the cursor walks, whatever the root', () => {
+    const root = document.createElement('div')
+    root.innerHTML =
+      '<p>Run <code>this</code> 😀:</p><!-- not text -->' +
+      '<div class="yl-md__code"><pre><code><span class="k">const</span> ready = true\n</code></pre>' +
+      '<span class="f-code-bar"><span class="f-code-lang">ts</span><button>Wrap</button>' +
+      '<span class="f-code-bar">inner</span><button>Copy</button></span></div>' +
+      '<ul><li>one</li><li></li></ul><span class="f-code-bar">lone</span>tail'
+    document.body.append(root)
+
+    expect(textLength(root)).toBe('Run this 😀:const ready = true\nonetail'.length)
+    // The row, each of its blocks, a label, and what is inside a label.
+    for (const el of [root, ...root.querySelectorAll<HTMLElement>('*')])
+      expect(textLength(el)).toBe(walked(el))
+    root.remove()
   })
 })

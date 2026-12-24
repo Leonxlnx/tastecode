@@ -1071,6 +1071,43 @@ The rules that solve it:
    one just left (the next switch or a closed pane), when it is deleted, or when a project list
    from the server no longer contains it.
 
+**The launch chunk carries no protocol schemas.** No module the window loads at launch takes
+`methods`, `channels` or the whole `@harness/contracts` entry by a static import, and those
+modules never re-export test helpers: one re-export of `TestTransport` kept every server message
+schema (about 54 KB) in the launch chunk, and first paint went from 100 to 72 ms once it left.
+`apps/ui/src/engine/launch-bundle.test.ts` follows the static imports from `main.tsx` and fails on
+such an import.
+
+**The React Compiler must compile what renders often.** It skips a whole component that reassigns
+a module variable while rendering or in an effect (the chat box was skipped that way from #2775
+until 2026-12-18 and rendered 25% more per keystroke), and it caches nothing in a run of derived
+values that spans a hook call, so values derived from props and state go before the hooks or
+after the last one (Go to file re-sorted every file on each arrow key: 35-49 ms a press at
+20,000 files, now about 3 ms). Check the compiled output when changing such a component.
+
+**A streamed batch draws the chat once and the chat box not at all.** Handlers the chat passes
+to its chat box are worked out from the render's values and capture nothing that changes with
+every batch (`onCommand` captured the transcript, so the box and about 14 of its children drew
+again with every batch); a callback run on every frame sets state only when its value changes
+(the scroll follower's `away`); the stuck warning keeps its own start time and exists only while
+the chat runs, instead of an effect that set state per batch. Per 60 batches: 181 commits went
+to 64, and the chat box's 60 renders to none (`chat/ChatView.rows.test.tsx` counts them). The
+reveal clock counts a reply's text with the browser's `textContent` less the code labels' and
+finds its positions again in one walk, not four: a 30 KB code-block stream went from 3.5 to
+1.7 ms of script per batch.
+
+**A glyph the interface font lacks is laid out in the warm-up.** ↵ is not in the macOS system
+font; its first layout loads a fallback font for about 40 ms, which landed on the first open of
+the model picker, the command palette or the slash menu. `warm.ts` lays it out hidden in the
+warm-up sheet it already draws. _Rejected:_ giving the glyph a font of its own (it would look
+different).
+
+**Opening a chat reads tool output once, by jumps.** The end of a tool result's JSON is found by
+jumping from one quote or bracket to the next, not character by character, and a completed file
+change's diff is parsed once for its row and the turn's file counts. Replaying 30 turns with
+200 KB tool results went from 230-256 ms to 79-131 ms. `engine/lib/tool-call-text.bench.ts` and
+`engine/chat/mirror-replay.bench.ts` cover this path.
+
 ### Budgets — local release gates
 
 |                                         |                          |
@@ -1442,6 +1479,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-18 | Speed pass: sidebar cache kept on sub-agent starts and settings, per-delta zod fast paths, no schemas in the launch chunk, one chat render per batch. Pi tool updates no longer repeat output.                                                                                                            |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
 | 2026-12-22 | Kept a verified update until it is installed, started the Windows installer silently at the end of the quit, and noticed an install that did not take at the next start.                                                                                                                                  |

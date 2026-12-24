@@ -138,6 +138,14 @@ export function score(path: string, query: string): Found | null {
   return { path, score: points - path.length * 0.5 - (marks.at(-1)! - marks[0]!), marks }
 }
 
+/** The paths no deeper than the `SHOWN`th shallowest: only these can be listed when nothing
+    is typed, so only these are sorted by depth and name. */
+function shallowest(files: string[]) {
+  const depths = files.map((path) => path.split('/').length)
+  const deepest = depths.toSorted((a, b) => a - b)[SHOWN - 1] ?? Infinity
+  return files.filter((_, i) => depths[i]! <= deepest)
+}
+
 const shallow = new WeakMap<string[], string[]>()
 
 /** The files that fit what's typed after @, best first; nothing typed: the ones opened last,
@@ -155,7 +163,7 @@ export function filesFor(files: string[], root: string, typed: string): Found[] 
   if (!browse.length) {
     browse =
       shallow.get(files) ??
-      files
+      shallowest(files)
         .toSorted((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
         .slice(0, SHOWN)
     shallow.set(files, browse)
@@ -227,7 +235,7 @@ export function QuickOpen({
     ? []
     : recentHere.length
       ? recentHere
-      : (files ?? [])
+      : shallowest(files ?? [])
           .toSorted((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
           .slice(0, SHOWN)
   const results: Found[] = q
@@ -237,6 +245,8 @@ export function QuickOpen({
         .sort((a, b) => b.score - a.score)
         .slice(0, SHOWN)
     : browse.map((path) => ({ path, score: 0, marks: [] }))
+  // Before the effects below, so the compiler keeps the list while only the highlight moves.
+  const shownKey = results.map((one) => one.path).join('\n')
   const heading = !q && recentHere.length ? 'Recently opened' : null
   const current = Math.min(lit, Math.max(0, results.length - 1))
 
@@ -250,7 +260,6 @@ export function QuickOpen({
     return () => watch.disconnect()
   }, [])
 
-  const shownKey = results.map((one) => one.path).join('\n')
   useLayoutEffect(() => {
     const box = view.current
     if (!box) return

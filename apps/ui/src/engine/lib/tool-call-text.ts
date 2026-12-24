@@ -195,34 +195,55 @@ export function parseJsonSequence(text: string): unknown[] | undefined {
   return values.length > 0 ? values : undefined
 }
 
-/** The JSON value at the start of `text`, and where it ends. */
+/** The characters that decide where a JSON value ends, a quote or a bracket, and their codes. */
+const STRUCTURAL = /["{}[\]]/g
+const QUOTE = 34
+const BACKSLASH = 92
+const OPEN_BRACKET = 91
+const OPEN_BRACE = 123
+
+/**
+ * The JSON value at the start of `text`, and where it ends. Finding the end jumps from one
+ * quote or bracket to the next: a tool's result is mostly the inside of strings, and walking
+ * those a character at a time took longer than parsing them, on every row of a chat that opens
+ * (`tool-call-text.bench.ts`).
+ */
 function readJsonValue(text: string): { value: unknown; end: number } | undefined {
   if (text[0] !== '{' && text[0] !== '[') return undefined
   let depth = 0
-  let inString = false
-  let escaped = false
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]
-    if (inString) {
-      if (escaped) escaped = false
-      else if (character === '\\') escaped = true
-      else if (character === '"') inString = false
+  let index = 0
+  for (;;) {
+    STRUCTURAL.lastIndex = index
+    if (!STRUCTURAL.test(text)) return undefined
+    const at = STRUCTURAL.lastIndex - 1
+    const code = text.charCodeAt(at)
+    if (code === QUOTE) {
+      // A string ends at its first quote with an even run of backslashes in front of it.
+      let close = at
+      for (;;) {
+        close = text.indexOf('"', close + 1)
+        if (close === -1) return undefined
+        let before = close - 1
+        while (text.charCodeAt(before) === BACKSLASH) before -= 1
+        if ((close - before) % 2 === 1) break
+      }
+      index = close + 1
       continue
     }
-    if (character === '"') inString = true
-    else if (character === '{' || character === '[') depth += 1
-    else if (character === '}' || character === ']') {
-      depth -= 1
-      if (depth === 0) {
-        try {
-          return { value: JSON.parse(text.slice(0, index + 1)) as unknown, end: index + 1 }
-        } catch {
-          return undefined
-        }
+    index = at + 1
+    if (code === OPEN_BRACE || code === OPEN_BRACKET) {
+      depth += 1
+      continue
+    }
+    depth -= 1
+    if (depth === 0) {
+      try {
+        return { value: JSON.parse(text.slice(0, index)) as unknown, end: index }
+      } catch {
+        return undefined
       }
     }
   }
-  return undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

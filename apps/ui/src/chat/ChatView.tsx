@@ -243,7 +243,9 @@ const sizeOf = (item: ChatItem | undefined) => {
   }
 }
 
-function Stuck({ since }: { since: number }) {
+// Drawn anew (`key`) whenever the chat changes, so it counts from then.
+function Stuck() {
+  const [since] = useState(() => Date.now())
   const [now, setNow] = useState(() => Date.now())
   const late = now - since >= STUCK_MS
   useEffect(() => {
@@ -560,7 +562,6 @@ export function ChatView({
   const last = data.items[data.items.length - 1]
   const busy = atWork(data.items, info?.doing)
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
-  const [quietSince, setQuietSince] = useState(() => Date.now())
   // The message the working line stands under (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
   useEffect(() => {
@@ -568,7 +569,6 @@ export function ChatView({
     const timer = setTimeout(() => setLineFor(null), 1500)
     return () => clearTimeout(timer)
   }, [working, lineFor])
-  useEffect(() => setQuietSince(Date.now()), [pulse])
   const goal = useGoal(id)
   const tasks = info?.tasks ?? []
   const tasksKey = JSON.stringify(tasks)
@@ -647,11 +647,18 @@ export function ChatView({
     })
   }, [leaving])
   const [away, setAway] = useState(false)
+  // What `away` was last set to. The follower says how far the end is on every frame it
+  // scrolls, and the same value again would still draw the chat once more after each batch.
+  const awayNow = useRef(false)
   useEffect(() => {
     const box = scroller.current
     const inner = column.current
     if (!box || !inner) return
-    const following = followEnd(box, inner, (far) => setAway(far > 280))
+    const following = followEnd(box, inner, (far) => {
+      if (far > 280 === awayNow.current) return
+      awayNow.current = far > 280
+      setAway(far > 280)
+    })
     follower.current = following
     return () => {
       following.stop()
@@ -981,6 +988,10 @@ export function ChatView({
       data.items
         .slice(placeOf(turn) + 1)
         .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
+  // The chat box's fork: from the newest turn. Worked out here, so the box keeps the same
+  // handler while an answer streams and isn't drawn again with every batch.
+  const newest = data.items.findLast((item) => item.kind === 'turn')
+  const forkLast = newest?.kind === 'turn' && forkable(newest) ? newest.id : undefined
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
     (row) =>
@@ -1019,7 +1030,7 @@ export function ChatView({
             )}
           </span>
           {info?.since ? <Clock since={info.since} /> : null}
-          {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
+          {working && !waiting && !busy && <Stuck key={pulse} />}
           <span className="yl-thread__gap" />
           <StopTurn chat={id} />
         </div>
@@ -1333,8 +1344,7 @@ export function ChatView({
               onNew()
               return null
             }
-            const turn = data.items.findLast((item) => item.kind === 'turn')
-            return turn?.kind === 'turn' && forkable(turn) ? fork({ after: turn.id }) : undefined
+            return forkLast ? fork({ after: forkLast }) : undefined
           }}
         />
       </div>

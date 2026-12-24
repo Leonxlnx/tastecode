@@ -205,6 +205,13 @@ const saysSomething = (parts: readonly Part[]) =>
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
+// Taken out here, not in the box's effect: reassigned there, the React Compiler skips the
+// whole Composer (it then re-renders every menu and chip of the box on each keystroke).
+const takeSentFrom = () => {
+  const from = sentFrom
+  sentFrom = null
+  return from
+}
 
 /** The chats' messages whose files are still being read: the next one goes after them. */
 const reading = new Map<string, Promise<void>>()
@@ -534,8 +541,7 @@ export function Composer({
   })
 
   useLayoutEffect(() => {
-    const from = sentFrom
-    sentFrom = null
+    const from = takeSentFrom()
     const box = form.current
     if (!chat || !from || !box || performance.now() - from.at > 800) return
     field.current?.focus({ preventScroll: true })
