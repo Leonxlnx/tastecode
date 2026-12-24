@@ -123,6 +123,19 @@ test('comments, tests and docs are reported, and fail only with --strict after a
   assert.equal(evaluate(classified, [], renamed, { strict: true }).problems.length, 5)
 })
 
+test('JSX comments and comments after a ternary question mark are not labels', () => {
+  const matches = [
+    match('apps/x/a.tsx', '  {/* TasteCode notes */}'),
+    match('apps/x/a.tsx', '  ? // TasteCode notes'),
+    match('apps/x/a.tsx', '  ? "TasteCode"'),
+    match('apps/x/a.tsx', '  {"TasteCode"}'),
+  ]
+  assert.deepEqual(
+    classify(matches, [], noText).map((m) => m.kind),
+    ['comment', 'comment', 'code', 'code'],
+  )
+})
+
 test('a line after a closed block comment is code again', () => {
   const text = () => '/* a */\nconst x = 1\n/*\n x\n*/\nconst name = "TasteCode"\n'
   const classified = classify([match('apps/x/a.ts', 'const name = "TasteCode"', 6)], [], text)
