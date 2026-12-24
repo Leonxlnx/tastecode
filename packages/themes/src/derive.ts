@@ -36,8 +36,11 @@ export const OFF = 3.5
 export const QUIET = 3
 /** Contrast of what lies behind a changed line against the code around it. */
 export const SEEN = 1.24
-/** How strong the words that changed are marked inside a changed line, in percent of its colour. */
-export const WORD_TINT = 28
+/**
+ * How strong the words that changed are marked inside a changed line, in percent of its colour. Code
+ * is read on it: any stronger, High contrast and the app's own look would have to move their colours.
+ */
+export const WORD_TINT = 20
 /** Contrast of the prompt bar's edge against the page: a picture may lie behind it. */
 const EDGE = 1.5
 /** Contrast of the chosen row against the sidebar, and of the person's own words against the page. */
