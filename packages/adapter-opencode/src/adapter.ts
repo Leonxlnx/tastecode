@@ -238,6 +238,14 @@ const ModelEnvelopeSchema = z.object({ data: z.array(OpenCodeV2CatalogModelSchem
  * opencode 2.4.0 dropped this route: it answers with the web UI's HTML, so the
  * v2 reader below is what serves models there.
  */
+/** OpenCode reports `limit.context: 0` for image/speech/video and unconfigured local models. */
+const PositiveContextSchema = z
+  .number()
+  .transform((value) => (Number.isFinite(value) && value > 0 ? value : undefined))
+  .optional()
+  .catch(undefined)
+const ModelLimitSchema = z.object({ context: PositiveContextSchema }).optional().catch(undefined)
+
 const ConnectedModelSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -253,14 +261,22 @@ const ConnectedModelSchema = z.object({
   release_date: z.string().optional(),
   variants: JsonRpcValueSchema.optional(),
   /** opencode 1.18.31 names it for nearly every model; 1.18.13's capture had none. */
-  limit: z.object({ context: z.number().positive().optional() }).optional(),
+  limit: ModelLimitSchema,
+})
+const ConnectedModelsRecordSchema = z.record(z.string(), z.unknown()).transform((raw) => {
+  const models: Record<string, z.infer<typeof ConnectedModelSchema>> = {}
+  for (const [key, entry] of Object.entries(raw)) {
+    const parsed = ConnectedModelSchema.safeParse(entry)
+    if (parsed.success) models[key] = parsed.data
+  }
+  return models
 })
 const ConnectedProvidersSchema = z.object({
   providers: z.array(
     z.object({
       id: z.string(),
       name: z.string(),
-      models: z.record(z.string(), ConnectedModelSchema),
+      models: ConnectedModelsRecordSchema,
     }),
   ),
   default: z.record(z.string(), z.string()).optional(),
@@ -294,10 +310,15 @@ const OpenCodeV2ModelRowSchema = z.object({
     })
     .optional(),
   time: z.object({ released: z.number().optional() }).optional(),
-  limit: z.object({ context: z.number().positive().optional() }).optional(),
+  limit: ModelLimitSchema,
 })
 const OpenCodeV2ModelsSchema = z.object({
-  data: z.array(OpenCodeV2ModelRowSchema),
+  data: z.array(z.unknown()).transform((rows) =>
+    rows.flatMap((row) => {
+      const parsed = OpenCodeV2ModelRowSchema.safeParse(row)
+      return parsed.success ? [parsed.data] : []
+    }),
+  ),
 })
 /** `GET /api/provider`: which providers are connected, so an id can be named. */
 const OpenCodeV2ProvidersSchema = z.object({
@@ -476,6 +497,15 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #lastTurnId: string | undefined
   /** Whether the server showed any session activity since the turn started. */
   #turnSawActivity = false
+  /** Message ids belonging to the live turn, retired once the turn ends. */
+  #turnMessages = new Set<string>()
+  /** Message ids from finished/interrupted turns, so late events never leak into the next turn. */
+  #retiredMessages = new Set<string>()
+  /** In-flight prompt submission for the live turn, so a cold Stop cancels or awaits it first. */
+  #turnStart:
+    { turnId: string; aborted: boolean; sent: boolean; promise: Promise<void> } | undefined
+  /** Local interrupts whose HTTP reply finished the turn before the server's abort event arrived. */
+  #suppressedAbortCount = 0
   /** The assistant message the session wrote last. */
   #lastReply: string | undefined
   /**
@@ -720,19 +750,38 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       turn: { id: turnId, threadId, status: 'running', createdAt: Date.now() },
     })
     if (this.#protocol === 'v2') {
-      void this.#sendV2Turn(text, turnId, attachments).catch((error: unknown) =>
-        this.#failTurn(turnId, error instanceof OpenCodeV2RequestError ? error.reason : undefined),
-      )
+      const startState = {
+        turnId,
+        aborted: false,
+        sent: false,
+        promise: Promise.resolve(),
+      }
+      this.#turnStart = startState
+      startState.promise = this.#sendV2Turn(text, turnId, attachments, startState)
+        .catch((error: unknown) => {
+          if (startState.aborted) return
+          this.#failTurn(turnId, error instanceof OpenCodeV2RequestError ? error.reason : undefined)
+        })
+        .finally(() => {
+          if (this.#turnStart === startState) this.#turnStart = undefined
+        })
       return turnId
     }
     const variant =
       this.#effort && this.#effort !== OPENCODE_DEFAULT_VARIANT ? this.#effort : undefined
     const sessionId = this.#sessionId
     const client = this.#client!
-    void (async () => {
+    const startState = {
+      turnId,
+      aborted: false,
+      sent: false,
+      promise: Promise.resolve(),
+    }
+    this.#turnStart = startState
+    startState.promise = (async () => {
       const command = await this.#listedCommand(text)
       // Stopped while the list was read.
-      if (this.#turnId !== turnId) return
+      if (startState.aborted || this.#turnId !== turnId) return
       if (command) {
         // OpenCode expands a command only on its command route; sent as a
         // prompt, "/name" reaches the model as plain text. The route takes the
@@ -740,6 +789,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         // The route answers only when the command has finished, so a long
         // command can outlive the HTTP client's timeout. Once the session
         // streams activity the event stream owns the turn's outcome.
+        startState.sent = true
+        if (this.#turnStart === startState) this.#turnStart = undefined
         await client.session
           .command({
             path: { id: sessionId },
@@ -751,10 +802,11 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
             throwOnError: true,
           })
           .catch((error: unknown) => {
-            if (!this.#turnSawActivity) throw error
+            if (!this.#turnSawActivity && !startState.aborted) throw error
           })
         return
       }
+      startState.sent = true
       await client.session.promptAsync({
         path: { id: sessionId },
         body: {
@@ -765,7 +817,13 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         },
         throwOnError: true,
       })
-    })().catch(() => this.#failTurn(turnId))
+    })()
+      .catch(() => {
+        if (!startState.aborted) this.#failTurn(turnId)
+      })
+      .finally(() => {
+        if (this.#turnStart === startState) this.#turnStart = undefined
+      })
     return turnId
   }
 
@@ -782,11 +840,22 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
 
   async interrupt(threadId: string): Promise<void> {
     if (!this.#sessionId || threadId !== this.#threadId) return
+    const turnId = this.#turnId
+    const pendingStart =
+      turnId !== undefined && this.#turnStart?.turnId === turnId ? this.#turnStart : undefined
+    if (pendingStart) {
+      pendingStart.aborted = true
+      await pendingStart.promise.catch(() => {})
+      if (!pendingStart.sent) {
+        this.#finishTurn('interrupted', turnId)
+        return
+      }
+    }
     if (this.#protocol === 'v2') {
       await this.#v2Request(`/api/session/${encodeURIComponent(this.#sessionId)}/interrupt`, {
         method: 'POST',
       })
-      this.#finishTurn('interrupted')
+      if (this.#finishTurn('interrupted', turnId)) this.#suppressedAbortCount += 1
       return
     }
     if (!this.#client) return
@@ -794,7 +863,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       path: { id: this.#sessionId },
       throwOnError: true,
     })
-    this.#finishTurn('interrupted')
+    if (this.#finishTurn('interrupted', turnId)) this.#suppressedAbortCount += 1
   }
 
   respondToApproval(approvalId: string, decision: ApprovalDecision): void {
@@ -1019,6 +1088,10 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#model = undefined
     this.#effort = undefined
     this.#instructionsPending = false
+    this.#turnMessages.clear()
+    this.#retiredMessages.clear()
+    this.#turnStart = undefined
+    this.#suppressedAbortCount = 0
     this.#pendingApprovals.clear()
     this.#replyingApprovals.clear()
     this.#pendingQuestions.clear()
@@ -1204,7 +1277,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     return this.#v2Request(path, init).then((value) => result.parse(value))
   }
 
-  async #sendV2Turn(text: string, turnId: string, attachments: string[]): Promise<void> {
+  async #sendV2Turn(
+    text: string,
+    turnId: string,
+    attachments: string[],
+    startState: { aborted: boolean; sent: boolean },
+  ): Promise<void> {
     const sessionId = this.#sessionId!
     const model = openCodeV2Model(this.#model, this.#effort)
     if (model) {
@@ -1213,9 +1291,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         body: JSON.stringify({ model }),
       })
     }
-    if (this.#turnId !== turnId) return
+    if (startState.aborted || this.#turnId !== turnId) return
     const prompt =
-      this.#instructionsPending && this.#instructions ? `${this.#instructions}\n\n${text}` : text
+      this.#instructionsPending && this.#instructions
+        ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${text}`
+        : text
+    startState.sent = true
     await this.#v2Request(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       method: 'POST',
       body: JSON.stringify({ text: prompt, ...openCodeV2Files(attachments) }),
@@ -1433,12 +1514,27 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       if (settled.success) this.#settleAsked(settled.data.id)
       return
     }
-    if (session === this.#sessionId) this.#turnSawActivity = true
+    if (event.type === 'session.execution.interrupted') {
+      if (!this.#turnId || (!this.#turnSawActivity && this.#suppressedAbortCount > 0)) {
+        if (this.#suppressedAbortCount > 0) this.#suppressedAbortCount -= 1
+        return
+      }
+      this.#finishTurn('interrupted')
+      return
+    }
+    if (
+      session === this.#sessionId &&
+      event.type !== 'session.execution.succeeded' &&
+      event.type !== 'session.execution.failed' &&
+      event.type !== 'session.step.failed'
+    ) {
+      this.#turnSawActivity = true
+      this.#suppressedAbortCount = 0
+    }
     if (this.#mapper) {
       for (const domainEvent of this.#mapper.translate(event)) this.emit('event', domainEvent)
     }
     if (event.type === 'session.execution.succeeded') this.#finishTurn('completed')
-    else if (event.type === 'session.execution.interrupted') this.#finishTurn('interrupted')
     else if (event.type === 'session.execution.failed' || event.type === 'session.step.failed') {
       this.#failTurn()
     }
@@ -1742,8 +1838,13 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const failure = SessionErrorSchema.safeParse(event.properties)
       const error = failure.success ? failure.data.error : undefined
       // Stopping a turn from another OpenCode client aborts it; it did not fail.
-      if (error?.name === 'MessageAbortedError') this.#finishTurn('interrupted')
-      else if (error?.name === 'ContextOverflowError') {
+      if (error?.name === 'MessageAbortedError') {
+        if (!this.#turnId || (!this.#turnSawActivity && this.#suppressedAbortCount > 0)) {
+          if (this.#suppressedAbortCount > 0) this.#suppressedAbortCount -= 1
+          return
+        }
+        this.#finishTurn('interrupted')
+      } else if (error?.name === 'ContextOverflowError') {
         this.#turnSawActivity = true
         this.#overflow = { reply: this.#lastReply, reason: error.data?.message }
       } else this.#failTurn(undefined, error?.data?.message)
@@ -1764,7 +1865,11 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       else this.#finishTurn('completed')
       return
     }
-    if (from === this.#sessionId) this.#turnSawActivity = true
+    if (this.#isRetiredV1Message(event)) return
+    if (from === this.#sessionId) {
+      this.#turnSawActivity = true
+      this.#suppressedAbortCount = 0
+    }
     if (event.type === 'message.updated' && event.properties.info.role === 'assistant') {
       this.#lastReply = event.properties.info.id
       // The refused reply is written once more as it is closed; only a new one goes on.
@@ -1772,6 +1877,43 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     }
     if (!this.#mapper) return
     for (const domainEvent of this.#mapper.translate(event)) this.emit('event', domainEvent)
+  }
+
+  /**
+   * Returns true if a v1 message/part event belongs to a message from a turn
+   * that already ended (e.g., an aborted turn whose final updates arrived after
+   * a replacement turn opened). Otherwise records the message id on the live turn.
+   */
+  #isRetiredV1Message(event: Exclude<OpenCodeWireEvent, OpenCodeV2Event>): boolean {
+    if (event.type === 'message.updated') {
+      const info = event.properties.info
+      if (this.#retiredMessages.has(info.id)) return true
+      if (info.role === 'assistant' && info.parentID && this.#retiredMessages.has(info.parentID)) {
+        this.#retiredMessages.add(info.id)
+        return true
+      }
+      if (this.#turnId) this.#turnMessages.add(info.id)
+      return false
+    }
+    if (event.type === 'message.part.updated') {
+      const messageId = event.properties.part.messageID
+      if (this.#retiredMessages.has(messageId)) return true
+      if (this.#turnId) this.#turnMessages.add(messageId)
+      return false
+    }
+    if (event.type === 'message.part.delta') {
+      const messageId = event.properties.messageID
+      if (this.#retiredMessages.has(messageId)) return true
+      if (this.#turnId) this.#turnMessages.add(messageId)
+      return false
+    }
+    return false
+  }
+
+  #retireTurnMessages(): void {
+    for (const id of this.#turnMessages) this.#retiredMessages.add(id)
+    if (this.#lastReply) this.#retiredMessages.add(this.#lastReply)
+    this.#turnMessages.clear()
   }
 
   /**
@@ -1789,19 +1931,25 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     }
   }
 
-  #finishTurn(status: 'completed' | 'interrupted'): void {
-    if (!this.#turnId) return
+  #finishTurn(status: 'completed' | 'interrupted', expectedTurnId?: string): boolean {
+    if (expectedTurnId !== undefined && this.#turnId !== expectedTurnId) return false
+    if (!this.#turnId) return false
     const turnId = this.#turnId
-    const finishEvents = [...(this.#mapper?.finish() ?? []), ...this.#settleRequests()]
+    const finishEvents = [
+      ...(this.#mapper?.finish('completed', status === 'completed' ? 'completed' : 'failed') ?? []),
+      ...this.#settleRequests(),
+    ]
     // Live-turn state clears before any emit: the orchestrator reacts to
     // `turn.completed` synchronously inside the emit (the design flow sends
     // the next phase prompt right there), and that sendTurn must not be
     // refused as "a turn is already running" (#373).
+    this.#retireTurnMessages()
     this.#turnId = undefined
     this.#mapper = undefined
     for (const event of finishEvents) this.emit('event', event)
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#reannounceRequests(status)
+    return true
   }
 
   /**
@@ -1855,6 +2003,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     const finishEvents = [...(this.#mapper?.finish('failed') ?? []), ...this.#settleRequests()]
     // Same ordering as #finishTurn: listeners may start the next turn inside
     // these emits, so the live-turn state must already be gone.
+    this.#retireTurnMessages()
     this.#turnId = undefined
     this.#mapper = undefined
     for (const event of finishEvents) this.emit('event', event)

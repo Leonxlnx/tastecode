@@ -21,7 +21,16 @@ import { callText, exitCode, toolKind } from './events.js'
 const DATABASE = 'opencode.db'
 
 /** Counted up when this reader reads more of a session, so chats read before are read again. */
-const READER = 2
+const READER = 3
+
+const SYSTEM_INSTRUCTIONS_OPEN = '<system-instructions>\n'
+const SYSTEM_INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
+
+function withoutSystemInstructions(value: string): string {
+  if (!value.startsWith(SYSTEM_INSTRUCTIONS_OPEN)) return value
+  const close = value.indexOf(SYSTEM_INSTRUCTIONS_CLOSE, SYSTEM_INSTRUCTIONS_OPEN.length)
+  return close === -1 ? value : value.slice(close + SYSTEM_INSTRUCTIONS_CLOSE.length)
+}
 
 type Row = Record<string, unknown>
 /** `open`: the turn has not ended; its last reply is unfinished or none came yet. */
@@ -183,7 +192,12 @@ function readV2(db: DatabaseSync, sessionId: string): Turn[] {
     const createdAt = number(row['time_created']) ?? 0
     if (row['type'] === 'user') {
       const files = Array.isArray(data['files']) ? (data['files'] as Array<Row | null>) : []
-      const prompt = promptItem(id, text(data['text']) ?? '', files, createdAt)
+      const prompt = promptItem(
+        id,
+        withoutSystemInstructions(text(data['text']) ?? ''),
+        files,
+        createdAt,
+      )
       if (prompt) turns.push({ id, createdAt, items: [prompt], failed: false, open: true })
     } else if (row['type'] === 'assistant') {
       const turn = turns.at(-1)

@@ -105,6 +105,8 @@ const PiStateSchema = z.object({
   sessionId: z.string().optional(),
   model: PiModelSchema.optional(),
   thinkingLevel: z.string().optional(),
+  isStreaming: z.boolean().optional(),
+  isCompacting: z.boolean().optional(),
 })
 const PiAvailableModelsSchema = z.object({ models: z.array(PiModelSchema).optional() })
 const PiThinkingLevelsSchema = z.object({ levels: z.array(z.string()).optional() })
@@ -160,6 +162,9 @@ export class PiAdapter extends EventEmitter<Events> {
   #turnFailed = false
   #pendingError: string | undefined
   #interrupting = false
+  #sendsAgentSettled = false
+  #compacting = false
+  #agentRunSeq = 0
   #instructions: string | undefined
   #instructionsPending = false
   #model: string | undefined
@@ -238,6 +243,8 @@ export class PiAdapter extends EventEmitter<Events> {
     this.#turnFailed = false
     this.#pendingError = undefined
     this.#interrupting = false
+    this.#compacting = false
+    this.#agentRunSeq += 1
     this.#itemCounter = 0
     this.#items.clear()
     this.emit('event', {
@@ -298,6 +305,16 @@ export class PiAdapter extends EventEmitter<Events> {
       if (!this.#contextWindows.has(model)) this.#contextWindows.set(model, undefined)
     }
     return this.#contextWindows.get(model)
+  }
+
+  /** Fast readiness check: counts available models without probing thinking levels. */
+  async availableModelCount(): Promise<number> {
+    await this.#startProcess(
+      this.#workspacePath || this.#defaultWorkspacePath || process.cwd(),
+      true,
+    )
+    const available = await this.#requestParsed('get_available_models', {}, PiAvailableModelsSchema)
+    return (available.models ?? []).filter((model) => Boolean(model.provider && model.id)).length
   }
 
   async listModels(): Promise<Model[]> {
@@ -369,6 +386,9 @@ export class PiAdapter extends EventEmitter<Events> {
     this.#rejectPending(new Error(`${this.#displayName} stopped`))
     this.#activeTurnId = undefined
     this.#threadId = undefined
+    this.#sendsAgentSettled = false
+    this.#compacting = false
+    this.#agentRunSeq += 1
     this.#items.clear()
     this.#processStop = stopped
     return stopped
@@ -499,7 +519,27 @@ export class PiAdapter extends EventEmitter<Events> {
   #onEvent(event: PiEvent): void {
     const turnId = this.#activeTurnId
     if (!turnId) return
+    if (event.type === 'agent_start') {
+      this.#agentRunSeq += 1
+      return
+    }
+    if (event.type === 'compaction_start' || event.type === 'auto_compaction_start') {
+      // Pi 0.84 runs auto-compaction after agent_end and closes the whole run with agent_settled.
+      this.#compacting = true
+      this.#sendsAgentSettled = true
+      this.#agentRunSeq += 1
+      return
+    }
+    if (event.type === 'compaction_end' || event.type === 'auto_compaction_end') {
+      this.#compacting = false
+      if (event.willRetry === true) {
+        this.#pendingError = undefined
+        this.#agentRunSeq += 1
+      }
+      return
+    }
     if (event.type === 'message_update') {
+      this.#agentRunSeq += 1
       const update = event.assistantMessageEvent
       if (update?.type === 'text_delta' && update.delta) {
         this.#deltaItem('message', 'assistant', update.delta)
@@ -518,6 +558,7 @@ export class PiAdapter extends EventEmitter<Events> {
       return
     }
     if (event.type === 'tool_execution_start' && event.toolCallId) {
+      this.#agentRunSeq += 1
       this.#startTool(event.toolCallId, event.toolName ?? 'tool', event.args)
       return
     }
@@ -533,10 +574,49 @@ export class PiAdapter extends EventEmitter<Events> {
       // Pi's auto-retry emits an error message_end before starting the next
       // attempt. It is not the turn result unless the agent finally settles.
       this.#pendingError = undefined
+      this.#agentRunSeq += 1
       return
     }
-    if (event.type === 'agent_end') this.#finishTurn()
-    if (event.type === 'agent_settled') this.#finishTurn()
+    if (event.type === 'agent_end') {
+      // Pi 0.84 runs post-agent compaction and overflow recovery between
+      // `agent_end` and `agent_settled` while `isStreaming` stays true. Only
+      // finish on `agent_end` when Pi reports it is no longer streaming or
+      // compacting (older Pi that never emits `agent_settled`).
+      if (this.#sendsAgentSettled || this.#compacting) return
+      const seq = this.#agentRunSeq
+      void this.#requestParsed('get_state', {}, PiStateSchema)
+        .then((state) => {
+          if (
+            this.#activeTurnId !== turnId ||
+            this.#agentRunSeq !== seq ||
+            this.#compacting ||
+            this.#sendsAgentSettled
+          ) {
+            return
+          }
+          if (state.isStreaming === true || state.isCompacting === true) {
+            this.#sendsAgentSettled = true
+            return
+          }
+          this.#finishTurn()
+        })
+        .catch(() => {
+          if (
+            this.#activeTurnId === turnId &&
+            this.#agentRunSeq === seq &&
+            !this.#compacting &&
+            !this.#sendsAgentSettled
+          ) {
+            this.#finishTurn()
+          }
+        })
+      return
+    }
+    if (event.type === 'agent_settled') {
+      this.#sendsAgentSettled = true
+      this.#compacting = false
+      this.#finishTurn()
+    }
   }
 
   #deltaItem(type: 'message' | 'reasoning', role: 'assistant' | undefined, delta: string): void {

@@ -241,4 +241,68 @@ describe('Antigravity history', () => {
       createAntigravityHistorySource({ roots: [root] }).resolveSessionId?.(`acp-antigravity-${ID}`),
     ).toBe(ID)
   })
+
+  it('extracts attachment paths and inline media metadata from type 14 steps (S122)', async () => {
+    const file = path.join(WORKSPACE, 'shot.png')
+    const promptWithAttachments = encode([
+      [1, 14],
+      [4, 3],
+      [5, at(1795208819)],
+      [
+        19,
+        [
+          [2, 'Check this screenshot'],
+          [3, [[1, pathToFileURL(file).href]]],
+          [4, [[1, 'image/png']]],
+        ],
+      ],
+    ])
+    conversation(ID, [
+      [14, promptWithAttachments],
+      [15, reply('Looks good.', 1795208820)],
+    ])
+    summaries([{ id: ID }])
+    const source = createAntigravityHistorySource({ roots: [root] })
+    expect(source.omitsAttachments).toBe(true)
+    const [listed] = await source.list()
+    const events = await source.read(listed!)
+    const userItem = events.find(
+      (event) => event.type === 'item.completed' && event.item.role === 'user',
+    )
+    expect(userItem).toMatchObject({
+      type: 'item.completed',
+      item: {
+        role: 'user',
+        text: 'Check this screenshot',
+        attachments: [file, 'data:image/png;base64,'],
+      },
+    })
+  })
+
+  it('preserves trailing spaces in user prompts so echo matching does not duplicate them (S122)', async () => {
+    conversation(ID, [
+      [
+        14,
+        prompt(
+          '<system-instructions>\nBe brief.\n</system-instructions>\n\nCheck spacing  ',
+          1795208819,
+        ),
+      ],
+      [15, reply('Checked.', 1795208820)],
+    ])
+    summaries([{ id: ID }])
+    const source = createAntigravityHistorySource({ roots: [root] })
+    const [listed] = await source.list()
+    const events = await source.read(listed!)
+    const userItem = events.find(
+      (event) => event.type === 'item.completed' && event.item.role === 'user',
+    )
+    expect(userItem).toMatchObject({
+      type: 'item.completed',
+      item: {
+        role: 'user',
+        text: 'Check spacing  ',
+      },
+    })
+  })
 })

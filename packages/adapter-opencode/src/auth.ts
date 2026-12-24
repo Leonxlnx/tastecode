@@ -75,10 +75,25 @@ export function parseOpenCodeAuthList(output: string): OpenCodeConnections | und
   return credentials === undefined ? undefined : { credentials, environment }
 }
 
+/** A bare `provider/model` line as `opencode models` prints it. */
+const MODEL_ID_LINE = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:/@-]*$/i
+
+/** Model ids printed by `opencode models`, ignoring headers, help text, and file paths. */
+export function parseOpenCodeModelsList(output: string): string[] {
+  const models: string[] = []
+  for (const raw of output.replace(ANSI, '').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (MODEL_ID_LINE.test(line)) models.push(line)
+  }
+  return models
+}
+
 /**
- * Signed in when at least one model provider is connected, by a stored
- * credential or a provider key in the environment. A listing that cannot be
- * read rejects, so the last confirmed answer can stand.
+ * Signed in when at least one model provider is connected — by a stored
+ * credential, a provider key in the environment, or a ready model reported by
+ * `opencode models` (such as OpenCode's free tier or a local provider in
+ * `opencode.json`). A listing that cannot be read rejects, so the last
+ * confirmed answer can stand.
  */
 export async function openCodeAccount(run: RunCli = runCli): Promise<Account> {
   // 2.4 lists integrations as JSON; 1.x answers that flag with its help text,
@@ -89,12 +104,22 @@ export async function openCodeAccount(run: RunCli = runCli): Promise<Account> {
     OPENCODE_AUTH_TIMEOUT_MS,
   )
   const fromJson = formatted.code === 0 ? parseOpenCodeAuthJson(formatted.stdout) : undefined
-  if (fromJson) return { signedIn: fromJson.credentials + fromJson.environment > 0 }
-  const result = await run('opencode', ['auth', 'list'], OPENCODE_AUTH_TIMEOUT_MS)
-  if (result.code !== 0) {
-    throw new Error(`opencode auth list exited with code ${result.code ?? 'unknown'}`)
+  let connections: OpenCodeConnections | undefined = fromJson
+  if (!connections) {
+    const result = await run('opencode', ['auth', 'list'], OPENCODE_AUTH_TIMEOUT_MS)
+    if (result.code !== 0) {
+      throw new Error(`opencode auth list exited with code ${result.code ?? 'unknown'}`)
+    }
+    connections = parseOpenCodeAuthList(result.stdout)
+    if (!connections) throw new Error('opencode auth list printed no credential count')
   }
-  const connections = parseOpenCodeAuthList(result.stdout)
-  if (!connections) throw new Error('opencode auth list printed no credential count')
-  return { signedIn: connections.credentials + connections.environment > 0 }
+  if (connections.credentials + connections.environment > 0) return { signedIn: true }
+
+  // No stored credential or env key: OpenCode can still run free `opencode/*`
+  // models or local/self-hosted providers configured in `opencode.json`.
+  const models = await run('opencode', ['models'], OPENCODE_AUTH_TIMEOUT_MS)
+  if (models.code !== 0) {
+    throw new Error(`opencode models exited with code ${models.code ?? 'unknown'}`)
+  }
+  return { signedIn: parseOpenCodeModelsList(models.stdout).length > 0 }
 }
