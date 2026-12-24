@@ -524,6 +524,7 @@ const ChatRow = memo(function ChatRow({
 
 export function ChatView({
   id,
+  active,
   onInfo,
   onChanges,
   onNew,
@@ -533,6 +534,8 @@ export function ChatView({
   id: string
   /** In a tab further back than the one just left (pages/rest.ts): its rows may rest. */
   resting?: boolean
+  /** Whether its tab is the one that's up: its chat box then takes the keyboard. */
+  active?: boolean
   onInfo: () => void
   onChanges: () => void
   onNew: () => void
@@ -1339,6 +1342,7 @@ export function ChatView({
         <Composer
           chat={summary}
           info={info}
+          autoFocus={active && !finding}
           onCommand={(name) => {
             if (name === 'clear') {
               onNew()
