@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { Item } from '@harness/contracts'
-import { splitAttachedFilePaths } from './attached-files.js'
+import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { binaryPlaceholder, jsonWithoutBinary } from './binary-content.js'
 import { object } from './history-values.js'
 import { CodexThreadItemSchema, countDiffLines, mapThreadItem } from './map-item.js'

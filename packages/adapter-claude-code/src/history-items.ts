@@ -1,6 +1,6 @@
 import type { Item } from '@harness/contracts'
 import { readableApiError } from './api-error.js'
-import { splitAttachedFilePaths, type SavedPromptParts } from './attached-files.js'
+import { splitAttachedFilePaths, type SavedPromptParts } from '@harness/proc/attached-files'
 import { exitCodeIn, shownResult, toolUseItemFields, writtenOver } from './events.js'
 
 export type SavedRecord = Record<string, unknown>

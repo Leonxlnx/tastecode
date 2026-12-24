@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { splitAttachedFilePaths, withAttachedFilePaths } from './attached-files.js'
+import { splitAttachedFilePaths, withAttachedFilePaths } from '@harness/proc/attached-files'
 
 describe('the file paths at the end of a saved Claude prompt', () => {
   it('reads back the files a prompt was sent with', () => {

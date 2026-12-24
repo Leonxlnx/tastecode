@@ -24,7 +24,7 @@ import {
   string,
   type SavedRecord,
 } from './history-items.js'
-import { splitAttachedFilePaths } from './attached-files.js'
+import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { asPlanFile, isModelOnlyCall, toUsage } from './events.js'
 import { withoutInlineData } from './inline-data.js'
 import { claudeProjectFolder, liveClaudeSessions } from './live-sessions.js'

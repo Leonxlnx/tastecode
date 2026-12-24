@@ -2,7 +2,7 @@ import path from 'node:path'
 import type { SQLOutputValue } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { ProviderHistorySession } from '@harness/contracts'
-import { splitAttachedFilePaths } from './attached-files.js'
+import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { object } from './history-values.js'
 
 /** `internal` is known only when the index records each thread's source. */

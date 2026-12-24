@@ -1,7 +1,7 @@
 import path from 'node:path'
 import type { Item, ItemStatus } from '@harness/contracts'
 import { z } from 'zod'
-import { splitAttachedFilePaths } from './attached-files.js'
+import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { jsonWithoutBinary } from './binary-content.js'
 import { wholeFileHunk } from './whole-file-hunk.js'
 
