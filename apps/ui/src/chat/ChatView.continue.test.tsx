@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+// Continue, on the card of a turn that was cut off: pressed once, whatever happens meanwhile.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ChatItem, ClientMessage } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const line = vi.hoisted(() => ({
+  heard: new Set<(message: unknown) => void>(),
+  sent: [] as unknown[],
+}))
+vi.mock('../host', async (original) => ({
+  ...(await original<typeof import('../host')>()),
+  host: {
+    available: true,
+    engine: true,
+    demo: false,
+    send: (message: unknown) => void line.sent.push(message),
+    on: (listener: (message: unknown) => void) => {
+      line.heard.add(listener)
+      return () => line.heard.delete(listener)
+    },
+  },
+}))
+vi.mock('../Composer', () => ({ Composer: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
+
+const { ChatView } = await import('./ChatView')
+const { CONTINUE } = await import('./resume')
+
+const tell = (message: unknown) => act(() => line.heard.forEach((listener) => listener(message)))
+const state = (now: string) =>
+  tell({
+    type: 'chat.list',
+    chats: [
+      {
+        id: 'c1',
+        title: 'A chat',
+        cwd: '',
+        agent: 'codex',
+        created: 0,
+        updated: 0,
+        state: now,
+        unread: false,
+      },
+    ],
+  })
+const asked = (id: string, text: string, queued?: true): ChatItem => ({
+  id,
+  kind: 'user',
+  at: 0,
+  parts: [{ text }],
+  ...(queued ? { queued } : {}),
+})
+const queue = (items: string[], held: boolean) =>
+  tell({ type: 'chat.queue', chat: 'c1', items, steer: true, held })
+
+let root: Root
+let page: HTMLDivElement
+beforeEach(async () => {
+  Element.prototype.animate ??= (() => ({
+    cancel() {},
+    finish() {},
+    onfinish: null,
+  })) as unknown as Element['animate']
+  line.sent.length = 0
+  page = document.createElement('div')
+  document.body.append(page)
+  root = createRoot(page)
+  // The app closed while an answer ran, with a message waiting behind it.
+  await state('idle')
+  await tell({
+    type: 'chat.history',
+    chat: 'c1',
+    items: [
+      asked('u1', 'Build it'),
+      { id: 'turn:t1', kind: 'turn', state: 'stopped', cut: true, ms: 5000, files: [] },
+      asked('q1', 'and the tests', true),
+    ],
+    info: { setup: {}, tasks: [] },
+  })
+  await queue(['q1'], true)
+  await act(() =>
+    root.render(
+      <ChatView
+        id="c1"
+        onInfo={() => {}}
+        onChanges={() => {}}
+        onNew={() => {}}
+        onFork={() => {}}
+      />,
+    ),
+  )
+})
+afterEach(async () => {
+  await act(() => root.unmount())
+  page.remove()
+})
+
+const carryOn = () =>
+  [...page.querySelectorAll('button')].find((one) => one.textContent === 'Continue')
+const press = () => act(() => carryOn()!.click())
+const sent = (type: ClientMessage['type']) =>
+  line.sent.filter((one) => (one as ClientMessage).type === type)
+const waiting = () => [...page.querySelectorAll('.yl-queue__words')].map((row) => row.textContent)
+
+describe('Continue after the app closed', () => {
+  it('goes with its card until the turn starts, and stands first among what waits', async () => {
+    await press()
+    expect(sent('chat.send')).toMatchObject([{ parts: [{ text: CONTINUE }], ahead: true }])
+    await state('running')
+    expect(carryOn()).toBeUndefined()
+    // The server has it, before the older message, and starts the agent: that can take long.
+    await tell({ type: 'chat.events', chat: 'c1', events: [{ item: asked('go', CONTINUE, true) }] })
+    await queue(['go', 'q1'], false)
+    await state('idle')
+    expect(waiting()).toEqual([CONTINUE, 'and the tests'])
+    expect(carryOn()).toBeUndefined()
+  })
+
+  it('is not sent twice when a Stop holds the first: that one goes now', async () => {
+    await press()
+    await tell({ type: 'chat.events', chat: 'c1', events: [{ item: asked('go', CONTINUE, true) }] })
+    await queue(['go', 'q1'], true)
+    await press()
+    expect(sent('chat.send')).toHaveLength(1)
+    expect(sent('chat.queued')).toEqual([{ type: 'chat.queued', chat: 'c1', item: 'go' }])
+  })
+})

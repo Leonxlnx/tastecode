@@ -73,8 +73,9 @@ import {
 } from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
-import { QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
+import { inOrder, QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
+import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
 import {
   chatNow,
@@ -93,6 +94,7 @@ import {
   useChatsKnown,
   useFindAsk,
   useSummary,
+  wordsOf,
 } from './store'
 import '../styles/chat.css'
 import '../styles/features/strip.css'
@@ -721,11 +723,14 @@ export function ChatView({
   const line = lineOver(rows, newest)
   const [under, setUnder] = useState<EarlierRow>()
   if (line?.kind !== 'work' && line !== under) setUnder(line)
-  const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
   // TasteCode's: where the chat can go back to (Restore.tsx). Its waiting-messages queue (Queued.tsx:
   // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
   // the chat box shows them; each of the card's rows has Edit and Remove (QueueRowActs).
   const queue = useQueue(id)
+  const queued = inOrder(data.items.filter((item) => item.kind === 'user' && item.queued), queue)
+  const held = waitsForYou(working, queue)
+  /** A Continue that waits: a second press sends no second one. */
+  const goesOn = queued.find((item) => item.kind === 'user' && wordsOf(item) === CONTINUE)?.id
   const points = useCheckpoints(id, working, data.items[0]?.id)
   const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
@@ -1161,6 +1166,8 @@ export function ChatView({
   }
 
   const say = (text: string, passedOn?: true) => {
+    // One that a Stop holds, or that waited over a restart, goes now.
+    if (text === CONTINUE && goesOn !== undefined) return void (held && sendQueuedNow(id, goesOn))
     if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], info.setup)
   }
   // The items as they are when you ask: held here, every streamed piece would make this a new
@@ -1237,7 +1244,8 @@ export function ChatView({
         key={rowKey(row)}
         row={row}
         id={id}
-        working={working}
+        // What waits to go on is as good as at work: the card it was asked for with is gone.
+        working={working || (goesOn !== undefined && !held)}
         info={info}
         queue={queue}
         points={points}
@@ -1528,7 +1536,7 @@ export function ChatView({
               </div>
               <div className="yl-queue__tray">
                 <span className="yl-queue__note">
-                  {!waitsForYou(working, queue)
+                  {!held
                     ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
                     : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`}
                 </span>

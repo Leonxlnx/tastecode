@@ -104,6 +104,16 @@ export const useQueue = (chat: string) =>
 const waiting = (row: Row): row is Extract<Row, { kind: 'item' }> & { item: Said } =>
   row.kind === 'item' && row.item.kind === 'user' && row.item.queued === true
 
+/** Waiting messages in the order they'll go. One the server hasn't listed yet (just sent) goes
+    after those it has. */
+export function inOrder<T extends { id: string }>(waits: readonly T[], queue: Queue): T[] {
+  const place = ({ id }: T) => {
+    const at = queue.items.indexOf(id)
+    return at < 0 ? queue.items.length : at
+  }
+  return waits.toSorted((a, b) => place(a) - place(b))
+}
+
 /**
  * The chat's rows with its waiting messages last, in the order they'll go: they go one per
  * turn, after everything that's there now. Nothing is looked through while none wait.
