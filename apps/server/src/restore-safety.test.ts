@@ -44,6 +44,8 @@ function makeRepo(files: Record<string, string>, tracked = '-A'): string {
   git(dir, ['init', '-b', 'main'])
   git(dir, ['config', 'user.name', 'Test'])
   git(dir, ['config', 'user.email', 'test@example.com'])
+  // Git for Windows would write its own line ends otherwise.
+  git(dir, ['config', 'core.autocrlf', 'false'])
   for (const [file, contents] of Object.entries(files)) {
     const target = path.join(dir, file)
     mkdirSync(path.dirname(target), { recursive: true })

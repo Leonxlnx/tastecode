@@ -50,6 +50,8 @@ function makeRepo(): string {
   git(dir, 'init', '-q')
   git(dir, 'config', 'user.email', 'test@example.com')
   git(dir, 'config', 'user.name', 'Test User')
+  // Git for Windows would write its own line ends otherwise.
+  git(dir, 'config', 'core.autocrlf', 'false')
   writeFileSync(path.join(dir, 'file.txt'), 'line 1\nline 2\nline 3\n')
   commitAll(dir, 'init')
   return dir
@@ -261,32 +263,37 @@ describe('S042: accented / NFD subfolder paths on macOS', () => {
     return dir
   }
 
-  it('snapshots and restores changes inside an NFD accented subfolder with core.precomposeunicode=true', async () => {
-    const repo = makeRepo()
-    const nfdDir = accentedFolder(repo)
-    const nfcDir = path.join(repo, 'uni', '\u00dcbung')
+  // Only macOS takes both spellings for the same folder.
+  const onMac = it.runIf(process.platform === 'darwin')
+  onMac(
+    'snapshots and restores changes inside an NFD accented subfolder with core.precomposeunicode=true',
+    async () => {
+      const repo = makeRepo()
+      const nfdDir = accentedFolder(repo)
+      const nfcDir = path.join(repo, 'uni', '\u00dcbung')
 
-    const before = await takeSnapshot(nfdDir)
-    expect(before.clean).toBe(true)
+      const before = await takeSnapshot(nfdDir)
+      expect(before.clean).toBe(true)
 
-    writeFileSync(path.join(nfdDir, 'a.txt'), 'after\n')
-    writeFileSync(path.join(nfdDir, 'b.txt'), 'added\n')
+      writeFileSync(path.join(nfdDir, 'a.txt'), 'after\n')
+      writeFileSync(path.join(nfdDir, 'b.txt'), 'added\n')
 
-    const after = await takeSnapshot(nfdDir)
-    expect(after.clean).toBe(false)
-    expect(after.commit).not.toBe(before.commit)
+      const after = await takeSnapshot(nfdDir)
+      expect(after.clean).toBe(false)
+      expect(after.commit).not.toBe(before.commit)
 
-    const changed = await changedSince(nfdDir, before.commit)
-    expect(changed.length).toBe(2)
+      const changed = await changedSince(nfdDir, before.commit)
+      expect(changed.length).toBe(2)
 
-    // Mixed NFC/NFD absolute paths from agent still match in checkoutFiles & restoreSnapshot.
-    const own = checkoutFiles(nfdDir, [path.join(nfcDir, 'a.txt'), path.join(nfdDir, 'b.txt')])
-    expect(own.length).toBeGreaterThanOrEqual(2)
+      // Mixed NFC/NFD absolute paths from agent still match in checkoutFiles & restoreSnapshot.
+      const own = checkoutFiles(nfdDir, [path.join(nfcDir, 'a.txt'), path.join(nfdDir, 'b.txt')])
+      expect(own.length).toBeGreaterThanOrEqual(2)
 
-    await restoreSnapshot(nfdDir, before.commit, undefined, own)
-    expect(readFileSync(path.join(nfdDir, 'a.txt'), 'utf8')).toBe('before\n')
-    expect(existsSync(path.join(nfdDir, 'b.txt'))).toBe(false)
-  })
+      await restoreSnapshot(nfdDir, before.commit, undefined, own)
+      expect(readFileSync(path.join(nfdDir, 'a.txt'), 'utf8')).toBe('before\n')
+      expect(existsSync(path.join(nfdDir, 'b.txt'))).toBe(false)
+    },
+  )
 
   it('also works when core.precomposeunicode is explicitly false', async () => {
     const repo = makeRepo()
