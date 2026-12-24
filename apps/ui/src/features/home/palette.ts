@@ -185,6 +185,8 @@ const PURE = 0.62
  */
 const BRIGHT = { least: 0.74, most: 0.9 } as const
 const WARM = { from: 0.59, to: 2.75 } as const
+/** The least contrast of two bands beside each other. */
+const APART = 1.085
 /** How much of that light it leaves out without news. */
 const DIMMER: Partial<Record<Tone, number>> = { rest: 0.035, running: 0.018 }
 
@@ -335,8 +337,16 @@ function solidStops(colours: HomeColours, tone: Tone, lit: boolean): Stop[] {
     ]
   }
   if (!colours.firm) {
-    // On light its own colour, and light on it that is deeper and purer.
-    const own = Math.min(BRIGHT.most, Math.max(BRIGHT.least, L))
+    // On light its own colour, and light on it that is deeper and purer. Where the band beside it is
+    // as light as that, it goes deeper until the two are told apart as any others are.
+    const rest = (DIMMER.rest ?? 0) * 0.5
+    const [[, nextL, nextC]] = stairStops(colours, 1, 'rest', false) as [Stop]
+    const beside = luminance(toRgb(nextL, nextC, ownOf(colours, 1).hue)) + 0.05
+    let own = Math.min(BRIGHT.most, Math.max(BRIGHT.least, L))
+    for (; own > PURE; own -= 0.004) {
+      const at = luminance(toRgb(own + rest, C, hue)) + 0.05
+      if (Math.max(at / beside, beside / at) >= APART) break
+    }
     const flat = own + (DIMMER[tone] ?? 0) * 0.5 - (lit ? 0.02 : 0)
     return [
       [0, flat, C],

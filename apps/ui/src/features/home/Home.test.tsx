@@ -51,7 +51,9 @@ vi.mock('../../projectDialog', () => ({
 vi.mock('../../settingsAsk', () => ({
   askSettings: (section: string) => void state.started.push(section),
 }))
-vi.mock('../../host', () => ({ host: { engine: true } }))
+vi.mock('../../host', () => ({
+  host: { engine: true, demo: false, on: () => () => {}, send: () => {} },
+}))
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => <div data-wallpaper /> }))
 
 import { setBackdrop } from '../backdrop/config'

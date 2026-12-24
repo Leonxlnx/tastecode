@@ -203,7 +203,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   );
 }
 
-/* The mask does all of it here. */
+/* The mask does all of it here. As high as the line of what the agent does now reaches down when it
+   stays at the top (.yl-thread__now): a message gone to lands under it. */
+.yl-thread__scroll > .yl-edge {
+  --yl-edge-h: 72px;
+}
+
 .yl-thread__scroll > .yl-edge::after {
   display: none;
 }

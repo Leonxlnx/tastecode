@@ -13,35 +13,35 @@
   --yl-hue: var(--th-band-1, transparent);
   --yl-sign: color-mix(in oklab, var(--th-band-1, var(--nd-text)) 72%, var(--nd-text));
   --yl-tick: var(--th-band-1, color-mix(in srgb, var(--nd-text) 60%, transparent));
-  --yl-news: var(--th-band-1);
+  --yl-news: var(--th-band-1, currentColor);
 }
 
 [data-band='2'] {
   --yl-hue: var(--th-band-2, transparent);
   --yl-sign: color-mix(in oklab, var(--th-band-2, var(--nd-text)) 72%, var(--nd-text));
   --yl-tick: var(--th-band-2, color-mix(in srgb, var(--nd-text) 60%, transparent));
-  --yl-news: var(--th-band-2);
+  --yl-news: var(--th-band-2, currentColor);
 }
 
 [data-band='3'] {
   --yl-hue: var(--th-band-3, transparent);
   --yl-sign: color-mix(in oklab, var(--th-band-3, var(--nd-text)) 72%, var(--nd-text));
   --yl-tick: var(--th-band-3, color-mix(in srgb, var(--nd-text) 60%, transparent));
-  --yl-news: var(--th-band-3);
+  --yl-news: var(--th-band-3, currentColor);
 }
 
 [data-band='4'] {
   --yl-hue: var(--th-band-4, transparent);
   --yl-sign: color-mix(in oklab, var(--th-band-4, var(--nd-text)) 72%, var(--nd-text));
   --yl-tick: var(--th-band-4, color-mix(in srgb, var(--nd-text) 60%, transparent));
-  --yl-news: var(--th-band-4);
+  --yl-news: var(--th-band-4, currentColor);
 }
 
 [data-band='5'] {
   --yl-hue: var(--th-band-5, transparent);
   --yl-sign: color-mix(in oklab, var(--th-band-5, var(--nd-text)) 72%, var(--nd-text));
   --yl-tick: var(--th-band-5, color-mix(in srgb, var(--nd-text) 60%, transparent));
-  --yl-news: var(--th-band-5);
+  --yl-news: var(--th-band-5, currentColor);
 }
 
 /* The line: the lower edge of a band, in the cells of 4px New chat is drawn with. It runs the whole
