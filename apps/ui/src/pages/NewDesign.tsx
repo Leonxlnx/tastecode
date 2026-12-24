@@ -144,7 +144,13 @@ import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
 import { homeLeaves } from '../features/home/flight'
 import { Home } from '../features/home/Home'
-import { editorView, resumeEditor, useEditing, usePageCovered } from '../features/themes/editor'
+import {
+  editorView,
+  resumeEditor,
+  turnToScene,
+  useEditing,
+  usePageCovered,
+} from '../features/themes/editor'
 import { LeavingTheme } from '../features/themes/LeavingTheme'
 import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
@@ -636,6 +642,8 @@ export function NewDesign() {
   // Changes of a theme the app quit with: the editor is there again, beside the page that is up.
   useEffect(() => void resumeEditor(), [])
   const askAgent = (words: string, frames = 12): void => {
+    // The box takes no word while an example stands over it, and theirs are to stay in sight.
+    turnToScene('start')
     go('new-chat')
     requestAnimationFrame(() => {
       const box = shownChatBox(shell.current)
