@@ -1028,7 +1028,8 @@ describe('a sub-agent the user prompts from its own chat', () => {
     await start(f.broker)
     await start(f.broker, 'Check the docs.')
     await settle()
-    expect(f.lastRow().subagent).toMatchObject({ id: 'a2', queued: true })
+    const second = () => f.rows().findLast((row) => row.subagent?.id === 'a2')
+    expect(second()).toMatchObject({ createdAt: 1_000, subagent: { queued: true } })
     f.tick(60_000)
     completeChild(f)
     await settle()
@@ -1038,9 +1039,9 @@ describe('a sub-agent the user prompts from its own chat', () => {
       turnId: 'child-turn-2',
       status: 'completed',
     })
-    expect(f.lastRow()).toMatchObject({
+    expect(second()).toMatchObject({
       createdAt: 61_000,
-      subagent: { id: 'a2', state: 'completed', durationMs: 5_000 },
+      subagent: { state: 'completed', durationMs: 5_000 },
     })
   })
 
