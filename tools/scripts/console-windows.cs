@@ -1,0 +1,227 @@
+// Counts the console windows that programs open on Windows, and stands in for such programs.
+// The tests compile it with the csc.exe of .NET Framework that comes with Windows (C# 5).
+//
+//   hold <ms> <file>       a console program: writes down what console it got, waits, ends
+//   launch <program> ...   what the python.exe of a virtual environment does: starts the real
+//                          program, says nothing about a window, and waits for it
+//   watch <report> <stop>  lists the console windows that appear on this desktop until the file
+//                          <stop> exists
+//   desktop <report> <limit ms> <program> ...
+//                          the same for one program and everything it starts, on a hidden desktop
+//                          of its own. The program gets no console, like the packaged app.
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+static class ConsoleWindows
+{
+    const int DetachedProcess = 0x8, CreateSuspended = 0x4, UseStandardHandles = 0x100;
+    const uint KillOnClose = 0x2000, GenericAll = 0x10000000, GenericReadWrite = 0xC0000000;
+
+    delegate bool Visit(IntPtr window, IntPtr unused);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes
+    {
+        public int Size;
+        public IntPtr Descriptor;
+        public int Inherit;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StartupInfo
+    {
+        public int Size;
+        public string Reserved, Desktop, Title;
+        public int X, Y, Width, Height, Columns, Rows, Fill, Flags;
+        public short ShowWindow, ReservedSize;
+        public IntPtr ReservedBytes, Input, Output, Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInformation
+    {
+        public IntPtr Process, Thread;
+        public int ProcessId, ThreadId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct JobLimits
+    {
+        public long ProcessTime, JobTime;
+        public uint Flags;
+        public UIntPtr MinimumSet, MaximumSet;
+        public uint ActiveProcesses;
+        public UIntPtr Affinity;
+        public uint Priority, Scheduling;
+        public ulong Reads, Writes, Others, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
+    [DllImport("user32.dll")]
+    static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")]
+    static extern bool EnumDesktopWindows(IntPtr desktop, Visit visit, IntPtr unused);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassNameW(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")]
+    static extern uint GetConsoleProcessList(uint[] processes, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, int share, ref SecurityAttributes security, int disposition, int flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessW(string file, StringBuilder line, IntPtr process, IntPtr thread, bool inherit, int flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInformation created);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr CreateJobObjectW(IntPtr security, IntPtr name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")]
+    static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+    [DllImport("kernel32.dll")]
+    static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    static int Main(string[] args)
+    {
+        switch (args.Length == 0 ? "" : args[0])
+        {
+            case "hold": return Hold(int.Parse(args[1]), args[2]);
+            case "launch": return Launch(args[1], CommandLine(args, 2));
+            case "watch": return Watch(args[1], args[2]);
+            case "desktop": return OnDesktop(args[1], int.Parse(args[2]), CommandLine(args, 3));
+            default: return 2;
+        }
+    }
+
+    static int Hold(int ms, string file)
+    {
+        IntPtr window = GetConsoleWindow();
+        bool console = GetConsoleProcessList(new uint[1], 1) > 0;
+        string text = !console ? "no console" : IsWindowVisible(window) ? "a console in a window" : "a console without a window";
+        File.WriteAllText(file, text);
+        Thread.Sleep(ms);
+        return 0;
+    }
+
+    static int Launch(string program, string arguments)
+    {
+        ProcessStartInfo start = new ProcessStartInfo(program, arguments);
+        start.UseShellExecute = false;
+        using (Process real = Process.Start(start))
+        {
+            real.WaitForExit();
+            return real.ExitCode;
+        }
+    }
+
+    static int Watch(string report, string stop)
+    {
+        Dictionary<IntPtr, string> before = new Dictionary<IntPtr, string>(), found = new Dictionary<IntPtr, string>();
+        Look(IntPtr.Zero, before, before);
+        File.WriteAllText(report, "");
+        while (!File.Exists(stop))
+        {
+            Look(IntPtr.Zero, before, found);
+            Thread.Sleep(20);
+        }
+        Write(report, found);
+        return 0;
+    }
+
+    static int OnDesktop(string report, int limit, string line)
+    {
+        Dictionary<IntPtr, string> none = new Dictionary<IntPtr, string>(), found = new Dictionary<IntPtr, string>();
+        string name = "console-windows-" + Process.GetCurrentProcess().Id;
+        IntPtr desktop = Must(CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero));
+        // Closing the job ends whatever is still running there: nobody could see or close it.
+        IntPtr job = Must(CreateJobObjectW(IntPtr.Zero, IntPtr.Zero));
+        JobLimits limits = new JobLimits();
+        limits.Flags = KillOnClose;
+        Must(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits))));
+
+        SecurityAttributes inherit = new SecurityAttributes();
+        inherit.Size = Marshal.SizeOf(typeof(SecurityAttributes));
+        inherit.Inherit = 1;
+        IntPtr nothing = CreateFileW("NUL", GenericReadWrite, 3, ref inherit, 3, 0, IntPtr.Zero);
+        StartupInfo startup = new StartupInfo();
+        startup.Size = Marshal.SizeOf(typeof(StartupInfo));
+        startup.Desktop = name;
+        startup.Flags = UseStandardHandles;
+        startup.Input = startup.Output = startup.Error = nothing;
+        ProcessInformation created;
+        Must(CreateProcessW(null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, true, DetachedProcess | CreateSuspended, IntPtr.Zero, null, ref startup, out created));
+        Must(AssignProcessToJobObject(job, created.Process));
+        ResumeThread(created.Thread);
+
+        Stopwatch time = Stopwatch.StartNew();
+        bool ended = false;
+        while (!ended && time.ElapsedMilliseconds < limit)
+        {
+            ended = WaitForSingleObject(created.Process, 20) == 0;
+            Look(desktop, none, found);
+        }
+        Write(report, found);
+        uint code;
+        GetExitCodeProcess(created.Process, out code);
+        CloseHandle(job);
+        CloseDesktop(desktop);
+        return ended ? (int)code : 3;
+    }
+
+    /// Notes every visible window of the console host and of Windows Terminal.
+    static void Look(IntPtr desktop, Dictionary<IntPtr, string> known, Dictionary<IntPtr, string> found)
+    {
+        EnumDesktopWindows(desktop, delegate(IntPtr window, IntPtr unused)
+        {
+            if (known.ContainsKey(window) || found.ContainsKey(window) || !IsWindowVisible(window)) return true;
+            StringBuilder kind = new StringBuilder(256), title = new StringBuilder(512);
+            GetClassNameW(window, kind, kind.Capacity);
+            string name = kind.ToString();
+            if (name != "ConsoleWindowClass" && name != "CASCADIA_HOSTING_WINDOW_CLASS") return true;
+            GetWindowTextW(window, title, title.Capacity);
+            found[window] = name + ": " + title;
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    static void Write(string report, Dictionary<IntPtr, string> found)
+    {
+        File.WriteAllLines(report, new List<string>(found.Values).ToArray());
+    }
+
+    static string CommandLine(string[] args, int from)
+    {
+        StringBuilder line = new StringBuilder();
+        for (int index = from; index < args.Length; index++)
+            line.Append(line.Length > 0 ? " " : "").Append('"').Append(args[index]).Append('"');
+        return line.ToString();
+    }
+
+    static IntPtr Must(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        return handle;
+    }
+
+    static void Must(bool done)
+    {
+        if (!done) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+}
