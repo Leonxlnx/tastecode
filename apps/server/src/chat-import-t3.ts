@@ -257,6 +257,7 @@ function listV2(db: DatabaseSync): SavedChat[] {
   const messages = hasTable(db, 'orchestration_v2_projection_messages')
     ? 'orchestration_v2_projection_messages'
     : 'orchestration_v2_projection_turn_items'
+  const dated = tableColumns(db, messages).has('updated_at')
   const providerThreads = readProviderThreads(db)
   const handoffs = readContextHandoffs(db)
   const providerThreadsByThread = new Map<string, Set<string>>()
@@ -274,6 +275,7 @@ function listV2(db: DatabaseSync): SavedChat[] {
               ${threads.has('pinned_at') ? 't.pinned_at,' : ''}
               ${threads.has('pin_order_key') ? 't.pin_order_key,' : ''}
               p.workspace_root, ${runtime ? 'r.resume_cursor_json,' : ''}
+              ${dated ? `(SELECT MAX(m.updated_at) FROM ${messages} m WHERE m.thread_id = t.thread_id) AS last_message_at,` : ''}
               EXISTS (SELECT 1 FROM ${messages} m
                 WHERE m.thread_id = t.thread_id) AS has_messages
          FROM orchestration_v2_projection_threads t
@@ -344,6 +346,8 @@ function listLegacy(db: DatabaseSync): SavedChat[] {
     .prepare(
       `SELECT t.thread_id, t.title, ${runtime.has('provider_name') ? 'r.provider_name AS default_provider,' : ''} t.created_at,
               t.updated_at, t.archived_at, ${extra} p.workspace_root, ${runtime.has('resume_cursor_json') ? 'r.resume_cursor_json,' : ''}
+              (SELECT MAX(m.created_at) FROM projection_thread_messages m
+                WHERE m.thread_id = t.thread_id) AS last_message_at,
               EXISTS (SELECT 1 FROM projection_thread_messages m
                 WHERE m.thread_id = t.thread_id) AS has_messages
          FROM projection_threads t
@@ -371,7 +375,9 @@ function savedChat(
   )
     return []
   if (!Number(row['has_messages'])) return []
-  const updatedAt = time(row['updated_at']) ?? createdAt
+  // T3 Code also touches a chat when it settles or tidies it up, often a week later.
+  const touchedAt = time(row['updated_at']) ?? createdAt
+  const updatedAt = time(row['last_message_at']) ?? touchedAt
   const isMultiSession = mergedSessions !== undefined
   const nativeSession = isMultiSession
     ? undefined
@@ -398,6 +404,7 @@ function savedChat(
       title: text(row['title']) ?? '',
       createdAt,
       updatedAt,
+      touchedAt,
       revision: text(row['updated_at']) ?? '',
       archived: row['archived_at'] !== null && row['archived_at'] !== undefined,
       archivedAt: time(row['archived_at']),

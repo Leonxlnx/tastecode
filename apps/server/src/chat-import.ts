@@ -30,6 +30,8 @@ export type SavedChat = ProviderHistorySession & {
   agent?: string
   pinOrder?: string
   archivedAt?: number | undefined
+  /** When the app last wrote the chat, which can be long after its last message. */
+  touchedAt?: number
   settings?: Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>
   /** The session this chat runs on in that provider's own history, when it has one. */
   nativeSession?: string
@@ -313,7 +315,12 @@ export class ChatImportService {
     }
     this.#job = job
     this.#stopping = false
-    void this.#run(chosen, job, projects)
+    // Newest first, so the chats in use are there while the rest still come in.
+    void this.#run(
+      [...chosen].sort((a, b) => b.chat.updatedAt - a.chat.updatedAt),
+      job,
+      projects,
+    )
     return { ...job }
   }
 
@@ -326,6 +333,18 @@ export class ChatImportService {
 
   close(): void {
     this.#closed = true
+  }
+
+  /**
+   * Earlier imports dated a chat by when its app last wrote it, which put old chats on top.
+   * One used here since keeps its own date, as does one the provider dated.
+   */
+  #redate(threadId: string, saved: SavedChat): void {
+    const { store } = this.deps
+    const at = store.thread(threadId)?.lastActiveAt
+    if (at === undefined || at === saved.updatedAt || store.hasLocalHistory(threadId)) return
+    if (threadId.startsWith('imported:') || at === saved.touchedAt)
+      store.setThreadLastActive(threadId, saved.updatedAt)
   }
 
   /** A repeat import can precede a rescan or outlive the provider's source file. */
@@ -386,6 +405,7 @@ export class ChatImportService {
           }
           if (existing) {
             job.matched = (job.matched ?? 0) + 1
+            if (saved) this.#redate(existing, saved)
             // A provider can discover a chat before T3 is imported. Upgrade
             // its automatic title only if it still has the provider's name.
             if (

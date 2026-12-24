@@ -844,6 +844,44 @@ describe('full T3 Code import', () => {
     expect(store.threads()).toHaveLength(3)
   })
 
+  it('brings chats in newest first, by their last message and not by when T3 Code tidied them', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    // T3 Code last wrote them in this order: old, middle, new.
+    const dir = t3Database(t3, [
+      { id: 'new', folder: site },
+      { id: 'middle', folder: site },
+      { id: 'old', folder: site },
+    ])
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.exec(`
+      ALTER TABLE orchestration_v2_projection_messages ADD updated_at TEXT;
+      UPDATE orchestration_v2_projection_messages SET updated_at = CASE thread_id
+        WHEN 'new' THEN '2026-09-03' WHEN 'middle' THEN '2026-09-02' ELSE '2026-09-01' END;
+    `)
+    db.close()
+    const { service: scanner, run } = await service({ t3 })
+    await scanner.scan()
+    await run('t3-code')
+    const ids = ['new', 'middle', 'old'].map((id) => importedThreadId('t3-code', id))
+    const dates = ids.map((id) => store.thread(id)?.lastActiveAt)
+    expect(dates).toEqual(['2026-09-03', '2026-09-02', '2026-09-01'].map((day) => Date.parse(day)))
+    const added = ids.map((id) => store.history(id)[0]!.seq)
+    expect(added).toEqual([...added].sort((a, b) => a - b))
+
+    // An earlier import used T3 Code's date. One used here since keeps its own.
+    const wrong = Date.parse('2026-10-04T10:00:00.000Z')
+    store.setThreadLastActive(ids[2]!, wrong)
+    store.append(ids[1]!, {
+      type: 'turn.started',
+      turn: { id: 'mine', threadId: ids[1]!, status: 'running', createdAt: wrong },
+    })
+    store.setThreadLastActive(ids[1]!, wrong)
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 3 })
+    expect(store.thread(ids[2]!)?.lastActiveAt).toBe(dates[2])
+    expect(store.thread(ids[1]!)?.lastActiveAt).toBe(wrong)
+  })
+
   it('can import only an empty project', async () => {
     const site = folder('site')
     const t3 = path.join(root, 't3')

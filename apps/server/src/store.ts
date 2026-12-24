@@ -2604,19 +2604,14 @@ export class Store {
       )
       .run(provider, session.id, threadId, JSON.stringify(session))
     const thread = this.thread(threadId)
-    if (thread && Number.isFinite(session.updatedAt) && session.updatedAt > thread.lastActiveAt) {
-      this.#db
-        .prepare('UPDATE threads SET last_active_at = ? WHERE id = ?')
-        .run(session.updatedAt, threadId)
-      this.#updateCachedThread(threadId, (current) => ({
-        ...current,
-        lastActiveAt: session.updatedAt,
-      }))
-      this.#updateSidebarThread(threadId, (current) => ({
-        ...current,
-        lastActiveAt: session.updatedAt,
-      }))
-    }
+    if (thread && Number.isFinite(session.updatedAt) && session.updatedAt > thread.lastActiveAt)
+      this.setThreadLastActive(threadId, session.updatedAt)
+  }
+
+  setThreadLastActive(id: string, at: number): void {
+    this.#db.prepare('UPDATE threads SET last_active_at = ? WHERE id = ?').run(at, id)
+    this.#updateCachedThread(id, (thread) => ({ ...thread, lastActiveAt: at }))
+    this.#updateSidebarThread(id, (thread) => ({ ...thread, lastActiveAt: at }))
   }
 
   /**
