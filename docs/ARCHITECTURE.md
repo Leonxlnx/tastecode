@@ -571,6 +571,14 @@ Schemas used per event are built once at module level, never inside a function c
 (OpenCode's mapper built three per delta: 13-18 µs a delta, now under 0.5 µs). After this the
 adapters cost about 0.7 µs of transport per delta and are not the bottleneck.
 
+**A resumed Claude Code chat reads its task list without parsing the transcript.** Before the CLI
+resumes, the task list is rebuilt from the saved transcript by streaming it and parsing only rows
+that name `"TaskCreate"`/`"TaskUpdate"` or quote the id of a call still waiting for its result;
+every row is parsed while more than four calls wait or an id has characters outside `[\w-]`. This
+relies on Claude Code writing transcripts with `JSON.stringify`, which never escapes letters,
+digits, `_` or `-`. A 290 MB transcript took 270-350 ms and about 325 MB of heap before the first
+prompt, now 150-200 ms and about 1 MB.
+
 **Tier 3 will break** — it's coupled to someone else's output shape. Each Tier 3 adapter
 needs a declared version range, a CI contract test that runs the real binary, graceful
 degradation to an `unknown` item (never a crash, never silent loss), and a visible
@@ -830,6 +838,11 @@ separate stable context lanes, so one working thread updates its own status with
 idle rows, menus, or shelf details. Repeated closed menus mount only their trigger; the full
 positioning and keyboard controller activates on first use and stays warm. Context-menu targets
 share one delegated listener set instead of installing listeners on every visible row.
+The server's cached sidebar rows are dropped only for changes to listed chats: starting a
+sub-agent or Side chat (never listed) keeps them, and a chat's settings change patches its one
+row's model. Each used to cost the next `projects.list` about 35 ms with 10,000 chats. The
+provider-history refresh reads only the ids of imported chats and fetches the whole row only for a
+chat that moved to another session.
 
 **Long-thread replay snapshots extend from their durable tail.** An exact snapshot is returned
 without parsing the event log. When a few newer events exist, the server reads only those events,

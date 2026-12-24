@@ -116,6 +116,16 @@ describe('ephemeral Side chats', () => {
     expect(sidebar[0]).not.toHaveProperty('providerSessionId')
     expect(sidebar[0]).not.toHaveProperty('worktreePath')
     expect(store.sidebarThreads()).toBe(sidebar)
+    // A sub-agent chat is not listed either, so the list is not read again.
+    store.addThread({
+      id: 'sub-agent',
+      projectPath: '/repo',
+      provider: 'codex',
+      title: 'Sub-agent',
+      ephemeral: true,
+      ownerThreadId: 'main',
+    })
+    expect(store.sidebarThreads()).toBe(sidebar)
     store.renameThread('main', 'Renamed')
     expect(store.sidebarThreads()).not.toBe(sidebar)
     expect(store.sidebarThreads()[0]?.title).toBe('Renamed')
@@ -394,8 +404,14 @@ it("names each chat's model in the sidebar list and follows a change", () => {
   store.addThread({ id: 'main', projectPath: '/repo', provider: 'codex', title: 'Main' })
   store.addThread({ id: 'other', projectPath: '/repo', provider: 'codex', title: 'Other' })
   expect(store.sidebarThreads().find((thread) => thread.id === 'main')).not.toHaveProperty('model')
+  const other = store.sidebarThreads().find((thread) => thread.id === 'other')
   store.setThreadSettings('main', { model: 'gpt-5.5' })
   expect(store.sidebarThreads().find((thread) => thread.id === 'main')?.model).toBe('gpt-5.5')
+  // Only that chat's row changes; the list is not read again.
+  expect(store.sidebarThreads().find((thread) => thread.id === 'other')).toBe(other)
+  const listed = store.sidebarThreads()
+  store.setThreadSettings('main', { model: 'gpt-5.5', effort: 'high' })
+  expect(store.sidebarThreads()).toBe(listed)
   store.setThreadSettings('main', { model: 'gpt-5.4-mini' })
   expect(store.sidebarThreads().find((thread) => thread.id === 'main')?.model).toBe('gpt-5.4-mini')
   // An empty model is the provider's own default; the list names none.
@@ -1796,6 +1812,40 @@ describe('threads', () => {
       ['chat', 'third'],
     ])
     expect(store.leftProviderSessions('claude-code').sort()).toEqual(['first', 'second'])
+  })
+
+  it('names only the imported chats that left the session their id names', () => {
+    const session = (id: string) => ({
+      id,
+      workspacePath: '/repo',
+      title: id,
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 'r1',
+    })
+    store.addProviderThread('external:claude-code:stayed', 'claude-code', session('stayed'))
+    store.addProviderThread('external:claude-code:spelled', 'claude-code', session('spelled'))
+    store.setProviderSessionId('external:claude-code:spelled', 'claude-spelled')
+    store.addProviderThread('external:claude-code:moved', 'claude-code', session('moved'))
+    store.setProviderSessionId('external:claude-code:moved', 'next')
+    store.addThread({
+      id: 'own',
+      projectPath: '/repo',
+      provider: 'claude-code',
+      title: 'Own',
+      providerSessionId: 'own-session',
+    })
+
+    const resolve = (id: string) => (id.startsWith('claude-') ? id.slice(7) : id)
+    expect(store.movedProviderThreads('claude-code', resolve)).toEqual([
+      store.thread('external:claude-code:moved'),
+    ])
+    // Without the provider's own spelling rule, the other spelling is another session.
+    expect(store.movedProviderThreads('claude-code').map((thread) => thread.id)).toEqual([
+      'external:claude-code:spelled',
+      'external:claude-code:moved',
+    ])
+    expect(store.movedProviderThreads('codex')).toEqual([])
   })
 
   it('refuses to delete an isolated checkout before it is discarded', () => {

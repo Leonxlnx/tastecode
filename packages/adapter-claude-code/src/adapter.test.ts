@@ -3851,6 +3851,104 @@ describe('Claude task plan', () => {
     })
   })
 
+  it('restores tasks whose results come rows after their calls, however many wait', async () => {
+    // A resume parses only the rows that name a task tool or a waiting call's id, and every
+    // row while more than a few calls wait or an id has other characters.
+    const sessionId = '44444444-4444-4444-8444-444444444444'
+    type Use = { id: string; name: string; input: Record<string, unknown> }
+    const call = (...uses: Use[]) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: { role: 'assistant', content: uses.map((use) => ({ type: 'tool_use', ...use })) },
+      })
+    const result = (id: string, toolUseResult: unknown) =>
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }],
+        },
+        toolUseResult,
+      })
+    const note = (text: string) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text }] },
+      })
+    const changed = (taskId: string, to: string) => ({
+      success: true,
+      taskId,
+      updatedFields: ['status'],
+      statusChange: { from: 'pending', to },
+    })
+    const steps = [1, 2, 3, 4, 5]
+    await withClaudeConfig(async (configDir) => {
+      const project = path.join(configDir, 'projects', '-repo')
+      mkdirSync(project, { recursive: true })
+      writeFileSync(
+        path.join(project, `${sessionId}.jsonl`),
+        [
+          call({ id: 'toolu_a', name: 'TaskCreate', input: { subject: 'Write the note' } }),
+          note('Writing it down first.'),
+          result('toolu_a', { task: { id: '1', subject: 'Write the note' } }),
+          call(
+            ...steps.map((step) => ({
+              id: `toolu_b${step}`,
+              name: 'TaskCreate',
+              input: { subject: `Step ${step}` },
+            })),
+          ),
+          ...steps
+            .toReversed()
+            .flatMap((step) => [
+              note(`Step ${step} is planned.`),
+              result(`toolu_b${step}`, { task: { id: String(step + 1), subject: `Step ${step}` } }),
+            ]),
+          call({
+            id: 'toolu.ü',
+            name: 'TaskUpdate',
+            input: { taskId: '1', status: 'in_progress' },
+          }),
+          note('Starting.'),
+          result('toolu.ü', changed('1', 'in_progress')),
+          call({ id: 'toolu_d', name: 'TaskUpdate', input: { taskId: '4', status: 'deleted' } }),
+          result('toolu_d', changed('4', 'deleted')),
+        ].join('\n') + '\n',
+      )
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo')
+        const turnId = await adapter.sendTurn(thread.id, 'Finish step five')
+        const query = fake.queries.at(-1)!
+        query.emitMessage(
+          taskToolUse('toolu_done', 'TaskUpdate', { taskId: '6', status: 'completed' }),
+        )
+        query.emitMessage(
+          taskToolResult('toolu_done', 'Updated task #6 status', changed('6', 'completed')),
+        )
+        await tick()
+        expect(events.filter((event) => event.type === 'plan.updated')).toEqual([
+          {
+            type: 'plan.updated',
+            turnId,
+            steps: [
+              { text: 'Write the note', status: 'running' },
+              { text: 'Step 5', status: 'done' },
+              { text: 'Step 4', status: 'pending' },
+              { text: 'Step 2', status: 'pending' },
+              { text: 'Step 1', status: 'pending' },
+            ],
+          },
+        ])
+      } finally {
+        await adapter.dispose()
+      }
+    })
+  })
+
   it("reads a resumed session's tasks from the folder of the account it runs as", async () => {
     const sessionId = '33333333-3333-4333-8333-333333333333'
     await withClaudeConfig(async () => {

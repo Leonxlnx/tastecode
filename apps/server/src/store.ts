@@ -1117,6 +1117,7 @@ export class Store {
   #listThreads: StatementSync
   #listSidebarThreads: StatementSync
   #findThread: StatementSync
+  #movedProviderThreadIds: StatementSync
   #threadHistory: StatementSync
   #threadInboxEvents: StatementSync
   #queuedThreadIds: StatementSync
@@ -1652,6 +1653,11 @@ export class Store {
        `,
     )
     this.#findThread = this.#db.prepare(`SELECT * FROM threads WHERE id = ?`)
+    // In table order, as the whole rows were read before.
+    this.#movedProviderThreadIds = this.#db.prepare(
+      `SELECT id, provider_session_id FROM threads WHERE provider = ? AND id LIKE 'external:%'
+         AND provider_session_id IS NOT NULL ORDER BY rowid`,
+    )
     this.#hasImportedChat = this.#db.prepare(`SELECT 1 FROM threads WHERE id = ? AND
       (restored_at IS NOT NULL OR EXISTS (SELECT 1 FROM events WHERE thread_id = threads.id))`)
     this.#threadHistory = this.#db.prepare(
@@ -2032,8 +2038,9 @@ export class Store {
     this.#historyOrder.forget(stored.id)
     // A new thread's index covers every row it will ever have.
     if (!this.#threadHasEvents.get(stored.id)) this.#markHistoryComplete(stored.id)
+    // The sidebar lists no sub-agent or Side chat, so starting one keeps its rows.
     if (ephemeral) this.#ephemeralThreads.add(stored.id)
-    this.#invalidateSidebarThreads()
+    else this.#invalidateSidebarThreads()
     const result = {
       ...stored,
       pinned: false,
@@ -2403,16 +2410,21 @@ export class Store {
   /**
    * Imported chats of this provider that now run on a session of their own: a
    * provider that cannot reopen a saved session continued the chat in a new one.
+   * `resolve` maps a stored session id to the one the provider lists. Nearly
+   * every imported chat still runs on the session its id names, and a refresh
+   * asks every time, so only the two ids are read until one differs.
    */
-  movedProviderThreads(provider: ProviderId): StoredThread[] {
-    return sqliteRows<ThreadRow>(
-      this.#db.prepare(
-        `SELECT * FROM threads WHERE provider = ? AND id LIKE 'external:%'
-           AND provider_session_id IS NOT NULL`,
-      ),
+  movedProviderThreads(
+    provider: ProviderId,
+    resolve: (id: string) => string = (id) => id,
+  ): StoredThread[] {
+    return sqliteRows<{ id: string; provider_session_id: string }>(
+      this.#movedProviderThreadIds,
       provider,
-    ).flatMap((row) => {
-      const thread = toThread(row)
+    ).flatMap((ids) => {
+      if (ids.id === `external:${provider}:${resolve(ids.provider_session_id)}`) return []
+      const row = sqliteRow<ThreadRow>(this.#findThread, ids.id)
+      const thread = row && toThread(row)
       return thread ? [thread] : []
     })
   }
@@ -3222,8 +3234,15 @@ export class Store {
         model = excluded.model, effort = excluded.effort, service_tier = excluded.service_tier`,
       )
       .run(threadId, settings.model ?? null, settings.effort ?? null, settings.serviceTier ?? null)
-    // The project list names each chat's model.
-    this.#invalidateSidebarThreads()
+    // The project list names each chat's model, as the sidebar read does: an
+    // empty one is none.
+    const model = settings.model || undefined
+    this.#updateSidebarThread(threadId, (thread) => {
+      if (thread.model === model) return thread
+      if (model !== undefined) return { ...thread, model }
+      const { model: _model, ...updated } = thread
+      return updated
+    })
   }
 
   backgroundModelPreference(): BackgroundModelPreference {
