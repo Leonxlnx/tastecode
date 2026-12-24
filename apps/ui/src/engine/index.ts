@@ -72,6 +72,7 @@ import type {
 } from './core/types'
 import { createHelpersService } from './helpers/service'
 import { createThemesService, type ThemesClientMessage } from './themes/service'
+import { createFleetService } from './fleet/service'
 import { createImportsService, type ImportsClientMessage } from './imports/service'
 import { createParallelService, type ParallelClientMessage } from './parallel/service'
 
@@ -302,6 +303,7 @@ export function startEngine(
   const prompts = createPromptsService({ connection, emit })
   const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
   const themes = createThemesService({ connection, emit })
+  const fleet = createFleetService({ connection, emit })
   const imports = createImportsService({ connection, emit })
   const tasks = createTasksService({ connection, projects, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
@@ -348,6 +350,7 @@ export function startEngine(
       isPrompts(message) ||
       isSchedules(message) ||
       isThemes(message) ||
+      message.type.startsWith('fleet.') ||
       isImports(message) ||
       isTasks(message) ||
       isParallel(message),
@@ -381,6 +384,7 @@ export function startEngine(
       else if (isPrompts(message)) prompts.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
       else if (isThemes(message)) themes.handle(message)
+      else if (message.type === 'fleet.watch' || message.type === 'fleet.act') fleet.handle(message)
       else if (isImports(message)) imports.handle(message)
       else if (isTasks(message)) tasks.handle(message)
       else if (isParallel(message)) parallel.handle(message)

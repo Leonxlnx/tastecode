@@ -108,6 +108,32 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Pair a phone', words: 'code iphone connect' },
     { label: 'Paired phones', words: 'devices remove' },
   ],
+  devices: [
+    { label: 'This device', words: 'host hosting listen remote computer network address port' },
+    { label: 'Host on this device', words: 'listen remote server network address port' },
+    {
+      label: 'Invite a device',
+      words: 'pair code link computer connect',
+      behind: 'Host on this device',
+    },
+    {
+      label: 'Share a check or an agent',
+      words: 'permissions allow remote run tests recipe',
+      behind: 'Host on this device',
+    },
+    { label: 'Add a check or an agent', words: 'local workflow run test this computer' },
+    { label: 'Devices you can use', words: 'remote computers targets online offline' },
+    { label: 'Link to a device', words: 'pair code enter computer connect' },
+    {
+      label: 'Set up a computer without a screen',
+      words: 'headless remote worker CLI server terminal SSH',
+    },
+    {
+      label: 'Workflows',
+      words: 'steps run other devices daily remote',
+      behind: 'Devices you can use',
+    },
+  ],
   skills: [
     { label: 'Every agent’s skills', words: 'skills commands instructions' },
     { label: 'Install from a folder', words: 'skill SKILL.md add' },

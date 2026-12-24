@@ -59,6 +59,7 @@ import {
   HistoryIcon,
   InfoIcon,
   KeyboardIcon,
+  LaptopIcon,
   PlugIcon,
   PlusIcon,
   RefreshIcon,
@@ -71,6 +72,7 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Segments } from './Segments'
+import { Devices } from './settings/Devices'
 import { Phone, PhoneNavIcon } from './settings/Phone'
 import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
@@ -502,6 +504,7 @@ export const SETTINGS_SECTION_IDS = [
   'connections',
   'github',
   'phone',
+  'devices',
   'skills',
   'schedules',
   'browser',
@@ -523,6 +526,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
+  ...(host.engine ? [{ id: 'devices' as const, label: 'Devices', icon: <LaptopIcon /> }] : []),
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
   { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
   ...(browserProfileAvailable()
@@ -1294,6 +1298,7 @@ export function Settings({
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
           {section === 'phone' && <Phone />}
+          {section === 'devices' && <Devices />}
           {section === 'skills' && <Skills />}
           {section === 'schedules' && <Schedules />}
           {section === 'browser' && <BrowserSettings />}

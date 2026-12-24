@@ -101,6 +101,7 @@ import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
+import { ChatFleetJobs } from '../features/fleet/FleetJobs'
 import { Earlier, useSight } from './Earlier'
 import {
   chatRowsOf,
@@ -1561,6 +1562,7 @@ export function ChatView({
         </button>
         <ComputerRow chat={id} />
         <BesideRow chat={summary} onOpen={onFork} />
+        <ChatFleetJobs chat={id} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">
             {goal && <GoalCard goal={goal} onClear={() => keepGoal(id, null)} />}
