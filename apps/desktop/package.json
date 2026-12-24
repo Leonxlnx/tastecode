@@ -89,7 +89,7 @@
       "!node_modules/@opencode-ai/sdk/dist/v2{,/**/*}",
       "!node_modules/node-pty/{src,scripts,third_party}{,/**/*}",
       "!node_modules/node-pty/build/Release/conpty{,/**/*}",
-      "!node_modules/node-pty/prebuilds/!(${platform}-*){,/**/*}",
+      "!node_modules/node-pty/prebuilds/!(${platform}-${arch}){,/**/*}",
       "!node_modules/**/*.map",
       "!node_modules/**/*.d.cts",
       "!node_modules/**/*.d.mts"
