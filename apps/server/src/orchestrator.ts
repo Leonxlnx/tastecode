@@ -22,13 +22,14 @@ import {
   type SwitchedModel,
   type TurnOptions,
 } from './runtime-loader.js'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { isChatFolder } from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import os from 'node:os'
 import path from 'node:path'
+import { checkoutsFolder, dataFolder } from '@harness/proc/data-folder'
 import {
   changedSince,
   changedSinceRestore,
@@ -93,6 +94,7 @@ import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
+import { hasDesignBrief } from './design-brief.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread } from './store.js'
 import {
   carryUncommittedChanges,
@@ -248,7 +250,6 @@ import {
   isEmptyInboxProjection,
   type InboxProjection,
 } from './inbox-projection.js'
-import { dataFolder } from './data-location.js'
 import {
   filesLeftOut,
   limitTurnDiff,
@@ -573,7 +574,8 @@ function checkpointFolder(entry: { projectPath: string; worktreePath?: string })
  */
 function privateCheckoutPath(worktreePath: string): string {
   const root = canonicalCheckoutRoot(worktreePath)
-  const marker = statSync(path.join(root, '.git'), { throwIfNoEntry: false })
+  // The entry itself: a `.git` that is a link is no worktree's, wherever it leads.
+  const marker = lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })
   return marker?.isFile() ? root : worktreePath
 }
 
@@ -1155,9 +1157,7 @@ export class Orchestrator {
       onLog: (message) => this.#onLog(message),
     })
     this.#onDiskFull = handlers.onDiskFull ?? (() => {})
-    this.#worktreeRoot =
-      handlers.worktreeRoot ??
-      (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
+    this.#worktreeRoot = handlers.worktreeRoot ?? checkoutsFolder()
     this.#attachmentPath = handlers.attachmentPath ?? ((file) => file)
     this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
@@ -4827,7 +4827,7 @@ export class Orchestrator {
           throw new Error('turn cancelled during provider configuration')
         }
       }
-      const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
+      const brief = hasDesignBrief(this.#repoPath(threadId))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.

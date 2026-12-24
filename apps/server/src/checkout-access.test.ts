@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { afterEach, describe, expect, it } from 'vitest'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
 
@@ -36,6 +37,18 @@ describe('checkout access', () => {
     access.endTurn('working')
     await expect(access.exclusive(alias, async () => 'safe')).resolves.toBe('safe')
   })
+  it.skipIf(!canCreateSymlinks())(
+    'takes a folder whose .git links to another computer for a checkout of its own',
+    () => {
+      const { nested } = repo()
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      symlinkSync(share, path.join(nested, '.git'), 'dir')
+      expect(canonicalCheckoutRoot(path.join(nested, 'deep'))).toBe(realpathSync(nested))
+    },
+  )
   it('blocks new turns and second restores for the entire async restore', async () => {
     const { root, nested } = repo()
     const access = new CheckoutAccess()

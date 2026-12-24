@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import type { Store } from './store.js'
@@ -17,7 +17,7 @@ export function checkoutOwner(
 ): CheckoutOwner | undefined {
   const root = canonicalCheckoutRoot(folder)
   // A private checkout is a linked worktree: its `.git` is a file.
-  if (!statSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isFile()) return undefined
+  if (!lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isFile()) return undefined
   const found = store
     .worktrees()
     .find((entry) => existsSync(entry.path) && canonicalCheckoutRoot(entry.path) === root)

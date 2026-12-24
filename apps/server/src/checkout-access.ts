@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { staysOnThisComputerSync } from '@harness/proc/network-links'
 
 /** Identify the checkout, not the shared Git object directory of its worktrees. */
 export function canonicalCheckoutRoot(directory: string): string {
@@ -12,8 +13,21 @@ export function canonicalCheckoutRoot(directory: string): string {
     if (path.dirname(ancestor) === ancestor) break
   }
   for (let current = resolved; ; current = path.dirname(current)) {
-    if (existsSync(path.join(current, '.git'))) return current
+    if (holdsRepository(current)) return current
     if (path.dirname(current) === current) return resolved
+  }
+}
+
+/**
+ * Whether a folder has a `.git`. One that is a link to another computer counts too, and is not
+ * followed: git is not started there either (git.ts), and a folder above is not asked instead.
+ */
+function holdsRepository(folder: string): boolean {
+  const dotGit = path.join(folder, '.git')
+  try {
+    return !staysOnThisComputerSync(dotGit, folder) || existsSync(dotGit)
+  } catch {
+    return false
   }
 }
 

@@ -1,5 +1,5 @@
 import { surviveClosedOutput } from '@harness/proc/output'
-import { dataFolder } from './data-location.js'
+import { dataFolder } from '@harness/proc/data-folder'
 import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
 import { desktopMessage } from './desktop-message.js'

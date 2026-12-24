@@ -27,7 +27,7 @@ import type {
 } from '@yolren/contracts'
 import { GitError, gitFile, runGit } from '@harness/proc/git'
 import { systemProgram } from '@harness/proc/locate'
-import { staysOnThisComputer } from '@harness/proc/network-links'
+import { type LookedAt, staysOnThisComputer } from '@harness/proc/network-links'
 import { decodeText, encodeText, type OldEncoding } from './text-encoding'
 
 const execFileAsync = promisify(execFile)
@@ -91,17 +91,17 @@ async function ignoredIn(path: string, entries: { name: string; dir: boolean }[]
 /**
  * Passes a path of the opened folder `root` that is on this computer. A repository can bring a
  * link that leads to another one, and only looking it up there would sign in with the user's
- * account. The opened folder itself may lie anywhere. `plain`: see `staysOnThisComputer`.
+ * account. The opened folder itself may lie anywhere. `looked`: see `staysOnThisComputer`.
  */
-async function onlyHere(path: string, root?: string, plain?: Set<string>): Promise<void> {
-  if (!(await staysOnThisComputer(path, root, plain)))
+async function onlyHere(path: string, root?: string, looked?: LookedAt): Promise<void> {
+  if (!(await staysOnThisComputer(path, root, looked)))
     throw new Error('Network file paths are not allowed')
 }
 
 /** Whether a link leads to a folder; one that leads to another computer is shown as a file. */
-async function leadsToFolder(link: string, root: string, plain: Set<string>): Promise<boolean> {
+async function leadsToFolder(link: string, root: string, looked: LookedAt): Promise<boolean> {
   try {
-    await onlyHere(link, root, plain)
+    await onlyHere(link, root, looked)
     return (await stat(link)).isDirectory()
   } catch {
     return false
@@ -114,15 +114,15 @@ export async function listFolder(
   root = path,
 ): Promise<{ entries: FileEntry[]; error?: string }> {
   try {
-    const plain = new Set<string>()
-    await onlyHere(path, root, plain)
+    const looked: LookedAt = new Map()
+    await onlyHere(path, root, looked)
     const found = await readdir(path, { withFileTypes: true })
     const shown = await Promise.all(
       found
         .filter((one) => !HIDDEN.has(one.name))
         .map(async (one) => {
           const dir = one.isSymbolicLink()
-            ? await leadsToFolder(join(path, one.name), root, plain)
+            ? await leadsToFolder(join(path, one.name), root, looked)
             : one.isDirectory()
           return { name: one.name, dir }
         }),
@@ -341,12 +341,12 @@ export async function renameEntry(from: string, to: string, root?: string): Prom
 export async function copyEntry(from: string, to: string, root?: string): Promise<Done> {
   try {
     if (windowsRefuses(to)) return { ok: false, error: 'name' }
-    const plain = new Set<string>()
-    for (const path of [from, dirname(to)]) await onlyHere(path, root, plain)
+    const looked: LookedAt = new Map()
+    for (const path of [from, dirname(to)]) await onlyHere(path, root, looked)
     if (await taken(to)) return { ok: false, error: 'exists' }
     // Copying a link looks up what it leads to, so every link in the folder is asked about too.
     const filter = async (path: string) => {
-      await onlyHere(path, root, plain)
+      await onlyHere(path, root, looked)
       return true
     }
     await cp(from, to, { recursive: true, errorOnExist: true, force: false, filter })

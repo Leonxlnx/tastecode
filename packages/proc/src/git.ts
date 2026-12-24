@@ -3,7 +3,12 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { locateCommand } from './cli.js'
 import { applyDesktopPath } from './desktop-path.js'
-import { repositoryOverrides, type SubmoduleScan } from './git-config.js'
+import {
+  refuseRepositoryElsewhere,
+  repositoryOverrides,
+  RepositoryElsewhere,
+  type SubmoduleScan,
+} from './git-config.js'
 import { killTree, leaveRunning, spawnOwned } from './kill.js'
 import { nativeOnly, programFolders } from './locate.js'
 
@@ -17,6 +22,7 @@ import { nativeOnly, programFolders } from './locate.js'
  * - A folder that arrives with its `.git` (an archive, a copied or synced folder) brings its
  *   own hooks and config, and git starts the programs they name. Every command here runs
  *   without the hooks and with those settings put back to the user's own (git-config.ts).
+ * - Where that `.git` leads to another computer, git is not started: the folder has none.
  *
  * `userAction` is for the commands a user asks for by name (commit, push, switch a branch):
  * those run as in their terminal, with the repository's hooks, filters and ssh command.
@@ -198,6 +204,13 @@ function gitEnvironment(extra: GitOptions['env'] = {}): NodeJS.ProcessEnv {
   return env
 }
 
+/** A repository that is on another computer is, for everyone who starts git, none. */
+function asNoRepository(error: unknown): never {
+  if (!(error instanceof RepositoryElsewhere)) throw error
+  const said = `fatal: not a git repository: ${error.message}`
+  throw new GitError(`git was not started\n${said}`, 128, said)
+}
+
 /** `env` for another repository than the one its variables name. */
 function elsewhere(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const own = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|PREFIX|NAMESPACE)$/i
@@ -271,7 +284,9 @@ export async function prepareGit(
       ...(options.signal ? { keepGroupAfterExit: true } : {}),
     })
   }
+  const cwd = await realpath(options.cwd).catch(() => options.cwd)
   if (options.userAction) {
+    await refuseRepositoryElsewhere(cwd, env['GIT_DIR']).catch(asNoRepository)
     Object.assign(env, configVariables(env, ALWAYS))
     return () => launch(['-c', 'core.fsmonitor=false', ...args], options.cwd)
   }
@@ -279,7 +294,6 @@ export async function prepareGit(
   // A git that only reads must not hold index.lock, which fails the agent's own git.
   env['GIT_OPTIONAL_LOCKS'] = '0'
   // What git starts by name (ssh, git-lfs) is looked up in the checkout's root.
-  const cwd = await realpath(options.cwd).catch(() => options.cwd)
   env['PATH'] = programFolders(env['PATH'] ?? '', cwd).join(path.delimiter)
   if (process.platform === 'win32') env['NoDefaultCurrentDirectoryInExePath'] = '1'
   const base = { ...env }
@@ -307,12 +321,14 @@ export async function prepareGit(
   let guarded = guardedArgs(args, configured)
   const overrides = await overridesOf(
     typeof options.submodules === 'object' ? options.submodules : guarded.submodules,
-  ).catch((error: unknown) => {
-    if (!configured) throw error
-    // One submodule that cannot be read must not cost the whole answer: git stays out of them.
-    guarded = guardedArgs(args)
-    return overridesOf(guarded.submodules)
-  })
+  )
+    .catch((error: unknown) => {
+      if (!configured) throw error
+      // One submodule that cannot be read must not cost the whole answer: git stays out of them.
+      guarded = guardedArgs(args)
+      return overridesOf(guarded.submodules)
+    })
+    .catch(asNoRepository)
   Object.assign(env, configVariables(base, [...ALWAYS, NO_HOOKS, ...overrides]))
   return () => launch(guarded.args, options.cwd)
 }

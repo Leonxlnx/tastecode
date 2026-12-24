@@ -43,7 +43,9 @@ vi.mock('./kill.js', async (actual) => ({
 }))
 /** What the guard reads before every command: settings, asked for with git itself. */
 const guard = vi.hoisted(() => ({ reads: false }))
-vi.mock('./git-config.js', () => ({
+vi.mock('./git-config.js', async (actual) => ({
+  ...(await actual<typeof import('./git-config.js')>()),
+  refuseRepositoryElsewhere: async () => undefined,
   repositoryOverrides: async ({
     git,
     cwd,

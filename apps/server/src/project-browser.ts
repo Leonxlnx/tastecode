@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ProjectBrowseResult } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts'
+import { existsOnThisComputer } from '@harness/proc/network-links'
 
 const MAX_FOLDERS = 500
 
@@ -50,7 +51,7 @@ export async function browseFolders(
     return {
       name: entry.name,
       path: folder,
-      repository: existsSync(path.join(folder, '.git')),
+      repository: existsOnThisComputer(path.join(folder, '.git'), folder),
       added: options.projects?.has(folder) ?? false,
     }
   })

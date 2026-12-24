@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { PRODUCT_NAME } from '@harness/contracts/product'
+import { existsOnThisComputer, staysOnThisComputerSync } from '@harness/proc/network-links'
 import type { AssetManifest, DesignAsset } from './assets.js'
 import type { BrandSystem } from './brand.js'
 import type { PageBlueprint } from './page.js'
@@ -108,7 +109,7 @@ function localBrandFont(family: string, workspacePath: string): BrandFont | unde
   const slug = brandFontSlug(family)
   const folder = `${BRAND_FONT_DIRECTORY}/${slug}`
   const absolute = path.join(workspacePath, ...folder.split('/'))
-  if (!existsSync(absolute)) return undefined
+  if (!existsOnThisComputer(absolute, workspacePath)) return undefined
   const names = readdirSync(absolute)
   const files = names.filter((name) => name.endsWith('.woff2')).sort()
   const license = LICENSES.find(({ file }) => names.includes(file))
@@ -197,6 +198,8 @@ async function downloadFamily(
 
   // Write next to the final folder and move it in whole, so a failed download leaves nothing.
   const target = path.join(workspacePath, ...folder.split('/'))
+  if (!staysOnThisComputerSync(target, workspacePath))
+    throw new Error(`${folder} leads to another computer`)
   const staging = `${target}.download-${process.pid}`
   rmSync(staging, { recursive: true, force: true })
   mkdirSync(staging, { recursive: true })
