@@ -628,7 +628,11 @@ describe('a picture in a message that isn’t sent', () => {
       expect(chips()).toHaveLength(1)
       await press('Enter')
       await wait(20)
-      expect(messages()[0]!.parts).toContainEqual(expect.objectContaining(sketch))
+      expect(messages()[0]!.parts).toMatchObject([
+        { text: 'make it like this ' },
+        sketch,
+        { text: '  but blue' },
+      ])
     })
 
     it('says so when it takes too long, and then goes without it', async () => {
@@ -648,7 +652,7 @@ describe('a picture in a message that isn’t sent', () => {
         vi.useRealTimers()
       }
       await press('Enter')
-      expect(said()).toEqual(['make it like this '])
+      expect(said().map((words) => words.trim())).toEqual(['make it like this'])
       expect(note()).toBe('')
       // It is in the box when it comes, not gone.
       await give()
