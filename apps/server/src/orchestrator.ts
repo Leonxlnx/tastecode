@@ -31,6 +31,7 @@ import path from 'node:path'
 import {
   changedSince,
   changedSinceRestore,
+  filesRestored,
   patchSince,
   restoreSnapshot,
   takeSnapshot,
@@ -6456,7 +6457,9 @@ export class Orchestrator {
         this.#releaseLater(release)
         return { undo }
       } catch (error) {
-        await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
+        const files =
+          replaced.files ?? (await filesRestored(repoPath, checkpoint.commit, replaced.commit))
+        await restoreSnapshot(repoPath, replaced.commit, undefined, files)
         throw error
       }
     })
@@ -6492,21 +6495,26 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
-      const edited = undo.restored
-        ? await changedSinceRestore(repoPath, undo.restored, undo.commit, undo.files)
-        : []
+      // The files the restore put back, and no others. An undo saved by an older version does
+      // not say what was restored, so it brings the whole folder back as it did then.
+      const files =
+        undo.files ??
+        (undo.restored ? await filesRestored(repoPath, undo.restored, undo.commit) : undefined)
+      const edited =
+        undo.restored && files
+          ? await changedSinceRestore(repoPath, undo.restored, undo.commit, files)
+          : []
       if (edited.length > 0) {
         const more = edited.length > 3 ? ` and ${edited.length - 3} more` : ''
         throw new Error(
           `${edited.slice(0, 3).join(', ')}${more} changed since the restore, so nothing was undone.`,
         )
       }
-      // The files the restore put back, and no others.
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,
         repoPath,
         undo.commit,
-        undo.files,
+        files,
       )
       try {
         const release = this.checkpointRelease(threadId, [replaced.commit])
