@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -186,13 +187,14 @@ function harness({
     },
   })
   // Cleanups run in reverse: the chats end before their folder goes. On Windows it stays while a
-  // git that looks at it for a turn just begun has not ended.
+  // git that looks at it for a turn just begun has not ended, which can wait for this process:
+  // nothing here may block it.
   cleanups.push(
-    () => rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
+    () => rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
     ...(worktrees
       ? [
           () =>
-            rmSync(worktrees({ directory }), {
+            rm(worktrees({ directory }), {
               recursive: true,
               force: true,
               maxRetries: 20,
@@ -1664,7 +1666,7 @@ describe('sub-agents the app closed under', { timeout: 30_000 }, () => {
     cleanups.push(() => {
       // Windows removes no file that is open.
       for (const store of stores) store.close()
-      rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      return rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     })
     const file = path.join(folder, 'harness.db')
     const first = harness({ database: file })
