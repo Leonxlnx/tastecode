@@ -18,6 +18,8 @@ export const AccountResponseSchema = z.object({
       OtherAccountSchema,
     ])
     .nullable(),
+  /** False when Codex is configured with its own model_provider that needs no OpenAI login. */
+  requiresOpenaiAuth: z.boolean().optional(),
 })
 
 const RateLimitWindowSchema = z.object({
@@ -494,4 +496,18 @@ export const VoiceTranscriptResponseSchema = z.object({
 export const VoiceErrorResponseSchema = z.object({
   error: z.object({ message: z.string().optional() }).optional(),
   message: z.string().optional(),
+})
+
+/** A live unified-exec background terminal reported by `thread/backgroundTerminals/list` (0.179+). */
+export const BackgroundTerminalSchema = z.object({
+  itemId: z.string(),
+  processId: z.string(),
+  command: z.string(),
+  cwd: z.string().optional(),
+})
+export type BackgroundTerminal = z.infer<typeof BackgroundTerminalSchema>
+
+export const BackgroundTerminalsListResponseSchema = z.object({
+  data: z.array(BackgroundTerminalSchema),
+  nextCursor: nullableString.optional(),
 })

@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { Item } from '@harness/contracts'
+import { splitAttachedFilePaths } from './attached-files.js'
 import { binaryPlaceholder, jsonWithoutBinary } from './binary-content.js'
 import { object } from './history-values.js'
 import { CodexThreadItemSchema, countDiffLines, mapThreadItem } from './map-item.js'
@@ -63,16 +64,20 @@ const REQUEST_LINE = /(?:^|\n)## My request for Codex:[^\S\n]*(?:\n|$)/
 type Prompt = { text: string; files: string[] }
 
 /**
- * A prompt as the user wrote it, without the context Codex's app or an editor put above it.
- * The files that name are its attachments; the open tabs an editor lists are not.
+ * A prompt as the user wrote it, without the context Codex's app or an editor put above it,
+ * and without the attached-file path list Syntax appends for non-image files.
+ * The files those name are its attachments; the open tabs an editor lists are not.
  */
 export function userWords(saved: string): Prompt {
-  if (!PREAMBLES.some((heading) => saved.startsWith(heading))) return { text: saved, files: [] }
+  if (!PREAMBLES.some((heading) => saved.startsWith(heading))) {
+    return splitAttachedFilePaths(saved)
+  }
   const request = REQUEST_LINE.exec(saved)
-  if (!request) return { text: saved, files: [] }
+  if (!request) return splitAttachedFilePaths(saved)
+  const body = splitAttachedFilePaths(saved.slice(request.index + request[0].length).trim())
   return {
-    text: saved.slice(request.index + request[0].length).trim(),
-    files: mentionedFiles(saved.slice(0, request.index)),
+    text: body.text,
+    files: [...new Set([...mentionedFiles(saved.slice(0, request.index)), ...body.files])],
   }
 }
 

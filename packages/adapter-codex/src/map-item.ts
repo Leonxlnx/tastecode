@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { Item, ItemStatus } from '@harness/contracts'
 import { z } from 'zod'
+import { splitAttachedFilePaths } from './attached-files.js'
 import { jsonWithoutBinary } from './binary-content.js'
 import { wholeFileHunk } from './whole-file-hunk.js'
 
@@ -33,6 +34,7 @@ const CommandSchema = z.object({
   type: z.literal('commandExecution'),
   id: z.string().optional(),
   command: z.string(),
+  processId: z.string().nullish(),
   status: WireStatusSchema,
   aggregatedOutput: z.string().nullable(),
   exitCode: z.number().nullable(),
@@ -204,8 +206,16 @@ export function mapThreadItem(
   }
 
   switch (item.type) {
-    case 'userMessage':
-      return { ...base, type: 'message', role: 'user', text: userInputToText(item.content) }
+    case 'userMessage': {
+      const parsed = splitAttachedFilePaths(userInputToText(item.content))
+      return {
+        ...base,
+        type: 'message',
+        role: 'user',
+        text: parsed.text,
+        ...(parsed.files.length ? { attachments: parsed.files } : {}),
+      }
+    }
 
     case 'hookPrompt':
       return { ...base, type: 'tool_call', text: 'hook prompt' }

@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { LocalUsageRecord } from '@harness/contracts'
@@ -417,6 +417,67 @@ describe('Codex usage history source', () => {
     expect(
       archive.files.map((file) => [path.basename(file.path), file.read, file.readFrom]),
     ).toEqual([['rollout.jsonl', readCodexUsageHistory, resumeCodexUsageHistory]])
+  })
+
+  it('discovers sessions without archived_sessions, archived_sessions alone, both, and neither', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'harness-codex-home-'))
+    temporaryDirectories.push(home)
+    const sessions = path.join(home, 'sessions')
+    const archived = path.join(home, 'archived_sessions')
+
+    // Neither folder exists yet.
+    expect(await CODEX_USAGE_HISTORY.discover(sessions)).toEqual({
+      available: false,
+      files: [],
+    })
+
+    // Only sessions/ exists (common default before any thread is archived).
+    await mkdir(path.join(sessions, '2026', '08', '01'), { recursive: true })
+    await writeFile(path.join(sessions, '2026', '08', '01', 'active.jsonl'), '{}\n')
+    const activeOnly = await CODEX_USAGE_HISTORY.discover(sessions)
+    expect(activeOnly.available).toBe(true)
+    expect(activeOnly.files.map((file) => path.basename(file.path))).toEqual(['active.jsonl'])
+
+    // Both sessions/ and archived_sessions/ exist.
+    await mkdir(archived, { recursive: true })
+    await writeFile(path.join(archived, 'old.jsonl'), '{}\n')
+    const both = await CODEX_USAGE_HISTORY.discover(sessions)
+    expect(both.available).toBe(true)
+    expect(both.files.map((file) => path.basename(file.path)).sort()).toEqual([
+      'active.jsonl',
+      'old.jsonl',
+    ])
+
+    // Only archived_sessions/ exists after sessions/ is gone.
+    await rm(sessions, { recursive: true, force: true })
+    const archivedOnly = await CODEX_USAGE_HISTORY.discover(sessions)
+    expect(archivedOnly.available).toBe(true)
+    expect(archivedOnly.files.map((file) => path.basename(file.path))).toEqual(['old.jsonl'])
+  })
+
+  it('does not duplicate files when archived_sessions symlinks to sessions or scan siblings for custom roots', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'harness-codex-links-'))
+    temporaryDirectories.push(home)
+    const sessions = path.join(home, 'sessions')
+    const archived = path.join(home, 'archived_sessions')
+    await mkdir(sessions, { recursive: true })
+    await writeFile(path.join(sessions, 'one.jsonl'), '{}\n')
+    await symlink(sessions, archived, 'dir')
+
+    const linked = await CODEX_USAGE_HISTORY.discover(sessions)
+    expect(linked.available).toBe(true)
+    expect(linked.files.map((file) => path.basename(file.path))).toEqual(['one.jsonl'])
+
+    const customHome = await mkdtemp(path.join(os.tmpdir(), 'harness-codex-custom-'))
+    temporaryDirectories.push(customHome)
+    const customRoot = path.join(customHome, 'codex')
+    await mkdir(customRoot, { recursive: true })
+    await mkdir(path.join(customHome, 'archived_sessions'), { recursive: true })
+    await writeFile(path.join(customRoot, 'custom.jsonl'), '{}\n')
+    await writeFile(path.join(customHome, 'archived_sessions', 'ignored.jsonl'), '{}\n')
+
+    const custom = await CODEX_USAGE_HISTORY.discover(customRoot)
+    expect(custom.files.map((file) => path.basename(file.path))).toEqual(['custom.jsonl'])
   })
 })
 

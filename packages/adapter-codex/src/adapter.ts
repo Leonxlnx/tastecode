@@ -38,6 +38,7 @@ import type { JsonValue } from './generated/serde_json/JsonValue.js'
 import type { McpServerElicitationAction } from './generated/v2/McpServerElicitationAction.js'
 import type { RequestId } from './generated/RequestId.js'
 import { CODEX_ACCOUNT_HOME, codexAccountEnvironment } from './account-home.js'
+import { codexTurnInput } from './attached-files.js'
 import { CODEX_CAPABILITIES } from './capabilities.js'
 import {
   codexCommandRequest,
@@ -50,6 +51,8 @@ import {
 import {
   configuredMcpInventory,
   type ConfiguredMcpServer,
+  filterDisabledMcpServers,
+  hasDisabledMcpOverride,
   mapMcpServerStatus,
   mapMcpStartupStatus,
   mcpShellEnvironmentConfig,
@@ -63,6 +66,7 @@ import {
   AccountLoginCompletedNotificationSchema,
   AccountResponseSchema,
   ApprovalParamsSchema,
+  BackgroundTerminalsListResponseSchema,
   CodexInitializeHomeSchema,
   CodexRateLimitResponseSchema,
   CodexRateLimitUpdateSchema,
@@ -100,6 +104,7 @@ import {
   WarningNotificationSchema,
   type CodexResetOutcome,
   type ApprovalParams,
+  type BackgroundTerminal,
   type ErrorNotification,
   type GuardianReviewAction,
   type GuardianReviewNotification,
@@ -350,18 +355,6 @@ export function mapCodexContextUsage(
   }
 }
 
-const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'])
-
-function isImage(path: string): boolean {
-  const dot = path.lastIndexOf('.')
-  return dot === -1 ? false : IMAGE_EXTENSIONS.has(path.slice(dot).toLowerCase())
-}
-
-function basename(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean)
-  return parts[parts.length - 1] ?? path
-}
-
 /** Command output arrives base64-encoded because it is raw bytes, not text. */
 function decodeBase64(value: string): string {
   try {
@@ -369,6 +362,28 @@ function decodeBase64(value: string): string {
   } catch {
     return ''
   }
+}
+
+type BackgroundRow = { id: string; description: string }
+type TrackedCommand = {
+  threadId: string
+  turnId: string
+  itemId: string
+  processId?: string
+  command: string
+}
+
+const TERMINAL_GONE = /not found|no such|already (?:exited|terminated|closed)|unknown process/i
+
+function commandDescription(command: string): string {
+  return command.trim() || 'Background command'
+}
+
+function sameRows(a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((row, index) => row.id === b[index]!.id && row.description === b[index]!.description)
+  )
 }
 
 export type StartOptions = {
@@ -752,8 +767,16 @@ export type CodexAdapterEvents = {
   usageChanged: []
   /** Plan-limit windows a rolling update reported, by stable row id. */
   limitsUpdated: [ProviderLimit[]]
+  /** Background commands or subagents started, finished, or changed. */
+  backgroundTasksChanged: []
+  /** Whether this process has background work keeping it alive changed. */
+  backgroundWorkChanged: []
+  /** Background tasks that were still running when this process ended. */
+  backgroundTasksLost: [readonly string[]]
   /** Unexpected transport loss, after pending cards and active turns are settled. */
   disconnected: []
+  /** Emitted when a turn ends on an unauthorized/expired sign-in error. */
+  signedOut: []
 }
 
 export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
@@ -795,9 +818,25 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
    * usage are not this chat's.
    */
   readonly #ownThreads = new Set<string>()
-  readonly #subagents = new CodexSubagents((event) => this.emit('event', event))
+  readonly #subagents = new CodexSubagents(
+    (event) => this.emit('event', event),
+    () => this.#syncBackgroundState(),
+  )
   readonly #retries = new CodexRetries((event) => this.emit('event', event))
   #activeTurns = new Map<string, string>()
+  /** Open command executions owned by each turn, so Stop terminates only the stopped turn's. */
+  readonly #turnCommands = new Map<string, Map<string, TrackedCommand>>()
+  /** Commands that outlived their turn (or survived Stop), keyed by itemId. */
+  readonly #backgroundTerminals = new Map<string, TrackedCommand>()
+  /** Turns whose interrupt request and terminal cleanup are currently in flight. */
+  readonly #interruptingTurns = new Set<string>()
+  /** Turns explicitly interrupted, so late-arriving commands before turn/completed are cleaned up. */
+  readonly #interruptedTurns = new Set<string>()
+  /** Items already terminated via Stop or stopBackgroundTask, ignored by stale list replies. */
+  readonly #terminatedItems = new Set<string>()
+  #backgroundTaskRows: BackgroundRow[] = []
+  #backgroundAgentRows: BackgroundRow[] = []
+  #hadBackgroundWork = false
   /**
    * Items a turn started and Codex has not completed, by turn id. Codex 0.163 keeps a
    * command in progress for as long as its process runs, so a server the agent starts
@@ -1003,7 +1042,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#activeTurns.clear()
     // A command waiting for the turn Codex was about to start hears now that none comes.
     for (const finish of this.#turnStartWaiters.values()) finish(undefined)
-    this.#subagents.endSession()
+    this.#endBackgroundWork()
     // The provider is gone: settle cards without replying to its dead requests.
     for (const id of this.#approvals.keys()) {
       this.#approvals.delete(id)
@@ -1031,8 +1070,16 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
    * answers questions about them; that is the whole compliance posture.
    */
   async account(): Promise<Account> {
-    const { account } = await this.#callParsed('account/read', {}, AccountResponseSchema)
-    if (!account) return { signedIn: false }
+    const { account, requiresOpenaiAuth } = await this.#callParsed(
+      'account/read',
+      {},
+      AccountResponseSchema,
+    )
+    if (!account) {
+      return requiresOpenaiAuth === false
+        ? { signedIn: true, plan: 'Own provider' }
+        : { signedIn: false }
+    }
     switch (account.type) {
       case 'apiKey':
         return { signedIn: true, plan: 'API key' }
@@ -1130,6 +1177,78 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   onDisconnected(listener: () => void): () => void {
     this.on('disconnected', listener)
     return () => this.off('disconnected', listener)
+  }
+
+  onSignedOut(listener: () => void): () => void {
+    this.on('signedOut', listener)
+    return () => this.off('signedOut', listener)
+  }
+
+  /**
+   * Background commands or subagents still run in this Codex process, so an idle
+   * runtime release would kill them.
+   */
+  hasBackgroundWork(): boolean {
+    return this.#backgroundTerminals.size > 0 || this.#subagents.running().length > 0
+  }
+
+  onBackgroundWorkChanged(listener: () => void): () => void {
+    this.on('backgroundWorkChanged', listener)
+    return () => this.off('backgroundWorkChanged', listener)
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): void {
+    this.on('backgroundTasksLost', listener)
+  }
+
+  backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#backgroundTaskRows
+  }
+
+  backgroundAgents(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#backgroundAgentRows
+  }
+
+  onBackgroundTasksChanged(listener: () => void): () => void {
+    this.on('backgroundTasksChanged', listener)
+    return () => this.off('backgroundTasksChanged', listener)
+  }
+
+  /** Ends one background command of this process; one that already ended is no error. */
+  async stopBackgroundTask(taskId: string): Promise<void> {
+    const entry = this.#backgroundTerminals.get(taskId)
+    if (!entry) return
+    const rpc = this.#rpc
+    if (!rpc) return
+    let processId = entry.processId
+    if (!processId) {
+      const listed = await this.#listBackgroundTerminals(rpc, entry.threadId)
+      if (this.#rpc !== rpc) return
+      if (listed !== undefined) {
+        const match = listed.find((term) => term.itemId === entry.itemId)
+        if (!match) {
+          this.#terminatedItems.add(taskId)
+          this.#backgroundTerminals.delete(taskId)
+          this.#syncBackgroundState()
+          return
+        }
+        processId = match.processId
+      } else {
+        throw new Error('Could not find the running process for this background task.')
+      }
+    }
+    try {
+      await rpc.request('thread/backgroundTerminals/terminate', {
+        threadId: entry.threadId,
+        processId,
+      })
+    } catch (error) {
+      if (!(error instanceof Error) || !TERMINAL_GONE.test(error.message)) throw error
+    }
+    if (this.#rpc !== rpc) return
+    this.#terminatedItems.add(taskId)
+    this.#backgroundTerminals.delete(taskId)
+    this.#syncBackgroundState()
   }
 
   /**
@@ -1352,9 +1471,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   }
 
   async startThread(workspacePath: string, options: StartOptions = {}): Promise<Thread> {
-    const params = this.#newThreadParams(workspacePath, options)
     for (let attempt = 0; ; attempt += 1) {
       const rpc = await this.#readyRpc()
+      const mcpServers = await this.#effectiveMcpServers(rpc, workspacePath)
+      const params = this.#newThreadParams(workspacePath, options, mcpServers)
       let response: z.infer<typeof ThreadStartResponseSchema>
       try {
         response = await this.#requestThreadStart(rpc, params)
@@ -1485,17 +1605,51 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       }
       await this.#call('thread/unsubscribe', { threadId: ancestor })
     }
+    const rpc = await this.#readyRpc()
+    const mcpServers = await this.#effectiveMcpServers(rpc, workspacePath)
     const response = await this.#callParsed(
       'thread/fork',
-      { ...this.#newThreadParams(workspacePath, options), threadId: from.threadId },
+      { ...this.#newThreadParams(workspacePath, options, mcpServers), threadId: from.threadId },
       ThreadStartResponseSchema,
       THREAD_START_TIMEOUT_MS,
     )
     return this.#adoptNewThread(response, workspacePath, options)
   }
 
+  /**
+   * Filters `{ enabled: false }` overrides against this account and workspace's
+   * effective Codex config so absent servers are never sent without a transport.
+   */
+  async #effectiveMcpServers(
+    rpc: CodexRpc,
+    workspacePath: string,
+  ): Promise<Record<string, JsonValue>> {
+    if (!hasDisabledMcpOverride(this.#mcpServers)) return this.#mcpServers
+    try {
+      const response = await rpc.request(
+        'config/read',
+        { includeLayers: false, cwd: workspacePath },
+        { result: ConfiguredMcpServersSchema, timeoutMs: CONTROL_READ_TIMEOUT_MS },
+      )
+      if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
+      const configured = new Set(Object.keys(response.config.mcp_servers ?? {}))
+      return filterDisabledMcpServers(this.#mcpServers, configured)
+    } catch (cause) {
+      if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
+      this.emit(
+        'log',
+        `Could not read configured MCP servers before starting thread: ${cause instanceof Error ? cause.message : String(cause)}`,
+      )
+      return this.#mcpServers
+    }
+  }
+
   /** The settings a new thread starts with. */
-  #newThreadParams(workspacePath: string, options: StartOptions) {
+  #newThreadParams(
+    workspacePath: string,
+    options: StartOptions,
+    mcpServers: Record<string, JsonValue> = this.#mcpServers,
+  ) {
     const approval = options.approval ? CODEX_APPROVAL[options.approval] : undefined
     const config = {
       ...codexContextConfig(options.context),
@@ -1504,9 +1658,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
             model_reasoning_effort: options.effort,
           }
         : {}),
-      ...(Object.keys(this.#mcpServers).length
+      ...(Object.keys(mcpServers).length
         ? {
-            mcp_servers: this.#mcpServers,
+            mcp_servers: mcpServers,
           }
         : {}),
       ...this.#mcpShellConfig,
@@ -1554,10 +1708,12 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     workspacePath: string,
     options: Pick<StartOptions, 'instructions' | 'approval' | 'context'> = {},
   ): Promise<Thread> {
+    const rpc = await this.#readyRpc()
+    const mcpServers = await this.#effectiveMcpServers(rpc, workspacePath)
     const approval = options.approval ? CODEX_APPROVAL[options.approval] : undefined
     const config = {
       ...codexContextConfig(options.context),
-      ...(Object.keys(this.#mcpServers).length ? { mcp_servers: this.#mcpServers } : {}),
+      ...(Object.keys(mcpServers).length ? { mcp_servers: mcpServers } : {}),
       ...this.#mcpShellConfig,
     }
     let response: z.infer<typeof ThreadResumeResponseSchema>
@@ -1730,17 +1886,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           ...(serviceTier === undefined ? {} : { serviceTier }),
           ...(options.effort ? { effort: options.effort } : {}),
           ...(collaborationMode ? { collaborationMode } : {}),
-          input: [
-            { type: 'text', text, text_elements: [] },
-            // Images go in as images so the model can actually see them; anything
-            // else becomes a mention, which is Codex's way of saying "this path is
-            // relevant" without pushing the whole file into context.
-            ...attachments.map((path) =>
-              isImage(path)
-                ? { type: 'localImage', path }
-                : { type: 'mention', name: basename(path), path },
-            ),
-          ],
+          input: codexTurnInput(text, attachments),
         },
         TurnStartResponseSchema,
       )
@@ -1859,7 +2005,24 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     const turnId = this.#activeTurns.get(threadId)
     // A Stop pressed as the turn ends finds nothing left to stop; that is not the user's error.
     if (!turnId) return
-    await this.#call('turn/interrupt', { threadId, turnId })
+    await this.#interruptTurn(threadId, turnId)
+  }
+
+  async #interruptTurn(threadId: string, turnId: string): Promise<void> {
+    const rpc = await this.#readyRpc()
+    this.#interruptingTurns.add(turnId)
+    this.#interruptedTurns.add(turnId)
+    try {
+      await rpc.request('turn/interrupt', { threadId, turnId })
+      if (this.#rpc !== rpc) throw new Error('Codex disconnected during the request')
+      await this.#terminateTurnCommands(rpc, threadId, turnId)
+    } finally {
+      this.#interruptingTurns.delete(turnId)
+      if (this.#activeTurns.get(threadId) !== turnId) {
+        this.#turnCommands.delete(turnId)
+        this.#interruptedTurns.delete(turnId)
+      }
+    }
   }
 
   /**
@@ -1881,10 +2044,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       pending.threadId &&
       pending.turnId
     ) {
-      void this.#call(
-        'turn/interrupt',
-        permissionInterruptParams(pending.threadId, pending.turnId),
-      ).catch(() => this.emit('log', 'Codex permission abort failed to stop the turn'))
+      const { threadId, turnId } = permissionInterruptParams(pending.threadId, pending.turnId)
+      void this.#interruptTurn(threadId, turnId).catch(() =>
+        this.emit('log', 'Codex permission abort failed to stop the turn'),
+      )
     }
   }
 
@@ -1907,14 +2070,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     await this.#call('turn/steer', {
       threadId,
       expectedTurnId,
-      input: [
-        { type: 'text', text, text_elements: [] },
-        ...attachments.map((path) =>
-          isImage(path)
-            ? { type: 'localImage', path }
-            : { type: 'mention', name: basename(path), path },
-        ),
-      ],
+      input: codexTurnInput(text, attachments),
     })
   }
 
@@ -1946,8 +2102,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#approvals.clear()
     this.#userInputs.clear()
     this.#mcpLogins.clear()
-    // Their threads stop with the process; say so while someone still listens.
-    this.#subagents.endSession()
+    // Their threads and background commands stop with the process; say so while someone still listens.
+    this.#endBackgroundWork()
     this.removeAllListeners()
     this.#processStop = stopped
     return stopped
@@ -2033,9 +2189,20 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       kind === 'permissions'
         ? { kind, params: PermissionsRequestApprovalParamsSchema.parse(params) }
         : { kind, params: ApprovalParamsSchema.parse(params) }
-    const request = mapApprovalRequest(approval)
-    const permission = approval.kind === 'permissions' ? approval.params : undefined
     const context = ServerRequestContextSchema.parse(params)
+    const mapped = mapApprovalRequest(approval)
+    const target =
+      kind === 'file_change' && !mapped.path
+        ? this.#fileChangeTarget(context.turnId, mapped.id)
+        : undefined
+    const request: ApprovalRequest = target
+      ? {
+          ...mapped,
+          ...(target.path ? { path: target.path } : {}),
+          ...(!mapped.reason && target.reason ? { reason: target.reason } : {}),
+        }
+      : mapped
+    const permission = approval.kind === 'permissions' ? approval.params : undefined
     const id = request.id
     // An id collision (a retried command reusing its itemId) would silently
     // drop the earlier responder and leave Codex blocked on it forever.
@@ -2068,6 +2235,37 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#approvals.set(id, pending)
 
     this.emit('event', { type: 'approval.requested', request })
+  }
+
+  /** Target file path(s) of an open `file_change` item so Waiting and other clients have a file
+      name when Codex's `item/fileChange/requestApproval` omits `grantRoot`. */
+  #fileChangeTarget(
+    turnId: string | undefined,
+    itemId: string,
+  ): { path?: string; reason?: string } | undefined {
+    let item = turnId ? this.#openItems.get(turnId)?.get(itemId) : undefined
+    if (!item) {
+      for (const open of this.#openItems.values()) {
+        item = open.get(itemId)
+        if (item) break
+      }
+    }
+    if (item?.type !== 'file_change') return undefined
+    const paths: string[] = []
+    const seen = new Set<string>()
+    for (const line of (item.text ?? '').split(/\r?\n/)) {
+      if (!line.startsWith('+++ ')) continue
+      let file = line.slice(4).split('\t')[0]!.trim()
+      if (!file || file === '/dev/null') continue
+      if (/^[ab]\//.test(file)) file = file.slice(2)
+      const key = file.replace(/\\/g, '/').toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      paths.push(file)
+    }
+    const primary = paths[0] ?? item.path
+    if (!primary) return undefined
+    return { path: primary, ...(paths.length > 1 ? { reason: paths.join('\n') } : {}) }
   }
 
   /**
@@ -2191,6 +2389,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         const status = p.turn.status === 'inProgress' ? 'completed' : p.turn.status
         this.#retries.endTurn(p.turn.id)
         this.#settleOpenItems(p.turn.id, status)
+        this.#onTurnCompletedBackground(p.threadId, p.turn.id)
         emit({ type: 'turn.completed', turnId: p.turn.id, status })
         return
       }
@@ -2214,6 +2413,18 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           open.set(item.id, item)
           this.#openItems.set(p.turnId, open)
         }
+        if (p.item.type === 'commandExecution' && p.item.id !== undefined) {
+          const commands = this.#turnCommands.get(p.turnId) ?? new Map<string, TrackedCommand>()
+          commands.set(p.item.id, {
+            threadId: p.threadId,
+            turnId: p.turnId,
+            itemId: p.item.id,
+            ...(p.item.processId ? { processId: p.item.processId } : {}),
+            command: p.item.command,
+          })
+          this.#turnCommands.set(p.turnId, commands)
+          this.#terminatedItems.delete(p.item.id)
+        }
         emit({ type: 'item.started', item })
         return
       }
@@ -2223,7 +2434,15 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         if (this.#reviewerMessage(p.item, p.turnId)) return
         const open = this.#openItems.get(p.turnId)
         const began = p.item.id === undefined ? undefined : open?.get(p.item.id)?.createdAt
-        if (p.item.id !== undefined) open?.delete(p.item.id)
+        if (p.item.id !== undefined) {
+          open?.delete(p.item.id)
+          const commands = this.#turnCommands.get(p.turnId)
+          commands?.delete(p.item.id)
+          if (commands?.size === 0) this.#turnCommands.delete(p.turnId)
+          if (this.#backgroundTerminals.delete(p.item.id)) {
+            this.#syncBackgroundState()
+          }
+        }
         const item = this.#subagents.onItem(
           p.item,
           mapThreadItem(p.item, {
@@ -2350,8 +2569,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       case 'error': {
         const p = ErrorNotificationSchema.parse(params)
         const event = mapCodexError(p)
-        if (event) emit(event)
-        else {
+        if (event) {
+          emit(event)
+          if (p.error.codexErrorInfo === 'unauthorized') this.emit('signedOut')
+        } else {
           this.emit('log', `Codex retrying after error: ${p.error.message}`)
           this.#retries.onError(p)
         }
@@ -2482,6 +2703,192 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       pending.respond({ answers: {} })
       this.emit('event', { type: 'user_input.resolved', id })
     }
+  }
+
+  #onTurnCompletedBackground(threadId: string, turnId: string): void {
+    // An in-flight Stop owns this turn's open commands until its cleanup finishes.
+    if (this.#interruptingTurns.has(turnId)) return
+    const open = this.#turnCommands.get(turnId)
+    if (this.#interruptedTurns.delete(turnId)) {
+      if (open?.size && this.#rpc) {
+        void this.#terminateTurnCommands(this.#rpc, threadId, turnId)
+      }
+      return
+    }
+    let promoted = false
+    if (open?.size) {
+      for (const cmd of open.values()) {
+        this.#backgroundTerminals.set(cmd.itemId, cmd)
+        promoted = true
+      }
+      this.#turnCommands.delete(turnId)
+      this.#syncBackgroundState()
+    }
+    const hasThreadBackground =
+      promoted || [...this.#backgroundTerminals.values()].some((cmd) => cmd.threadId === threadId)
+    if (hasThreadBackground && this.#rpc) {
+      void this.#reconcileBackgroundTerminals(this.#rpc, threadId)
+    }
+  }
+
+  async #listBackgroundTerminals(
+    rpc: CodexRpc,
+    threadId: string,
+  ): Promise<BackgroundTerminal[] | undefined> {
+    const terminals: BackgroundTerminal[] = []
+    let cursor: string | undefined
+    try {
+      do {
+        const response = await rpc.request(
+          'thread/backgroundTerminals/list',
+          { threadId, ...(cursor ? { cursor } : {}) },
+          { result: BackgroundTerminalsListResponseSchema, timeoutMs: CONTROL_READ_TIMEOUT_MS },
+        )
+        if (this.#rpc !== rpc) return undefined
+        terminals.push(...response.data)
+        cursor = response.nextCursor ?? undefined
+      } while (cursor)
+      return terminals
+    } catch {
+      return undefined
+    }
+  }
+
+  async #terminateProcess(rpc: CodexRpc, threadId: string, processId: string): Promise<boolean> {
+    try {
+      await rpc.request('thread/backgroundTerminals/terminate', { threadId, processId })
+      return true
+    } catch (error) {
+      if (error instanceof Error && TERMINAL_GONE.test(error.message)) return true
+      this.emit(
+        'log',
+        `Could not terminate Codex background terminal ${processId}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      return false
+    }
+  }
+
+  /**
+   * Terminates only the live terminals belonging to the stopped turn; terminals
+   * from earlier turns are left untouched. Any command of the stopped turn that
+   * could not be terminated is promoted to `#backgroundTerminals` so the user
+   * sees it and can stop it individually.
+   */
+  async #terminateTurnCommands(rpc: CodexRpc, threadId: string, turnId: string): Promise<void> {
+    const open = this.#turnCommands.get(turnId)
+    if (!open || open.size === 0) return
+    const snapshot = [...open.values()]
+    const listed = await this.#listBackgroundTerminals(rpc, threadId)
+    if (this.#rpc !== rpc) return
+    const listedByItemId = new Map(listed?.map((term) => [term.itemId, term]) ?? [])
+    const survivors: TrackedCommand[] = []
+    for (const cmd of snapshot) {
+      if (!this.#turnCommands.get(turnId)?.has(cmd.itemId)) continue
+      const live = listedByItemId.get(cmd.itemId)
+      const processId = live?.processId ?? cmd.processId
+      if (listed !== undefined && !live && !processId) {
+        this.#turnCommands.get(turnId)?.delete(cmd.itemId)
+        continue
+      }
+      if (!processId) {
+        survivors.push(cmd)
+        continue
+      }
+      const terminated = await this.#terminateProcess(rpc, threadId, processId)
+      if (this.#rpc !== rpc) return
+      if (terminated) {
+        this.#terminatedItems.add(cmd.itemId)
+        this.#turnCommands.get(turnId)?.delete(cmd.itemId)
+        this.#backgroundTerminals.delete(cmd.itemId)
+      } else {
+        survivors.push({ ...cmd, processId })
+      }
+    }
+    for (const survivor of survivors) {
+      if (!this.#turnCommands.get(turnId)?.has(survivor.itemId)) continue
+      this.#turnCommands.get(turnId)?.delete(survivor.itemId)
+      this.#backgroundTerminals.set(survivor.itemId, survivor)
+    }
+    if (this.#turnCommands.get(turnId)?.size === 0) this.#turnCommands.delete(turnId)
+    this.#syncBackgroundState()
+  }
+
+  async #reconcileBackgroundTerminals(rpc: CodexRpc, threadId: string): Promise<void> {
+    const checked = new Set(
+      [...this.#backgroundTerminals.values()]
+        .filter((cmd) => cmd.threadId === threadId)
+        .map((cmd) => cmd.itemId),
+    )
+    const listed = await this.#listBackgroundTerminals(rpc, threadId)
+    if (this.#rpc !== rpc || listed === undefined) return
+    const liveIds = new Set<string>()
+    for (const term of listed) {
+      if (this.#terminatedItems.has(term.itemId)) continue
+      if (this.#isOpenTurnCommand(term.itemId)) continue
+      liveIds.add(term.itemId)
+      const existing = this.#backgroundTerminals.get(term.itemId)
+      if (existing) {
+        this.#backgroundTerminals.set(term.itemId, {
+          ...existing,
+          processId: term.processId,
+          command: term.command || existing.command,
+        })
+      } else {
+        this.#backgroundTerminals.set(term.itemId, {
+          threadId,
+          turnId: '',
+          itemId: term.itemId,
+          processId: term.processId,
+          command: term.command,
+        })
+      }
+    }
+    for (const itemId of checked) {
+      if (!liveIds.has(itemId)) this.#backgroundTerminals.delete(itemId)
+    }
+    this.#syncBackgroundState()
+  }
+
+  #isOpenTurnCommand(itemId: string): boolean {
+    for (const commands of this.#turnCommands.values()) {
+      if (commands.has(itemId)) return true
+    }
+    return false
+  }
+
+  #syncBackgroundState(): void {
+    const tasks: BackgroundRow[] = [...this.#backgroundTerminals.values()].map((cmd) => ({
+      id: cmd.itemId,
+      description: commandDescription(cmd.command),
+    }))
+    const agents: BackgroundRow[] = [...this.#subagents.running()]
+    const listsChanged =
+      !sameRows(tasks, this.#backgroundTaskRows) || !sameRows(agents, this.#backgroundAgentRows)
+    if (listsChanged) {
+      this.#backgroundTaskRows = tasks
+      this.#backgroundAgentRows = agents
+      this.emit('backgroundTasksChanged')
+    }
+    const working = this.hasBackgroundWork()
+    if (working !== this.#hadBackgroundWork) {
+      this.#hadBackgroundWork = working
+      this.emit('backgroundWorkChanged')
+    }
+  }
+
+  #endBackgroundWork(): void {
+    const lost = [
+      ...[...this.#backgroundTerminals.values()].map((cmd) => commandDescription(cmd.command)),
+      ...this.#subagents.running().map((agent) => agent.description),
+    ]
+    this.#turnCommands.clear()
+    this.#interruptingTurns.clear()
+    this.#interruptedTurns.clear()
+    this.#terminatedItems.clear()
+    this.#backgroundTerminals.clear()
+    this.#subagents.endSession()
+    this.#syncBackgroundState()
+    if (lost.length) this.emit('backgroundTasksLost', lost)
   }
 }
 

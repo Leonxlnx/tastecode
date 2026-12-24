@@ -43,12 +43,19 @@ describe('mapCodexRateLimits', () => {
     ).toEqual([
       {
         id: 'codex:primary',
+        overall: true,
         label: '5 hours',
         usedPercent: 0,
         resetsAt: 1_800_000_000_000,
         windowMinutes: 300,
       },
-      { id: 'spark:primary', label: 'Weekly Spark', usedPercent: 100, windowMinutes: 10_080 },
+      {
+        id: 'spark:primary',
+        overall: false,
+        label: 'Weekly Spark',
+        usedPercent: 100,
+        windowMinutes: 10_080,
+      },
       { id: 'credits', label: 'Credits', usedPercent: 0, valueLabel: '$1.00 · 25 credits' },
       {
         id: 'resets',
@@ -104,7 +111,7 @@ describe('mapCodexRateLimits', () => {
         }),
       ),
     ).toEqual([
-      { id: 'codex:primary', label: 'Primary limit', usedPercent: 20 },
+      { id: 'codex:primary', overall: true, label: 'Primary limit', usedPercent: 20 },
       { id: 'credits', label: 'Credits', usedPercent: 0, valueLabel: 'Unlimited' },
     ])
   })

@@ -195,8 +195,11 @@ describe('Codex slash commands', () => {
       .filter((call) => call.method === 'turn/start')
       .map((call) => (call.params as { input: Array<{ type: string; text?: string }> }).input[0])
     expect(inputs[0]).toMatchObject({ type: 'text', text: CODEX_INIT_PROMPT })
-    // With an attachment the words go to Codex as typed, as every command does.
-    expect(inputs[1]).toMatchObject({ type: 'text', text: '/init' })
+    // With an attachment the words go to Codex as typed (not expanded), plus the attached path.
+    expect(inputs[1]).toMatchObject({
+      type: 'text',
+      text: '/init\n\nAttached file paths:\n- "C:\\\\a.txt"',
+    })
   })
 
   it('sends a command with attachments as typed text', async () => {

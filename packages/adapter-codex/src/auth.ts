@@ -10,10 +10,14 @@ type LoginStatusRunner = (
   options?: { env?: NodeJS.ProcessEnv },
 ) => Promise<{ code: number | null; stdout: string; stderr?: string | undefined }>
 
-/** Parse only Codex's public login-status output; credential files stay provider-owned. */
+/**
+ * Parse only Codex's public login-status output; credential files stay provider-owned.
+ * `codex login status` checks only OpenAI auth and prints "Not logged in" even when
+ * config.toml configures an own model provider (`requiresOpenaiAuth: false`), so an
+ * absent OpenAI login stays `unknown` and `account/read` decides.
+ */
 export function parseCodexLoginStatus(stdout: string, code: number | null): AuthStatus {
   const lines = stdout.split(/\r?\n/).map((line) => line.trim())
-  if (lines.includes('Not logged in')) return 'unauthenticated'
   if (code === 0 && lines.some((line) => line.startsWith('Logged in using '))) {
     return 'authenticated'
   }
