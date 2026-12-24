@@ -1,8 +1,19 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { browseFolders } from './project-browser.js'
+
+vi.mock('node:fs', { spy: true })
 
 const made: string[] = []
 
@@ -68,6 +79,24 @@ describe('project folder browser', () => {
       browseFolders(path.join(root, 'escape'), { home: root, platform: 'linux' }),
     ).rejects.toThrow()
   })
+
+  it.skipIf(!canCreateSymlinks())(
+    'follows the .git of a listed folder on this computer, not to another',
+    async () => {
+      const root = home()
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      symlinkSync(path.join(root, 'repo', '.git'), path.join(root, 'zeta', '.git'), 'dir')
+      symlinkSync(share, path.join(root, 'App 2', '.git'), 'dir')
+      vi.mocked(existsSync).mockClear()
+      const { folders } = await browseFolders(undefined, { home: root, platform: 'linux' })
+      const repositories = folders.filter((one) => one.repository).map((one) => one.name)
+      expect(repositories).toEqual(['repo', 'zeta'])
+      expect(vi.mocked(existsSync).mock.calls.join()).not.toContain('App 2')
+    },
+  )
 
   it('reports a folder that is gone', async () => {
     const root = home()

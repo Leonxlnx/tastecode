@@ -94,6 +94,7 @@ import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
+import { hasDesignBrief } from './design-brief.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread } from './store.js'
 import {
   carryUncommittedChanges,
@@ -4531,7 +4532,7 @@ export class Orchestrator {
           throw new Error('turn cancelled during provider configuration')
         }
       }
-      const brief = existsSync(path.join(this.#repoPath(threadId), '.taste', 'brief.json'))
+      const brief = hasDesignBrief(this.#repoPath(threadId))
       // A provider runs its own slash command only when the prompt starts with
       // it, so a command goes as typed and whatever would go in front of it waits
       // for the next prompt. Only a turn that would carry something reads the list.
