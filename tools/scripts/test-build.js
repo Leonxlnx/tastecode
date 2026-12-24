@@ -11,7 +11,17 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -453,7 +463,9 @@ async function checkTestBuild(directory) {
   const file = await packagedFile(directory)
   const proof = path.join(directory, PROOF)
   await mkdir(proof, { recursive: true })
-  const folder = await mkdtemp(path.join(os.tmpdir(), 'test-build-'))
+  // By its real path: a Mac's temporary folder is behind a link, and the native proof below knows
+  // itself by its path. Started through the link it did nothing and ended well.
+  const folder = await realpath(await mkdtemp(path.join(os.tmpdir(), 'test-build-')))
   const { app, executable, resources } =
     process.platform === 'win32' ? installWindows(file, folder) : await installMac(file, folder)
   const asar = packagingAsar()
@@ -463,10 +475,16 @@ async function checkTestBuild(directory) {
   console.log(`Version ${manifest.version}, commit ${manifest.tastecodeTestBuild}`)
   if (manifest.tastecodeTestBuild !== process.env.GITHUB_SHA)
     throw new Error('The packaged app names another commit')
-  run(process.execPath, [
-    path.join(desktopDirectory, 'scripts', 'run-native-binding-proof.js'),
-    process.platform === 'win32' ? executable : app,
-  ])
+  const { stdout } = run(
+    process.execPath,
+    [
+      path.join(desktopDirectory, 'scripts', 'run-native-binding-proof.js'),
+      process.platform === 'win32' ? executable : app,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 5 * 60_000 },
+  )
+  console.log(stdout.trim())
+  if (!stdout.includes('proofs passed')) throw new Error('The native modules were not tried')
   await startOnce(executable, folder, proof)
   await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }).catch(
     (error) => console.warn(`Left behind: ${error.message}`),
