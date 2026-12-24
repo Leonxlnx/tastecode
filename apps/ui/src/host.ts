@@ -287,9 +287,16 @@ export function request<K extends HostMessage['type']>(
   })
 }
 
-export async function listFolder(path: string): Promise<{ entries: FileEntry[]; error?: string }> {
+/** `root`, here and below: the folder that is open, which `path` is or lies in (empty: none). */
+export async function listFolder(
+  path: string,
+  root: string,
+): Promise<{ entries: FileEntry[]; error?: string }> {
   if (!host.available) return { entries: [] }
-  const { entries, error } = await request((id) => ({ type: 'fs.list', id, path }), 'fs.entries')
+  const { entries, error } = await request(
+    (id) => ({ type: 'fs.list', id, path, root }),
+    'fs.entries',
+  )
   return error ? { entries, error } : { entries }
 }
 
@@ -302,14 +309,14 @@ export async function listAllFiles(path: string): Promise<{ files: string[]; tru
 export type FileView = Omit<Extract<HostMessage, { type: 'fs.file' }>, 'type' | 'id'>
 
 /** `since`: only when the file is another than at that `mtime` (else `unchanged`, no text). */
-export async function readFile(path: string, since?: number): Promise<FileView> {
+export async function readFile(path: string, root: string, since?: number): Promise<FileView> {
   if (!host.available) return { path, kind: 'missing', size: 0 }
   const {
     type: _type,
     id: _id,
     ...file
   } = await request(
-    (id) => ({ type: 'fs.read', id, path, ...(since === undefined ? {} : { since }) }),
+    (id) => ({ type: 'fs.read', id, path, root, ...(since === undefined ? {} : { since }) }),
     'fs.file',
   )
   return file
@@ -326,26 +333,28 @@ const done = async (make: (id: string) => ClientMessage): Promise<Done> => {
 export const writeFile = (
   path: string,
   text: string,
-  mtime?: number,
-  encoding?: FileView['encoding'],
+  mtime: number | undefined,
+  encoding: FileView['encoding'],
+  root: string,
 ) =>
   done((id) => ({
     type: 'fs.write',
     id,
     path,
+    root,
     text,
     ...(mtime === undefined ? {} : { mtime }),
     ...(encoding ? { encoding } : {}),
   }))
 
-export const createEntry = (path: string, dir: boolean) =>
-  done((id) => ({ type: 'fs.create', id, path, dir }))
+export const createEntry = (path: string, dir: boolean, root: string) =>
+  done((id) => ({ type: 'fs.create', id, path, root, dir }))
 
-export const renameEntry = (from: string, to: string) =>
-  done((id) => ({ type: 'fs.rename', id, from, to }))
+export const renameEntry = (from: string, to: string, root: string) =>
+  done((id) => ({ type: 'fs.rename', id, from, to, root }))
 
-export const copyEntry = (from: string, to: string) =>
-  done((id) => ({ type: 'fs.copy', id, from, to }))
+export const copyEntry = (from: string, to: string, root: string) =>
+  done((id) => ({ type: 'fs.copy', id, from, to, root }))
 
 export const trashEntry = async (path: string) => (await window.yolren?.trash(path)) ?? false
 

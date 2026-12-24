@@ -261,7 +261,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const [fresh, setFresh] = useState<string | null>(null)
 
   const list = async (dir: string) => {
-    const listing = await listFolder(dir)
+    const listing = await listFolder(dir, root ?? '')
     setTree((all) => ({ ...all, [dir]: listing }))
     return listing
   }
@@ -272,7 +272,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     landing?: { key: string; from: Element | null | undefined; field?: boolean },
   ) => {
     const unique = [...new Set(dirs)]
-    const listings = await Promise.all(unique.map((dir) => listFolder(dir)))
+    const listings = await Promise.all(unique.map((dir) => listFolder(dir, root ?? '')))
     const el = treeEl.current
     if (el) {
       const extra: Snapshot = new Map()
@@ -449,7 +449,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     const key = pushes.current
     setFile({ path, key, view: null, focus, ...(place ? { place } : {}) })
     setViewing(true)
-    const read = await readFile(path)
+    const read = await readFile(path, root ?? '')
     const unsaved = unsavedOver(path, read)
     // A file that is gone and was being edited: its text is still here, and saving makes it.
     const view: FileView =
@@ -573,7 +573,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
 
   const create = async (dir: string, name: string, folderNew: boolean) => {
     const path = join(dir, name)
-    const done = await createEntry(path, folderNew)
+    const done = await createEntry(path, folderNew, root ?? '')
     if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't make it."
     const top = join(dir, splitPath(name)[0]!)
     await settle(
@@ -598,7 +598,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const rename = async (path: string, name: string) => {
     if (hasSep(name)) return 'A name can’t have a / in it.'
     const to = join(parentOf(path), name)
-    const done = await renameEntry(path, to)
+    const done = await renameEntry(path, to, root ?? '')
     if (!done.ok) return nameProblem(name, done.error) ?? "Couldn't rename it."
     await settle(
       [parentOf(path)],
@@ -617,7 +617,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   const move = async (from: string, into: string) => {
     if (!canDrop(from, into)) return
     const to = join(into, baseOf(from))
-    const done = await renameEntry(from, to)
+    const done = await renameEntry(from, to, root ?? '')
     if (!done.ok) {
       say(
         done.error === 'exists'
@@ -645,7 +645,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
     let name = ''
     for (let n = 1; !name || taken.has(name); n++)
       name = `${base.slice(0, dot)} copy${n > 1 ? ` ${n}` : ''}${base.slice(dot)}`
-    const done = await copyEntry(path, join(at, name))
+    const done = await copyEntry(path, join(at, name), root ?? '')
     if (!done.ok) return say("Couldn't duplicate it.")
     await settle([at], () => {
       setSelected(join(at, name))
@@ -1357,7 +1357,7 @@ function Viewer({
     if (checking.current || writing.current || state === 'changed') return
     checking.current = true
     const known = mtime.current
-    const fresh = await readFile(path, known)
+    const fresh = await readFile(path, root, known)
     checking.current = false
     if (fresh.unchanged || fresh.kind !== 'text' || fresh.truncated) return
     // Saved or read again meanwhile: that is the newer one.
@@ -1408,7 +1408,7 @@ function Viewer({
     // A write that is cut off (a crash, a full disk) can leave half a file: the text stays kept.
     handle.keep()
     setState('saving')
-    const done = await writeFile(path, now, force ? undefined : mtime.current, written)
+    const done = await writeFile(path, now, force ? undefined : mtime.current, written, root)
     if (done.ok) {
       onDisk({ mtime: done.mtime, encoding: written })
       savedFileDraft(path, now, done.mtime)
@@ -1421,7 +1421,7 @@ function Viewer({
   }
 
   const reload = async () => {
-    const fresh = await readFile(path)
+    const fresh = await readFile(path, root)
     // Nothing to edit here any more (it has grown past the limit, or isn't text now): it opens
     // again as that. In the editor, the next save would leave only the part that was read.
     if (fresh.truncated || (fresh.kind !== 'text' && fresh.kind !== 'missing')) {
@@ -1441,13 +1441,13 @@ function Viewer({
     root,
     save: () => save(),
     reload: async () => {
-      const fresh = await readFile(path)
+      const fresh = await readFile(path, root)
       if (fresh.kind !== 'text' || fresh.truncated) return null
       return { text: fresh.text ?? '', shown: show(fresh) }
     },
     restore: async (before, left) => {
       if (dirtyNow.current || editor.current?.text() !== left) return 'changed'
-      const done = await writeFile(path, before, mtime.current, encodingNow.current)
+      const done = await writeFile(path, before, mtime.current, encodingNow.current, root)
       if (!done.ok) return done.error === 'changed' ? 'changed' : 'failed'
       onDisk({ mtime: done.mtime, encoding: encodingNow.current })
       editor.current?.load(before)

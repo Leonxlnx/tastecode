@@ -1,10 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
-import { mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { projectFilePath } from './project-file-path.js'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, realpath: vi.fn(actual.realpath) }
+})
 
 const canSymlink = canCreateSymlinks()
 
@@ -37,6 +42,34 @@ describe('projectFilePath', () => {
       projectFilePath('/tmp/Developer/site/secret.ts', '~/Developer/site'),
     ).rejects.toThrow(/outside/)
   })
+
+  it.skipIf(!canSymlink)(
+    'follows a link on this computer, and refuses one to another before it looks there',
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'tastecode-links-'))
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      try {
+        await mkdir(path.join(root, 'src'))
+        await writeFile(path.join(root, 'src', 'a.ts'), 'x')
+        await symlink('src', path.join(root, 'local'), 'dir')
+        await symlink(share, path.join(root, 'away'), 'dir')
+        await symlink(path.join(share, 'a.ts'), path.join(root, 'away.ts'), 'file')
+        vi.mocked(realpath).mockClear()
+
+        for (const file of [path.join(root, 'away.ts'), path.join(root, 'away', 'a.ts')])
+          await expect(projectFilePath(file, root)).rejects.toThrow('Network file paths')
+        expect(realpath).not.toHaveBeenCalled()
+
+        const real = await realpath(path.join(root, 'src', 'a.ts'))
+        await expect(projectFilePath(path.join(root, 'local', 'a.ts'), root)).resolves.toBe(real)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('rejects a link inside the project that resolves outside it', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'tastecode-project-'))

@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { McpScope, McpServer, Skill } from '@yolren/contracts'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import { JsonLines, oneAtATime, runTool, within, type Tool } from './tools'
 
 export type Seat = { tool: Tool; dir?: string; key: string }
@@ -213,12 +214,20 @@ async function entries(path: string) {
   }
 }
 
-async function skillsIn(base: string, where: Skill['where']): Promise<Skill[]> {
+/** A link that came with a project (`cwd`) is only followed to a place on this computer; how the
+    user's own config folder is reached is the user's choice. */
+const onlyHere = (path: string, cwd: string) => staysOnThisComputer(path, cwd).catch(() => false)
+
+/** `cwd`: the project, for its own skills. */
+async function skillsIn(base: string, where: Skill['where'], cwd?: string): Promise<Skill[]> {
+  const here = async (path: string) => cwd === undefined || (await onlyHere(path, cwd))
   const found: Skill[] = []
-  for (const entry of await entries(join(base, 'skills'))) {
+  const skills = join(base, 'skills')
+  for (const entry of (await here(skills)) ? await entries(skills) : []) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
-    const folder = join(base, 'skills', entry.name)
-    const text = await readFile(join(folder, 'SKILL.md'), 'utf8').catch(() => null)
+    const folder = join(skills, entry.name)
+    const file = join(folder, 'SKILL.md')
+    const text = (await here(file)) ? await readFile(file, 'utf8').catch(() => null) : null
     if (text === null) continue
     const front = frontOf(text.slice(0, 8000))
     found.push({
@@ -230,7 +239,7 @@ async function skillsIn(base: string, where: Skill['where']): Promise<Skill[]> {
     })
   }
   const commands = join(base, 'commands')
-  for (const entry of await entries(commands)) {
+  for (const entry of (await here(commands)) ? await entries(commands) : []) {
     const files = entry.isDirectory()
       ? (await entries(join(commands, entry.name))).map((one) => ({
           file: join(commands, entry.name, one.name),
@@ -261,7 +270,7 @@ async function skillsIn(base: string, where: Skill['where']): Promise<Skill[]> {
 
 export async function listSkills(seat: Seat | null, cwd: string): Promise<Skill[]> {
   const mine = await skillsIn(configDir(seat), 'user')
-  const theirs = cwd ? await skillsIn(join(cwd, '.claude'), 'project') : []
+  const theirs = cwd ? await skillsIn(join(cwd, '.claude'), 'project', cwd) : []
   const byName = new Intl.Collator(undefined, { sensitivity: 'base' })
   const sorted = (list: Skill[]) => list.sort((a, b) => byName.compare(a.name, b.name))
   return [...sorted(theirs), ...sorted(mine)]
@@ -284,6 +293,8 @@ export async function createSkill(
   if (where === 'project' && !cwd) return { error: 'Open a folder to add a skill to it.' }
   const base = where === 'user' ? configDir(seat) : join(cwd, '.claude')
   const folder = join(base, 'skills', slug)
+  if (where !== 'user' && !(await onlyHere(folder, cwd)))
+    return { error: 'Network file paths are not allowed.' }
   try {
     await mkdir(join(base, 'skills'), { recursive: true })
     await mkdir(folder)
