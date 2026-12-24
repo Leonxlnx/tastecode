@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { systemProgram } from './locate.js'
 
 /**
  * No black window on Windows. A console program opens a window whenever the program that starts
@@ -107,8 +108,9 @@ describe('a start of the app itself', () => {
 })
 
 /**
- * The windows themselves, counted on a desktop nobody sees. GitHub's runners only: on a person's
- * computer Windows Terminal may answer for a console and would show it on the real desktop.
+ * The windows themselves, counted on a desktop nobody sees. GitHub's runners only: Windows Terminal
+ * may answer for a console and shows it on the real desktop, so the runner is told to use the
+ * console host of Windows, a setting nobody may change on a person's computer.
  */
 describe.runIf(process.platform === 'win32' && process.env['GITHUB_ACTIONS'] === 'true')(
   'a console program that an agent starts',
@@ -116,8 +118,15 @@ describe.runIf(process.platform === 'win32' && process.env['GITHUB_ACTIONS'] ===
     let folder: string
     let probe: string
     let last = 0
+    let log = ''
 
     beforeAll(() => {
+      for (const part of ['DelegationConsole', 'DelegationTerminal']) {
+        const set = ['HKCU\\Console\\%%Startup', '/v', part, '/t', 'REG_SZ', '/f', '/d']
+        const host = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
+        const result = spawnSync(systemProgram('reg'), ['add', ...set, host], { windowsHide: true })
+        expect(result.status).toBe(0)
+      }
       folder = mkdtempSync(path.join(tmpdir(), 'console-windows-'))
       probe = path.join(folder, 'console.exe')
       const built = spawnSync(
@@ -203,6 +212,7 @@ starts[process.argv[2]]()
         },
       )
       expect(result.status, result.stderr).toBe(0)
+      log = `Left on the desktop:\n${result.stdout}`
       return {
         windows: readFileSync(report, 'utf8').split('\n').filter(Boolean).length,
         program: readFileSync(file, 'utf8'),
@@ -213,21 +223,21 @@ starts[process.argv[2]]()
 
     it('opens no window behind an npm CLI, a plain program or the terminal', () => {
       for (const start of ['shim', 'program', 'terminal'] as const) {
-        expect(run(start, false), start).toEqual(hidden)
+        expect(run(start, false), `${start}. ${log}`).toEqual(hidden)
         // The launcher of a virtual environment starts a second program.
-        expect(run(start, true), start).toEqual(hidden)
+        expect(run(start, true), `${start}. ${log}`).toEqual(hidden)
       }
     }, 300_000)
 
     it('opens one when its agent has no console, so an agent is never started detached', () => {
-      expect(run('detached', false)).toEqual({ windows: 1, program: 'a console in a window' })
+      expect(run('detached', false), log).toEqual({ windows: 1, program: 'a console in a window' })
     }, 60_000)
 
     it('is out of reach once the agent detaches a launcher itself', () => {
       // A program detached on its own has no console and no window …
-      expect(run('shim', false, true)).toEqual({ windows: 0, program: 'no console' })
+      expect(run('shim', false, true), log).toEqual({ windows: 0, program: 'no console' })
       // … but the one it starts gets both, whatever the app does: it has no part in that start.
-      expect(run('shim', true, true)).toEqual({ windows: 1, program: 'a console in a window' })
+      expect(run('shim', true, true), log).toEqual({ windows: 1, program: 'a console in a window' })
     }, 120_000)
   },
 )

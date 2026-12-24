@@ -112,11 +112,16 @@ static class ConsoleWindows
 
     static int Hold(int ms, string file)
     {
-        IntPtr window = GetConsoleWindow();
-        bool console = GetConsoleProcessList(new uint[1], 1) > 0;
-        string text = !console ? "no console" : IsWindowVisible(window) ? "a console in a window" : "a console without a window";
-        File.WriteAllText(file, text);
-        Thread.Sleep(ms);
+        Stopwatch time = Stopwatch.StartNew();
+        bool console = GetConsoleProcessList(new uint[1], 1) > 0, window = false;
+        // The console host shows its window a moment after the program has started.
+        while (console && !window && time.ElapsedMilliseconds < ms / 2)
+        {
+            Thread.Sleep(20);
+            window = IsWindowVisible(GetConsoleWindow());
+        }
+        File.WriteAllText(file, !console ? "no console" : window ? "a console in a window" : "a console without a window");
+        Thread.Sleep(Math.Max(0, ms - (int)time.ElapsedMilliseconds));
         return 0;
     }
 
@@ -178,6 +183,7 @@ static class ConsoleWindows
             Look(desktop, none, found);
         }
         Write(report, found);
+        ListWindows(desktop);
         uint code;
         GetExitCodeProcess(created.Process, out code);
         CloseHandle(job);
@@ -197,6 +203,18 @@ static class ConsoleWindows
             if (name != "ConsoleWindowClass" && name != "CASCADIA_HOSTING_WINDOW_CLASS") return true;
             GetWindowTextW(window, title, title.Capacity);
             found[window] = name + ": " + title;
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    /// Prints what the desktop holds at the end, for a count that is not what was expected.
+    static void ListWindows(IntPtr desktop)
+    {
+        EnumDesktopWindows(desktop, delegate(IntPtr window, IntPtr unused)
+        {
+            StringBuilder kind = new StringBuilder(256);
+            GetClassNameW(window, kind, kind.Capacity);
+            Console.WriteLine((IsWindowVisible(window) ? "shown " : "hidden ") + kind);
             return true;
         }, IntPtr.Zero);
     }
