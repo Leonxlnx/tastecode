@@ -2692,7 +2692,8 @@ export class Store {
    * session it left still counts as read from a provider after two moves: one by a build up to
    * 0.5.1, and one that carried the session on as a copy. Only such a copy holds it as well, and
    * then the read replaces it. Otherwise it becomes the chat's own here, or the read would take
-   * it out: if it came from another provider, or `entries` lack one of its prompts.
+   * it out: if it came from another provider, or `entries` lack one of its prompts. A copy brings
+   * them along in their order, each with one of its own: a short one is often asked again.
    *
    * `words` takes off what older builds kept around a prompt. Returns whether this was such a
    * read. That is noted with it: a merge cut short leaves rows that tell nothing any more.
@@ -2707,42 +2708,45 @@ export class Store {
     )
     if (!this.#hasMoved(threadId) || !unread.get(threadId)) return false
     const keys = new Set<string>()
-    const prompts = new Set<string>()
+    const prompts: Array<{ key: string; texts: Set<string> }> = []
     let provider: ProviderId | undefined
     for (const { key, event } of entries) {
       keys.add(key)
       if (event.type === 'thread.started') provider = event.thread.provider
       const text = promptText(event)
-      if (text !== undefined) prompts.add(text).add(words(text))
+      if (text !== undefined) prompts.push({ key, texts: new Set([text, words(text)]) })
     }
-    const rows = this.#db.prepare(
-      `SELECT seq, key, json_extract(payload, '$.thread.provider') AS provider,
+    const read = this.#db.prepare(
+      `SELECT json_extract(payload, '$.thread.provider') AS provider,
          CASE WHEN json_extract(payload, '$.item.role') = 'user'
            THEN json_extract(payload, '$.item.text') END AS prompt
-       FROM (
-         SELECT p.event_seq AS seq, p.event_key AS key,
-           CASE WHEN json_valid(e.payload) THEN e.payload END AS payload
-         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
-         WHERE p.thread_id = ? AND p.active = 1 AND p.event_seq > ? ORDER BY p.event_seq)`,
+       FROM events WHERE seq = ? AND json_valid(payload)`,
     )
+    const earlier = await this.#shownImports(threadId)
     let from: 'copied' | 'other session' | 'other provider' | undefined
-    for (let after = 0, done = false; !done && !this.#closed;) {
+    let next = 0
+    for (let index = 0; index < earlier.length && !this.#closed;) {
       const until = performance.now() + SLICE_MS
-      done = true
-      for (const row of rows.iterate(threadId, after) as Iterable<EarlierImportRow>) {
-        after = Number(row.seq)
+      while (index < earlier.length && (from === undefined || from === 'copied')) {
+        const { seq, key } = earlier[index++]!
+        const row = sqliteRow<EarlierImportRow>(read, seq)
+        if (!row) continue
+        const { prompt } = row
         if (row.provider !== null && provider && row.provider !== provider) from = 'other provider'
-        else if (row.prompt !== null)
-          from =
-            keys.has(row.key) || prompts.has(row.prompt) || prompts.has(words(row.prompt))
-              ? 'copied'
-              : 'other session'
-        if (from !== undefined && from !== 'copied') break
-        if (performance.now() < until) continue
-        done = false
-        break
+        else if (prompt !== null) {
+          const plain = words(prompt)
+          while (next < prompts.length) {
+            const { key: copy, texts } = prompts[next]!
+            if (copy === key || texts.has(prompt) || texts.has(plain)) break
+            next += 1
+          }
+          from = next < prompts.length ? 'copied' : 'other session'
+          next += 1
+        }
+        if (performance.now() >= until) break
       }
-      if (!done) await nextTurn()
+      if (from !== undefined && from !== 'copied') break
+      await nextTurn()
     }
     if (this.#closed || !proceed()) return false
     this.#transaction(() => {
@@ -2759,6 +2763,30 @@ export class Store {
         .run(threadId)
     })
     return true
+  }
+
+  /** What the chat shows of its reads, in the order it was said, without what the rows hold. */
+  async #shownImports(threadId: string): Promise<Array<{ seq: number; key: string }>> {
+    const shown: Array<{ seq: number; key: string; at: number }> = []
+    const read = this.#db.prepare(
+      `SELECT p.event_seq, p.event_key, e.at FROM provider_history_events p
+       JOIN events e ON e.seq = p.event_seq
+       WHERE p.thread_id = ? AND p.active = 1 AND p.event_seq > ? ORDER BY p.event_seq LIMIT 1000`,
+    )
+    for (let after = 0; ;) {
+      const rows = sqliteRows<{ event_key: string; event_seq: SqliteInteger; at: SqliteInteger }>(
+        read,
+        threadId,
+        after,
+      )
+      for (const row of rows) {
+        after = Number(row.event_seq)
+        shown.push({ seq: after, key: row.event_key, at: Number(row.at) })
+      }
+      if (rows.length < 1000 || this.#closed) break
+      await nextTurn()
+    }
+    return shown.sort((a, b) => a.at - b.at || a.seq - b.seq)
   }
 
   /** Reads what a provider saved into the chat, in one transaction. */
@@ -6917,8 +6945,6 @@ export class Store {
 export type ProviderHistoryEntry = { key: string; event: DomainEvent }
 
 type EarlierImportRow = {
-  seq: SqliteInteger
-  key: string
   provider: string | null
   prompt: string | null
 }
