@@ -3,22 +3,15 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { ChatSummary } from '@yolren/contracts'
 
 const TITLE = 'Offline drafts in the editor'
 
 vi.mock('./data', async (original) => {
   const data = await original<typeof import('./data')>()
-  const entry = data.homeChat({
-    id: 'a',
-    title: TITLE,
-    cwd: '',
-    agent: 'codex',
-    created: 0,
-    updated: 0,
-    state: 'idle',
-    unread: false,
-  } as unknown as Parameters<typeof data.homeChat>[0])
-  const held = { known: true, entries: [entry] }
+  const chat = { id: 'a', title: TITLE, cwd: '', agent: 'codex', state: 'idle', unread: false }
+  const summary = { ...chat, created: 0, updated: 0 } as ChatSummary
+  const held = { known: true, entries: data.entriesOf([data.homeChat(summary, new Map())], 0) }
   return { ...data, useHomeEntries: () => held }
 })
 vi.mock('../../host', () => ({
@@ -43,8 +36,14 @@ const ink = {
     return { width: signs * (letter * size + space), actualBoundingBoxLeft: 0 }
   },
 }
-HTMLCanvasElement.prototype.getContext = (() =>
-  ink) as unknown as typeof HTMLCanvasElement.prototype.getContext
+// Only for measuring: what the page draws and reads has no canvas here, as in every test.
+HTMLCanvasElement.prototype.getContext = function (
+  this: HTMLCanvasElement,
+  _kind: string,
+  options?: object,
+) {
+  return this.isConnected || options ? null : ink
+} as unknown as typeof HTMLCanvasElement.prototype.getContext
 
 afterEach(() => {
   Reflect.deleteProperty(document, 'fonts')
@@ -53,7 +52,7 @@ afterEach(() => {
 
 it('measures the letters as they are drawn: apart, and an emoji of several signs as one', () => {
   expect(measureTitle('Offline', 'a')).toMatchObject({ letters: 7, width: expect.closeTo(2.1, 5) })
-  expect(measureTitle('Go \u{1F469}‍\u{1F4BB}', 'a')).toMatchObject({
+  expect(measureTitle('Go \u{1F469}\u200D\u{1F4BB}', 'a')).toMatchObject({
     letters: 4,
     width: expect.closeTo(1.2, 5),
   })
@@ -88,7 +87,7 @@ it('measures the titles again when their font comes after they were drawn', asyn
       </div>,
     ),
   )
-  const title = () => page.querySelector('.f-home__title')?.textContent
+  const title = () => page.querySelector('[data-chat="a"] .f-home__title')?.textContent
   // The font does not come: after a moment the titles are drawn without it.
   for (let i = 0; i < 100 && !title(); i += 1)
     await act(async () => new Promise((done) => setTimeout(done, 20)))
