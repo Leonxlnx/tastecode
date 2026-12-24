@@ -106,6 +106,7 @@ import { DraftBack } from './features/answers/DraftBack'
 import { handToBox } from './features/answers/drafts'
 import { pathOf } from './features/answers/paths'
 import { boxes, isForgotten, useKeptDraft } from './features/drafts/kept'
+import { firstRunUp } from './pages/focusReturn'
 import { host } from './host'
 import { joinPath } from './paths'
 import {
@@ -977,7 +978,7 @@ export function Composer({
 
   const focusField = () => {
     const box = field.current
-    if (!box || box.closest('[inert]')) return
+    if (!box || box.closest('[inert]') || firstRunUp(box.closest('.yl-page'))) return
     box.focus({ preventScroll: true })
     if (document.activeElement === box) caretAt(placeFor())
   }
