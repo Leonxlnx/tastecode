@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { DomainEvent, Item, Usage } from '@harness/contracts'
 import { JsonRpcValueSchema } from '@harness/proc'
+import { existsOnThisComputer } from '@harness/proc/network-links'
 import { z } from 'zod'
 
 /**
@@ -330,15 +330,12 @@ export function newFileDiff(path: string): string {
 
 /**
  * Whether a Write whose path has just streamed in creates its file: true unless the file is
- * there already (then the Write is an edit of it). Read once per Write.
+ * there already (then the Write is an edit of it). Read once per Write, and only on this
+ * computer: the tool named the path.
  */
 export function writesNewFile(file: string, cwd: string): boolean {
   const full = isAbsolute(file) ? file : cwd ? resolve(cwd, file) : ''
-  try {
-    return !full || !existsSync(full)
-  } catch {
-    return true
-  }
+  return !full || !existsOnThisComputer(full, cwd || undefined)
 }
 /** The edit tools describe a change as strings; the transcript wants a diff. */
 function editDiff(name: string, path: string, input: ToolInput): string | undefined {

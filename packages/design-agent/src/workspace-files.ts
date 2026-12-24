@@ -8,6 +8,7 @@ import {
   realpathSync,
 } from 'node:fs'
 import path from 'node:path'
+import { staysOnThisComputerSync } from '@harness/proc/network-links'
 
 const MAX_ENTRIES = 25_000
 
@@ -160,14 +161,21 @@ export function containedWorkspaceFile(
   const normalized = normalizeWorkspaceFile(relativePath)
   if (!normalized) throw new Error(`${label} must stay inside the workspace`)
   const root = realpathSync(workspacePath)
-  let candidate: string
+  const file = path.join(root, normalized)
+  /** Undefined: a link leads to another computer, and nothing is looked up there. */
+  let candidate: string | undefined
   try {
-    candidate = realpathSync(path.join(root, normalized))
+    candidate = staysOnThisComputerSync(file, root) ? realpathSync(file) : undefined
   } catch {
     throw new Error(`${label} does not exist`)
   }
-  const relative = path.relative(root, candidate)
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  const relative = candidate === undefined ? '..' : path.relative(root, candidate)
+  if (
+    candidate === undefined ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw new Error(`${label} must stay inside the workspace after resolving symlinks`)
   }
   const stat = lstatSync(candidate)

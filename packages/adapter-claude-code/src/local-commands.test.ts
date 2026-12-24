@@ -1,8 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listClaudeLocalCommands } from './local-commands.js'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, readdir: vi.fn(actual.readdir), readFile: vi.fn(actual.readFile) }
+})
 
 describe('Claude Code skills and commands read from files', () => {
   let root: string
@@ -25,6 +31,37 @@ describe('Claude Code skills and commands read from files', () => {
     await mkdir(path.dirname(target), { recursive: true })
     await writeFile(target, content)
   }
+
+  it.skipIf(!canCreateSymlinks())(
+    "follows a project's links on this computer, never to another",
+    async () => {
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      await file(path.join(root, 'shared', 'review.md'), 'Review the diff')
+      const skill = path.join(project, '.claude', 'skills', 'away')
+      await mkdir(skill, { recursive: true })
+      await symlink(path.join(root, 'shared'), path.join(project, '.claude', 'commands'), 'dir')
+      await symlink(path.join(share, 'SKILL.md'), path.join(skill, 'SKILL.md'), 'file')
+      const other = path.join(root, 'other')
+      await mkdir(path.join(other, '.claude'), { recursive: true })
+      await symlink(share, path.join(other, '.claude', 'skills'), 'dir')
+      vi.mocked(readdir).mockClear()
+      vi.mocked(readFile).mockClear()
+
+      const options = { environment: {}, home }
+      const names = (await listClaudeLocalCommands(project, options)).map((one) => one.name)
+      expect(names).toEqual(['review'])
+      expect(await listClaudeLocalCommands(other, options)).toEqual([])
+      expect(vi.mocked(readFile).mock.calls.map(([asked]) => asked)).not.toContain(
+        path.join(skill, 'SKILL.md'),
+      )
+      expect(vi.mocked(readdir).mock.calls.map(([asked]) => asked)).not.toContain(
+        path.join(other, '.claude', 'skills'),
+      )
+    },
+  )
 
   it("lists the user's and the project's skills and commands without starting Claude", async () => {
     await file(

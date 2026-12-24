@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { ProviderCommand } from '@harness/contracts'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 
 /**
  * The custom commands and skills a `cursor-agent --print` turn expands.
@@ -43,22 +44,25 @@ export async function listCursorCommands(
   // Cursor fills one map in this order, so a later folder's command of the
   // same name replaces an earlier one.
   const commands = new Map<string, ProviderCommand>()
-  for (const folder of [
-    path.join(projectPath, '.claude', 'commands'),
-    path.join(projectPath, '.cursor', 'commands'),
-    path.join(home, '.claude', 'commands'),
-    path.join(home, '.cursor', 'commands'),
-  ]) {
-    for (const command of await readCommandFolder(folder)) commands.set(command.name, command)
+  for (const [folder, project] of [
+    [path.join(projectPath, '.claude', 'commands'), projectPath],
+    [path.join(projectPath, '.cursor', 'commands'), projectPath],
+    [path.join(home, '.claude', 'commands')],
+    [path.join(home, '.cursor', 'commands')],
+  ] as [string, string?][]) {
+    for (const command of await readCommandFolder(folder, project))
+      commands.set(command.name, command)
   }
   const skills = new Map<string, ProviderCommand>()
-  const roots: [string, 'builtin' | 'custom'][] = [
+  const roots: [string, 'builtin' | 'custom', string?][] = [
     [path.join(home, '.cursor', 'skills-cursor'), 'builtin'],
-    ...skillFolders(projectPath).map((folder) => [folder, 'custom'] as [string, 'custom']),
+    ...skillFolders(projectPath).map(
+      (folder) => [folder, 'custom', projectPath] as [string, 'custom', string],
+    ),
     ...skillFolders(home).map((folder) => [folder, 'custom'] as [string, 'custom']),
   ]
-  for (const [root, source] of roots) {
-    for (const skill of await readSkillRoot(root, source)) skills.set(skill.name, skill)
+  for (const [root, source, project] of roots) {
+    for (const skill of await readSkillRoot(root, source, project)) skills.set(skill.name, skill)
   }
   return [...commands.values(), ...skills.values()]
 }
@@ -69,30 +73,40 @@ function skillFolders(base: string): string[] {
   )
 }
 
-async function entries(folder: string): Promise<Dirent[]> {
+/**
+ * A link that came with a project (`project`: the opened folder) is only followed to a place on
+ * this computer; how the user's own folders are reached is the user's choice.
+ */
+async function followed(location: string, project: string | undefined): Promise<string> {
+  if (project !== undefined && !(await staysOnThisComputer(location, project)))
+    throw new Error('Network file paths are not allowed')
+  return location
+}
+
+async function entries(folder: string, project?: string): Promise<Dirent[]> {
   try {
-    return await readdir(folder, { withFileTypes: true })
+    return await readdir(await followed(folder, project), { withFileTypes: true })
   } catch {
     return []
   }
 }
 
-async function text(file: string): Promise<string | undefined> {
+async function text(file: string, project?: string): Promise<string | undefined> {
   try {
-    return await readFile(file, 'utf8')
+    return await readFile(await followed(file, project), 'utf8')
   } catch {
     return undefined
   }
 }
 
 /** Each `*.md` directly in the folder; the first line, less a `#` heading mark, describes it. */
-async function readCommandFolder(folder: string): Promise<ProviderCommand[]> {
+async function readCommandFolder(folder: string, project?: string): Promise<ProviderCommand[]> {
   const commands: ProviderCommand[] = []
-  for (const entry of await entries(folder)) {
+  for (const entry of await entries(folder, project)) {
     if (entry.isDirectory() || !entry.name.endsWith('.md')) continue
     const name = entry.name.slice(0, -'.md'.length)
     if (!NAME.test(name)) continue
-    const markdown = await text(path.join(folder, entry.name))
+    const markdown = await text(path.join(folder, entry.name), project)
     if (!markdown) continue
     const first = markdown.split('\n')[0]!.trim()
     const title = /^#+\s*(.+)$/.exec(first)?.[1]?.trim() ?? first
@@ -101,13 +115,14 @@ async function readCommandFolder(folder: string): Promise<ProviderCommand[]> {
   return commands
 }
 
-async function skillFiles(folder: string, depth = 0): Promise<string[]> {
+async function skillFiles(folder: string, project?: string, depth = 0): Promise<string[]> {
   if (depth > MAX_DEPTH) return []
   const found: string[] = []
-  for (const entry of await entries(folder)) {
+  for (const entry of await entries(folder, project)) {
     const full = path.join(folder, entry.name)
     if (entry.isDirectory()) {
-      if (!SKIPPED_FOLDERS.has(entry.name)) found.push(...(await skillFiles(full, depth + 1)))
+      if (!SKIPPED_FOLDERS.has(entry.name))
+        found.push(...(await skillFiles(full, project, depth + 1)))
     } else if (entry.name === 'SKILL.md') found.push(full)
   }
   return found.sort((a, b) => a.localeCompare(b))
@@ -120,8 +135,9 @@ async function skillFiles(folder: string, depth = 0): Promise<string[]> {
 async function readSkillRoot(
   root: string,
   source: 'builtin' | 'custom',
+  project?: string,
 ): Promise<ProviderCommand[]> {
-  const files = (await skillFiles(root)).filter((file) => !isCodexSystemSkill(file))
+  const files = (await skillFiles(root, project)).filter((file) => !isCodexSystemSkill(file))
   const folderCounts = new Map<string, number>()
   for (const file of files) {
     const folder = path.basename(path.dirname(file))
@@ -138,7 +154,7 @@ async function readSkillRoot(
     let name = base
     for (let suffix = 2; used.has(name); suffix += 1) name = `${base}-${suffix}`
     used.add(name)
-    const markdown = await text(file)
+    const markdown = await text(file, project)
     if (markdown === undefined || !NAME.test(name)) continue
     const fields = frontmatter(markdown)
     if (fields.userInvocable?.toLowerCase() === 'false') continue

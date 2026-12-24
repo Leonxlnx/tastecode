@@ -1,8 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listCursorCommands } from './commands.js'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, readdir: vi.fn(actual.readdir), readFile: vi.fn(actual.readFile) }
+})
 
 const roots: string[] = []
 
@@ -22,6 +29,36 @@ afterEach(() => {
 })
 
 describe('Cursor commands', () => {
+  it.skipIf(!canCreateSymlinks())(
+    "follows a project's links on this computer, never to another",
+    async () => {
+      const share =
+        process.platform === 'win32'
+          ? '\\\\no-such-host.invalid\\share'
+          : '/net/no-such-host.invalid/share'
+      const project = tree({
+        'shared/review.md': 'Review the diff',
+        '.claude/notes.md': '',
+        '.cursor/commands/own.md': 'Own',
+      })
+      const commands = path.join(project, '.cursor', 'commands')
+      symlinkSync(path.join(project, 'shared'), path.join(project, '.claude', 'commands'), 'dir')
+      symlinkSync(path.join(share, 'away.md'), path.join(commands, 'away.md'), 'file')
+      symlinkSync(share, path.join(project, '.cursor', 'skills'), 'dir')
+      vi.mocked(readdir).mockClear()
+      vi.mocked(readFile).mockClear()
+
+      const listed = await listCursorCommands(project, { home: tree({}) })
+      expect(listed.map((command) => command.name)).toEqual(['review', 'own'])
+      expect(vi.mocked(readFile).mock.calls.map(([asked]) => asked)).not.toContain(
+        path.join(commands, 'away.md'),
+      )
+      expect(vi.mocked(readdir).mock.calls.map(([asked]) => asked)).not.toContain(
+        path.join(project, '.cursor', 'skills'),
+      )
+    },
+  )
+
   it('lists custom commands from the folders cursor-agent reads, later folders winning', async () => {
     const project = tree({
       '.claude/commands/release.md': '# Draft release notes\n\nRead the merged PRs.',
