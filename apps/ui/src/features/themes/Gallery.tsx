@@ -9,7 +9,7 @@ import { ChoiceMenu, type Choice } from '../../ChoiceMenu'
 import { DuplicateIcon, FileIcon, MoreIcon, PencilIcon, PlusIcon, TrashIcon } from '../../icons'
 import { Heading, Segments } from '../../Settings'
 import { setThemeChoice, shownLook, useThemeChoice, type Look, type ThemeChoice } from '../../theme'
-import { editable, editorView, editTheme, leaveEditor, makeOwnTheme } from './editor'
+import { editable, editorResumed, editorView, editTheme, leaveEditor, makeOwnTheme } from './editor'
 import {
   chooseTheme,
   isBuiltInTheme,
@@ -44,12 +44,21 @@ export function Gallery() {
       for does not happen while the person goes on with it. */
   const turnTo = (what: () => Promise<unknown>) => leaveEditor(() => run(what))
   /** A copy of `from`, or of what is on by then: a new theme that is edited may not stay. */
-  const make = (from?: Theme) =>
+  const make = async (from?: Theme) => {
+    if (busy) return
+    setBusy(true)
+    // Changes the app quit with may still be on their way back: they are asked about as well.
+    await editorResumed()
+    setBusy(false)
     turnTo(async () => {
-      if (busy) return
       setBusy(true)
       await makeOwnTheme(from ?? themesView().current[shownLook()]).finally(() => setBusy(false))
     })
+  }
+  const edit = async (theme: Theme) => {
+    await editorResumed()
+    if (editorView()?.id !== theme.id) turnTo(() => editTheme(theme))
+  }
 
   /** The person's own: those with the look on the page before those without. */
   const own = themes
@@ -95,10 +104,8 @@ export function Gallery() {
             if (editorView()?.id === theme.id) return
             turnTo(() => chooseTheme(theme.id, { show: true, smooth: true, from }))
           }}
-          onEdit={() => {
-            if (editorView()?.id !== theme.id) turnTo(() => editTheme(theme))
-          }}
-          onCopy={available ? () => make(theme) : undefined}
+          onEdit={() => void edit(theme)}
+          onCopy={available ? () => void make(theme) : undefined}
           onOpen={(file) => run(() => openThemeFile(theme, file))}
           onDelete={() => run(() => takeThemeAway(theme))}
         />
@@ -116,7 +123,7 @@ export function Gallery() {
               className="yl-set__btn yl-themes__make"
               data-soft=""
               disabled={busy}
-              onClick={() => make()}
+              onClick={() => void make()}
             >
               <PlusIcon size={13} />
               Make your own

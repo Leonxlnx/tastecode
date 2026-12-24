@@ -55,7 +55,7 @@ import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
 import { GoesOn } from './GoesOn'
 import { FindLeaves, whenFindLeft } from './folds'
-import { followEnd, type Follower } from './follow'
+import { followEnd, PUT, type Follower } from './follow'
 import { Counts } from './Counts'
 import {
   Folds,
@@ -1162,7 +1162,9 @@ export function ChatView({
 
   const toLatest = () => {
     const box = scroller.current
-    if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
+    if (!box) return
+    box.dispatchEvent(new Event(PUT))
+    box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
   }
 
   if (!summary) {

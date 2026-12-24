@@ -43,6 +43,10 @@ export function readFrom(el: Element): boolean {
   return false
 }
 
+/** The view was put somewhere else by the app itself (Latest, a step to one of your messages, a
+    message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */
+export const PUT = 'yl-put'
+
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
@@ -123,6 +127,7 @@ export function followEnd(
       stuck = true
       held = false
       sent = true
+      box.dispatchEvent(new Event(PUT))
     }
     if (!stuck) return
     if (reducedMotion()) return place(end())
@@ -218,6 +223,7 @@ export function followEnd(
   return {
     toEnd,
     hold: () => {
+      box.dispatchEvent(new Event(PUT))
       stuck = false
       held = true
       sent = false

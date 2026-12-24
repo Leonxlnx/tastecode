@@ -1,4 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
 import type {
   GitHubAccount,
   GitHubStatus,
@@ -7,7 +9,7 @@ import type {
   PullRequestCheck,
   PullRequestDetail,
 } from '@yolren/contracts'
-import { runGit } from '@harness/proc/git'
+import { GitError, runGit } from '@harness/proc/git'
 import { locate, runTool, startTool, stopTool, type Tool } from './tools'
 
 const fields = (value: unknown) =>
@@ -124,7 +126,15 @@ function repoOf(remote: string) {
 /** A folder and the GitHub repositories its remotes point at. */
 type Place = { folder: string; origin: string; others: string[] }
 
+/** What was read of each folder, and when its git settings were written last: the list is read
+    every minute while checks run, and git is started again only for a folder that changed. */
+const placed = new Map<string, { place: Place; written: number }>()
+
 async function placeOf(folder: string): Promise<Place> {
+  // Not there: no repository of its own, or a checkout of another one. Git says which.
+  const settings = await stat(path.join(folder, '.git', 'config')).catch(() => null)
+  const kept = placed.get(folder)
+  if (settings && kept?.written === settings.mtimeMs) return kept.place
   const place: Place = { folder, origin: '', others: [] }
   try {
     const { stdout } = await runGit(['config', '-z', '--get-regexp', '^remote[.].*[.]url$'], {
@@ -138,16 +148,43 @@ async function placeOf(folder: string): Promise<Place> {
       if (entry.slice(0, end) === 'remote.origin.url') place.origin = repo
       else place.others.push(repo)
     }
-  } catch {}
+  } catch (error) {
+    // It ends with 1 where there are no remotes. Otherwise nothing is known: asked again next time.
+    if (!(error instanceof GitError && error.code === 1)) return place
+  }
+  if (settings) placed.set(folder, { place, written: settings.mtimeMs })
   return place
+}
+
+/** Git is started for this many folders at once, however many projects there are. */
+const FOLDERS_AT_ONCE = 8
+
+async function placesOf(folders: string[]): Promise<Place[]> {
+  const places: Place[] = []
+  const left = [...folders.entries()]
+  const read = async () => {
+    for (let next = left.shift(); next; next = left.shift())
+      places[next[0]] = await placeOf(next[1])
+  }
+  await Promise.all(Array.from({ length: FOLDERS_AT_ONCE }, read))
+  return places
 }
 
 /** What each repository is a fork of ('' when it is none), once GitHub has said. */
 const parents = new Map<string, string>()
 
+/** GitHub is asked about this many repositories in one query. */
+const PARENTS_AT_ONCE = 40
+
 async function readParents(gh: Tool, repos: string[]) {
-  const asked = [...new Set(repos)].filter((repo) => repo && !parents.has(repo)).slice(0, 40)
-  if (!asked.length) return
+  const asked = [...new Set(repos)].filter((repo) => repo && !parents.has(repo))
+  const parts: Promise<void>[] = []
+  for (let at = 0; at < asked.length; at += PARENTS_AT_ONCE)
+    parts.push(readParentsOf(gh, asked.slice(at, at + PARENTS_AT_ONCE)))
+  await Promise.all(parts)
+}
+
+async function readParentsOf(gh: Tool, asked: string[]) {
   const params = asked.map((_, at) => `$o${at}: String!, $n${at}: String!`).join(', ')
   const each = asked.map(
     (_, at) => `r${at}: repository(owner: $o${at}, name: $n${at}) { parent { nameWithOwner } }`,
@@ -218,7 +255,7 @@ export async function listPullRequests(folders: string[]): Promise<PullRequests>
         30,
       ).catch((): PullRequest[] => []),
       search('is:pr is:closed author:@me archived:false sort:updated-desc', 15),
-      Promise.all(folders.slice(0, 40).map(placeOf)),
+      placesOf(folders),
     ])
     const byUrl = new Map<string, PullRequest>()
     for (const pr of [...mine, ...closed]) byUrl.set(pr.url, { ...pr, mine: true })

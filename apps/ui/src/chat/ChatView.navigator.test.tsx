@@ -79,6 +79,7 @@ vi.stubGlobal(
 const { ChatView } = await import('./ChatView')
 const { MessageIndexHost } = await import('./MessageIndex')
 const { askJump, closeIndex } = await import('./navigator')
+const { PUT } = await import('./follow')
 
 /* ---------- A browser's layout, as far as the column needs one ---------- */
 // The column stacks its boxes (a turn's box lays out as its rows); a reply is as tall as its
@@ -446,6 +447,29 @@ describe('steps to your messages', () => {
     await press('ArrowUp', { altKey: true }, field)
     expect(box().scrollTop).toBeLessThan(end)
     expect(landed()).not.toBeNull()
+  })
+})
+describe('going elsewhere while Find glides to a match', () => {
+  // The glide is called off by what the view that scrolls is told (FindBar.test.tsx).
+  it.each([
+    ['Latest', () => document.querySelector<HTMLElement>('.yl-thread__jump')!.click()],
+    ['a mark of the rail', () => document.querySelector<HTMLElement>('.yl-navrail__mark')!.click()],
+    ['the message index', () => askJump('c1', 'u7')],
+  ])('with %s tells it so', async (_which, go) => {
+    await openNav(turns(1, 12))
+    const put = vi.fn()
+    box().addEventListener(PUT, put)
+    await act(async () => go())
+    await wait()
+    expect(put).toHaveBeenCalled()
+  })
+
+  it('with a step past your last message tells it so', async () => {
+    await openNav(turns(1, 12))
+    const put = vi.fn()
+    box().addEventListener(PUT, put)
+    await down()
+    expect(put).toHaveBeenCalled()
   })
 })
 describe('the message index', () => {

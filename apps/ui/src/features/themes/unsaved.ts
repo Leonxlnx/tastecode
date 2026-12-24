@@ -44,8 +44,11 @@ export function keepUnsaved(one: Unsaved, pictures: ReadonlyMap<string, Blob>) {
   }
 }
 
-export function forgetUnsaved() {
+/** Lets go of a theme's changes. Those of another one stay: they have not been opened yet. */
+export function forgetUnsaved(id: string) {
   if (written === null) return
+  const kept = unsavedTheme()
+  if (kept && kept.id !== id) return
   written = null
   shelved.clear()
   try {

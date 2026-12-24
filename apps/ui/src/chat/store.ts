@@ -13,6 +13,7 @@ import type {
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { draftGoes, settleDraft, settleDrafts } from '../features/drafts/kept'
 import { isMuted, setMuted } from '../features/sidebar/muted'
 import { isTalk } from '../features/subagents/talk'
 import { NOT_READ } from '../engine/chat/words'
@@ -300,6 +301,7 @@ function hear(message: HostMessage) {
   if (message.type === 'chat.list') {
     notify(state.chats, message.chats)
     const theirs = new Set(message.chats.map((chat) => chat.id))
+    if (!state.known) settleDrafts(theirs)
     for (const id of pending) if (theirs.has(id)) pending.delete(id)
     const mine = state.chats.filter((chat) => pending.has(chat.id))
     const chats = keepSame(state.chats, mine.length ? [...mine, ...message.chats] : message.chats)
@@ -327,6 +329,8 @@ function hear(message: HostMessage) {
       },
     })
     cameAhead(message.chat)
+  } else if (message.type === 'chat.deleted') {
+    settleDraft(message.chat, message.gone)
   } else if (message.type === 'chat.commands') {
     set({ commands: { ...state.commands, [message.cwd]: message.commands } })
   } else if (message.type === 'chat.events') {
@@ -928,6 +932,7 @@ export function markChat(chat: string, unread: boolean) {
 export function deleteChat(chat: string) {
   disarmResume(chat)
   setMuted(chat, false)
+  draftGoes(chat)
   const { [chat]: _gone, ...open } = state.open
   set({ chats: state.chats.filter((one) => one.id !== chat), open })
   send({ type: 'chat.delete', chat })

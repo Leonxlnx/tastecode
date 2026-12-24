@@ -285,21 +285,24 @@ export const themeColours = (look: Look) => paints[look]?.colours
 
 // ── choosing ──
 
+/** Waits for the list, however long the server takes over it; asks for it when nobody has. */
+export function themesKnown(): Promise<void> {
+  watchThemes()
+  return new Promise((done) => {
+    if (state.known) return done()
+    const stop = onThemes(() => {
+      if (!state.known) return
+      stop()
+      done()
+    })
+  })
+}
+
 /** The list with what is chosen in it, asked for when it is not here yet. */
 async function listed(within = 8_000): Promise<Theme[]> {
-  watchThemes()
-  if (state.known) return state.list
-  return new Promise((done) => {
-    const stop = onThemes(() => {
-      if (state.known) end()
-    })
-    const timer = setTimeout(end, within)
-    function end() {
-      clearTimeout(timer)
-      stop()
-      done(state.list)
-    }
-  })
+  if (!state.known)
+    await Promise.race([themesKnown(), new Promise((late) => setTimeout(late, within))])
+  return state.list
 }
 
 export async function themeById(id: string): Promise<Theme | undefined> {

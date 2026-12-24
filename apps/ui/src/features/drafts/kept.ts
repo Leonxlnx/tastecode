@@ -27,7 +27,8 @@ const MOST = 100
 /** A draft longer than this is kept up to it. */
 const LONGEST = 100_000
 
-type Draft = { text: string; files?: Placed[]; at: number }
+/** `going`: its chat was asked to be deleted, and the server hasn't said yet (`draftGoes`). */
+type Draft = { text: string; files?: Placed[]; at: number; going?: true }
 
 const isPlaced = (one: unknown): one is Placed => {
   const { name, at } = (one ?? {}) as Partial<Placed>
@@ -37,11 +38,16 @@ const isPlaced = (one: unknown): one is Placed => {
 const { read, write } = perChat<Draft>(
   KEY,
   (draft) => {
-    const { text, files, at } = (draft ?? {}) as Partial<Record<keyof Draft, unknown>>
+    const { text, files, at, going } = (draft ?? {}) as Partial<Record<keyof Draft, unknown>>
     if (typeof text !== 'string' || typeof at !== 'number') return null
     const placed = Array.isArray(files) ? files.filter(isPlaced) : []
-    if (placed.length > 0) return { text, files: placed, at }
-    return text ? { text, at } : null
+    if (!text && placed.length === 0) return null
+    return {
+      text,
+      ...(placed.length > 0 ? { files: placed } : {}),
+      at,
+      ...(going === true ? { going } : {}),
+    }
   },
   MOST,
 )
@@ -77,6 +83,52 @@ export function takeClassicDrafts() {
     (features/answers/DraftBack.tsx). */
 export const boxes = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
+/** The words sent from a box that went before their files were in it, by the same keys: drawn
+    again as it was, it goes on with the send (features/composer/held.ts). */
+export const unfinished = new Map<string, string>()
+
+/** The chats that are deleted: what a box of theirs that still goes holds is kept no more. */
+const forgotten = new Set<string>()
+export const isForgotten = (key: string) => forgotten.has(key)
+
+/** A chat is deleted: its unsent message goes with it, and its files from the shelf. */
+function forgetDraft(chat: string) {
+  for (const { preview } of boxes.get(chat)?.files.values() ?? [])
+    if (preview) URL.revokeObjectURL(preview)
+  boxes.delete(chat)
+  keepDraft(chat, '', [])
+  forgotten.add(chat)
+}
+
+function markGoing(chat: string, going: boolean) {
+  const kept = read()
+  const draft = kept[chat]
+  if (!draft || (draft.going ?? false) === going) return
+  const { going: _was, ...rest } = draft
+  kept[chat] = going ? { ...rest, going } : rest
+  write(kept)
+}
+
+/** A chat was asked to be deleted. The server may refuse (work in its checkout nobody committed,
+    no connection), and the chat then comes back with its unsent message: that stays until the
+    server has said (`settleDraft`), and is marked in case the app closes before. */
+export const draftGoes = (chat: string) => markGoing(chat, true)
+
+/** What came of a chat's deletion. One that was refused takes back a send that waited too. */
+export function settleDraft(chat: string, gone: boolean) {
+  unfinished.delete(chat)
+  if (gone) forgetDraft(chat)
+  else markGoing(chat, false)
+}
+
+/** The first list of chats after a start: those the app was closed over while they were being
+    deleted are in it (`listed`), or gone. Any other chat that isn't in it may still come back: its
+    project was taken out of the sidebar. */
+export function settleDrafts(listed: ReadonlySet<string>) {
+  for (const [chat, { going }] of Object.entries(read()))
+    if (going) settleDraft(chat, !listed.has(chat))
+}
+
 /** Whether words or files are kept for a box that isn't drawn. */
 export function holdsDraft(key: string) {
   takeClassicDrafts()
@@ -99,8 +151,9 @@ const sameFiles = (one: readonly Placed[], other: readonly Placed[]) =>
 
 /** Keeps a chat's draft; an empty one is forgotten. Without `files` those it has stay. */
 export function keepDraft(chat: string | null, text: string, files?: readonly Placed[]) {
-  const kept = read()
   const key = chat ?? ''
+  if (forgotten.has(key)) return
+  const kept = read()
   const was = kept[key]?.files ?? []
   const now = files ?? was
   if ((kept[key]?.text ?? '') === text && sameFiles(was, now)) return
@@ -109,6 +162,7 @@ export function keepDraft(chat: string | null, text: string, files?: readonly Pl
       text: text.slice(0, LONGEST),
       ...(now.length > 0 ? { files: [...now] } : {}),
       at: Date.now(),
+      ...(kept[key]?.going ? { going: true } : {}),
     }
   } else delete kept[key]
   write(kept)
@@ -117,7 +171,12 @@ export function keepDraft(chat: string | null, text: string, files?: readonly Pl
 
 /** A draft's files on their way from the shelf into a box, each with its place there, which
     moves along with what is typed. */
-const coming = new WeakMap<HTMLElement, { name: string; place: Range }[]>()
+type Coming = { places: { name: string; place: Range }[]; arrival: Promise<boolean> }
+const coming = new WeakMap<HTMLElement, Coming>()
+
+/** Files that are on their way into a box: it answers once they are in, or with false when the
+    box went first. Nothing when none are. */
+export const filesComing = (box: HTMLElement) => coming.get(box)?.arrival
 
 /** The words a box holds, a file mentioned with @ as the words it goes as (message.ts), and its
     other files' chips, each after so many characters of the words. */
@@ -147,6 +206,7 @@ export function keepBox(
   box: HTMLElement,
   all?: ReadonlyMap<number, Attachment>,
 ) {
+  if (forgotten.has(chat ?? '')) return
   const { words, chips } = readBox(box)
   const held = chips.map(({ id, chip, at }) => {
     const item = all?.get(id)
@@ -154,7 +214,10 @@ export function keepBox(
   })
   const files = [
     ...held.map(({ name, at }) => ({ name, at })),
-    ...(coming.get(box) ?? []).map(({ name, place }) => ({ name, at: wordsBefore(box, place) })),
+    ...(coming.get(box)?.places ?? []).map(({ name, place }) => ({
+      name,
+      at: wordsBefore(box, place),
+    })),
   ].filter(({ name }) => name)
   keepDraft(
     chat,
@@ -232,9 +295,8 @@ export function useKeptDraft(
     const missing = (read()[chat ?? '']?.files ?? []).filter(({ name }) => !has.has(name))
     if (missing.length === 0 || (!filled && wordsOfBox(box) !== words)) return leave
     const places = missing.map(({ name, at }) => ({ name, place: placeIn(box, at) }))
-    coming.set(box, places)
-    void Promise.all(places.map(({ name }) => unshelve(name))).then((items) => {
-      if (left) return
+    const arrival = Promise.all(places.map(({ name }) => unshelve(name))).then((items) => {
+      if (left) return false
       coming.delete(box)
       // The last first: two at one place each go in before what is there.
       for (const [i, { name, place }] of [...places.entries()].toReversed()) {
@@ -247,7 +309,9 @@ export function useKeptDraft(
         place.insertNode(chip)
       }
       setParts(partsOf(box))
+      return true
     })
+    coming.set(box, { places, arrival })
     return leave
     // Only when the box is drawn (or turns to another chat): not again while it's up.
   }, [field, chat, setParts, all, shown])

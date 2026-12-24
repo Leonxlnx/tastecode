@@ -120,10 +120,12 @@ function Panel({ view, onAsk }: { view: EditorView; onAsk: (words: string) => vo
   useEffect(() => {
     if (look !== shown) holdLook(look)
   }, [look, shown])
-  // A new theme is named first; its name is there to be typed over.
-  const startsNew = useRef(view.fresh)
+  // A new theme is named first; its name is there to be typed over. One that is back by itself
+  // comes while the person may be typing somewhere else: it leaves them the keyboard.
+  const opened = useRef({ fresh: view.fresh, resumed: view.resumed })
   useEffect(() => {
-    const name = startsNew.current && panel.current?.querySelector<HTMLInputElement>('input')
+    if (opened.current.resumed) return
+    const name = opened.current.fresh && panel.current?.querySelector<HTMLInputElement>('input')
     if (name) name.select()
     else panel.current?.focus({ preventScroll: true })
   }, [])

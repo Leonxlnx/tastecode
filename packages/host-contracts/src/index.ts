@@ -361,6 +361,9 @@ export type HostMessage =
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
   | ChatDraftSentMessage
+  /** What came of a `chat.delete`: the chat is gone for good, or it was kept and is in the list
+      again (`engine.notice` says why). */
+  | { type: 'chat.deleted'; chat: string; gone: boolean }
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
   | { type: 'mcp.done'; id: string; ok: boolean; error?: string }
   | { type: 'skills.list'; cwd: string; skills: Skill[] }

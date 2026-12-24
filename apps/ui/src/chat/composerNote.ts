@@ -81,6 +81,10 @@ export const leftOutNote = (names: readonly string[]) =>
 export const unreadNote = (names: readonly string[]) =>
   `This message wasn’t sent: ${leftOutNote(names)}`
 
+/** Said when Enter has waited for a kept draft's files and they still aren't in the box. New. */
+export const FILES_LOADING =
+  'This message’s files are still loading. Send again to send it without them.'
+
 /** What was typed, short enough for a line. */
 const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`
 

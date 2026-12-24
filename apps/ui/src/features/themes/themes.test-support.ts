@@ -9,9 +9,12 @@ export function themesHost() {
   const listeners = new Set<(message: HostMessage) => void>()
   let kept = new DemoThemes(() => tell())
   const tell = () => {
+    if (line.quiet) return
+    const { available } = line
+    const list = available ? kept.list().themes : []
     const message: HostMessage = {
       type: 'themes.state',
-      themes: { known: true, available: true, list: kept.list().themes, folder: '/themes' },
+      themes: { known: true, available, list, folder: '/themes' },
     }
     for (const listener of listeners) listener(message)
   }
@@ -31,7 +34,12 @@ export function themesHost() {
       return { error: (error as Error).message }
     }
   })
-  return {
+  const line = {
+    /** The server has not said yet which themes there are. */
+    quiet: false,
+    /** One from before there were themes keeps none. */
+    available: true,
+    tell,
     /** What `vi.mock('../../host')` answers. */
     module: {
       host: {
@@ -51,7 +59,10 @@ export function themesHost() {
     reset: () => {
       listeners.clear()
       request.mockClear()
+      line.quiet = false
+      line.available = true
       kept = new DemoThemes(() => tell())
     },
   }
+  return line
 }
