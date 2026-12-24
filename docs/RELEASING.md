@@ -468,7 +468,8 @@ gh workflow run ci.yml --ref dev -f test_build=true
 The checks run as always, and beside them one job each builds the Windows installer, the
 Apple silicon app and the Intel app. Each job then installs its own file on GitHub's machine,
 checks the signatures on a Mac, and starts the app once with empty data folders and stand-in
-agents until its server answers and its window has loaded.
+agents until its server answers and its window has loaded. On Windows it also counts console
+windows: the job fails when the app, or a console program behind a stand-in agent, opens one.
 
 **Get it.** The files are at the bottom of the run's page under Artifacts, for 14 days, once
 their job is green: `Syntax-test-<run>-windows-x64`, `-mac-arm64` (Apple silicon: M1 and later)
@@ -498,8 +499,9 @@ chats and settings. A database that a newer build has changed may not open in an
 Before trying one, quit the app and copy that folder; to go back, install the release again.
 To leave your own data alone, start the test build with folders of its own: set
 `HARNESS_DESKTOP_DATA_DIR`, `HARNESS_DATA_DIR` (both may name the same new folder) and
-`HARNESS_CONFIG_DIR` in the terminal you start it from. Agents keep using their own sign-ins and
-their own history either way.
+`HARNESS_CONFIG_DIR` in the terminal you start it from, and quit any other Syntax first, since
+both use the same local port. Agents keep using their own sign-ins and their own history either
+way.
 
 **It never updates.** A test build looks at no update feed and offers no update, so it stays the
 commit you installed until you install something else.
