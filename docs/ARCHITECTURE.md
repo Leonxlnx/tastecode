@@ -563,6 +563,14 @@ chat (up to 0.65 s with every request waiting) · batches of a fixed number of r
 on the server's own thread, also with the rows read ahead and the log copied in threads (each still
 waited for a busy disk, up to 2.6 s, and every request with it).
 
+**Per-delta decoding skips zod only where the result is the same.** A decoder placed ahead of a
+zod schema on a per-delta path (the JSON-RPC envelope in `packages/proc`, ACP text chunks, Grok
+`text`/`thought` frames) accepts only frames for which it returns exactly what the schema would,
+and hands every other frame to the schema; each has a test against the schema and a `*.bench.ts`.
+Schemas used per event are built once at module level, never inside a function called per event
+(OpenCode's mapper built three per delta: 13-18 µs a delta, now under 0.5 µs). After this the
+adapters cost about 0.7 µs of transport per delta and are not the bottleneck.
+
 **Tier 3 will break** — it's coupled to someone else's output shape. Each Tier 3 adapter
 needs a declared version range, a CI contract test that runs the real binary, graceful
 degradation to an `unknown` item (never a crash, never silent loss), and a visible

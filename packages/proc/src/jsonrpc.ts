@@ -41,6 +41,25 @@ const JsonRpcFrameSchema = z.object({
     })
     .optional(),
 })
+type JsonRpcFrame = z.infer<typeof JsonRpcFrameSchema>
+
+/**
+ * The schema's verdict for a frame without an `error`, which is every frame of
+ * a stream. Three checks decide it; running the schema over all five keys took
+ * a fifth of the time from stdout text to the handler (jsonrpc.bench.ts).
+ * Anything this declines goes to the schema, so it only has to be right about
+ * what it accepts.
+ */
+function isPlainFrame(value: JsonRpcValue): value is JsonRpcValue & JsonRpcFrame {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const { id, method, error } = value
+  return (
+    error === undefined &&
+    (method === undefined || typeof method === 'string') &&
+    // JSON.parse reads 1e999 as Infinity, which z.number() refuses.
+    (id === undefined || typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)))
+  )
+}
 
 type JsonRpcResult = JsonRpcValue | undefined
 
@@ -300,7 +319,7 @@ export class StdioJsonRpc {
 
   #handleLine(line: string): void {
     if (this.#failure || this.#disposed) return
-    let parsed: unknown
+    let parsed: JsonRpcValue
     try {
       parsed = parseJsonValue(line)
     } catch {
@@ -311,12 +330,11 @@ export class StdioJsonRpc {
       return
     }
 
-    const frame = JsonRpcFrameSchema.safeParse(parsed)
-    if (!frame.success) {
+    const message = isPlainFrame(parsed) ? parsed : JsonRpcFrameSchema.safeParse(parsed).data
+    if (!message) {
       this.#onStderr(`invalid JSON-RPC on stdout: ${line}`)
       return
     }
-    const message = frame.data
 
     const { id, method } = message
 
@@ -361,7 +379,7 @@ export class StdioJsonRpc {
     }
   }
 
-  #settle(id: JsonRpcId, message: z.infer<typeof JsonRpcFrameSchema>): void {
+  #settle(id: JsonRpcId, message: JsonRpcFrame): void {
     const call = this.#pending.get(id)
     if (!call) return
     this.#pending.delete(id)

@@ -45,7 +45,7 @@ import {
   NewSessionResultSchema,
   PromptResultSchema,
   RequestPermissionParamsSchema,
-  SessionNotificationSchema,
+  decodeSessionNotification,
   type InitializeResult,
   type PermissionOptionKind,
   type PromptResult,
@@ -975,9 +975,9 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   #onNotification(method: string, params: JsonRpcValue | undefined): void {
     if (method !== 'session/update') return
-    const notification = SessionNotificationSchema.safeParse(params)
-    if (!notification.success) return
-    const update = notification.data.update
+    const notification = decodeSessionNotification(params)
+    if (!notification) return
+    const update = notification.update
     if (!update) return
 
     if (update.sessionUpdate === 'usage_update') {
@@ -993,7 +993,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       update.sessionUpdate === 'available_commands_update' ||
       update.sessionUpdate === 'available_commands'
     ) {
-      const sessionId = notification.data.sessionId
+      const sessionId = notification.sessionId
       if (sessionId && this.#sessionId && sessionId !== this.#sessionId) return
       this.#setCommands(mapAcpCommands(update.availableCommands ?? []))
       return

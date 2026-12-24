@@ -450,13 +450,19 @@ function stateTitle(state: ToolPart['state']): string {
   return 'title' in state ? (state.title ?? '') : ''
 }
 
+// Built once: a v2 text delta reads three fields, and building a schema for each read cost
+// more than the rest of the event's handling together.
+const StringSchema = z.string()
+const NumberSchema = z.number()
+const ContentSchema = z.array(OpenCodeDataSchema)
+
 function string(value: unknown): string {
-  const parsed = z.string().safeParse(value)
+  const parsed = StringSchema.safeParse(value)
   return parsed.success ? parsed.data : ''
 }
 
 function number(value: unknown): number {
-  const parsed = z.number().safeParse(value)
+  const parsed = NumberSchema.safeParse(value)
   return parsed.success && Number.isFinite(parsed.data) ? parsed.data : 0
 }
 
@@ -466,7 +472,7 @@ function record(value: unknown): Record<string, JsonRpcValue> {
 }
 
 function contentText(value: unknown): string {
-  const parsed = z.array(OpenCodeDataSchema).safeParse(value)
+  const parsed = ContentSchema.safeParse(value)
   if (!parsed.success) return ''
   return parsed.data
     .map((entry) => {
