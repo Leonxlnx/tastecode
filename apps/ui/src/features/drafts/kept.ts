@@ -27,7 +27,8 @@ const MOST = 100
 /** A draft longer than this is kept up to it. */
 const LONGEST = 100_000
 
-type Draft = { text: string; files?: Placed[]; at: number }
+/** `going`: its chat was asked to be deleted, and the server hasn't said yet (`draftGoes`). */
+type Draft = { text: string; files?: Placed[]; at: number; going?: true }
 
 const isPlaced = (one: unknown): one is Placed => {
   const { name, at } = (one ?? {}) as Partial<Placed>
@@ -37,11 +38,16 @@ const isPlaced = (one: unknown): one is Placed => {
 const { read, write } = perChat<Draft>(
   KEY,
   (draft) => {
-    const { text, files, at } = (draft ?? {}) as Partial<Record<keyof Draft, unknown>>
+    const { text, files, at, going } = (draft ?? {}) as Partial<Record<keyof Draft, unknown>>
     if (typeof text !== 'string' || typeof at !== 'number') return null
     const placed = Array.isArray(files) ? files.filter(isPlaced) : []
-    if (placed.length > 0) return { text, files: placed, at }
-    return text ? { text, at } : null
+    if (!text && placed.length === 0) return null
+    return {
+      text,
+      ...(placed.length > 0 ? { files: placed } : {}),
+      at,
+      ...(going === true ? { going } : {}),
+    }
   },
   MOST,
 )
@@ -77,15 +83,45 @@ export function takeClassicDrafts() {
     (features/answers/DraftBack.tsx). */
 export const boxes = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
-/** The chats deleted here, whose boxes still go: what they hold is kept no more. */
+/** The chats that are deleted: what a box of theirs that still goes holds is kept no more. */
 const forgotten = new Set<string>()
 export const isForgotten = (key: string) => forgotten.has(key)
 
 /** A chat is deleted: its unsent message goes with it, and its files from the shelf. */
-export function forgetDraft(chat: string) {
+function forgetDraft(chat: string) {
+  for (const { preview } of boxes.get(chat)?.files.values() ?? [])
+    if (preview) URL.revokeObjectURL(preview)
   boxes.delete(chat)
   keepDraft(chat, '', [])
   forgotten.add(chat)
+}
+
+function markGoing(chat: string, going: boolean) {
+  const kept = read()
+  const draft = kept[chat]
+  if (!draft || (draft.going ?? false) === going) return
+  const { going: _was, ...rest } = draft
+  kept[chat] = going ? { ...rest, going } : rest
+  write(kept)
+}
+
+/** A chat was asked to be deleted. The server may refuse (work in its checkout nobody committed,
+    no connection), and the chat then comes back with its unsent message: that stays until the
+    server has said (`settleDraft`), and is marked in case the app closes before. */
+export const draftGoes = (chat: string) => markGoing(chat, true)
+
+/** What came of a chat's deletion. */
+export function settleDraft(chat: string, gone: boolean) {
+  if (gone) forgetDraft(chat)
+  else markGoing(chat, false)
+}
+
+/** The first list of chats after a start: those the app was closed over while they were being
+    deleted are in it (`listed`), or gone. Any other chat that isn't in it may still come back: its
+    project was taken out of the sidebar. */
+export function settleDrafts(listed: ReadonlySet<string>) {
+  for (const [chat, { going }] of Object.entries(read()))
+    if (going) settleDraft(chat, !listed.has(chat))
 }
 
 /** Whether words or files are kept for a box that isn't drawn. */
@@ -121,6 +157,7 @@ export function keepDraft(chat: string | null, text: string, files?: readonly Pl
       text: text.slice(0, LONGEST),
       ...(now.length > 0 ? { files: [...now] } : {}),
       at: Date.now(),
+      ...(kept[key]?.going ? { going: true } : {}),
     }
   } else delete kept[key]
   write(kept)
@@ -228,8 +265,6 @@ export function useKeptDraft(
     const box = field.current
     if (!box) return
     const files = all.current
-    // Deleted, and there again all the same: the server had not done it.
-    forgotten.delete(chat ?? '')
     // A box that goes, or turns to another chat, keeps what it holds then. A command that
     // runs (`/clear`) empties the box and turns the tab to a new chat in one go, so the
     // keeping below never saw the box empty and the command came back with the chat.

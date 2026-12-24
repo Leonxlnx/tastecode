@@ -935,6 +935,7 @@ export function startDemo(hear: (message: HostMessage) => void) {
         chat.timers.forEach(clearTimeout)
         chats.delete(message.chat)
         list()
+        tell({ type: 'chat.deleted', chat: message.chat, gone: true })
         break
     }
   }
