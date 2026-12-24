@@ -104,7 +104,7 @@ export function ResetButton({
       disabled={busy}
       onClick={() => setAsking(true)}
     >
-      {busy && <RunningIcon kind="chase" />}
+      {busy && <RunningIcon />}
       {busy ? RESET_WORDS.using : RESET_WORDS.use}
     </button>
   )

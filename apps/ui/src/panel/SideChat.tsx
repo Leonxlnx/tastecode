@@ -509,7 +509,7 @@ export function SideChatPane({
                 })}
                 {working && !writing && (
                   <div className="yl-msg yl-msg--agent" data-thinking>
-                    {chat.state === 'waiting' ? <WaitingIcon /> : <RunningIcon kind="chase" />}
+                    {chat.state === 'waiting' ? <WaitingIcon /> : <RunningIcon />}
                     <span
                       className="yl-msg__thinking"
                       key={chat.state === 'waiting' ? 'waiting' : doing || word}
@@ -648,7 +648,7 @@ export function SideChatPane({
                     >
                       <button className="yl-hist__main" onClick={() => open(one)}>
                         <span className="yl-hist__icon">
-                          {busy(one) ? <RunningIcon kind="chase" /> : <SideChatIcon />}
+                          {busy(one) ? <RunningIcon /> : <SideChatIcon />}
                         </span>
                         <span className="yl-hist__text">
                           <span className="yl-hist__title">{one.title}</span>

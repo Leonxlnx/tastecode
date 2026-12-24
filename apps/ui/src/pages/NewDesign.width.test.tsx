@@ -32,6 +32,12 @@ vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
 vi.mock('../features/sidebar/UpdateRow', () => ({ UpdateRow: nothing }))
 vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
 vi.mock('../Tip', () => ({ Tip: nothing }))
+const edited = vi.hoisted(() => ({ theme: undefined as string | undefined }))
+vi.mock('../features/themes/editor', async (actual) => ({
+  ...(await actual<typeof import('../features/themes/editor')>()),
+  useEditing: () => edited.theme,
+}))
+vi.mock('../features/themes/ThemeEditor', () => ({ default: nothing }))
 
 const { NewDesign } = await import('./NewDesign')
 
@@ -151,6 +157,22 @@ describe('a window with no room for a chat beside the panel', () => {
     expect(shell().hasAttribute('data-chat')).toBe(false)
     expect(shell().hasAttribute('data-wide')).toBe(false)
     expect(shell().getAttribute('data-panel')).toBe('open')
+  })
+
+  it('counts what the theme editor takes of the window', async () => {
+    const style = document.createElement('style')
+    style.textContent = '.nd[data-editing] { --yl-side: 304px }'
+    document.head.append(style)
+    edited.theme = 'mine'
+    try {
+      await open()
+      expect(shell().hasAttribute('data-chat')).toBe(false)
+      await size(1000)
+      expect(shell().getAttribute('data-chat')).toBe('hidden')
+    } finally {
+      edited.theme = undefined
+      style.remove()
+    }
   })
 
   it('puts the panel away when the chat is asked for', async () => {

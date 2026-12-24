@@ -91,6 +91,8 @@ function shortenItem(
     next = { ...next, command: cutText(command, (others / 4) * 3, others / 4) }
   }
   for (const field of ['description', 'summary'] as const) {
+    // What a check found is read under its turn: no row opens to the rest of it.
+    if (field === 'summary' && subagent?.check) continue
     const value = subagent?.[field]
     if (value === undefined || value.length <= others * 2) continue
     shortened[field] = value.length

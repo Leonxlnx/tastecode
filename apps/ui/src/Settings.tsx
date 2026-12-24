@@ -28,8 +28,10 @@ import {
   type NotifyLevel,
   type WhileWorking,
 } from './chat/store'
+import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
 import { Avatar } from './Avatar'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
+import { STEER_KEYS } from './chat/whileWorking'
 import {
   githubStatus,
   setGitHubPrefs,
@@ -38,13 +40,15 @@ import {
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
+import { WAITING_WORDS } from './features/waiting/items'
+import { WAITING_PAGE_KEYS } from './features/waiting/keys'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
 import {
   AgentsIcon,
   BrowserIcon,
   GitHubIcon,
-  HistoryIcon,
+  CalendarIcon,
   InfoIcon,
   KeyboardIcon,
   PlugIcon,
@@ -59,13 +63,13 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { SavedPrompts } from './settings/SavedPrompts'
 import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
-import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
@@ -76,6 +80,9 @@ import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { Gallery } from './features/themes/Gallery'
+import { useBand } from './features/home/slot'
+import './styles/features/strip.css'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
@@ -197,7 +204,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 : (state.title ?? state.text)
             }
           >
-            {account.signingIn && <RunningIcon kind="chase" />}
+            {account.signingIn && <RunningIcon />}
             <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
@@ -471,7 +478,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
-  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <CalendarIcon /> },
   ...(browserProfileAvailable()
     ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
     : []),
@@ -485,68 +492,6 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
       <h2>{title}</h2>
       {children}
     </div>
-  )
-}
-
-const LOOKS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: 'System' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
-]
-
-const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
-
-function LookPreview({ look }: { look: 'light' | 'dark' }) {
-  return (
-    <span className="yl-look__shot" data-look={look} aria-hidden>
-      <span className="yl-look__rail">
-        <i data-on />
-        <i />
-        <i />
-      </span>
-      <span className="yl-look__page">
-        <i />
-        <i />
-        <span className="yl-look__box" />
-      </span>
-    </span>
-  )
-}
-
-function Appearance() {
-  const choice = useThemeChoice()
-  return (
-    <>
-      <Heading title="Appearance" />
-      <p className="yl-set__hint">System follows {SYSTEM_NAME}, light or dark, as it changes.</p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Appearance">
-          {LOOKS.map((one) => (
-            <button
-              key={one.id}
-              className="yl-look"
-              role="radio"
-              aria-checked={choice === one.id}
-              onClick={() => setThemeChoice(one.id)}
-            >
-              <span className="yl-look__frame">
-                {one.id === 'system' ? (
-                  <>
-                    <LookPreview look="light" />
-                    <span className="yl-look__half">
-                      <LookPreview look="dark" />
-                    </span>
-                  </>
-                ) : (
-                  <LookPreview look={one.id} />
-                )}
-              </span>
-              <span className="yl-look__label">{one.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </>
   )
 }
 
@@ -573,11 +518,10 @@ function General() {
   const [level, setLevel] = useState(notifyLevel)
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
+  const thoughts = useThoughtsShown()
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
-      <Appearance />
-
       <Heading title="Notifications" />
       <p className="yl-set__hint">
         When a chat stops working while you’re in another app, a notification says so. Pressing it
@@ -639,8 +583,16 @@ function General() {
             on={bullets}
             onChange={setBullets}
           />
+          <Toggle
+            label="Show thinking"
+            detail="What an agent thought between its steps, to open and read."
+            on={thoughts}
+            onChange={setThoughtsShown}
+          />
         </div>
       </div>
+
+      <SavedPrompts />
 
       <Heading title="While an agent works" />
       <p className="yl-set__hint">
@@ -739,55 +691,8 @@ function Agents() {
 }
 
 // TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
-// ApiConnection.tsx, pr/Review.tsx) still use these two of his earlier helpers.
-/** A segmented choice: a grey well, the one picked on a white pill that glides there. */
-export function Segments<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T
-  /** `disabled`: shown but not choosable (a window with nothing in it). */
-  options: { id: T; label: string; disabled?: boolean }[]
-  onChange: (value: T) => void
-  label: string
-}) {
-  const row = useRef<HTMLDivElement>(null)
-  const pill = useRef<HTMLSpanElement>(null)
-  const placed = useRef(false)
-  useLayoutEffect(() => {
-    const on = row.current?.querySelector<HTMLElement>(`[data-id='${value}']`)
-    if (!on || !pill.current) return
-    pill.current.style.translate = `${on.offsetLeft}px 0`
-    pill.current.style.width = `${on.getBoundingClientRect().width}px`
-    if (!placed.current) {
-      placed.current = true
-      pill.current.dataset['instant'] = ''
-      void pill.current.offsetWidth
-      delete pill.current.dataset['instant']
-    }
-  })
-  return (
-    <div className="yl-seg yl-seg--small" ref={row} role="radiogroup" aria-label={label}>
-      <span className="yl-seg__pill" ref={pill} aria-hidden />
-      {options.map((one) => (
-        <button
-          key={one.id}
-          type="button"
-          className="yl-seg__tab"
-          data-id={one.id}
-          role="radio"
-          aria-checked={value === one.id}
-          disabled={one.disabled}
-          onClick={() => onChange(one.id)}
-        >
-          {one.label}
-        </button>
-      ))}
-    </div>
-  )
-}
+// ApiConnection.tsx, pr/Review.tsx) still use this and `Segments` of his earlier helpers.
+export { Segments } from './Segments'
 
 /** A form's field: its label over it, on the soft grey. */
 export function Field({
@@ -939,7 +844,7 @@ function GitHub() {
                     )}
                     {one.active && one.ok && <span className="yl-set__tag">In use</span>}
                     <span className="yl-set__state" data-high={!one.ok || undefined}>
-                      {switching === one.login && <RunningIcon kind="chase" />}
+                      {switching === one.login && <RunningIcon />}
                       {one.ok ? 'Signed in' : 'Sign-in expired'}
                     </span>
                   </div>
@@ -1010,6 +915,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Chat',
       keys: [
         ['Send', '↵'],
+        ['Send now, into the running turn', STEER_KEYS],
         ['New line', '⇧↵'],
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
@@ -1024,6 +930,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Right panel',
       keys: pairs(panelKeyRows()),
     },
+    { name: WAITING_WORDS.title, keys: WAITING_PAGE_KEYS },
     {
       name: 'Files',
       keys: [
@@ -1109,6 +1016,7 @@ export function Settings({
   /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
   onSection?: (section: SettingsSection) => void
 }) {
+  const band = useBand('settings')
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
   const [section, setSection] = useState<SettingsSection>(asked)
@@ -1186,9 +1094,10 @@ export function Settings({
         <h1 className="yl-set__title">Settings</h1>
         {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
         <SettingsSearch sections={SECTIONS} onGo={pick} />
-        <button className="yl-set__btn" onClick={onClose}>
+        <button className="yl-set__btn" data-soft="" onClick={onClose}>
           Done
         </button>
+        <span className="yl-strip" data-band={band} aria-hidden />
       </header>
       <div className="yl-set__layout">
         <nav className="yl-set__nav" aria-label="Sections">
@@ -1206,7 +1115,12 @@ export function Settings({
         </nav>
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
-          {section === 'appearance' && <Backdrop />}
+          {section === 'appearance' && (
+            <>
+              <Gallery />
+              <Backdrop />
+            </>
+          )}
           {section === 'agents' && <Agents />}
           {section === 'import' && <ImportChats />}
           {section === 'models' && <Models />}

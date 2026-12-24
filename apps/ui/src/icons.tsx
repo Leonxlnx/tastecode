@@ -1,8 +1,5 @@
 import { useId, type ReactNode } from 'react'
 import { drawRunning } from './running'
-import { KNOT_PATH, LOOP_PATH, type RunningKind } from './running-shape'
-
-export type { RunningKind } from './running-shape'
 
 /** A mask id that's unique per icon and safe in url(#…). */
 export function useMaskId(name: string) {
@@ -94,24 +91,10 @@ export function HelpIcon({ size: sizeIn }: { size?: number }) {
 
 export function HideChatIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
-  const mask = useMaskId('hide-chat')
   return (
     <svg className="nd-hicon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <defs>
-        <mask id={mask} maskUnits="userSpaceOnUse" x="-4" y="-4" width="24" height="24">
-          <rect x="-4" y="-4" width="24" height="24" fill="#fff" />
-          <rect
-            className="yl-chat__window"
-            x="3.8"
-            y="4"
-            width="3"
-            height="8"
-            rx="1.3"
-            fill="#000"
-          />
-        </mask>
-      </defs>
-      <rect mask={`url(#${mask})`} x="1.5" y="1.5" width="13" height="13" rx="3.6" />
+      <path d="M9.4 3h3.6v3.6M12.7 3.3 9.3 6.7" strokeWidth="1.6" {...line} />
+      <path d="M6.6 13H3V9.4M3.3 12.7l3.4-3.4" strokeWidth="1.6" {...line} />
     </svg>
   )
 }
@@ -495,31 +478,26 @@ export function WaitingIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
-export function RunningIcon({
-  kind: kindIn,
-  phase: phaseIn,
-  pace: paceIn,
-}: {
-  kind?: RunningKind
-  phase?: number
-  pace?: number
-}) {
-  const kind = kindIn ?? 'loop'
-  const phase = phaseIn ?? 0
-  const pace = paceIn ?? 1
-  const track = kind === 'loop' ? LOOP_PATH : kind === 'knot' ? KNOT_PATH : null
+/** A thought: a cloud with its two small ones under it. */
+export function ThoughtIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
   return (
-    <span className="yl-run" data-kind={kind} aria-hidden>
-      {track && (
-        <svg width="16" height="16" viewBox="0 0 16 16">
-          <path d={track} fill="none" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-      )}
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path d="M5.1 10.6a3.35 3.35 0 0 1-.55-6.65 4 4 0 0 1 7.2.6 3.05 3.05 0 0 1-.85 6.05Z" />
+      <circle cx="4.7" cy="12.6" r="1.3" />
+      <circle cx="2.4" cy="14.6" r="0.8" />
+    </svg>
+  )
+}
+
+/** Work under way: the app's one sign for it (running.worker.ts). */
+export function RunningIcon() {
+  return (
+    <span className="yl-run" aria-hidden>
       <span
         className="yl-run__dots"
         ref={(place) => {
-          if (!place) return
-          return drawRunning(place, { kind, phase, pace })
+          if (place) return drawRunning(place)
         }}
       />
     </span>
@@ -709,6 +687,32 @@ export function RefreshIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
+/** Chats brought in: down into a tray. */
+export function ImportIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path d="M8 2.2v6.6M5.3 6.3 8 9l2.7-2.7" strokeWidth="1.5" {...line} />
+      <path
+        d="M2.4 9.6v1.6a2.4 2.4 0 0 0 2.4 2.4h6.4a2.4 2.4 0 0 0 2.4-2.4V9.6"
+        strokeWidth="1.5"
+        {...line}
+      />
+    </svg>
+  )
+}
+
+/** What runs by itself on its day. */
+export function CalendarIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <rect x="2.2" y="3.2" width="11.6" height="10.6" rx="2.6" strokeWidth="1.5" {...line} />
+      <path d="M2.4 6.6h11.2M5.4 1.8v2.6M10.6 1.8v2.6" strokeWidth="1.5" {...line} />
+    </svg>
+  )
+}
+
 export function HistoryIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
   return (
@@ -752,6 +756,15 @@ export function ArrowIcon({
       style={forward ? { scale: '-1 1' } : undefined}
     >
       <path d="M12.6 8H3.6M7.4 4.1 3.5 8l3.9 3.9" strokeWidth="1.6" {...line} />
+    </svg>
+  )
+}
+
+export function PlayIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <path d="M5.2 4.42v7.16a1.05 1.05 0 0 0 1.6.9l5.86-3.58a1.05 1.05 0 0 0 0-1.8L6.8 3.52a1.05 1.05 0 0 0-1.6.9Z" />
     </svg>
   )
 }
@@ -1193,6 +1206,45 @@ export function MergedIcon({ size: sizeIn }: { size?: number }) {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+/** An open pull request: one branch goes into the other. */
+export function PrOpenIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <circle cx="4.5" cy="3.5" r="2" />
+      <circle cx="4.5" cy="12.5" r="2" />
+      <circle cx="11.5" cy="12.5" r="2" />
+      <path
+        d="M4.5 5.5v5M11.5 10.5V6.3c0-1.3-.7-2-2-2H8.2M10 2.3l-2 2 2 2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/** A draft: its branch is not whole yet. */
+export function PrDraftIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <circle cx="4.5" cy="3.5" r="2" />
+      <circle cx="4.5" cy="12.5" r="2" />
+      <circle cx="11.5" cy="12.5" r="2" />
+      <path
+        d="M4.5 5.5v5M11.5 3.5v.01M11.5 7.5v.01"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
         strokeLinecap="round"
       />
     </svg>

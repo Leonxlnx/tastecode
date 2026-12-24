@@ -7,12 +7,18 @@
  *
  * The pages are not mounted until opened, so the settings are listed here by the name the page
  * shows. Every page must have an entry (SettingsSearch.test.tsx fails when one has none); a
- * setting whose name is not found on its page still opens the page.
+ * setting whose name is not found on its page still opens the page, on the setting that hides it
+ * where the list names one.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SettingsSection } from '../Settings'
 
-export type SearchEntry = { label: string; words?: string }
+export type SearchEntry = {
+  label: string
+  words?: string
+  /** The setting that decides whether this one is on its page: found instead while it is not. */
+  behind?: string
+}
 
 /**
  * What each page holds, by the name it shows, and two or three words a person might type
@@ -20,27 +26,46 @@ export type SearchEntry = { label: string; words?: string }
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
-    { label: 'Appearance', words: 'theme dark light system mode colour' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
     { label: 'Chat', words: 'composer message' },
     { label: 'Bullet lists as you type', words: 'markdown formatting dashes' },
+    { label: 'Saved prompts', words: 'slash templates snippets texts reuse' },
     { label: 'While an agent works', words: 'queue send now steer busy follow-up' },
     { label: 'Archive', words: 'archived chats old days' },
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
+    { label: 'Theme', words: 'appearance dark light system mode colour look' },
+    { label: 'Make your own', words: 'theme custom editor colours font corners' },
+    { label: 'High contrast', words: 'theme accessibility readable' },
+    { label: 'New chat page', words: 'home start chats bands quiet list wallpaper' },
     {
       label: 'Background',
       words: 'wallpaper backdrop gradient animated pattern picture image photo',
+      behind: 'New chat page',
     },
-    { label: 'Gradient', words: 'logo right horizon icon colours wallpaper framing' },
-    { label: 'Motion', words: 'moving animated alive breathes still wallpaper' },
-    { label: 'Behind chats', words: 'chat wallpaper gradient quiet background' },
-    { label: 'Effect', words: 'grain dither drift texture' },
-    { label: 'Look', words: 'pattern style colour hue saturation' },
-    { label: 'Motion and strength', words: 'speed amount reach detail angle' },
-    { label: 'Follow the pointer', words: 'mouse cursor' },
+    {
+      label: 'Gradient',
+      words: 'logo right horizon icon colours wallpaper framing',
+      behind: 'New chat page',
+    },
+    {
+      label: 'Motion',
+      words: 'moving animated alive breathes still wallpaper',
+      behind: 'New chat page',
+    },
+    {
+      label: 'Behind chats',
+      words: 'chat wallpaper gradient quiet background',
+      behind: 'New chat page',
+    },
+    { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
+    {
+      label: 'Fine tuning',
+      words: 'pattern style colour hue saturation speed amount reach detail angle pointer mouse',
+      behind: 'New chat page',
+    },
   ],
   agents: [
     { label: 'Agents', words: 'accounts providers claude codex grok plan' },
@@ -111,7 +136,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   ],
 }
 
-export type Hit = { section: SettingsSection; label: string; where: string }
+export type Hit = { section: SettingsSection; label: string; where: string; behind?: string }
 type Page = { id: SettingsSection; label: string }
 
 const tokens = (text: string) =>
@@ -154,8 +179,12 @@ export function searchSettings(
       const named = score(words, phrase, entry.label)
       const rank =
         named > 0 ? named + 2 : score(words, phrase, `${entry.words ?? ''} ${page.label}`)
+      const { label, behind } = entry
       if (rank > 0)
-        found.push({ hit: { section: page.id, label: entry.label, where: page.label }, rank })
+        found.push({
+          hit: { section: page.id, label, where: page.label, ...(behind && { behind }) },
+          rank,
+        })
     }
     found.sort((a, b) => b.rank - a.rank)
     hits.push(...found.map((one) => one.hit))
@@ -172,7 +201,10 @@ const FOCUSABLE = 'button, input, select, textarea, a[href]'
  */
 let stopLooking = () => {}
 
-function bringUp(label: string) {
+/** A page that is drawn by then does not have the setting: the one that hides it comes up. */
+const GIVEN_UP = 9
+
+function bringUp({ label, behind }: Pick<Hit, 'label' | 'behind'>) {
   stopLooking()
   let over = false
   stopLooking = () => (over = true)
@@ -189,9 +221,11 @@ function bringUp(label: string) {
           ),
         ]
       : []
-    const same = (one: HTMLElement) =>
-      one.textContent?.trim() === label || one.getAttribute('aria-label') === label
-    const found = all.find(same) ?? all.find((one) => one.textContent?.trim().startsWith(label))
+    const called = (name: string) =>
+      all.find(
+        (one) => one.textContent?.trim() === name || one.getAttribute('aria-label') === name,
+      ) ?? all.find((one) => one.textContent?.trim().startsWith(name))
+    const found = called(label) ?? (behind && tries >= GIVEN_UP ? called(behind) : undefined)
     if (found && found === last) steady += 1
     else steady = 0
     last = found
@@ -240,7 +274,7 @@ export function SettingsSearch({
     setAt(0)
     setOpen(false)
     onGo(hit.section)
-    if (hit.label !== hit.where) bringUp(hit.label)
+    if (hit.label !== hit.where) bringUp(hit)
   }
 
   return (

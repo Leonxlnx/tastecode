@@ -9,8 +9,10 @@ export * from './product.js'
 export * from './protocol.js'
 export * from './pull-requests.js'
 export * from './run-groups.js'
+export * from './saved-prompts.js'
 export * from './schedules.js'
 export * from './simulator.js'
+export * from './themes.js'
 export * from './usage-history.js'
 export type {
   ProviderHistoryListOptions,

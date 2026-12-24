@@ -1,3 +1,4 @@
+import { SYNTAX_THEME } from '@harness/themes'
 import { describe, expect, it } from 'vitest'
 import { parseChannelData, parseMethodResult } from './transport-validation.js'
 
@@ -29,5 +30,23 @@ describe('a background task list with one row the contract refuses', () => {
   it('still refuses what is no list at all', () => {
     expect(() => parseChannelData('backgroundTasks.changed', { tasks: 'none' })).toThrow()
     expect(() => parseMethodResult('backgroundTasks.list', null)).toThrow()
+  })
+})
+
+describe('a list of themes with one the contract refuses', () => {
+  const good = { ...SYNTAX_THEME, id: 'good' }
+  // JSON has no word for endless: a slider's step comes over the line as null.
+  const bad = { ...good, id: 'bad', name: null }
+
+  it('keeps the others, in the list and in a push', () => {
+    expect(parseMethodResult('themes.list', { themes: [bad, good], folder: 'F' })).toEqual({
+      themes: [good],
+      folder: 'F',
+    })
+    expect(parseChannelData('themes.changed', { changed: [good, bad], removed: ['a'] })).toEqual({
+      changed: [good],
+      removed: ['a'],
+    })
+    expect(() => parseMethodResult('themes.list', { themes: 'none', folder: 'F' })).toThrow()
   })
 })

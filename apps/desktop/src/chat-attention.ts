@@ -35,7 +35,13 @@ export const CHAT_STATES = ['working', 'approval', 'input', 'failed'] as const
 /** A chat missing from a report is at rest: idle, or finished and waiting to be read. */
 export type ChatState = (typeof CHAT_STATES)[number]
 
-export type ReportedChat = { id: string; title: string; state: ChatState }
+export type ReportedChat = {
+  id: string
+  title: string
+  state: ChatState
+  /** Muted by the user: it counts on the badge, and nothing calls for attention over it. */
+  muted?: true
+}
 export type ChatAttentionReport = { mode: NotificationMode; chats: ReportedChat[] }
 
 export type ChatNotice = 'approval' | 'input' | 'failed' | 'finished'
@@ -54,6 +60,8 @@ export type ChatAttentionChange = {
   notify: ChatNotification[]
   /** Chats whose state changed: a notification still up for one of them is out of date. */
   stale: string[]
+  /** At least one chat newly needs an answer while the window is away. */
+  requestAttention: boolean
   /** The badge count after this report. */
   badge: number
 }
@@ -104,14 +112,19 @@ export class ChatAttention {
 
     const notify: ChatNotification[] = []
     const stale: string[] = []
+    let requestAttention = false
     for (const chat of report.chats) {
-      if (previous.get(chat.id) === chat.state) continue
+      const before = previous.get(chat.id)
+      if (before === chat.state) continue
       stale.push(chat.id)
       if (!isWaiting(chat.state)) {
         this.#unseen.delete(chat.id)
       } else if (announce) {
+        if (!chat.muted && chat.state !== 'failed' && before !== 'approval' && before !== 'input') {
+          requestAttention = true
+        }
         this.#unseen.add(chat.id)
-        if (shows)
+        if (shows && !chat.muted)
           notify.push({ chatId: chat.id, title: this.#titles.get(chat.id)!, notice: chat.state })
       }
     }
@@ -125,7 +138,7 @@ export class ChatAttention {
         notify.push({ chatId: id, title: previousTitles.get(id) ?? 'New chat', notice: 'finished' })
       }
     }
-    return { notify, stale, badge: this.badge }
+    return { notify, stale, requestAttention, badge: this.badge }
   }
 }
 
@@ -166,7 +179,12 @@ export function parseChatAttentionReport(value: unknown): ChatAttentionReport | 
       return undefined
     }
     ids.add(id)
-    parsed.push({ id, title, state: state as ChatState })
+    parsed.push({
+      id,
+      title,
+      state: state as ChatState,
+      ...(chat['muted'] === true ? { muted: true as const } : {}),
+    })
   }
   return { mode: mode as NotificationMode, chats: parsed }
 }

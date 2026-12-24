@@ -21,7 +21,7 @@ export function AgentBar({ use, onStop }: { use: AgentUse | null; onStop: () => 
       <div className="yl-acc__inner">
         <div className="f-browser-agent__bar" role="status">
           <span className="f-browser-agent__mark">
-            {stopped ? <StopIcon size={14} /> : <RunningIcon kind="chase" />}
+            {stopped ? <StopIcon size={14} /> : <RunningIcon />}
           </span>
           <SwapText
             className="f-browser-agent__words"

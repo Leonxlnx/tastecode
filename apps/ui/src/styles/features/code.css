@@ -110,7 +110,7 @@
 }
 
 .f-code-l {
-  font-family: monospace;
+  font-family: var(--th-code-font, var(--font-mono));
 }
 
 .yl-md__code[data-wrap] .f-code-g {
@@ -183,25 +183,28 @@
 }
 
 .f-code-k {
-  color: light-dark(#6d6396, #b9b0e0);
+  color: var(--th-code-keyword, light-dark(#6d6396, #b9b0e0));
 }
 
 .f-code-s,
 .f-code-r {
-  color: light-dark(#7d6252, #d9c0ae);
+  color: var(--th-code-string, light-dark(#7d6252, #d9c0ae));
 }
 
 .f-code-n {
-  color: light-dark(#8a5a70, #dbb0c4);
+  color: var(--th-code-number, light-dark(#8a5a70, #dbb0c4));
 }
 
-.f-code-a,
+.f-code-a {
+  color: var(--th-code-attribute, var(--nd-text-2));
+}
+
 .f-code-p {
-  color: var(--nd-text-2);
+  color: var(--th-code-punctuation, var(--nd-text-2));
 }
 
 .f-code-c {
-  color: var(--nd-text-3);
+  color: var(--th-code-comment, var(--nd-text-3));
 }
 
 .f-code-i {

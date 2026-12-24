@@ -211,17 +211,18 @@ describe('Codex image inspection items', () => {
 })
 
 describe('Codex context compaction items', () => {
-  it('maps context compaction to a provider-neutral tool activity', () => {
-    expect(
-      mapThreadItem(
-        { type: 'contextCompaction', id: 'compaction-1' },
-        { ...context, status: 'started' },
-      ),
-    ).toMatchObject({
+  it('says what Codex does and did to the conversation, as a line of the chat', () => {
+    const item = { type: 'contextCompaction' as const, id: 'compaction-1' }
+    expect(mapThreadItem(item, { ...context, status: 'started' })).toMatchObject({
       id: 'compaction-1',
-      type: 'tool_call',
+      type: 'notice',
       status: 'started',
-      text: 'context compaction',
+      text: 'Compacting the conversation',
+    })
+    expect(mapThreadItem(item, { ...context, status: 'completed' })).toMatchObject({
+      type: 'notice',
+      status: 'completed',
+      text: 'Compacted the conversation',
     })
   })
 })
@@ -252,7 +253,6 @@ describe('Codex activity items', () => {
       'enter review mode',
     ],
     [{ type: 'exitedReviewMode', id: 'review-out', review: 'Review complete' }, 'exit review mode'],
-    [{ type: 'contextCompaction', id: 'compact-1' }, 'context compaction'],
   ] satisfies Array<[ThreadItem, string]>)('maps $type to a named tool activity', (raw, text) => {
     expect(mapThreadItem(raw, context)).toMatchObject({
       id: raw.id,

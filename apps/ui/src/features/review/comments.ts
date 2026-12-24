@@ -144,9 +144,29 @@ export function leftOf(comments: readonly LineComment[], files: readonly string[
   return comments.filter((one) => !listed.has(one.file))
 }
 
-/** Where a line sits: a removed line by the old file's number, any other by the new file's. */
-export const lineKey = (line: Pick<Quoted, 'kind' | 'n'>) =>
-  `${line.kind === 'del' ? 'o' : 'n'}${line.n}`
+/** A line of a diff as it is drawn, headers and notes among them. */
+type Drawn = { kind: string; n?: number; text: string }
+
+/**
+ * The rows among the drawn lines that a comment is about, first to last; undefined when they
+ * aren't drawn. A removed line goes by the old file's number, any other by the new file's, and
+ * both by what they say: the number alone names another line once the file changed, and a removed
+ * line is counted from the last commit or from what was looked at last, by what the diff shows.
+ */
+export function rowsFor(lines: readonly Quoted[], drawn: readonly Drawn[]) {
+  const row = (line: Quoted | undefined) =>
+    line
+      ? drawn.findIndex(
+          (one) =>
+            one.n === line.n &&
+            (one.kind === 'del') === (line.kind === 'del') &&
+            one.text === line.text,
+        )
+      : -1
+  const from = row(lines[0])
+  const to = row(lines[lines.length - 1])
+  return from < 0 || to < from ? undefined : { from, to }
+}
 
 /**
  * The numbers a range of lines goes by: the new file's when it takes in a line that is still

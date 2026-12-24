@@ -251,7 +251,7 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     expect(session.answered).toEqual([])
     expect(h.events).toContainEqual({
       threadId: chat.id,
-      event: { type: 'approval.resolved', id: ask.id },
+      event: { type: 'approval.resolved', id: ask.id, resolvedAt: expect.any(Number) },
     })
     expect(h.orchestrator.computerUseStatus().controlling).toEqual([
       { threadId: chat.id, since: expect.any(Number) },
@@ -299,7 +299,7 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     // The question stays open, nothing ran, and the agent was told nothing.
     expect(h.events).not.toContainEqual({
       threadId: chat.id,
-      event: { type: 'approval.resolved', id: ask.id },
+      event: { type: 'approval.resolved', id: ask.id, resolvedAt: expect.any(Number) },
     })
     expect(h.driver.screenshot).not.toHaveBeenCalled()
     expect(session.answered).toEqual([])
@@ -870,6 +870,43 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     expect(h.driver.click).toHaveBeenCalledTimes(1)
   })
 
+  it('goes on while an agent checks an earlier turn of the chat, and after it', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const chat = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+    const session = h.sessions[0]!
+    const options = h.started[0]!
+    const started = (one: FakeSession, threadId: string, id: string) =>
+      one.emit({
+        type: 'turn.started',
+        turn: { id, threadId, status: 'running', createdAt: Date.now() },
+      })
+    await h.orchestrator.submitTurn(chat.id, 'Make it 2', [], {}, undefined, 'desktop')
+    started(session, chat.id, 'turn-1')
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
+    await shot
+    const diff = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-1\n+2\n'
+    session.emit({ type: 'diff.updated', turnId: 'turn-1', diff })
+    session.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    // Its first row names no chat: the checking agent has not started yet.
+    const itemId = h.orchestrator.checkTurn(chat.id, { turnId: 'turn-1', provider: 'codex' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    const checker = h.sessions[1]!
+    started(checker, h.store.subagents.get(itemId)!.threadId!, 'turn-1')
+    await h.orchestrator.submitTurn(chat.id, 'Now try it', [], {}, undefined, 'desktop')
+    started(session, chat.id, 'turn-2')
+    const click = () => tool(options, 'computer_click', { x: 1, y: 1 })
+    expect((await click()).isError).toBeUndefined()
+
+    checker.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    expect(h.store.subagents.get(itemId)?.state).toBe('completed')
+    expect((await click()).isError).toBeUndefined()
+    expect(h.driver.click).toHaveBeenCalledTimes(2)
+  })
+
   it('gives a side chat no agent tools, so no computer use', async () => {
     const h = harness()
     h.orchestrator.setComputerUseEnabled(true)
@@ -979,7 +1016,7 @@ describe('a provider that ends without ending its turn', { timeout: 30_000 }, ()
     expect((await shot).isError).toBe(true)
     expect(h.events).toContainEqual({
       threadId: chat.id,
-      event: { type: 'approval.resolved', id: ask.id },
+      event: { type: 'approval.resolved', id: ask.id, resolvedAt: expect.any(Number) },
     })
     expect(h.driver.screenshot).not.toHaveBeenCalled()
   })

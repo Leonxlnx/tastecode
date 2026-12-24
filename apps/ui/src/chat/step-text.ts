@@ -21,7 +21,34 @@ export function firstWords(text: string, most: number): string {
   return `${(space > most / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:|&]+$/, '')}…`
 }
 
-/** The row's words after the verb: a file's name, a command's first words, a short query. */
+/** What a row takes at most: its column's width ends it before that (chat.css). */
+const ROW_MOST = 160
+/** A command longer than this has its paths by their ends. */
+const PATHS_FROM = 64
+
+/** The paths of a command by their first folder and their file, as its end says the most:
+    "apps/…/items.test.tsx". An address keeps every part of it. */
+export function shortPaths(command: string): string {
+  return command.replace(/[^\s"'=]+/g, (word) => {
+    if (word.includes('://')) return word
+    const parts = word.split(/[\\/]/)
+    if (parts.length < 4 || parts.slice(1).some((part) => !part)) return word
+    const mark = word.includes('/') ? '/' : '\\'
+    // A path from the disk's root names the disk and the first folder.
+    const first = parts[0] === '' || parts[0]!.endsWith(':') ? parts.slice(0, 2) : parts.slice(0, 1)
+    return [...first, '…', parts.at(-1)].join(mark)
+  })
+}
+
+/** A row's words after its verb: they have the whole column, whose width cuts them. */
+export function rowDetail(tool: string, detail: string, file?: string): string {
+  if (file && (tool === 'read' || tool === 'edit')) return shortDetail(tool, detail, file)
+  const line = firstWords(detail, ROW_MOST)
+  return tool === 'run' && line.length > PATHS_FROM ? shortPaths(line) : line
+}
+
+/** The words after the verb where there is little room: a file's name, a command's first words, a
+    short query. */
 export function shortDetail(tool: string, detail: string, file?: string): string {
   if (file && (tool === 'read' || tool === 'edit')) return file.split(/[\\/]/).pop() || file
   return firstWords(detail, tool === 'run' ? COMMAND_SHORT : DETAIL_SHORT)

@@ -21,6 +21,17 @@ export type ReviewFile = {
   decision?: ReviewDecision
 }
 
+/**
+ * What you have looked at of one changed file: `id` names its content now. `again`: looked at,
+ * and changed since; `since`: what is new since then can be asked for.
+ */
+export type SeenFile = {
+  path: string
+  id: string
+  state: 'new' | 'seen' | 'again'
+  since?: boolean
+}
+
 export type ReviewClientMessage =
   /** The chat's changes with what was decided on them: answered with `chat.review`. */
   | { type: 'chat.diff'; id: string; chat: string }
@@ -37,8 +48,27 @@ export type ReviewClientMessage =
   | { type: 'chat.reviewFile'; id: string; chat: string; path: string; decision: ReviewDecision }
   /** Puts back what an undo took out, with the `undo` it answered: `chat.reviewed`. */
   | { type: 'chat.undoReview'; id: string; chat: string; undo: string }
+  /** What you have looked at of these changed files: `chat.seenFiles`. */
+  | { type: 'chat.seen'; id: string; chat: string; paths: string[] }
+  /** You looked at these (`seen`: the content you saw), or want them as new again:
+      `chat.seenFiles`, with those files. `undo`, as a mark answered it, puts back what that mark
+      replaced instead; `unseen` counts where it can't any more. */
+  | {
+      type: 'chat.markSeen'
+      id: string
+      chat: string
+      seen: { path: string; id: string }[]
+      unseen: string[]
+      undo?: string
+    }
+  /** What is new in a file since you looked at it: `chat.sincePatch`. */
+  | { type: 'chat.since'; id: string; chat: string; path: string }
 
 export type ReviewHostMessage =
+  /** The files asked about; none when that couldn't be told. `undo`: what takes a mark back. */
+  | { type: 'chat.seenFiles'; id: string; files?: SeenFile[]; undo?: string }
+  /** From the first `@@`; null when it couldn't be told. */
+  | { type: 'chat.sincePatch'; id: string; patch: string | null }
   /** The chat's changed files, or why they couldn't be read. */
   | { type: 'chat.review'; id: string; files?: ReviewFile[]; error?: string }
   /** Done, with the files as they now stand (`undo`: what puts an undo back), or why not;

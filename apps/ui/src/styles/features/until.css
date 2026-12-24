@@ -1,0 +1,12 @@
+/* ---------- Working until a command passes (chat/Until.tsx) ----------
+   The designer's goal card as it is. A command reads as one, and a long one stays short. */
+
+.yl-over__goal.f-until__command {
+  display: -webkit-box;
+  overflow: hidden;
+  font: 400 12.5px / 20px var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

@@ -18,9 +18,13 @@ vi.mock('../Composer', () => ({
 }))
 // One chat for the palette to offer.
 const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
+// The chats let go of because the server kept stopping, and those only read ahead.
+const left = vi.hoisted(() => ({ chat: vi.fn(), ahead: vi.fn() }))
 vi.mock('../chat/store', async (original) => ({
   ...(await original<typeof import('../chat/store')>()),
   useChats: () => listed,
+  leaveCrashedChat: left.chat,
+  leaveChatsAhead: left.ahead,
 }))
 // The folder picker: whether a folder was chosen in it.
 const folder = vi.hoisted(() => ({ chosen: false, asked: 0 }))
@@ -508,6 +512,8 @@ describe('the server stopping twice with the window up', () => {
   })
   afterEach(() => {
     delete shell.harness
+    left.chat.mockClear()
+    left.ahead.mockClear()
   })
   const box = () => host.querySelector<HTMLTextAreaElement>('.yl-page[data-on] .yl-chat__field')!
   const notice = () => host.querySelector('.stub-line')!.textContent
@@ -522,6 +528,18 @@ describe('the server stopping twice with the window up', () => {
     expect(box().value).toBe('half a message')
     expect(labels()).toEqual(['New chat'])
     expect(notice()).toBe('')
+    // One the pointer had rested on may be the cause: those go whatever is in front.
+    expect(left.ahead).toHaveBeenCalledTimes(1)
+    expect(left.chat).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the chat a start leaves out, so that the pointer does not read it', async () => {
+    localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:c1' }], on: 0 }))
+    shell.harness = { crashedRepeatedly: true }
+    await start()
+    expect(onLabel()).toBe('New chat')
+    expect(left.chat.mock.calls).toEqual([['c1']])
+    expect(notice()).toContain('It’s still in the list.')
   })
 
   it('puts New chat in front of the chat that was up, whose tab stays, and says so', async () => {

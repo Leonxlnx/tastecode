@@ -9,7 +9,7 @@
  * (accountRoom.ts), the menu first offers to carry it on there, as the same agent.
  */
 import { useRef, useState } from 'react'
-import type { ChatInfo, ChatItem, ChatPart, ChatSummary } from '@yolren/contracts'
+import type { ChatInfo, ChatItem, ChatSummary } from '@yolren/contracts'
 import { logoFor, nameOf, useAgents } from '../agents'
 import { ChoiceMenu, type Choice } from '../ChoiceMenu'
 import { ForkIcon } from '../icons'
@@ -19,19 +19,19 @@ import { sameSource } from '../engine/core/sources'
 import { tierFor } from '../features/agentset/fast'
 import { runnableMode } from './outgoing'
 import { roomElsewhere } from './accountRoom'
+import { asSent, type Said } from './again'
 import { sendMessage } from './store'
 import '../styles/features/agentset.css'
 
-/** Your last message's words, if the chat's last turn failed after it. */
-function failedAsk(items: ChatItem[]): ChatPart[] | null {
+/** Your last message, if the chat's last turn failed after it. */
+function failedAsk(items: ChatItem[]): Said | null {
   const turn = items.findLastIndex((item) => item.kind === 'turn')
   const said = items.findLastIndex((item) => item.kind === 'user')
   const last = items[turn]
   if (last?.kind !== 'turn' || last.state !== 'failed' || said < 0 || said > turn) return null
   const user = items[said]
   if (user?.kind !== 'user') return null
-  const text = user.parts.map((part) => ('text' in part ? part.text : '')).join('')
-  return text.trim() ? [{ text }] : null
+  return user.parts.some((part) => !('text' in part) || part.text.trim()) ? user : null
 }
 
 /** The menu's choice for the same agent on another account (agent ids never start so). */
@@ -52,11 +52,11 @@ export function ContinueRow({
   const { agents, known } = useAgents()
   const [open, setOpen] = useState<{ fromKeys: boolean } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const parts = failedAsk(items)
+  const said = failedAsk(items)
   const others = chat ? usable(agents, known).filter((one) => !sameSource(one.id, chat.agent)) : []
   // The same agent on another of your accounts, where the readings say this one is full.
   const room = chat && info ? roomElsewhere(agents, chat.agent, info.account) : undefined
-  const shown = !!chat && chat.state === 'failed' && !!parts && (others.length > 0 || !!room)
+  const shown = !!chat && chat.state === 'failed' && !!said && (others.length > 0 || !!room)
 
   // The model it carries on with: the chat's own, by the name its agent gives it.
   const ownModel = room?.agent.models?.find((one) => one.id === info?.setup.model)?.name
@@ -83,11 +83,11 @@ export function ContinueRow({
   )
 
   /** Carries the chat on as the agent's other account, with the setup it has. */
-  const goOn = () => {
-    if (!chat || !parts || !room || !info) return
+  const goOn = async () => {
+    if (!chat || !said || !room || !info) return
     const made = sendMessage(
       null,
-      parts,
+      await asSent(chat.id, [said]),
       { ...info.setup, agent: room.agent.id },
       chat.cwd,
       undefined,
@@ -100,14 +100,14 @@ export function ContinueRow({
     onOpen(made)
   }
 
-  const go = (agent: string) => {
+  const go = async (agent: string) => {
     if (agent === ACCOUNT_CHOICE) return goOn()
     const provider = others.find((one) => one.id === agent)
     const model = provider?.models.find((one) => one.default) ?? provider?.models[0]
-    if (!chat || !parts || !provider || !model) return
+    if (!chat || !said || !provider || !model) return
     const made = sendMessage(
       null,
-      parts,
+      await asSent(chat.id, [said]),
       {
         agent: provider.id,
         model: model.model,
@@ -161,7 +161,7 @@ export function ContinueRow({
         twoLine
         onPick={(id) => {
           setOpen(null)
-          go(id)
+          void go(id)
         }}
         onClose={(returnFocus) => {
           setOpen(null)

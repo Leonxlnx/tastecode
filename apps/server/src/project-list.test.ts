@@ -109,6 +109,20 @@ describe('projects.list projector', () => {
     ])
   })
 
+  it('sends what a chat’s agent said last, and nothing for one that said nothing', () => {
+    const project = createProjectListProjector()
+    const spoken = threads.map((thread) =>
+      thread.id === 'a' ? { ...thread, lastSaid: 'All tests pass.' } : thread,
+    )
+    const result = project(projects, spoken, new Set(), {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+    })
+    expect(result.projects[0]?.sessions[0]?.lastSaid).toBe('All tests pass.')
+    expect(result.projects[1]?.sessions[0]).not.toHaveProperty('lastSaid')
+  })
+
   it('omits renderer defaults but keeps non-default sidebar state', () => {
     const project = createProjectListProjector()
     const result = project(projects, threads, new Set(), {
@@ -176,6 +190,36 @@ describe('projects.list projector', () => {
     expect(next.projects[0]?.sessions[0]).toMatchObject({ status: 'working', running: true })
     expect(next.projects[0]?.sessions[0]?.stopped).toBeUndefined()
     expect(next.projects[1]?.sessions[0]?.stopped).toBeUndefined()
+  })
+
+  it('tells what a chat goes on with, what of it was lost and who writes beside it, and keeps it current', () => {
+    const project = createProjectListProjector()
+    let revision = 0
+    let state: Partial<ProjectListState> = {}
+    const row = () =>
+      project(projects, threads, new Set(), {
+        isTurnRunning: () => false,
+        inboxStatus: () => 'idle',
+        ...state,
+        revision: () => revision,
+        changesSince: () => ['a'],
+      }).projects.flatMap(({ sessions }) => sessions)
+    const [plain] = row()
+    expect(plain).not.toHaveProperty('background')
+    const background = { agents: 1, commands: 0, since: 5 }
+    const lostBackground = { count: 1, names: ['pnpm test'] }
+    revision += 1
+    state = {
+      background: (id) => (id === 'a' ? background : undefined),
+      lostBackground: (id) => (id === 'a' ? lostBackground : undefined),
+      writingBeside: (id) => (id === 'a' ? ['b'] : undefined),
+    }
+    const [told, other] = row()
+    expect(told).toMatchObject({ id: 'a', background, lostBackground, writingBeside: ['b'] })
+    expect(other).not.toHaveProperty('background')
+    revision += 1
+    state = {}
+    expect(row()[0]).toEqual(plain)
   })
 
   it('leaves out closed chats unless they still own a checkout', () => {

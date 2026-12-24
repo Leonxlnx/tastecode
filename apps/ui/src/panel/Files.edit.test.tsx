@@ -356,6 +356,54 @@ describe('text typed in a file and not saved', () => {
     expect(disk.get(file)?.text).toBe('one\r\ntwo')
   })
 
+  it('is not asked about any more after Escape, and its tab does not close later', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    let closed = 0
+    await act(async () => expect(askToClose('t1 files', () => closed++)).toBe(true))
+    await settle()
+    expect(question()).toContain('Save changes?')
+    const escape = async (target: Element) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await act(async () => target.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+    // One meant for something outside the panel is left to that.
+    const outside = document.createElement('input')
+    document.body.append(outside)
+    outside.focus()
+    expect(await escape(outside)).toBe(false)
+    outside.remove()
+    expect(question()).toContain('Save changes?')
+    editor().focus()
+    expect(await escape(editor().contentDOM)).toBe(true)
+    expect(question()).toBe('')
+    expect(words()).toBe('one\ntwo')
+    expect(edited()).toBe(true)
+    await press(button('Save'))
+    expect(disk.get(file)?.text).toBe('one\r\ntwo')
+    expect(closed).toBe(0)
+    expect(place.querySelector('.cm-editor')).not.toBeNull()
+  })
+
+  it('is not asked about any more once the typing goes on', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    let closed = 0
+    await act(async () => expect(askToClose('t1 files', () => closed++)).toBe(true))
+    await settle()
+    await type(' three')
+    expect(question()).toBe('')
+    expect(edited()).toBe(true)
+    // Asked again, and answered: it closes.
+    await act(async () => expect(askToClose('t1 files', () => closed++)).toBe(true))
+    await settle()
+    await press(button('Discard'))
+    expect(closed).toBe(1)
+  })
+
   it('stays to be saved when the file is gone', async () => {
     await draw()
     await openFile(file)

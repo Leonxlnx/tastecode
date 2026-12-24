@@ -44,6 +44,18 @@ export class CheckoutAccess {
     return this.#coWriters.get(owner) ?? new Set()
   }
 
+  /** The other writers in this owner's checkout now; none once its own turn is over. */
+  writersBeside(owner: string): string[] {
+    for (const owners of this.#writers.values())
+      if (owners.has(owner)) return [...owners].filter((other) => other !== owner)
+    return []
+  }
+
+  isWriting(owner: string): boolean {
+    for (const owners of this.#writers.values()) if (owners.has(owner)) return true
+    return false
+  }
+
   /** Transfer an in-flight start's guard to the process that still must stop. */
   retainStopping(directory: string, owner: string): void {
     const root = canonicalCheckoutRoot(directory)

@@ -1,0 +1,391 @@
+// @vitest-environment happy-dom
+// The working line of a turn under way: where it stands and what it says.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ChatInfo, ChatItem } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+
+vi.mock('../host', async (original) => ({
+  ...(await original<typeof import('../host')>()),
+  host: {
+    available: true,
+    engine: false,
+    demo: false,
+    send: () => {},
+    on: (listener: (message: unknown) => void) => {
+      heard.add(listener)
+      return () => heard.delete(listener)
+    },
+  },
+}))
+vi.mock('../Composer', () => ({ Composer: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
+/** Whether the reader has scrolled up from the end into what is asked about (follow.ts). */
+const view = vi.hoisted(() => ({ reading: false }))
+vi.mock('./follow', async (original) => ({
+  ...(await original<typeof import('./follow')>()),
+  readFrom: () => view.reading,
+}))
+
+const { ChatView } = await import('./ChatView')
+const { ChatMirror } = await import('../engine/chat/mirror')
+
+const tell = (message: unknown) => act(() => heard.forEach((listener) => listener(message)))
+const state = (now: string) =>
+  tell({
+    type: 'chat.list',
+    chats: [
+      {
+        id: 'c1',
+        title: 'A chat',
+        cwd: '',
+        agent: 'codex',
+        created: 0,
+        updated: 0,
+        state: now,
+        unread: false,
+      },
+    ],
+  })
+const history = (items: ChatItem[], info: Partial<ChatInfo> = {}) =>
+  tell({ type: 'chat.history', chat: 'c1', items, info: { setup: {}, tasks: [], ...info } })
+const event = (...events: unknown[]) => tell({ type: 'chat.events', chat: 'c1', events })
+
+const asked = (id: string, text: string): ChatItem => ({
+  id,
+  kind: 'user',
+  at: 0,
+  parts: [{ text }],
+})
+const said = (id: string, text: string, live = false): ChatItem => ({
+  id,
+  kind: 'text',
+  text,
+  ...(live ? { live } : {}),
+})
+const step = (id: string, over: Partial<Extract<ChatItem, { kind: 'tool' }>> = {}): ChatItem => ({
+  id,
+  kind: 'tool',
+  tool: 'read',
+  name: 'Read',
+  title: 'Read',
+  detail: `${id}.ts`,
+  state: 'done',
+  ...over,
+})
+const ended = (id = 'turn:t1'): ChatItem => ({
+  id,
+  kind: 'turn',
+  state: 'done',
+  ms: 5000,
+  files: [],
+})
+
+let root: Root | null = null
+let page: HTMLDivElement
+beforeEach(async () => {
+  Element.prototype.animate ??= (() => ({
+    cancel() {},
+    finish() {},
+    onfinish: null,
+  })) as unknown as Element['animate']
+  page = document.createElement('div')
+  document.body.append(page)
+  root = createRoot(page)
+  await state('running')
+})
+afterEach(async () => {
+  await act(() => root?.unmount())
+  root = null
+  page.remove()
+  view.reading = false
+})
+
+const draw = () =>
+  act(() =>
+    root!.render(
+      <ChatView
+        id="c1"
+        onInfo={() => {}}
+        onChanges={() => {}}
+        onNew={() => {}}
+        onFork={() => {}}
+      />,
+    ),
+  )
+/** The newest turn's rows, in order: an item's id, or what the row is. */
+const rows = () => {
+  const turn = [...page.querySelectorAll('[data-turn]')].at(-1)!
+  return [...turn.children].map((el) =>
+    el.classList.contains('yl-thread__now')
+      ? 'line'
+      : el.classList.contains('yl-work')
+        ? 'work'
+        : el.classList.contains('yl-steps')
+          ? 'steps'
+          : (el.getAttribute('data-item') ?? 'turn'),
+  )
+}
+
+describe('where the working line stands', () => {
+  it('is under your message, and under the reply to it once work follows', async () => {
+    await history([asked('u1', 'Fix it')])
+    await draw()
+    expect(rows()).toEqual(['u1', 'line'])
+    await event({ item: said('x1', 'On it', true) })
+    expect(rows()).toEqual(['u1', 'line', 'x1'])
+    const reply = page.querySelector('[data-item="x1"]')
+    await event({ item: said('x1', 'On it.') }, { item: step('t1', { state: 'running' }) })
+    expect(rows()).toEqual(['u1', 'x1', 'line', 'steps'])
+    // The reply is the same row still: nothing of it is drawn anew.
+    expect(page.querySelector('[data-item="x1"]')).toBe(reply)
+    // "Worked for" takes the line's place when the turn ends.
+    await event({ item: said('x2', 'Fixed.') }, { item: ended() })
+    await state('idle')
+    expect(rows()).toEqual(['u1', 'x1', 'work', 'x2', 'turn'])
+    expect(page.querySelector('[data-item="x1"]')).toBe(reply)
+  })
+
+  it('says how many steps the turn has taken', async () => {
+    const steps = () => page.querySelector('.yl-now__steps')?.textContent
+    await history([asked('u0', 'Before'), step('t0'), ended('turn:t0'), asked('u1', 'Fix it')])
+    await draw()
+    expect(steps()).toBeUndefined()
+    await event({ item: step('t1', { state: 'running' }) })
+    expect(steps()).toBe('· 1 step')
+    await event({ item: said('x1', 'Now the tests.') }, { item: step('t2') })
+    // A helper's own steps are the helper's.
+    await event({ item: step('t3', { parent: 't2' }) })
+    expect(steps()).toBe('· 2 steps')
+  })
+
+  it('holds the words of a step for a moment, so quick steps do not flicker', async () => {
+    vi.useFakeTimers()
+    try {
+      const doing = () => page.querySelector('.yl-now__doing')?.textContent
+      const now = (words: string) => event({ info: { doing: words } })
+      const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+      await history([asked('u1', 'Fix it'), step('t1')])
+      await draw()
+      expect(doing()).toContain('Thinking')
+      await now('Reading a.ts')
+      expect(doing()).toBe('Reading a.ts')
+      await pass(300)
+      // Between two steps nothing runs for a moment.
+      await now('')
+      await now('Reading b.ts')
+      expect(doing()).toBe('Reading a.ts')
+      await now('Reading c.ts')
+      await pass(700)
+      expect(doing()).toBe('Reading c.ts')
+      await now('')
+      await pass(700)
+      expect(doing()).toBe('Reading c.ts')
+      await pass(300)
+      expect(doing()).toContain('Thinking')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('folds what is older than the newest two stretches into one line that opens', async () => {
+    vi.useFakeTimers()
+    try {
+      const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      const inSight = () =>
+        [...page.querySelectorAll('.yl-say')]
+          .filter((el) => !el.closest('.yl-acc:not([data-open])'))
+          .map((el) => el.getAttribute('data-item'))
+      const head = () => page.querySelector<HTMLElement>('.yl-work__head')
+      await history([
+        asked('u1', 'Fix it'),
+        said('x0', 'On it.'),
+        step('t1'),
+        said('x1', 'The rows.'),
+        step('t2'),
+        said('x2', 'The headers.'),
+        step('t3'),
+      ])
+      await draw()
+      expect(head()).toBeNull()
+      await event({ item: said('x3', 'The foot', true) })
+      // Folds up in front of the reader: still there for a moment, then gone.
+      await pass(20)
+      expect(head()?.textContent).toBe('Earlier work · 2 steps')
+      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      await pass(500)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3'])
+      expect(rows()).toEqual(['u1', 'x0', 'line', 'work', 'x2', 'steps', 'x3'])
+      expect(page.querySelector('.yl-now__steps')?.textContent).toBe('· 3 steps')
+      await act(() => head()!.click())
+      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+      await act(() => head()!.click())
+      // It ends well: "Worked for" opens to all of it.
+      await event({ item: said('x3', 'The footer.') }, { item: ended() })
+      await state('idle')
+      await pass(1000)
+      expect(rows()).toEqual(['u1', 'x0', 'work', 'x3', 'turn'])
+      expect(inSight()).toEqual(['x0', 'x3'])
+      await act(() => head()!.click())
+      expect(inSight()).toEqual(['x0', 'x1', 'x2', 'x3'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe('while you read further up as the turn ends', () => {
+    const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+    const inSight = () =>
+      [...page.querySelectorAll('.yl-say')]
+        .filter((el) => !el.closest('.yl-acc:not([data-open])'))
+        .map((el) => el.getAttribute('data-item'))
+    const heads = () => [...page.querySelectorAll<HTMLElement>('.yl-work__head')]
+    /** A turn of `count` stretches so far, each a text and a step. */
+    const stretches = (from: number, count: number) =>
+      Array.from({ length: count }, (_, n) => [
+        said(`x${from + n}`, `Part ${from + n}.`),
+        step(`t${from + n}`),
+      ]).flat()
+    // A turn's work folds up once: each case ends a turn of its own.
+    let turns = 0
+    const ends = async (last: string) => {
+      await event({ item: said(last, 'Done.') }, { item: ended(`turn:read${++turns}`) })
+      await state('idle')
+    }
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    it('keeps every row you had, until the view is back at the end', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 3)])
+      await draw()
+      view.reading = true
+      await event(...stretches(3, 2).map((item) => ({ item })))
+      await pass(2000)
+      const had = ['x0', 'x1', 'x2', 'x3', 'x4']
+      expect(inSight()).toEqual(had)
+      await ends('x5')
+      expect(inSight()).toEqual([...had, 'x5'])
+      await pass(2000)
+      expect(inSight()).toEqual([...had, 'x5'])
+      // The next turn begins (from the phone, say) and you still read here.
+      await state('running')
+      await event({ item: asked('u2', 'And the rest') }, { item: said('y0', 'On it.') })
+      await pass(2000)
+      expect(inSight()).toEqual([...had, 'x5', 'y0'])
+      view.reading = false
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x5', 'y0'])
+    })
+
+    it('leaves away what had folded by then', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
+      await draw()
+      await pass(500)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3'])
+      view.reading = true
+      await event(...stretches(4, 2).map((item) => ({ item })))
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3', 'x4', 'x5'])
+      await ends('x6')
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3', 'x4', 'x5', 'x6'])
+      view.reading = false
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x6'])
+    })
+
+    it('keeps the earlier work you had opened', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
+      await draw()
+      await pass(500)
+      expect(heads()[0]!.textContent).toBe('Earlier work · 2 steps')
+      await act(() => heads()[0]!.click())
+      const had = ['x0', 'x1', 'x2', 'x3']
+      expect(inSight()).toEqual(had)
+      view.reading = true
+      await ends('x4')
+      expect(heads()[0]!.textContent).toBe('Worked for 5s · 4 steps')
+      expect(inSight()).toEqual([...had, 'x4'])
+      await pass(2000)
+      expect(inSight()).toEqual([...had, 'x4'])
+      view.reading = false
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x4'])
+    })
+  })
+
+  it('calls out a command past its time limit once it prints nothing either', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const stuck = () => page.querySelector('.yl-now__stuck')?.textContent
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+      const run = (output: string) => ({
+        item: step('t1', { tool: 'run', state: 'running', at: 1_000_000, output }),
+      })
+      await history([asked('u1', 'Check it'), run('one').item], {
+        doing: 'Running npm test',
+        overdue: 1_090_000,
+      })
+      await draw()
+      await wait(80_000)
+      // Quiet for longer than a minute, but it still has time.
+      expect(stuck()).toBeUndefined()
+      await event(run('one two'))
+      await wait(50_000)
+      expect(stuck()).toBeUndefined()
+      await wait(11_000)
+      expect(stuck()).toBe('Not answering')
+      await event(run('one two three'))
+      expect(stuck()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // What a row shows of these stays as long as it was, or the same.
+  it.each([
+    ['rewrites its line', '', (n: number) => `\rDownloading ${1000 + n} of 9999`],
+    ['writes the same again', '', () => '\rStill waiting'],
+    ['adds lines as wide as the last', 'ok 1000 passed\n'.repeat(4000), () => 'ok 1000 passed\n'],
+  ])('leaves a command alone that %s', async (_, printed, more) => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const stuck = () => page.querySelector('.yl-now__stuck')?.textContent
+      const chat = new ChatMirror({
+        cwd: '',
+        setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+      })
+      const createdAt = 1_000_000
+      chat.apply({
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'c1', status: 'running', createdAt },
+      })
+      const item = { id: 'r1', turnId: 't1', type: 'command' as const, status: 'started' as const }
+      chat.apply({
+        type: 'item.started',
+        item: { ...item, command: 'npm run get', text: printed, createdAt },
+      })
+      const { items, info } = chat.history()
+      await history([asked('u1', 'Get it'), ...items], info)
+      chat.drain()
+      await draw()
+      for (let n = 0; n < 36; n++) {
+        await act(async () => void vi.advanceTimersByTime(20_000))
+        expect(stuck()).toBeUndefined()
+        chat.delta('r1', 't1', more(n))
+        await event(...chat.drain().events)
+      }
+      // Twelve minutes in, it goes quiet.
+      await act(async () => void vi.advanceTimersByTime(61_000))
+      expect(stuck()).toBe('Not answering')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

@@ -15,6 +15,15 @@ export type UpdateClient = Pick<
   dispose?: () => void | Promise<void>
   /** Why the downloaded update cannot be installed after all, or undefined while it can. */
   installProblem?: () => string | undefined
+  /**
+   * For a client whose ready update stays installable while a newer one is fetched. Without it
+   * the search for updates ends with the first one that is ready.
+   */
+  besideReady?: {
+    newer: (version: string, than: string) => boolean
+    /** Stops fetching the newer one. One already being put in the ready one's place goes on. */
+    cancel: () => void
+  }
 }
 
 export type AppUpdateState = {
@@ -104,6 +113,10 @@ export function createAppUpdateController(
   let quiet = false
   let settled = state
   let lastCheckAt = 0
+  // A newer update sought or fetched while an older one is ready. The state stays `ready` with
+  // the older one until the newer one is whole: someone who leaves the app open over several
+  // releases gets the last of them with one restart.
+  let beside: { version?: string; installsOnQuit: boolean; cancelled: boolean } | undefined
   const mayInstallOnQuit = (info: UpdateInfo) => {
     // An installer that just failed is not started again unseen; Update still does.
     if (info.version === options.failedInstall) return false
@@ -136,14 +149,26 @@ export function createAppUpdateController(
     currentVersion: options.currentVersion,
     version: info.version,
   })
-  const fail = (cause: unknown) => {
-    if (failedAttempt === attempt) return
-    failedAttempt = attempt
+  const retryLater = (cause: unknown) => {
     failures += 1
     options.onError?.(cause)
     const backoff = RETRY_DELAYS[failures - 1] ?? CHECK_INTERVAL
     const deferred = retryAt(cause)
     reschedule(deferred === undefined ? backoff : Math.max(backoff, deferred - Date.now()))
+  }
+  const fail = (cause: unknown) => {
+    if (failedAttempt === attempt) return
+    failedAttempt = attempt
+    if (beside) {
+      const { cancelled } = beside
+      beside = undefined
+      if (!cancelled) retryLater(cause)
+      // The ready one is as good as before, unless the newer one had begun to take its place.
+      if (updater?.installProblem?.() !== undefined)
+        publish({ status: 'idle', currentVersion: options.currentVersion })
+      return
+    }
+    retryLater(cause)
     // An offline launch or a GitHub outage is not the user's problem until they
     // ask. A failed install of a ready update always is.
     if (quiet && state.status !== 'ready') {
@@ -160,6 +185,14 @@ export function createAppUpdateController(
     failures = 0
     publish(next)
   }
+  /** The ready update may be installed next: no newer one is fetched any more. One that is being
+      put in its place by now goes on, and whichever is there as the installer starts is installed.
+      Where the ready one is gone, the newer one is what is left to wait for. */
+  const holdReady = () => {
+    if (!beside || beside.cancelled || updater?.installProblem?.() !== undefined) return
+    beside.cancelled = true
+    updater?.besideReady?.cancel()
+  }
 
   const configureUpdater = (client: UpdateClient): UpdateClient => {
     if (updaterConfigured) return client
@@ -172,16 +205,37 @@ export function createAppUpdateController(
     client.autoInstallOnAppQuit = options.installOnQuit !== false && !quitWithAgents
     client.allowPrerelease = true
     client.allowDowngrade = false
-    client.on('checking-for-update', () =>
-      publish({ status: 'checking', currentVersion: options.currentVersion }),
-    )
-    client.on('update-not-available', (info) => succeed(versioned('current', info)))
+    client.on('checking-for-update', () => {
+      if (!beside) publish({ status: 'checking', currentVersion: options.currentVersion })
+    })
+    client.on('update-not-available', (info) => {
+      if (!beside) return succeed(versioned('current', info))
+      beside = undefined
+      failures = 0
+    })
     client.on('update-available', (info) => {
+      if (beside) {
+        const newer = client.besideReady?.newer(
+          info.version,
+          state.version ?? options.currentVersion,
+        )
+        // Called off while it asked: this search is over, and the next one may find it again.
+        if (!newer || beside.cancelled) {
+          beside = undefined
+          failures = 0
+          return
+        }
+        beside.version = info.version
+        beside.installsOnQuit = mayInstallOnQuit(info)
+        void client.downloadUpdate().catch(fail)
+        return
+      }
       client.autoInstallOnAppQuit = mayInstallOnQuit(info) && !quitWithAgents
       publish(versioned('downloading', info))
       void client.downloadUpdate().catch(fail)
     })
     client.on('download-progress', (progress) => {
+      if (beside) return
       // After the last byte, verification and the hand-over to the native
       // updater take a while, and electron-updater reports its local copy as a
       // second download from 0 percent. Neither is the user's download.
@@ -201,12 +255,16 @@ export function createAppUpdateController(
             },
       )
     })
-    client.on('update-downloaded', (info) =>
+    client.on('update-downloaded', (info) => {
+      if (beside) {
+        client.autoInstallOnAppQuit = beside.installsOnQuit && !quitWithAgents
+        beside = undefined
+      }
       succeed({
         ...versioned('ready', info),
         ...(info.version === options.failedInstall ? { installFailed: true } : {}),
-      }),
-    )
+      })
+    })
     client.on('error', fail)
     return client
   }
@@ -230,7 +288,12 @@ export function createAppUpdateController(
     // A person who joins a background attempt is now waiting on its outcome.
     if (origin === 'user') quiet = false
     if (checking) return checking
-    if (['downloading', 'preparing', 'ready'].includes(state.status)) return Promise.resolve(state)
+    if (['downloading', 'preparing'].includes(state.status)) return Promise.resolve(state)
+    if (state.status === 'ready') {
+      if (origin === 'user' || beside || quitPrepared || !updater?.besideReady)
+        return Promise.resolve(state)
+      beside = { installsOnQuit: false, cancelled: false }
+    }
     attempt += 1
     quiet = origin === 'background'
     settled = state
@@ -260,7 +323,20 @@ export function createAppUpdateController(
     installable: (): boolean => {
       if (state.status !== 'ready' || !updater) return false
       const problem = updater.installProblem?.()
-      if (problem === undefined) return true
+      if (problem === undefined) {
+        holdReady()
+        return true
+      }
+      attempt += beside ? 0 : 1
+      if (beside?.version) {
+        // The newer one comes in its place: from here on it is the update being fetched.
+        updater.autoInstallOnAppQuit = beside.installsOnQuit && !quitWithAgents
+        const { version } = beside
+        beside = undefined
+        quiet = false
+        publish({ status: 'downloading', currentVersion: options.currentVersion, version })
+        return false
+      }
       fail(new Error(problem))
       return false
     },
@@ -274,6 +350,9 @@ export function createAppUpdateController(
     install: (): boolean => {
       if (state.status !== 'ready' || !updater) return false
       if (state.version) options.onInstall?.(state.version)
+      // What fails from here on is this install, not the search for a newer one.
+      beside = undefined
+      attempt += 1
       try {
         updater.quitAndInstall(true, true)
       } catch (cause) {
@@ -283,7 +362,9 @@ export function createAppUpdateController(
     },
     /** The version a quit from here installs by itself, or undefined. */
     installsOnQuit: (): string | undefined =>
-      state.status === 'ready' && updater?.autoInstallOnAppQuit === true
+      state.status === 'ready' &&
+      updater?.autoInstallOnAppQuit === true &&
+      updater.installProblem?.() === undefined
         ? state.version
         : undefined,
     /**
@@ -307,6 +388,7 @@ export function createAppUpdateController(
     prepareForQuit: (agentsRunning: boolean) => {
       if (quitPrepared) return
       quitPrepared = true
+      holdReady()
       if (!agentsRunning) return
       if (options.systemHoldsReadyUpdate && state.status === 'ready') return
       quitWithAgents = true
@@ -332,6 +414,8 @@ export function createAppUpdateController(
       if (timer) clearTimeoutFn(timer)
       timer = undefined
       listeners.clear()
+      // One that is gone, or whose place a newer one was taking, is no installer to start.
+      if (updater?.installProblem?.() !== undefined) updater.autoInstallOnAppQuit = false
       return updater?.dispose?.()
     },
   }

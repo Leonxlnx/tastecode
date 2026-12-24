@@ -177,6 +177,15 @@ function blockToItem(
 
 type ToolInput = Record<string, unknown>
 
+/** What Claude Code gives a shell command that names no time of its own: its setting, or the
+    two minutes its Bash tool documents. */
+const SHELL_TIMEOUT_MS = 120_000
+
+function shellTimeout(named: unknown): number {
+  const ms = [named, process.env['BASH_DEFAULT_TIMEOUT_MS']].map(Number).find((one) => one > 0)
+  return ms ?? SHELL_TIMEOUT_MS
+}
+
 /**
  * What a tool_use block contributes to its item. Shell tools read as a
  * command, edit tools as a file change carrying the edit as a unified diff,
@@ -188,7 +197,7 @@ export function toolUseItemFields(
   name: string,
   input: ToolInput,
 ):
-  | { type: 'command'; command: string }
+  | { type: 'command'; command: string; timeoutMs?: number }
   | { type: 'file_change'; path: string; text?: string; linesAdded?: number; linesRemoved?: number }
   | { type: 'plan'; text: string }
   | { type: 'tool_call'; text: string } {
@@ -200,10 +209,11 @@ export function toolUseItemFields(
   if (SHELL_TOOLS.has(name)) {
     // Streamed, the call starts before its command arrives: no command yet, never the
     // tool's own name in its place (a row read "Run Bash" until the command came).
-    return {
-      type: 'command',
-      command: typeof input['command'] === 'string' ? input['command'] : '',
-    }
+    const command = input['command']
+    if (typeof command !== 'string') return { type: 'command', command: '' }
+    // One sent to the background answers at once and has no limit.
+    if (input['run_in_background'] === true) return { type: 'command', command }
+    return { type: 'command', command, timeoutMs: shellTimeout(input['timeout']) }
   }
   if (EDIT_TOOLS.has(name)) {
     const path = String(input['file_path'] ?? input['notebook_path'] ?? '')
@@ -245,6 +255,12 @@ export function shownResult(call: Item | undefined, output: string, failed?: boo
   return output
 }
 
+/** A failed command's result starts with its exit code ("Exit code 1", then what it printed). */
+export function exitCodeIn(output: string): number | undefined {
+  const code = /^Exit code (\d+)(?:\r?\n|$)/.exec(output)?.[1]
+  return code ? Number(code) : undefined
+}
+
 /** A tool call whose result arrived: same item, finished, output attached. */
 function completedCall(call: Item, rawOutput: string, failed: boolean | undefined): Item {
   const output = shownResult(call, rawOutput, failed)
@@ -252,7 +268,15 @@ function completedCall(call: Item, rawOutput: string, failed: boolean | undefine
   // plan turn refuses on purpose so the user decides: the plan stays as it was handed over.
   if (call.type === 'plan') return { ...call, status: 'completed' }
   const status = failed ? 'failed' : 'completed'
-  if (call.type === 'command') return { ...call, status, ...(output ? { text: output } : {}) }
+  if (call.type === 'command') {
+    const exitCode = failed ? exitCodeIn(output) : undefined
+    return {
+      ...call,
+      status,
+      ...(output ? { text: output } : {}),
+      ...(exitCode === undefined ? {} : { exitCode }),
+    }
+  }
   if (call.type === 'file_change') {
     // The edit itself is the diff already on the item; a success message adds
     // nothing, but an error explains why the file did not change.

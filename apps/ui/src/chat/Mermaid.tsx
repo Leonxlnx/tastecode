@@ -8,10 +8,11 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copyText } from '../clipboard'
-import { onLook, shownLook } from '../theme'
+import { paintKey } from '../features/themes/store'
+import { onLook } from '../theme'
 import { CodeBlock } from './CodeBlock'
 import { labelOf } from './highlight'
-import { drawDiagram, keptDiagram, shadesOf, type Inks } from './mermaid-engine'
+import { drawDiagram, keptDiagram, shadesOf, type Inks, type Paint } from './mermaid-engine'
 
 /** A colour token as a plain rgb()/rgba() Mermaid can compute with. */
 function resolve(
@@ -60,11 +61,12 @@ function inksAt(where: HTMLElement): Inks {
 type Drawn = SVGSVGElement | 'failed' | null
 
 export function MermaidBlock({ text, closed }: { text: string; closed: boolean }) {
-  const look = useSyncExternalStore(onLook, shownLook)
+  // The look and the theme it is drawn with: a diagram is drawn again when either changes.
+  const look = useSyncExternalStore(onLook, paintKey)
   const where = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   // A diagram drawn before (the chat opened again) is there at once.
-  const [drawn, setDrawn] = useState<{ look: string; text: string; svg: Drawn }>(() => ({
+  const [drawn, setDrawn] = useState<{ look: Paint; text: string; svg: Drawn }>(() => ({
     look,
     text,
     svg: closed ? (keptDiagram(look, text) ?? null) : null,

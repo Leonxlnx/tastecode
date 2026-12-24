@@ -442,7 +442,7 @@ function Feedback({ request }: { request: FeedbackRequest }) {
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 onClick={() => void send()}
               >
-                {sending && <RunningIcon kind="chase" />}
+                {sending && <RunningIcon />}
                 <SwapText text={verb} />
               </button>
             </>

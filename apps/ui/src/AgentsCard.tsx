@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import type { Agent, AgentId } from '@yolren/contracts'
+import type { Agent, AgentAccount, AgentId, AgentLimit } from '@yolren/contracts'
 import {
   accountOf,
   limitName,
   logoFor,
+  resets,
   shortNameOf,
   settled,
   tightest,
@@ -16,12 +17,27 @@ import { canRun } from './models'
 import { ProviderLogo } from './ProviderLogo'
 
 const SEEN_KEY = 'yolren.agents.seen'
+const NEAR_KEY = 'yolren.agents.near'
+/** Used this much, a limit is near: the share the figures in the menus change colour at. */
+const NEAR = 80
+const HOUR = 3_600_000
 
 function loadSeen() {
   try {
     return Number(localStorage.getItem(SEEN_KEY)) || 0
   } catch {
     return 0
+  }
+}
+
+/** The near limits you said OK to, by agent, account and limit, and when each starts over. */
+type Told = Record<string, number>
+
+function loadTold(): Told {
+  try {
+    return JSON.parse(localStorage.getItem(NEAR_KEY) ?? '{}') as Told
+  } catch {
+    return {}
   }
 }
 
@@ -32,6 +48,8 @@ type Words = {
   line: string
   action: { label: string; open: boolean }
   at?: number
+  /** What OK has been said to with it. */
+  told?: Told
 }
 
 /** How many agents the card names, and how many logos it shows, when there are more. */
@@ -49,7 +67,51 @@ const short = (agent: Agent, id: string) => {
   return account ? shortNameOf(agent, account) : 'another account'
 }
 
-function wordsFor(state: Agents, seen: number, now: number): Words | null {
+/** The limits every chat of the account counts against, and has nearly used up. */
+const nearLimits = (account: AgentAccount, now: number) =>
+  account.limits.filter(
+    (limit) =>
+      limit.kind !== 'model' &&
+      limit.percent >= NEAR &&
+      !(limit.resetsAt !== undefined && limit.resetsAt <= now),
+  )
+
+/**
+ * A word before an agent's limit ends a turn: once for each time the limit fills, and only
+ * while no other account of the agent has room to carry on in.
+ */
+function nearFor(agent: Agent, told: Told, now: number): Words | null {
+  const account = accountOf(agent)
+  if (!account?.signedIn || account.standing !== 'ready') return null
+  const near = nearLimits(account, now)
+  const keyOf = (limit: AgentLimit) => `${agent.id}/${account.id}/${limit.id}`
+  // The same limit after it started over early (a reset was spent) is a new one.
+  const known = (limit: AgentLimit) => {
+    const until = told[keyOf(limit)]
+    return until !== undefined && now < until && (limit.resetsAt ?? 0) < until + HOUR
+  }
+  const limit = tightest({ ...account, limits: near.filter((one) => !known(one)) })
+  if (!limit) return null
+  const roomy = agent.accounts.some(
+    (other) =>
+      other.id !== account.id &&
+      other.signedIn &&
+      other.standing === 'ready' &&
+      !nearLimits(other, now).length,
+  )
+  if (roomy) return null
+  const used = `${short(agent, account.id)} has used ${Math.floor(limit.percent)}% of its ${limitName(limit.label)}.`
+  return {
+    key: `near-${keyOf(limit)}`,
+    logos: [agent.id],
+    title: `${agent.name} is near its limit`,
+    line: `${used} ${limit.resetsAt ? `${resets(limit.resetsAt, now)}.` : ''}`.trim(),
+    action: { label: 'OK', open: false },
+    told: Object.fromEntries(near.map((one) => [keyOf(one), one.resetsAt ?? now + 24 * HOUR])),
+  }
+}
+
+function wordsFor(state: Agents, seen: number, told: Told, now: number): Words | null {
   const { agents } = state
   const moved = agents
     .filter((agent) => agent.moved && agent.moved.at > seen)
@@ -99,6 +161,10 @@ function wordsFor(state: Agents, seen: number, now: number): Words | null {
       action: { label: 'Accounts', open: true },
     }
   }
+  for (const agent of agents) {
+    const near = nearFor(agent, told, now)
+    if (near) return near
+  }
   return null
 }
 
@@ -106,7 +172,8 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
   const state = useAgents()
   const now = useNow()
   const [seen, setSeen] = useState(loadSeen)
-  const words = wordsFor(state, seen, now)
+  const [told, setTold] = useState(loadTold)
+  const words = wordsFor(state, seen, told, now)
   const [last, setLast] = useState<Words | null>(null)
   if (words && (words.key !== last?.key || words.line !== last.line)) setLast(words)
   const shown = words ?? last
@@ -117,6 +184,14 @@ export function AgentsCard({ onOpen }: { onOpen: () => void }) {
       setSeen(shown.at)
       try {
         localStorage.setItem(SEEN_KEY, String(shown.at))
+      } catch {}
+    }
+    if (shown.told) {
+      const still = Object.entries(told).filter(([, until]) => until > now)
+      const next = { ...Object.fromEntries(still), ...shown.told }
+      setTold(next)
+      try {
+        localStorage.setItem(NEAR_KEY, JSON.stringify(next))
       } catch {}
     }
     if (shown.action.open) onOpen()

@@ -163,6 +163,7 @@ export function UpdateQuestion({
 }) {
   const install = useInstall()
   const { running } = offer
+  const one = running === 1
   return (
     <ChoiceMenu
       open={offer.menuOpen}
@@ -175,8 +176,8 @@ export function UpdateQuestion({
       choices={[
         {
           id: 'wait',
-          label: 'Update when they finish',
-          detail: `Installs by itself once ${chatCount(running)} ${running === 1 ? 'ends' : 'end'}`,
+          label: one ? 'Update when it finishes' : 'Update when they finish',
+          detail: `Installs by itself once ${chatCount(running)} ${one ? 'ends' : 'end'}`,
           icon: <LaterIcon />,
         },
       ]}
@@ -187,7 +188,7 @@ export function UpdateQuestion({
           label: `Stop ${chatCount(running)} and update…`,
           icon: <StopIcon />,
           confirm: {
-            detail: `Their turns end now and ${PRODUCT_NAME} restarts. Queued messages stay for after.`,
+            detail: `${one ? 'Its turn ends' : 'Their turns end'} now and ${PRODUCT_NAME} restarts. Queued messages stay for after.`,
             verb: 'Update',
             busy: install.phase === 'stopping' ? `Stopping ${chatCount(running)}` : undefined,
           },

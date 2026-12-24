@@ -22,8 +22,10 @@ import { ProviderLogo } from './ProviderLogo'
 import type { SettingsSection } from './Settings'
 import { Tip } from './Tip'
 import { useChats } from './chat/store'
-import { useWorkspace } from './workspace'
+import { projectFolders, useWorkspace } from './workspace'
+import { useBand } from './features/home/slot'
 import './styles/chat.css'
+import './styles/features/strip.css'
 
 const MAC = navigator.userAgent.includes('Mac')
 const WEEKS = 53
@@ -667,7 +669,7 @@ export function Profile({
   const nameField = useRef<HTMLInputElement>(null)
   const account = useGitHubAccount()
   const workspace = useWorkspace()
-  const folders = workspace.opened.map((one) => one.id).join('\n')
+  const folders = projectFolders(workspace).join('\n')
   const [gh, setGh] = useState<GitHub | null>(githubKept)
 
   useEffect(() => {
@@ -734,6 +736,7 @@ export function Profile({
   const say = (text: string) => setNotice((was) => ({ text, run: (was?.run ?? 0) + 1 }))
 
   const year = yearOf(stats?.days ?? [], today)
+  const band = useBand('profile')
 
   const take = (picked: File | undefined) => {
     if (!picked) return
@@ -761,6 +764,7 @@ export function Profile({
         <div className="yl-prof__col">
           <header className="yl-prof__head">
             <h1 className="yl-prof__title">Profile</h1>
+            <span className="yl-strip" data-band={band} aria-hidden />
           </header>
 
           <div className="yl-set__sheet">

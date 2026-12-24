@@ -83,18 +83,16 @@ describe('project folder watch', () => {
       ],
       onChange: () => {},
       waitMs: 20,
-      exists: (folder) => {
+      exists: async (folder) => {
         asked.push(folder)
         // An unreachable network share: its stat never returns.
         if (folder === 'S') return new Promise<boolean>(() => {})
         inFlight += 1
         most = Math.max(most, inFlight)
-        return new Promise((resolve) =>
-          setTimeout(() => {
-            inFlight -= 1
-            resolve(folder !== 'B')
-          }, 5),
-        )
+        // Not after a timer: on a busy computer the watch's own limit can end before it.
+        await Promise.resolve()
+        inFlight -= 1
+        return folder !== 'B'
       },
     })
     await watch.check()

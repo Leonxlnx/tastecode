@@ -7,6 +7,7 @@ import type {
   WebContents,
 } from 'electron'
 import { LUNERI_CHANNELS as C } from './luneri-channels.js'
+import { parseLuneriGrounds, type LuneriGrounds } from './luneri-window.js'
 
 /**
  * Main's side of the luneri bridge (luneri-bridge.ts). Every handler first checks the sender:
@@ -114,6 +115,8 @@ export type LuneriIpcDependencies = {
    * asks.
    */
   setTheme: (theme: LuneriTheme | undefined) => boolean
+  /** The ground each look's theme gives the windows, kept for the next start. */
+  setGrounds: (grounds: LuneriGrounds) => void
 }
 
 export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
@@ -150,6 +153,10 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   ipcMain.handle(C.theme, (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false
     return deps.setTheme(parseLuneriTheme(value))
+  })
+  on(C.grounds, (_event, value) => {
+    const grounds = parseLuneriGrounds(value)
+    if (grounds) deps.setGrounds(grounds)
   })
   on(C.minimize, (event) => deps.windowOf(event.sender)?.minimize())
   on(C.toggleMaximize, (event) => {

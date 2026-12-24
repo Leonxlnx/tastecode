@@ -43,6 +43,7 @@ import {
   switchGitHub,
 } from './github'
 import type { HostQuestion } from '../luneri-host-supervisor'
+import { projectScripts } from './scripts'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -171,6 +172,13 @@ function serve(port: MessagePortMain): void {
         const { id, path } = message
         void readBranches(path).then((git) =>
           send({ type: 'git.info', id, path, display: display(path), ...git }),
+        )
+        break
+      }
+      case 'scripts.list': {
+        const { id, path } = message
+        void projectScripts(path).then((scripts) =>
+          send({ type: 'scripts.listed', id, path, scripts }),
         )
         break
       }

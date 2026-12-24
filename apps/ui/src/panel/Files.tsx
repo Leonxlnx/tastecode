@@ -50,6 +50,7 @@ import {
 import { reducedMotion } from '../pages/motion'
 import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
+import { Counts } from '../chat/Counts'
 import { LETTER, Skeleton, WORD } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
 import {
@@ -393,7 +394,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   // What git says changed, as letters on the rows (and a dot on a folder that holds changes),
   // read when the folder opens and on Refresh; nothing where the folder isn't a repository.
   const [changes, setChanges] = useState<{
-    files: Map<string, Change['status']>
+    files: Map<string, Change>
     dirs: Set<string>
   } | null>(null)
   useEffect(() => {
@@ -405,12 +406,12 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
         if (!alive || data.git === 'failed') return
         if (!data.repo) return setChanges(null)
         // git names its top folder with / on Windows too: keys are written one way.
-        const files = new Map<string, Change['status']>()
+        const files = new Map<string, Change>()
         const dirs = new Set<string>()
         const top = changeKey(root)
         for (const change of data.files) {
           const key = changeKey(`${data.root}/${change.file}`)
-          files.set(key, change.status)
+          files.set(key, change)
           for (let at = key.lastIndexOf('/'); at > top.length; at = key.lastIndexOf('/', at - 1))
             if (key.startsWith(`${top}/`)) dirs.add(key.slice(0, at))
         }
@@ -885,7 +886,11 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           const renaming = editing?.kind === 'rename' && editing.path === path
           const icon = entry.dir ? (
             <span className="yl-row__icon yl-tree__icon">
-              <FolderIcon size={14} className="yl-tree__folder" />
+              {openDirs.includes(path) ? (
+                <FolderOpenIcon size={14} className="yl-tree__folder" />
+              ) : (
+                <FolderIcon size={14} className="yl-tree__folder" />
+              )}
               <ChevronIcon size={14} className="yl-row__chevron" />
             </span>
           ) : (
@@ -916,6 +921,9 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
               data-path={path}
               data-dir={entry.dir || undefined}
               data-ignored={entry.ignored || undefined}
+              data-changed={
+                changes?.[entry.dir ? 'dirs' : 'files'].has(changeKey(path)) || undefined
+              }
               data-current={(!entry.dir && file?.path === path) || undefined}
               data-selected={selected === path || undefined}
               data-fresh={fresh === path || undefined}
@@ -940,18 +948,11 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
             >
               {icon}
               <span className="yl-tree__name">{entry.name}</span>
-              {(() => {
-                const status = !entry.dir ? changes?.files.get(changeKey(path)) : undefined
-                if (status)
-                  return (
-                    <span className="yl-tree__mark" data-status={status} title={WORD[status]}>
-                      {LETTER[status]}
-                    </span>
-                  )
-                return entry.dir && changes?.dirs.has(changeKey(path)) ? (
-                  <span className="yl-tree__dot" title="Holds changes" />
-                ) : null
-              })()}
+              {!entry.dir ? (
+                <Changed change={changes?.files.get(changeKey(path))} />
+              ) : changes?.dirs.has(changeKey(path)) ? (
+                <span className="yl-tree__dot" title="Holds changes" />
+              ) : null}
             </button>
           )
           if (!entry.dir) return <div key={entry.name}>{row}</div>
@@ -1001,7 +1002,8 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   return (
     <>
       <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
-        {root && (
+        {/* Over the tree the field finds a file; over an open one, which has none, this does. */}
+        <ToolFold shown={!!root && viewing}>
           <Tool
             label="Go to file"
             keys={`${MOD}P`}
@@ -1011,7 +1013,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           >
             <SearchIcon />
           </Tool>
-        )}
+        </ToolFold>
         <ToolFold shown={!!root && !viewing}>
           <Tool label="New file" onClick={() => void startNew(false)}>
             <FilePlusIcon />
@@ -1468,6 +1470,24 @@ function Viewer({
       page.animate(SHAKE, { duration: SHAKE_MS, easing: 'ease-out', composite: 'add' })
   }
 
+  /** The question is taken back: nothing closes, and the text stays as it is. */
+  const stay = () => setState((now) => (now === 'leaving' ? null : now))
+  useEffect(() => {
+    if (state !== 'leaving' || !active) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return
+      const panel = head.current?.closest('.yl-panel, .yl-files__view')
+      const focus = document.activeElement
+      if (focus && focus !== document.body && !panel?.contains(focus)) return
+      e.preventDefault()
+      e.stopPropagation()
+      stay()
+      editor.current?.focus()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [state, active])
+
   const drop = () => {
     editor.current?.drop()
     forgetFileDraft(path)
@@ -1620,7 +1640,10 @@ function Viewer({
                 encoding={encoding}
                 place={place}
                 autoFocus={autoFocus}
-                onDirty={setDirty}
+                onDirty={(now) => {
+                  setDirty(now)
+                  stay()
+                }}
                 onSave={() => void save()}
                 draft={unsaved?.text}
                 onKeep={(text) =>
@@ -1709,6 +1732,19 @@ function FilterField({ value, onChange }: { value: string; onChange: (text: stri
   )
 }
 
+/** What changed in a file: its lines, or the letter git has for it where no line did. */
+function Changed({ change }: { change: Change | undefined }) {
+  if (!change) return null
+  const { status, added, removed } = change
+  return added || removed ? (
+    <Counts file={change} />
+  ) : (
+    <span className="yl-tree__mark" data-status={status} title={WORD[status]}>
+      {LETTER[status]}
+    </span>
+  )
+}
+
 /** The chat folder's files that match the filter, best first, with the matched letters marked. */
 function Filtered({
   root,
@@ -1718,7 +1754,7 @@ function Filtered({
 }: {
   root: string
   typed: string
-  status: Map<string, Change['status']> | undefined
+  status: Map<string, Change> | undefined
   onOpen: (relative: string) => void
 }) {
   const files = useFiles(root)
@@ -1737,6 +1773,7 @@ function Filtered({
           <button
             key={one.path}
             className="yl-row yl-tree__row"
+            data-changed={change ? true : undefined}
             title={one.path}
             onClick={() => onOpen(one.path)}
           >
@@ -1751,11 +1788,7 @@ function Filtered({
                 <Marked text={one.path.slice(0, nameAt - 1)} from={0} marks={one.marks} />
               </span>
             )}
-            {change && (
-              <span className="yl-tree__mark" data-status={change} title={WORD[change]}>
-                {LETTER[change]}
-              </span>
-            )}
+            <Changed change={change} />
           </button>
         )
       })}

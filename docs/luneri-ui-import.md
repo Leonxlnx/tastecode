@@ -78,7 +78,7 @@ An imported chat reads like one made here: your message, one line for the work, 
   words stay in sight when more steps came after them.
 - `chat/items.tsx`: `Work` says "Stopped after 5m" over a stopped turn, or what was done where the
   other app saved no times, and `Turn` does not say it again. A turn with neither times nor steps
-  keeps all its texts in sight (`chat/rows.ts`). `Steps` finds a helper's steps in one
+  keeps all it wrote and thought in sight (`chat/rows.ts`). `Steps` finds a helper's steps in one
   walk and makes a long folded run only when it is opened. Runs of more than 80 rows (steps, a
   helper's steps, files) go through `LongRows` (`chat/LongRows.tsx`, ours), which has only the rows
   near the view in the page. The files card lists 10 files and "Show all 140 files" from 13 on; the
@@ -588,22 +588,32 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
-### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+### `apps/ui/src`: the New chat page (2026-12-22)
 
-The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+The page is ours (`features/home/`, `styles/features/home.css`): the chat box low on the left and
+the chats that matter now on bands around it, or Quiet's list. It replaced the line above the chat
+box of 2026-12-14. Why: the user rejected the centred box with a sentence over it.
 
-- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
-  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
-  the page's grid three rows only while the line is there and the first-run sheet is not; the
-  chat box keeps its exact place and his rules are not changed.
+- `pages/NewDesign.tsx`: `<Home />` after `<Composer />` in the New chat page's body, instead of
+  `<HomeBackdrop />` (now drawn by `Home`, for Quiet with a wallpaper) and `<HomeLine />`. The box
+  has the focus when the page comes up and the focus is nowhere.
+- `Composer.tsx`: Arrow Up in the empty box of New chat goes to the chats; the box of a chat that
+  opens glides from where New chat's was (`features/home/bar.ts`). Its place and width on New chat
+  are set by `home.css`; how it looks is unchanged.
+- `ChoiceMenu.tsx`, `menuPlace.ts`: a menu can stand over a whole box (`over`, `placeOver`), and a
+  folder's path stays on one line (`path`). Why: the folder menu covered what was typed.
+- `ChatList.tsx`: a chat's menu can be asked for from elsewhere (`features/sidebar/menuAsk.ts`).
+- `chat/store.ts`: `answerWaiting` answers an ask without opening its chat.
+- `settings/SettingsSearch.tsx`: a setting can name the one that hides it (`behind`).
+- `styles/desktop.css`: three labels of the chat box no longer lose the feet of their letters.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
 
 Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
 
 - `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
-  It renders nothing while the background is off (the default). Why: the field sits behind the
-  page's content.
+  It renders nothing while the background is off. Why: the field sits behind the page's content.
+  (Since 2026-12-22 `features/home/Home.tsx` draws it, see above.)
 - `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
   entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
   background's settings.
@@ -1263,6 +1273,104 @@ place is ours (`settings/place.ts`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
+
+### `apps/ui/src`: another agent checks a turn's changes (2026-12-22, w27)
+
+- `chat/Check.tsx` with `styles/features/check.css` (ours): the button on a turn's line, its
+  menu of agents and the card under the turn. `chat/items.tsx`: `Act` takes `menu` (the button
+  a menu hangs from) and hands its click on; `Turn` takes `checks`, drawn after its line.
+  `chat/ChatView.tsx`: a turn's `more` is `flow.turn(...)` and it gets `checks`; `say` marks
+  what a check found as another agent's words (`passedOn` on a `ChatPart`).
+- `agents.ts`: `useAgentsSay`, a yes or no about the agents, for rows that draw only when it
+  changes.
+
+### `apps/ui/src`: working until a command passes (2026-12-22, w27)
+
+- `chat/Until.tsx` with `styles/features/until.css` (ours): `/until` and its card over the box,
+  drawn as his goal card. `OverCards.tsx`: `Close` is exported. `chat/ChatView.tsx`: the card
+  under the goal's. `chat/commands.ts`: `/until` in `OWN`. `Composer.tsx`: one branch in
+  `runOwn`.
+
+### `apps/ui/src`: the project's scripts (2026-12-22, w27)
+
+- `panel/scripts.ts` (ours): the folder's scripts, and the one the palette asks a terminal for.
+- `panel/Terminal.tsx`: Run in the head with its menu, a terminal that runs a script and is
+  named after it, Stop and Run again. `Terminal.tsx`: `id` and `run`. `panel/parts.tsx`: `Tool`
+  takes `ref` and `menu`. `icons.tsx`: `PlayIcon`.
+- `Palette.tsx`: `quiet` items come only once you type. `pages/NewDesign.tsx`: "Run <script>"
+  among its actions.
+
+### `apps/ui/src`: themes people write themselves (2026-12-22, themes)
+
+A theme's sheet (`@harness/themes`, ours; `features/themes`, ours) sets the `--yl-*` and `--nd-*`
+tokens. A colour a rule wrote out is now `var(--th-<name>, <his value>)`; without a theme nothing
+sets a `--th-*` name, so every value is still his (`features/themes/syntax-look.test.ts`). A new
+fixed colour of his gets the same treatment.
+
+- `styles/desktop.css`, `chat.css`, `panel.css`, `effort.css`: fills, lines, hovers, knobs, picture
+  grounds, the main surface's 24px corner and the prompt bar's edge and tray. Solid buttons and
+  switches that stood on `--nd-text` and `--yl-on-ink` ask for `--th-action`, `--th-on-action` and
+  `--th-action-hover` first; the send button does not.
+- `Terminal.tsx`: `terminalLook` gives the engine a theme's colours and code font, `followLook` keeps
+  an open terminal in them. `settings/SignInScreen.tsx` uses both.
+- `chat/Mermaid.tsx`, `chat/mermaid-engine.ts`: a drawing is kept by look and theme.
+- `panel/CodeEditor.tsx`: the highlight colours ask for `--th-code-*` first.
+- `theme.ts`: `onLookChoice` and `repaintLook`, for whoever draws by hand. `main.tsx`:
+  `startThemes()` after `startTheme()`. `public/theme-start.js` puts the kept sheet on the page.
+- `chat/items.tsx`: the Undo row names a theme when that is what an agent changed.
+
+### `apps/ui/src`: small comforts (2026-12-22)
+
+- `chat/items.tsx`: `Question` takes `keys` (a ref `Waiting.tsx`, ours, answers it through from
+  the keyboard); `ToolRow` ends in `ServedPage` (`chat/ServedPage.tsx`, ours) where the command
+  serves a page on this computer. `styles/chat.css`: `.yl-tl__page` and the two rules that put it
+  beside the row, since a button can't stand inside the row's own. Of several questions answered
+  from the keyboard, the one the digits go to stands out (`aria-current`, one rule in
+  `styles/chat.css`), and one that takes several answers keeps them until A. Why: requests are
+  answered without the mouse, and a dev server's address is one click away.
+- `Composer.tsx`: `canSteer` and the words of `chat/whileWorking.ts` (ours) in the empty box and
+  in the send button's title while the agent works; saved prompts among the commands of the
+  slash menu (`features/prompts/prompts.ts`, ours), put into the box instead of sent. The box and
+  its button look as before. `chat/ChatView.tsx` passes `canSteer`.
+- `SlashMenu.tsx`: whose a saved prompt is, that Enter puts it into the box, and that it is found
+  by its name alone (a word of its text would match a path like "/api"). `chat/commands.ts`: the
+  saved prompts after his own commands.
+- `ChatList.tsx`: a row reads its chat after the pointer has rested on it (`features/sidebar/rest.ts`,
+  ours), and its menu has Mute (`features/sidebar/muted.ts`, ours) with `BellIcon`.
+- `chat/store.ts`: reads a chat ahead (`readAhead`), and its notifications say what was asked or
+  answered, stay quiet for a muted chat and for a turn the agent began itself that changed
+  nothing. `pages/NewDesign.tsx` lets go of the chats read ahead when the server keeps stopping,
+  and of the chat a start leaves out (`leaveChatsAhead`, `leaveCrashedChat`).
+- `chat/accountRoom.ts`: of the accounts with room, the one whose week ends first.
+- `AgentsCard.tsx`: a word when the account in use nears its limit and no other has room, once for
+  each time the limit fills (`yolren.agents.near`).
+- `Settings.tsx`: Saved prompts under General (`settings/SavedPrompts.tsx`, ours), the Waiting
+  group among the shortcuts, and a row for sending into the running turn.
+
+### `apps/ui/src`: one look from New chat into the app (2026-12-23)
+
+Why: New chat had its own colour, type and signs, and everything behind it looked like another app.
+
+- `running.ts`, `running.worker.ts`, `icons.tsx` (`RunningIcon` takes no kind), `chats.ts`
+  (`runningLook` is gone), `running-shape.ts` (removed): one running sign, the three cells of a
+  working band. All who drew one of the five marks call it without a look.
+- `features/home/slot.ts` and `styles/features/strip.css` (ours): the colour of the band a chat was
+  opened from. Read by `chat/ChatView.tsx`, `ChatList.tsx`, `PageTabs.tsx`, `PullRequests.tsx`,
+  `Profile.tsx`, `Settings.tsx`. Only a theme with bands of its own shows it.
+- `AgentChip.tsx` (was `WorkingMark.tsx`, ours): the agent at a chat's title.
+- `chat/ChatView.tsx`: the chat's title in the display face with its changes (`HeadChanges`) beside
+  it. `styles/chat.css`: headings, inline code, code blocks and diffs in clearer steps; a card with
+  one file and its diff reads as one block; pictures you sent are 72px high.
+- `chat/items.tsx`, `chat/step-text.ts`: a step says what was run or read in short paths, and a
+  stopped turn has its own sign. `chat/Counts.tsx` (ours): every +N −N.
+- `chat/ChatRail.tsx`: the rail starts at three messages, 12px apart.
+- `PullRequests.tsx`: two lines a row, the checks and the review in words, the grouping beside the
+  title.
+- `Settings.tsx`, `styles/desktop.css`: one width for every section, a quieter Done, own icons for
+  Import and Schedules.
+- `panel/Files.tsx`: a changed file says how much changed, or git's letter.
+- `Composer.tsx`: "Choose model" where a chat names none. The box and its button look as before.
+- `pages/NavIcons.tsx`: `ScanSearchIcon` is gone, the sidebar's search is `SearchIcon`.
 
 ### Removed here (13)
 

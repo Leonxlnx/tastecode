@@ -1,0 +1,182 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { ClientMessage, ProjectScript } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const state = vi.hoisted(() => ({
+  folder: { path: 'E:/work/app' as string | null, display: 'E:/work/app' },
+  scripts: {} as Record<string, unknown[]>,
+  sent: [] as unknown[],
+  /** The terminals on the page, by their id in the host. */
+  terminals: new Map<string, { run?: string; cwd?: string; onExit: (code: number) => void }>(),
+}))
+vi.mock('../host', () => ({
+  host: {
+    available: true,
+    send: (message: ClientMessage) => state.sent.push(message),
+    on: () => () => {},
+  },
+  shellName: () => 'Shell',
+  request: async (make: (id: string) => { path: string }) => {
+    const { path } = make('q')
+    return { type: 'scripts.listed', id: 'q', path, scripts: state.scripts[path] ?? [] }
+  },
+}))
+vi.mock('../Terminal', async () => {
+  const { useEffect } = await import('react')
+  return {
+    Terminal: (props: {
+      id: string
+      run?: string
+      cwd?: string
+      onExit: (code: number) => void
+    }) => {
+      useEffect(() => {
+        state.terminals.set(props.id, props)
+        return () => void state.terminals.delete(props.id)
+      })
+      return null
+    },
+  }
+})
+vi.mock('./parts', async () => ({
+  useFolder: () => state.folder,
+  Empty: () => null,
+  PaneHead: ({ children }: { children: React.ReactNode }) => <header>{children}</header>,
+  Tool: ({
+    label,
+    menu,
+    onClick,
+    children,
+    ref,
+  }: React.ComponentProps<'button'> & { label: string; menu?: boolean }) => (
+    <button ref={ref} aria-label={label} aria-expanded={menu} onClick={onClick}>
+      {children}
+    </button>
+  ),
+}))
+// Hints open as popovers, which the test page doesn't draw.
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+import { askRun } from './scripts'
+import { TerminalPane } from './Terminal'
+
+const dev: ProjectScript = { name: 'dev', run: 'pnpm run dev', does: 'vite' }
+const build: ProjectScript = { name: 'build', run: 'make build' }
+
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {}, finish: () => {} })
+
+let root: Root
+let box: HTMLElement
+const show = (active = true) => act(async () => root.render(<TerminalPane active={active} />))
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  state.folder = { path: 'E:/work/app', display: 'E:/work/app' }
+  state.scripts = { 'E:/work/app': [dev, build] }
+  state.sent = []
+  state.terminals.clear()
+  box = document.createElement('div')
+  // Menus hang in the interface's own root.
+  box.className = 'nd'
+  document.body.append(box)
+  root = createRoot(box)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  box.remove()
+})
+const button = (label: string) => box.querySelector<HTMLElement>(`button[aria-label="${label}"]`)
+const click = (label: string) => act(async () => button(label)!.click())
+const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+const pick = async (name: string) => {
+  await click('Run a script')
+  await act(async () =>
+    rows()
+      .find((row) => row.textContent?.includes(name))!
+      .click(),
+  )
+}
+const tabs = () => [...box.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
+const current = () => box.querySelector('[role="tab"][aria-selected="true"]')?.textContent
+const runs = () => [...state.terminals.values()].map((one) => one.run)
+const ends = (run: string, code: number) =>
+  act(async () => [...state.terminals.values()].find((one) => one.run === run)!.onExit(code))
+
+describe('Run in a terminal’s head', () => {
+  it('offers the folder’s scripts and opens a terminal named after the one picked', async () => {
+    await show()
+    expect(runs()).toEqual([undefined])
+    await click('Run a script')
+    expect(rows().map((row) => row.textContent)).toEqual(['devvite', 'buildmake build'])
+    expect(button('Run a script')!.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => rows()[0]!.click())
+    expect(tabs()).toEqual([expect.stringMatching(/^Shell \d+$/), 'dev'])
+    expect(current()).toBe('dev')
+    expect(button('Run a script')!.getAttribute('aria-expanded')).toBe('false')
+    expect([...state.terminals.values()][1]).toMatchObject({
+      run: 'pnpm run dev',
+      cwd: 'E:/work/app',
+    })
+  })
+
+  it('brings a script that runs forward instead of starting it twice', async () => {
+    await show()
+    await pick('dev')
+    await pick('build')
+    expect(current()).toBe('build')
+    await click('Run a script')
+    expect(rows()[0]!.textContent).toContain('Running')
+    await act(async () => rows()[0]!.click())
+    expect(current()).toBe('dev')
+    expect(runs()).toEqual([undefined, 'pnpm run dev', 'make build'])
+  })
+
+  it('stops it, and runs it again in the same terminal', async () => {
+    await show()
+    await pick('dev')
+    const [, first] = [...state.terminals.keys()]
+    await click('Stop dev')
+    expect(state.sent).toEqual([{ type: 'pty.close', id: first }])
+    await ends('pnpm run dev', 1)
+    expect(button('Stop dev')).toBeNull()
+    await click('Run dev again')
+    expect(tabs()).toHaveLength(2)
+    expect(state.terminals.has(first!)).toBe(false)
+    expect(runs()).toEqual([undefined, 'pnpm run dev'])
+    expect(button('Stop dev')).not.toBeNull()
+  })
+
+  it('is not there in a folder without scripts', async () => {
+    state.folder = { path: 'E:/work/empty', display: 'E:/work/empty' }
+    await show()
+    expect(button('Run a script')).toBeNull()
+    expect(button('New terminal')).not.toBeNull()
+  })
+})
+
+describe('Run in the palette', () => {
+  it('runs in the terminal that comes into view, in place of its first shell', async () => {
+    await show(false)
+    expect(runs()).toEqual([])
+    askRun('E:/work/app', build)
+    await show()
+    expect(runs()).toEqual(['make build'])
+    expect(tabs()).toEqual(['build'])
+    await act(async () => askRun('E:/work/app', dev))
+    expect(runs()).toEqual(['make build', 'pnpm run dev'])
+  })
+
+  it('never runs in another folder’s terminal, nor long after', async () => {
+    askRun('E:/work/other', build)
+    await show()
+    expect(runs()).toEqual([undefined])
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    state.folder = { path: 'E:/work/other', display: 'E:/work/other' }
+    await show()
+    now.mockRestore()
+    expect(runs()).toEqual([undefined])
+  })
+})

@@ -11,9 +11,12 @@ import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
+import { plainOutput } from './ansi'
 import { capped, parseDiff } from './diff'
+import { failureOf } from './failure'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
+import { servedPage } from './served'
 import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -25,6 +28,8 @@ export type ShownPart = UserRow['parts'][number]
 
 /** The most of a tool's output that's kept (the host's limit). */
 const OUTPUT_MAX = 12_000
+/** The most of it that's read for that: a terminal's codes take part of it away. */
+const READ_MAX = 48_000
 
 export const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$/i
 
@@ -190,6 +195,17 @@ function ownToolWords(
         TOOL.appChange,
         `${oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
       )
+    case 'theme_list':
+      return words('read', TOOL.themeRead)
+    case 'theme_read':
+      return words('read', TOOL.themeRead, oneLine(str(fields['id']), 40))
+    case 'theme_write': {
+      const theme = fields['theme']
+      const name = typeof theme === 'object' && theme !== null && 'name' in theme ? theme.name : ''
+      return words('other', TOOL.themeWrite, oneLine(str(name) || str(fields['id']), 60))
+    }
+    case 'theme_use':
+      return words('other', TOOL.themeUse, oneLine(str(fields['id']), 40))
   }
   return undefined
 }
@@ -252,15 +268,48 @@ function plain(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
 }
 
+/** What a step gave, to read: of a long text its start. */
 export function clip(text: string | undefined): { output?: string; cut?: boolean } {
-  const clean = text?.trim()
+  const clean = text && plainOutput(text.slice(0, READ_MAX)).trim()
   if (!clean) return {}
-  return clean.length > OUTPUT_MAX
+  return clean.length > OUTPUT_MAX || text.length > READ_MAX
     ? { output: clean.slice(0, OUTPUT_MAX), cut: true }
     : { output: clean }
 }
 
+/** What a command printed, to read: of a long one its end, where it says how it went. */
+export function clipEnd(text: string | undefined): { output?: string; cut?: boolean } {
+  const clean = text && plainOutput(lastLines(text, READ_MAX)).trim()
+  if (!clean) return {}
+  return clean.length > OUTPUT_MAX || text.length > READ_MAX
+    ? { output: lastLines(clean, OUTPUT_MAX), cut: true }
+    : { output: clean }
+}
+
+/** The end of a text, from the start of a line where one starts near enough. */
+function lastLines(text: string, most: number): string {
+  if (text.length <= most) return text
+  const from = text.length - most
+  const line = text.indexOf('\n', from - 1) + 1
+  return text.slice(line > 0 && line - from < most / 4 ? line : from)
+}
+
+/** A command's output as it is kept while it grows: enough of its end to read (`clipEnd`), and
+    to know that there was more. */
+export const keptOutput = (text: string) =>
+  text.length > 4 * READ_MAX ? text.slice(-2 * READ_MAX) : text
+
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
+
+/** The tools that run a command, by the names agents give them: each reads as a command does. */
+const SHELL =
+  /^(?:bash|sh|zsh|shell|local_?shell|powershell|pwsh|cmd|terminal|exec|execute|(?:exec|run|execute)_?(?:shell_?|terminal_?)?(?:command|cmd))$/i
+
+/** The command of such a call: one text, or its words in a list. */
+function commandIn(fields: Record<string, unknown>): string {
+  const said = fields['command'] ?? fields['cmd'] ?? fields['script']
+  return Array.isArray(said) ? said.filter((part) => typeof part === 'string').join(' ') : str(said)
+}
 
 /** What a call is: its kind, a short name for what it does, and what it does it to. The row
     of a call and an ask about it both read from here. */
@@ -268,7 +317,7 @@ export function describe(
   name: string,
   args: Record<string, unknown> | unknown[] | undefined,
   cwd: string,
-): { tool: ChatToolKind; title: string; detail?: string } {
+): { tool: ChatToolKind; title: string; detail?: string; full?: string } {
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
   const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
@@ -321,6 +370,7 @@ export function describe(
     case 'plan_file':
       return { tool: 'other', title: TOOL.planFile, ...some(baseName(str(fields['file_path']))) }
   }
+  if (SHELL.test(name)) return { tool: 'run', title: TOOL.run, ...commandWords(commandIn(fields)) }
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()
   const tool: ChatToolKind = /web|fetch|browse|url|http/.test(lower)
@@ -344,7 +394,7 @@ export function describe(
   }
 }
 
-/** The `changed` record of app_change's answer, wherever its envelope put it (text in JSON). */
+/** The record of an answer with a value before it, wherever its envelope put it (text in JSON). */
 function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown } | undefined {
   if (depth > 6 || value === null || value === undefined) return undefined
   if (typeof value === 'string') {
@@ -367,6 +417,8 @@ function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown
   const record = value as Record<string, unknown>
   if (record['changed'] && typeof record['changed'] === 'object')
     return record['changed'] as { key?: unknown; before?: unknown }
+  if (record['before'] && typeof record['before'] === 'object')
+    return { key: 'themes', before: JSON.stringify(record['before']) }
   for (const entry of Object.values(record)) {
     const found = changedIn(entry, depth + 1)
     if (found) return found
@@ -375,21 +427,23 @@ function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown
 }
 
 /**
- * A finished `app_change` of the app's own tools: the value its Undo puts back, read from the
- * tool's raw answer (`{"changed":{"key","before","after"}}`). Only this one tool's text is parsed,
- * once when its call completes.
+ * A finished `app_change` or `theme_use` of the app's own tools: the value its Undo puts back, read
+ * from the tool's raw answer (`{"changed":{"key","before","after"}}`, or the themes chosen
+ * `before`). Only these tools' text is parsed, once when their call completes.
  */
 function appUndo(
   name: string,
   text: string | undefined,
   status: Item['status'],
 ): { undo?: { key: string; value: string | boolean } } {
-  if (status !== 'completed' || !text || ownToolName(name) !== 'app_change') return {}
+  const own = ownToolName(name)
+  if (status !== 'completed' || !text || (own !== 'app_change' && own !== 'theme_use')) return {}
   const rest = text.slice(text.indexOf('\n') + 1)
   const changed = changedIn(parseJsonSequence(rest) ?? [])
   const before = changed?.before
   if (
     typeof changed?.key === 'string' &&
+    (own === 'theme_use') === (changed.key === 'themes') &&
     (typeof before === 'string' || typeof before === 'boolean')
   )
     return { undo: { key: changed.key, value: before } }
@@ -428,18 +482,31 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
 /**
  * A command, a file change, a tool call, or something the adapter didn't recognise, as a
  * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
+ * It says how it went without being opened: since when it runs or how long it took, and of one
+ * that failed its exit code and a line of why (a helper's row says its own).
  */
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
+  const row = rowOf(id, item, cwd)
   // The log gave the first and last part of a long text. One that still runs changes anyway.
   const { text, summary, command } = item.shortened ?? {}
-  const part = (text ?? summary ?? command) !== undefined
-  const row = rowOfTool(id, item, cwd)
-  return part && item.status !== 'started' ? { ...row, more: true } : row
+  if ((text ?? summary ?? command) !== undefined && item.status !== 'started') row.more = true
+  if (row.helper) return row
+  if (row.state === 'running') return { ...row, at: item.createdAt }
+  if (item.durationMs !== undefined) row.ms = Math.round(item.durationMs)
+  if (row.state !== 'failed') return row
+  if (item.exitCode) row.exit = item.exitCode
+  const why = failureOf(item.type, item.type === 'file_change' ? item.text : row.output)
+  if (why) row.why = why
+  return row
 }
 
-function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
+/** The exit code a command's output starts with where an agent says it there: the row says it. */
+const EXIT_LINE = /^Exit code \d+(?:\r?\n|$)/
+
+function rowOf(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
+    const page = failed || !item.text ? undefined : servedPage(item.command, item.text)
     return {
       id,
       kind: 'tool',
@@ -448,7 +515,8 @@ function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
       title: TOOL.run,
       ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
-      ...clip(item.text),
+      ...clipEnd(item.exitCode ? item.text?.replace(EXIT_LINE, '') : item.text),
+      ...(page ? { page } : {}),
     }
   }
   if (item.type === 'file_change') {
@@ -473,13 +541,14 @@ function rowOfTool(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'tool_call') {
     if (item.subagent) return helper(id, item, item.subagent)
     const call = parseToolCall(item.text)
+    const said = describe(call.name, call.args, cwd)
     return {
       id,
       kind: 'tool',
       name: call.name,
-      ...describe(call.name, call.args, cwd),
+      ...said,
       state: stateOf(item),
-      ...clip(call.output),
+      ...(said.tool === 'run' ? clipEnd : clip)(call.output),
       ...appUndo(call.name, item.text, item.status),
     }
   }
@@ -523,7 +592,7 @@ function unnamed(text: string): Pick<ToolRow, 'title' | 'detail' | 'output' | 'c
 function attached(path: string): ShownPart {
   if (path.startsWith('data:'))
     return path.startsWith('data:image/') ? { image: 'Image', thumb: path } : { file: 'File' }
-  return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path) }
+  return IMAGE.test(path) ? { image: baseName(path), path } : { file: baseName(path), path }
 }
 
 /** The names of a message's attachments in its words, one per part (none for words): what the

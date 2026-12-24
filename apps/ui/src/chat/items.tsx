@@ -1,14 +1,18 @@
 import {
   createContext,
+  memo,
   useContext,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
   type CSSProperties,
   type FocusEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from 'react'
 import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
@@ -27,7 +31,9 @@ import {
   RunningIcon,
   SearchIcon,
   SideChatIcon,
+  StopIcon,
   TerminalIcon,
+  ThoughtIcon,
   ToolIcon,
   WarningIcon,
 } from '../icons'
@@ -37,12 +43,20 @@ import { reducedMotion } from '../pages/motion'
 import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
+import { DiffLine, useDiffInk } from './DiffLine'
 import { Folds } from './folds'
 import { PictureChip } from './Lightbox'
 import { FEW, LongRows } from './LongRows'
+import { Markdown } from './Markdown'
+import { useThoughtsShown } from './thoughts'
 import { refill } from './refill'
 import { isUntimed } from './rows'
-import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
+import { RunOut } from './RunOut'
+import { ServedPage } from './ServedPage'
+import { StepSays, StepTime } from './StepSays'
+import { Counts } from './Counts'
+import { readLines, rowDetail, shortDetail, verbAndObject, type ReadLine } from './step-text'
+import { stepsSaid } from './words'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -144,24 +158,23 @@ function useFocusOnward(asking: boolean) {
 
 const FIRST_LINES = 60
 
-export function Patch({ hunks }: { hunks: ChatHunk[] }) {
+/** A file's changes, as the agent's step made them. `file`: its name, for its colours. Drawn
+    again only when they change: a chat at work draws the steps around it many times a second. */
+export const Patch = memo(function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
   const [all, setAll] = useState(false)
-  const lines = linesOf(hunks)
-  const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const lines = useMemo(() => linesOf(hunks), [hunks])
+  const shown = useMemo(() => (all ? lines : lines.slice(0, FIRST_LINES)), [lines, all])
+  const { box, at } = useDiffInk(file, shown)
   return (
-    <div className="yl-diff yl-th__diff">
+    <div className="yl-diff yl-th__diff" ref={box}>
       {shown.map((line, i) => (
-        <div
+        <DiffLine
           key={i}
-          className="yl-diff__line"
-          data-kind={line.kind === 'same' ? undefined : line.kind}
-        >
-          <span className="yl-diff__n">{line.n ?? ''}</span>
-          <span className="yl-diff__sign">
-            {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-          </span>
-          <span className="yl-diff__text">{line.text || ' '}</span>
-        </div>
+          kind={line.kind === 'same' ? undefined : line.kind}
+          number={<span className="yl-diff__n">{line.n ?? ''}</span>}
+          text={line.text}
+          {...at(i)}
+        />
       ))}
       {lines.length > shown.length && (
         <button className="yl-more yl-hov" onClick={() => setAll(true)}>
@@ -170,28 +183,20 @@ export function Patch({ hunks }: { hunks: ChatHunk[] }) {
       )}
     </div>
   )
-}
-
-function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
-  return (
-    <span className="yl-th__counts">
-      {file.added > 0 && <span className="yl-plus">+{file.added}</span>}
-      {file.removed > 0 && <span className="yl-minus">−{file.removed}</span>}
-    </span>
-  )
-}
+})
 
 export { Folds }
 
 /** Whether the fold around has been opened once: until then only what Find reads is in it. */
 const FoldSeen = createContext(true)
 
-/** The long part of a fold that Find doesn't look through (a step's output, a file's changes). */
+/** The long part of a fold that Find doesn't look through (a step's output, a file's changes,
+    what the agent thought). */
 function OnceOpened({ children }: { children: ReactNode }) {
   return useContext(FoldSeen) ? children : null
 }
 
-function useOpen(id: string): [boolean, (open: boolean) => void] {
+export function useOpen(id: string): [boolean, (open: boolean) => void] {
   const shared = useContext(Folds)
   const [own, setOwn] = useState(false)
   return shared ? [shared.opened.has(id), (open) => shared.set(id, open)] : [own, setOwn]
@@ -209,7 +214,7 @@ export const isFoldOf = (fold: string, item: string) =>
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+export function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
   const searching = useContext(Folds)?.searching
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
@@ -285,13 +290,17 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
   ]
 }
 
-/** Undo under a setting the agent changed (`app_change`): puts the value before back, once. */
+/** Undo under a setting or theme the agent changed (`app_change`, `theme_use`): puts it back, once. */
 function UndoSetting({ undo }: { undo: { key: string; value: string | boolean } }) {
   const [done, setDone] = useState(false)
   return (
     <div className="yl-tl__ask">
       <span className="yl-tl__q">
-        {done ? 'Put back as it was' : 'The agent changed this setting'}
+        {done
+          ? 'Put back as it was'
+          : undo.key === 'themes'
+            ? 'The agent changed the theme'
+            : 'The agent changed this setting'}
       </span>
       <button
         className="yl-set__btn"
@@ -355,7 +364,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const note = asking
     ? 'Waiting'
     : item.state === 'failed'
-      ? 'Failed'
+      ? item.exit
+        ? `Exit ${item.exit}`
+        : 'Failed'
       : item.state === 'denied'
         ? 'Not allowed'
         : null
@@ -376,12 +387,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
       ? named.path
       : object
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
-  const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
+  const short = full && rowDetail(item.tool, full, pathy ? full : undefined)
   // All of a command replaces the row's one line of it; anything else a step has to say in full
   // (what an ask wants to be allowed) comes under it.
   const whole = item.tool === 'run' ? (item.full ?? full) : full
   const more = item.tool === 'run' ? undefined : item.full
-  const cut = short !== whole
+  // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
+  const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
@@ -408,7 +420,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {...(named ? menuOn(named) : {})}
         >
           <span className="yl-tl__icon">
-            {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
+            {item.state === 'running' ? <RunningIcon /> : <Icon size={14} />}
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">{verb}</span>
@@ -421,9 +433,12 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {item.helper && <HelperMeta helper={item.helper} />}
           {item.file && !asking && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
+          <StepTime item={item} />
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
+        {item.page && !asking && <ServedPage url={item.page} />}
         {menu}
+        <StepSays item={item} open={Boolean(open)} />
         <Fold id={item.id} open={Boolean(open)}>
           {cut && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
@@ -439,9 +454,13 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {asking && item.hunks && item.hunks.length > 0 && (
               <p className="yl-tl__will">Will be written once you allow it</p>
             )}
-            {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
+            {item.hunks && item.hunks.length > 0 && (
+              <Patch hunks={item.hunks} file={item.file?.path ?? item.detail ?? ''} />
+            )}
             {lines ? (
               <ReadOut lines={lines} cut={Boolean(item.cut)} />
+            ) : item.tool === 'run' && item.output && !asking ? (
+              <RunOut output={item.output} cut={Boolean(item.cut)} />
             ) : (
               item.output && (
                 <pre className="yl-tl__out">
@@ -486,6 +505,41 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** What the agent thought before its next step: how long, and what, once opened. Also while it
+    still thinks; it never opens by itself. */
+function ThoughtRow({ item }: { item: Of<'thinking'> }) {
+  const [opened, setOpened] = useOpen(item.id)
+  return (
+    <div className="yl-tl" data-state={item.live ? 'running' : 'done'}>
+      <div className="yl-tl__paper">
+        <button
+          className="yl-tl__row yl-hov"
+          aria-expanded={opened}
+          onClick={() => setOpened(!opened)}
+        >
+          <span className="yl-tl__icon">
+            {item.live ? <RunningIcon /> : <ThoughtIcon size={14} />}
+          </span>
+          <span className="yl-tl__words">
+            <span className="yl-tl__title">
+              {item.live ? 'Thinking' : item.ms ? `Thought for ${took(item.ms)}` : 'Thought'}
+            </span>
+          </span>
+          <ChevronIcon className="yl-tl__chev" size={14} />
+        </button>
+        <Fold id={item.id} open={opened}>
+          <OnceOpened>
+            <div className="yl-tl__thought">
+              <Markdown text={item.text ?? ''} live={item.live === true} />
+              {item.cut && <p className="yl-tl__cut">… and more</p>}
+            </div>
+          </OnceOpened>
+        </Fold>
+      </div>
     </div>
   )
 }
@@ -558,9 +612,23 @@ export function Steps({
         : unfinished
   const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
-  if (tops.length === 0) return null
-  const from =
-    folds && !opened && !searching && tops.length > FEW ? Math.max(0, count - FOLDING) : 0
+  // Its steps in order, and what it thought between them where that can be read. A thought folds
+  // away with the step after it.
+  const thoughts = useThoughtsShown()
+  const top = new Set(tops)
+  let before = 0
+  const rows: { item: (typeof items)[number]; at: number }[] = []
+  for (const item of items) {
+    if (item.kind === 'thinking') {
+      if (thoughts && item.text) rows.push({ item, at: before })
+    } else if (top.has(item)) {
+      rows.push({ item, at: before })
+      before += 1
+    }
+  }
+  if (rows.length === 0) return null
+  const newest = rows.findIndex(({ at }) => at >= count - FOLDING)
+  const from = folds && !opened && !searching && rows.length > FEW ? Math.max(0, newest) : 0
   return (
     <div className="yl-steps">
       <StepFold open={folds}>
@@ -576,12 +644,16 @@ export function Steps({
           <span className="yl-tl__detail">{summary(behind.length ? behind : tops)}</span>
         </button>
       </StepFold>
-      <LongRows count={tops.length - from} within="yl-steps">
-        {(at) => {
-          const tool = tops[from + at]!
+      <LongRows count={rows.length - from} within="yl-steps">
+        {(nth) => {
+          const { item, at } = rows[from + nth]!
           return (
-            <StepFold key={tool.id} id={fold} open={!folds || opened || from + at >= count}>
-              <ToolRow chat={chat} item={tool} kids={kids.get(tool.id) ?? NO_TOOLS} />
+            <StepFold key={item.id} id={fold} open={!folds || opened || at >= count}>
+              {item.kind === 'thinking' ? (
+                <ThoughtRow item={item} />
+              ) : (
+                <ToolRow chat={chat} item={item} kids={kids.get(item.id) ?? NO_TOOLS} />
+              )}
             </StepFold>
           )
         }}
@@ -590,7 +662,15 @@ export function Steps({
   )
 }
 
-function StepFold({ id, open, children }: { id?: string; open: boolean; children: ReactNode }) {
+export function StepFold({
+  id,
+  open,
+  children,
+}: {
+  id?: string
+  open: boolean
+  children: ReactNode
+}) {
   return (
     <div className="yl-acc" data-fold={id} data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
@@ -600,20 +680,27 @@ function StepFold({ id, open, children }: { id?: string; open: boolean; children
 
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
-const GATHER_WAIT_MS = 400
+export const GATHER_WAIT_MS = 400
 /** While you read in it (scrolled up from the end), how often it looks whether you still do. */
-const READING_MS = 250
+export const READING_MS = 250
 
-/** What a finished turn's line says: how long it worked, and its tokens when known. */
-export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
-  `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
+/** What a finished turn's line says: how long it worked, in how many steps, and its tokens when
+    known. The files it changed have their own card under the answer. */
+export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>, steps = 0) =>
+  [
+    `Worked for ${took(turn.ms)}`,
+    steps > 0 && stepsSaid(steps),
+    turn.tokens && `${count(turn.tokens)} tokens`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
 /** What the line over a turn's answer says: how long it worked or when it stopped, and what
     it did where the app it ran in saved no times. */
-function headOf(end: Of<'turn'>, tools: Tool[]) {
+function headOf(end: Of<'turn'>, steps: number, tools: Tool[]) {
   const timed = !isUntimed(end)
   if (end.state === 'stopped') return timed ? `Stopped after ${took(end.ms)}` : 'Stopped'
-  return timed ? workedFor(end) : summary(tools)
+  return timed ? workedFor(end, steps) : summary(tools)
 }
 
 /**
@@ -626,20 +713,30 @@ function headOf(end: Of<'turn'>, tools: Tool[]) {
 export function Work({
   id,
   end,
+  steps,
   tools,
   gather,
+  stood,
   children,
 }: {
   id: string
   end: Of<'turn'>
+  /** How many steps it took. */
+  steps?: number
   /** Its steps, for a line that can't say how long it worked. */
   tools?: Tool[]
   gather: boolean
+  /** What of it was in sight as the turn ended, as it stood there: that is what folds up. What
+      had folded before (Earlier.tsx) doesn't come back for it. */
+  stood?: ReactNode
   children: ReactNode
 }) {
   const [opened, setOpened] = useOpen(id)
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
   const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  const searching = useContext(Folds)?.searching
+  const [whole, setWhole] = useState(!gathering || !stood)
+  if (!whole && (opened || searching)) setWhole(true)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!gathering) return
@@ -665,10 +762,10 @@ export function Work({
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
-  const head = headOf(end, tools ?? NO_TOOLS)
+  const head = headOf(end, steps ?? 0, tools ?? NO_TOOLS)
   if (!head) return null
   return (
-    <div className="yl-work" ref={root} data-open={open || undefined}>
+    <div className="yl-work" ref={root} data-open={open || undefined} data-state={end.state}>
       <button
         className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
         aria-expanded={has ? opened : undefined}
@@ -680,11 +777,16 @@ export function Work({
             <ChevronIcon className="yl-tl__chev" size={14} />
           </span>
         )}
+        {end.state === 'stopped' && <StopIcon size={12} />}
         <span className="yl-tl__detail">{head}</span>
       </button>
       {has && (
         <Fold id={id} open={open}>
-          <div className="yl-work__body">{children}</div>
+          {whole ? (
+            <div className="yl-work__body">{children}</div>
+          ) : (
+            <div className="yl-work__stood">{stood}</div>
+          )}
         </Fold>
       )}
     </div>
@@ -702,14 +804,23 @@ export function Act({
   hints,
   onClick,
   children,
+  menu,
 }: {
   label: string
   hints: boolean
-  onClick: () => void
+  onClick: (event: { detail: number }) => void
   children: ReactNode
+  /** It opens a menu, which hangs from the button. */
+  menu?: { anchor: RefObject<HTMLButtonElement | null>; open: boolean }
 }) {
   return (
-    <button className="yl-act yl-hov" aria-label={label} onClick={onClick}>
+    <button
+      ref={menu?.anchor}
+      className="yl-act yl-hov"
+      aria-label={label}
+      {...(menu ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': menu.open } : {})}
+      onClick={onClick}
+    >
       {children}
       {hints && <Tip label={label} />}
     </button>
@@ -1189,10 +1300,71 @@ export function isLongPrompt(text: string): boolean {
   return false
 }
 
-export function Question({ chat, item }: { chat: string; item: Of<'question'> }) {
+/** An open question's card, answered from the keyboard of the page it's on (features/waiting). */
+export type QuestionKeys = {
+  /** The nth option of the question the digits go to (`Question`, `current`). */
+  pick: (nth: number) => void
+  /** What was picked, once every question has an answer; until then the digits go on to the next
+      question without one. */
+  send: () => void
+  skip: () => void
+}
+
+export function Question({
+  chat,
+  item,
+  keys,
+}: {
+  chat: string
+  item: Of<'question'>
+  keys?: Ref<QuestionKeys>
+}) {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [own, setOwn] = useState<Own>({})
+  /** The question picked in last: the digits stay on it while it takes several answers. */
+  const [last, setLast] = useState<string | null>(null)
   const done = item.state !== 'open'
+  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
+  const send = (from: Record<string, string[]>) =>
+    answerAsk(chat, item.id, true, { answers: answers(from) })
+  const quick = item.questions.length === 1 && !item.questions[0]!.multi
+  const complete = answeredAll(item.questions, picked, own)
+  // The question the digits go to: the first without an answer. One that takes several answers
+  // keeps them until A, or its second tick would land in the next question.
+  const held = item.questions.find((one) => one.question === last)
+  const current =
+    held && (held.multi || complete)
+      ? held
+      : (item.questions.find((one) => !answeredAll([one], picked, own)) ?? item.questions.at(-1))
+  const pick = (question: string, label: string, multi: boolean) => {
+    setLast(question)
+    setOwn(afterPick(question, multi, own))
+    const was = picked[question] ?? []
+    const next = {
+      ...picked,
+      [question]: multi
+        ? was.includes(label)
+          ? was.filter((one) => one !== label)
+          : [...was, label]
+        : [label],
+    }
+    setPicked(next)
+    if (quick) send(next)
+  }
+  useImperativeHandle(keys, () => ({
+    pick: (nth) => {
+      const option = done ? undefined : current?.options[nth]
+      if (current && option) pick(current.question, option.label, current.multi)
+    },
+    send: () => {
+      if (done) return
+      if (complete) send(picked)
+      else setLast(null)
+    },
+    skip: () => {
+      if (!done) answerAsk(chat, item.id, false)
+    },
+  }))
   const onward = useFocusOnward(!done)
   const root = useRef<HTMLElement>(null)
   const height = useRef(0)
@@ -1259,30 +1431,17 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
       </section>
     )
   }
-  const answers = (from: Record<string, string[]>) => answersOf(item.questions, from, own)
-  const send = (from: Record<string, string[]>) =>
-    answerAsk(chat, item.id, true, { answers: answers(from) })
-  const quick = item.questions.length === 1 && !item.questions[0]!.multi
-  const complete = answeredAll(item.questions, picked, own)
-  const pick = (question: string, label: string, multi: boolean) => {
-    setOwn(afterPick(question, multi, own))
-    const was = picked[question] ?? []
-    const next = {
-      ...picked,
-      [question]: multi
-        ? was.includes(label)
-          ? was.filter((one) => one !== label)
-          : [...was, label]
-        : [label],
-    }
-    setPicked(next)
-    if (quick) send(next)
-  }
   return (
     <section className="yl-q" aria-label="A question from the agent" ref={root} {...onward}>
-      <div className="yl-q__card">
+      <div className="yl-q__card" data-keys={(keys && item.questions.length > 1) || undefined}>
         {item.questions.map((one) => (
-          <div key={one.question} className="yl-q__one" role="group" aria-label={one.question}>
+          <div
+            key={one.question}
+            className="yl-q__one"
+            role="group"
+            aria-label={one.question}
+            aria-current={(keys && one === current) || undefined}
+          >
             <p className="yl-q__ask">{one.question}</p>
             {one.options.map((option) => (
               <button
@@ -1340,8 +1499,14 @@ function FileRow({
   turn,
   file,
   hunks,
+  alone,
+  ends,
 }: {
   id: string
+  /** The only file changed: its row is the card's head. */
+  alone?: boolean
+  /** The last file of the card, however its rows are boxed (Show all, LongRows). */
+  ends?: boolean
   chat?: string | undefined
   turn: string
   file: ChatFile
@@ -1361,6 +1526,8 @@ function FileRow({
     <>
       <button
         className="yl-files__row yl-hov"
+        data-alone={alone || undefined}
+        data-ends={ends || undefined}
         aria-expanded={has ? open : undefined}
         disabled={!has && !named}
         onClick={(e) => {
@@ -1371,6 +1538,7 @@ function FileRow({
         }}
         {...(named ? menuOn(named) : {})}
       >
+        {alone && <ChangesIcon size={14} />}
         <span className="yl-files__name">{nameOf(file.path)}</span>
         {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
         <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
@@ -1381,7 +1549,7 @@ function FileRow({
       {menu}
       <Fold id={id} open={open}>
         <OnceOpened>
-          <Patch hunks={hunks} />
+          <Patch hunks={hunks} file={file.path} />
         </OnceOpened>
       </Fold>
     </>
@@ -1405,8 +1573,10 @@ export function Turn({
   onFork,
   onChanges,
   onSay,
+  onAgain,
   more,
   undo,
+  checks,
   folded,
 }: {
   item: Of<'turn'>
@@ -1420,10 +1590,14 @@ export function Turn({
   onFork: (() => void) | null
   onChanges: () => void
   onSay: (text: string) => void
+  /** Try again, under a turn that failed (again.ts). */
+  onAgain?: () => void
   /** More controls after Fork (TasteCode's: chat/Restore.tsx), given whether hints show. */
   more?: (hints: boolean) => ReactNode
   /** Undo for its files, after Review changes (TasteCode's: chat/Restore.tsx). */
   undo?: ReactNode
+  /** What other agents found in its changes, under its line (TasteCode's: chat/Check.tsx). */
+  checks?: ReactNode
   /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
   agent?: string | undefined
   account?: string | undefined
@@ -1473,6 +1647,8 @@ export function Turn({
         turn={item.id}
         file={file}
         hunks={patches.get(file.path) ?? []}
+        alone={item.files.length === 1}
+        ends={at === item.files.length - 1}
       />
     )
   }
@@ -1483,11 +1659,13 @@ export function Turn({
       {item.files.length > 0 && (
         <section className="yl-files" aria-label="Files changed">
           <div className="yl-files__card">
-            <div className="yl-files__head">
-              <ChangesIcon size={14} />
-              <span className="yl-files__title">{plural(item.files.length, 'file')} changed</span>
-              <Counts file={{ added, removed }} />
-            </div>
+            {item.files.length > 1 && (
+              <div className="yl-files__head">
+                <ChangesIcon size={14} />
+                <span className="yl-files__title">{item.files.length} files changed</span>
+                <Counts file={{ added, removed }} />
+              </div>
+            )}
             <LongRows count={first}>{fileRow}</LongRows>
             {first < item.files.length && (
               <Fold id={allId} open={allFiles}>
@@ -1571,17 +1749,16 @@ export function Turn({
                 </button>
               )}
               {last && (
-                <button
-                  className="yl-set__btn"
-                  disabled={busy}
-                  onClick={() => onSay('Try that again.')}
-                >
+                <button className="yl-set__btn" disabled={busy} onClick={onAgain}>
                   Try again
                 </button>
               )}
             </>
           ) : folded ? null : item.state === 'stopped' ? (
-            `Stopped after ${took(item.ms)}`
+            <>
+              <StopIcon size={12} />
+              {`Stopped after ${took(item.ms)}`}
+            </>
           ) : (
             workedFor(item)
           )}
@@ -1598,6 +1775,7 @@ export function Turn({
           )}
         </p>
       )}
+      {checks}
     </>
   )
 }

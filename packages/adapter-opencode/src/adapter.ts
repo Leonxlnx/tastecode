@@ -205,6 +205,15 @@ export const OPENCODE_ASK_PERMISSIONS = {
   bash: { '*': 'ask' },
 } satisfies Record<string, JsonRpcValue>
 
+/**
+ * For a session that only looks. A plain word takes the place of all the user has for the tool,
+ * their own patterns included, so nothing they allow runs unasked and no file is edited.
+ */
+export const OPENCODE_READ_ONLY_PERMISSIONS = {
+  edit: 'deny',
+  bash: 'ask',
+} satisfies Record<string, JsonRpcValue>
+
 const OpenCodeV2SessionSchema = z.object({
   id: z.string(),
   parentID: z.string().optional(),
@@ -444,6 +453,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   readonly #spawn: Spawn
   /** Only the default launch looks for the executable behind npm's shim. */
   readonly #customSpawn: boolean
+  readonly #readOnly: boolean
   readonly #configuredBaseUrl: string | undefined
   readonly #mcpServers: McpServerConfig[]
   readonly #mcpCredentials: Record<string, string>
@@ -504,9 +514,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       mcpServers?: McpServerConfig[]
       mcpCredentials?: Record<string, string>
       spawn?: Spawn
+      /** Its session looks and never changes anything, whatever the user's config allows. */
+      readOnly?: boolean
     } = {},
   ) {
     super()
+    this.#readOnly = options.readOnly === true
     this.#spawn = options.spawn ?? spawnCli
     this.#customSpawn = options.spawn !== undefined
     this.#configuredBaseUrl = options.baseUrl
@@ -545,7 +558,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     let server: Awaited<ReturnType<typeof launchOpenCodeServer>>
     try {
       const config = {
-        permission: OPENCODE_ASK_PERMISSIONS,
+        permission: this.#readOnly ? OPENCODE_READ_ONLY_PERMISSIONS : OPENCODE_ASK_PERMISSIONS,
         ...(this.#mcpServers.length > 0
           ? { mcp: openCodeMcpConfig(this.#mcpServers, this.#mcpCredentials) }
           : {}),

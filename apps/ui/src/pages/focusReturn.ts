@@ -36,7 +36,9 @@ export function shownChatBox(root: ParentNode | null | undefined): HTMLElement |
   const page = root?.querySelector('.yl-page[data-on]')
   if (!page || page.querySelector('.f-agentset-welcome')) return null
   if (document.querySelector('dialog.f-onboard[open]')) return null
-  return page.querySelector<HTMLElement>('.yl-chat__field')
+  // One under the theme editor's example is no place to type in.
+  const field = page.querySelector<HTMLElement>('.yl-chat__field')
+  return field?.closest('[inert]') ? null : field
 }
 
 /** The address field of the shown page's Browser (a Browser tab), if it is drawn yet. */

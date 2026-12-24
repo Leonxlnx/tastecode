@@ -81,13 +81,13 @@
 }
 
 .f-commit-btn[data-ink] {
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .f-commit-btn[data-ink]:hover:not(:disabled) {
-  background: var(--yl-ink-hover);
-  color: var(--yl-on-ink);
+  background: var(--th-action-hover, var(--yl-ink-hover));
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .f-commit-btn:disabled {
