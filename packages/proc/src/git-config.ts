@@ -369,7 +369,7 @@ function staysHere(at: string, opened: string, looked?: LookedAt): Promise<boole
  * The folder a `.git` file or a `commondir` names, read as git reads it: only line ends at
  * the end are dropped, a NUL ends the name, and links are followed before a `..` after them.
  */
-function writtenFolder(from: string, text: string): { name: string; at: string } {
+function writtenFolder(from: string, text: string) {
   const name = text.replace(/[\r\n]+$/, '').split('\0')[0]!
   return { name, at: path.isAbsolute(name) ? name : `${from}${path.sep}${name}` }
 }
