@@ -154,7 +154,7 @@ describe('the Settings tab', () => {
     expect(tabs.closed).toBe(0)
     fireEvent.click(settings)
     expect(ui.getByRole('button', { name: 'Appearance', current: 'page' })).toBeTruthy()
-    expect(ui.getByRole('heading', { name: 'Background' })).toBeTruthy()
+    expect(ui.getByRole('heading', { name: 'New chat page' })).toBeTruthy()
     expect(body.scrollTop).toBe(120)
 
     fireEvent.click(newChat)

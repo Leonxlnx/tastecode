@@ -23,7 +23,18 @@ vi.mock('../chat/ChatView', () => ({
     </>
   ),
 }))
-vi.mock('../Composer', () => ({ Composer: () => box('home-box') }))
+vi.mock('../Composer', async () => {
+  const { useLayoutEffect } = await import('react')
+  const { firstRunUp } = await import('./focusReturn')
+  return {
+    Composer: ({ autoFocus }: { autoFocus?: boolean }) => {
+      useLayoutEffect(() => {
+        if (autoFocus && !firstRunUp(null)) document.getElementById('home-box')?.focus()
+      }, [autoFocus])
+      return box('home-box')
+    },
+  }
+})
 vi.mock('../ChatList', () => ({
   ChatList: ({ onSelect }: { onSelect: (id: string, another?: boolean) => void }) => (
     <button id="row" onClick={(e) => onSelect('other', e.ctrlKey)}>

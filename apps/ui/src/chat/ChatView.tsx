@@ -304,17 +304,9 @@ const sameSteps = (a: readonly ChatItem[], b: readonly ChatItem[]) =>
 
 /** How long nothing has come from the agent, once that is long. It counts from the last change of
     `pulse` or `steps` (what the agent waits for) by itself: the chat isn't drawn again for that
-    with every batch of an answer. `limit`: when what runs is past its own time limit; it is called
-    out only once it has printed nothing for as long as well. */
-function Stuck({
-  pulse,
-  steps,
-  limit = 0,
-}: {
-  pulse: string
-  steps: ChatItem[]
-  limit?: number | undefined
-}) {
+    with every batch of an answer. `limit`: when what runs is past its own time limit, or 0; it is
+    called out only once it has printed nothing for as long as well. */
+function Stuck({ pulse, steps, limit }: { pulse: string; steps: ChatItem[]; limit: number }) {
   const [heard, setHeard] = useState(() => ({ pulse, steps, at: Date.now() }))
   useEffect(() => {
     if (heard.pulse !== pulse || !sameSteps(heard.steps, steps))
