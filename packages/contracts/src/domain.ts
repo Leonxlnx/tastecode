@@ -98,6 +98,11 @@ export const SubagentSchema = z.object({
   /** It waits for the user: an approval, or an answer to a question. */
   attention: z.enum(['approval', 'input']).optional(),
   /**
+   * Set beside `attention` when it does not ask itself, but a sub-agent it started, however far
+   * below: the hidden TasteCode chat that asks. The user answers there, not in `threadId`.
+   */
+  askingThreadId: z.string().min(1).optional(),
+  /**
    * The user, not the chat's agent, started it to look over the changes of the finished
    * turn its row names (`thread.checkTurn`). It is held to reading, and the chat's agent
    * hears of it only when the user sends its result on.

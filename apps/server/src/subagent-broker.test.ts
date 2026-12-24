@@ -1935,6 +1935,68 @@ describe('results that start the chat again', () => {
   })
 })
 
+describe('a sub-agent of a sub-agent that waits for the user', () => {
+  const asks = (id: string): DomainEvent => ({
+    type: 'approval.requested',
+    request: { id, kind: 'command', command: 'git rm plan.txt', createdAt: 1 },
+  })
+  const answered = (id: string): DomainEvent => ({ type: 'approval.resolved', id })
+  /** Three levels: `child-1` works for the chat, `child-2` for it, `child-3` for that one. */
+  async function levels() {
+    const f = fixture()
+    await start(f.broker, 'outer')
+    await settle()
+    for (const threadId of ['child-1', 'child-2']) {
+      await f.broker.start({ threadId }, { provider: 'codex', task: `for ${threadId}` })
+      await settle()
+    }
+    const rowIn = (thread: string) => {
+      const { attention, askingThreadId } = (
+        f.recorded.findLast(
+          ({ parentThreadId, event }) =>
+            parentThreadId === thread && event.type === 'item.completed',
+        )!.event as Extract<DomainEvent, { type: 'item.completed' }>
+      ).item.subagent!
+      return { attention, askingThreadId }
+    }
+    return { ...f, rowIn }
+  }
+  const nothing = { attention: undefined, askingThreadId: undefined }
+
+  it('is said on the row of each one above it, with the chat that asks, until it is answered', async () => {
+    const f = await levels()
+    f.broker.childEvent('child-3', asks('one'))
+    const below = { attention: 'approval', askingThreadId: 'child-3' }
+    expect(f.rowIn('child-2')).toEqual({ attention: 'approval', askingThreadId: undefined })
+    expect(f.rowIn('child-1')).toEqual(below)
+    expect(f.rowIn('parent')).toEqual(below)
+    expect(f.broker.list('parent')[0]!.subagent).toMatchObject(below)
+    // Its own question goes first; the one below it still waits after that.
+    f.broker.childEvent('child-1', asks('own'))
+    expect(f.rowIn('parent')).toEqual({ attention: 'approval', askingThreadId: undefined })
+    f.broker.childEvent('child-1', answered('own'))
+    expect(f.rowIn('parent')).toEqual(below)
+
+    const told = f.recorded.length
+    f.broker.childEvent('child-3', answered('one'))
+    for (const thread of ['child-2', 'child-1', 'parent']) expect(f.rowIn(thread)).toEqual(nothing)
+    // One row each: nothing is written again for one that has nothing new to say.
+    expect(f.recorded.length - told).toBe(3)
+  })
+
+  it('is no more once the one that asked has ended', async () => {
+    const f = await levels()
+    f.broker.childEvent('child-2', {
+      type: 'user_input.requested',
+      request: { id: 'q', questions: [{ id: 'a', question: 'Which?' }], createdAt: 1 },
+    } as unknown as DomainEvent)
+    expect(f.rowIn('parent')).toEqual({ attention: 'input', askingThreadId: 'child-2' })
+    await f.broker.stop({ threadId: 'child-1' }, { agent_id: 'a1' })
+    expect(f.rowIn('parent')).toEqual(nothing)
+    expect(f.store.subagents.ofParent('parent')[0]!.state).toBe('running')
+  })
+})
+
 describe('a message to a sub-agent', () => {
   it('joins the running turn where the engine takes it, else is the next turn', async () => {
     const f = fixture()

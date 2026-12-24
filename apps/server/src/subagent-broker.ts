@@ -1960,17 +1960,39 @@ export class SubagentBroker implements AgentToolsBroker {
     // A finished run's chat may still report; nothing it says changes the run.
     if (FINISHED_SUBAGENT_STATES.has(live.run.state) && live.run.threadId)
       this.#byChild.delete(live.run.threadId)
+    this.#tellAbove(live)
+  }
+
+  /**
+   * What a run waits for the user on: its own question, else that of a sub-agent below it, whose
+   * row is only in a hidden chat. Without it the user's chat would say that all goes on.
+   */
+  #asks(live: LiveRun): Pick<Subagent, 'attention' | 'askingThreadId'> {
+    if (live.pendingStart || live.approvals.size > 0) return { attention: 'approval' }
+    if (live.inputs.size > 0) return { attention: 'input' }
+    if (live.run.threadId === undefined) return {}
+    for (const below of this.#openOf(live.run.threadId)) {
+      const { threadId } = below.run
+      // One that waits for its start asks in this run's own chat.
+      if (threadId === undefined) continue
+      const { attention, askingThreadId = threadId } = this.#asks(below)
+      if (attention) return { attention, askingThreadId }
+    }
+    return {}
+  }
+
+  /** The row of the run this one works for says too when one below it asks, or no longer does. */
+  #tellAbove(live: LiveRun): void {
+    const above = this.#byChild.get(live.run.parentThreadId)
+    if (!above || FINISHED_SUBAGENT_STATES.has(above.run.state)) return
+    const { attention, askingThreadId } = this.#asks(above)
+    const said = above.run.snapshot
+    if (said.attention !== attention || said.askingThreadId !== askingThreadId) this.#flush(above)
   }
 
   #snapshot(live: LiveRun): Subagent {
     const { run } = live
     const finished = FINISHED_SUBAGENT_STATES.has(run.state)
-    const attention =
-      live.pendingStart || live.approvals.size > 0
-        ? 'approval'
-        : live.inputs.size > 0
-          ? 'input'
-          : undefined
     const summary = run.state === 'failed' ? (live.error ?? run.result) : (run.result ?? live.error)
     return {
       id: run.shortId,
@@ -1998,7 +2020,7 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(run.accountId && run.accountId !== DEFAULT_ACCOUNT_ID
         ? { accountId: run.accountId }
         : {}),
-      ...(!finished && attention ? { attention } : {}),
+      ...(finished ? {} : this.#asks(live)),
       ...(run.check ? { check: true as const } : {}),
       ...(run.check && finished && live.changedPaths.length
         ? { changedFiles: live.changedPaths }
