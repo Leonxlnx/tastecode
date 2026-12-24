@@ -8,7 +8,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import type { ParallelFolder, ParallelGroup, ParallelRunState } from '@yolren/contracts'
-import { request } from '../../host'
+import { host, request } from '../../host'
 
 /** How long after an answer a pane that is up reads the groups again while a run still works. */
 export const POLL_MS = 2_000
@@ -123,6 +123,30 @@ export function useRunGroups(cwd: string | null, active: boolean): State {
   useEffect(() => {
     if (!cwd || !active) return
     void readGroups(cwd)
+    if (typeof host.on !== 'function') return
+    const seen = new Map<string, string>()
+    return host.on((message) => {
+      if (message.type !== 'chat.list' || state.cwd !== cwd || state.groups.length === 0) return
+      const byId = new Map(
+        message.chats.map((chat) => [chat.id, `${chat.state}:${chat.stopped ? 1 : 0}`]),
+      )
+      const changed: string[] = []
+      for (const group of state.groups) {
+        const ids = [
+          ...(group.source ? [group.source] : []),
+          ...group.runs.flatMap((run) => (run.chat ? [run.chat] : [])),
+        ]
+        let dirty = false
+        for (const id of ids) {
+          const next = byId.get(id) ?? 'gone'
+          const prev = seen.get(id)
+          seen.set(id, next)
+          if (prev !== undefined && prev !== next) dirty = true
+        }
+        if (dirty) changed.push(group.id)
+      }
+      if (changed.length > 0) void readGroups(cwd, changed)
+    })
   }, [cwd, active])
   useEffect(() => {
     if (!cwd || !active || !busy) return

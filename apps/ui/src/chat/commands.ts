@@ -1,8 +1,13 @@
 import type { ChatCommand } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../product'
 
-export const OWN: (ChatCommand & { chat?: boolean })[] = [
-  { name: 'clear', description: 'Start a new chat in this tab', own: true },
+export const OWN: (ChatCommand & { chat?: boolean; aliases?: readonly string[] })[] = [
+  {
+    name: 'clear',
+    description: 'Start a new chat in this tab',
+    own: true,
+    aliases: ['new', 'reset'],
+  },
   { name: 'fork', description: 'Fork this chat into a new tab', own: true, chat: true },
   { name: 'rename', description: 'Rename this chat', hint: '<name>', own: true, chat: true },
   { name: 'model', description: 'Switch the model', hint: '<model>', own: true },

@@ -15,16 +15,29 @@ const LEAVE_MS = 130
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
 const ALONG = { duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
 
-export function matching(commands: ChatCommand[], typed: string): ChatCommand[] {
+type SlashCommand = ChatCommand & { aliases?: readonly string[] }
+
+export function matching<T extends SlashCommand>(
+  commands: T[],
+  typed: string,
+  options?: { mid?: boolean },
+): T[] {
   const query = typed.toLowerCase()
   if (!query) return commands.slice(0, SHOWN)
-  const starts: ChatCommand[] = []
-  const words: ChatCommand[] = []
-  const inside: ChatCommand[] = []
-  const about: ChatCommand[] = []
+  const exact: T[] = []
+  const exactAlias: T[] = []
+  const starts: T[] = []
+  const words: T[] = []
+  const inside: T[] = []
+  const about: T[] = []
   for (const command of commands) {
     const name = command.name.toLowerCase()
-    if (name.startsWith(query)) starts.push(command)
+    const aliases = command.aliases?.map((one) => one.toLowerCase()) ?? []
+    if (name === query) exact.push(command)
+    else if (aliases.includes(query)) exactAlias.push(command)
+    else if (name.startsWith(query)) starts.push(command)
+    else if (options?.mid) continue
+    else if (aliases.some((alias) => alias.startsWith(query))) starts.push(command)
     else if (name.split(/[-:_]/).some((word) => word.startsWith(query))) words.push(command)
     else if (name.includes(query)) inside.push(command)
     // Not a saved prompt by a word of its text: Enter would put it in for a path like "/api".
@@ -35,7 +48,7 @@ export function matching(commands: ChatCommand[], typed: string): ChatCommand[] 
     )
       about.push(command)
   }
-  return [...starts, ...words, ...inside, ...about].slice(0, SHOWN)
+  return [...exact, ...exactAlias, ...starts, ...words, ...inside, ...about].slice(0, SHOWN)
 }
 
 const whose = (command: ChatCommand) =>

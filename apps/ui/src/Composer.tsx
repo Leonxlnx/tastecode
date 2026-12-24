@@ -50,8 +50,10 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
-import { useFilesFirst, useHeldSend } from './features/composer/held'
+import { useChatReadStatus, useFilesFirst, useHeldSend } from './features/composer/held'
+import { insertInField, isInserting } from './features/composer/insert'
 import { useServerStartFailure } from './features/sidebar/server-start'
+import { useEngineState } from './features/sidebar/store'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
@@ -91,12 +93,14 @@ import {
   askLost,
   AGENTS_LOADING,
   CANT_FORK,
+  CHAT_LOADING,
   composerNote,
   effortNote,
   FILES_LOADING,
   goneFolderNote,
   leftOutNote,
   modelNote,
+  PARALLEL_NO_FILES,
   unreadNote,
 } from './chat/composerNote'
 import { whileWorkingWords } from './chat/whileWorking'
@@ -122,6 +126,7 @@ import {
   attachmentOf,
   mentionFor,
   mentionTyped,
+  mentionWords,
   besideChip,
   caretAt,
   chipBeside,
@@ -157,6 +162,7 @@ import {
   startModel,
   usable,
   versionOf,
+  type Entry,
 } from './models'
 import { cantAsk, cantRun, NO_AGENT, noPictures, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
@@ -222,6 +228,15 @@ const reading = new Map<string, Promise<void>>()
 const repoSeen = new Map<string, boolean>()
 /** On the branch chip while a tag or a commit is checked out. */
 const NO_BRANCH = 'No branch'
+
+/** Blank model entry shown for an existing chat while its history and setup are still loading. */
+const LOADING_MODEL: Entry = {
+  id: '',
+  model: '',
+  name: '',
+  efforts: [],
+  provider: { id: '', name: '', logo: '', models: [] },
+}
 
 export function Composer({
   chat: chatIn,
@@ -316,13 +331,19 @@ export function Composer({
     return () => window.removeEventListener('focus', read)
   }, [fresh])
   const isolates = !real() || repo?.repo === true
+  // Hold a Worktree send while git is still reading, and require an explicit choice if git fails
+  // or the folder cannot be isolated rather than silently running in the user's checkout (S034).
+  const worktreePending =
+    !chat && real() && here.opened && workspace === 'worktree' && repo === null
+  const worktreeBlocked =
+    !chat && real() && here.opened && workspace === 'worktree' && repo !== null && !repo.repo
   const runsIn: WorkspaceId = chat
     ? real()
       ? chat.branch
         ? 'worktree'
         : 'local'
       : workspace
-    : isolates
+    : isolates || (here.opened && workspace === 'worktree')
       ? workspace
       : 'local'
   const space = WORKSPACES.find((one) => one.id === runsIn)!
@@ -365,9 +386,15 @@ export function Composer({
   const roster = useAgents()
   const limitDisplay = useLimitDisplay()
   const { agents } = roster
+  const chatRead = !chat || info !== null
   const starting = useMemo(() => startModel(roster), [roster])
-  const model = chosenModel ?? starting
-  const inUse = chat ? ownModel(model) : modelById(model)
+  // An existing chat never falls back to New chat's model before its own setup is read (S011).
+  const model = chosenModel ?? (chatRead ? starting : '')
+  const inUse = chat
+    ? !chatRead && chosenModel === null
+      ? LOADING_MODEL
+      : ownModel(model)
+    : modelById(model)
   const runner = agents.find((one) => one.id === inUse.provider.id)
   // The signed-in accounts of the agent in use, where it takes several: a chat names the one
   // it runs on, a new one the account in use or the one picked here.
@@ -401,19 +428,37 @@ export function Composer({
       ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}:${setup.plan === true}`
       : ''
   const [taken, setTaken] = useState('')
+  const pickedBeforeRead = useRef<{
+    model?: boolean
+    effort?: boolean
+    mode?: boolean
+    questions?: boolean
+    plan?: boolean
+  }>({})
+  const pickedFor = useRef(chat?.id ?? null)
+  if (pickedFor.current !== (chat?.id ?? null)) {
+    pickedFor.current = chat?.id ?? null
+    pickedBeforeRead.current = {}
+  }
   if (setup && stamp !== taken) {
+    const kept = taken === '' ? pickedBeforeRead.current : {}
     setTaken(stamp)
-    if (theirs) setModel(theirs)
-    // One its agent doesn't list now stays the chat's own (chat/ownModel.ts).
-    else if (chosenModel === null) setModel(ownModelKey(setup.agent, setup.model))
-    setEffort(setup.effort)
-    if (setup.mode !== permission) {
+    if (!kept.model) {
+      if (theirs) setModel(theirs)
+      // One its agent doesn't list now stays the chat's own (chat/ownModel.ts).
+      else if (chosenModel === null) setModel(ownModelKey(setup.agent, setup.model))
+    }
+    if (!kept.effort) setEffort(setup.effort)
+    if (!kept.mode && setup.mode !== permission) {
       setPermission(setup.mode)
       setPermissionMoved(true)
     }
-    setQuestions(setup.questions !== false)
-    setPlanning(setup.plan === true)
+    if (!kept.questions) setQuestions(setup.questions !== false)
+    if (!kept.plan) setPlanning(setup.plan === true)
   }
+  useEffect(() => {
+    if (taken !== '') pickedBeforeRead.current = {}
+  }, [taken])
   // A new chat's box takes up the server's composer defaults when the window had chosen
   // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
   const newBox = !chat
@@ -434,7 +479,7 @@ export function Composer({
   // A new chat's folder shows a branch only once git has said it's a repository (a folder with
   // no git has no branch to show); what git said is kept per folder, so a switch back shows it
   // at once. The designer's demo and the example projects have their made-up branches.
-  if (repo) repoSeen.set(repo.path, repo.repo)
+  if (repo && !repo.failed) repoSeen.set(repo.path, repo.repo)
   const branched = chat
     ? !!chat.branch
     : !none && (!real() || !here.opened || (repo?.repo ?? repoSeen.get(here.id)) === true)
@@ -474,9 +519,17 @@ export function Composer({
   const [dropping, setDropping] = useState(false)
   // A chat in its own checkout reads its files, commands and skills there.
   const cwd = chat ? chat.checkout || chat.cwd : folder
-  const listed = useCommands(cwd)
+  const commandAgent = agent?.agent ?? info?.setup?.agent ?? chat?.agent ?? ''
+  const commandAccount = account || info?.account || ''
+  const commandChat = chat?.id ?? ''
+  const listed = useCommands(cwd, commandAgent, commandAccount, commandChat)
   const saved = usePromptCommands()
-  const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
+  const [slash, setSlash] = useState<{
+    typed: string
+    active: number
+    mid?: boolean
+    moved?: boolean
+  } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
   const recalled = useRef<string | null>(null)
@@ -497,6 +550,7 @@ export function Composer({
           ? midCommands(!!chat, context, saved)
           : commandsFor(listed, !!chat, context, saved),
         slash.typed,
+        { mid: slash.mid },
       )
     : []
   const slashOpen = slash !== null && slashShut !== slash.typed && commands.length > 0
@@ -527,21 +581,35 @@ export function Composer({
   const shown = useRef(new Set<number>())
   const empty = parts.length === 0
   const written = saysSomething(parts)
-  const ready = written && agent !== null && folder !== null
+  const ready = written && agent !== null && folder !== null && chatRead
   // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
   // chat, once the chat (its own model) is read (features/composer/held.ts).
-  const chatRead = !chat || info !== null
+  const readStatus = useChatReadStatus(chat?.id ?? null)
+  const readFailed = Boolean(chat && readStatus.failed)
   const serverFailed = useServerStartFailure() !== null
+  const engineState = useEngineState()
+  // While disconnected from the server (after startup, or whenever the box would otherwise
+  // send), keep the words in the box instead of clearing the draft into an offline queue (S024).
+  const serverDown =
+    serverFailed ||
+    (real() &&
+      engineState !== null &&
+      engineState !== 'open' &&
+      (engineState !== 'connecting' || ready))
   // The attachments that kept the last message from going, by name, until the next send.
   const [unread, setUnread] = useState<string[]>([])
   // Why a command did nothing, until the words change or are sent.
   const [commandNote, setCommandNote] = useState<string | null>(null)
-  const { hold, unsent } = useHeldSend({
+  const firstText = parts[0] && 'text' in parts[0] ? parts[0].text.trimStart() : ''
+  const heldCommandReady =
+    chatRead && roster.complete && written && /^\/(model|effort|plan|parallel)\b/i.test(firstText)
+  const { hold, unsent, readUnsent } = useHeldSend({
     parts,
-    ready: ready && chatRead,
-    settled: roster.complete && chatRead,
+    ready: (ready || heldCommandReady) && !worktreePending && !worktreeBlocked && !serverDown,
+    settled: roster.complete && (chatRead || readFailed) && !worktreePending,
     form,
-    failed: serverFailed,
+    failed: serverDown,
+    readFailed,
   })
   const waitsForFiles = useFilesFirst({
     key: boxKey,
@@ -646,6 +714,7 @@ export function Composer({
   const menusFollow = useRef(() => {})
   useEffect(() => {
     const track = () => {
+      if (field.current && isInserting(field.current)) return
       const at = field.current && selectionIn(field.current)
       if (at) caret.current = at.cloneRange()
       menusFollow.current()
@@ -694,7 +763,7 @@ export function Composer({
     setMentionShut(null)
     const typing = /^\/([\p{L}\p{N}_:.-]*)$/u.exec(box.textContent ?? '')
     if (typing && !box.querySelector('.yl-inline')) {
-      if (cwd !== null) askCommands(cwd)
+      if (cwd !== null) askCommands(cwd, commandAgent, commandAccount, commandChat)
       return setSlash((was) =>
         was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
       )
@@ -814,10 +883,11 @@ export function Composer({
       setPicker({ fromKeys: true })
     } else if (
       (name === 'model' || name === 'effort') &&
-      (runner ? runner.modelsState === 'loading' && !runner.models?.length : !roster.complete)
+      (!chatRead ||
+        (runner ? runner.modelsState === 'loading' && !runner.models?.length : !roster.complete))
     ) {
       // Which models and levels there are isn't known yet, so none is said to be missing.
-      stay(AGENTS_LOADING)
+      stay(!chatRead ? CHAT_LOADING : AGENTS_LOADING)
       return 'kept'
     } else if (name === 'model' && !runner?.models?.length) {
       // No agent whose models it could mean, or one that lists none: the picker shows what
@@ -860,6 +930,7 @@ export function Composer({
     put.current = null
     setParts([])
     setMention(null)
+    setSlash(null)
     return files
   }
 
@@ -1056,11 +1127,27 @@ export function Composer({
       : ''
     // Words after one that takes none are still yours: sent, or left in the box they're for.
     const lead = now[0] && 'text' in now[0] ? now[0].text : ''
-    const own = lead.startsWith('/') ? ownCommand(lead, !!chat, context)?.name : undefined
-    const after = lead.replace(/^\/[\w-]+\s*/, '')
+    const own = lead.trimStart().startsWith('/')
+      ? ownCommand(lead, !!chat, context)?.name
+      : undefined
+    const after = lead.replace(/^\s*\/[\w-]+\s*/, '')
     const rest: Part[] = [...(after ? [{ text: after }] : []), ...now.slice(1)]
     const follows =
       saysSomething(rest) && !(own === 'plan' && /^\/plan\s+(on|off)\s*$/i.test(words))
+    // Hold messages and setup-dependent commands until the chat's own setup is read (S011):
+    // never send with New chat's placeholder agent, model or access level.
+    const localOnly =
+      own === 'clear' ||
+      own === 'fork' ||
+      own === 'rename' ||
+      own === 'feedback' ||
+      own === 'status' ||
+      own === 'until' ||
+      (own === 'goal' && /^\/goal\s+clear$/i.test(words.trim()))
+    if (!chatRead && something && !localOnly) {
+      hold(now)
+      return
+    }
     if (follows && own === 'status') {
       setStatusOpen(true)
       return takeName(after)
@@ -1086,6 +1173,31 @@ export function Composer({
       // New chat's own box: the chat is new already.
       return takeName(after)
     }
+    // /parallel with attachments (S064): turn @ mentions into their relative paths for the run
+    // prompt, and keep the draft with a note when a picture or file cannot be passed on.
+    if (own === 'parallel' && !words) {
+      const items = now.flatMap((part) =>
+        'attachment' in part ? [attachments.current.get(part.attachment)] : [],
+      )
+      if (items.some((item) => !item || item.kind !== 'mention')) {
+        stay(PARALLEL_NO_FILES)
+        return
+      }
+      const parallelText = now
+        .map((part) => {
+          if ('text' in part) return part.text
+          const item = attachments.current.get(part.attachment)
+          return item?.kind === 'mention' ? mentionWords(item.name) : ''
+        })
+        .join('')
+      const ranParallel = runOwn(parallelText)
+      if (ranParallel === 'kept') return
+      if (ranParallel) {
+        letGo(clearBox())
+        setSlash(null)
+        return
+      }
+    }
     const planned = follows && own === 'plan'
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
@@ -1096,8 +1208,16 @@ export function Composer({
       setSlash(null)
       return
     }
-    if (!something || !agent || folder === null) {
-      if (something) hold(now)
+    if (
+      !something ||
+      !agent ||
+      folder === null ||
+      !chatRead ||
+      serverDown ||
+      worktreePending ||
+      worktreeBlocked
+    ) {
+      if (something && !worktreeBlocked) hold(now)
       return
     }
     setStatusOpen(false)
@@ -1203,13 +1323,31 @@ export function Composer({
     const next = change.model ? modelById(change.model) : undefined
     const carried = next ? carryEffort(level, inUse, next) : undefined
     if (carried !== undefined) setEffort(carried)
-    saveChoices({
-      effort: change.effort ?? carried ?? level,
-      mode: change.mode ?? mode.id,
-      questions: change.questions ?? questions,
-    })
+    // Only merge explicitly changed defaults into saved choices (S015): never let an open
+    // chat's mode or an agent's fallback mode widen defaults for new chats.
+    if (
+      change.effort !== undefined ||
+      change.mode !== undefined ||
+      change.questions !== undefined
+    ) {
+      const kept = loadChoices()
+      saveChoices({
+        effort: change.effort ?? kept.effort,
+        mode: change.mode ?? kept.mode,
+        questions: change.questions ?? kept.questions,
+      })
+    }
     if (!chat) return
+    if (!chatRead) {
+      if (change.model !== undefined) pickedBeforeRead.current.model = true
+      if (change.effort !== undefined || carried !== undefined)
+        pickedBeforeRead.current.effort = true
+      if (change.mode !== undefined) pickedBeforeRead.current.mode = true
+      if (change.questions !== undefined) pickedBeforeRead.current.questions = true
+      if (change.plan !== undefined) pickedBeforeRead.current.plan = true
+    }
     const runsIt = change.model ? runs(change.model) : null
+    const currentAgent = setup?.agent ?? chat.agent
     setChatSetup(chat.id, {
       ...(change.effort !== undefined ? { effort: change.effort } : {}),
       ...(change.mode ? { mode: change.mode } : {}),
@@ -1218,7 +1356,7 @@ export function Composer({
         ? {
             model: runsIt.model,
             effort: carried ?? level,
-            ...(runsIt.agent !== setup?.agent
+            ...(runsIt.agent !== currentAgent
               ? {
                   agent: runsIt.agent,
                   // In a mode the agent it moves to can run.
@@ -1358,7 +1496,19 @@ export function Composer({
       {/* Why this can't be sent as it is, when it can't. */}
       {unsent ? (
         <p className="yl-chat__note" role="alert">
-          This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
+          {serverFailed
+            ? `This message wasn’t sent: ${PRODUCT_NAME}’s server isn’t running.`
+            : `This message wasn’t sent: ${PRODUCT_NAME} isn’t connected to its server.`}
+        </p>
+      ) : worktreeBlocked ? (
+        <p className="yl-chat__note" role="alert">
+          {repo?.failed
+            ? 'Git couldn’t be checked for this folder, so a new worktree can’t be created. Retry or switch to Local to run in this folder.'
+            : 'This folder isn’t a Git repository, so a new worktree can’t be created. Switch to Local to run in this folder.'}
+        </p>
+      ) : readUnsent ? (
+        <p className="yl-chat__note" role="alert">
+          This message wasn’t sent: this chat couldn’t be loaded.
         </p>
       ) : unread.length ? (
         <p className="yl-chat__note" role="alert">
@@ -1423,6 +1573,7 @@ export function Composer({
             }
             spellCheck
             onInput={(e) => {
+              if (isInserting(e.currentTarget)) return
               const typed = e.nativeEvent as InputEvent
               if (
                 bullets &&
@@ -1434,7 +1585,7 @@ export function Composer({
               sync()
             }}
             onFocus={() => {
-              if (cwd !== null) askCommands(cwd)
+              if (cwd !== null) askCommands(cwd, commandAgent, commandAccount, commandChat)
             }}
             onBlur={() => {
               setSlash(null)
@@ -1465,14 +1616,19 @@ export function Composer({
               if (slashOpen && slash) {
                 const count = commands.length
                 const move = (by: number) =>
-                  setSlash({ ...slash, active: (slash.active + by + count) % Math.max(1, count) })
+                  setSlash({
+                    ...slash,
+                    active: (slash.active + by + count) % Math.max(1, count),
+                    moved: true,
+                  })
                 const picked = commands[slash.active]
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                   e.preventDefault()
                   if (count) move(e.key === 'ArrowDown' ? 1 : -1)
                   return
                 }
-                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                const enterPicks = slash.typed !== '' || slash.moved === true
+                if ((e.key === 'Enter' && !e.shiftKey && enterPicks) || e.key === 'Tab') {
                   if (picked) {
                     e.preventDefault()
                     putCommand(picked, e.key === 'Enter' && !picked.hint)
@@ -1550,7 +1706,7 @@ export function Composer({
                 const last = empty && lastSaid(chat?.id ?? null)
                 if (last) {
                   e.preventDefault()
-                  document.execCommand('insertText', false, last)
+                  insertInField(box, last, 'replace')
                   recalled.current = box.textContent
                   return
                 }
@@ -1652,7 +1808,7 @@ export function Composer({
               }}
             >
               {/* A chat brought in may not say which model it had. */}
-              <SwapText text={inUse.name || 'Choose model'} />
+              <SwapText text={inUse.name || (chatRead ? 'Choose model' : '')} />
               <ChevronIcon size={14} />
             </button>
             {/* Only for a model with levels to choose between (its own, keyed so another
@@ -1956,7 +2112,7 @@ export function Composer({
         anchor={form}
         commands={commands}
         active={slash?.active ?? 0}
-        onActive={(at) => slash && setSlash({ ...slash, active: at })}
+        onActive={(at) => slash && setSlash({ ...slash, active: at, moved: true })}
         onPick={(command) => putCommand(command, !command.hint)}
       />
       {extras.menu}
