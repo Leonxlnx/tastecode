@@ -21,6 +21,7 @@ export type SearchEntry = { label: string; words?: string }
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
     { label: 'Appearance', words: 'theme dark light system mode colour' },
+    { label: 'Close button', words: 'close tab x cross left right side' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
     { label: 'Chat', words: 'composer message' },

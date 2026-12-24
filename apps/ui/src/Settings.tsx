@@ -38,6 +38,7 @@ import {
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
+import { setCloseSide, useCloseSide, type CloseSide } from './features/tabs/closeSide'
 import { GitHubSignIn } from './GitHubSignIn'
 import { host } from './host'
 import {
@@ -571,12 +572,34 @@ const WHILE: { id: WhileWorking; label: string; detail: string }[] = [
 
 function General() {
   const [level, setLevel] = useState(notifyLevel)
+  const closeSide = useCloseSide()
   const [tested, setTested] = useState<'sent' | 'blocked' | null>(null)
   const bullets = useBullets()
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
       <Appearance />
+
+      <Heading title="Tabs" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <div className="f-tabs-side">
+            <span className="yl-set__words">
+              <span className="yl-set__label">Close button</span>
+              <span className="yl-set__about">The side of a tab its × shows on.</span>
+            </span>
+            <Segments<CloseSide>
+              label="Close button"
+              value={closeSide}
+              onChange={setCloseSide}
+              options={[
+                { id: 'left', label: 'Left' },
+                { id: 'right', label: 'Right' },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
 
       <Heading title="Notifications" />
       <p className="yl-set__hint">
