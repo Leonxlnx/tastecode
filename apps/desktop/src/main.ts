@@ -116,6 +116,7 @@ import {
   ownedServerEnvironment,
   packagedEdition,
   packagedTestBuild,
+  type PackagedManifest,
   withDefaultSkills,
   withEdition,
   withFeedbackDetails,
@@ -844,7 +845,7 @@ if (!ownsSingleInstance) {
  * Node-mode child remains available as a field fallback.
  */
 /** The packaged package.json inside app.asar; unreadable means a release build. */
-function readPackagedManifest(): { tastecodeEdition?: unknown; tastecodeTestBuild?: unknown } {
+function readPackagedManifest(): PackagedManifest {
   try {
     return JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'))
   } catch {
