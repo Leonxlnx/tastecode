@@ -828,4 +828,80 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     expect(restoreBackup(backup)).toEqual({ left: [], changed: [] })
     expect(statSync(path.join(root, 'run.sh')).mode & 0o777).toBe(0o644)
   })
+
+  it('rejects a conflicting Keep before interrupting other working runs (S063)', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 3)
+    const [first, second, third] = group.runs
+    // Run 1 finished with a change that conflicts with the user's own edit in repo.
+    writeFileSync(path.join(first!.checkout!, 'file.txt'), 'run 1 edit\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'my own edit\n')
+    // Runs 2 and 3 are still working.
+    fake.statuses.set(second!.threadId!, 'working')
+    fake.statuses.set(third!.threadId!, 'working')
+
+    await expect(groups.keep(group.id, first!.threadId!)).rejects.toThrow(
+      /do not fit.*Nothing was changed/,
+    )
+    expect(fake.interrupted).toEqual([])
+    expect(fake.statuses.get(second!.threadId!)).toBe('working')
+    expect(fake.statuses.get(third!.threadId!)).toBe('working')
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('my own edit\n')
+  })
+
+  it('refuses to keep a chosen run that is still working (S063)', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 2)
+    const [first, second] = group.runs
+    writeFileSync(path.join(first!.checkout!, 'half.txt'), 'half written\n')
+    fake.statuses.set(first!.threadId!, 'working')
+    fake.statuses.set(second!.threadId!, 'working')
+
+    await expect(groups.keep(group.id, first!.threadId!)).rejects.toThrow(/still working/)
+    expect(fake.interrupted).toEqual([])
+    expect(existsSync(path.join(repo, 'half.txt'))).toBe(false)
+  })
+
+  it('does not jam Keep when another run has a held queue (S063)', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const heldQueues = new Set<string>()
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, queueHeld: (id) => heldQueues.has(id) },
+      { backups, stopWaitMs: 500 },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    const [first, second] = group.runs
+    writeFileSync(path.join(first!.checkout!, 'winner.txt'), 'win\n')
+    // Run 2 has a held queue whose status stays 'queued' even if interrupt is called.
+    fake.statuses.set(second!.threadId!, 'queued')
+    heldQueues.add(second!.threadId!)
+
+    const kept = await groups.keep(group.id, first!.threadId!)
+    expect(kept.keptThreadId).toBe(first!.threadId)
+    expect(fake.interrupted).toEqual([])
+    expect(readFileSync(path.join(repo, 'winner.txt'), 'utf8')).toBe('win\n')
+  })
+
+  it('keeps a clean-branch-switched run after its checkout was removed (S063)', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 2)
+    const first = group.runs[0]!
+    git(first.checkout!, 'checkout', '-q', '-b', 'run1-branch')
+    writeFileSync(path.join(first.checkout!, 'switched.txt'), 'from switched branch\n')
+    git(first.checkout!, 'add', '.')
+    git(first.checkout!, 'commit', '-q', '-m', 'switched work')
+
+    await groups.removeCheckout(group.id, first.threadId!, false)
+    const kept = await groups.keep(group.id, first.threadId!)
+    expect(kept.keptThreadId).toBe(first.threadId)
+    expect(readFileSync(path.join(repo, 'switched.txt'), 'utf8')).toBe('from switched branch\n')
+  })
 })

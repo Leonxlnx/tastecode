@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   CHAT_NOT_ON_A_BRANCH,
   lastTurnFailure,
+  lastTurnState,
   RUN_INTERRUPTED,
   RUN_STOPPED_BEFORE_START,
   RunGroups,
@@ -676,5 +677,144 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     ).toBe('Not installed.')
     // An error of an earlier turn is not this turn's reason.
     expect(lastTurnFailure([row('old'), started, failed] as Events)).toBeUndefined()
+  })
+
+  it('reads the latest turn end state including interrupted, failed, completed, and restart recovery (S063)', () => {
+    type Events = Parameters<typeof lastTurnState>[0]
+    const started = {
+      type: 'turn.started',
+      turn: { id: 't1', threadId: 'c', status: 'running', createdAt: 1 },
+    }
+    const completed = (status: 'completed' | 'interrupted' | 'failed') => ({
+      type: 'turn.completed',
+      turnId: 't1',
+      status,
+    })
+    const restartError = {
+      type: 'thread.error',
+      threadId: 'c',
+      message: 'Turn interrupted: TasteCode restarted. Send a new message to continue.',
+    }
+    expect(lastTurnState([started] as Events)).toBeUndefined()
+    expect(lastTurnState([started, completed('completed')] as Events)).toBe('done')
+    expect(lastTurnState([started, completed('interrupted')] as Events)).toBe('stopped')
+    expect(lastTurnState([started, completed('failed')] as Events)).toBe('failed')
+    expect(lastTurnState([started, completed('interrupted'), restartError] as Events)).toBe(
+      'stopped',
+    )
+    expect(
+      lastTurnState([
+        started,
+        completed('interrupted'),
+        restartError,
+        started,
+        completed('completed'),
+      ] as Events),
+    ).toBe('done')
+  })
+
+  it('distinguishes held queues, restart stops, and follow-up completions from active turns (S063)', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const heldQueues = new Set<string>()
+    const stoppedChats = new Set<string>()
+    const turnEnds = new Map<string, 'done' | 'stopped' | 'failed'>()
+    const groups = new RunGroups(open(database).runGroups, {
+      ...fake.reads,
+      queueHeld: (threadId) => heldQueues.has(threadId),
+      isStopped: (threadId) => stoppedChats.has(threadId),
+      lastTurn: (threadId) => turnEnds.get(threadId),
+    })
+
+    const started = await startAll(
+      groups,
+      {
+        projectPath: repo,
+        prompt: PROMPT,
+        runs: [{ provider: 'codex' }, { provider: 'codex' }, { provider: 'codex' }],
+      },
+      fake.starts,
+    )
+    const [r0, r1, r2] = started.runs.map((run) => run.threadId!)
+
+    // r0 was cut off by restart (inboxStatus is 'ready' or 'idle', isStopped is true).
+    fake.statuses.set(r0!, 'ready')
+    stoppedChats.add(r0!)
+    // r1 has a held queue after a Stop (inboxStatus is 'queued', queueHeld is true).
+    fake.statuses.set(r1!, 'queued')
+    heldQueues.add(r1!)
+    turnEnds.set(r1!, 'stopped')
+    // r2 has an actively draining queue (queueHeld is false) -> still working!
+    fake.statuses.set(r2!, 'queued')
+
+    const view = (await groups.get(started.id))!
+    expect(view.runs.map((run) => run.state)).toEqual(['stopped', 'stopped', 'working'])
+
+    // Held-queue run is NOT busy: its checkout can be removed without blocking.
+    const afterRemove = await groups.removeCheckout(started.id, r1!, false)
+    expect(afterRemove.runs[1]?.checkoutRemoved).toBe(true)
+
+    // Non-held queued run IS busy: removing its checkout is still refused.
+    await expect(groups.removeCheckout(started.id, r2!, false)).rejects.toThrow('still working')
+
+    // After a stopped run receives a follow-up turn that completes, it reports 'done'.
+    stoppedChats.delete(r0!)
+    turnEnds.set(r0!, 'done')
+    await groups.stop(started.id)
+    turnEnds.set(r0!, 'done')
+    expect((await groups.get(started.id))?.runs[0]?.state).toBe('done')
+  })
+
+  it('tracks commits and files after a clean or dirty branch switch and checkout removal (S063)', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const started = await startAll(
+      groups,
+      {
+        projectPath: repo,
+        prompt: PROMPT,
+        runs: [{ provider: 'codex' }, { provider: 'codex' }],
+      },
+      fake.starts,
+    )
+    for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
+    const [cleanSwitch, dirtySwitch] = started.runs
+
+    // Run 1 switches branch cleanly and commits.
+    git(cleanSwitch!.checkout!, 'checkout', '-q', '-b', 'clean-feature')
+    writeFileSync(path.join(cleanSwitch!.checkout!, 'clean.ts'), 'export const c = 1\n')
+    git(cleanSwitch!.checkout!, 'add', '.')
+    git(cleanSwitch!.checkout!, 'commit', '-q', '-m', 'clean feature commit')
+
+    // Run 2 switches branch, commits, and leaves an uncommitted file.
+    git(dirtySwitch!.checkout!, 'checkout', '-q', '-b', 'dirty-feature')
+    writeFileSync(path.join(dirtySwitch!.checkout!, 'committed.ts'), 'export const d = 1\n')
+    git(dirtySwitch!.checkout!, 'add', '.')
+    git(dirtySwitch!.checkout!, 'commit', '-q', '-m', 'dirty feature commit')
+    writeFileSync(path.join(dirtySwitch!.checkout!, 'wip.ts'), 'export const w = 2\n')
+
+    const afterClean = await groups.removeCheckout(started.id, cleanSwitch!.threadId!, false)
+    expect(afterClean.runs[0]?.branch).toBe('clean-feature')
+    expect(afterClean.runs[0]?.result).toEqual({
+      commits: 1,
+      changedFiles: ['clean.ts'],
+      changedFileCount: 1,
+      uncommitted: false,
+    })
+
+    const afterDirty = await groups.removeCheckout(started.id, dirtySwitch!.threadId!, false)
+    expect(afterDirty.runs[1]?.branch).toBe(`${dirtySwitch!.branch}-saved`)
+    expect(afterDirty.runs[1]?.result).toEqual({
+      commits: 2,
+      changedFiles: ['committed.ts', 'wip.ts'],
+      changedFileCount: 2,
+      uncommitted: false,
+    })
+
+    // Keeping the removed dirty-switched run copies BOTH its committed and saved work.
+    await groups.keep(started.id, dirtySwitch!.threadId!)
+    expect(readFileSync(path.join(repo, 'committed.ts'), 'utf8')).toBe('export const d = 1\n')
+    expect(readFileSync(path.join(repo, 'wip.ts'), 'utf8')).toBe('export const w = 2\n')
   })
 })

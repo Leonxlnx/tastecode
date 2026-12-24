@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
@@ -246,20 +246,36 @@ export async function removeWorktree(
   force = false,
   begun = false,
 ): Promise<void> {
-  if (begun && (await isLeftover(worktree))) return deleteFolder(worktree.path)
-  const state = force ? 'clean' : await checkoutState(worktree.path)
+  if (begun && (await isLeftover(worktree))) {
+    // Files may have arrived after the first attempt. Git can no longer check them.
+    if (!force) throw new WorktreeDirty(worktree.path, 'unknown')
+    return deleteFolder(worktree.path)
+  }
+  const state = force ? 'clean' : await checkoutState(worktree.path, { linked: true })
   if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
 
   // Without it git cannot delete paths over 260 characters on Windows (node_modules/.pnpm).
-  const args = ['-c', 'core.longpaths=true', 'worktree', 'remove', worktree.path]
+  // `status.showUntrackedFiles=normal` ensures git's own unforced check never ignores new
+  // files created under `status.showUntrackedFiles=no` (including between check and removal).
+  const args = [
+    '-c',
+    'core.longpaths=true',
+    '-c',
+    'status.showUntrackedFiles=normal',
+    'worktree',
+    'remove',
+    worktree.path,
+  ]
   // Git takes a checkout with submodules apart only when forced. The check above has just
   // looked into those too.
   const forced = force || (await hasSubmodules(worktree.path))
   if (forced) args.push('--force')
-  const known = await isRegistered(worktree)
+  const owner = await resolveOwningRepo(worktree)
+  const repoCwd = owner.repo
+  const known = owner.registered
   // Unforced, git runs a status of its own in the checkout, under the settings that hold there.
   const removed = await gitOrThrow(
-    worktree.repoPath,
+    repoCwd,
     args,
     CHECKOUT_TIMEOUT_MS,
     forced ? undefined : worktree.path,
@@ -275,11 +291,16 @@ export async function removeWorktree(
   // of what this file promises.
   if (removed instanceof Error) {
     if (existsSync(worktree.path)) {
+      if (force && (await canForceRemoveOrphan(worktree, owner))) {
+        await deleteFolder(worktree.path)
+        if (known) await git(repoCwd, ['worktree', 'prune'])
+        return
+      }
       // It was git's a moment ago and no longer is: git began and could not finish.
       if (!known || !(await isLeftover(worktree))) throw removed
       await deleteFolder(worktree.path)
     }
-    await git(worktree.repoPath, ['worktree', 'prune'])
+    await git(repoCwd, ['worktree', 'prune'])
   }
 
   // The branch outlives the worktree on purpose. It holds the commits the
@@ -289,17 +310,126 @@ export async function removeWorktree(
 
 /** Whether the folder is still there and git certainly no longer knows it as a worktree. */
 export async function isLeftover(worktree: Worktree): Promise<boolean> {
-  return existsSync(worktree.path) && (await isRegistered(worktree)) === false
+  if (!existsSync(worktree.path)) return false
+  const owner = await resolveOwningRepo(worktree)
+  return owner.registered === false
 }
 
-/** Whether git has this path as one of the repository's worktrees; undefined: it did not say. */
-async function isRegistered(worktree: Worktree): Promise<boolean | undefined> {
-  const listed = await git(worktree.repoPath, ['worktree', 'list', '--porcelain'])
+/**
+ * Resolve which repository owns `worktree`. Normally that is `worktree.repoPath`,
+ * but when `worktree.repoPath` was a linked worktree that has since been removed
+ * (or moved), the checkout's own `.git` file still points to the live common git
+ * directory where `worktree.path` is registered.
+ */
+async function resolveOwningRepo(
+  worktree: Worktree,
+): Promise<{ repo: string; registered: boolean | undefined }> {
+  const direct = await isRegisteredIn(worktree.repoPath, worktree.path)
+  if (direct === true) return { repo: worktree.repoPath, registered: true }
+  if (hasLinkedWorktreeGitFile(worktree.path)) {
+    const common = await git(worktree.path, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ])
+    if (common && !isInsideFolder(common, worktree.path)) {
+      const viaCommon = await isRegisteredIn(common, worktree.path)
+      if (viaCommon === true) return { repo: common, registered: true }
+    }
+  }
+  return { repo: worktree.repoPath, registered: direct }
+}
+
+/** Whether `repoPath` lists `worktreePath` as one of its worktrees; undefined if git did not say. */
+async function isRegisteredIn(
+  repoPath: string,
+  worktreePath: string,
+): Promise<boolean | undefined> {
+  if (!existsSync(repoPath)) return undefined
+  const listed = await git(repoPath, ['worktree', 'list', '--porcelain'])
   if (listed === undefined) return undefined
-  const wanted = comparable(worktree.path)
+  const wanted = comparable(worktreePath)
   return listed
     .split(/\r?\n/)
     .some((line) => line.startsWith('worktree ') && comparable(line.slice(9)) === wanted)
+}
+
+/**
+ * Whether a confirmed forced removal (`force === true`) may delete a checkout
+ * folder directly after `git worktree remove --force` failed:
+ * 1. The checkout is still registered in its repo, but its `.git` file was
+ *    replaced or removed (e.g. `rm -rf .git && git init`).
+ * 2. Its project folder is gone (moved/deleted/no longer a git repo) and the
+ *    checkout itself still carries a git marker (`.git` file or directory).
+ * 3. A different repository now stands at `worktree.repoPath` (re-cloned at the
+ *    same path): `worktree.path` has a broken linked-worktree `.git` file and
+ *    the new repo does not have `worktree.branch`.
+ * Arbitrary unregistered folders (no `.git`) and intact repos whose worktree
+ * registration failed while the branch still belongs to them are never deleted.
+ */
+async function canForceRemoveOrphan(
+  worktree: Worktree,
+  owner: { repo: string; registered: boolean | undefined },
+): Promise<boolean> {
+  if (owner.registered === true) {
+    return !hasLinkedWorktreeGitFile(worktree.path)
+  }
+  const repoGone = !existsSync(worktree.repoPath) || !(await isRepository(worktree.repoPath))
+  if (repoGone) return hasWorktreeGitMarker(worktree.path)
+  if (
+    owner.registered === false &&
+    hasBrokenLinkedWorktreeGitFile(worktree.path) &&
+    worktree.branch !== '' &&
+    (await isMissingRef(worktree.repoPath, `refs/heads/${worktree.branch}`))
+  ) {
+    return true
+  }
+  return false
+}
+
+/** True when `folder/.git` is a regular file with a `gitdir:` pointer. */
+function hasLinkedWorktreeGitFile(folder: string): boolean {
+  const target = readGitFileTarget(folder)
+  return target !== undefined
+}
+
+/** True when `folder/.git` is a worktree `gitdir:` file whose target directory no longer exists. */
+function hasBrokenLinkedWorktreeGitFile(folder: string): boolean {
+  const target = readGitFileTarget(folder)
+  if (!target) return false
+  const normalized = target.replaceAll('\\', '/')
+  return normalized.includes('/worktrees/') && !existsSync(target)
+}
+
+/** True when `folder/.git` is either a linked worktree `.git` file or a `.git` directory. */
+function hasWorktreeGitMarker(folder: string): boolean {
+  const dotGit = path.join(folder, '.git')
+  try {
+    const stat = lstatSync(dotGit)
+    if (stat.isDirectory()) return true
+    if (stat.isFile()) return readGitFileTarget(folder) !== undefined
+    return false
+  } catch {
+    return false
+  }
+}
+
+function readGitFileTarget(folder: string): string | undefined {
+  const dotGit = path.join(folder, '.git')
+  try {
+    if (!lstatSync(dotGit).isFile()) return undefined
+    const first = readFileSync(dotGit, 'utf8').split(/\r?\n/, 1)[0]?.trim() ?? ''
+    if (!first.startsWith('gitdir:')) return undefined
+    const raw = first.slice('gitdir:'.length).trim()
+    return raw ? path.resolve(folder, raw) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function isInsideFolder(candidate: string, folder: string): boolean {
+  const rel = path.relative(comparable(folder), comparable(candidate))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
 /** One spelling for a folder: links, 8.3 names, slashes and, on Windows, case. */
@@ -385,20 +515,43 @@ async function hasUnpushedSubmodules(checkout: string): Promise<boolean> {
 /** What a checkout holds that nobody committed: nothing, something, or git did not say. */
 export type CheckoutState = 'clean' | 'dirty' | 'unknown'
 
-/** `unknown` counts: a removal needs evidence that nothing is lost. */
-export async function hasUncommittedChanges(worktreePath: string): Promise<boolean> {
-  return (await checkoutState(worktreePath)) !== 'clean'
+export type CheckoutStateOptions = {
+  /**
+   * True for a private linked worktree checkout: if `.git` was replaced with a
+   * standalone `.git` directory (`rm -rf .git && git init`), its commits live
+   * inside the folder itself and would be destroyed by removal.
+   */
+  linked?: boolean
 }
 
-export async function checkoutState(worktreePath: string): Promise<CheckoutState> {
+const UNFINISHED_GIT_MARKERS = [
+  'MERGE_HEAD',
+  'rebase-merge',
+  'rebase-apply',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+] as const
+
+/** `unknown` counts: a removal needs evidence that nothing is lost. */
+export async function hasUncommittedChanges(
+  worktreePath: string,
+  options?: CheckoutStateOptions,
+): Promise<boolean> {
+  return (await checkoutState(worktreePath, options)) !== 'clean'
+}
+
+export async function checkoutState(
+  worktreePath: string,
+  options?: CheckoutStateOptions,
+): Promise<CheckoutState> {
   // A checkout that is not there holds nothing to lose. Asking git about a
   // missing cwd fails, and without this the user would be warned about losing
   // work in a directory that no longer exists.
   if (!existsSync(worktreePath)) return 'clean'
-  // Work inside a submodule counts too, whatever the repository's settings hide.
+  // Work inside a submodule and untracked files count too, whatever the repository's settings hide.
   const status = await git(
     worktreePath,
-    ['status', '--porcelain', '--ignore-submodules=none'],
+    ['status', '--porcelain', '--ignore-submodules=none', '--untracked-files=normal'],
     STATUS_TIMEOUT_MS,
   )
   // `git` swallows every other failure into undefined — a timeout, a missing
@@ -407,7 +560,160 @@ export async function checkoutState(worktreePath: string): Promise<CheckoutState
   // looking for work that is not there.
   if (status === undefined) return 'unknown'
   if (status !== '' || (await hasUnpushedSubmodules(worktreePath))) return 'dirty'
+
+  // A private checkout whose `.git` file was replaced by `git init` stores its
+  // own object database inside the folder, so deleting it destroys its history.
+  if (options?.linked && !hasLinkedWorktreeGitFile(worktreePath)) return 'dirty'
+
+  // Block removal during an unfinished merge, rebase, cherry-pick, or revert
+  // even when the working tree looks clean (e.g. interactive rebase paused at edit).
+  const gitDir = await git(worktreePath, ['rev-parse', '--absolute-git-dir'], STATUS_TIMEOUT_MS)
+  if (gitDir === undefined || gitDir === '') return 'unknown'
+  if (UNFINISHED_GIT_MARKERS.some((marker) => existsSync(path.join(gitDir, marker)))) {
+    return 'dirty'
+  }
+
+  // A detached HEAD may hold commits reachable from no branch, remote, or tag;
+  // removing the worktree deletes its HEAD and reflog, stranding those commits.
+  const detached = await isDetachedHead(worktreePath)
+  if (detached === undefined) return 'unknown'
+  if (detached) {
+    const unreachable = await git(
+      worktreePath,
+      ['rev-list', '-n', '1', 'HEAD', '--not', '--branches', '--remotes', '--tags'],
+      STATUS_TIMEOUT_MS,
+    )
+    if (unreachable === undefined) return 'unknown'
+    if (unreachable !== '') return 'dirty'
+  }
   return 'clean'
+}
+
+/** True when HEAD is detached, false when on a branch, undefined when git could not say. */
+async function isDetachedHead(checkoutPath: string): Promise<boolean | undefined> {
+  try {
+    await runGit(['symbolic-ref', '-q', 'HEAD'], {
+      cwd: checkoutPath,
+      timeoutMs: STATUS_TIMEOUT_MS,
+    })
+    return false
+  } catch (error) {
+    if (error instanceof GitError && error.code === 1) return true
+    return undefined
+  }
+}
+
+/** Pure tool/OS caches that should not by themselves keep an unreported sub-agent checkout. */
+const EPHEMERAL_IGNORED_SEGMENTS = new Set([
+  '.ds_store',
+  'thumbs.db',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.eslintcache',
+  '.cache',
+])
+
+function isEphemeralIgnoredEntry(relativePosixPath: string): boolean {
+  const trimmed = relativePosixPath.replace(/\/+$/, '')
+  if (!trimmed) return true
+  const segments = trimmed.split('/')
+  if (segments.some((segment) => EPHEMERAL_IGNORED_SEGMENTS.has(segment.toLowerCase()))) {
+    return true
+  }
+  const base = segments.at(-1)!.toLowerCase()
+  return base.endsWith('.pyc') || base.endsWith('.pyo') || base.endsWith('.tsbuildinfo')
+}
+
+export type IgnoredCheckoutOptions = {
+  /** Paths the run reported writing (e.g. `file_change` items); never filtered as ephemeral. */
+  reportedPaths?: readonly string[]
+  /** Subfolder the agent worked in when different from `checkoutPath`. */
+  workPath?: string
+}
+
+/**
+ * Find untracked gitignored files in a checkout that a commit (`saveWork`) will
+ * not preserve. Checks both paths explicitly reported as written by the run and
+ * ignored files left by commands (excluding pure OS/tool caches unless explicitly
+ * reported). Never stages or commits ignored files (which may contain secrets).
+ * Returns `undefined` when Git cannot inspect the checkout so callers keep it safely.
+ */
+export async function ignoredCheckoutFiles(
+  checkoutPath: string,
+  options: IgnoredCheckoutOptions = {},
+): Promise<string[] | undefined> {
+  if (!existsSync(checkoutPath)) return []
+  const root = comparable(checkoutPath)
+  const reportedBase = options.workPath ?? checkoutPath
+
+  // 1. Check explicitly reported paths that exist inside this checkout.
+  const reportedRel = new Set<string>()
+  for (const raw of options.reportedPaths ?? []) {
+    if (!raw) continue
+    const candidates = path.isAbsolute(raw)
+      ? [raw]
+      : [path.resolve(reportedBase, raw), path.resolve(checkoutPath, raw)]
+    for (const candidate of candidates) {
+      if (!existsSync(candidate)) continue
+      const rel = path.relative(root, comparable(candidate))
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+      reportedRel.add(rel.split(path.sep).join('/'))
+      break
+    }
+  }
+
+  const found = new Set<string>()
+  if (reportedRel.size > 0) {
+    try {
+      const { stdout } = await runGit(['check-ignore', '-z', '--stdin'], {
+        cwd: checkoutPath,
+        timeoutMs: STATUS_TIMEOUT_MS,
+        input: `${[...reportedRel].join('\0')}\0`,
+      })
+      for (const entry of stdout.split('\0')) {
+        if (entry) found.add(entry)
+      }
+    } catch (error) {
+      // Exit code 1 means none of the reported paths are untracked+ignored.
+      if (!(error instanceof GitError && error.code === 1)) return undefined
+    }
+  }
+
+  // 2. Check untracked ignored files/directories created in the checkout (e.g. by commands).
+  let listed: string
+  try {
+    const { stdout } = await runGit(
+      [
+        'ls-files',
+        '--others',
+        '--ignored',
+        '--exclude-standard',
+        '--directory',
+        '--no-empty-directory',
+        '-z',
+        '--',
+        ':/',
+      ],
+      { cwd: checkoutPath, timeoutMs: STATUS_TIMEOUT_MS },
+    )
+    listed = stdout
+  } catch {
+    return undefined
+  }
+
+  const reportedList = [...found]
+  for (const entry of listed.split('\0')) {
+    if (!entry) continue
+    if (isEphemeralIgnoredEntry(entry)) continue
+    // If an explicit reported file inside this ignored directory is already listed,
+    // keep the specific file path rather than repeating its parent directory.
+    if (entry.endsWith('/') && reportedList.some((file) => file.startsWith(entry))) continue
+    found.add(entry)
+  }
+
+  return [...found].sort()
 }
 
 /**
