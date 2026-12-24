@@ -77,6 +77,17 @@ export function takeClassicDrafts() {
     (features/answers/DraftBack.tsx). */
 export const boxes = new Map<string, { box: HTMLElement; files: Map<number, Attachment> }>()
 
+/** The chats deleted here, whose boxes still go: what they hold is kept no more. */
+const forgotten = new Set<string>()
+export const isForgotten = (key: string) => forgotten.has(key)
+
+/** A chat is deleted: its unsent message goes with it, and its files from the shelf. */
+export function forgetDraft(chat: string) {
+  boxes.delete(chat)
+  keepDraft(chat, '', [])
+  forgotten.add(chat)
+}
+
 /** Whether words or files are kept for a box that isn't drawn. */
 export function holdsDraft(key: string) {
   takeClassicDrafts()
@@ -99,8 +110,9 @@ const sameFiles = (one: readonly Placed[], other: readonly Placed[]) =>
 
 /** Keeps a chat's draft; an empty one is forgotten. Without `files` those it has stay. */
 export function keepDraft(chat: string | null, text: string, files?: readonly Placed[]) {
-  const kept = read()
   const key = chat ?? ''
+  if (forgotten.has(key)) return
+  const kept = read()
   const was = kept[key]?.files ?? []
   const now = files ?? was
   if ((kept[key]?.text ?? '') === text && sameFiles(was, now)) return
@@ -152,6 +164,7 @@ export function keepBox(
   box: HTMLElement,
   all?: ReadonlyMap<number, Attachment>,
 ) {
+  if (forgotten.has(chat ?? '')) return
   const { words, chips } = readBox(box)
   const held = chips.map(({ id, chip, at }) => {
     const item = all?.get(id)
@@ -215,6 +228,8 @@ export function useKeptDraft(
     const box = field.current
     if (!box) return
     const files = all.current
+    // Deleted, and there again all the same: the server had not done it.
+    forgotten.delete(chat ?? '')
     // A box that goes, or turns to another chat, keeps what it holds then. A command that
     // runs (`/clear`) empties the box and turns the tab to a new chat in one go, so the
     // keeping below never saw the box empty and the command came back with the chat.

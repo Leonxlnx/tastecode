@@ -104,7 +104,7 @@ import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { handToBox } from './features/answers/drafts'
 import { pathOf } from './features/answers/paths'
-import { boxes, useKeptDraft } from './features/drafts/kept'
+import { boxes, isForgotten, useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { joinPath } from './paths'
 import {
@@ -652,7 +652,7 @@ export function Composer({
     const all = attachments.current
     const box = field.current
     return () => {
-      if (box && partsOf(box).length) {
+      if (box && partsOf(box).length && !isForgotten(boxKey)) {
         boxes.set(boxKey, { box, files: new Map(all) })
         return
       }

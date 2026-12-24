@@ -62,6 +62,7 @@ vi.mock('./Tip', () => ({ Tip: () => null }))
 const { Composer } = await import('./Composer')
 const { handedBack, takeBack } = await import('./features/answers/drafts')
 const { boxes, keptDraft } = await import('./features/drafts/kept')
+const { deleteChat } = await import('./chat/store')
 const { FILES_WAIT_MS } = await import('./features/composer/held')
 
 const agent = {
@@ -656,6 +657,19 @@ describe('a picture in a message that isn’t sent', () => {
     })
   })
 
+  it('goes with the chat when that is deleted', async () => {
+    await draw()
+    await type('make it like this')
+    await paste([png('sketch.png')])
+    const chat = `chat-${made}`
+    expect([keptDraft(chat), onShelf.size]).toEqual(['make it like this  ', 1])
+    deleteChat(chat)
+    // Its box goes after it.
+    await act(async () => root.render(null))
+    expect(keptDraft(chat)).toBe('')
+    expect(boxes.has(chat)).toBe(false)
+    expect(onShelf.size).toBe(0)
+  })
 })
 
 describe('a file dropped on a chip', () => {

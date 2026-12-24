@@ -13,6 +13,7 @@ import type {
   ClientMessage,
   HostMessage,
 } from '@yolren/contracts'
+import { forgetDraft } from '../features/drafts/kept'
 import { isMuted, setMuted } from '../features/sidebar/muted'
 import { isTalk } from '../features/subagents/talk'
 import { NOT_READ } from '../engine/chat/words'
@@ -928,6 +929,7 @@ export function markChat(chat: string, unread: boolean) {
 export function deleteChat(chat: string) {
   disarmResume(chat)
   setMuted(chat, false)
+  forgetDraft(chat)
   const { [chat]: _gone, ...open } = state.open
   set({ chats: state.chats.filter((one) => one.id !== chat), open })
   send({ type: 'chat.delete', chat })
