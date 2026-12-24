@@ -40,7 +40,8 @@ import {
 } from './computer-use-overlay.js'
 import { ToastHold } from './toast-hold.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
-import { killTree } from '@harness/proc/kill'
+import { dataFolder } from '@harness/proc/data-folder'
+import { killTree, reapOrphanedProcesses } from '@harness/proc/kill'
 import { surviveClosedOutput } from '@harness/proc/output'
 import {
   ATTACHMENT_PREVIEW_SCHEME,
@@ -921,6 +922,11 @@ function startOwnedServer(): boolean {
     onComputerUse: (using: boolean) => showComputerUse(using),
     // A checkout is about to be deleted: on Windows a shell in it would keep its folder.
     onEndTerminals: (folder: string) => luneriHost?.endTerminals(folder) ?? Promise.resolve(),
+    onReapOrphans: (ownerPid?: number) =>
+      reapOrphanedProcesses(dataFolder(serverEnv), {
+        ownerPid,
+        ownerConfirmedDead: ownerPid !== undefined,
+      }).then(() => undefined),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -969,7 +975,9 @@ function launchUtilityServer(
     signalCode: null,
     kill: () => child.kill(),
   }
+  let lastPid: number | undefined
   child.on('spawn', () => {
+    lastPid = child.pid
     serverPid = child.pid
   })
   child.on('exit', (code) => {
@@ -977,6 +985,9 @@ function launchUtilityServer(
     serverPid = undefined
   })
   return {
+    get pid() {
+      return child.pid ?? lastPid
+    },
     get stdout() {
       return child.stdout
     },

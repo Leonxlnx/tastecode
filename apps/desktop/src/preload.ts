@@ -92,18 +92,25 @@ const api = {
   revealPath: (path: string): Promise<void> => ipcRenderer.invoke('harness:revealPath', path),
   setAgentBrowserGuest: (webContentsId: number, driven: boolean): Promise<void> =>
     ipcRenderer.invoke('harness:agentBrowserGuest', webContentsId, driven),
-  agentBrowserIsolated: (webContentsId: number, code: string): Promise<unknown> =>
-    ipcRenderer.invoke('harness:agentBrowserIsolated', webContentsId, code),
+  agentBrowserIsolated: (
+    webContentsId: number,
+    code: string,
+    commandId?: string,
+  ): Promise<unknown> =>
+    ipcRenderer.invoke('harness:agentBrowserIsolated', webContentsId, code, commandId),
   agentBrowserAct: (
     webContentsId: number,
-    act:
+    act: (
       | { kind: 'page' }
       | { kind: 'settled' }
       | { kind: 'script'; code: string }
       | { kind: 'capture' }
-      | { kind: 'load'; url: string },
+      | { kind: 'load'; url: string }
+    ) & { commandId?: string },
   ): Promise<unknown> =>
     ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
+  cancelAgentBrowser: (commandId: string): Promise<void> =>
+    ipcRenderer.invoke('harness:agentBrowserCancel', commandId),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
   /** '' when it opened, 'shown' when it was shown in its folder instead, 'failed' otherwise. */

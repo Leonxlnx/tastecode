@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -62,6 +64,18 @@ describe('trashablePath', () => {
     ['a UNC share root', '\\\\server\\share'],
     ['the app data', data],
     ['a file in the app data', `${data}\\window-state.json`],
+    ['a dot-dot prefixed file in the app data', `${data}\\..secret`],
+    ['the trees folder itself', `${data}\\trees`],
+    ['the trees folder with trailing slash', `${data}\\trees\\`],
+    ['a checkout root in trees', `${data}\\trees\\chat-1`],
+    ['a checkout root with trailing slash', `${data}\\trees\\chat-1\\`],
+    ['a checkout root through ..', `${data}\\trees\\chat-1\\src\\..`],
+    ['the trees folder through ..', `${data}\\trees\\chat-1\\..`],
+    ['git metadata in a checkout', `${data}\\trees\\chat-1\\.git`],
+    ['git metadata in another case', `${data}\\trees\\chat-1\\.GIT`],
+    ['a file inside git metadata', `${data}\\trees\\chat-1\\.git\\HEAD`],
+    ['a nested git metadata directory', `${data}\\trees\\chat-1\\sub\\.git`],
+    ['a sibling folder named like trees', `${data}\\trees-backup\\chat-1\\old.txt`],
     ['a folder holding the app data', 'C:\\Users\\me\\AppData'],
     ['the home folder', home],
     ['the home folder in another case and with a trailing slash', 'c:\\users\\ME\\'],
@@ -73,12 +87,40 @@ describe('trashablePath', () => {
     expect(trashablePath(value, data, home, win)).toBeUndefined()
   })
 
+  it('allows files and folders strictly inside a chat checkout under trees', () => {
+    expect(trashablePath(`${data}\\trees\\chat-1\\old.txt`, data, home, win)).toBe(
+      `${data}\\trees\\chat-1\\old.txt`,
+    )
+    expect(trashablePath(`${data}\\TREES\\chat-1\\src\\index.ts`, data, home, win)).toBe(
+      `${data}\\TREES\\chat-1\\src\\index.ts`,
+    )
+    expect(trashablePath(`${data}\\trees\\chat-1\\.gitignore`, data, home, win)).toBe(
+      `${data}\\trees\\chat-1\\.gitignore`,
+    )
+    expect(trashablePath(`${data}\\trees\\chat-1\\.github\\ci.yml`, data, home, win)).toBe(
+      `${data}\\trees\\chat-1\\.github\\ci.yml`,
+    )
+  })
+
   it('refuses the POSIX root, the home folder and every folder holding it', () => {
     const mac = '/Users/me/Library/Application Support/TasteCode'
-    for (const value of ['/', '/Users', '/Users/me', '/users/me/', '/Users/me/work/..'])
+    for (const value of [
+      '/',
+      '/Users',
+      '/Users/me',
+      '/users/me/',
+      '/Users/me/work/..',
+      `${mac}/trees`,
+      `${mac}/trees/chat-1`,
+      `${mac}/trees/chat-1/.git`,
+      `${mac}/trees/chat-1/.git/HEAD`,
+    ])
       expect(trashablePath(value, mac, '/Users/me', path.posix)).toBeUndefined()
     expect(trashablePath('/Users/me/work/old', mac, '/Users/me', path.posix)).toBe(
       '/Users/me/work/old',
+    )
+    expect(trashablePath(`${mac}/trees/chat-1/src/file.ts`, mac, '/Users/me', path.posix)).toBe(
+      `${mac}/trees/chat-1/src/file.ts`,
     )
   })
 })
@@ -92,13 +134,18 @@ describe('revealablePagePath', () => {
 })
 
 describe('parseLuneriNote', () => {
-  it('cuts title and body and refuses odd tags', () => {
+  it('cuts title and body, allows empty tags, and refuses invalid or overlong tags', () => {
     expect(parseLuneriNote({ title: 'x'.repeat(200), body: 'y'.repeat(300), tag: 't' })).toEqual({
       title: 'x'.repeat(120),
       body: 'y'.repeat(240),
       tag: 't',
     })
-    expect(parseLuneriNote({ title: 'a', body: 'b', tag: '' })).toBeUndefined()
+    expect(parseLuneriNote({ title: 'Syntax', body: 'Notifications are on.', tag: '' })).toEqual({
+      title: 'Syntax',
+      body: 'Notifications are on.',
+      tag: '',
+    })
+    expect(parseLuneriNote({ title: 'a', body: 'b', tag: 't'.repeat(257) })).toBeUndefined()
     expect(parseLuneriNote({ title: 'a', body: 1, tag: 't' })).toBeUndefined()
     expect(parseLuneriNote('note')).toBeUndefined()
   })
@@ -182,6 +229,129 @@ describe('registerLuneriIpc', () => {
     expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('home', 'me'))).toBe(false)
     expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('home'))).toBe(false)
     expect(allowed.deps.trash).toHaveBeenCalledOnce()
+  })
+
+  it('delivers empty-tag test and limit notifications only for an allowed sender', () => {
+    const allowed = setup(true)
+    allowed.call(LUNERI_CHANNELS.notify, {
+      title: 'Syntax',
+      body: 'Notifications are on.',
+      tag: '',
+    })
+    allowed.call(LUNERI_CHANNELS.notify, {
+      title: 'Claude reached its limit',
+      body: 'Account reached its weekly limit.',
+      tag: '',
+    })
+    allowed.call(LUNERI_CHANNELS.notify, { title: 'a', body: 'b', tag: 'x'.repeat(257) })
+    expect(allowed.deps.notify).toHaveBeenCalledTimes(2)
+    expect(allowed.deps.notify).toHaveBeenNthCalledWith(
+      1,
+      { title: 'Syntax', body: 'Notifications are on.', tag: '' },
+      allowed.sender,
+    )
+    expect(allowed.deps.notify).toHaveBeenNthCalledWith(
+      2,
+      {
+        title: 'Claude reached its limit',
+        body: 'Account reached its weekly limit.',
+        tag: '',
+      },
+      allowed.sender,
+    )
+
+    const refused = setup(false)
+    refused.call(LUNERI_CHANNELS.notify, { title: 'Syntax', body: 'Test', tag: '' })
+    expect(refused.deps.notify).not.toHaveBeenCalled()
+  })
+
+  it('trashes descendants of a real worktree under app data while blocking escapes and metadata', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'luneri-trash-'))
+    const homeDir = path.join(root, 'home')
+    const dataDir = path.join(homeDir, 'Library', 'Application Support', 'TasteCode')
+    const treesDir = path.join(dataDir, 'trees')
+    const checkoutOne = path.join(treesDir, 'chat-1')
+    const checkoutTwo = path.join(treesDir, 'chat-2')
+    const notWorktree = path.join(treesDir, 'plain-dir')
+    const outsideDir = path.join(homeDir, 'work')
+    try {
+      await mkdir(path.join(checkoutOne, 'src'), { recursive: true })
+      await mkdir(checkoutTwo, { recursive: true })
+      await mkdir(notWorktree, { recursive: true })
+      await mkdir(outsideDir, { recursive: true })
+      await writeFile(path.join(dataDir, 'window-state.json'), '{}')
+      await writeFile(path.join(checkoutOne, '.git'), 'gitdir: /repo/.git/worktrees/chat-1\n')
+      await writeFile(path.join(checkoutTwo, '.git'), 'gitdir: /repo/.git/worktrees/chat-2\n')
+      const checkoutFile = path.join(checkoutOne, 'src', 'agent.ts')
+      const checkoutSubdir = path.join(checkoutOne, 'src')
+      await writeFile(checkoutFile, 'export {}')
+      await writeFile(path.join(checkoutTwo, 'other.ts'), 'export {}')
+      await writeFile(path.join(notWorktree, 'file.txt'), 'hi')
+      await writeFile(path.join(outsideDir, 'keep.txt'), 'keep')
+
+      await symlink(dataDir, path.join(checkoutOne, 'escape-data'))
+      await symlink(checkoutTwo, path.join(checkoutOne, 'escape-other'))
+      await symlink(outsideDir, path.join(checkoutOne, 'escape-out'))
+      await symlink(dataDir, path.join(outsideDir, 'link-to-data'))
+      await symlink(checkoutOne, path.join(treesDir, 'linked-checkout'))
+
+      const listeners = new Map<string, (event: unknown, value?: unknown) => unknown>()
+      const trash = vi.fn(async () => true)
+      registerLuneriIpc({
+        ipcMain: {
+          on: vi.fn((channel: string, listener: (event: unknown, value?: unknown) => unknown) => {
+            listeners.set(channel, listener)
+          }) as never,
+          handle: vi.fn(
+            (channel: string, listener: (event: unknown, value?: unknown) => unknown) => {
+              listeners.set(channel, listener)
+            },
+          ) as never,
+        },
+        isAllowedSender: () => true,
+        windowOf: () => null,
+        connectHost: vi.fn(),
+        pickFolder: vi.fn(async () => null),
+        trash,
+        reveal: vi.fn(),
+        protectedDirectory: dataDir,
+        homeDirectory: homeDir,
+        popOut: vi.fn(),
+        isSideChatWindow: () => false,
+        notify: vi.fn(),
+        terminalMenu: vi.fn(),
+        setTheme: vi.fn(() => true),
+        setGrounds: vi.fn(),
+      })
+      const callTrash = (value: string) =>
+        listeners.get(LUNERI_CHANNELS.trash)!({ sender: { id: 1 }, senderFrame: {} }, value)
+
+      // Descendants of a real worktree (including a symlink entry itself) are allowed.
+      expect(await callTrash(checkoutFile)).toBe(true)
+      expect(await callTrash(checkoutSubdir)).toBe(true)
+      expect(await callTrash(path.join(checkoutOne, 'escape-data'))).toBe(true)
+      expect(trash).toHaveBeenCalledTimes(3)
+
+      // Roots, Git metadata, non-worktree folders, and symlink escapes are all refused.
+      for (const refused of [
+        dataDir,
+        path.join(dataDir, 'window-state.json'),
+        treesDir,
+        checkoutOne,
+        path.join(checkoutOne, '.git'),
+        path.join(notWorktree, 'file.txt'),
+        path.join(checkoutOne, 'escape-data', 'window-state.json'),
+        path.join(checkoutOne, 'escape-other', 'other.ts'),
+        path.join(checkoutOne, 'escape-out', 'keep.txt'),
+        path.join(outsideDir, 'link-to-data', 'window-state.json'),
+        path.join(treesDir, 'linked-checkout', 'src', 'agent.ts'),
+      ]) {
+        expect(await callTrash(refused)).toBe(false)
+      }
+      expect(trash).toHaveBeenCalledTimes(3)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('sets the theme only for an allowed sender, and only to a known choice', async () => {
