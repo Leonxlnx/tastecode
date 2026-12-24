@@ -185,11 +185,20 @@ function harness({
       },
     },
   })
-  // Cleanups run in reverse: the chats end before their folder goes.
+  // Cleanups run in reverse: the chats end before their folder goes. On Windows it stays while a
+  // git that looks at it for a turn just begun has not ended.
   cleanups.push(
-    () => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }),
+    () => rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
     ...(worktrees
-      ? [() => rmSync(worktrees({ directory }), { recursive: true, force: true, maxRetries: 3 })]
+      ? [
+          () =>
+            rmSync(worktrees({ directory }), {
+              recursive: true,
+              force: true,
+              maxRetries: 20,
+              retryDelay: 100,
+            }),
+        ]
       : []),
     () => orchestrator.disposeAll(),
   )
@@ -1358,6 +1367,8 @@ function repository(h: ReturnType<typeof harness>) {
       encoding: 'utf8',
     }).trim()
   git('init', '-q')
+  // A checkout's files as they were written, on Windows as well.
+  git('config', 'core.autocrlf', 'false')
   writeFileSync(path.join(h.directory, 'a.txt'), 'original\n')
   git('add', '.')
   git('commit', '-q', '-m', 'start')
@@ -1653,7 +1664,7 @@ describe('sub-agents the app closed under', { timeout: 30_000 }, () => {
     cleanups.push(() => {
       // Windows removes no file that is open.
       for (const store of stores) store.close()
-      rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+      rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     })
     const file = path.join(folder, 'harness.db')
     const first = harness({ database: file })
