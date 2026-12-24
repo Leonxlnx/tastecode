@@ -26,8 +26,8 @@ const BUDGET = {
       summaries say which video skill is which and that taste-skill also does dashboards). */
   catalogShipped: 351,
   toolsAgent: 3_606,
-  toolsBrowser: 8_841,
-  toolsComputer: 14_361,
+  toolsBrowser: 7_112,
+  toolsComputer: 11_300,
 }
 
 type Modules = {

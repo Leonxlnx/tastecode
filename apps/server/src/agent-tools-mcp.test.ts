@@ -456,6 +456,26 @@ describe('agent computer tools', () => {
     )
   })
 
+  it('states the browser and computer rules once and keeps the safety line on every acting tool', async () => {
+    const browser = { run: vi.fn(async () => ({ ok: true }) as never) } satisfies BrowserToolsBroker
+    const { rpc } = await open(fakeBroker(), browser, computer(true))
+    const tools = (await rpc('tools/list')).json.result.tools as Array<{
+      name: string
+      description: string
+    }>
+    const describe = (name: string) => tools.find((tool) => tool.name === name)!.description
+    const withFrame = (words: string) =>
+      tools.filter((tool) => tool.description.includes(words)).map((tool) => tool.name)
+    expect(withFrame("the user's sign-ins and site data are not there")).toEqual(['browser_open'])
+    expect(withFrame('the user is asked before your first action')).toEqual(['computer_screenshot'])
+    for (const name of COMPUTER.slice(1))
+      expect(describe(name)).toContain('never type passwords or other secrets')
+    for (const name of ['browser_click', 'browser_type', 'browser_console'])
+      expect(describe(name)).toContain('as browser_open: never password or payment fields')
+    // All 18 tools: 11,300 characters of tools/list instead of 14,361.
+    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(11_300)
+  })
+
   it('runs an action for the calling chat with defaults filled in', async () => {
     const tools = computer(true)
     const { rpc } = await open(fakeBroker(), undefined, tools)
