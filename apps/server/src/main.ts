@@ -19,6 +19,8 @@ delete process.env['ELECTRON_RUN_AS_NODE']
 const feedback = takeFeedbackConfig(process.env)
 takeEdition(process.env)
 // Which window this server belongs to; no agent CLI or terminal needs to know.
+const fleetWindowToken = process.env['HARNESS_FLEET_WINDOW_TOKEN']
+delete process.env['HARNESS_FLEET_WINDOW_TOKEN']
 const instanceToken = process.env['HARNESS_INSTANCE_TOKEN']
 delete process.env['HARNESS_INSTANCE_TOKEN']
 const accessToken = takeAccessToken(process.env)
@@ -51,6 +53,7 @@ const server = startServer({
   host: process.env['HARNESS_HOST'] ?? '127.0.0.1',
   accessToken,
   instanceToken,
+  fleetWindowToken,
   feedback,
   ...(toDesktop ? { toDesktop } : {}),
 })
