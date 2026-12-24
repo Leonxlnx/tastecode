@@ -75,7 +75,7 @@ function FoundRow({ found, agentName }: { found: FoundAccount; agentName: string
             })
           }}
         >
-          {busy && <RunningIcon kind="chase" />}
+          {busy && <RunningIcon />}
           Add
         </button>
       </div>

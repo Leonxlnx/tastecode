@@ -9,6 +9,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "@harness/contracts": "workspace:*"
+  },
   "devDependencies": {
     "typescript": "^5.9.3"
   }

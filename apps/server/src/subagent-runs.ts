@@ -59,6 +59,8 @@ export type StoredSubagentRun = {
   deliveredAt?: number
   /** The user's own prompt from the Agents tab that reopened it, shortened. */
   followUp?: string
+  /** The user started it to look over the turn `turnId`; kept in the snapshot, like the account. */
+  check?: true
   /** What it was started with beyond its source and task, to go on with after a restart. */
   options?: SubagentRunOptions
   /** How often it went on after the app closed under it. */
@@ -408,6 +410,7 @@ function toRun(row: RunRow): StoredSubagentRun | undefined {
     ...(row.finished_at === null ? {} : { finishedAt: Number(row.finished_at) }),
     ...(row.delivered_at === null ? {} : { deliveredAt: Number(row.delivered_at) }),
     ...(row.follow_up === null ? {} : { followUp: row.follow_up }),
+    ...(snapshot.check ? { check: true as const } : {}),
     ...(row.options_json === null ? {} : { options: runOptions(row.options_json) }),
     ...(row.restarts === null ? {} : { restarts: Number(row.restarts) }),
   }

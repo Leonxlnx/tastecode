@@ -15,11 +15,14 @@ import {
   type ResultOf,
   type SessionSearchResult,
   type SidebarSettings,
+  type Subagent,
   type SubagentSettings,
   type ThreadLifecycle,
   type ThreadSettings,
+  type ThreadUntil,
   type UsageHistoryRange,
   type UsageHistoryResult,
+  type SavedPrompt,
   type UsageHistoryTotals,
 } from '@harness/contracts'
 import {
@@ -36,6 +39,7 @@ import {
   type DemoTurn,
 } from './demo-data.js'
 import { CREATIFY_ATTACHMENT } from './creatify.js'
+import { DemoThemes } from './demo-themes.js'
 
 /**
  * An in-memory stand-in for the local server, for the design sandbox. It
@@ -65,7 +69,22 @@ export type DemoServerOptions = {
   now?: () => number
   /** Opt-in usage-limit scenario for exercising the real recovery UI. */
   usageResetMs?: number
+  /** Which chats there are, to see the New chat page with them. Absent: all of them, at rest. */
+  chats?: DemoChats
 }
+
+/** none: a first start. one: a single chat. busy: one asks for approval, one works.
+    long: titles that are hard to set. */
+export type DemoChats = 'none' | 'one' | 'busy' | 'long'
+export const DEMO_CHATS: readonly DemoChats[] = ['none', 'one', 'busy', 'long']
+
+const LONG_TITLES = [
+  'Why does the transcript lose its place when an answer streams',
+  'analysiere-mal-wieso-hier-der-server-nicht-startet',
+  'Donaudampfschifffahrtsgesellschaftskapitän umbenennen',
+  'Move the settings search into the header and keep its keyboard order',
+  'Rename',
+]
 
 type Handler<M extends MethodName> = (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>>
 type Handlers = { [M in MethodName]?: Handler<M> }
@@ -86,6 +105,8 @@ type DemoThread = {
   settings: ThreadSettings
   log: Array<{ seq: number; event: DomainEvent }>
   queue: QueuedTurn[]
+  /** What the list says it is at, when no run of this server is behind it (`DemoChats`). */
+  at?: 'approval' | 'working'
   /** A Stop holds the queue until the user writes again, as the real server does. */
   held: boolean
   tokens: number
@@ -99,6 +120,8 @@ type DemoProjectState = {
   branch: string
   branches: string[]
   files: DemoFile[]
+  /** The folder of a chat without a project. */
+  chat?: true
 }
 
 type Step = { delay: number; run: () => void }
@@ -109,6 +132,12 @@ type Run = {
   open: Map<string, Item>
   timer: ReturnType<typeof setTimeout> | undefined
 }
+
+/** What a check of a turn finds in the sandbox. */
+const DEMO_CHECK =
+  '- `focus-ring.css:14` The ring is drawn only in the light theme: `--ring` has no value in the ' +
+  'dark one, so a focused button shows nothing there.\n' +
+  '- Nothing tests the new selector.'
 
 const DAY = 24 * 60 * 60_000
 const ACTIVE: ThreadLifecycle = { state: 'active', keepActive: false }
@@ -134,10 +163,22 @@ export class DemoServer {
   #projects: DemoProjectState[] = []
   #threads = new Map<string, DemoThread>()
   #runs = new Map<string, Run>()
+  /** What chats work towards (`thread.setUntil`). */
+  #until = new Map<string, ThreadUntil>()
+  /** The checks under way, each with what ends it. */
+  #checks = new Map<string, (state: Subagent['state'], summary?: string) => void>()
   #timers = new Set<ReturnType<typeof setTimeout>>()
   #sidebar: SidebarSettings = { mode: 'classic', autoSettleDays: 3 }
   #subagents: SubagentSettings = {}
   #hiddenModels: string[] = []
+  #savedPrompts: SavedPrompt[] = [
+    {
+      id: 'prompt-review',
+      name: 'Review the diff',
+      text: 'Review the changes in this branch. List what needs a fix, the worst first, each with its file and line.',
+    },
+    { id: 'prompt-tests', name: 'Run the tests', text: 'Run the tests and fix what fails.' },
+  ]
   #roster: string[] | null = null
   #composerDefaults: ComposerDefaults | null = null
   #contextSettings: ProviderContextSettingsMap = {}
@@ -190,6 +231,7 @@ export class DemoServer {
         completedAt: this.#now(),
       })
     }
+    if (options.chats) this.#arrange(options.chats)
     this.#handlers = this.#createHandlers()
   }
 
@@ -261,6 +303,64 @@ export class DemoServer {
         this.#threads.set(thread.id, thread)
       }
     }
+  }
+
+  #arrange(chats: DemoChats): void {
+    const now = this.#now()
+    if (chats === 'none') {
+      this.#threads.clear()
+      this.#projects = []
+    } else if (chats === 'one') {
+      for (const id of this.#threads.keys()) if (id !== 'demo-focus-ring') this.#threads.delete(id)
+      this.#projects = this.#projects.filter((project) => project.name === 'tastecode')
+    } else if (chats === 'long') {
+      const latest = [...this.#threads.values()].sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+      LONG_TITLES.forEach((title, i) => {
+        if (latest[i]) latest[i].title = title
+      })
+    } else {
+      const asks = this.#thread('demo-sidebar-audit')
+      this.#beginTurn(asks, 'demo-busy-ask', now - 3 * 60_000)
+      this.#append(asks, {
+        type: 'approval.requested',
+        request: {
+          id: 'demo-busy-approval',
+          kind: 'command',
+          command: 'pnpm test --filter sidebar',
+          cwd: asks.projectPath,
+          createdAt: now - 2 * 60_000,
+        },
+      })
+      asks.at = 'approval'
+      asks.lastActiveAt = now - 2 * 60_000
+      const works = this.#thread('demo-transcript-jump')
+      this.#beginTurn(works, 'demo-busy-work', now - 60_000)
+      works.at = 'working'
+      works.lastActiveAt = now - 60_000
+    }
+  }
+
+  #beginTurn(thread: DemoThread, id: string, createdAt: number): void {
+    this.#append(thread, {
+      type: 'turn.started',
+      turn: { id, threadId: thread.id, status: 'running', createdAt },
+    })
+  }
+
+  /** The first sentences of its agent's last message, on one line, as the server lists them. */
+  #lastSaid(thread: DemoThread): string | undefined {
+    for (let i = thread.log.length - 1; i >= 0; i -= 1) {
+      const { event } = thread.log[i]!
+      if (event.type !== 'item.completed') continue
+      const { item } = event
+      if (item.type !== 'message' || item.role !== 'assistant' || !item.text) continue
+      const lines = item.text.split(/\n+/).filter((line) => /^[^|#`\s]/.test(line))
+      // One word alone ("**New**") says too little when there is another.
+      const whole = lines.filter((line) => !line.endsWith(':'))
+      const first = whole.find((line) => line.length >= 12) ?? whole[0] ?? lines[0] ?? ''
+      return oneLine(first.replace(/^\d+\. |^- |[*`_]+/g, ''), 180)
+    }
+    return undefined
   }
 
   #seedTurn(thread: DemoThread, turn: DemoTurn, index: number, now: number): void {
@@ -336,6 +436,43 @@ export class DemoServer {
     }, delay)
     this.#timers.add(timer)
     return timer
+  }
+
+  /** The command never runs in the sandbox: what it works towards only shows. */
+  #setUntil(threadId: string, until: ThreadUntil | null): void {
+    if (until) this.#until.set(threadId, until)
+    else if (!this.#until.delete(threadId)) return
+    this.#push('thread.untilChanged', { threadId, until })
+  }
+
+  /** Another agent's check of a turn: it works for a moment and finds one thing. */
+  #checkTurn(
+    thread: DemoThread,
+    turnId: string,
+    who: Pick<Subagent, 'provider' | 'agent' | 'model'>,
+  ) {
+    const itemId = `check-${randomId()}`
+    const createdAt = this.#now()
+    const record = (state: Subagent['state'], more: Partial<Subagent> = {}) =>
+      this.#record(thread, {
+        type: state === 'running' ? 'item.started' : 'item.completed',
+        item: {
+          id: itemId,
+          turnId,
+          type: 'tool_call',
+          status: state === 'running' ? 'started' : 'completed',
+          subagent: { id: itemId, state, check: true, background: true, ...who, ...more },
+          createdAt,
+        },
+      })
+    const end = (state: Subagent['state'], summary?: string) => {
+      if (!this.#checks.delete(itemId)) return
+      record(state, { durationMs: this.#now() - createdAt, ...(summary ? { summary } : {}) })
+    }
+    this.#checks.set(itemId, end)
+    record('running')
+    this.#later(this.#timing.toolMs * 6, () => end('completed', DEMO_CHECK))
+    return { itemId }
   }
 
   #pushQueue(thread: DemoThread): void {
@@ -592,6 +729,23 @@ export class DemoServer {
     if (run) this.#finishTurn(thread, run, 'interrupted')
   }
 
+  /** The arranged ask is answered: its chat works on, or its turn ends. */
+  #answer(thread: DemoThread, approvalId: string, allow: boolean): void {
+    if (thread.at !== 'approval') return
+    this.#record(thread, { type: 'approval.resolved', id: approvalId })
+    thread.lastActiveAt = this.#now()
+    if (allow) thread.at = 'working'
+    else {
+      delete thread.at
+      this.#record(thread, {
+        type: 'turn.completed',
+        turnId: 'demo-busy-ask',
+        status: 'interrupted',
+        completedAt: thread.lastActiveAt,
+      })
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Lookups
 
@@ -616,6 +770,7 @@ export class DemoServer {
 
   #sessionStatus(thread: DemoThread) {
     if (this.#runs.has(thread.id)) return 'working' as const
+    if (thread.at) return thread.at
     if (thread.queue.length > 0) return 'queued' as const
     return thread.unread ? ('ready' as const) : ('idle' as const)
   }
@@ -774,7 +929,14 @@ export class DemoServer {
       if (!found) throw new Error('This provider is not part of the design sandbox.')
       return found
     }
+    const themes = new DemoThemes((channel, data) => this.#push(channel, data))
     return {
+      'themes.list': () => themes.list(),
+      'themes.save': (asked) => themes.save(asked),
+      'themes.duplicate': (asked) => themes.duplicate(asked),
+      'themes.delete': (asked) => themes.delete(asked),
+      'themes.picture': (asked) => themes.picture(asked),
+
       'system.info': () => ({
         serverVersion: '0.5.0-sandbox',
         protocolVersion: PROTOCOL_VERSION,
@@ -842,6 +1004,20 @@ export class DemoServer {
       'models.list': (params) => {
         if (params.agent) throw new Error('Custom agents are not part of the design sandbox.')
         return { models: provider(params.provider).models }
+      },
+      'savedPrompts.list': () => ({ prompts: this.#savedPrompts }),
+      'savedPrompts.save': ({ id, name, text }) => {
+        const prompt = { id: id ?? crypto.randomUUID(), name, text }
+        this.#savedPrompts = this.#savedPrompts.some((one) => one.id === prompt.id)
+          ? this.#savedPrompts.map((one) => (one.id === prompt.id ? prompt : one))
+          : [...this.#savedPrompts, prompt]
+        this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
+        return prompt
+      },
+      'savedPrompts.remove': ({ id }) => {
+        this.#savedPrompts = this.#savedPrompts.filter((one) => one.id !== id)
+        this.#push('savedPrompts.changed', { prompts: this.#savedPrompts })
+        return {}
       },
       'models.hidden': () => ({ keys: this.#hiddenModels }),
       'models.setHidden': ({ keys }) => {
@@ -973,6 +1149,7 @@ export class DemoServer {
           name: project.name,
           pinned: project.pinned,
           createdAt: project.createdAt,
+          ...(project.chat ? { chat: true } : {}),
           sessions: [...this.#threads.values()]
             .filter((thread) => thread.projectPath === project.path)
             .sort((a, b) => b.createdAt - a.createdAt)
@@ -988,9 +1165,27 @@ export class DemoServer {
               lifecycle: thread.lifecycle,
               ...(thread.settings.model ? { model: thread.settings.model } : {}),
               lastActiveAt: thread.lastActiveAt,
+              lastSaid: this.#lastSaid(thread),
             })),
         })),
       }),
+      // A chat without a project: the server makes it a folder of its own (as a real one does).
+      'projects.createChatFolder': () => {
+        const name = `chat-${this.#projects.length + 1}`
+        const path = `C:\\Users\\demo\\AppData\\chats\\${name}`
+        const createdAt = Date.now()
+        this.#projects.push({
+          path,
+          name,
+          pinned: false,
+          createdAt,
+          branch: 'main',
+          branches: ['main'],
+          files: [],
+          chat: true,
+        })
+        return { path, name, pinned: false, createdAt, chat: true }
+      },
       'projects.pin': ({ path, pinned }) => {
         this.#project(path).pinned = pinned
         return {}
@@ -1087,6 +1282,10 @@ export class DemoServer {
         }
       },
       'thread.sendTurn': (params) => this.#submit(params),
+      'thread.respondToApproval': ({ threadId, approvalId, decision }) => {
+        this.#answer(this.#thread(threadId), approvalId, decision !== 'deny')
+        return {}
+      },
       'thread.interrupt': ({ threadId }) => {
         this.#interrupt(threadId)
         return {}
@@ -1187,6 +1386,33 @@ export class DemoServer {
       'thread.unsnooze': ({ threadId }) => this.#setLifecycle(threadId, ACTIVE),
       'thread.setKeepActive': ({ threadId, keepActive }) =>
         this.#setLifecycle(threadId, { state: 'active', keepActive }),
+      'thread.until': ({ threadId }) => ({ until: this.#until.get(threadId) ?? null }),
+      'thread.setUntil': ({ threadId, command, rounds }) => {
+        const running = this.#runs.has(threadId)
+        const until: ThreadUntil = {
+          command,
+          rounds: rounds ?? 5,
+          round: 0,
+          phase: running ? 'working' : 'checking',
+          since: now(),
+        }
+        this.#setUntil(threadId, until)
+        return { until }
+      },
+      'thread.stopUntil': ({ threadId }) => {
+        this.#setUntil(threadId, null)
+        return {}
+      },
+      'thread.checkTurn': ({ threadId, turnId, provider, agent, model }) =>
+        this.#checkTurn(this.#thread(threadId), turnId, {
+          provider,
+          ...(agent ? { agent } : {}),
+          ...(model ? { model } : {}),
+        }),
+      'thread.stopCheck': ({ itemId }) => {
+        this.#checks.get(itemId)?.('interrupted')
+        return {}
+      },
       'thread.diff': ({ threadId }) => ({ threadId, version: 'sandbox', files: [] }),
       'thread.checkpoints': () => ({ checkpoints: [] }),
       'thread.subagents': () => ({ subagents: [] }),

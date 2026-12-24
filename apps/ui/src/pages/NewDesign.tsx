@@ -27,6 +27,7 @@ import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
   askFind,
+  leaveChatsAhead,
   leaveCrashedChat,
   onNotified,
   searchMessages,
@@ -47,7 +48,9 @@ import {
   HideChatIcon,
   NewTabIcon,
   NoFolderIcon,
+  PlayIcon,
   RightPanelIcon,
+  SearchIcon,
   SettingsIcon,
   StopIcon,
   TerminalIcon,
@@ -118,6 +121,8 @@ import {
   type TabId,
 } from '../RightPanel'
 import { askToClose, paneKey } from '../panel/leave'
+import { useFolder } from '../panel/parts'
+import { askRun, useScripts } from '../panel/scripts'
 import { SIDE_BACK, sideChatReturned } from '../panel/SideChat'
 import { Tip } from '../Tip'
 import { WindowControls } from '../WindowControls'
@@ -129,16 +134,25 @@ import {
   FolderOpenIcon,
   NewProjectIcon,
   PullRequestIcon,
-  ScanSearchIcon,
 } from './NavIcons'
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
-import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
+import { ChatBackdrop } from '../features/backdrop/home'
 import { useBackdrop } from '../features/backdrop/config'
-import { HomeLine } from '../features/home/HomeLine'
+import { homeLeaves } from '../features/home/flight'
+import { Home } from '../features/home/Home'
+import {
+  editorView,
+  resumeEditor,
+  turnToScene,
+  useEditing,
+  usePageCovered,
+} from '../features/themes/editor'
+import { LeavingTheme } from '../features/themes/LeavingTheme'
+import { addWords } from '../chat/refill'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import { typesCharacter } from '../engine/lib/shortcut-keys'
@@ -179,6 +193,8 @@ const railFade = (open: number) => {
 }
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
+const ThemeEditor = lazy(() => import('../features/themes/ThemeEditor'))
+const ThemeSample = lazy(() => import('../features/themes/ThemeSample'))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
 const Waiting = lazy(() =>
   import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
@@ -247,6 +263,8 @@ export function NewDesign() {
   // or zoomed window) it covers the chat, as Hide chat does, and gives it back when there is room.
   const kept = pages.tabs.find((tab) => tab.id === pages.on)?.panel ?? SHUT
   const [cramped, setCramped] = useState(false)
+  // A theme is edited: its editor takes room at the window's right edge (`--yl-side`).
+  const editing = useEditing()
   const panel: PanelState = {
     ...kept,
     width: panelWidth,
@@ -276,7 +294,7 @@ export function NewDesign() {
     panelSliding.current?.()
     root.style.removeProperty('--yl-panel-now')
     const inset = cssPx('--nd-card-inset', 8)
-    const room = window.innerWidth - railBox.width
+    const room = window.innerWidth - railBox.width - cssPx('--yl-side', 0)
     const from = column.getBoundingClientRect().left - railBox.right
     const fit = Math.max(PANEL_WIDTH.min, Math.min(panel.width, room - 460))
     const to = wide ? (railOpen ? 0 : inset) : room - fit - inset
@@ -319,12 +337,13 @@ export function NewDesign() {
   useLayoutEffect(() => {
     const look = () =>
       setCramped(
-        window.innerWidth - (railOpen ? railWidth() : 0) - PANEL_WIDTH.min < LEAST_CHAT_WIDTH,
+        window.innerWidth - (railOpen ? railWidth() : 0) - cssPx('--yl-side', 0) - PANEL_WIDTH.min <
+          LEAST_CHAT_WIDTH,
       )
     look()
     window.addEventListener('resize', look)
     return () => window.removeEventListener('resize', look)
-  }, [railOpen])
+  }, [railOpen, editing])
 
   const setRail = (open: boolean) => {
     window.clearTimeout(peekTimer.current)
@@ -484,6 +503,9 @@ export function NewDesign() {
 
   const [search, setSearch] = useState<'open' | 'closing' | null>(null)
   const [searchRun, setSearchRun] = useState(0)
+  // The project's own scripts, among the palette's actions.
+  const { path: folderPath } = useFolder()
+  const scripts = useScripts(folderPath, search === 'open')
   const searchTimer = useRef(0)
   const workspace = useWorkspace()
   const newProject = useNewProject()
@@ -530,16 +552,16 @@ export function NewDesign() {
   // person already typed elsewhere.
   const focusShown = (
     find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    may = () => mayMoveFocus(document, document.querySelector('.yl-pal')),
     frames = 12,
   ): void => {
     requestAnimationFrame(() => {
       const field = find(shell.current)
       if (!field) {
-        if (frames > 0) focusShown(find, frames - 1)
+        if (frames > 0) focusShown(find, may, frames - 1)
         return
       }
-      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
-        field.focus({ preventScroll: true })
+      if (may()) field.focus({ preventScroll: true })
     })
   }
   const focusAddress = () => focusShown(shownAddress)
@@ -553,7 +575,9 @@ export function NewDesign() {
       // or the shown page's chat box, not on the page's body.
       const leaving = shell.current?.querySelector('.yl-page[data-on]')
       requestAnimationFrame(() => {
-        if (!mayMoveFocus(document, leaving)) return
+        // The page that comes up has given its box the focus; nobody typed there yet.
+        const box = shownChatBox(shell.current)
+        if (document.activeElement !== box && !mayMoveFocus(document, leaving)) return
         afterSettings(settingsOpener.current, shell.current)?.focus({ preventScroll: true })
         settingsOpener.current = null
       })
@@ -608,6 +632,27 @@ export function NewDesign() {
     onboardSeen.current = onboardAsked
     go('new-chat')
   })
+  // A theme that is edited (features/themes/ThemeEditor.tsx) stands beside the page it is seen on: New
+  // chat, which has its wallpaper. From there the person goes wherever they want to look.
+  const covered = usePageCovered()
+  const wasEditing = useRef(editing)
+  useEffect(() => {
+    if (editing === wasEditing.current) return
+    wasEditing.current = editing
+    if (editing && !editorView()?.resumed) go('new-chat')
+  })
+  // Changes of a theme the app quit with: the editor is there again, beside the page that is up.
+  useEffect(() => void resumeEditor(), [])
+  const askAgent = (words: string, frames = 12): void => {
+    // The box takes no word while an example stands over it, and theirs are to stay in sight.
+    turnToScene('start')
+    go('new-chat')
+    requestAnimationFrame(() => {
+      const box = shownChatBox(shell.current)
+      if (box) addWords(box, words)
+      else if (frames > 0) askAgent(words, frames - 1)
+    })
+  }
   const openProfile = () => {
     if (active === 'profile') return
     if (kept.open && kept.wide) setWide(false)
@@ -633,7 +678,10 @@ export function NewDesign() {
     // Over the chat, where there is no room beside it: as wide as all that is left of the window.
     const over = open && cramped
     if (over && slide) {
-      const rest = window.innerWidth - (rail.current?.getBoundingClientRect().width ?? 0)
+      const rest =
+        window.innerWidth -
+        (rail.current?.getBoundingClientRect().width ?? 0) -
+        cssPx('--yl-side', 0)
       slide.style.width = `${rest - (railOpen ? 0 : cssPx('--nd-card-inset', 8))}px`
     }
     const full = slide?.getBoundingClientRect().width ?? 0
@@ -740,7 +788,11 @@ export function NewDesign() {
     const inset = cssPx('--nd-card-inset', 8)
     const startX = e.clientX
     const startW = slide.getBoundingClientRect().width - inset
-    const room = window.innerWidth - (rail.current?.getBoundingClientRect().width ?? 0) - 460
+    const room =
+      window.innerWidth -
+      (rail.current?.getBoundingClientRect().width ?? 0) -
+      cssPx('--yl-side', 0) -
+      460
     const most = Math.max(PANEL_WIDTH.min, Math.min(PANEL_WIDTH.max, room))
     let width = startW
     root.dataset['resizing'] = ''
@@ -767,6 +819,8 @@ export function NewDesign() {
       if (!where) return []
       return [
         {
+          // A chat that is not loaded names no item: its hits are told apart by their own name,
+          // or by their place.
           id: `m:${hit.chat}:${hit.result ?? at}`,
           group: 'Messages' as const,
           label: hit.text,
@@ -896,6 +950,17 @@ export function NewDesign() {
         keys: tool.keys,
         icon: <tool.icon />,
         run: () => openTool(tool.id),
+      })),
+      ...scripts.map((script) => ({
+        id: `run:${script.run}`,
+        label: `Run ${script.name}`,
+        detail: script.does ?? script.run,
+        icon: <PlayIcon />,
+        quiet: true,
+        run: () => {
+          if (folderPath) askRun(folderPath, script)
+          openTool('terminal')
+        },
       })),
     ]
     return [
@@ -1127,20 +1192,24 @@ export function NewDesign() {
     [],
   )
 
+  // The app kept crashing with a chat up: it started without it, and says so.
+  useEffect(() => {
+    const left = leftChatOut()
+    if (!left) return
+    leaveCrashedChat(left)
+    sayNotice(CHAT_LEFT_OUT)
+  }, [])
   const showChat = useRef<(id: string) => void>(() => {})
   useEffect(() => {
     showChat.current = (id) => go(`chat:${id}`)
   })
   useEffect(() => onNotified((id) => showChat.current(id)), [])
-  // The app kept crashing with a chat up: it started without it, and says so.
-  useEffect(() => {
-    if (leftChatOut()) sayNotice(CHAT_LEFT_OUT)
-  }, [])
   // The server did, with this window up: a chat in front is left as at a start, and unmounted (its
   // box keeps what is in it). Any other page stays as it is.
   useEffect(
     () =>
       shellBridge()?.onCrashedRepeatedly?.(() => {
+        leaveChatsAhead()
         const left = chatOf(pageOn(pages))
         if (!left) return
         flushSync(() => {
@@ -1164,6 +1233,7 @@ export function NewDesign() {
       data-panel={panel.open ? 'open' : 'closed'}
       data-wide={wideShown || undefined}
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
+      data-editing={editing ? '' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >
       <aside
@@ -1216,7 +1286,7 @@ export function NewDesign() {
                 aria-keyshortcuts={MAC ? 'Meta+K' : 'Control+K'}
                 onClick={openSearch}
               >
-                <ScanSearchIcon />
+                <SearchIcon />
                 <Tip label="Search" keys={SEARCH_KEYS} />
               </button>
               <span className="nd-top__slot" aria-hidden />
@@ -1282,14 +1352,34 @@ export function NewDesign() {
               data-panel-open={(tab.panel?.open && !tab.panel.wide && !cramped) || undefined}
               inert={!on}
             >
-              {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <HomeLine />}
+              {tab.page === 'new-chat' && editing && (
+                <Suspense fallback={null}>
+                  <ThemeSample />
+                </Suspense>
+              )}
               {tab.page === 'new-chat' && (
                 <Composer
                   draft={tab.draft}
                   visible={on}
+                  covered={covered}
                   autoFocus={on}
-                  onSent={(sent) => turn(`chat:${sent}`)}
+                  onSent={(sent) => {
+                    homeLeaves()
+                    turn(`chat:${sent}`)
+                  }}
+                />
+              )}
+              {/* The chats around the box, or Quiet's list and wallpaper (features/home). */}
+              {tab.page === 'new-chat' && (
+                <Home
+                  on={on}
+                  covered={covered}
+                  hasTab={(id) => pages.tabs.some((one) => one.page === `chat:${id}`)}
+                  onOpen={(id, another) => {
+                    if (another) inTab(`chat:${id}`)
+                    else go(`chat:${id}`)
+                    focusShown(shownChatBox)
+                  }}
                 />
               )}
               {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
@@ -1471,6 +1561,11 @@ export function NewDesign() {
         <RightPanelIcon />
         <Tip label={panel.open ? 'Close panel' : 'Open panel'} keys={RIGHT_PANEL_KEYS} end />
       </button>
+      {editing && (
+        <Suspense fallback={null}>
+          <ThemeEditor onAsk={askAgent} />
+        </Suspense>
+      )}
       <WindowControls />
       {peek && (
         <span className="nd-top__icon nd-toggle-ghost" aria-hidden>
@@ -1521,12 +1616,12 @@ export function NewDesign() {
       )}
       <MessageIndexHost />
       <FeedbackSheet />
+      <LeavingTheme />
     </div>
   )
 }
 
 /** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
 function BehindChat() {
-  const backdrop = useBackdrop()
-  return backdrop.source === 'gradient' && backdrop.behindChats ? <ChatBackdrop /> : null
+  return useBackdrop().behindChats ? <ChatBackdrop /> : null
 }

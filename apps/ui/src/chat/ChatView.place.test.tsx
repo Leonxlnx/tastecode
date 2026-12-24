@@ -156,6 +156,7 @@ describe('Find in chat', () => {
   it('finds what a finished turn folded away, and opens it', async () => {
     await history([
       asked('u1', 'Go'),
+      said('m0', 'On it.'),
       said('m1', 'First I look at the zebra.'),
       ran('r1', 'pnpm build …', 'pnpm build\nrm -rf okapi'),
       said('m2', 'Done.'),
@@ -176,6 +177,7 @@ describe('Find in chat', () => {
   it('opens a fold only when it stands on a match in it', async () => {
     await history([
       asked('u1', 'Look for the zebra'),
+      said('m0', 'On it.'),
       said('m1', 'A zebra on the way.'),
       ran('r1', 'ls'),
       said('m2', 'Done.'),

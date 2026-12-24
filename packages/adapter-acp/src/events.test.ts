@@ -524,6 +524,8 @@ describe('streamed tool output', () => {
       throw new Error('shape')
     }
     expect(closed.item).toMatchObject({ type: 'reasoning', text: 'think' })
+    // How long it thought is said with it, so a chat read back later knows.
+    expect(closed.item.durationMs).toBeGreaterThanOrEqual(0)
     expect(next.item.id).not.toBe(opened.item.id)
     expect(next.item.text).toBe('second')
   })

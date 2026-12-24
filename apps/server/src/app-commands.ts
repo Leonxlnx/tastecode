@@ -4,6 +4,7 @@ import {
   type AppCommand,
   type AppResult,
   type AppSettingChange,
+  type ThemeLook,
   PRODUCT_NAME,
 } from '@harness/contracts'
 import type { WebSocket } from 'ws'
@@ -23,9 +24,9 @@ type Pending<Client> = {
 }
 
 /**
- * Runs the agent tools `app_read` and `app_change` in a window: the one that shows the calling
- * chat when there is one, else any window that declared appTools (the look settings are the
- * app's, not a chat's). With no such window the command fails at once.
+ * Runs the agent tools `app_read`, `app_change` and `theme_use` in a window: the one that shows
+ * the calling chat when there is one, else any window that declared appTools (the look settings
+ * are the app's, not a chat's). With no such window the command fails at once.
  */
 export class AppCommandCoordinator<Client extends object = WebSocket> {
   #clients = new Set<Client>()
@@ -35,6 +36,8 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
   constructor(
     private readonly send: (socket: Client, command: AppCommand) => void,
     private readonly timeoutMs = 15_000,
+    /** Using a theme builds and tries its wallpaper program first, in each look it has. */
+    private readonly themeTimeoutMs = 60_000,
   ) {}
 
   setCapability(socket: Client, appTools: boolean | undefined, threads: readonly string[] = []) {
@@ -65,26 +68,39 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
     return this.#run(threadId, { action: 'change', change }, signal)
   }
 
+  /** Uses a theme in the window that shows the calling chat, as a change does. */
+  useTheme(
+    threadId: string,
+    asked: { theme: string; look?: ThemeLook | undefined; show: boolean },
+    signal?: AbortSignal,
+  ): Promise<AppAnswer> {
+    return this.#run(threadId, { action: 'theme', ...asked }, signal)
+  }
+
   #run(
     threadId: string,
-    request: { action: 'read' } | { action: 'change'; change: AppSettingChange },
+    request:
+      | { action: 'read' }
+      | { action: 'change'; change: AppSettingChange }
+      | { action: 'theme'; theme: string; look?: ThemeLook | undefined; show: boolean },
     signal?: AbortSignal,
   ): Promise<AppAnswer> {
     if (signal?.aborted) return Promise.reject(new AppCommandError('The call was cancelled.'))
     const shown = [...this.#clients].find((client) => this.#shown.get(client)?.has(threadId))
     // A change goes only to the window that shows the calling chat, so the change and its Undo
     // step land in one window; a read may come from any window.
-    const socket = request.action === 'change' ? shown : (shown ?? [...this.#clients][0])
+    const socket = request.action === 'read' ? (shown ?? [...this.#clients][0]) : shown
     if (!socket)
       return Promise.reject(
         new AppCommandError(
-          request.action === 'change' && this.#clients.size > 0
+          request.action !== 'read' && this.#clients.size > 0
             ? `No ${PRODUCT_NAME} window shows this chat now, so its settings are not changed. Ask the person to open the chat.`
             : `No ${PRODUCT_NAME} window is open to read or change its settings.`,
         ),
       )
     // The contract checks the command again: a change names one of the allowed keys and values.
     const command = AppCommandSchema.parse({ ...request, threadId, commandId: randomUUID() })
+    const within = request.action === 'theme' ? this.themeTimeoutMs : this.timeoutMs
     return new Promise<AppAnswer>((resolve, reject) => {
       const end = (error: Error) => {
         const pending = this.#pending.get(command.commandId)
@@ -97,11 +113,9 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
       const timer = setTimeout(
         () =>
           end(
-            new AppCommandError(
-              `The window did not answer within ${Math.round(this.timeoutMs / 1000)} s.`,
-            ),
+            new AppCommandError(`The window did not answer within ${Math.round(within / 1000)} s.`),
           ),
-        this.timeoutMs,
+        within,
       )
       this.#pending.set(command.commandId, {
         socket,

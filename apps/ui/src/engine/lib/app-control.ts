@@ -1,12 +1,15 @@
 import { AppCommandSchema, type AppCommand, type AppResult } from '@harness/contracts'
 
 /**
- * The agent tools `app_read` and `app_change` end in a window: the server sends `app.command`,
+ * The agent tools `app_read`, `app_change` and `theme_use` end in a window: the server sends `app.command`,
  * the window's settings answer it. The page registers what answers (features/appctl); the engine
  * hands each command over and sends the answer back. Until a page answers, the window does not
  * say it can (`clientCapabilities`), so the server never waits on a window that cannot.
  */
-export type AppAnswerer = (command: AppCommand, context: { chatShown: boolean }) => AppResult
+export type AppAnswerer = (
+  command: AppCommand,
+  context: { chatShown: boolean },
+) => AppResult | Promise<AppResult>
 
 let answerer: AppAnswerer | undefined
 const listeners = new Set<() => void>()
@@ -30,10 +33,10 @@ export function onAppAnswerer(listener: () => void): () => void {
 }
 
 /** One command, checked again against the closed list of the contract, answered or refused. */
-export function runAppCommand(
+export async function runAppCommand(
   raw: unknown,
   context: { chatShown: boolean },
-): AppResult | undefined {
+): Promise<AppResult | undefined> {
   const parsed = AppCommandSchema.safeParse(raw)
   const commandId =
     typeof raw === 'object' &&
@@ -48,7 +51,7 @@ export function runAppCommand(
   if (!answerer)
     return { commandId: parsed.data.commandId, ok: false, error: 'This window cannot answer yet.' }
   try {
-    return answerer(parsed.data, context)
+    return await answerer(parsed.data, context)
   } catch {
     return { commandId: parsed.data.commandId, ok: false, error: 'The window could not do it.' }
   }

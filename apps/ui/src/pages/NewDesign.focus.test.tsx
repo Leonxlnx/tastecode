@@ -23,7 +23,18 @@ vi.mock('../chat/ChatView', () => ({
     </>
   ),
 }))
-vi.mock('../Composer', () => ({ Composer: () => box('home-box') }))
+vi.mock('../Composer', async () => {
+  const { useLayoutEffect } = await import('react')
+  const { firstRunUp } = await import('./focusReturn')
+  return {
+    Composer: ({ autoFocus }: { autoFocus?: boolean }) => {
+      useLayoutEffect(() => {
+        if (autoFocus && !firstRunUp(null)) document.getElementById('home-box')?.focus()
+      }, [autoFocus])
+      return box('home-box')
+    },
+  }
+})
 vi.mock('../ChatList', () => ({
   ChatList: ({ onSelect }: { onSelect: (id: string, another?: boolean) => void }) => (
     <button id="row" onClick={(e) => onSelect('other', e.ctrlKey)}>
@@ -158,6 +169,18 @@ describe('opening New chat puts the focus in its chat box', () => {
     await settle()
     await click('chat-new')
     expect(focused()).toBe('home-box')
+  })
+
+  it('when the window starts on it and the focus is nowhere, not when it is somewhere by then', async () => {
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    expect(focused()).toBe('home-box')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await act(async () => root.render(<NewDesign />))
+    document.getElementById('nav-new')!.focus()
+    await settle()
+    expect(focused()).toBe('nav-new')
   })
 
   it('not while the first-run sheet is up; into the box once Done puts it away', async () => {

@@ -128,6 +128,25 @@ describe('the kept picture', () => {
     ])
   })
 
+  it('is none to stand behind anything while it is turned all the way down', async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { usePictured, savePicture, setPictureLook } = await load()
+    savePicture(url)
+    const seen: boolean[] = []
+    const Seen = () => {
+      seen.push(usePictured())
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(Seen)))
+    await act(async () => setPictureLook({ amount: 0 }))
+    await act(async () => setPictureLook({ amount: 40 }))
+    await act(async () => root.unmount())
+    expect(seen).toEqual([true, false, true])
+  })
+
   it('without a host, lives in the page only', async () => {
     fakeHost.available = false
     const { savePicture, keptPicture, onKeptPicture } = await load()

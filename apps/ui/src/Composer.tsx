@@ -50,7 +50,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatPart, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
-import { useHeldSend } from './features/composer/held'
+import { useFilesFirst, useHeldSend } from './features/composer/held'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { showLimit, useLimitDisplay } from './features/usage/limitDisplay'
 import { PRODUCT_NAME } from './product'
@@ -59,6 +59,7 @@ import { matching, SlashMenu } from './SlashMenu'
 import { MentionMenu } from './MentionMenu'
 import { filesFor, readFiles, useFiles, useFilesCut } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
+import { usePromptCommands } from './features/prompts/prompts'
 import { logoFor, shortNameOf, tightest, useAgents } from './agents'
 import { toneOf } from './logo-tones'
 import {
@@ -82,6 +83,7 @@ import {
   takeDraft,
   useBullets,
   useCommands,
+  useWhileWorking,
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
@@ -91,17 +93,20 @@ import {
   CANT_FORK,
   composerNote,
   effortNote,
+  FILES_LOADING,
   goneFolderNote,
   leftOutNote,
   modelNote,
   unreadNote,
 } from './chat/composerNote'
+import { whileWorkingWords } from './chat/whileWorking'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { handToBox } from './features/answers/drafts'
 import { pathOf } from './features/answers/paths'
-import { boxes, useKeptDraft } from './features/drafts/kept'
+import { boxes, isForgotten, useKeptDraft } from './features/drafts/kept'
+import { firstRunUp } from './pages/focusReturn'
 import { host } from './host'
 import { joinPath } from './paths'
 import {
@@ -177,12 +182,15 @@ import {
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
+import { workUntil } from './chat/Until'
 import {
   NEEDS_FOLDER,
   runParallel,
   startsRuns,
   useParallelEnabled,
 } from './features/parallel/parallel'
+import { boxCameFrom, boxLeaves, enterHome } from './features/home/bar'
+import { FLIGHT_MS } from './features/home/flight'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -205,15 +213,6 @@ const saysSomething = (parts: readonly Part[]) =>
 /** Ends a goal with one full stop, unless the person already ended it themselves. */
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
-let sentFrom: { rect: DOMRect; at: number } | null = null
-// Taken out here, not in the box's effect: reassigned there, the React Compiler skips the
-// whole Composer (it then re-renders every menu and chip of the box on each keystroke).
-const takeSentFrom = () => {
-  const from = sentFrom
-  sentFrom = null
-  return from
-}
-
 /** The chats' messages whose files are still being read: the next one goes after them. */
 const reading = new Map<string, Promise<void>>()
 
@@ -226,6 +225,8 @@ export function Composer({
   chat: chatIn,
   info: infoIn,
   visible = true,
+  covered = false,
+  canSteer = false,
   draft: draftKey = '',
   autoFocus,
   onSent,
@@ -235,6 +236,10 @@ export function Composer({
   info?: ChatInfo | null
   /** Whether its page is the one that's up (a visited tab's stays mounted behind it). */
   visible?: boolean
+  /** Something stands over its page (the theme editor's example): nothing reaches it. */
+  covered?: boolean
+  /** Whether the chat's agent takes a message into its running turn (chat/Queued.tsx). */
+  canSteer?: boolean
   /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
   draft?: string
   autoFocus?: boolean
@@ -463,10 +468,12 @@ export function Composer({
     gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
+  const whileBusy = whileWorkingWords(useWhileWorking(), canSteer)
   const [dropping, setDropping] = useState(false)
   // A chat in its own checkout reads its files, commands and skills there.
   const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
+  const saved = usePromptCommands()
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
@@ -484,7 +491,9 @@ export function Composer({
   }
   const commands = slash
     ? matching(
-        slash.mid ? midCommands(!!chat, context) : commandsFor(listed, !!chat, context),
+        slash.mid
+          ? midCommands(!!chat, context, saved)
+          : commandsFor(listed, !!chat, context, saved),
         slash.typed,
       )
     : []
@@ -532,6 +541,13 @@ export function Composer({
     form,
     failed: serverFailed,
   })
+  const waitsForFiles = useFilesFirst({
+    key: boxKey,
+    field,
+    form,
+    say: (late) =>
+      setCommandNote((was) => (late ? FILES_LOADING : was === FILES_LOADING ? null : was)),
+  })
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,
@@ -544,17 +560,20 @@ export function Composer({
     place: () => placeFor(),
   })
 
+  // Opened from New chat, whose box stands elsewhere: this one starts where that one was, foot on
+  // foot, and goes to its place in the time the chat's title takes to its own (flight.ts). It is the
+  // same box, so it is never seen through on the way.
   useLayoutEffect(() => {
-    const from = takeSentFrom()
+    const from = boxCameFrom()
     const box = form.current
-    if (!chat || !from || !box || performance.now() - from.at > 800) return
+    if (!chat || !from || !box) return
+    if (reducedMotion()) return
+    const zoom = (box as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1
     const to = box.getBoundingClientRect()
-    const dx = from.rect.left - to.left
-    const dy = from.rect.top - to.top
-    if (reducedMotion() || Math.hypot(dx, dy) < 1) return
-    box.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
-      duration: 460,
-      easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
+    const [x, y] = [(from.left - to.left) / zoom, (from.bottom - to.bottom) / zoom]
+    box.animate([{ translate: `${x}px ${y}px` }, { translate: '0 0' }], {
+      duration: FLIGHT_MS,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
     })
   }, [])
 
@@ -582,7 +601,7 @@ export function Composer({
   }, [])
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
-  useKeptDraft(field, boxKey, parts, setParts)
+  useKeptDraft(field, boxKey, parts, setParts, attachments, shown)
 
   // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
   // they would be on the box. (The window refuses a drop nowhere taken, so it never opens
@@ -639,7 +658,7 @@ export function Composer({
     const all = attachments.current
     const box = field.current
     return () => {
-      if (box && partsOf(box).length) {
+      if (box && partsOf(box).length && !isForgotten(boxKey)) {
         boxes.set(boxKey, { box, files: new Map(all) })
         return
       }
@@ -671,14 +690,14 @@ export function Composer({
     }
     setMention(null)
     setMentionShut(null)
-    const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
+    const typing = /^\/([\p{L}\p{N}_:.-]*)$/u.exec(box.textContent ?? '')
     if (typing && !box.querySelector('.yl-inline')) {
       if (cwd !== null) askCommands(cwd)
       return setSlash((was) =>
         was?.typed === typing[1] && !was?.mid ? was : { typed: typing[1]!, active: 0 },
       )
     }
-    const mid = /(?:^|\s)\/([\w-]*)$/.exec(lineBefore(box) ?? '')
+    const mid = /(?:^|\s)\/([\p{L}\p{N}_-]*)$/u.exec(lineBefore(box) ?? '')
     if (!mid) {
       setSlashShut(null)
       return setSlash(null)
@@ -697,6 +716,11 @@ export function Composer({
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
+    // A saved prompt goes in where its name was typed, and waits there for you.
+    if (command.text !== undefined) {
+      replaceBefore((slash?.typed.length ?? 0) + 1, command.text)
+      return setSlash(null)
+    }
     if (slash?.mid) {
       const typed = slash.typed
       if (!lineBefore(box)?.endsWith(`/${typed}`)) return setSlash(null)
@@ -781,6 +805,8 @@ export function Composer({
       )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
+    } else if (name === 'until') {
+      if (chat) workUntil(chat.id, rest)
     } else if (name === 'model' && !rest.trim()) {
       // No model named: the picker, as the slash menu promises ("/model opens the model picker").
       setPicker({ fromKeys: true })
@@ -952,7 +978,7 @@ export function Composer({
 
   const focusField = () => {
     const box = field.current
-    if (!box || box.closest('[inert]')) return
+    if (!box || box.closest('[inert]') || firstRunUp(box.closest('.yl-page'))) return
     box.focus({ preventScroll: true })
     if (document.activeElement === box) caretAt(placeFor())
   }
@@ -1016,6 +1042,12 @@ export function Composer({
     // Read from the box itself: what a menu just put in there isn't drawn yet.
     const now = partsOf(box)
     const something = saysSomething(now)
+    // The files of a kept draft may still be on their way into the box: they go with it.
+    const again = () => {
+      steering.current = steer
+      form.current?.requestSubmit()
+    }
+    if (something && waitsForFiles(box, again)) return
     // One of Yolren's own commands: done here, and the box cleared.
     const words = now.every((part) => !('attachment' in part))
       ? now.map((part) => ('text' in part ? part.text : '')).join('')
@@ -1114,7 +1146,7 @@ export function Composer({
       if (goalText) keepGoal(id, goalText.slice(0, 280))
       if (chat) return
       extras.started(id)
-      if (from) sentFrom = { rect: from, at: performance.now() }
+      if (from) boxLeaves(from)
       onSent?.(id)
     }
     const message = outgoing(sending, files)
@@ -1262,6 +1294,7 @@ export function Composer({
     <form
       ref={form}
       className="yl-chat"
+      inert={covered}
       data-drop={dropping ? '' : undefined}
       data-docked={chat ? '' : undefined}
       data-status={statusOpen || undefined}
@@ -1485,8 +1518,13 @@ export function Composer({
               }
               if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
                 const box = e.currentTarget
-                const last =
-                  !box.textContent && !box.querySelector('.yl-inline') && lastSaid(chat?.id ?? null)
+                const empty = !box.textContent && !box.querySelector('.yl-inline')
+                // On New chat the chats are right over the box: the key goes to them.
+                if (empty && !chat && enterHome(box)) {
+                  e.preventDefault()
+                  return
+                }
+                const last = empty && lastSaid(chat?.id ?? null)
                 if (last) {
                   e.preventDefault()
                   document.execCommand('insertText', false, last)
@@ -1521,7 +1559,9 @@ export function Composer({
           <div className="yl-chat__placeholder" data-typed={!empty || undefined} aria-hidden>
             <span className="yl-chat__ask">
               {chat
-                ? 'Reply, or ask for more'
+                ? working
+                  ? whileBusy.ask
+                  : 'Reply, or ask for more'
                 : none
                   ? 'What’s next?'
                   : `What’s next for ${here.name}?`}
@@ -1579,7 +1619,7 @@ export function Composer({
               ref={modelButton}
               type="button"
               className="yl-chat__part yl-chat__part--model"
-              aria-label={`Model: ${inUse.name}`}
+              aria-label={`Model: ${inUse.name || 'none chosen'}`}
               aria-haspopup="dialog"
               aria-expanded={picker ? true : undefined}
               onClick={(e) => {
@@ -1587,7 +1627,8 @@ export function Composer({
                 setPicker((open) => (open ? null : { fromKeys }))
               }}
             >
-              <SwapText text={inUse.name} />
+              {/* A chat brought in may not say which model it had. */}
+              <SwapText text={inUse.name || 'Choose model'} />
               <ChevronIcon size={14} />
             </button>
             {/* Only for a model with levels to choose between (its own, keyed so another
@@ -1622,7 +1663,13 @@ export function Composer({
             <StopIcon />
           </button>
         ) : (
-          <button type="submit" className="yl-chat__send" aria-label="Send" disabled={!ready}>
+          <button
+            type="submit"
+            className="yl-chat__send"
+            aria-label="Send"
+            title={working ? whileBusy.send : undefined}
+            disabled={!ready}
+          >
             <SendIcon />
           </button>
         )}
@@ -1681,8 +1728,10 @@ export function Composer({
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
         anchor={projectChip}
+        // On New chat what is typed stays in sight; in a chat this row is not there.
+        over={chat ? undefined : form}
         label="Project"
-        width={264}
+        width={340}
         search="Search projects"
         twoLine
         choices={[
@@ -1690,12 +1739,14 @@ export function Composer({
             id: NO_FOLDER.id,
             label: NO_FOLDER.name,
             detail: NO_FOLDER.path,
+            path: true,
             icon: <NoFolderIcon />,
           },
           ...projects.map((one) => ({
             id: one.id,
             label: one.name,
             detail: one.path,
+            path: true,
             icon: <ProjectIcon id={one.icon} className={colorClass(one.color)} />,
           })),
         ]}

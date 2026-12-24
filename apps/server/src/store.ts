@@ -74,11 +74,13 @@ import type { WriteEvent } from './restore-scope.js'
 import { historyIndexKeys, HISTORY_STATE_EVENT_TYPES, type HistoryRows } from './history-tail.js'
 import { BackgroundCheckpoints } from './background-checkpoints.js'
 import { orderedTurnId } from './provider-history-order.js'
+import { saidLine } from './said-line.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
 import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
+import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
 import { SUBAGENT_LIMITS, SUBAGENT_RESTART_LIMIT_MS } from './subagent-limits.js'
 import { SubagentRunTable, subagentRunItem } from './subagent-runs.js'
 import { SupersededEvents, type SupersededCounts } from './superseded-events.js'
@@ -102,6 +104,7 @@ const ACCOUNT_RUNTIME_SETTING = 'provider-account-runtime'
 const FEEDBACK_LEDGER_SETTING = 'feedback-ledger'
 const MODEL_LISTS_SETTING = 'model-lists'
 const PHONE_ACCESS_SETTING = 'phone-access'
+const UNTIL_RUNS_SETTING = 'until-runs'
 const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 /** The model picker's hidden choice keys, as the desktop resolves them. */
 const HIDDEN_MODELS_SETTING = 'hidden-models'
@@ -109,12 +112,15 @@ const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
 /** Scheduled chats, as `ScheduleBook` serialized them. */
 const SCHEDULES_SETTING = 'schedules'
+/** The user's saved prompts, as `SavedPrompts` keeps them. */
+const SAVED_PROMPTS_SETTING = 'saved-prompts'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const SUBAGENT_RESTART_SETTING = 'subagent-continue-after-restart'
 const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
+const BACKGROUND_WORK_SETTING = 'background-work'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 /**
  * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
@@ -237,6 +243,8 @@ export type StoredSidebarThread = {
   continuedFrom?: string | undefined
   /** The model of the chat's shared setup, from `thread_settings`. */
   model?: string | undefined
+  /** What its agent said last, as one short line (said-line.ts). */
+  lastSaid?: string | undefined
   lastActiveAt: number
 }
 
@@ -516,7 +524,8 @@ CREATE TABLE IF NOT EXISTS threads (
   restore_context_pending INTEGER NOT NULL DEFAULT 0,
   restored_at             INTEGER,
   history_rewrite_after   INTEGER,
-  history_rewrite_through INTEGER
+  history_rewrite_through INTEGER,
+  last_said               TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sidebar_settings (
@@ -709,6 +718,8 @@ CREATE TABLE IF NOT EXISTS diff_decisions (
   PRIMARY KEY (thread_id, target_id)
 );
 
+${SEEN_CHANGES_TABLE}
+
 CREATE TABLE IF NOT EXISTS design_runs (
   thread_id TEXT PRIMARY KEY,
   payload   TEXT NOT NULL
@@ -824,6 +835,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'continued_changes', definition: 'TEXT' },
   { table: 'threads', column: 'handover_pending', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
+  // A chat from before it has none until its agent says something again.
+  { table: 'threads', column: 'last_said', definition: 'TEXT' },
   // The files a restore put back, which its Undo puts back in turn. Rows written
   // before it name none: their Undo puts back the whole folder, as they did.
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
@@ -884,6 +897,7 @@ type ThreadRow = {
   owner_thread_id: string | null
   continued_from: string | null
   continued_changes: string | null
+  last_said: string | null
 }
 type SidebarThreadRow = Pick<
   ThreadRow,
@@ -908,6 +922,7 @@ type SidebarThreadRow = Pick<
   | 'unread'
   | 'continued_from'
   | 'last_active_at'
+  | 'last_said'
 > & { settings_model: string | null }
 type InactiveThreadCandidateRow = Pick<ThreadRow, 'id' | 'unread'>
 type ThreadIdRow = Pick<ThreadRow, 'id'>
@@ -1118,6 +1133,8 @@ export class Store {
   #listProjectThreads: StatementSync
   #listThreads: StatementSync
   #listSidebarThreads: StatementSync
+  #updateLastSaid: StatementSync
+  #lastCompletedItems: StatementSync
   #findThread: StatementSync
   #movedProviderThreadIds: StatementSync
   #threadHistory: StatementSync
@@ -1201,6 +1218,7 @@ export class Store {
   #ephemeralThreads = new Set<string>()
   /** Sub-agent runs: what each chat started, and where its result stands. */
   readonly subagents: SubagentRunTable
+  readonly seenChanges: SeenChangeTable
   /** Groups of runs: one prompt given to several chats at once (run-groups.ts). */
   readonly runGroups: RunGroupTable
   /** What deleted chats left behind, removed in bounded batches. */
@@ -1543,6 +1561,7 @@ export class Store {
     )
     this.#migrate()
     this.subagents = new SubagentRunTable(this.#db)
+    this.seenChanges = new SeenChangeTable(this.#db)
     this.runGroups = new RunGroupTable(this.#db)
     let warned = false
     for (const statement of [
@@ -1588,11 +1607,26 @@ export class Store {
     this.#listThreads = this.#db.prepare(
       `SELECT * FROM threads WHERE ephemeral = 0 ORDER BY created_at DESC`,
     )
+    this.#updateLastSaid = this.#db.prepare(
+      `UPDATE threads SET last_said = ?1 WHERE id = ?2 AND last_said IS NOT ?1`,
+    )
+    // The last rows of one chat; the inner read is bounded, whatever they hold.
+    this.#lastCompletedItems = this.#db.prepare(
+      `SELECT payload FROM (
+         SELECT seq, payload FROM events WHERE thread_id = ? ORDER BY seq DESC LIMIT 200
+       ) AS latest
+       WHERE json_extract(payload, '$.type') = 'item.completed'
+         AND NOT EXISTS (
+           SELECT 1 FROM provider_history_events AS provider
+           WHERE provider.event_seq = latest.seq AND provider.active = 0
+         )
+       ORDER BY seq DESC`,
+    )
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
               t.pinned, t.created_at, t.closed_at,
               t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
-              t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at,
+              t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at, t.last_said,
               s.model AS settings_model
        FROM threads t LEFT JOIN thread_settings s ON s.thread_id = t.id
        WHERE t.ephemeral = 0 ORDER BY t.created_at DESC`,
@@ -2897,6 +2931,7 @@ export class Store {
     this.#db
       .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
       .run(revision, threadId)
+    if (merge.changed) this.#rebuildLastSaid(threadId)
   }
 
   /** Gives an imported row what its provider saved since, in the place it has. */
@@ -3438,6 +3473,23 @@ export class Store {
     this.#writeAppSetting.run(PHONE_ACCESS_SETTING, value)
   }
 
+  /** The chats that work until a command passes, for the next start to say that they ended. */
+  untilRuns(): Array<{ threadId: string; command: string }> {
+    const value = sqliteRow<StringValueRow>(this.#readAppSetting, UNTIL_RUNS_SETTING)?.value
+    if (!value) return []
+    try {
+      return z
+        .array(z.object({ threadId: z.string(), command: z.string() }))
+        .parse(JSON.parse(value))
+    } catch {
+      return []
+    }
+  }
+
+  setUntilRuns(runs: ReadonlyArray<{ threadId: string; command: string }>): void {
+    this.#writeAppSetting.run(UNTIL_RUNS_SETTING, JSON.stringify(runs))
+  }
+
   /** Persisted simulator hub and agent control toggles. */
   simulatorSettings(): string | undefined {
     return sqliteRow<StringValueRow>(this.#readAppSetting, SIMULATOR_SETTINGS_SETTING)?.value
@@ -3557,6 +3609,23 @@ export class Store {
 
   setSchedulesSnapshot(value: string): void {
     this.#writeAppSetting.run(SCHEDULES_SETTING, value)
+  }
+
+  /** What chats go on with outside their turns, and what was lost, as `BackgroundLedger` serialized it. */
+  backgroundWorkSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, BACKGROUND_WORK_SETTING)?.value
+  }
+
+  setBackgroundWorkSnapshot(value: string): void {
+    this.#writeAppSetting.run(BACKGROUND_WORK_SETTING, value)
+  }
+
+  savedPrompts(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, SAVED_PROMPTS_SETTING)?.value
+  }
+
+  setSavedPrompts(value: string): void {
+    this.#writeAppSetting.run(SAVED_PROMPTS_SETTING, value)
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
@@ -4698,6 +4767,9 @@ export class Store {
           const parent = this.thread(run.parentThreadId)
           const last = (run.threadId && this.#lastEventAt(run.threadId)) || run.createdAt
           return (
+            // The user's check of a turn is asked for again with a press; its task, the turn's
+            // whole diff, is kept nowhere.
+            !run.check &&
             parent !== undefined &&
             parent.closedAt === undefined &&
             (run.restarts ?? 0) < SUBAGENT_LIMITS.restarts &&
@@ -4802,6 +4874,7 @@ export class Store {
       const seq = this.#insertEventRow(threadId, at, serializedEvent)
       this.#indexHistory(seq, threadId, at, event)
       if (searchEntry) this.#indexSearchEntry(seq, threadId, at, searchEntry)
+      this.#noteSaid(threadId, event)
       if (usageEvent) this.#indexUsageEvent(seq, threadId, at, serializedEvent, true)
       if (inboxEvent) this.#indexInboxEvent(seq, threadId, event, serializedEvent)
       if (userSubmissionId) this.#indexUserSubmission(seq, threadId, userSubmissionId)
@@ -4895,6 +4968,7 @@ export class Store {
     }
     this.#indexHistory(seq, threadId, at, event)
     if (!this.#ephemeralThreads.has(threadId)) this.#indexEvent(seq, threadId, at, event)
+    this.#noteSaid(threadId, event)
     if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload, true)
     if (affectsInboxProjection(event)) this.#indexInboxEvent(seq, threadId, event, payload)
     const userSubmissionId = userSubmissionItemId(event)
@@ -4906,6 +4980,33 @@ export class Store {
     this.#superseded.added(seq, threadId, event)
     if (event.type === 'turn.started') this.#dropPassedRestoreUndo.run(threadId, seq)
     return seq
+  }
+
+  /** Keeps what an agent said last with its chat, once per whole message and never per delta. */
+  #noteSaid(threadId: string, event: DomainEvent): void {
+    if (this.#ephemeralThreads.has(threadId)) return
+    const said = agentSaid(event)
+    if (said !== undefined) this.#setLastSaid(threadId, said)
+  }
+
+  #setLastSaid(threadId: string, said: string | undefined): void {
+    this.#updateLastSaid.run(said ?? null, threadId)
+    this.#updateSidebarThread(threadId, (thread) => {
+      if (thread.lastSaid === said) return thread
+      const { lastSaid: _lastSaid, ...rest } = thread
+      return said === undefined ? rest : { ...rest, lastSaid: said }
+    })
+  }
+
+  /** After events were taken out or put in: read again from the chat's last ones, a few at most. */
+  #rebuildLastSaid(threadId: string): void {
+    if (this.#ephemeralThreads.has(threadId)) return
+    for (const row of sqliteRows<{ payload: string }>(this.#lastCompletedItems, threadId)) {
+      const event = parseDomainEvent(row.payload, `last message of thread ${threadId}`)
+      const said = event ? agentSaid(event) : undefined
+      if (said !== undefined) return this.#setLastSaid(threadId, said)
+    }
+    this.#setLastSaid(threadId, undefined)
   }
 
   /**
@@ -6393,6 +6494,7 @@ export class Store {
     // Terminal rows are compact tombstones. Rebuild this one thread so a
     // removed terminal event exposes the retained start again.
     this.#rebuildThreadRecoveryState(threadId)
+    this.#rebuildLastSaid(threadId)
   }
 
   threadNeedsRestoreContext(threadId: string): boolean {
@@ -6728,6 +6830,7 @@ export class Store {
         if (parsed === undefined) continue
         this.#indexHistory(event.seq, event.thread_id, event.at, parsed)
         this.#indexEvent(event.seq, event.thread_id, event.at, parsed)
+        this.#noteSaid(event.thread_id, parsed)
         if (parsed.type === 'usage.updated') {
           this.#indexUsageEvent(event.seq, event.thread_id, event.at, event.payload)
         }
@@ -6844,6 +6947,15 @@ const LONG_STEP = new RegExp(
   `^\\{"type":"(item\\.(?:started|completed))","item":\\{"id":${JSON_TEXT},"turnId":${JSON_TEXT}`,
 )
 const LONG_DIFF = new RegExp(`^\\{"type":"diff\\.updated","turnId":${JSON_TEXT}`)
+
+/** An agent's whole message as one short line; nothing for any other event. */
+function agentSaid(event: DomainEvent): string | undefined {
+  if (event.type !== 'item.completed') return undefined
+  const { item } = event
+  return item.type === 'message' && item.role === 'assistant' && item.text
+    ? saidLine(item.text)
+    : undefined
+}
 
 function boundedSearchText(text: string): string {
   if (text.length <= SEARCH_OUTPUT_HEAD_CHARACTERS + SEARCH_OUTPUT_TAIL_CHARACTERS) return text
@@ -7582,6 +7694,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     unread: row.unread === 1,
     ...(row.continued_from === null ? {} : { continuedFrom: row.continued_from }),
     ...(row.settings_model ? { model: row.settings_model } : {}),
+    ...(row.last_said ? { lastSaid: row.last_said } : {}),
     lastActiveAt: Number(row.last_active_at),
   }
 }

@@ -81,13 +81,13 @@
 }
 
 .f-commit-btn[data-ink] {
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .f-commit-btn[data-ink]:hover:not(:disabled) {
-  background: var(--yl-ink-hover);
-  color: var(--yl-on-ink);
+  background: var(--th-action-hover, var(--yl-ink-hover));
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .f-commit-btn:disabled {
@@ -281,9 +281,9 @@
 /* Where the branch's open pull request stands, under its row: its checks (which one failed),
    its review, and Fix CI at the end, which asks the chat's agent to fix the failure. The
    marks and the review's word are the Pull requests list's own (yl-pr__check, yl-pr__word,
-   used as they are): asked-for changes in its amber, a failed check its ink mark (the mark's
-   own rule keeps it ink there too), the rest quiet. The
-   mark sits under the branch's, its words where the branch's name starts. */
+   used as they are): asked-for changes in its amber, a failed and a passed check's mark in the
+   colours that list gives them by `data-checks`, the rest quiet. The mark sits under the
+   branch's, its words where the branch's name starts. */
 .f-commit-status {
   display: flex;
   align-items: center;

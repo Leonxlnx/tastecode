@@ -106,9 +106,10 @@ it('reads as your message, one line for the work and the answer, however its tur
   await history([asked, said('On it.'), ...edits(3000), saved('stopped')])
   expect(column().querySelectorAll('.yl-tl')).toHaveLength(0)
   expect(column().querySelector('.yl-work')!.textContent).toBe('Stopped after 1m 0s')
-  expect(column().textContent).toBe('Rename itStopped after 1m 0sOn it.')
+  // What it said to your message first stays right under it.
+  expect(column().textContent).toBe('Rename itOn it.Stopped after 1m 0s')
   await history([asked, ...edits(3), said('Half.'), saved('failed', { error: 'No more credit.' })])
-  expect(column().querySelector('.yl-work')!.textContent).toBe('Worked for 1m 0s')
+  expect(column().querySelector('.yl-work')!.textContent).toBe('Worked for 1m 0s · 3 steps')
   // Why it failed keeps its own row.
   const failed = column().querySelector<HTMLElement>('.yl-turn')!
   expect(failed.textContent).toContain('No more credit.')
@@ -116,16 +117,29 @@ it('reads as your message, one line for the work and the answer, however its tur
 })
 
 it('shows all of a turn with no times and no steps', async () => {
-  const thought = { id: 'th1', kind: 'thinking', text: 'Hm' } as ChatItem
+  const thought = (id: string, more: object) => ({ id, kind: 'thinking', ...more }) as ChatItem
   await history([
     asked,
+    said('On it.'),
+    thought('th1', { text: 'Hm' }),
     said('First, the important warning.'),
-    thought,
+    thought('th2', {}),
     said('Done.'),
     saved('done', { ms: 0 }),
   ])
-  expect(column().textContent).toBe('Rename itFirst, the important warning.Done.')
+  // What it thought opens from its own row; a thought without words draws none.
+  expect(column().textContent).toBe('Rename itOn it.ThoughtFirst, the important warning.Done.')
   expect(column().querySelector('.yl-work')).toBeNull()
+  // What it thought before its first words stays over them.
+  await history([
+    asked,
+    thought('th3', { text: 'Hm' }),
+    said('On it.'),
+    thought('th4', { text: 'So' }),
+    said('Done.'),
+    saved('done', { ms: 0 }),
+  ])
+  expect(column().textContent).toBe('Rename itThoughtOn it.ThoughtDone.')
 })
 
 it('opens the work at its line, not at its end thousands of steps down', async () => {

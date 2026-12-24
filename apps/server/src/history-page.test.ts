@@ -13,7 +13,7 @@ import {
   encodeHistoryCursor,
 } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { readHistoryPage } from './history-tail.js'
+import { readHistoryItem, readHistoryPage } from './history-tail.js'
 import { Store } from './store.js'
 
 type Entry = { seq: number; event: DomainEvent }
@@ -149,6 +149,46 @@ describe('history pages', () => {
     const older = await read(store, { before: newest.page.olderCursor })
     expect(pageItemIds(older.events)).toEqual(['prompt-0', 'reply-0'])
     expect(older.page.olderCursor).toBeNull()
+  })
+
+  it('does not join the pages between a turn and a check of it that ended later', async () => {
+    const check = (state: 'running' | 'completed'): DomainEvent => ({
+      type: 'item.completed',
+      item: {
+        id: 'check',
+        turnId: 'turn-1',
+        type: 'tool_call',
+        status: 'completed',
+        createdAt: 0,
+        subagent: { id: 'a1', state, check: true },
+      },
+    })
+    const store = storeWith([
+      ...turn(1),
+      ...turn(2),
+      // It runs on while the next turn begins and ends.
+      check('running'),
+      ...turn(3),
+      check('completed'),
+      ...turn(4),
+    ])
+    const pages: string[][] = []
+    let before: string | null = null
+    do {
+      const page = await read(store, { before, turnLimit: 1 })
+      pages.push(pageItemIds(page.events))
+      before = page.page.olderCursor
+    } while (before !== null)
+    expect(pages).toEqual([
+      ['prompt-4', 'reply-4'],
+      ['prompt-3', 'reply-3', 'check'],
+      ['prompt-2', 'reply-2', 'check'],
+      ['prompt-1', 'reply-1'],
+    ])
+    // Asked for by itself, it is as it ended.
+    await expect(readHistoryItem(store, 'thread', 'check')).resolves.toMatchObject({
+      subagent: { state: 'completed' },
+    })
   })
 
   it('carries unanswered requests and the latest usage into the newest page only', async () => {

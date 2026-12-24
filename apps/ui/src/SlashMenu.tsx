@@ -27,14 +27,25 @@ export function matching(commands: ChatCommand[], typed: string): ChatCommand[] 
     if (name.startsWith(query)) starts.push(command)
     else if (name.split(/[-:_]/).some((word) => word.startsWith(query))) words.push(command)
     else if (name.includes(query)) inside.push(command)
-    else if (query.length > 1 && command.description.toLowerCase().includes(query))
+    // Not a saved prompt by a word of its text: Enter would put it in for a path like "/api".
+    else if (
+      query.length > 1 &&
+      command.text === undefined &&
+      command.description.toLowerCase().includes(query)
+    )
       about.push(command)
   }
   return [...starts, ...words, ...inside, ...about].slice(0, SHOWN)
 }
 
 const whose = (command: ChatCommand) =>
-  OWN.some((own) => own === command) ? PRODUCT_NAME : command.own ? 'Yours' : 'Claude Code'
+  command.text !== undefined
+    ? 'Saved prompt'
+    : OWN.some((own) => own === command)
+      ? PRODUCT_NAME
+      : command.own
+        ? 'Yours'
+        : 'Claude Code'
 
 /** What the sheet lists, when it isn't the slash commands: the skills under `$` and the MCP
     servers under `@` (ResourceMenu.tsx), each row named with its marker. */
@@ -54,7 +65,8 @@ const SLASH: MenuKind = {
   marker: '/',
   label: 'Commands',
   none: 'No command by that name',
-  does: (command) => (command.hint ? 'Puts it in the box' : 'Runs it'),
+  does: (command) =>
+    command.hint || command.text !== undefined ? 'Puts it in the box' : 'Runs it',
   whose,
 }
 
@@ -176,7 +188,8 @@ export function SlashMenu({
             ) : (
               shown.commands.map((command, at) => (
                 <div
-                  key={command.name}
+                  // A saved prompt may be called as a command is.
+                  key={command.text === undefined ? command.name : `saved ${command.name}`}
                   data-at={at}
                   className={`yl-dd__item yl-slash__item${kind.off?.(command) ? ' f-composer-off' : ''}`}
                   role="option"

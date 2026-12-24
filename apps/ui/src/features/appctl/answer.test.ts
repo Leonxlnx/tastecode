@@ -20,8 +20,11 @@ afterEach(() => {
 })
 
 describe('the window answers app commands', () => {
-  it('reads the four settings with their allowed values and nothing of a chat', () => {
-    const result = answer({ commandId: id, threadId: 't', action: 'read' }, { chatShown: true })
+  it('reads the four settings with their allowed values and nothing of a chat', async () => {
+    const result = await answer(
+      { commandId: id, threadId: 't', action: 'read' },
+      { chatShown: true },
+    )
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.state?.settings.map((one) => one.key)).toEqual([
@@ -34,8 +37,8 @@ describe('the window answers app commands', () => {
     expect(['chat', 'settings', 'waiting']).toContain(result.state?.page)
   })
 
-  it('changes a setting and says its value before, which Undo puts back', () => {
-    const result = answer(
+  it('changes a setting and says its value before, which Undo puts back', async () => {
+    const result = await answer(
       { commandId: id, threadId: 't', action: 'change', change: { key: 'theme', value: 'dark' } },
       { chatShown: true },
     )
@@ -48,8 +51,8 @@ describe('the window answers app commands', () => {
     expect(themeChoice()).toBe('system')
   })
 
-  it('reads notifications and what sending does, but never changes them', () => {
-    const read = answer({ commandId: id, threadId: 't', action: 'read' }, { chatShown: true })
+  it('reads notifications and what sending does, but never changes them', async () => {
+    const read = await answer({ commandId: id, threadId: 't', action: 'read' }, { chatShown: true })
     if (!read.ok) throw new Error('read failed')
     expect(read.state?.settings.filter((one) => !one.changeable).map((one) => one.key)).toEqual([
       'notifications',
@@ -60,7 +63,7 @@ describe('the window answers app commands', () => {
       { key: 'whileWorking', value: 'now' },
     ])
       expect(
-        runAppCommand(
+        await runAppCommand(
           { commandId: id, threadId: 't', action: 'change', change },
           { chatShown: true },
         ),
@@ -76,7 +79,7 @@ describe('the window answers app commands', () => {
     expect(undoAppSetting('computerUse', true)).toBe(false)
   })
 
-  it('refuses a command outside the closed list before the page hears it', () => {
+  it('refuses a command outside the closed list before the page hears it', async () => {
     let heard = 0
     stop = answerAppCommands(() => {
       heard += 1
@@ -92,7 +95,7 @@ describe('the window answers app commands', () => {
       'update',
     ])
       expect(
-        runAppCommand(
+        await runAppCommand(
           { commandId: id, threadId: 't', action: 'change', change: { key, value: 'x' } },
           { chatShown: true },
         ),
@@ -100,14 +103,53 @@ describe('the window answers app commands', () => {
     expect(heard).toBe(0)
   })
 
-  it('says it can answer only once a page answers', () => {
+  it('says it can answer only once a page answers', async () => {
     expect(appCommandsAnswered()).toBe(false)
     expect(clientCapabilities()).not.toHaveProperty('appTools')
     expect(
-      runAppCommand({ commandId: id, threadId: 't', action: 'read' }, { chatShown: true }),
+      await runAppCommand({ commandId: id, threadId: 't', action: 'read' }, { chatShown: true }),
     ).toMatchObject({ ok: false })
     stop = startAppAnswers()
     expect(clientCapabilities()).toMatchObject({ appTools: true })
+  })
+})
+
+describe('the step of a theme', () => {
+  const chosen = { follow: 'system', dark: 'syntax', light: 'syntax' }
+  const step = (tool: string, args: object, answer: string) =>
+    toolRow(
+      'r1',
+      {
+        id: 'i1',
+        type: 'tool_call',
+        status: 'completed',
+        text: `mcp__tastecode__${tool}\n${JSON.stringify(args)}\n${answer}`,
+      } as never,
+      '',
+    )
+
+  it('says what the agent did, in words', () => {
+    expect(step('theme_list', {}, '{}')).toMatchObject({ title: 'Read the themes' })
+    expect(step('theme_write', { theme: { name: 'Tokyo rain' } }, '{}')).toMatchObject({
+      title: 'Wrote a theme',
+      detail: 'Tokyo rain',
+    })
+    expect(step('theme_use', { id: 'tokyo-rain' }, '{}')).toMatchObject({
+      title: 'Changed the theme',
+      detail: 'tokyo-rain',
+    })
+  })
+
+  it('offers Undo with everything chosen before', () => {
+    const row = step('theme_use', { id: 'tokyo-rain' }, JSON.stringify({ before: chosen }))
+    expect(row).toMatchObject({ undo: { key: 'themes', value: JSON.stringify(chosen) } })
+  })
+
+  it('lets a change of a setting put back no theme', () => {
+    const row = step('app_change', { key: 'theme' }, JSON.stringify({ before: chosen }))
+    expect(row).not.toHaveProperty('undo')
+    expect(undoAppSetting('themes', '{"follow":"system"}')).toBe(false)
+    expect(undoAppSetting('themes', 'dark')).toBe(false)
   })
 })
 

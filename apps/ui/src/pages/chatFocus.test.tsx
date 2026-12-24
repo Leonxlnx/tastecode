@@ -30,6 +30,23 @@ const chat = (id: string): ChatSummary => ({
   unread: false,
 })
 
+it('leaves the focus with the first start’s sheet while that is up', async () => {
+  vi.spyOn(store, 'useChats').mockReturnValue([chat('First')])
+  vi.spyOn(store, 'useSummary').mockReturnValue(chat('First'))
+  const sheet = document.createElement('dialog')
+  sheet.className = 'f-onboard'
+  sheet.setAttribute('open', '')
+  document.body.append(sheet)
+  try {
+    render(<NewDesign />)
+    fireEvent.click(screen.getByText('First'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'Message' }))
+  } finally {
+    sheet.remove()
+  }
+})
+
 it('focuses an opened chat after restoring its draft and when returning to its tab', async () => {
   const chats = [chat('First'), chat('Second')]
   vi.spyOn(store, 'useChats').mockReturnValue(chats)

@@ -34,6 +34,7 @@ import {
   UsageSchema,
 } from './domain.js'
 import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
+import { SavedPromptSchema } from './saved-prompts.js'
 import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
   CheckoutPullRequestResultSchema,
@@ -68,6 +69,7 @@ import {
   SimulatorSessionSchema,
   SimulatorStateSchema,
 } from './simulator.js'
+import { themeChannels, themeMethods } from './themes.js'
 
 /**
  * The wire protocol between the desktop renderer, web client, and local core
@@ -753,6 +755,21 @@ export const SessionDiffSchema = z.object({
 })
 export type SessionDiff = z.infer<typeof SessionDiffSchema>
 
+/**
+ * What the user has looked at of one changed file of a chat (paths from the checkout's top,
+ * `/` between folders). `id` names the file's content now: git's blob id of its bytes, or a
+ * word of its own where there are none to name.
+ */
+export const SeenChangeSchema = z.object({
+  path: z.string().min(1),
+  id: z.string().min(1),
+  /** `again`: looked at, and changed since. */
+  state: z.enum(['new', 'seen', 'again']),
+  /** `thread.changesSince` can say what is new since it was looked at. */
+  since: z.boolean().optional(),
+})
+export type SeenChange = z.infer<typeof SeenChangeSchema>
+
 export const UsageHistoryRangeSchema = z.enum(['7d', '30d', '90d', '365d', 'all'])
 export type UsageHistoryRange = z.infer<typeof UsageHistoryRangeSchema>
 
@@ -1192,6 +1209,12 @@ export type FeedbackSubmitResult = z.infer<typeof FeedbackSubmitResultSchema>
 export const PASSED_ON_PREFIX = 'local:passed-on:'
 
 /**
+ * How that id starts for a prompt the app sends by itself while a chat works until a command
+ * passes. It holds what the command printed, so nothing in it is a wish of the user's either.
+ */
+export const UNTIL_PROMPT_PREFIX = 'until-'
+
+/**
  * How the `clientSubmissionId` of a message starts that answers a form an agent drew in the
  * chat: `Label: answer` lines, whose labels are the agent's words and whose answers the user's.
  */
@@ -1202,6 +1225,28 @@ export const EDITOR_PLACE_END = ' (selected in the editor), currently:'
 
 /** What stands before the files a message lists at its end, with the text of those pasted in. */
 export const ATTACHED_FILES_HEADING = '\n\nAttached files:\n'
+
+/** How often a chat's agent is sent back to work, when the user does not say. */
+export const UNTIL_ROUNDS = 5
+/** The most the user can ask for. */
+export const UNTIL_MAX_ROUNDS = 20
+
+/** A chat that works until a command passes (`thread.setUntil`), as it stands. */
+export const ThreadUntilSchema = z.object({
+  command: z.string().min(1).max(2_000),
+  /** How often the agent is sent back to work at most, and how often it was. */
+  rounds: z.number().int().min(1).max(UNTIL_MAX_ROUNDS),
+  round: z.number().int().nonnegative(),
+  /**
+   * `working`: the command runs once the agent has finished and nothing waits. `checking`: it
+   * runs now. `paused`: a turn was stopped, failed or only planned; it goes on after the next
+   * one that ends well.
+   */
+  phase: z.enum(['working', 'checking', 'paused']),
+  /** Since when it stands so. */
+  since: z.number(),
+})
+export type ThreadUntil = z.infer<typeof ThreadUntilSchema>
 
 /** A sub-agent TasteCode started, and the parent's transcript row that shows it. */
 export const ThreadSubagentSchema = z.object({
@@ -1228,6 +1273,35 @@ export const ComposerDefaultsSchema = z.object({
   approval: ApprovalModeSchema,
 })
 export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
+
+/**
+ * What a chat's agent goes on with outside its turn: helpers (sub-agents) and background
+ * commands (a shell command, a monitor). Said while a turn runs too, so a client already knows
+ * of it when the turn ends.
+ */
+export const ThreadBackgroundSchema = z.object({
+  agents: z.number().int().nonnegative(),
+  commands: z.number().int().nonnegative(),
+  /** When the oldest of them started, as far as the server heard. */
+  since: z.number(),
+  /**
+   * When the newest command started; absent without one. Nothing says which command is a local
+   * server that never ends, so a client lets only a young one hold back a restart or sleep.
+   */
+  newestCommandAt: z.number().optional(),
+})
+export type ThreadBackground = z.infer<typeof ThreadBackgroundSchema>
+
+/**
+ * Background work of a chat that ended unfinished with its agent's process or the app, and that
+ * the agent has not heard of yet: it is told with the chat's next prompt.
+ */
+export const LostBackgroundSchema = z.object({
+  count: z.number().int().positive(),
+  /** What the first of them were, in the agent's words, shortened. */
+  names: z.array(z.string().max(200)).max(5),
+})
+export type LostBackground = z.infer<typeof LostBackgroundSchema>
 
 /** One chat in `projects.list`, as listed inside its project. */
 export const ProjectSessionSchema = z.object({
@@ -1263,6 +1337,15 @@ export const ProjectSessionSchema = z.object({
    * another turn ends. Absent from servers that predate it.
    */
   stopped: z.boolean().optional(),
+  /** Work its agent goes on with outside its turn. Absent: none. */
+  background: ThreadBackgroundSchema.optional(),
+  /** Background work that was lost and that its agent has not heard of. Absent: none. */
+  lostBackground: LostBackgroundSchema.optional(),
+  /**
+   * The other listed chats that change files in the same checkout as this one right now: the
+   * turns of all of them run, and each has changed a file. Absent: none.
+   */
+  writingBeside: z.array(z.string().min(1)).optional(),
   /** Absent until the server supports the inbox lifecycle. */
   lifecycle: ThreadLifecycleSchema.optional(),
   closedAt: z.number().optional(),
@@ -1286,6 +1369,12 @@ export const ProjectSessionSchema = z.object({
    * recency. Absent from servers that predate it.
    */
   lastActiveAt: z.number().optional(),
+  /**
+   * What the chat's agent said last, as one short line of plain text, so a
+   * list can say it without reading the chat. Absent until the agent has
+   * finished a message, and from servers that predate it.
+   */
+  lastSaid: z.string().max(200).optional(),
 })
 export type ProjectSession = z.infer<typeof ProjectSessionSchema>
 
@@ -2492,6 +2581,53 @@ export const methods = {
       omitted: z.number().int().positive().optional(),
     }),
   },
+  /** What a chat works towards, or null when it is on its own. */
+  'thread.until': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({ until: ThreadUntilSchema.nullable() }),
+  },
+  /**
+   * Works until a command passes: whenever the chat's agent has finished and nothing waits,
+   * the command runs in the chat's folder, and while it fails its output goes to the agent as
+   * the next prompt, `rounds` times at most. Takes the place of the one the chat had. It
+   * uses the user's plan with nobody there, so only the app's own window may ask for it.
+   */
+  'thread.setUntil': {
+    params: z.object({
+      threadId: z.string().min(1),
+      command: z.string().trim().min(1).max(2_000),
+      rounds: z.number().int().min(1).max(UNTIL_MAX_ROUNDS).optional(),
+    }),
+    result: z.object({ until: ThreadUntilSchema }),
+  },
+  /** Ends it, and the command with it; the agent's turn goes on. */
+  'thread.stopUntil': {
+    params: z.object({ threadId: z.string().min(1) }),
+    result: z.object({}),
+  },
+  /**
+   * Has another agent look over what one finished turn changed: a sub-agent held to reading,
+   * with the turn's request, answer and changes as its task. Its row carries `subagent.check`
+   * and the checked turn's id, and changes as any sub-agent's does; `subagent.changedFiles`
+   * names what it changed all the same. It uses the user's plan, so only the app's own window
+   * may ask for it.
+   */
+  'thread.checkTurn': {
+    params: z.object({
+      threadId: z.string().min(1),
+      turnId: z.string().min(1),
+      provider: ProviderIdSchema,
+      agent: z.string().min(1).optional(),
+      model: z.string().min(1).optional(),
+      effort: z.string().min(1).optional(),
+    }),
+    result: z.object({ itemId: z.string().min(1) }),
+  },
+  /** Stops a running check; one that has ended is left as it is. */
+  'thread.stopCheck': {
+    params: z.object({ threadId: z.string().min(1), itemId: z.string().min(1) }),
+    result: z.object({}),
+  },
   'thread.diff': {
     params: z.object({ threadId: z.string() }),
     result: SessionDiffSchema,
@@ -2537,6 +2673,32 @@ export const methods = {
   'thread.undoReview': {
     params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({ diff: SessionDiffSchema }),
+  },
+  /** What the user has looked at of these changed files, in the chat's checkout as it is now. */
+  'thread.seenChanges': {
+    params: z.object({ threadId: z.string(), paths: z.array(z.string().min(1)).max(5000) }),
+    result: z.object({ files: z.array(SeenChangeSchema) }),
+  },
+  /**
+   * Notes what the user looked at (`seen`: the content by the id it was shown with; one that
+   * changed since stays as it was), or that a file is new to them again (`unseen`). With the
+   * `undo` a mark answered, what that mark replaced is put back instead; where it isn't kept any
+   * more (it is for a short time), `unseen` counts.
+   */
+  'thread.markChanges': {
+    params: z.object({
+      threadId: z.string(),
+      seen: z.array(z.object({ path: z.string().min(1), id: z.string().min(1) })).max(5000),
+      unseen: z.array(z.string().min(1)).max(5000),
+      undo: z.string().min(1).optional(),
+    }),
+    /** The named files as they stand now; `undo` takes the mark back. */
+    result: z.object({ files: z.array(SeenChangeSchema), undo: z.string().optional() }),
+  },
+  /** What is new in one file since it was looked at, as hunks; null when that can't be told. */
+  'thread.changesSince': {
+    params: z.object({ threadId: z.string(), path: z.string().min(1) }),
+    result: z.object({ patch: z.string().nullable() }),
   },
   /** Persistent token totals, with money only when the provider reports it. */
   'usage.summary': {
@@ -3169,6 +3331,20 @@ export const methods = {
     }),
     result: SimulatorStateSchema,
   },
+  /** The texts the user keeps under a name for the message box, for every provider. */
+  'savedPrompts.list': {
+    params: z.object({}),
+    result: z.object({ prompts: z.array(SavedPromptSchema) }),
+  },
+  /** Keep a new prompt, or change the one `id` names. */
+  'savedPrompts.save': {
+    params: SavedPromptSchema.partial({ id: true }),
+    result: SavedPromptSchema,
+  },
+  'savedPrompts.remove': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({}),
+  },
   /** Every scheduled chat, of every project, with its next and last run. */
   'schedules.list': {
     params: z.object({}),
@@ -3227,6 +3403,7 @@ export const methods = {
     params: z.object({ id: z.string().min(1).max(64), renew: z.boolean().optional() }),
     result: z.object({ url: z.string().min(1) }),
   },
+  ...themeMethods,
 } as const
 
 export type MethodName = keyof typeof methods
@@ -3372,6 +3549,11 @@ export const channels = {
      */
     held: z.boolean().optional(),
   }),
+  /** What a chat works towards changed (`thread.setUntil`); null once it has ended. */
+  'thread.untilChanged': z.object({
+    threadId: z.string(),
+    until: ThreadUntilSchema.nullable(),
+  }),
   /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
   'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
   /**
@@ -3426,8 +3608,11 @@ export const channels = {
   'simulator.changed': SimulatorStateSchema,
   /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
   'simulator.opened': SimulatorOpenedEventSchema,
+  /** A saved prompt was made, changed or removed: the whole list again. */
+  'savedPrompts.changed': z.object({ prompts: z.array(SavedPromptSchema) }),
   /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
   'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
+  ...themeChannels,
 } as const
 
 export type ChannelName = keyof typeof channels

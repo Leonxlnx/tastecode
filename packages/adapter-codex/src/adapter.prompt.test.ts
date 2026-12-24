@@ -210,6 +210,33 @@ describe('Codex live reasoning', () => {
   })
 })
 
+describe('Codex finished reasoning', () => {
+  it('says how long it thought, by its own start and end', async () => {
+    const { adapter, rpc } = promptAdapter()
+    const ended: unknown[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'item.completed') ended.push(event.item)
+    })
+    const ids = { threadId: 'thread-1', turnId: 'turn-1' }
+    try {
+      await adapter.start()
+      await adapter.startThread('C:\\repo')
+      const item = { type: 'reasoning', id: 'reasoning-1', summary: [], content: [] }
+      rpc.emitNotification('item/started', { ...ids, item, startedAtMs: 1_000 })
+      rpc.emitNotification('item/completed', {
+        ...ids,
+        item: { ...item, summary: ['**Reading the store**'] },
+        completedAtMs: 13_500,
+      })
+      expect(ended).toMatchObject([
+        { type: 'reasoning', text: '**Reading the store**', durationMs: 12_500 },
+      ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+})
+
 describe('Codex token usage', () => {
   it('reports accounting first and then the context reading', async () => {
     const { adapter, rpc } = promptAdapter()

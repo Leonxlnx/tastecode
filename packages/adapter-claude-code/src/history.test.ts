@@ -509,7 +509,7 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     }
   })
 
-  it('reads a session again that a server kept from before its reader was corrected', async () => {
+  it.each([5, 6])('reads a session again that a server kept from reader %i', async (reader) => {
     const f = await fixture([
       row('u1', 'user', [
         { type: 'text', text: '<ide_opened_file>The user opened a.ts</ide_opened_file>' },
@@ -519,8 +519,8 @@ describe('Claude Code saved history', { timeout: 20_000 }, () => {
     ])
     const [now] = await f.source.list()
     const { size, mtimeMs, ctimeMs } = await stat(f.file)
-    // As the version before kept it, of the same transcript.
-    const revision = `5:${size}:${mtimeMs}:${ctimeMs}`
+    // As a version before kept it, of the same transcript.
+    const revision = `${reader}:${size}:${mtimeMs}:${ctimeMs}`
     const kept = new Map([[f.file, { revision, session: { ...now!, title: 'Old', revision } }]])
     const options: ProviderHistoryListOptions = {
       cached: (locator, asked) => {

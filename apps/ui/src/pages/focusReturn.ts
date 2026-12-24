@@ -30,13 +30,17 @@ export function mayMoveFocus(doc: Document = document, leaving?: Element | null)
   return !(typesText(active) && reachable(active))
 }
 
-/** The chat box of the page that is shown, unless the first-run sheet is up on it (the sheet
-    keeps the focus then). */
+/** Whether the first start's sheet is up, on this page or over the window: it keeps the focus. */
+export const firstRunUp = (page: Element | null | undefined) =>
+  !!page?.querySelector('.f-agentset-welcome') || !!document.querySelector('dialog.f-onboard[open]')
+
+/** The chat box of the page that is shown, unless the first-run sheet is up on it. */
 export function shownChatBox(root: ParentNode | null | undefined): HTMLElement | null {
   const page = root?.querySelector('.yl-page[data-on]')
-  if (!page || page.querySelector('.f-agentset-welcome')) return null
-  if (document.querySelector('dialog.f-onboard[open]')) return null
-  return page.querySelector<HTMLElement>('.yl-chat__field')
+  if (!page || firstRunUp(page)) return null
+  // One under the theme editor's example is no place to type in.
+  const field = page.querySelector<HTMLElement>('.yl-chat__field')
+  return field?.closest('[inert]') ? null : field
 }
 
 /** The address field of the shown page's Browser (a Browser tab), if it is drawn yet. */

@@ -42,6 +42,7 @@ export {
   EDITOR_PLACE_END,
   FORM_REPLY_PREFIX,
   PASSED_ON_PREFIX,
+  UNTIL_PROMPT_PREFIX,
 } from '@harness/contracts'
 export { parseToolCall, toolArgumentSnippet } from '../lib/tool-call-text.js'
 

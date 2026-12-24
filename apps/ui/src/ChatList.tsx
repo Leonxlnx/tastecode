@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -31,11 +32,11 @@ import {
   listed,
   loadChats,
   loadView,
+  marked,
   organize,
   pinsOf,
   projectGroupOf,
   projectsOf,
-  runningLook,
   saveChats,
   saveView,
   timeOf,
@@ -75,8 +76,10 @@ import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
-import { WorkingMark } from './WorkingMark'
-import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { useBand } from './features/home/slot'
+import { ArchiveIcon, BellIcon, UnarchiveIcon } from './features/sidebar/icons'
+import { onChatMenuAsk, type ChatMenuAsk } from './features/sidebar/menuAsk'
+import { setMuted, useMuted } from './features/sidebar/muted'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
   loadChatOrder,
@@ -85,6 +88,7 @@ import {
   saveChatOrder,
   saveProjectOrder,
 } from './features/sidebar/order'
+import { restOff, restOn } from './features/sidebar/rest'
 import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
 import {
   archiveChat,
@@ -153,10 +157,17 @@ type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
-function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
-  // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
-  if (status === 'running')
-    return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
+/** A chat at work: the app's one sign for it, in the colour its head has (features/home/slot.ts). */
+function Busy({ id }: { id: string }) {
+  return (
+    <span className="yl-crow__busy" data-band={useBand(id)}>
+      <RunningIcon />
+    </span>
+  )
+}
+
+function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
+  if (status === 'running') return <Busy id={id} />
   if (status === 'failed') return <FailedIcon />
   if (status === 'waiting') return <WaitingIcon />
   if (status === 'ready') return <span className="yl-dot" />
@@ -466,11 +477,32 @@ export function ChatList({
   ) => {
     menuAnchor.current = anchor
     menuReturn.current = back
+    asked.current?.onClose()
+    asked.current = null
+    setMenuThere(false)
     setMenuPoint(point)
     setMenuChat(chat.id)
     setMenuKeys(fromKeys)
     setMenu('chat')
   }
+
+  // New chat shows chats too: this menu opens on them there, and Rename is done there. The row
+  // here stays at rest then: the menu does not belong to it.
+  const asked = useRef<ChatMenuAsk | null>(null)
+  const [menuThere, setMenuThere] = useState(false)
+  const askedFor = useEffectEvent((ask: ChatMenuAsk) => {
+    const chat = chats.find((one) => one.id === ask.chat)
+    if (!chat) return false
+    openChatMenu(chat, ask.anchor, ask.back, ask.fromKeys, ask.point)
+    asked.current = ask
+    setMenuThere(true)
+    return true
+  })
+  useEffect(() => onChatMenuAsk(askedFor), [])
+  // It closes in more ways than one (a drag, another menu): who asked for it hears of each.
+  useEffect(() => {
+    if (menu !== 'chat') asked.current?.onClose()
+  }, [menu])
 
   const closeMenu = (returnFocus: boolean) => {
     setMenu(null)
@@ -483,7 +515,9 @@ export function ChatList({
   const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
   const menuReady = useChatReady(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  const menuMuted = useMuted(menuOf?.id ?? null)
   const { agents } = useAgents()
+  const marks = menuOf && marked(menuOf)
   const chatChoices: Choice[] = menuOf
     ? [
         ...(menuOf.id === selected
@@ -495,25 +529,32 @@ export function ChatList({
           icon: <PinIcon pinned={pinned.includes(menuOf.id)} />,
         },
         { id: 'rename', label: 'Rename', icon: <PencilIcon /> },
-        ...(menuOf.status === 'ready' || menuOf.status === 'idle'
+        ...(marks
           ? [
               {
                 id: 'read',
-                label: menuOf.status === 'ready' ? 'Mark as read' : 'Mark as unread',
+                label: marks === 'read' ? 'Mark as read' : 'Mark as unread',
                 icon: <UnreadIcon />,
               },
             ]
           : []),
+        ...(menuOf.real
+          ? [
+              {
+                id: 'mute',
+                label: menuMuted ? 'Unmute' : 'Mute',
+                icon: <BellIcon off={!menuMuted} />,
+              },
+            ]
+          : []),
         ...(menuReady ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }] : []),
-        // Archive: where the server keeps it, and not a chat that's pinned, working or
-        // waiting for you (the classic client's rule; the server turns those down).
+        // Archive: where the server keeps it, and not a chat that's pinned, in a turn or
+        // waiting for you (`archivable`).
         ...(menuOf.archived === undefined
           ? []
           : menuOf.archived
             ? [{ id: 'archive', label: 'Unarchive', icon: <UnarchiveIcon /> }]
-            : !pinned.includes(menuOf.id) &&
-                menuOf.status !== 'running' &&
-                menuOf.status !== 'waiting'
+            : archivable(menuOf, pinned.includes(menuOf.id))
               ? [{ id: 'archive', label: 'Archive', icon: <ArchiveIcon /> }]
               : []),
       ]
@@ -523,16 +564,22 @@ export function ChatList({
     if (!menuOf) return
     if (choice === 'tab') {
       open(menuOf, true)
+      // Asked for on New chat, which goes out of sight: the focus goes with the chat, not back.
+      keepFocus.current = asked.current !== null
+      asked.current?.onOpened()
     } else if (choice === 'pin') {
       if (pinned.includes(menuOf.id)) unpin(menuOf.id)
       else pin(menuOf.id)
     } else if (choice === 'rename') {
       keepFocus.current = true
-      startRename(menuOf.id)
+      if (asked.current) asked.current.onRename()
+      else startRename(menuOf.id)
     } else if (choice === 'read') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)
-      setStatus(menuOf.id, menuOf.status === 'ready' ? 'idle' : 'ready')
+      setStatus(menuOf.id, marks === 'read' ? 'idle' : 'ready')
+    } else if (choice === 'mute') {
+      setMuted(menuOf.id, !menuMuted)
     } else if (choice === 'archive') {
       moving()
       if (hold?.id === menuOf.id) setHold(null)
@@ -1144,7 +1191,7 @@ export function ChatList({
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
     const meta = ago(timeOf(chat, view.sort), now)
-    const menuOpen = menu === 'chat' && menuChat === chat.id
+    const menuOpen = menu === 'chat' && menuChat === chat.id && !menuThere
     const isRenaming = renaming === chat.id
     return (
       <div
@@ -1157,6 +1204,8 @@ export function ChatList({
         data-renaming={isRenaming || undefined}
         data-dragged={drag?.id === chat.id && !drag.returning ? '' : undefined}
         style={isPinned && drag ? { translate: `0 ${shiftOf(pinAt)}px` } : undefined}
+        onPointerEnter={() => chat.real && restOn(chat.id)}
+        onPointerLeave={restOff}
       >
         <span className="yl-crow__field" aria-hidden />
         <button
@@ -1168,6 +1217,8 @@ export function ChatList({
               ? 'Alt+ArrowUp Alt+ArrowDown F2'
               : 'F2'
           }
+          onFocus={() => chat.real && restOn(chat.id)}
+          onBlur={restOff}
           onPointerDown={(e) => press(e, chat)}
           onClick={(e) => {
             if (!suppressClick.current) open(chat, e.metaKey || e.ctrlKey)
@@ -1182,7 +1233,7 @@ export function ChatList({
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
           <span className="yl-crow__mark" key={chat.status}>
-            <Mark status={chat.status} id={chat.id} agent={chat.agent} />
+            <Mark status={chat.status} id={chat.id} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
           <span className="yl-crow__title">
@@ -1430,8 +1481,7 @@ export function ChatList({
                         <span className="yl-cproj__mark" key={quiet}>
                           <Mark
                             status={quiet}
-                            id={section.key}
-                            agent={section.chats.find((one) => one.status === 'running')?.agent}
+                            id={section.chats.find((one) => one.status === 'running')?.id ?? ''}
                           />
                         </span>
                       )}
@@ -1698,7 +1748,7 @@ export function ChatList({
             }}
           >
             <span className="yl-crow__mark">
-              <Mark status={dragged.status} id={dragged.id} agent={dragged.agent} />
+              <Mark status={dragged.status} id={dragged.id} />
             </span>
             <span className="yl-crow__title">{dragged.title}</span>
           </div>,

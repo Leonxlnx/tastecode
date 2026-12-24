@@ -7,19 +7,38 @@
  * Its look is the Pull requests page's (desktop.css, `.yl-prs`, `.yl-pr`), and the cards are
  * the chat's (chat.css): nothing of its own.
  *
- * Keys: ↑ ↓ or j k move, ↵ opens the chat, esc closes the page; a card's own buttons answer.
+ * Keys: ↑ ↓ or j k move, ↵ opens the chat, esc closes the page. The card shown is answered by its
+ * own buttons, or: A allows, ⇧A always allows, D denies; 1 to 9 pick a question's answer, A goes on
+ * to the next question or sends what was picked, S skips it (keys.ts names them for Settings). A
+ * plan is read first: its card's buttons answer it. The keys come to what has the focus, so the
+ * page keeps it as rows come and go.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react'
 import { ago } from '../../chats'
-import { Question, Steps } from '../../chat/items'
+import { Question, Steps, type QuestionKeys } from '../../chat/items'
 import { PlanCard } from '../../chat/PlanCard'
-import { openChat, useChat, useChats } from '../../chat/store'
+import { answerAsk, openChat, useChat, useChats } from '../../chat/store'
 import { ChatIcon, ListIcon, QuestionIcon, WaitingIcon } from '../../icons'
 import { baseName } from '../../paths'
 import { rowOf, WAITING_WORDS, waitingOf, type WaitingEntry } from './items'
+import { useBand } from '../home/slot'
 import '../../styles/chat.css'
+import '../../styles/features/strip.css'
 
 const MINUTE = 60_000
+/** A key answers a card once it has been up this long: the one that takes an answered card's
+    place is never answered by the second half of a double press. */
+const SEEN_MS = 400
+/** A digit can answer a question for good. The A that was meant to send it comes too late then:
+    for this long after the next card took its place, the first one is not that card's Allow. */
+const LATE_MS = 3000
 
 function useNow() {
   const [now, setNow] = useState(Date.now)
@@ -33,15 +52,57 @@ function useNow() {
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && !!target.closest('input, textarea, [contenteditable]')
 
+type Answers = (key: string, shift: boolean) => boolean
+
 /** The chat's own card for the item picked, drawn from the chat as the chat draws it. */
-function Card({ entry, onOpen }: { entry: WaitingEntry; onOpen: (chat: string) => void }) {
+function Card({
+  entry,
+  answers,
+  onOpen,
+}: {
+  entry: WaitingEntry
+  /** Takes the card's keys while it's shown: whether a press answered (or picked) something. */
+  answers: RefObject<Answers | null>
+  onOpen: (chat: string) => void
+}) {
   const chat = entry.chat.id
   // The chat is read as when it's opened: its cards answer through it (chat/store.ts).
   useEffect(() => openChat(chat), [chat])
   const data = useChat(chat)
   const row = rowOf(data.items, entry)
+  const question = useRef<QuestionKeys | null>(null)
+  const shown = row?.id
+  const since = useRef(0)
+  useLayoutEffect(() => {
+    since.current = performance.now()
+  }, [chat, shown])
+  useLayoutEffect(() => {
+    answers.current = (key, shift) => {
+      if (!row || performance.now() - since.current < SEEN_MS) return false
+      if (row.kind === 'question') {
+        const card = question.current
+        if (!card) return false
+        // Some keyboards (French) type the digits with Shift: what was typed counts.
+        if (/^[1-9]$/.test(key)) card.pick(Number(key) - 1)
+        else if (shift) return false
+        else if (key === 'a') card.send()
+        else if (key === 's') card.skip()
+        else return false
+        return true
+      }
+      if (row.kind !== 'tool') return false
+      if (key === 'a' && !shift) answerAsk(chat, row.id, true)
+      else if (key === 'a' && row.always) answerAsk(chat, row.id, true, { always: true })
+      else if (key === 'd' && !shift) answerAsk(chat, row.id, false)
+      else return false
+      return true
+    }
+    return () => {
+      answers.current = null
+    }
+  })
   if (!row) return null
-  if (row.kind === 'question') return <Question chat={chat} item={row} />
+  if (row.kind === 'question') return <Question chat={chat} item={row} keys={question} />
   if (row.kind === 'tool') return <Steps chat={chat} items={[row]} live={false} />
   return <PlanCard chat={chat} item={row} info={data.info} ready onRevise={() => onOpen(chat)} />
 }
@@ -65,11 +126,16 @@ export function Waiting({
   onClose: () => void
 }) {
   const chats = useChats()
+  const band = useBand('waiting')
   const list = waitingOf(chats)
   const now = useNow()
   const [picked, setPicked] = useState<string | null>(null)
   const lastAt = useRef(0)
   const rows = useRef<HTMLDivElement>(null)
+  const answers = useRef<Answers | null>(null)
+  /** The card a digit picked on last, with nothing pressed since. */
+  const digit = useRef<string | null>(null)
+  const lateUntil = useRef(0)
 
   // The one picked; when it's answered (or ends) elsewhere, the one now in its place.
   let at = list.findIndex((entry) => entry.key === picked)
@@ -77,10 +143,24 @@ export function Waiting({
   const on = at >= 0 ? list[at] : undefined
   lastAt.current = Math.max(0, at)
 
+  const shown = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const answered = shown.current !== undefined && digit.current === shown.current
+    lateUntil.current = answered ? performance.now() + LATE_MS : 0
+    digit.current = null
+    shown.current = on?.key
+  }, [on?.key])
+
   useLayoutEffect(() => {
     if (!active) return
     const row = rows.current?.querySelector<HTMLElement>('[data-on] > .yl-pr')
     row?.scrollIntoView({ block: 'nearest' })
+    // The focus goes with the row picked. One that was answered took it along: it is on the page's
+    // body then, where no key reaches the list. Words being typed, or another pane, keep it.
+    const held = document.activeElement
+    const lost = !held || held === document.body
+    if (lost || (rows.current?.contains(held) && !typing(held)))
+      (row ?? rows.current)?.focus({ preventScroll: true })
   }, [active, on?.key])
 
   useEffect(() => {
@@ -91,16 +171,33 @@ export function Waiting({
     // Once when the page comes up, and when it had nothing and now has something.
   }, [active, list.length > 0])
 
+  /** Goes to a card oneself: a key pressed on it is meant for it. */
+  const pick = (key: string) => {
+    digit.current = null
+    setPicked(key)
+  }
+
   const move = (step: number) => {
     if (list.length === 0) return
     const next = list[(Math.max(0, at) + step + list.length) % list.length]!
-    setPicked(next.key)
+    pick(next.key)
     requestAnimationFrame(() => {
       const section = [...(rows.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].find(
         (one) => one.dataset['key'] === next.key,
       )
       section?.querySelector<HTMLElement>(':scope > .yl-pr')?.focus({ preventScroll: true })
     })
+  }
+
+  /** Whether a key answered the card shown, or was an answer that came too late for the last one. */
+  const answer = (key: string, shift: boolean) => {
+    if (key === 'a' && performance.now() < lateUntil.current) {
+      lateUntil.current = 0
+      return true
+    }
+    if (!answers.current?.(key, shift)) return false
+    digit.current = /^[1-9]$/.test(key) ? (on?.key ?? null) : null
+    return true
   }
 
   const onKey = (e: KeyboardEvent) => {
@@ -111,7 +208,7 @@ export function Waiting({
       onClose()
       return
     }
-    if (typing(e.target)) return
+    if (typing(e.target) || e.nativeEvent.isComposing) return
     if (e.key === 'ArrowDown' || e.key === 'j') {
       e.preventDefault()
       move(1)
@@ -121,20 +218,23 @@ export function Waiting({
     } else if (e.key === 'Enter' && on && (e.target as HTMLElement).closest('[data-row]')) {
       e.preventDefault()
       onOpen(on.chat.id)
+    } else if (!e.repeat && answer(e.key.toLowerCase(), e.shiftKey)) {
+      e.preventDefault()
     }
   }
 
   return (
     <div className="yl-prs yl-waiting" onKeyDown={onKey}>
       <div className="yl-prs__side">
-        <div className="yl-prs__top">
+        <div className="yl-prs__top" data-band={band}>
           <header className="yl-prs__head">
             <h1 className="yl-prs__title">{WAITING_WORDS.title}</h1>
+            <span className="yl-strip" aria-hidden />
           </header>
         </div>
         <div className="yl-prs__list">
           <div className="yl-edge" aria-hidden />
-          <div className="yl-prs__rows" ref={rows} role="list">
+          <div className="yl-prs__rows" ref={rows} role="list" tabIndex={-1}>
             {list.length === 0 && (
               <div className="yl-prs__empty">
                 <ChatIcon />
@@ -158,7 +258,7 @@ export function Waiting({
                     data-row=""
                     data-on={here || undefined}
                     aria-expanded={here}
-                    onClick={() => (here ? onOpen(chat.id) : setPicked(entry.key))}
+                    onClick={() => (here ? onOpen(chat.id) : pick(entry.key))}
                   >
                     <span className="yl-pr__state">
                       <Mark kind={item.kind} />
@@ -174,7 +274,7 @@ export function Waiting({
                   </button>
                   {here && (
                     <div className="yl-waiting__card">
-                      <Card entry={entry} onOpen={onOpen} />
+                      <Card entry={entry} answers={answers} onOpen={onOpen} />
                       <div className="yl-waiting__open">
                         <button className="yl-set__btn" onClick={() => onOpen(chat.id)}>
                           {WAITING_WORDS.open}

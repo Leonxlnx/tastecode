@@ -70,4 +70,33 @@ describe('the other account a failed chat could carry on in', () => {
     const inOrder = [agent([full, work, spare])]
     expect(roomElsewhere(inOrder, 'claude-code', 'default')?.account.id).toBe('work')
   })
+
+  it('offers the account whose week ends first, so what it has left is not lost', () => {
+    const now = Date.UTC(2026, 11, 22)
+    const day = 86_400_000
+    const week = (percent: number, days: number) => ({
+      limits: [
+        {
+          id: 'weekly',
+          label: 'Weekly',
+          kind: 'week' as const,
+          percent,
+          resetsAt: now + days * day,
+        },
+      ],
+    })
+    const pick = (accounts: AgentAccount[], over: Partial<Agent> = {}) =>
+      roomElsewhere([agent([full, ...accounts], over)], 'claude-code', 'default', now)?.account.id
+    const late = account('late', week(10, 6))
+    const soon = account('soon', week(60, 1))
+    expect(pick([late, soon])).toBe('soon')
+    // Also before the account in use, which only decides between equals.
+    expect(pick([late, soon], { active: 'late' })).toBe('soon')
+    // One with next to nothing left would stop again at once.
+    expect(pick([account('nearly', week(98, 1)), late])).toBe('late')
+    expect(pick([account('nearly', week(98, 1))])).toBe('nearly')
+    // A week that has started over since it was read, or none at all, has nothing to lose yet.
+    expect(pick([account('over', week(90, -1)), late])).toBe('late')
+    expect(pick([account('metered', { metered: true }), late])).toBe('late')
+  })
 })

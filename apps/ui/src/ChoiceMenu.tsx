@@ -15,13 +15,18 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
-import { EDGE, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
+import { EDGE, keepInside, placeOver, placeSheet, unfoldedHeight, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
   label: string
   detail?: string
-  icon: ReactNode
+  /** The detail is where a folder is: it stays on one line, and what is cut is cut from its
+      middle, since its end says which folder it is. */
+  path?: boolean
+  icon?: ReactNode
+  /** The label is set in this font, a size larger: a list of fonts. */
+  font?: string
   note?: ReactNode
   end?: ReactNode
   on?: boolean
@@ -82,10 +87,22 @@ function narrow(choices: Choice[], query: string) {
     .map((kept) => kept.choice)
 }
 
+/** Everything before the last folder gives way first, ending in dots; the last one stays. */
+function PathDetail({ path }: { path: string }) {
+  const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return (
+    <span className="yl-dd__detail yl-dd__path">
+      {at > 0 && <span>{path.slice(0, at)}</span>}
+      <span>{at > 0 ? path.slice(at) : path}</span>
+    </span>
+  )
+}
+
 export function ChoiceMenu({
   open,
   fromKeys,
   anchor,
+  over,
   label,
   width,
   choices,
@@ -100,6 +117,7 @@ export function ChoiceMenu({
   heading,
   numbered: numberedIn,
   hint: hintIn,
+  onPoint,
   onPick,
   onCreate,
   onClose,
@@ -107,6 +125,8 @@ export function ChoiceMenu({
   open: boolean
   fromKeys: boolean
   anchor: RefObject<HTMLElement | null>
+  /** The box the button is in: the menu stands over all of it if there is room (placeOver). */
+  over?: RefObject<HTMLElement | null> | undefined
   label: string
   width: number
   choices: Choice[]
@@ -123,6 +143,8 @@ export function ChoiceMenu({
   /** One line under the rows with the description of the row pointed at (else the chosen one),
       instead of a second line on every row. */
   hint?: boolean
+  /** The choice pointed at or reached with the keys, or none; `null` again once it closes. */
+  onPoint?: (id: string | null) => void
   onPick: (id: string) => void
   onCreate?: (name: string) => void
   onClose: (returnFocus: boolean) => void
@@ -208,7 +230,9 @@ export function ChoiceMenu({
   }, [open, fromKeys])
 
   useLayoutEffect(() => {
-    if (shown) setHost(anchor.current?.closest<HTMLElement>('.nd') ?? null)
+    // In a modal dialog (the welcome) it hangs in that: everything outside one is behind it and
+    // takes no click.
+    if (shown) setHost(anchor.current?.closest<HTMLElement>('dialog[open], .nd') ?? null)
   }, [shown, anchor])
 
   useLayoutEffect(() => {
@@ -224,7 +248,12 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight, !search))
+    const frame = height - list.offsetHeight
+    const whole = over?.current?.getBoundingClientRect()
+    setPlace(
+      (whole && placeOver(whole, height, frame, innerHeight)) ??
+        placeSheet(at, left, height, frame, innerHeight, !search),
+    )
   })
 
   // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
@@ -235,6 +264,14 @@ export function ChoiceMenu({
     const next = keepInside(place, unfoldedHeight(box), innerHeight)
     setFit(next === place ? null : next)
   }, [unfolded, place])
+
+  const pointed = useRef(onPoint)
+  useEffect(() => {
+    pointed.current = onPoint
+  })
+  useEffect(() => {
+    pointed.current?.(open && active?.startsWith('choice:') ? active.slice('choice:'.length) : null)
+  }, [open, active])
 
   useEffect(() => {
     if (!open || !place) return
@@ -447,7 +484,7 @@ export function ChoiceMenu({
         }}
       >
         <span className="yl-cm__btn-text">{confirm.verb}</span>
-        {confirm.busy && <RunningIcon kind="chase" />}
+        {confirm.busy && <RunningIcon />}
       </button>
     </div>
   )
@@ -530,14 +567,31 @@ export function ChoiceMenu({
                   aria-description={hint ? choice.detail : undefined}
                   onClick={() => pick({ key, kind: 'choice', choice }, false)}
                 >
-                  <span className="yl-dd__icon">{choice.icon}</span>
+                  {choice.icon !== undefined && <span className="yl-dd__icon">{choice.icon}</span>}
                   {twoLine && choice.detail ? (
                     <span className="yl-dd__text">
                       <span className="yl-dd__label">{choice.label}</span>
-                      <span className="yl-dd__detail">{choice.detail}</span>
+                      {choice.path ? (
+                        <PathDetail path={choice.detail} />
+                      ) : (
+                        <span className="yl-dd__detail">{choice.detail}</span>
+                      )}
                     </span>
                   ) : (
-                    <span className="yl-dd__label">
+                    <span
+                      className="yl-dd__label"
+                      style={
+                        choice.font
+                          ? {
+                              fontFamily: `"${choice.font}"`,
+                              fontSize: 15,
+                              // Tall enough for a font with long tails: the box cuts what is over.
+                              lineHeight: '24px',
+                              paddingLeft: 4,
+                            }
+                          : undefined
+                      }
+                    >
                       {choice.label}
                       {choice.note}
                     </span>

@@ -13,6 +13,7 @@ import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { SwapText } from '../pages/SwapText'
 import { freeEscape, looseEscape } from './escape'
+import { PUT } from './follow'
 
 const ALL = 'yl-find'
 const NOW = 'yl-find-now'
@@ -34,6 +35,8 @@ const FOLD_MS = 260
 /** A message that was asked for and has none of the words: how long what's drawn may change
     before it is shown itself. */
 const SETTLE_MS = 200
+/** A glide has ended by then, also on a busy machine. */
+const GLIDED_MS = 3000
 
 /** Closed folds that Find can open, by their `data-fold` (items.tsx). */
 const CLOSED = '.yl-acc[data-fold]:not([data-open]), .yl-msg__bubble[data-fold]:not([data-open])'
@@ -219,6 +222,9 @@ export function FindBar({
     show: (): boolean => false,
     close: (): void => {},
   })
+  /** The glide to a match that is under way. */
+  const glide = useRef<AbortController | null>(null)
+  useEffect(() => () => glide.current?.abort(), [])
   const q = query.trim().toLowerCase()
   const ranges = q && held.q === q ? held.ranges : NONE
   const current = ranges.length ? Math.min(at, ranges.length - 1) : -1
@@ -251,6 +257,7 @@ export function FindBar({
     const icon = el?.querySelector<HTMLElement>('.yl-find__icon')
     const rest = el?.querySelector<HTMLElement>('.yl-find__rest')
     if (closing || !el) return
+    glide.current?.abort()
     setClosing(true)
     if (!inner || !icon || !rest || reducedMotion()) return onClose()
     rest.animate([{ opacity: 1 }, { opacity: 0 }], {
@@ -379,9 +386,28 @@ export function FindBar({
     [],
   )
 
+  /** A match can move while the view glides to it (earlier turns come in above it), and what keeps
+      a turn in its place then ends the glide: as it ends, the view goes there if it isn't yet. A
+      reader who takes the view meanwhile, or goes elsewhere with Latest or the rail, has it. */
+  const arrive = (scroll: HTMLElement) => {
+    const { signal } = (glide.current = new AbortController())
+    const until = performance.now() + GLIDED_MS
+    const over = () => glide.current?.abort()
+    scroll.addEventListener(
+      'scrollend',
+      () => {
+        over()
+        if (performance.now() < until) latest.current.bring('auto')
+      },
+      { signal },
+    )
+    for (const taken of ['wheel', 'pointerdown', 'touchstart', 'keydown', PUT])
+      scroll.addEventListener(taken, over, { signal, passive: true })
+  }
   // Brings the current match into view: after a step, a hit asked for, or the first one of new
   // words; not when the page changed under it.
   const bring = (behavior: ScrollBehavior) => {
+    glide.current?.abort()
     const now = ranges[current]
     const scroll = scroller.current
     if (!scroll || !now || now.collapsed) return
@@ -393,10 +419,12 @@ export function FindBar({
     const view = scroll.getBoundingClientRect()
     if (r.top >= view.top + 24 && r.bottom <= view.bottom - 24) return
     onReveal([])
+    // An answer that streams in is followed at the end: a slow start from there is taken back.
+    const smooth = behavior === 'smooth' && !live
+    if (smooth) arrive(scroll)
     scroll.scrollTo({
       top: scroll.scrollTop + r.top - view.top - view.height / 3,
-      // An answer that streams in is followed at the end: a slow start from there is taken back.
-      behavior: live ? 'auto' : behavior,
+      behavior: smooth ? 'smooth' : 'auto',
     })
   }
   /** Whether folds open for it: once they have, it may have to be looked for again. */

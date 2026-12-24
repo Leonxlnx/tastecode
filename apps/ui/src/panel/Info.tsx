@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
-import { runningLook } from '../chats'
 import { pickerModel } from '../chat/outgoing'
 import { sameSource } from '../engine/core/sources'
 import { showLimit, useLimitDisplay } from '../features/usage/limitDisplay'
@@ -54,7 +53,7 @@ function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }
   if (chat.state === 'running')
     return (
       <>
-        <RunningIcon {...runningLook(chat.id)} />
+        <RunningIcon />
         {doing || 'Working'}
       </>
     )
@@ -222,7 +221,7 @@ export function InfoPane({ open }: PaneProps) {
                     {task.state === 'done' ? (
                       <TaskDoneIcon />
                     ) : task.state === 'running' && busy ? (
-                      <RunningIcon kind="chase" />
+                      <RunningIcon />
                     ) : (
                       <TaskOpenIcon />
                     )}

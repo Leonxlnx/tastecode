@@ -5,6 +5,8 @@ const FOLLOW_MS = 70
 // After a stall (two of its own frames, or the reveal clock's, STALL_MS apart) the follower
 // jumps to the end for AFTER_STALL_MS instead of gliding (see `stalls`).
 const NEAR = 48
+/** For this long after the rows came back (`redrawn`), what comes in late is not glided to. */
+const LATE_MS = 1000
 /** The most the follower's own glide moves the view in one frame near the end (a long frame or
     a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
     its height adds its own step (glide.tsx, 16 px). Further away (sent to the end: Latest, a
@@ -41,12 +43,21 @@ export function readFrom(el: Element): boolean {
   return false
 }
 
+/** The view was put somewhere else by the app itself (Latest, a step to one of your messages, a
+    message sent): a glide of Find's that is still under way gives way to that (FindBar.tsx). */
+export const PUT = 'yl-put'
+
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
       scroll away from it does. What was opened there closed again, the view can be back at the
       end without a scroll: then it follows it again. */
   hold: () => void
+  /** The rows are in the column again, for the block that stood in their place while the chat's
+      tab was further back. Some are as tall as they were only a moment later (a turn's files are
+      read again), and the view the browser pulls up meanwhile was not scrolled by the reader: one
+      at its end stays there. */
+  redrawn: () => void
   stop: () => void
 }
 
@@ -70,6 +81,8 @@ export function followEnd(
   // Not following since `hold`, and the frame it looks in whether the view is at the end again.
   let held = false
   let settling = 0
+  // Until when what comes in late is placed at once (`redrawn`).
+  let late = 0
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -114,6 +127,7 @@ export function followEnd(
       stuck = true
       held = false
       sent = true
+      box.dispatchEvent(new Event(PUT))
     }
     if (!stuck) return
     if (reducedMotion()) return place(end())
@@ -165,7 +179,6 @@ export function followEnd(
     const was = bottom
     bottom = end()
     if (held) {
-      onFar?.(bottom - box.scrollTop)
       cancelAnimationFrame(settling)
       // Only once it stands still for a frame: following a fold that still closes, the view
       // would go down with the end and up again.
@@ -182,11 +195,15 @@ export function followEnd(
     const shift = grew + Math.max(0, tall - now)
     grew = 0
     tall = now
+    // Scrolled up, the reader sends no more scroll events while the answer grows away below them.
+    if (!stuck && now > 0) onFar?.(end() - box.scrollTop)
     if (inner.querySelector('[data-stay]')) return
     // More than the box shows laid out at once while following (what piled up while the window
     // drew slowly or not at all): at a glide's pace the newest line stayed under the chat box.
     const behind = end() - (frame ? at : box.scrollTop)
-    if (stuck && (performance.now() - stalls.at < AFTER_STALL_MS || (!sent && behind > now))) {
+    const time = performance.now()
+    const jump = time - stalls.at < AFTER_STALL_MS || (!sent && (behind > now || time < late))
+    if (stuck && jump) {
       walks.held = false
       place(end())
       // With its frame asked for, the scroll this causes is known as its own: text laid out
@@ -206,12 +223,18 @@ export function followEnd(
   return {
     toEnd,
     hold: () => {
+      box.dispatchEvent(new Event(PUT))
       stuck = false
       held = true
       sent = false
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0
+    },
+    redrawn: () => {
+      if (!stuck) return
+      late = performance.now() + LATE_MS
+      place(end())
     },
     stop: () => {
       followers.delete(box)

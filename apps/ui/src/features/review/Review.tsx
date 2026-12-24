@@ -28,10 +28,10 @@ import {
   changeComment,
   clearReview,
   leftOf,
-  lineKey,
   pathsFrom,
   removeComment,
   reviewMessage,
+  rowsFor,
   spanOf,
   useReview,
   type LineComment,
@@ -83,8 +83,9 @@ const quotedIn = (lines: readonly DiffLine[], from: number, to: number): Quoted[
 const NEAR = 3
 
 /**
- * The lines a box is about, by their words: the diff is read again while the box is open, and
- * other lines may stand at their place by then. `before` starts at the nearest line.
+ * The lines a box is about, by their words: the diff is read again while the box is open, or
+ * drawn with other lines around them (only what's new, all of it), and other lines may stand at
+ * their place by then. `before` starts at the nearest line.
  */
 type Picked = { quoted: Quoted[]; before: string[]; after: string[] }
 
@@ -100,7 +101,8 @@ function pickedIn(lines: readonly DiffLine[], one: number, other: number): Picke
 }
 
 /** Where the picked lines stand in the diff as it is now; null once they are changed or gone. Of
-    equal ones, those with the same lines around them, then the nearest. */
+    equal ones, those with the same lines around them, then the nearest: another number and none
+    of those still near them make it another line, which only reads the same (a lone bracket). */
 function placeOf(lines: readonly DiffLine[], { quoted, before, after }: Picked) {
   const first = quoted[0]
   if (!first) return null
@@ -118,17 +120,26 @@ function placeOf(lines: readonly DiffLine[], { quoted, before, after }: Picked) 
       best = { start, around, far }
   }
   if (!best) return null
-  return { from: own[best.start]!.at, to: own[best.start + quoted.length - 1]!.at }
+  const { start, far } = best
+  const end = start + quoted.length
+  // A line that came in between moves the others along: they count wherever near it they are.
+  const near = [...own.slice(Math.max(0, start - NEAR), start), ...own.slice(end, end + NEAR)]
+  const known = [...before, ...after]
+  if (far > 0 && known.length > 0 && !near.some(({ line }) => known.includes(line.text)))
+    return null
+  return { from: own[start]!.at, to: own[end - 1]!.at }
 }
 
-/** `again`: the box was open before (another chat, its file folded), not opened just now. */
-type Box = Picked & { id: string; edit?: string; text: string; again?: boolean }
+/** `again`: the box was open before (another chat, its file folded), not opened just now.
+    `part`: its lines were picked where only what's new in the file was drawn. */
+type Box = Picked & { id: string; edit?: string; text: string; again?: boolean; part?: boolean }
 
 let boxes = 0
 const NO_LINES: Picked = { quoted: [], before: [], after: [] }
 
-/** Where the caret was in a box that is drawn at another line now; null: the focus was not in it. */
-type Caret = { id: string; at: [start: number, end: number] | null }
+/** Where the caret was in a box that is drawn at another line now; null: the focus was not in it.
+    `take`: it goes there because more lines were picked, and has the focus there. */
+type Caret = { id: string; at: [start: number, end: number] | null; take?: boolean }
 
 /**
  * Boxes open and not yet kept or let go, by chat and file. A box stays with its chat: away to
@@ -168,19 +179,29 @@ export function useLineComments(file: string) {
   const caret = useRef<Caret | null>(null)
 
   useEffect(() => () => unhook.current?.(), [])
+  // It comes back with its chat without the focus, whatever it had as it went.
+  useEffect(() => () => void (caret.current = null), [place])
 
   if (!chat) return null
   const mine = review.filter((one) => one.file === file)
 
-  type Drawn = { lines: readonly DiffLine[]; here: { from: number; to: number } | null }
-  const open = ({ lines }: Drawn, from: number, to: number) =>
-    setBox({ ...pickedIn(lines, from, to), id: `box-${++boxes}`, text: '' })
+  type Drawn = {
+    lines: readonly DiffLine[]
+    part: boolean
+    here: { from: number; to: number } | null
+  }
+  const open = ({ lines, part }: Drawn, from: number, to: number) =>
+    setBox({ ...pickedIn(lines, from, to), id: `box-${++boxes}`, text: '', part })
   /** Shift and a number: the open box's range reaches to that line. */
-  const widen = ({ lines, here }: Drawn, at: number, from: Box) =>
+  const widen = ({ lines, part, here }: Drawn, at: number, from: Box) => {
+    // It goes under that line, and has the focus there.
+    if (!here || at > here.to) caret.current = { id: from.id, at: null, take: true }
     setBox({
       ...from,
       ...pickedIn(lines, Math.min(here?.from ?? at, at), Math.max(here?.to ?? at, at)),
+      part,
     })
+  }
 
   const press = (drawn: Drawn, at: number, e: Pressed<HTMLButtonElement>) => {
     if (e.button !== 0) return
@@ -228,23 +249,19 @@ export function useLineComments(file: string) {
 
   return {
     count: review.length,
-    /** `whole`: every line of the diff, when only the first of them are drawn. */
-    marks(lines: readonly DiffLine[], whole: readonly DiffLine[] = lines) {
-      const index = new Map<string, number>()
-      lines.forEach((line, i) => {
-        if (commentable(line)) index.set(lineKey(line), i)
-      })
+    /** `whole`: every line of the diff, when only the first of them are drawn. `part`: the diff
+        has only what's new in the file. */
+    marks(lines: readonly DiffLine[], whole: readonly DiffLine[] = lines, part = false) {
       const under = new Map<number, LineComment[]>()
       const rest: LineComment[] = []
       for (const comment of mine) {
-        const first = index.get(lineKey(comment.lines[0]!))
-        const last = index.get(lineKey(comment.lines[comment.lines.length - 1]!))
-        if (first === undefined || last === undefined || first > last) rest.push(comment)
-        else under.set(last, [...(under.get(last) ?? []), comment])
+        const rows = rowsFor(comment.lines, lines)
+        if (!rows) rest.push(comment)
+        else under.set(rows.to, [...(under.get(rows.to) ?? []), comment])
       }
       const editing = box?.edit ? review.find((one) => one.id === box.edit) : undefined
       const here = box && !box.edit ? placeOf(whole, box) : null
-      const drawn: Drawn = { lines, here }
+      const drawn: Drawn = { lines, part, here }
       const span = drag ?? here
       const picked = (i: number) =>
         span !== null && i >= Math.min(span.from, span.to) && i <= Math.max(span.from, span.to)
@@ -285,14 +302,16 @@ export function useLineComments(file: string) {
 
       const newBox = () => {
         if (!box || box.edit) return null
-        // Its lines as they are numbered now, or as they were when they are gone.
+        // Its lines as they are numbered now, or as they were when they are gone. Where the
+        // diff shows other lines than the one they were picked in, they need not have changed.
         const quoted = here ? quotedIn(whole, here.from, here.to) : box.quoted
+        const gone = !here && box.part === part
         if (quoted.length === 0) return null
         return (
           <CommentBox
             key={box.id}
             lines={quoted}
-            {...(here ? {} : { where: REVIEW_WORDS.changed(quoted) })}
+            {...(gone ? { where: REVIEW_WORDS.changed(quoted) } : {})}
             text={box.text}
             back={here?.to}
             still={box.again}
@@ -385,7 +404,7 @@ function CommentBox({
   useEffect(() => {
     const box = field.current
     const moved = caret?.current?.id === id ? caret.current : null
-    if (!box || still || moved?.at === null) return
+    if (!box || (moved ? moved.at === null : still)) return
     box.focus({ preventScroll: !!moved })
     const [start, end] = moved?.at ?? [box.value.length, box.value.length]
     box.setSelectionRange(start, end)
@@ -395,7 +414,8 @@ function CommentBox({
     () => () => {
       const box = field.current
       if (!box || !caret) return
-      const focused = document.activeElement === box
+      const taken = caret.current?.id === id && caret.current.take
+      const focused = taken || document.activeElement === box
       caret.current = { id, at: focused ? [box.selectionStart, box.selectionEnd] : null }
     },
     [],

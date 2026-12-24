@@ -13,11 +13,33 @@ import {
  * each action.
  */
 export const LUNERI_MIN_SIZE = { width: 900, height: 560 }
+/** The sidebar's colour in each look under a theme of the person's own; the app's where none is. */
+export type LuneriGrounds = { dark?: string; light?: string }
+
+/** What the page or the kept file says, taken only as plain `#rrggbb`. */
+export function parseLuneriGrounds(value: unknown): LuneriGrounds | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { dark, light } = value as Record<string, unknown>
+  const colour = (one: unknown) =>
+    typeof one === 'string' && /^#[0-9a-f]{6}$/i.test(one) ? one.toLowerCase() : undefined
+  const [inDark, inLight] = [colour(dark), colour(light)]
+  return { ...(inDark ? { dark: inDark } : {}), ...(inLight ? { light: inLight } : {}) }
+}
+
+let grounds: LuneriGrounds = {}
+/** Answers whether that is new. */
+export function setLuneriGrounds(next: LuneriGrounds): boolean {
+  const same = next.dark === grounds.dark && next.light === grounds.light
+  grounds = next
+  return !same
+}
+
 /**
  * The sidebar's colour (--yl-ground, the designer's `groundColour`), shown before the first
- * frame paints: light or dark as the window is.
+ * frame paints: light or dark as the window is, in the person's theme when there is one.
  */
-export const luneriBackground = (dark: boolean) => (dark ? '#090909' : '#f3f4f6')
+export const luneriBackground = (dark: boolean) =>
+  (dark ? grounds.dark : grounds.light) ?? (dark ? '#090909' : '#f3f4f6')
 export const SIDE_CHAT_SIZE = { width: 400, height: 620 }
 export const SIDE_CHAT_MIN_SIZE = { width: 320, height: 400 }
 /**

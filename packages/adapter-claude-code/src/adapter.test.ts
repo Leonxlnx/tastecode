@@ -4781,6 +4781,7 @@ describe('Claude scheduled wake-ups', () => {
     expect(adapter.backgroundTaskList()).toEqual([
       { id: 'b1', description: 'python -m http.server 8765' },
     ])
+    expect(adapter.backgroundAgentList()).toEqual([{ id: 'a1', description: 'Explore' }])
     await adapter.stopBackgroundTask('b1')
     // One the process no longer reports is not asked about.
     await adapter.stopBackgroundTask('gone')
@@ -4794,6 +4795,32 @@ describe('Claude scheduled wake-ups', () => {
     } as unknown as SDKMessage)
     await tick()
     expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
+  })
+
+  it('tells when only a background helper starts or ends, and counts a workflow as one', async () => {
+    const { adapter, query } = await looping()
+    let told = 0
+    adapter.on('backgroundTasksChanged', () => void (told += 1))
+    const report = async (...tasks: Array<{ task_id: string; task_type: string }>) => {
+      query.emitMessage({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: tasks.map((task) => ({ ...task, description: task.task_id })),
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      } as unknown as SDKMessage)
+      await tick()
+    }
+    const helper = { task_id: 'a1', task_type: 'local_agent' }
+    await report(helper)
+    expect(told).toBe(1)
+    await report(helper, { task_id: 'w1', task_type: 'local_workflow' })
+    expect(adapter.backgroundAgentList().map((one) => one.id)).toEqual(['a1', 'w1'])
+    // Only the workflow can be stopped from the list of tasks.
+    expect(adapter.backgroundTaskList().map((one) => one.id)).toEqual(['w1'])
+    await report()
+    expect(adapter.backgroundAgentList()).toEqual([])
+    expect(told).toBe(3)
   })
 
   it('cuts a background task’s description to the contract’s 2000 characters, and lists no id past 200', async () => {

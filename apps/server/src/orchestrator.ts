@@ -9,8 +9,9 @@ import {
   PASSED_ON_PREFIX,
   ProviderIdSchema,
   PRODUCT_NAME,
+  UNTIL_PROMPT_PREFIX,
 } from '@harness/contracts'
-import type { BackgroundTask } from '@harness/contracts'
+import type { BackgroundTask, LostBackground, ThreadBackground } from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -73,6 +74,7 @@ import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './worksp
 import { compactHistoryReplay } from './history-replay.js'
 import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
 import { historyHas, readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
+import { BackgroundLedger, type LostWork } from './background-ledger.js'
 import {
   isProviderSessionMissing,
   lostTasksNotice,
@@ -133,6 +135,7 @@ import type {
   ProviderRuntimeSettings,
   ResultOf,
   QueuedTurn,
+  SeenChange,
   SessionDiff,
   Skill,
   SkillCapabilities,
@@ -141,6 +144,7 @@ import type {
   ThreadInboxStatus,
   ThreadLifecycle,
   ThreadSubagent,
+  ThreadUntil,
   UsageReadIntent,
 } from '@harness/contracts'
 import {
@@ -153,6 +157,7 @@ import {
   StaleDiffSnapshotError,
   type RejectedFiles,
 } from './diff-review.js'
+import { markSeen, readSeen, seenPatch } from './seen-changes.js'
 import { McpConfigStore } from './mcp-config.js'
 import { readCredential } from './credentials.js'
 import { CustomHarnessStore } from './custom-harnesses.js'
@@ -179,22 +184,27 @@ import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
+  CHECK_INSTRUCTIONS,
   subagentInstructions,
   SubagentBroker,
   type AgentModelChoice,
   type SubagentAccountFailure,
+  type SubagentCheckSpec,
   type SubagentChildSpec,
   type SubagentOutcome,
   type SubagentParent,
   type SubagentPlacement,
   type SubagentPlacementRequest,
   type SubagentCheckoutLeft,
+  subagentName,
 } from './subagent-broker.js'
 import { AppAsks, type AppAsk } from './app-asks.js'
 import { saveWork } from './run-keep.js'
 import { runGitCommand } from './workspace-git.js'
 import { SUBAGENT_LIMITS, subagentSlots } from './subagent-limits.js'
 import { formAnswers, typedWords } from './typed-words.js'
+import { readsOnlyBy, turnCheckTask } from './turn-check.js'
+import { endedByRestart, runUntilCheck, UntilRuns } from './until.js'
 import {
   accountRoom,
   agentAccountRoom,
@@ -226,8 +236,10 @@ import {
   type ItemDeltaEvent,
   type RecordedDelta,
 } from './recorded-delta-buffer.js'
+import { StepTimes } from './step-times.js'
 import { isDiskFull, isStorageFailure } from './sqlite.js'
 import { NotSavedError, UnsavedEvents } from './unsaved-events.js'
+import { LatestWrite } from './latest-write.js'
 import {
   affectsInboxProjection,
   applyInboxProjectionEvent,
@@ -352,10 +364,18 @@ type PendingTurnStart = {
 type QueueDrain = {
   queueId: string
   completedTurnId?: string
+  ended: Ended
   /** A Stop came while the prompt was on its way: should it come back, it waits for the user. */
   stoppedBy?: StopCause
   /** The session its turn needed in place of the attached one, or why there is none. */
   replaced?: { entry: AttachedThreadRuntime } | { failed: string }
+}
+/** Something under way that others wait for: it ends once, however it goes. */
+type Ended = { done: Promise<void>; end: () => void }
+function untilEnded(): Ended {
+  let end!: () => void
+  const done = new Promise<void>((resolve) => (end = resolve))
+  return { done, end }
 }
 /** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
 const TASK_DESCRIPTION_MAX = 2000
@@ -393,6 +413,7 @@ type SettlingStop = {
   turnId: string
   entry: AttachedThreadRuntime
   timer: ReturnType<typeof setTimeout>
+  ended: Ended
   /** The agent accepted the Stop request. */
   confirmed?: boolean
   /** The agent started new work after that, and was asked to stop once more. */
@@ -513,6 +534,17 @@ export function resolveWorkspacePath(workspacePath: string): string {
 /** Why a chat cannot start or resume in a project folder that is no longer there. */
 export function goneFolderMessage(folder: string): string {
   return `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
+}
+
+/** Whether a file is in a folder, at any depth. */
+function isInFolder(folder: string, file: string): boolean {
+  const relative = path.relative(folder, file)
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  )
 }
 
 /** One key per file whichever way an agent named it; Windows paths ignore case. */
@@ -690,8 +722,12 @@ export class Orchestrator {
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
    */
   #backgroundWorkThreads = new Set<string>()
-  /** Work whose completion the next prompt can no longer expect, across runtime replacements. */
-  #lostBackgroundTasks = new Map<string, readonly string[]>()
+  /**
+   * What each chat goes on with outside its turn, and the work whose completion its next prompt
+   * can no longer expect, across runtime replacements and restarts.
+   */
+  #background: BackgroundLedger
+  #backgroundWrite: LatestWrite<string>
   /**
    * Requests an agent's runtime waits on the user for, by thread. A background agent can ask
    * after its turn ended; releasing the runtime would leave a card nothing can answer.
@@ -727,6 +763,13 @@ export class Orchestrator {
   #latestUserPrompts = new Map<string, string>()
   #onSubagentEvent: SubagentEventHandler
   #subagents: SubagentBroker
+  /** The chats that work until a command passes. */
+  #until: UntilRuns
+  #untilWrite: LatestWrite<Array<{ threadId: string; command: string }>>
+  /** The app's prompts towards a command that were stopped before their turn had begun. */
+  #takenBack = new Set<string>()
+  /** The chats whose newest prompt asked for a plan only. */
+  #planAsked = new Set<string>()
   /** Turns in a row that finished sub-agents started in a chat, since the user last wrote. */
   #wakesInARow = new Map<string, number>()
   /** Sub-agents' own checkouts being saved and removed. */
@@ -773,6 +816,8 @@ export class Orchestrator {
   #turnWrittenPaths = new Map<string, Map<string, string>>()
   /** The files each chat's last finished turn reported changing. */
   #lastTurnWrittenPaths = new Map<string, ReadonlyMap<string, string>>()
+  /** The chats whose running turn has changed a file in the checkout it works in. */
+  #changedCheckout = new Set<string>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
   /** Chats resuming their provider session for a prompt the user just sent. */
@@ -862,6 +907,7 @@ export class Orchestrator {
   #toldDiskFullAt: number | undefined
   /** The latest patch recorded for each running turn. */
   #recordedTurnDiffs = new Map<string, { turnId: string; diff: string }>()
+  readonly #stepTimes = new StepTimes()
   #worktreeRoot: string
   /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
   readonly #attachmentPath: (file: string) => string
@@ -872,6 +918,9 @@ export class Orchestrator {
   #onSideEvent: RecordedEventHandler
   #onQueue: (threadId: string, state: QueueState) => void
   #onBackgroundTasks: (tasks: BackgroundTask[]) => void
+  #onChatRow: () => void
+  /** The chats that change files in the same checkout as this one right now, by chat. */
+  #writingBeside = new Map<string, readonly string[]>()
   /** Each chat's background work a user can see and stop, by chat, in the order it started. */
   #backgroundTaskLists = new Map<string, BackgroundTask[]>()
   #onLog: (line: string) => void
@@ -976,8 +1025,17 @@ export class Orchestrator {
       /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
       onComputerUseChanged?: (status: ComputerUseStatus) => void
       onQueue?: (threadId: string, state: QueueState) => void
+      /** What a chat works towards changed (`setUntil`); null once it ended. */
+      onUntil?: (threadId: string, until: ThreadUntil | null) => void
+      /** How the command a chat works towards runs; tests give their own. */
+      runUntilCheck?: typeof runUntilCheck
       /** A chat's background work that still runs changed: every chat's, oldest first. */
       onBackgroundTasks?: (tasks: BackgroundTask[]) => void
+      /**
+       * A chat's row in the list says something new that no event of the chat carries: what it
+       * goes on with in the background, what was lost, who writes beside it.
+       */
+      onChatRow?: () => void
       /** A chat cannot be saved because the disk is full; told again only after a while. */
       onDiskFull?: () => void
       onLog: (line: string) => void
@@ -1070,6 +1128,23 @@ export class Orchestrator {
     },
   ) {
     this.#store = store
+    this.#backgroundWrite = new LatestWrite({
+      name: 'the background work of the chats',
+      write: (value) => store.setBackgroundWorkSnapshot(value),
+      onLog: (message) => handlers.onLog(message),
+    })
+    this.#background = new BackgroundLedger({
+      read: () => store.backgroundWorkSnapshot(),
+      write: (value) => this.#backgroundWrite.write(value),
+      exists: (threadId) => store.thread(threadId) !== undefined,
+      goesOn: (threadId) =>
+        store.subagents
+          .unfinished()
+          .filter((run) => run.parentThreadId === threadId && run.state === 'running')
+          .map(subagentName),
+      changed: (threadId) => this.#chatRowChanged(threadId),
+      log: (line) => handlers.onLog(line),
+    })
     this.#recordedDeltas = new RecordedDeltaBuffer(
       (threadId, event) => this.#commitRecordedDelta(threadId, event),
       { commitBatch: (records) => this.#commitRecordedDeltas(records) },
@@ -1103,6 +1178,10 @@ export class Orchestrator {
         createChild: (spec) => this.#startSubagentThread(spec),
         // The task goes past submitTurn: it is the broker's prompt, not the user's.
         sendToChild: async (threadId, task, options) => {
+          // An agent that cannot ask before it writes checks in a turn that only plans.
+          const session = options.check && this.#threads.get(threadId)?.session
+          const plan =
+            options.plan === true || (session && readsOnlyBy(session.capabilities) === 'plan')
           await this.trackSubmission(threadId, () =>
             this.#submitTurn(
               threadId,
@@ -1111,7 +1190,7 @@ export class Orchestrator {
               {
                 ...(options.model ? { model: options.model } : {}),
                 ...(options.effort ? { effort: options.effort } : {}),
-                ...(options.plan ? { plan: true } : {}),
+                ...(plan ? { plan: true } : {}),
               },
               `subagent-task-${crypto.randomUUID()}`,
             ),
@@ -1123,9 +1202,18 @@ export class Orchestrator {
         stopChild: (threadId) => this.interrupt(threadId, 'sub-agents (stopping a sub-agent chat)'),
         // Closing a sub-agent's chat ends its runtime and keeps its transcript.
         releaseChild: (threadId) => this.close(threadId),
+        declineChild: (threadId, request) => this.#declineCheck(threadId, request),
         outcome: (threadId, turnId) => this.#subagentOutcome(threadId, turnId),
         recordOnParent: (parentThreadId, event) => {
-          if (this.#store.thread(parentThreadId)) this.#record(parentThreadId, event)
+          if (!this.#store.thread(parentThreadId)) return
+          this.#record(parentThreadId, event)
+          this.#background.set(
+            parentThreadId,
+            'subagents',
+            this.#subagents
+              .working(parentThreadId)
+              .map((one) => ({ ...one, kind: 'agent' as const })),
+          )
         },
         interruptParent: (parentThreadId) =>
           this.interrupt(parentThreadId, 'a sub-agent (its parent chat)'),
@@ -1176,12 +1264,34 @@ export class Orchestrator {
             read: handlers.appTools.read,
             change: handlers.appTools.change,
             planning: (caller) => this.isPlanning(caller.threadId),
+            themes: handlers.appTools.themes,
           },
           handlers.scheduleTools,
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
+    const runCheck = handlers.runUntilCheck ?? runUntilCheck
+    this.#untilWrite = new LatestWrite({
+      name: 'what the chats work towards',
+      write: (runs) => store.setUntilRuns(runs),
+      onLog: (message) => handlers.onLog(message),
+    })
+    this.#until = new UntilRuns({
+      stands: (threadId) => this.#standsAt(threadId),
+      run: async (threadId, command, signal) => {
+        const folder = this.#repoPath(threadId)
+        this.#assertFolderExists(folder)
+        return runCheck(command, folder, signal)
+      },
+      prompt: (threadId, text, signal) => this.#promptUntil(threadId, text, signal),
+      say: (threadId, text) => this.#sayInChat(threadId, text),
+      changed: handlers.onUntil ?? (() => {}),
+      keep: (runs) => this.#untilWrite.write(runs),
+      log: (message) => handlers.onLog(message),
+      now: () => Date.now(),
+    })
     this.#onBackgroundTasks = handlers.onBackgroundTasks ?? (() => {})
+    this.#onChatRow = handlers.onChatRow ?? (() => {})
     this.#onLog = handlers.onLog
     this.#onLogin = handlers.onLogin
     this.#onMcpOAuth = handlers.onMcpOAuth ?? (() => {})
@@ -1279,6 +1389,10 @@ export class Orchestrator {
       modelLists: this.#modelLists,
       modelListAccounts: this.#modelListAccounts,
     }
+    // What chats worked towards ended with the app's last run; each says so itself.
+    const worked = store.untilRuns()
+    if (worked.length > 0) this.#untilWrite.write([])
+    for (const { threadId, command } of worked) this.#sayInChat(threadId, endedByRestart(command))
   }
 
   /**
@@ -2605,6 +2719,9 @@ export class Orchestrator {
   #noteEngineSubagent(threadId: string, item: Item): void {
     const subagent = item.subagent
     if (!subagent || subagent.threadId !== undefined) return
+    // The app's own sub-agents and checks have a chat and a session of their own, though their
+    // rows name none until it has started.
+    if (this.#store.subagents.get(item.id)) return
     let running = this.#engineSubagents.get(threadId)
     if (subagent.state === 'running') {
       if (!running) this.#engineSubagents.set(threadId, (running = new Set()))
@@ -3570,7 +3687,7 @@ export class Orchestrator {
     if (existing) return existing.thread
     if (existingId) {
       this.#sideThreads.delete(parentThreadId)
-      this.#sideParents.delete(existingId)
+      this.#forgetSideParent(existingId)
     }
 
     const starting = this.#startingSideThreads.get(parentThreadId)
@@ -3677,7 +3794,7 @@ export class Orchestrator {
       await started?.session.dispose()
       const sideThreadId = started?.thread.id
       if (sideThreadId) {
-        this.#sideParents.delete(sideThreadId)
+        this.#forgetSideParent(sideThreadId)
         if (this.#store.thread(sideThreadId)?.ephemeral) {
           this.#store.forgetWorktree(sideThreadId)
           this.#store.deleteThread(sideThreadId)
@@ -3694,6 +3811,155 @@ export class Orchestrator {
   /** The sub-agents TasteCode started for a chat, newest first. */
   subagents(threadId: string): ThreadSubagent[] {
     return this.#subagents.list(threadId)
+  }
+
+  /** What the chat works towards, if anything. */
+  until(threadId: string): ThreadUntil | null {
+    return this.#until.view(threadId)
+  }
+
+  /** Works towards a command that passes: see until.ts. */
+  setUntil(threadId: string, command: string, rounds?: number): ThreadUntil {
+    if (this.#panicStopping) throw new Error('Everything is being stopped. Try again.')
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.ephemeral || stored.closedAt !== undefined)
+      throw new Error('This chat is closed.')
+    this.#assertFolderExists(this.#repoPath(threadId))
+    const until = this.#until.set(threadId, command, rounds)
+    this.#takeBackQueuedUntil(threadId)
+    return until
+  }
+
+  stopUntil(threadId: string): void {
+    this.#until.stop(threadId)
+    this.#takeBackQueuedUntil(threadId)
+  }
+
+  /** What still waits in the chat's queue for a command the chat no longer works towards goes. */
+  #takeBackQueuedUntil(threadId: string): void {
+    const draining = this.#drainingQueues.get(threadId)
+    if (draining?.queueId.startsWith(UNTIL_PROMPT_PREFIX)) this.#takenBack.add(draining.queueId)
+    const queued = this.#queueEntries(threadId).filter((one) =>
+      one.id.startsWith(UNTIL_PROMPT_PREFIX),
+    )
+    for (const { id } of queued) this.deleteQueuedTurn(threadId, id)
+  }
+
+  /**
+   * Whether the chat's agent has finished and nothing waits to go to it (see UntilHost). A turn
+   * can end before its start has returned, or while a queued prompt is still being handed over:
+   * no later turn's end tells that those are done, so they are waited for here.
+   */
+  async #standsAt(threadId: string): Promise<'rests' | 'busy' | 'held'> {
+    // What a turn's end sets off (the queue going on) has begun after this.
+    await Promise.resolve()
+    for (let busy = this.#underWay(threadId); busy; busy = this.#underWay(threadId)) await busy
+    if (this.isTurnRunning(threadId)) return 'busy'
+    // Nothing sends what still waits now: a Stop or a restart held it, or it could not start.
+    return this.#hasQueuedTurns(threadId) ? 'held' : 'rests'
+  }
+
+  /** What is under way in a chat beside its turn, if anything. */
+  #underWay(threadId: string): Promise<unknown> | undefined {
+    const incoming = this.#incomingSubmissions.get(threadId)
+    return (
+      this.#turnStartBarriers.get(threadId)?.done ??
+      this.#drainingQueues.get(threadId)?.ended.done ??
+      this.#settlingStops.get(threadId)?.ended.done ??
+      this.#restoringThreads.get(threadId) ??
+      (incoming && Promise.allSettled(incoming)) ??
+      // Their results start the chat again: until then its agent has only paused.
+      this.#subagents.settled(threadId)
+    )
+  }
+
+  /**
+   * The app's own prompt towards a command that passes, on the setup the chat shows. Taking the
+   * folder's checkpoint or the chat's session up again can take seconds, in which the user may
+   * stop the work: then it is not sent, and a turn the agent was only beginning ends.
+   */
+  async #promptUntil(threadId: string, text: string, signal: AbortSignal): Promise<void> {
+    const { approval: _approval, ...options } = this.#store.threadSettings(threadId)
+    const id = `${UNTIL_PROMPT_PREFIX}${crypto.randomUUID()}`
+    const takeBack = () => this.#takenBack.add(id)
+    signal.addEventListener('abort', takeBack, { once: true })
+    try {
+      const sent = await this.trackSubmission(threadId, () =>
+        this.submitTurn(threadId, text, [], options, id),
+      )
+      if (!sent.queued) await this.#endTakenBack(threadId, id, sent.turnId)
+    } catch (error) {
+      // What the user wrote meanwhile waits behind it.
+      if (this.#takenBack.has(id)) void this.#drainQueue(threadId)
+      throw error
+    } finally {
+      signal.removeEventListener('abort', takeBack)
+      this.#takenBack.delete(id)
+    }
+  }
+
+  /** Keeps a prompt from the agent that was stopped on its way there. */
+  #refuseTakenBack(submissionId: string | undefined): void {
+    if (submissionId !== undefined && this.#takenBack.has(submissionId))
+      throw new Error('The work towards the command was stopped.')
+  }
+
+  /** Ends the turn of a prompt that was stopped while the agent was beginning it. */
+  async #endTakenBack(threadId: string, submissionId: string, turnId: string): Promise<void> {
+    const entry = this.#threads.get(threadId)
+    if (entry && this.#takenBack.has(submissionId) && this.#activeTurnIds.get(threadId) === turnId)
+      await this.#endRunningTurn(threadId, entry)
+  }
+
+  /** A line of the app's own between turns. */
+  #sayInChat(threadId: string, text: string): void {
+    if (!this.#store.thread(threadId)) return
+    this.#record(threadId, {
+      type: 'item.completed',
+      item: {
+        id: `notice-${crypto.randomUUID()}`,
+        turnId: '',
+        type: 'notice',
+        status: 'completed',
+        text,
+        createdAt: Date.now(),
+      },
+    })
+  }
+
+  /**
+   * Has another agent look over what a finished turn changed, for the user. Returns the row
+   * that shows it; what goes wrong before it starts is thrown.
+   */
+  checkTurn(threadId: string, check: Omit<SubagentCheckSpec, 'task'>): string {
+    if (this.#panicStopping) throw new Error('Everything is being stopped. Try again.')
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.ephemeral || stored.closedAt !== undefined)
+      throw new Error('This chat is closed.')
+    if (this.#activeTurnIds.get(threadId) === check.turnId)
+      throw new Error('This turn is still running.')
+    const items = projectHistoryItems(this.#store.history(threadId)).filter(
+      (item) => item.turnId === check.turnId && !item.subagent?.check,
+    )
+    const task = turnCheckTask(items, this.#store.turnDiff(threadId, check.turnId))
+    if (task === undefined) throw new Error('This turn changed no files.')
+    return this.#subagents.startCheck(threadId, { ...check, task })
+  }
+
+  /** The user stops a check of a turn. */
+  stopCheck(threadId: string, itemId: string): Promise<void> {
+    return this.#subagents.stopCheck(threadId, itemId)
+  }
+
+  /** A check asked for something; nobody sits beside it, so the answer is no. */
+  #declineCheck(threadId: string, request: { approval: string } | { question: string }): void {
+    try {
+      if ('approval' in request)
+        this.#get(threadId).session.respondToApproval(request.approval, 'deny')
+      else this.respondToUserInput(threadId, request.question, {})
+    } catch (error) {
+      this.#onLog(`Could not answer a check of ${threadId}: ${errorMessage(error)}`)
+    }
   }
 
   /**
@@ -4248,28 +4514,34 @@ export class Orchestrator {
       throw new Error('The chat that started this sub-agent closed.')
     }
     const parentPath = storedParent.worktreePath ?? resolveWorkspacePath(storedParent.projectPath)
-    // A plan turn's sub-agent asks before anything its plan mode lets through.
-    const approval = spec.plan
-      ? 'ask'
-      : await this.#subagentApproval(spec.parentThreadId, spec.provider)
+    // Never a higher access level than the chat that starts it. A check asks for all it may
+    // not do by itself, and is told no; a plan turn's sub-agent asks before anything its plan
+    // mode lets through.
+    const approval =
+      spec.check || spec.plan
+        ? 'ask'
+        : await this.#subagentApproval(spec.parentThreadId, spec.provider)
     const accountId = accountForNewThread(this.#accounts, spec.provider, spec.agent, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
     if (!storedParent.worktreePath) this.#assertFolderExists(parentPath)
     const mcp = this.#mcpRuntimeOptions(spec.provider, storedParent.projectPath)
     // Awaited only when offered, so other starts keep their timing.
-    const tools = this.#offersSubagentTools(
-      spec.provider,
-      this.#subagentLevel(spec.parentThreadId) + 1,
-    )
-      ? await this.#agentToolsOptions(spec.provider, undefined, mcp, true)
-      : { options: mcp, grant: undefined }
+    // A check of a turn gets neither the project's servers nor sub-agents of its own.
+    const tools = spec.check
+      ? { options: {}, grant: undefined }
+      : this.#offersSubagentTools(spec.provider, this.#subagentLevel(spec.parentThreadId) + 1)
+        ? await this.#agentToolsOptions(spec.provider, undefined, mcp, true)
+        : { options: mcp, grant: undefined }
     const runtimeOptions: StartOptions = {
       approval,
+      ...(spec.check ? { readOnly: true } : {}),
       ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
       ...(spec.model ? { model: spec.model } : {}),
       ...(spec.effort ? { effort: spec.effort } : {}),
-      instructions: composeInstructions(subagentInstructions(spec.isolated)),
+      instructions: composeInstructions(
+        spec.check ? CHECK_INSTRUCTIONS : subagentInstructions(spec.isolated),
+      ),
       ...tools.options,
       ...this.#contextRuntimeOptions(spec.provider, spec.agent, accountId),
     }
@@ -4287,6 +4559,10 @@ export class Orchestrator {
       }
       const workspacePath = worktree?.workPath ?? worktree?.path ?? parentPath
       started = await runtime.start(workspacePath, runtimeOptions)
+      if (spec.check && !readsOnlyBy(started.session.capabilities))
+        throw new Error(
+          `${this.#sourceName(spec.provider, spec.agent)} cannot look at changes without being able to make some.`,
+        )
       const thread = onAccount(started.thread, accountId)
       this.#saveSubagentHistoryRecord(thread)
       assertCurrent()
@@ -4325,7 +4601,7 @@ export class Orchestrator {
       this.#store.setThreadApproval(thread.id, approval)
       // The chat's access may have changed while the agent started, before it had a chat to
       // change; from here on every change reaches it.
-      if (!spec.plan) await this.#followParentApproval(thread.id)
+      if (!spec.plan && !spec.check) await this.#followParentApproval(thread.id)
       return worktree ? { threadId: thread.id, branch: worktree.branch } : thread.id
     } catch (error) {
       tools.grant?.revoke()
@@ -4374,8 +4650,11 @@ export class Orchestrator {
     )
     // An engine with a plan mode hands its plan over as an item of its own.
     const plan = items.findLastIndex((item) => item.type === 'plan' && item.text?.trim())
+    // For a check in a turn that only planned, that plan is the whole answer.
+    const parts =
+      plan >= 0 && this.#store.subagents.forThread(threadId)?.check ? [plan] : [message, plan]
     const answer =
-      [...new Set([message, plan])]
+      [...new Set(parts)]
         .filter((index) => index >= 0)
         .sort((a, b) => a - b)
         .map((index) => items[index]!.text)
@@ -4383,7 +4662,10 @@ export class Orchestrator {
     const error = items.findLast((item) => item.type === 'error' && item.text?.trim())?.text
     const changedPaths = [
       ...new Set(
-        items.flatMap((item) => (item.type === 'file_change' && item.path ? [item.path] : [])),
+        items.flatMap((item) =>
+          // A failed one was refused, or did not go through.
+          item.type === 'file_change' && item.path && item.status !== 'failed' ? [item.path] : [],
+        ),
       ),
     ]
     return { answer, error, changedPaths }
@@ -4391,8 +4673,9 @@ export class Orchestrator {
 
   /**
    * Keeps the words the user typed; whatever the prompt carries in front of them is not theirs,
-   * nor is what the message quotes or passes on: a log can name any provider. Such a message
-   * leaves the words of the turn it joins, and a turn it starts has none.
+   * nor is what the message quotes or passes on, or what a command printed that the app sends
+   * on by itself: a log, or another agent, can name any provider. Such a message leaves the
+   * words of the turn it joins, and a turn it starts has none.
    */
   #noteUserPrompt(
     threadId: string,
@@ -4402,8 +4685,10 @@ export class Orchestrator {
   ): void {
     // Results that started a turn are no word of the user, and go on with what they last asked.
     if (submissionId?.startsWith(WAKE_PREFIX)) return
-    this.#wakesInARow.delete(threadId)
-    if (submissionId?.startsWith(PASSED_ON_PREFIX)) {
+    // Nor is what the app sends on towards a command: only the user ends a row of such turns.
+    const untilPrompt = submissionId?.startsWith(UNTIL_PROMPT_PREFIX) === true
+    if (!untilPrompt) this.#wakesInARow.delete(threadId)
+    if (untilPrompt || submissionId?.startsWith(PASSED_ON_PREFIX)) {
       if (into === 'new turn') this.#latestUserPrompts.delete(threadId)
       return
     }
@@ -4419,6 +4704,8 @@ export class Orchestrator {
     submission?: UserSubmission,
   ): Promise<string> {
     this.#noteUserPrompt(threadId, text, submission?.id, 'new turn')
+    if (options.plan) this.#planAsked.add(threadId)
+    else this.#planAsked.delete(threadId)
     // Creatify's marker is no file. It asks for the creative skills note behind
     // the words; without a skill installed the prompt goes as written. The old
     // Design marker of an earlier client or queue starts nothing; it goes too.
@@ -4488,6 +4775,8 @@ export class Orchestrator {
     this.#touchThreadRuntime(threadId)
     if (!this.#sideParents.has(threadId) && !this.#subagentParents.has(threadId))
       this.#wakeForActivity(threadId)
+    const submissionId = submission?.id
+    this.#refuseTakenBack(submissionId)
     const panicGeneration = this.#panicGeneration
     const pendingStart = this.#beginTurnStart(threadId, submission, planMode)
     this.#addSidebarStatus(this.#startingTurns, threadId)
@@ -4515,7 +4804,7 @@ export class Orchestrator {
       })
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
     const disposeGeneration = this.#disposeGeneration
-    let lostTasks: readonly string[] | undefined
+    let lostWork: readonly LostWork[] | undefined
     try {
       this.#checkoutAccess.beginTurn(this.#repoPath(threadId), threadId)
       // Before the agent writes, not after. A checkpoint taken afterwards would
@@ -4544,7 +4833,7 @@ export class Orchestrator {
           handover ||
           continuation ||
           instructed ||
-          this.#lostBackgroundTasks.has(threadId) ||
+          this.#background.hasLost(threadId) ||
           unreadSubagents !== undefined ||
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
@@ -4554,9 +4843,9 @@ export class Orchestrator {
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
-      if (!command) lostTasks = this.#lostBackgroundTasks.get(threadId)
-      if (lostTasks) {
-        this.#lostBackgroundTasks.delete(threadId)
+      if (!command) lostWork = this.#background.takeLost(threadId)
+      const lostTasks = lostWork?.flatMap((one) => (one.reported ? [] : [one.name]))
+      if (lostTasks?.length) {
         prompt = lostTasksNotice(lostTasks) + prompt
         pendingStart.submission ??= {
           id: crypto.randomUUID(),
@@ -4579,10 +4868,11 @@ export class Orchestrator {
               threadId,
               continuation ? await this.#promptWithEarlierChat(threadId, prompt) : prompt,
             )
+      this.#refuseTakenBack(submissionId)
       this.#notePromptWrapping(threadId, sent !== text)
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
-      lostTasks = undefined
+      lostWork = undefined
       if (panicGeneration !== this.#panicGeneration) {
         await entry.session.interrupt(threadId)
         throw new Error('turn cancelled by panic stop')
@@ -4611,14 +4901,11 @@ export class Orchestrator {
       // The agent had begun the turn a Stop ended with it: the prompt was sent, and is recorded.
       if (turnStartBarrier.abandonedTurnId !== undefined) return turnStartBarrier.abandonedTurnId
       if (
-        lostTasks &&
+        lostWork &&
         this.#disposeGeneration === disposeGeneration &&
         this.#store.thread(threadId)
       ) {
-        this.#lostBackgroundTasks.set(threadId, [
-          ...lostTasks,
-          ...(this.#lostBackgroundTasks.get(threadId) ?? []),
-        ])
+        this.#background.giveBack(threadId, lostWork)
       }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
       this.#forgetPendingTurnStart(threadId, pendingStart)
@@ -4823,6 +5110,7 @@ export class Orchestrator {
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
+    this.#refuseTakenBack(clientSubmissionId)
     if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
     // Refused now rather than when the queue reaches it.
     planModeFor(options.plan, this.#threads.get(threadId)?.session.capabilities.plan)
@@ -5133,7 +5421,7 @@ export class Orchestrator {
     )
     if (ownedTurnKey && recordsSteer) this.#serverOwnedUserTurns.add(ownedTurnKey)
     const generation = this.#panicGeneration
-    const draining: QueueDrain = { queueId: item.id }
+    const draining: QueueDrain = { queueId: item.id, ended: untilEnded() }
     this.#drainingQueues.set(threadId, draining)
     const current = () =>
       generation === this.#panicGeneration && this.#threads.get(threadId)?.session === session
@@ -5185,6 +5473,7 @@ export class Orchestrator {
         this.#drainingQueues.delete(threadId)
         void this.#drainQueue(threadId)
       }
+      draining.ended.end()
     }
   }
 
@@ -5335,6 +5624,7 @@ export class Orchestrator {
     ) {
       event = { ...event, item: { ...event.item, status: 'started' } }
     }
+    event = this.#stepTimes.timed(threadId, event)
     let matchedStart: PendingTurnStart | undefined
     if (event.type === 'turn.started') {
       matchedStart =
@@ -5401,6 +5691,9 @@ export class Orchestrator {
       if (event.item.status === 'failed') paths.delete(event.item.id)
       else paths.set(event.item.id, event.item.path)
       this.#turnWrittenPaths.set(threadId, paths)
+      // A change that only began may still wait for a yes, or get a no.
+      if (event.type === 'item.completed' && event.item.status === 'completed')
+        this.#noteChangedCheckout(threadId, event.item.path)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
       this.#markIdleRuntimeEligible(threadId)
@@ -5414,6 +5707,7 @@ export class Orchestrator {
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
       this.#suppressedUserItems.delete(threadId)
       this.#recordedTurnDiffs.delete(threadId)
+      this.#endWritingBeside(threadId)
       this.#releaseCheckoutIfIdle(threadId)
     }
     if (event.type === 'diff.updated' && this.#activeTurnIds.get(threadId) === event.turnId) {
@@ -5455,8 +5749,17 @@ export class Orchestrator {
       this.#subagents.childEvent(threadId, event)
     } else {
       this.#onEvent(threadId, event, seq, serializedEvent)
-      if (event.type === 'turn.completed' || event.type === 'thread.error')
+      if (event.type === 'turn.started') this.#until.turnStarted(threadId)
+      if (event.type === 'turn.completed' || event.type === 'thread.error') {
+        // A plan waits for the user's word before anything is done towards the command.
+        this.#until.turnEnded(
+          threadId,
+          event.type === 'turn.completed' &&
+            event.status === 'completed' &&
+            !this.#planAsked.has(threadId),
+        )
         this.#computerUse.turnEnded(threadId)
+      }
     }
     // What its turn started carries on in the background, a sub-agent's own included.
     if (!sideChat && (event.type === 'turn.completed' || event.type === 'thread.error')) {
@@ -5647,6 +5950,35 @@ export class Orchestrator {
     return readSessionDiff(this.#diffRepoPath(threadId), threadId, this.#store)
   }
 
+  /** What the user has looked at of these changed files (Changes), as they are now. */
+  async seenChanges(threadId: string, paths: readonly string[]): Promise<SeenChange[]> {
+    const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
+    const began = this.#store.thread(threadId)?.createdAt ?? 0
+    return readSeen(root, threadId, paths, began, this.#store.seenChanges)
+  }
+
+  /** Notes what the user looked at (`seen`), or wants as new again (`unseen`); with a mark's
+      `undo` it is that mark that is taken back, while it is known. */
+  async markChanges(
+    threadId: string,
+    seen: readonly { path: string; id: string }[],
+    unseen: readonly string[],
+    undo?: string,
+  ): Promise<{ files: SeenChange[]; undo?: string }> {
+    const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
+    const table = this.#store.seenChanges
+    const back = undo !== undefined && table.undo(threadId, undo)
+    const done = back ? undefined : await markSeen(root, threadId, seen, unseen, table)
+    const files = await this.seenChanges(threadId, [...seen.map((one) => one.path), ...unseen])
+    return { files, ...(done ? { undo: done } : {}) }
+  }
+
+  /** What is new in one file since the user looked at it. */
+  async changesSince(threadId: string, file: string): Promise<string | null> {
+    const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
+    return seenPatch(root, threadId, file, this.#store.seenChanges)
+  }
+
   /** Reverse only the exact provider patch shown in the latest edit block. */
   async undoTurnChanges(threadId: string, turnId: string, expectedDiff: string): Promise<void> {
     if (this.isTurnRunning(threadId)) {
@@ -5810,6 +6142,35 @@ export class Orchestrator {
     await session.stopBackgroundTask(taskId)
   }
 
+  /** What a chat goes on with outside its turn, for its row in the list. */
+  background(threadId: string): ThreadBackground | undefined {
+    return this.#background.running(threadId)
+  }
+
+  /** The background work a chat lost and its agent has not heard of. */
+  lostBackground(threadId: string): LostBackground | undefined {
+    return this.#background.lost(threadId)
+  }
+
+  /** The other listed chats that change files in this chat's checkout right now. */
+  writingBeside(threadId: string): readonly string[] | undefined {
+    return this.#writingBeside.get(threadId)
+  }
+
+  /** What a chat's agent goes on with as it now reports it; nothing without a session. */
+  #noteBackground(threadId: string, session?: AgentSession): void {
+    const agents = session?.backgroundAgents?.() ?? []
+    this.#setBackgroundTasks(threadId, session?.backgroundTasks?.() ?? [])
+    const helpers = new Set(agents.map((one) => one.id))
+    this.#background.set(threadId, 'process', [
+      ...agents.map(({ id, description }) => ({ id, description, kind: 'agent' as const })),
+      ...(this.#backgroundTaskLists.get(threadId) ?? []).flatMap(
+        ({ id, description, startedAt }) =>
+          helpers.has(id) ? [] : [{ id, description, startedAt, kind: 'command' as const }],
+      ),
+    ])
+  }
+
   /** A chat's background tasks as its agent now reports them; a known one keeps its start. */
   #setBackgroundTasks(
     threadId: string,
@@ -5926,8 +6287,10 @@ export class Orchestrator {
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
     this.#reviewUndos.delete(threadId)
-    this.#lostBackgroundTasks.delete(threadId)
+    this.#background.forget(threadId)
     this.#latestUserPrompts.delete(threadId)
+    this.#planAsked.delete(threadId)
+    this.#until.stop(threadId)
     this.#wrappedPrompts.delete(threadId)
     this.#resumeStops.invalidate(threadId)
     this.#stopCounts.delete(threadId)
@@ -5950,7 +6313,7 @@ export class Orchestrator {
         this.#reviewUndos.delete(childId)
         this.#unsavedEvents.discard(childId)
         this.#subagentParents.delete(childId)
-        this.#lostBackgroundTasks.delete(childId)
+        this.#background.forget(childId)
       }
     }
     this.#inboxProjections.delete(threadId)
@@ -5965,6 +6328,7 @@ export class Orchestrator {
     this.#turnStartSnapshots.delete(threadId)
     this.#turnWrittenPaths.delete(threadId)
     this.#lastTurnWrittenPaths.delete(threadId)
+    this.#endWritingBeside(threadId)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {
@@ -5976,6 +6340,12 @@ export class Orchestrator {
   #deleteSidebarStatus(set: Set<string>, threadId: string): void {
     if (!set.delete(threadId)) return
     this.#recordSidebarStatusChange(threadId)
+  }
+
+  /** A chat's row changed by something no event of the chat tells the clients. */
+  #chatRowChanged(threadId: string): void {
+    this.#recordSidebarStatusChange(threadId)
+    this.#onChatRow()
   }
 
   #recordSidebarStatusChange(threadId: string): void {
@@ -6423,7 +6793,7 @@ export class Orchestrator {
     queue.splice(index, 1)
     this.#retainQueueEntries(threadId, queue)
 
-    const draining: QueueDrain = { queueId: next.id }
+    const draining: QueueDrain = { queueId: next.id, ended: untilEnded() }
     this.#drainingQueues.set(threadId, draining)
     this.#notifyQueue(threadId)
     const generation = this.#panicGeneration
@@ -6474,6 +6844,7 @@ export class Orchestrator {
       if (this.#activeTurnIds.get(threadId) === turnId) {
         this.#addSidebarStatus(this.#activeTurns, threadId)
       }
+      await this.#endTakenBack(threadId, next.id, turnId)
       // Completion can arrive before the provider acknowledges the send. Its
       // drain was blocked by this dispatch, so retry after releasing the latch.
       drainNext = draining.completedTurnId === turnId && !this.isTurnRunning(threadId)
@@ -6490,6 +6861,10 @@ export class Orchestrator {
           // An empty cached array can be evicted while the send is pending.
           // Restore from storage so newer queued prompts remain visible.
           this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), next])
+          if (this.#takenBack.has(next.id)) {
+            this.deleteQueuedTurn(threadId, next.id)
+            drainNext = true
+          }
           if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
           if (failed === undefined) this.#notifyQueue(threadId)
           else {
@@ -6506,11 +6881,13 @@ export class Orchestrator {
           : 'queued turn ended after acceptance or cancellation',
       )
     } finally {
+      this.#takenBack.delete(next.id)
       if (this.#drainingQueues.get(threadId) === draining) {
         this.#drainingQueues.delete(threadId)
         this.#pruneIdleThreadRuntimes()
         if (drainNext) void this.#drainQueue(threadId)
       }
+      draining.ended.end()
     }
   }
 
@@ -6747,6 +7124,9 @@ export class Orchestrator {
    */
   async restoreCheckpoint(threadId: string, checkpointId: number): Promise<{ undo: string }> {
     return this.#withRestoreLock(threadId, async () => {
+      // The turns they look over may go, and the files under them change.
+      await this.#subagents.stopChecks(threadId)
+      this.#until.stop(threadId)
       const stored = this.#store.thread(threadId)
       const checkpoint = this.#store.checkpoint(checkpointId)
       if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
@@ -7234,6 +7614,8 @@ export class Orchestrator {
     await this.#resumingThreads.get(threadId)?.catch(() => undefined)
     const stored = this.#store.thread(threadId)
     if (stored?.ownerThreadId === undefined) return
+    // A check only reads, whatever its chat may do: it goes on asking, and is told no.
+    if (this.#store.subagents.forThread(threadId)?.check) return
     const approval = await this.#subagentApproval(stored.ownerThreadId, stored.provider)
     const before =
       this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask'
@@ -7298,6 +7680,7 @@ export class Orchestrator {
     // A chat's sub-agents stop with it, a background one included. A chat
     // without any keeps the exact timing it had.
     const children = this.#subagents.stopFor(threadId)
+    this.#until.pause(threadId)
     try {
       this.#resumeStops.advance(threadId)
       // Only prompts already on their way when Stop came can start the turn it stops.
@@ -7360,31 +7743,36 @@ export class Orchestrator {
         (this.#activeTurnStopsBefore.get(threadId) ?? 0) > stopsBefore
       )
         return
-      // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
-      // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
-      const stop = this.#settleStoppedTurn(threadId, entry)
-      try {
-        await entry.session.interrupt(threadId)
-        if (stop) stop.confirmed = true
-      } catch (error) {
-        if (!stop) throw error
-        // The turn has ended meanwhile, by the agent or with its process.
-        if (this.#settlingStops.get(threadId) !== stop) return
-        if (!entry.resumable) {
-          // The agent runs on and nothing can end it without losing the chat; say so.
-          this.#finishSettlingStop(threadId, stop)
-          throw error
-        }
-        // The chat already shows the turn as stopped, so end the agent that refused to stop.
-        // The next prompt resumes the session in a new process.
-        await this.#endUnconfirmedStop(
-          threadId,
-          stop,
-          `The agent refused Stop (${errorMessage(error)})`,
-        )
-      }
+      await this.#endRunningTurn(threadId, entry)
     } finally {
       if (children) await children
+    }
+  }
+
+  /** Ends the turn an agent has begun, for the user at once. */
+  async #endRunningTurn(threadId: string, entry: AttachedThreadRuntime): Promise<void> {
+    // The chat shows the turn stopped now. An agent can take seconds to confirm a Stop,
+    // or never do so, and the chat must not keep running behind "Stopping…" meanwhile.
+    const stop = this.#settleStoppedTurn(threadId, entry)
+    try {
+      await entry.session.interrupt(threadId)
+      if (stop) stop.confirmed = true
+    } catch (error) {
+      if (!stop) throw error
+      // The turn has ended meanwhile, by the agent or with its process.
+      if (this.#settlingStops.get(threadId) !== stop) return
+      if (!entry.resumable) {
+        // The agent runs on and nothing can end it without losing the chat; say so.
+        this.#finishSettlingStop(threadId, stop)
+        throw error
+      }
+      // The chat already shows the turn as stopped, so end the agent that refused to stop.
+      // The next prompt resumes the session in a new process.
+      await this.#endUnconfirmedStop(
+        threadId,
+        stop,
+        `The agent refused Stop (${errorMessage(error)})`,
+      )
     }
   }
 
@@ -7440,6 +7828,7 @@ export class Orchestrator {
           ),
         this.#stopSettleMs,
       ),
+      ended: untilEnded(),
     }
     stop.timer.unref?.()
     this.#settlingStops.set(threadId, stop)
@@ -7522,6 +7911,7 @@ export class Orchestrator {
     if (this.#settlingStops.get(threadId) !== stop) return
     clearTimeout(stop.timer)
     this.#settlingStops.delete(threadId)
+    stop.ended.end()
     this.#releaseCheckoutIfIdle(threadId)
     // Prompts sent after the Stop waited for the agent to finish it. Prompts queued before
     // it stay held until the user sends again.
@@ -7588,6 +7978,7 @@ export class Orchestrator {
     this.#cancelResumingPrompts('turn cancelled by panic stop')
     // Every sub-agent ends as stopped; the busy chats below include theirs.
     this.#subagents.release()
+    this.#until.stopAll()
     // No chat keeps the computer; the busy chats below stop.
     this.#computerUse.release()
     try {
@@ -7705,6 +8096,7 @@ export class Orchestrator {
     // Recorded before waiting for the Side chat to stop, so a replacement Side
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
+    this.#until.stop(threadId)
     this.#reviewUndos.delete(threadId)
     this.#revokeAgentTools(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
@@ -7775,6 +8167,7 @@ export class Orchestrator {
     this.#returnClaimedPrompt(threadId)
     const sideThreadId = this.#sideThreads.get(threadId)
     const runtimeDisposed = this.#disposeThreadRuntime(threadId, 'close')
+    this.#until.stop(threadId)
     this.#flushDeltas(threadId)
     const subagentsEnded = this.#endSubagents(threadId)
     // The detached runtimes' own cleanup events are dropped, so settle their turns and
@@ -7849,7 +8242,7 @@ export class Orchestrator {
       if (stored.parentThreadId && this.#sideThreads.get(stored.parentThreadId) === threadId) {
         this.#sideThreads.delete(stored.parentThreadId)
       }
-      this.#sideParents.delete(threadId)
+      this.#forgetSideParent(threadId)
       const release = this.checkpointRelease(threadId)
       // This is a borrowed checkout, never owned by the temporary chat.
       this.#store.forgetWorktree(threadId)
@@ -7939,6 +8332,7 @@ export class Orchestrator {
     const settlingStop = this.#settlingStops.get(threadId)
     if (settlingStop) clearTimeout(settlingStop.timer)
     this.#settlingStops.delete(threadId)
+    settlingStop?.ended.end()
     const providerStopped = this.#stopThreadProvider(threadId, entry?.session)
     // A session gone before its handover turn ended may never have read it.
     const handover = this.#handoverTurns.get(threadId)
@@ -7950,7 +8344,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
-    this.#setBackgroundTasks(threadId, [])
+    this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
     this.#runtimeOperationCounts.delete(threadId)
     this.#mcpOAuthThreads.delete(threadId)
@@ -8137,6 +8531,7 @@ export class Orchestrator {
     // Their git runs work in the checkouts.
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
+    this.#until.dispose()
     this.#computerUse.dispose()
     const agentToolsClosed = this.#agentTools?.close()
     this.#agentToolGrants.clear()
@@ -8171,6 +8566,8 @@ export class Orchestrator {
       ...providerStops,
     ])
     this.#unsavedEvents.close()
+    this.#untilWrite.close()
+    this.#backgroundWrite.close()
     this.#recordedDeltas.flushAll()
     this.#threads.clear()
     this.#runtimeThreadIdsByProject.clear()
@@ -8180,7 +8577,9 @@ export class Orchestrator {
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
     this.#backgroundTaskLists.clear()
-    this.#lostBackgroundTasks.clear()
+    this.#background.end()
+    this.#writingBeside.clear()
+    this.#changedCheckout.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
@@ -8231,8 +8630,61 @@ export class Orchestrator {
       !this.isTurnRunning(threadId) &&
       !this.#stoppingSessions.has(threadId) &&
       !this.#settlingStops.has(threadId)
-    )
+    ) {
+      this.#endWritingBeside(threadId)
       this.#checkoutAccess.endTurn(threadId)
+    }
+  }
+
+  /** A side chat's files count as its parent's until here: the parent is worked out again. */
+  #forgetSideParent(threadId: string): void {
+    this.#endWritingBeside(threadId)
+    this.#sideParents.delete(threadId)
+  }
+
+  /**
+   * A chat's turn changed a file. Its first one in the checkout it works in is news for the chats
+   * that change files there too; a scratch file elsewhere is nobody else's business.
+   */
+  #noteChangedCheckout(threadId: string, file: string): void {
+    if (this.#changedCheckout.has(threadId) || !this.#checkoutAccess.isWriting(threadId)) return
+    const stored = this.#store.thread(threadId)
+    if (!stored) return
+    const folder = path.resolve(stored.worktreePath ?? resolveWorkspacePath(stored.projectPath))
+    const changed = path.resolve(folder, file)
+    // The folder may be one of several in its repository, or a link to where the files are.
+    if (!isInFolder(folder, changed) && !isInFolder(canonicalCheckoutRoot(folder), changed)) return
+    this.#changedCheckout.add(threadId)
+    this.#noteWritingBeside([threadId, ...this.#checkoutAccess.writersBeside(threadId)])
+  }
+
+  /** A chat no longer changes files: its turn ended, its agent stopped, or the chat is gone. */
+  #endWritingBeside(threadId: string): void {
+    if (this.#changedCheckout.delete(threadId))
+      this.#noteWritingBeside([threadId, ...this.#checkoutAccess.writersBeside(threadId)])
+  }
+
+  /**
+   * Works out again which chats change files side by side, among the chats of one checkout. A
+   * sub-agent's or side chat's files count as its parent chat's: a chat is never beside itself.
+   */
+  #noteWritingBeside(threadIds: readonly string[]): void {
+    const chatOf = (threadId: string) => {
+      let chat = this.#sideParents.get(threadId) ?? threadId
+      // A sub-agent's own sub-agents belong to the same chat.
+      for (let up = this.#subagentParents.get(chat); up; up = this.#subagentParents.get(chat))
+        chat = up
+      return chat
+    }
+    const writing = new Set(threadIds.filter((one) => this.#changedCheckout.has(one)).map(chatOf))
+    for (const chat of new Set(threadIds.map(chatOf))) {
+      const beside = writing.has(chat) ? [...writing].filter((other) => other !== chat) : []
+      const was = this.#writingBeside.get(chat) ?? []
+      if (beside.length === was.length && beside.every((other) => was.includes(other))) continue
+      if (beside.length) this.#writingBeside.set(chat, beside)
+      else this.#writingBeside.delete(chat)
+      this.#chatRowChanged(chat)
+    }
   }
 
   /** A start whose cleanup failed may leave its agent running; a later stop retries it. */
@@ -8365,6 +8817,7 @@ export class Orchestrator {
     if (!stored.worktreePath) this.#assertFolderExists(workspacePath)
     const approval = this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId)
     const resumeState = this.#store.threadRuntimeState(threadId)
+    const check = stored.ephemeral && this.#store.subagents.forThread(threadId)?.check === true
     const options: StartOptions = {
       // Opening without the turn's model options would make an engine that
       // applies them at launch (Claude effort) restart right after resuming.
@@ -8374,29 +8827,32 @@ export class Orchestrator {
       ...(stored.agent ? { agent: stored.agent } : {}),
       ...(approval ? { approval } : {}),
       cancel: generation.stop.signal,
-      // Side chats never get the agent tools; sub-agents only those for sub-agents of their own.
-      ...((
-        stored.ownerThreadId !== undefined
-          ? !this.#offersSubagentTools(stored.provider, this.#subagentLevel(threadId))
-          : stored.ephemeral || !this.#offersAgentTools(stored.provider)
-      )
-        ? this.#mcpRuntimeOptions(
-            stored.provider,
-            stored.projectPath,
-            stored.ephemeral ? undefined : threadId,
-          )
+      // Side chats never get the agent tools; sub-agents only those for sub-agents of their own,
+      // and a check of a turn, held to reading, neither those nor the project's servers.
+      ...(check
+        ? { readOnly: true }
         : (
-            await this.#agentToolsOptions(
-              stored.provider,
-              threadId,
-              this.#mcpRuntimeOptions(
-                stored.provider,
-                stored.projectPath,
-                stored.ephemeral ? undefined : threadId,
-              ),
-              stored.ownerThreadId !== undefined,
+              stored.ownerThreadId !== undefined
+                ? !this.#offersSubagentTools(stored.provider, this.#subagentLevel(threadId))
+                : stored.ephemeral || !this.#offersAgentTools(stored.provider)
             )
-          ).options),
+          ? this.#mcpRuntimeOptions(
+              stored.provider,
+              stored.projectPath,
+              stored.ephemeral ? undefined : threadId,
+            )
+          : (
+              await this.#agentToolsOptions(
+                stored.provider,
+                threadId,
+                this.#mcpRuntimeOptions(
+                  stored.provider,
+                  stored.projectPath,
+                  stored.ephemeral ? undefined : threadId,
+                ),
+                stored.ownerThreadId !== undefined,
+              )
+            ).options),
       ...this.#contextRuntimeOptions(stored.provider, stored.agent, stored.accountId),
     }
     const sessionStart = this.#sessionStart(stored.provider, undefined, {
@@ -8754,7 +9210,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
-    this.#setBackgroundTasks(threadId, [])
+    this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
     // The tracked stop path keeps a failed stop for shutdown to retry, and a
     // resume waits for it rather than starting a second process alongside.
@@ -8995,12 +9451,12 @@ export class Orchestrator {
     })
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
-    this.#setBackgroundTasks(thread.id, [])
+    this.#noteBackground(thread.id)
     this.#openRequests.delete(thread.id)
     session.onBackgroundTasksChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session || !this.#store.thread(thread.id))
         return
-      this.#setBackgroundTasks(thread.id, session.backgroundTasks?.() ?? [])
+      this.#noteBackground(thread.id, session)
     })
     // A final loss report also counts during dispose, after the runtime has been detached.
     const disposeGeneration = this.#disposeGeneration
@@ -9011,10 +9467,7 @@ export class Orchestrator {
         !this.#store.thread(thread.id)
       )
         return
-      this.#lostBackgroundTasks.set(thread.id, [
-        ...(this.#lostBackgroundTasks.get(thread.id) ?? []),
-        ...tasks,
-      ])
+      this.#background.lose(thread.id, tasks)
     })
     session.onBackgroundWorkChanged?.(() => {
       if (this.#threads.get(thread.id)?.session !== session) return

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { spawn, type IPty, type spawn as Spawn } from 'node-pty'
 import type { Processes } from '@harness/proc/terminal-processes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { terminalCommand } from './scripts'
 import { TerminalEnds, TerminalShells, windowsBuild } from './terminals'
 
 let exit = () => {}
@@ -25,6 +26,16 @@ describe('opening a terminal', () => {
     expect(shells.open(size)).toEqual({ term })
     const cwds = spawn.mock.calls.map((call) => (call as unknown as [0, 0, { cwd: string }])[2].cwd)
     expect(cwds).toEqual([tmpdir(), homedir()])
+  })
+
+  it('runs a script in place of a shell, with the same surroundings', () => {
+    const spawn = vi.fn((_file: string, _args: string[] | string, _how: { env: object }) => term)
+    const shells = new TerminalShells(spawn as unknown as typeof Spawn, () => 'shell')
+    expect(shells.open({ ...size, cwd: tmpdir(), run: 'pnpm run dev' })).toEqual({ term })
+    shells.open({ ...size, cwd: tmpdir() })
+    const [script, shell] = spawn.mock.calls
+    expect(script!.slice(0, 2)).toEqual(terminalCommand('pnpm run dev', 'shell'))
+    expect(script![2]).toEqual(shell![2])
   })
 
   it('knows the terminals in a folder until they end', () => {

@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import os from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CustomHarness } from '@harness/contracts'
+import type { CustomHarness, ProviderId } from '@harness/contracts'
 import type { StartOptions } from './adapters.js'
 
 /**
@@ -1052,6 +1052,23 @@ describe('one-shot provider turn options', () => {
     await expect(runtime.start('/repo', { agent: 'removed-grok' })).rejects.toThrow(
       'custom harness "removed-grok" no longer exists',
     )
+  })
+})
+
+describe('a session that only looks', () => {
+  it('is one for the engine too, started or opened again', async () => {
+    const opened: Array<(provider: ProviderId, options: StartOptions) => Promise<unknown>> = [
+      (provider, options) => providerRuntime(provider, () => {}).start('/repo', options),
+      (provider, options) => providerRuntime(provider, () => {}).resume!('t1', '/repo', options),
+    ]
+    for (const open of opened) {
+      for (const readOnly of [true, undefined]) {
+        await open('claude-code', { approval: 'ask', readOnly })
+        expect(turnAdapters.at(-1)?.startOptions?.['readOnly']).toBe(readOnly)
+        await open('opencode', { approval: 'ask', readOnly })
+        expect(turnAdapters.at(-1)?.launchOptions?.['readOnly']).toBe(readOnly)
+      }
+    }
   })
 })
 

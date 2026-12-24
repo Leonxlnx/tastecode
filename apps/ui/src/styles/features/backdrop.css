@@ -59,7 +59,7 @@
   background-size: var(--cell) var(--cell);
 }
 
-/* The gradient wallpaper (GradientBackdrop), the default: the app icon's own ground, measured from it
+/* The gradient wallpaper (GradientBackdrop): the app icon's own ground, measured from it
    (features/backdrop/ground.ts, made by scripts/backdrop-logo.mjs). The still picture paints at once;
    the shader's canvas draws the same picture over it at the page's exact size and fades in on its
    first frame. */
@@ -88,6 +88,13 @@
   opacity: 1;
 }
 
+/* Once the shader has drawn, the still picture under it goes: in a page's round corners the two edges
+   lay on each other, and the dark picture showed around the pale one. */
+.yl-backdrop--gradient:has(.yl-backdrop__gl[data-ready]) .yl-backdrop__pic {
+  opacity: 0;
+  transition: opacity 0s 260ms;
+}
+
 /* Light: the same picture, lighter. The shader draws its own pale version (ground-gl.ts); until it
    has drawn, and under Dither, this wash lies over the still picture. The wash is strongest where the pages' text sits (the picture's
    own calm middle), so dark text keeps its contrast; the logo's colours stay at the edges. A layer
@@ -100,10 +107,18 @@
   inset: 0;
   background: radial-gradient(
     ellipse 44% 64% at 50% 52%,
-    rgb(255 255 255 / 95%) 0%,
-    rgb(255 255 255 / 93%) 50%,
-    rgb(255 255 255 / 55%) 100%
+    rgb(var(--th-wash, 255 255 255) / 95%) 0%,
+    rgb(var(--th-wash, 255 255 255) / 93%) 50%,
+    rgb(var(--th-wash, 255 255 255) / 55%) 100%
   );
+}
+
+/* Once the pale one is drawn the still is only dark under it: it showed through while that fades in
+   and at the page's round corners. */
+:root:not([data-theme='dark'])
+  .yl-backdrop--gradient:has(.yl-backdrop__gl[data-ready])
+  .yl-backdrop__pic {
+  visibility: hidden;
 }
 
 /* The user's picture (PictureBackdrop): drawn whole and sharp, covering the page (any blur is baked
@@ -118,7 +133,7 @@
 }
 
 .yl-backdrop--picture::after {
-  --yl-shade: 12 12 16;
+  --yl-shade: var(--th-wash, 12 12 16);
   content: '';
   position: absolute;
   inset: 0;
@@ -131,7 +146,7 @@
 }
 
 :root:not([data-theme='dark']) .yl-backdrop--picture::after {
-  --yl-shade: 255 255 255;
+  --yl-shade: var(--th-wash, 255 255 255);
 }
 
 /* Drift: the picture turns a few degrees, slowly, around the ring's own centre off the left edge, so
@@ -170,6 +185,53 @@
     animation: none;
   }
 }
+/* A theme's own wallpaper (features/themes/ThemeBackdrop.tsx): its still colour at once, then the
+   picture or the program's canvas, each shown only once it has a whole frame. A calm shade of the
+   page's ground lies over it, deepest where the page's text sits; the theme says how much. */
+.yl-backdrop--theme {
+  opacity: 1;
+  transition: background-color 240ms var(--ease-out);
+  background: var(--yl-still, var(--nd-main-bg));
+}
+
+.yl-backdrop--theme .yl-backdrop__layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.yl-backdrop--theme .yl-backdrop__layer[data-ready] {
+  opacity: 1;
+}
+
+.yl-backdrop--theme :is(canvas, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+  user-select: none;
+}
+
+.yl-backdrop--theme::after {
+  --shade: calc(var(--yl-theme-shade, 40) * 1%);
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 50% 72% at 24% 58%,
+    color-mix(in srgb, var(--nd-main-bg) var(--shade), transparent) 0%,
+    color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.88), transparent) 50%,
+    color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.2), transparent) 100%
+  );
+}
+
+/* A program lays the shade on itself, finer than a layer over it can (packages/themes/src/glsl.ts). */
+.yl-backdrop--theme[data-kind='program']:has(> .yl-backdrop__layer[data-ready])::after {
+  display: none;
+}
+
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
    without greying it. Drawn once. */
 .yl-backdrop--grain {
@@ -211,7 +273,7 @@
 
 /* Where a row's choices do not fit beside its label (Colour's seven are about 405 px), they go on a
    line of their own under it and wrap there, at their own size: nothing leaves the card or covers the
-   label. The sliding pill only moves sideways, so on these rows the chosen tab is drawn white itself. */
+   label. The sliding pill only moves sideways, so on these rows the chosen tab is drawn itself. */
 @container (width < 520px) {
   .yl-bg__row > .yl-seg {
     flex: 1 0 100%;
@@ -227,7 +289,11 @@
     box-shadow:
       0 0 0 0.5px rgb(var(--yl-fg) / 8%),
       0 1px 2px rgb(0 0 0 / 8%);
-    color: var(--nd-text);
+  }
+
+  :root[data-theme='dark'] .yl-bg__row > .yl-seg > .yl-seg__tab[aria-checked='true'] {
+    background: rgb(var(--yl-fg) / 12%);
+    box-shadow: none;
   }
 }
 
@@ -271,12 +337,14 @@
   cursor: crosshair;
 }
 
+/* The quiet New chat page: its list over the chat box, low on the left (features/home.css). */
 .yl-bg__mini {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  width: 56%;
+  place-self: end start;
+  gap: 5px;
+  width: 46%;
+  margin: 14px;
   pointer-events: none;
 }
 
@@ -284,16 +352,8 @@
   display: block;
 }
 
-.yl-bg__mini-title {
-  width: 46%;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--nd-text);
-  opacity: 0.8;
-}
-
+.yl-bg__mini-list,
 .yl-bg__mini-box {
-  width: 100%;
   height: 34px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -301,6 +361,53 @@
   background: var(--nd-main-bg);
   background-clip: padding-box;
   box-shadow: var(--yl-card-float);
+}
+
+.yl-bg__mini-list {
+  height: 46px;
+  opacity: 0.86;
+}
+
+.yl-bg__drag {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  pointer-events: none;
+}
+
+/* Where a picture goes, until there is one. */
+.yl-bg__drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 168px;
+  margin: 4px;
+  border: 1px dashed rgb(var(--yl-fg) / 18%);
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  transition:
+    background-color var(--dur-hover) ease,
+    border-color var(--dur-hover) ease;
+}
+
+.yl-bg__drop > svg {
+  margin-bottom: 6px;
+}
+
+.yl-bg__drop:hover,
+.yl-bg__drop[data-over] {
+  border-color: rgb(var(--yl-fg) / 40%);
+  background: rgb(var(--yl-fg) / 4%);
+}
+
+.yl-bg__drop:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
 }
 
 .yl-bg__focus {
@@ -367,7 +474,9 @@
 }
 
 .yl-bg__preset[aria-checked='true'] .yl-bg__swatch {
-  box-shadow: 0 0 0 1.5px var(--nd-text);
+  box-shadow:
+    0 0 0 2px var(--yl-paper),
+    0 0 0 4px var(--th-action, var(--nd-text));
 }
 
 .yl-bg__preset-name {
@@ -387,6 +496,38 @@
   justify-content: center;
 }
 
+/* A pattern's single parts, folded away under its presets. */
+.yl-bg__fine > summary {
+  justify-content: space-between;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  list-style: none;
+  cursor: pointer;
+}
+
+.yl-bg__fine > summary::-webkit-details-marker {
+  display: none;
+}
+
+.yl-bg__fine > summary:hover {
+  color: var(--nd-text);
+}
+
+.yl-bg__fine > summary:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.yl-bg__fine > summary .nd-icon,
+.yl-bg__fine > summary svg {
+  transition: rotate 200ms var(--ease-out);
+}
+
+.yl-bg__fine[open] > summary svg {
+  rotate: 180deg;
+}
+
 /* A continuous value: a slider with its number (Strength, Amount, Blur). */
 .yl-bg__slide {
   display: flex;
@@ -395,8 +536,28 @@
   margin-left: auto;
 }
 
-.yl-bg__slide input[type='range'] {
+.yl-range {
+  position: relative;
+  display: flex;
+  align-items: center;
   width: 180px;
+}
+
+/* Where it stood at first, on the track (the thumb is 14 px wide, so it never reaches the ends). */
+.yl-range > i {
+  position: absolute;
+  top: 50%;
+  left: calc(7px + (100% - 14px) * var(--yl-first));
+  width: 2px;
+  height: 8px;
+  border-radius: 1px;
+  background: rgb(var(--yl-fg) / 45%);
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.yl-bg__slide input[type='range'] {
+  width: 100%;
   height: 18px;
   margin: 0;
   background: transparent;
@@ -409,7 +570,7 @@
   border-radius: 2px;
   background: linear-gradient(
     to right,
-    var(--nd-text) calc(var(--yl-slide, 0.5) * 100%),
+    var(--th-action, var(--nd-text)) calc(var(--yl-slide, 0.5) * 100%),
     rgb(var(--yl-fg) / 14%) calc(var(--yl-slide, 0.5) * 100%)
   );
 }
@@ -418,7 +579,7 @@
   width: 14px;
   height: 14px;
   margin-top: -5px;
-  border-radius: 50%;
+  border-radius: calc(7px * var(--th-round, 1));
   background: var(--nd-text);
   box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
   appearance: none;
@@ -430,20 +591,23 @@
   border-radius: 4px;
 }
 
-/* New chat's loose text (its heading and the note under it) sits on the picture: over the gradient
-   or a picture (dark theme) it gets one soft, wide shadow in the picture's navy, close enough to the
-   glyphs to hold the small note at 4.5:1. Nothing changes on the plain ground or in a chat. */
-:root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--gradient)
-  :is(.f-home-line__text, .yl-chat__note),
-:root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--picture)
-  :is(.f-home-line__text, .yl-chat__note) {
+/* The note over New chat's box sits on the picture: over the gradient or a picture (dark theme) it
+   gets one soft, wide shadow in the picture's navy, close enough to the glyphs to hold the small
+   note at 4.5:1. Nothing changes on the plain ground or in a chat. */
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--gradient) .yl-chat__note,
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .yl-chat__note {
   text-shadow:
     0 0 3px rgb(14 16 44 / 90%),
     0 0 8px rgb(14 16 44 / 85%),
     0 0 16px rgb(14 16 44 / 80%),
     0 0 34px rgb(20 24 60 / 70%);
+}
+/* Over a theme's wallpaper, in either look: the same shadow in the page's own colour. */
+.nd-body:has(> .yl-backdrop--theme) :is(.f-home-line__text, .yl-chat__note) {
+  text-shadow:
+    0 0 3px var(--nd-main-bg),
+    0 0 8px var(--nd-main-bg),
+    0 0 18px var(--nd-main-bg);
 }
 /* One short line under the chosen background or effect. */
 .yl-bg__hint {
@@ -453,12 +617,17 @@
   text-align: left;
 }
 
-/* The gradient's framings as pictures of themselves (LookTiles): three small tiles, the chosen one
-   ringed in the text colour as the designer's swatches are. */
+/* Under the choice of background, with some air. */
+.yl-bg__hint--choice {
+  margin-top: 8px;
+}
+
+/* The gradient's framings as pictures of themselves (LookTiles): three small tiles. Chosen looks the
+   same on the whole page: the accent, 2px, 3px away from the picture. */
 .yl-bg__looks {
   display: flex;
-  gap: 10px;
-  padding: 4px 14px 12px;
+  gap: 16px;
+  padding: 6px 14px 12px;
 }
 
 .yl-bg__look {
@@ -473,15 +642,27 @@
   transition: color var(--dur-hover) ease;
 }
 
-.yl-bg__look img {
+.yl-bg__look-picture {
+  position: relative;
   display: block;
+  overflow: hidden;
   width: 100%;
   aspect-ratio: 16 / 10;
-  object-fit: cover;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
   transition: box-shadow var(--dur-hover) ease;
+}
+
+.yl-bg__look-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.yl-bg__look-picture > .yl-backdrop {
+  z-index: 0;
 }
 
 .yl-bg__look:hover,
@@ -489,40 +670,33 @@
   color: var(--nd-text);
 }
 
-.yl-bg__look[aria-checked='true'] img {
+.yl-bg__look[aria-checked='true'] .yl-bg__look-picture {
   box-shadow:
-    0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3px var(--nd-text);
+    0 0 0 3px var(--yl-paper),
+    0 0 0 5px var(--th-action, var(--nd-text));
 }
 
 .yl-bg__look:focus-visible {
   outline: none;
 }
 
-.yl-bg__look:focus-visible img {
+.yl-bg__look:focus-visible .yl-bg__look-picture {
   box-shadow:
-    0 0 0 1.5px var(--nd-main-bg),
-    0 0 0 3px var(--nd-text);
+    0 0 0 3px var(--yl-paper),
+    0 0 0 5px var(--nd-text);
 }
 
-/* Change… and Remove: the designer's quiet secondary (a faint fill, the text in full). */
-.yl-set__btn[data-soft] {
-  height: 28px;
-  padding: 0 12px;
-  background: rgb(var(--yl-fg) / 5%);
-  color: var(--nd-text);
-}
-
-.yl-set__btn[data-soft]:hover {
-  background: rgb(var(--yl-fg) / 8%);
-}
-
-/* Behind a chat (ChatBackdrop): the gradient at a fifth of its strength over the chat's own ground,
-   still; the chat's text keeps the plain page's contrast within a few percent. */
+/* Behind a chat (ChatBackdrop): the background at a fifth of its strength over the chat's own ground,
+   still; the chat's text keeps the plain page's contrast within a few percent. A picture or a theme's
+   wallpaper can be brighter than the gradient ever is, so less of it shows. */
 .yl-backdrop-chat {
   position: absolute;
   inset: 0;
   z-index: 0;
   opacity: 0.2;
   pointer-events: none;
+}
+
+.yl-backdrop-chat:is([data-kind='theme'], [data-kind='picture']) {
+  opacity: 0.15;
 }

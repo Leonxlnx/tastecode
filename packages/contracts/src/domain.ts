@@ -97,6 +97,17 @@ export const SubagentSchema = z.object({
   accountId: AccountIdSchema.optional(),
   /** It waits for the user: an approval, or an answer to a question. */
   attention: z.enum(['approval', 'input']).optional(),
+  /**
+   * The user, not the chat's agent, started it to look over the changes of the finished
+   * turn its row names (`thread.checkTurn`). It is held to reading, and the chat's agent
+   * hears of it only when the user sends its result on.
+   */
+  check: z.literal(true).optional(),
+  /**
+   * The files a finished check changed all the same, as its engine reports them. Not every
+   * engine can be kept from what the user's own rules allow it unasked.
+   */
+  changedFiles: z.array(z.string().min(1)).optional(),
   /** Its start waits: other sub-agents take the room, or its account was rate-limited. */
   queued: z.literal(true).optional(),
   /**
@@ -196,6 +207,8 @@ export const ItemSchema = z.object({
   exitCode: z.number().optional(),
   /** How long a command ran. Shown because a slow step is worth noticing. */
   durationMs: z.number().optional(),
+  /** The time a command gets before its agent gives up on it, where the agent sets one. */
+  timeoutMs: z.number().positive().optional(),
   /** Present on `file_change`. */
   path: z.string().optional(),
   linesAdded: z.number().optional(),
@@ -433,6 +446,11 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('approval.resolved'),
     id: z.string(),
+    /**
+     * Server receipt time: what was asked about runs from here on, not from when it was asked.
+     * Optional so histories written before this field still replay.
+     */
+    resolvedAt: z.number().optional(),
     /**
      * Set when nobody answered the card: the person moved the chat to an access mode that
      * would not have asked, and the app allowed the waiting request for them. Absent for

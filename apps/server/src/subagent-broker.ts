@@ -106,10 +106,23 @@ export type SubagentChildSpec = {
   effort?: string | undefined
   name?: string | undefined
   task: string
+  /** It looks over a finished turn for the user, and is held to reading. */
+  check?: true | undefined
   /** Its task runs as a turn that only plans, as the turn that started it does. */
   plan?: true
   /** It works in a checkout of its own, made from the commit its parent's checkout is on. */
   isolated?: true
+}
+
+/** The check of one finished turn, as the user asked for it. */
+export type SubagentCheckSpec = {
+  turnId: string
+  provider: ProviderId
+  agent?: string | undefined
+  model?: string | undefined
+  effort?: string | undefined
+  /** What the checking agent is given to do. */
+  task: string
 }
 
 /** What a finished child turn left: its last answer, its last error and the files it changed. */
@@ -197,8 +210,15 @@ export interface SubagentHost {
   sendToChild(
     threadId: string,
     task: string,
-    options: { model?: string | undefined; effort?: string | undefined; plan?: true },
+    options: {
+      model?: string | undefined
+      effort?: string | undefined
+      check?: true | undefined
+      plan?: true
+    },
   ): Promise<void>
+  /** Answers what a check asks (an approval or a question) with no: nobody sits beside it. */
+  declineChild?(threadId: string, request: { approval: string } | { question: string }): void
   /** Hands words to the child's running turn; false when its engine or the moment cannot. */
   steerChild?(threadId: string, text: string): Promise<boolean>
   /**
@@ -241,6 +261,17 @@ export const SUBAGENT_INSTRUCTIONS = subagentInstructions()
 const AFTER_RESTART = `${PRODUCT_NAME} closed while you worked and is open again. Go on with your task from where you stopped: look first at what is already done, and do not repeat it. Your final message is still the whole report.`
 const AFTER_REFUSAL =
   'Your last step failed because the provider was asked too much at once. That has passed. Go on with your task from where you stopped. Your final message is still the whole report.'
+
+/** What the agent that looks over a finished turn is told before its task. */
+export const CHECK_INSTRUCTIONS = [
+  `You look over changes another agent made. The user of ${PRODUCT_NAME} asked for it; you work in the same checkout.`,
+  'You may read files and run commands that only read. Do not change, create or delete files; nobody is there to allow it, so whatever needs permission is refused.',
+  'Your final message is shown to the user, so put everything you found into it. Do not start other agents.',
+].join('\n')
+
+/** A check's name and line, where sub-agents are listed: its task holds the whole diff. */
+const CHECK_NAME = 'Check'
+const CHECK_LINE = 'Looks over what a turn changed'
 
 /** Updates of a running sub-agent's row; a state change goes out at once. */
 const UPDATE_INTERVAL_MS = 1_000
@@ -353,6 +384,10 @@ type LiveRun = {
   /** The turn that ended last: an engine may tell one end twice, as an error and as the turn's. */
   endedTurn?: string | undefined
 }
+
+/** What a sub-agent is called where only its name shows: its own, else how its task begins. */
+export const subagentName = (run: Pick<StoredSubagentRun, 'name' | 'task'>): string =>
+  run.name ?? oneLine(run.task, 200)
 
 export class SubagentBroker implements AgentToolsBroker {
   #runs: SubagentRunTable
@@ -583,6 +618,70 @@ export class SubagentBroker implements AgentToolsBroker {
   }
 
   /**
+   * The user has a finished turn looked over. It is theirs, not the chat agent's: no
+   * question before it starts, none of the limits an agent has, and `wait_for_agents`,
+   * the agent's next prompt and the chat's Stop leave it alone. It waits for room as any
+   * other does, and its result starts no turn.
+   */
+  startCheck(parentThreadId: string, check: SubagentCheckSpec): string {
+    if (this.#disposed) throw new Error(`${PRODUCT_NAME} is shutting down.`)
+    for (const { run } of this.#live.values()) {
+      if (FINISHED_SUBAGENT_STATES.has(run.state)) continue
+      if (run.check && run.parentThreadId === parentThreadId && run.turnId === check.turnId)
+        throw new Error('These changes are being checked already.')
+    }
+    const { turnId, provider, agent, model, effort, task } = check
+    const placement = this.#place(parentThreadId, provider, agent, model, new Set())
+    if (placement && 'refused' in placement) throw new Error(placement.refused)
+    const source = {
+      provider,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(placement ? { accountId: placement.accountId } : {}),
+      ...(model ? { model } : {}),
+      name: CHECK_NAME,
+    }
+    const run: StoredSubagentRun = {
+      ...source,
+      itemId: `subagent-${randomUUID()}`,
+      parentThreadId,
+      shortId: `a${this.#runs.ofParent(parentThreadId).length + 1}`,
+      turnId,
+      task: CHECK_LINE,
+      state: 'running',
+      snapshot: { id: '', state: 'running' },
+      createdAt: this.#now(),
+      check: true,
+      ...runOptions(effort ? { effort } : {}),
+    }
+    const live = this.#track(run)
+    // The chat goes on beside it from the start.
+    live.background = true
+    live.spec = { ...source, parentThreadId, effort, task, check: true }
+    if (placement) {
+      live.movable = placement.movable
+      live.accountLabel = placement.label
+    }
+    run.snapshot = this.#snapshot(live)
+    this.#runs.add(run)
+    this.#begin(live, { kind: 'launch', spec: live.spec })
+    return run.itemId
+  }
+
+  /** The user stops a check; one that has ended, or is not a check, is left as it is. */
+  async stopCheck(parentThreadId: string, itemId: string): Promise<void> {
+    const live = this.#live.get(itemId)
+    if (!live?.run.check || live.run.parentThreadId !== parentThreadId) return
+    if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) await this.#stop(live)
+  }
+
+  /** Stops a chat's checks, as going back to before the turns they look over does. */
+  async stopChecks(parentThreadId: string): Promise<void> {
+    await Promise.all(
+      [...this.#live.keys()].map((itemId) => this.stopCheck(parentThreadId, itemId)),
+    )
+  }
+
+  /**
    * The user's answer to a sub-agent start. Returns false for an approval that
    * is not one, so the orchestrator hands it to the chat's agent instead.
    */
@@ -634,7 +733,9 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#host.parent(caller.threadId)
     const select = () => this.#select(caller.threadId, args.agent_ids)
     if (select().length === 0) {
-      const read = this.#runs.ofParent(caller.threadId).map((run) => run.shortId)
+      const read = this.#runs
+        .ofParent(caller.threadId)
+        .flatMap((run) => (run.check ? [] : [run.shortId]))
       return {
         agents: [],
         note:
@@ -760,6 +861,7 @@ export class SubagentBroker implements AgentToolsBroker {
         this.#schedule(live)
         return
       case 'approval.requested':
+        if (live.run.check) return this.#decline(threadId, { approval: event.request.id })
         live.approvals.add(event.request.id)
         this.#changed(live)
         this.#pump()
@@ -768,6 +870,7 @@ export class SubagentBroker implements AgentToolsBroker {
         if (live.approvals.delete(event.id)) this.#changed(live)
         return
       case 'user_input.requested':
+        if (live.run.check) return this.#decline(threadId, { question: event.request.id })
         live.inputs.add(event.request.id)
         this.#changed(live)
         this.#pump()
@@ -806,6 +909,24 @@ export class SubagentBroker implements AgentToolsBroker {
       default:
         return
     }
+  }
+
+  /**
+   * The sub-agents of a chat that work now, in its turn or past its end. No check of its turn:
+   * the user asked for that, and the chat's agent neither waits for it nor hears of it.
+   */
+  working(parentThreadId: string): Array<{ id: string; description: string; startedAt: number }> {
+    return [...this.#live.values()].flatMap(({ run }) =>
+      run.parentThreadId === parentThreadId && run.state === 'running' && !run.check
+        ? [
+            {
+              id: run.itemId,
+              description: subagentName(run),
+              startedAt: run.createdAt,
+            },
+          ]
+        : [],
+    )
   }
 
   /** How a run goes on once a turn of its chat ended: again, elsewhere, or not at all. */
@@ -888,6 +1009,7 @@ export class SubagentBroker implements AgentToolsBroker {
       .ofParent(parentThreadId)
       .filter(
         (run) =>
+          !run.check &&
           (run.state === 'completed' || run.state === 'failed') &&
           run.deliveredAt === undefined &&
           run.followUp === undefined,
@@ -911,6 +1033,7 @@ export class SubagentBroker implements AgentToolsBroker {
           woken = false
         }
         this.#waking.delete(parentThreadId)
+        this.#wake(parentThreadId)
         if (!woken) this.#releaseHeld(parentThreadId)
       })()
     })
@@ -925,17 +1048,42 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#finish(live, state, answer)
   }
 
-  /** A chat's sub-agents that have not finished. */
+  /** A chat's sub-agents that have not finished. No check of its turn: its agent waits for none. */
   #openOf(parentThreadId: string): LiveRun[] {
     return [...this.#live.values()].filter(
-      (live) =>
-        live.run.parentThreadId === parentThreadId && !FINISHED_SUBAGENT_STATES.has(live.run.state),
+      ({ run }) =>
+        run.parentThreadId === parentThreadId &&
+        !run.check &&
+        !FINISHED_SUBAGENT_STATES.has(run.state),
     )
   }
 
   /** Whether a sub-agent of the chat still works, or its results are starting the chat again. */
   isWorking(parentThreadId: string): boolean {
     return this.#waking.has(parentThreadId) || this.#openOf(parentThreadId).length > 0
+  }
+
+  /**
+   * Ends once `isWorking` says no: whatever turn the results start has begun by then. Undefined
+   * when nothing works now.
+   */
+  settled(parentThreadId: string): Promise<void> | undefined {
+    if (this.#disposed || !this.isWorking(parentThreadId)) return undefined
+    return new Promise((resolve) => {
+      const waiters = this.#waiters.get(parentThreadId) ?? new Set<() => void>()
+      this.#waiters.set(parentThreadId, waiters)
+      // Asked once what ended a sub-agent is through: only then is it known whether its result
+      // starts a turn.
+      const check = () =>
+        queueMicrotask(() => {
+          if (!this.#disposed && this.isWorking(parentThreadId)) return
+          waiters.delete(check)
+          if (waiters.size === 0 && this.#waiters.get(parentThreadId) === waiters)
+            this.#waiters.delete(parentThreadId)
+          resolve()
+        })
+      waiters.add(check)
+    })
   }
 
   /** Saves the checkout of a run that ended while the app was closed, and names its branch. */
@@ -1098,6 +1246,7 @@ export class SubagentBroker implements AgentToolsBroker {
       await this.#host.sendToChild(threadId, text, {
         model: live.run.model,
         effort: live.run.options?.effort,
+        ...(live.run.check ? { check: true as const } : {}),
         ...(live.run.options?.plan ? { plan: true as const } : {}),
       })
     } catch (error) {
@@ -1163,7 +1312,10 @@ export class SubagentBroker implements AgentToolsBroker {
     const runs = this.#runs
       .ofParent(parentThreadId)
       .map((run) => this.#live.get(run.itemId)?.run ?? run)
-      .filter((run) => FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined)
+      .filter(
+        (run) =>
+          !run.check && FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined,
+      )
     if (runs.length === 0) return undefined
     // Oldest first, in the order they started.
     const blocks = [...runs].reverse().map((run) => {
@@ -1218,7 +1370,7 @@ export class SubagentBroker implements AgentToolsBroker {
   stopFor(parentThreadId: string): Promise<void> | undefined {
     const stopping: LiveRun[] = []
     for (const live of this.#live.values()) {
-      if (live.run.parentThreadId !== parentThreadId) continue
+      if (live.run.parentThreadId !== parentThreadId || live.run.check) continue
       if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) stopping.push(live)
     }
     if (stopping.length === 0) return undefined
@@ -1330,6 +1482,13 @@ export class SubagentBroker implements AgentToolsBroker {
     throw new AgentToolError(
       `This turn only plans, and ${choice.name} has no plan mode. Start it on ${sourceKey(parent)}, or do this part yourself.`,
     )
+  }
+
+  /** Says no once the agent's own handling of its question has ended: it may still be in it. */
+  #decline(threadId: string, request: { approval: string } | { question: string }): void {
+    setImmediate(() => {
+      if (!this.#disposed) this.#host.declineChild?.(threadId, request)
+    })
   }
 
   /** Not a limit on how many work (`#mayRun`): it stops an agent that starts them in a loop. */
@@ -1451,6 +1610,7 @@ export class SubagentBroker implements AgentToolsBroker {
       await this.#host.sendToChild(threadId, spec.task, {
         model: spec.model,
         effort: spec.effort,
+        ...(spec.check ? { check: true } : {}),
         ...(spec.plan ? { plan: spec.plan } : {}),
       })
     } catch (error) {
@@ -1590,6 +1750,11 @@ export class SubagentBroker implements AgentToolsBroker {
   async #stop(live: LiveRun): Promise<void> {
     live.stopRequested = true
     const threadId = live.run.threadId
+    // The row of a check says what it changed, however it ends.
+    if (live.run.check && threadId && live.childTurnId !== undefined) {
+      const { changedPaths } = this.#host.outcome(threadId, live.childTurnId)
+      live.changedPaths = [...new Set([...live.carriedPaths, ...changedPaths])]
+    }
     this.#finish(live, 'stopped')
     if (threadId) await this.#host.stopChild(threadId).catch(() => undefined)
   }
@@ -1705,7 +1870,8 @@ export class SubagentBroker implements AgentToolsBroker {
     if (threadId !== undefined) void this.stopFor(threadId)?.catch(() => undefined)
     if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live)
     this.#pump()
-    this.#resultsReady(parentThreadId)
+    // A check of a turn is the user's: its end is no reason to start the chat's agent.
+    if (!live.run.check) this.#resultsReady(parentThreadId)
   }
 
   /** A stopped run's row does not wait for git; it names the branch once that is done. */
@@ -1788,7 +1954,15 @@ export class SubagentBroker implements AgentToolsBroker {
       ...(live.tokens > 0 ? { tokens: live.tokens } : {}),
       ...(finished && run.finishedAt !== undefined ? { durationMs: this.#workedMs(run) } : {}),
       ...(!finished && live.lastTool ? { lastTool: live.lastTool } : {}),
-      ...(finished && summary ? { summary: shorten(summary, SUMMARY_CHARACTERS) } : {}),
+      ...(finished && summary
+        ? {
+            // A check's row is where its result is read, so it is whole there.
+            summary: shorten(
+              summary,
+              run.check ? SUBAGENT_LIMITS.resultCharacters : SUMMARY_CHARACTERS,
+            ),
+          }
+        : {}),
       ...(run.threadId ? { threadId: run.threadId } : {}),
       provider: run.provider,
       ...(run.agent ? { agent: run.agent } : {}),
@@ -1797,6 +1971,10 @@ export class SubagentBroker implements AgentToolsBroker {
         ? { accountId: run.accountId }
         : {}),
       ...(!finished && attention ? { attention } : {}),
+      ...(run.check ? { check: true as const } : {}),
+      ...(run.check && finished && live.changedPaths.length
+        ? { changedFiles: live.changedPaths }
+        : {}),
       ...(!finished && live.next ? { queued: true as const } : {}),
       ...(live.branch ? { branch: live.branch } : {}),
     }
@@ -1806,6 +1984,7 @@ export class SubagentBroker implements AgentToolsBroker {
     const runs = this.#runs
       .ofParent(parentThreadId)
       .map((run) => this.#live.get(run.itemId)?.run ?? run)
+      .filter((run) => !run.check)
     if (agentIds === undefined) {
       // Without ids, the ones the agent may still want: unfinished, or not read yet.
       return runs.filter(

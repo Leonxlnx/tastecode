@@ -1,4 +1,4 @@
-import { CREATIFY_PATH, type HostMessage } from '@yolren/contracts'
+import { CREATIFY_MESSAGE_PREFIX, CREATIFY_PATH, type HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every request and answer against the real
 // protocol, so what these tests feed the engine is what the server could send.
@@ -96,6 +96,8 @@ describe('a message sent with Creatify on', () => {
         message.type === 'chat.history',
     )
     expect(history?.items[0]).toMatchObject({
+      // Its id says it, for sending it again: the server takes the marker off.
+      id: expect.stringMatching(new RegExp(`^${CREATIFY_MESSAGE_PREFIX}.`)),
       kind: 'user',
       parts: [{ text: 'A landing page for a bakery' }],
     })
