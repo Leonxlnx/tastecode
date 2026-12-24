@@ -57,6 +57,8 @@ import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
 import {
+  HISTORY_INDEX_COMPLETE_KEY,
+  HISTORY_ORDER_COMPLETE_KEY,
   HISTORY_RUNS_TABLE,
   HistoryOrder,
   historyRunCollector,
@@ -77,7 +79,20 @@ import { orderedTurnId } from './provider-history-order.js'
 import { saidLine } from './said-line.js'
 import { oneTurn, type Pause } from './clean-up-steps.js'
 import { CleanUpThread } from './clean-up-thread.js'
-import { CleanUps, DELETE_IMPORTED_EVENTS, type CleanUpName } from './clean-ups.js'
+import {
+  CleanUps,
+  DELETE_IMPORTED_EVENTS,
+  HIDE_IMPORTED_EVENTS,
+  type CleanUpName,
+  type CleanUpStep,
+} from './clean-ups.js'
+import {
+  parseDomainEvent,
+  searchableEntry,
+  userSubmissionItemId,
+  type SearchableEntry,
+} from './event-rows.js'
+import { MOVED_CHATS, REPLACED_IMPORT_KEY, UNSEARCHED_MOVES_SETTING } from './moved-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
@@ -355,10 +370,6 @@ const RESTART_INTERRUPTION_MESSAGE = `Turn interrupted: ${PRODUCT_NAME} restarte
 
 // v2 bounds indexed tool output; the rebuild shrinks rows written before the bound.
 const SEARCH_INDEX_VERSION = 'session_search_v2'
-// A long command or tool result is found by its command, its opening output or
-// its final lines. Indexing a whole log duplicates it into the full-text index.
-const SEARCH_OUTPUT_HEAD_CHARACTERS = 12 * 1024
-const SEARCH_OUTPUT_TAIL_CHARACTERS = 4 * 1024
 const USAGE_INDEX_VERSION = 'usage_events_v1'
 const INBOX_INDEX_VERSION = 'inbox_events_v2'
 const USER_SUBMISSION_INDEX_VERSION = 'user_submission_items_v1'
@@ -373,11 +384,8 @@ const TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION = 'token_count_replay_snapshots_v1'
 // row above this sequence was written by another build, or by this one just
 // before a crash, and may be missing from the index.
 const HISTORY_INDEX_THROUGH_SETTING = 'history_index_through_v1'
-// A `history_keys` row with this key marks a thread whose index covers every row.
-const HISTORY_INDEX_COMPLETE_KEY = ''
-// The same two for `history_runs`, which a build with only the history index does not write.
+// The same for `history_runs`, which a build with only the history index does not write.
 const HISTORY_ORDER_THROUGH_SETTING = 'history_order_through_v1'
-const HISTORY_ORDER_COMPLETE_KEY = 'runs'
 /** Which rows each complete mark vouches for. */
 const HISTORY_INDEX_MARKS = [
   [HISTORY_INDEX_THROUGH_SETTING, HISTORY_INDEX_COMPLETE_KEY],
@@ -429,7 +437,8 @@ const CLEAN_UP_BUSY_MS = 30_000
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
   'provider_history_event_seq ON provider_history_events (event_seq)',
-  // Empty once `removeReplacedImports` is done; finds what an older build left.
+  // Hidden rows an older build left. After `removeReplacedImports`, only what may be more than
+  // replaced.
   'provider_history_events_replaced ON provider_history_events (event_seq) WHERE active = 0',
   'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
   'usage_events_at ON usage_events (at)',
@@ -980,7 +989,6 @@ type SearchResultRow = {
 }
 type EventRow = { seq: SqliteInteger; thread_id: string; at: SqliteInteger; payload: string }
 type ThreadPayloadRow = { thread_id: string; payload: string }
-type SearchableEntry = { turnId: string; createdAt?: number | undefined; text: string }
 type ActiveLifecycleRow = { woke_at: SqliteInteger | null; keep_active: SqliteInteger }
 type RecoveryMutation =
   | { kind: 'start'; eventType: string; lifecycleKey: string; reopens?: true }
@@ -1246,6 +1254,10 @@ export class Store {
   #checkpoints: BackgroundCheckpoints
   /** Counts, per chat, the times rows went, so a read spread over time notices. */
   #historyEpochs = new Map<string, number>()
+  /** Chats that may get turns back which a move hid, see `returnHiddenImports`. */
+  #unsearchedMoves: Set<string>
+  #hiddenImportRuns = new Map<string, Promise<void>>()
+  #turnsReturned: (threadId: string) => void = () => {}
   #historyIndexing = new Map<string, { done: Promise<void>; pauseMs: number }>()
 
   /** `:memory:` in tests; a file under the user's data directory in the app. */
@@ -1582,6 +1594,7 @@ export class Store {
       }
     }
     this.#threadDeletes = new ThreadDeletes(this.#db)
+    this.#unsearchedMoves = this.#findUnsearchedMoves()
     this.#superseded = new SupersededEvents(this.#db)
     // Once the chat goes on, its restore cannot be undone, and what it removed is not needed.
     this.#dropPassedRestoreUndo = this.#db.prepare(
@@ -2587,6 +2600,7 @@ export class Store {
            VALUES (?, ?, ?, ?) ON CONFLICT(provider, session_id) DO NOTHING`,
         )
         const now = Date.now()
+        if (left.length) this.#markReplacedImports(threadId)
         for (const row of left) leave.run(row.provider, row.session_id, threadId, now)
         if (left.length)
           this.#db
@@ -2722,12 +2736,115 @@ export class Store {
     })
   }
 
+  /**
+   * Before the first read of a session the chat moved to is merged. What the chat shows of the
+   * session it left still counts as read from a provider after two moves: one by a build up to
+   * 0.5.1, and one that carried the session on as a copy. Only such a copy holds it as well, and
+   * then the read replaces it. Otherwise it becomes the chat's own here, or the read would take
+   * it out: if it came from another provider, or `entries` lack one of its prompts. A copy brings
+   * them along in their order, each with one of its own: a short one is often asked again.
+   *
+   * `words` takes off what older builds kept around a prompt. Returns whether this was such a
+   * read. That is noted with it: a merge cut short leaves rows that tell nothing any more.
+   */
+  async keepEarlierImports(
+    threadId: string,
+    entries: readonly ProviderHistoryEntry[],
+    { words, proceed }: { words: (text: string) => string; proceed: () => boolean },
+  ): Promise<boolean> {
+    const unread = this.#db.prepare(
+      'SELECT 1 FROM provider_history WHERE thread_id = ? AND loaded_revision IS NULL',
+    )
+    if (!this.#hasMoved(threadId) || !unread.get(threadId)) return false
+    const keys = new Set<string>()
+    const prompts: Array<{ key: string; texts: Set<string> }> = []
+    let provider: ProviderId | undefined
+    for (const { key, event } of entries) {
+      keys.add(key)
+      if (event.type === 'thread.started') provider = event.thread.provider
+      const text = promptText(event)
+      if (text !== undefined) prompts.push({ key, texts: new Set([text, words(text)]) })
+    }
+    const read = this.#db.prepare(
+      `SELECT json_extract(payload, '$.thread.provider') AS provider,
+         CASE WHEN json_extract(payload, '$.item.role') = 'user'
+           THEN json_extract(payload, '$.item.text') END AS prompt
+       FROM events WHERE seq = ? AND json_valid(payload)`,
+    )
+    const earlier = await this.#shownImports(threadId)
+    let from: 'copied' | 'other session' | 'other provider' | undefined
+    let next = 0
+    for (let index = 0; index < earlier.length && !this.#closed;) {
+      const until = performance.now() + SLICE_MS
+      while (index < earlier.length && (from === undefined || from === 'copied')) {
+        const { seq, key } = earlier[index++]!
+        const row = sqliteRow<EarlierImportRow>(read, seq)
+        if (!row) continue
+        const { prompt } = row
+        if (row.provider !== null && provider && row.provider !== provider) from = 'other provider'
+        else if (prompt !== null) {
+          const plain = words(prompt)
+          while (next < prompts.length) {
+            const { key: copy, texts } = prompts[next]!
+            if (copy === key || texts.has(prompt) || texts.has(plain)) break
+            next += 1
+          }
+          from = next < prompts.length ? 'copied' : 'other session'
+          next += 1
+        }
+        if (performance.now() >= until) break
+      }
+      if (from !== undefined && from !== 'copied') break
+      await nextTurn()
+    }
+    if (this.#closed || !proceed()) return false
+    this.#transaction(() => {
+      // An entry both sessions hold under one name stays the read's to change.
+      if (from !== 'copied')
+        this.#db
+          .prepare(
+            `DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1
+               AND event_key NOT IN (SELECT value FROM json_each(?))`,
+          )
+          .run(threadId, JSON.stringify(from === 'other provider' ? [] : [...keys]))
+      this.#db
+        .prepare("UPDATE provider_history SET loaded_revision = '' WHERE thread_id = ?")
+        .run(threadId)
+    })
+    return true
+  }
+
+  /** What the chat shows of its reads, in the order it was said, without what the rows hold. */
+  async #shownImports(threadId: string): Promise<Array<{ seq: number; key: string }>> {
+    const shown: Array<{ seq: number; key: string; at: number }> = []
+    const read = this.#db.prepare(
+      `SELECT p.event_seq, p.event_key, e.at FROM provider_history_events p
+       JOIN events e ON e.seq = p.event_seq
+       WHERE p.thread_id = ? AND p.active = 1 AND p.event_seq > ? ORDER BY p.event_seq LIMIT 1000`,
+    )
+    for (let after = 0; ;) {
+      const rows = sqliteRows<{ event_key: string; event_seq: SqliteInteger; at: SqliteInteger }>(
+        read,
+        threadId,
+        after,
+      )
+      for (const row of rows) {
+        after = Number(row.event_seq)
+        shown.push({ seq: after, key: row.event_key, at: Number(row.at) })
+      }
+      if (rows.length < 1000 || this.#closed) break
+      await nextTurn()
+    }
+    return shown.sort((a, b) => a.at - b.at || a.seq - b.seq)
+  }
+
   /** Reads what a provider saved into the chat, in one transaction. */
   mergeProviderHistory(
     threadId: string,
     revision: string,
     entries: readonly ProviderHistoryEntry[],
   ): boolean {
+    this.#returnHiddenImportsNow(threadId)
     return this.#transaction(() => this.#mergeAll(threadId, revision, entries))
   }
 
@@ -2755,6 +2872,10 @@ export class Store {
       proceed: () => boolean
     },
   ): Promise<{ changed: boolean; finished: boolean }> {
+    if (this.#unsearchedMoves.has(threadId)) {
+      await this.returnHiddenImportsOf(threadId)
+      if (!options.proceed()) return { changed: false, finished: false }
+    }
     const merge = { changed: false, openTurn: options.openTurn, reopened: options.reopened }
     const steps = this.#mergeSteps(threadId, revision, entries, merge)
     const restores = this.#restores.get(threadId)
@@ -2784,6 +2905,10 @@ export class Store {
    * stands (its end, change, plan, running totals) goes to the end of the log instead, where
    * a client that has the chat gets it with the new steps. Everything else such a client
    * cannot learn from new rows alone is noted as a rewrite, and it reads the chat again.
+   *
+   * A row goes only for a newer one of its entry. What the provider no longer has is hidden and
+   * stays stored: its file can have been cut short, or be one of two, and nothing in it tells.
+   * Once a read has it again, it is shown in its old place, also in a chat restored since.
    */
   *#mergeSteps(
     threadId: string,
@@ -2849,7 +2974,31 @@ export class Store {
       const seqs = gone.slice(index, index + 100)
       touched()
       rewrote(Math.min(...seqs))
-      this.#deleteImportedEvents(threadId, seqs)
+      this.#hideImportedEvents(threadId, seqs)
+      yield
+    }
+    /** Hidden rows of entries the chat does not show, oldest first. */
+    const hidden = new Map<string, number[]>()
+    const missing = new Set(entries.flatMap(({ key }) => (current.has(key) ? [] : [key])))
+    // Without a filter: one statement would pass over all the rows it leaves out at once.
+    const every = this.#db.prepare(
+      `SELECT event_key, event_seq, active FROM provider_history_events
+       WHERE thread_id = ? AND event_seq > ? ORDER BY event_seq LIMIT 1000`,
+    )
+    for (let after = 0; missing.size > 0;) {
+      const rows = sqliteRows<{
+        event_key: string
+        event_seq: SqliteInteger
+        active: SqliteInteger
+      }>(every, threadId, after)
+      for (const row of rows) {
+        after = Number(row.event_seq)
+        if (Number(row.active) === 1 || !missing.has(row.event_key)) continue
+        const seqs = hidden.get(row.event_key)
+        if (seqs) seqs.push(after)
+        else hidden.set(row.event_key, [after])
+      }
+      if (rows.length < 1000) break
       yield
     }
 
@@ -2871,6 +3020,16 @@ export class Store {
       yield
       if (event.type === 'turn.started') turnAt = event.turn.createdAt
       turn = orderedTurnId(event) ?? turn
+      const back = current.has(key) ? undefined : hidden.get(key)
+      if (back) {
+        const seq = back.pop()!
+        touched()
+        this.#showImportedEvent(threadId, seq)
+        rewrote(seq)
+        this.#deleteImportedEvents(threadId, back)
+        hidden.delete(key)
+        current.set(key, [seq])
+      }
       if (restoredAt != null && turnAt <= Number(restoredAt)) continue
       const payload = JSON.stringify(event)
       const seqs = current.get(key)
@@ -2906,8 +3065,13 @@ export class Store {
     }
 
     // A client's place in the log tells that it has the chat as it is now, so the log has to
-    // go on after a rewrite: with the last row once more where nothing new came.
-    if (rewrittenThrough > 0 && this.lastSeq(threadId) <= rewrittenThrough) {
+    // go on after a rewrite: with the last row once more where nothing new came. Not after a
+    // restore that can still be undone, which is so only while nothing follows it.
+    if (
+      rewrittenThrough > 0 &&
+      this.lastSeq(threadId) <= rewrittenThrough &&
+      !this.hasRestoreUndo(threadId)
+    ) {
       const last = entries.findLast(({ key }) => current.has(key))
       const seqs = last && current.get(last.key)
       const row =
@@ -2932,6 +3096,42 @@ export class Store {
       .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
       .run(revision, threadId)
     if (merge.changed) this.#rebuildLastSaid(threadId)
+  }
+
+  /** Takes imported rows out of the chat and out of everything built from them. */
+  #hideImportedEvents(threadId: string, seqs: readonly number[]): void {
+    const list = JSON.stringify(seqs)
+    for (const statement of HIDE_IMPORTED_EVENTS) this.#db.prepare(statement).run(list)
+    this.#historyRowsRemoved(threadId)
+  }
+
+  /** Shows a hidden imported row in its old place, and finds it in every index again. */
+  #showImportedEvent(threadId: string, seq: number): void {
+    this.#db.prepare('UPDATE provider_history_events SET active = 1 WHERE event_seq = ?').run(seq)
+    // Rows after it may count as its turn's, so the chat's history is indexed anew.
+    this.#db
+      .prepare('DELETE FROM history_keys WHERE thread_id = ? AND key IN (?, ?)')
+      .run(threadId, HISTORY_INDEX_COMPLETE_KEY, HISTORY_ORDER_COMPLETE_KEY)
+    this.#historyOrder.forget(threadId)
+    this.#historyRowsRemoved(threadId)
+    const row = sqliteRow<{ at: SqliteInteger; payload: string }>(
+      this.#db.prepare('SELECT at, payload FROM events WHERE seq = ?'),
+      seq,
+    )
+    const event = row && parseDomainEvent(row.payload, `imported history for thread ${threadId}`)
+    if (!event) return
+    if (HISTORY_STATE_EVENT_TYPES.has(event.type))
+      this.#insertHistoryStateEvent.run(threadId, event.type, seq)
+    this.#db.prepare('DELETE FROM session_search WHERE rowid = ?').run(seq)
+    this.#indexEvent(seq, threadId, Number(row.at), event)
+    if (event.type === 'usage.updated') {
+      this.#indexUsageEvent(seq, threadId, Number(row.at), row.payload, true)
+      this.#threadTokens.delete(threadId)
+      this.#usageRewrites += 1
+    }
+    const submission = userSubmissionItemId(event)
+    if (submission) this.#indexUserSubmission(seq, threadId, submission)
+    if (event.type === 'diff.updated') this.#indexTurnDiff(seq, threadId, event.turnId)
   }
 
   /** Gives an imported row what its provider saved since, in the place it has. */
@@ -2969,6 +3169,109 @@ export class Store {
     await this.#cleanUp('queuedTurnLog', pause)
   }
 
+  /**
+   * The chats an older build moved, noted at the first open, before this build moves one: only
+   * an older build hid anything. Each leaves the list once it was searched.
+   */
+  #findUnsearchedMoves(): Set<string> {
+    const saved = sqliteRow<StringValueRow>(this.#readAppSetting, UNSEARCHED_MOVES_SETTING)?.value
+    if (saved !== undefined) return new Set(JSON.parse(saved) as string[])
+    const moved = sqliteRows<ThreadIdRow>(this.#db.prepare(MOVED_CHATS)).map(({ id }) => id)
+    try {
+      this.#writeAppSetting.run(UNSEARCHED_MOVES_SETTING, JSON.stringify(moved))
+    } catch {
+      // A full disk. Nothing is searched or removed in these chats until a later open notes them.
+    }
+    return new Set(moved)
+  }
+
+  /** `listener` hears of each chat that shows more than before, once all of it is back. */
+  onTurnsReturned(listener: (threadId: string) => void): void {
+    this.#turnsReturned = listener
+  }
+
+  /**
+   * Gives chats back the turns that moving them to another provider hid (moved-imports.ts):
+   * all of them one after the other, or only `threadId`, for whoever is about to read or change
+   * its rows. Costs nothing for a chat that was searched, or never moved.
+   */
+  returnHiddenImports(pause: Pause = oneTurn): Promise<void> {
+    return this.#cleanUp('hiddenImports', pause).then(() => undefined)
+  }
+
+  returnHiddenImportsOf(threadId: string): Promise<void> {
+    if (this.#closed || !this.#unsearchedMoves.has(threadId)) return Promise.resolve()
+    const running = this.#hiddenImportRuns.get(threadId)
+    if (running) return running
+    const run = this.#cleanUp('hiddenImports', oneTurn, threadId)
+      .then(() => undefined)
+      // The chat is there without those turns; the next start looks again.
+      .catch((error: unknown) => {
+        if (!this.#closed) this.#hiddenImportsFailed(threadId, error)
+      })
+      .finally(() => this.#hiddenImportRuns.delete(threadId))
+    this.#hiddenImportRuns.set(threadId, run)
+    return run
+  }
+
+  /** The same at once, for a change that cannot wait and would leave nothing to go by. */
+  #returnHiddenImportsNow(threadId: string): void {
+    if (!this.#unsearchedMoves.has(threadId)) return
+    const cleanUps = new CleanUps(this.#db, { deletes: this.#threadDeletes })
+    for (let more = true; more;) {
+      const step = cleanUps.step('hiddenImports', threadId)
+      this.#hiddenImportsSearched(step)
+      more = step.more
+    }
+  }
+
+  #hiddenImportsSearched({ searched = [] }: CleanUpStep): void {
+    for (const { threadId, returned, failure } of searched) {
+      // One that failed stays on the list in the database, for the next start.
+      this.#unsearchedMoves.delete(threadId)
+      if (failure !== undefined) this.#hiddenImportsFailed(threadId, failure)
+      if (!returned) continue
+      // The rows came back through another connection: what this one keeps of the chat is old.
+      this.#searchRevision += 1
+      this.#usageRewrites += 1
+      this.#threadTokens.delete(threadId)
+      this.#forgetReplaySnapshot(threadId)
+      this.#historyOrder.forget(threadId)
+      this.#historyRowsRemoved(threadId)
+      this.#turnsReturned(threadId)
+    }
+  }
+
+  #hiddenImportsFailed(threadId: string, error: unknown): void {
+    console.error(`[store] hidden turns of chat ${threadId} were not returned`, error)
+  }
+
+  /** Whether the chat ran on another provider session before. */
+  #hasMoved(threadId: string): boolean {
+    return this.#db.prepare(`${MOVED_CHATS} AND id = ?`).get(threadId) !== undefined
+  }
+
+  /**
+   * Before a chat leaves its first session: marks the hidden rows that have a newer version. That
+   * one becomes the chat's own, and then the clean-up could not tell them from the rest.
+   */
+  #markReplacedImports(threadId: string): void {
+    const hidden = this.#db.prepare(
+      `SELECT 1 FROM provider_history_events
+       WHERE active = 0 AND event_seq > 0 AND +thread_id = ? LIMIT 1`,
+    )
+    if (this.#hasMoved(threadId) || !hidden.get(threadId)) return
+    this.#db
+      .prepare(
+        `UPDATE provider_history_events AS old SET event_key = '${REPLACED_IMPORT_KEY}'
+         FROM (SELECT event_key, MAX(event_seq) AS seq FROM provider_history_events
+               WHERE thread_id = ?1 GROUP BY event_key) AS newest
+         WHERE old.active = 0 AND +old.thread_id = ?1
+           AND old.event_key = newest.event_key AND old.event_seq < newest.seq`,
+      )
+      .run(threadId)
+  }
+
   /** Removes the imported entries that a later read replaced. Returns how many went. */
   removeReplacedImports(pause: Pause = oneTurn): Promise<number> {
     return this.#cleanUp('replacedImports', pause)
@@ -2979,17 +3282,18 @@ export class Store {
    * thread does them, so that no request waits for the disk with them; the server does them only
    * when no thread starts. A start resumes what a quit left. Returns how much went.
    */
-  async #cleanUp(name: CleanUpName, pause: Pause): Promise<number> {
+  async #cleanUp(name: CleanUpName, pause: Pause, chat?: string): Promise<number> {
     const here = new CleanUps(this.#db, { deletes: this.#threadDeletes })
-    if (!here.needed(name)) return 0
+    if (!here.needed(name, chat)) return 0
     this.#db.exec(`PRAGMA busy_timeout = ${CLEAN_UP_BUSY_MS}`)
     const thread = new CleanUpThread(this.location)
     let removed = 0
     try {
       while (!this.#closed) {
-        const answer = await thread.step(name)
+        const answer = await thread.step(name, chat)
         if (this.#closed) break
-        const step = answer ?? here.step(name)
+        const step = answer ?? here.step(name, chat)
+        this.#hiddenImportsSearched(step)
         // Only then: any look into the database can wait for the disk the thread is busy with.
         if (name === 'deletedChats') this.#threadDeletes.followMarks()
         removed += step.removed
@@ -5273,9 +5577,12 @@ export class Store {
     }
     const indexing = { done: Promise.resolve(), pauseMs }
     this.#historyIndexing.set(threadId, indexing)
-    indexing.done = this.#indexHistoryRows(threadId, indexing).finally(() =>
-      this.#historyIndexing.delete(threadId),
-    )
+    const index = () => this.#indexHistoryRows(threadId, indexing)
+    // Not while turns come back through another connection, which this would not notice.
+    const indexed = this.#unsearchedMoves.has(threadId)
+      ? this.returnHiddenImportsOf(threadId).then(index)
+      : index()
+    indexing.done = indexed.finally(() => this.#historyIndexing.delete(threadId))
     return indexing.done
   }
 
@@ -5512,7 +5819,8 @@ export class Store {
 
   #writeUnsavedReplaySnapshot(threadId: string): void {
     const unsaved = this.#takeUnsavedReplaySnapshot(threadId)
-    if (!unsaved) return
+    // One without the turns a chat gets back would outlive a quit, and hide them again.
+    if (!unsaved || this.#unsearchedMoves.has(threadId)) return
     try {
       this.#writeReplaySnapshot.run(threadId, unsaved.seq, unsaved.payload)
       this.#pruneReplaySnapshots.run(REPLAY_SNAPSHOT_DISK_LIMIT)
@@ -5568,8 +5876,10 @@ export class Store {
       // keep the order the replays were read in, which decides which ones pruning keeps.
       for (const waiting of this.#unsavedReplaySnapshots.keys())
         this.#writeUnsavedReplaySnapshot(waiting)
-      this.#writeReplaySnapshot.run(threadId, seq, payload)
-      this.#pruneReplaySnapshots.run(REPLAY_SNAPSHOT_DISK_LIMIT)
+      if (!this.#unsearchedMoves.has(threadId)) {
+        this.#writeReplaySnapshot.run(threadId, seq, payload)
+        this.#pruneReplaySnapshots.run(REPLAY_SNAPSHOT_DISK_LIMIT)
+      }
     }
     this.#rememberReplaySnapshot(
       threadId,
@@ -6551,6 +6861,7 @@ export class Store {
     this.#transaction(() => {
       const left = current.providerSessionId ?? current.id
       if (left !== next.providerSessionId || current.provider !== next.provider) {
+        this.#markReplacedImports(threadId)
         this.#db
           .prepare(
             `INSERT INTO left_provider_sessions (provider, session_id, thread_id, left_at)
@@ -6654,6 +6965,7 @@ export class Store {
     files?: readonly string[],
     restored?: string,
   ): string {
+    this.#returnHiddenImportsNow(threadId)
     const token = randomUUID()
     const events = sqliteRows<
       EventRow & { event_key: string | null; active: SqliteInteger | null }
@@ -6863,7 +7175,23 @@ export class Store {
           checkpoint.created_at,
         )
       }
-      this.#historyRowsRemoved(threadId)
+      // A read since can have shown an older version of an entry whose newer one is back now.
+      const older = events.some((event) => event.event_key != null && event.active !== 0)
+        ? sqliteRows<{ event_seq: SqliteInteger }>(
+            this.#db.prepare(
+              `SELECT event_seq FROM provider_history_events
+               WHERE thread_id = ?1 AND active = 1 AND event_seq <= ?2 AND event_key IN
+                 (SELECT event_key FROM provider_history_events
+                  WHERE thread_id = ?1 AND active = 1 AND event_seq > ?2)`,
+            ),
+            threadId,
+            row.checkpoint_seq,
+          )
+        : []
+      this.#hideImportedEvents(
+        threadId,
+        older.map(({ event_seq }) => Number(event_seq)),
+      )
       this.#db.prepare(`DELETE FROM restore_undos WHERE token = ?`).run(token)
       this.#db
         .prepare(
@@ -6895,29 +7223,18 @@ export class Store {
   }
 }
 
-/**
- * What search finds of an event: messages and commands. Tool calls and errors
- * stay out: their text is raw JSON or an engine's error, listed as if it were a
- * message, and opening such a hit found nothing the chat draws.
- */
-function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
-  if (event.type !== 'item.completed') return undefined
-  const { item } = event
-  const text =
-    item.type === 'message'
-      ? item.text
-      : item.type === 'command'
-        ? [item.command, item.text].filter(Boolean).join('\n')
-        : undefined
-  if (!text?.trim()) return undefined
-  return {
-    turnId: item.turnId,
-    createdAt: item.createdAt,
-    text: item.type === 'message' ? text : boundedSearchText(text),
-  }
+export type ProviderHistoryEntry = { key: string; event: DomainEvent }
+
+type EarlierImportRow = {
+  provider: string | null
+  prompt: string | null
 }
 
-export type ProviderHistoryEntry = { key: string; event: DomainEvent }
+/** What the user wrote, of an event that holds a prompt. */
+function promptText(event: DomainEvent): string | undefined {
+  if (event.type !== 'item.started' && event.type !== 'item.completed') return undefined
+  return event.item.role === 'user' ? event.item.text : undefined
+}
 
 /** How long work on a long chat runs before other requests get a turn. */
 const SLICE_MS = 8
@@ -6955,24 +7272,6 @@ function agentSaid(event: DomainEvent): string | undefined {
   return item.type === 'message' && item.role === 'assistant' && item.text
     ? saidLine(item.text)
     : undefined
-}
-
-function boundedSearchText(text: string): string {
-  if (text.length <= SEARCH_OUTPUT_HEAD_CHARACTERS + SEARCH_OUTPUT_TAIL_CHARACTERS) return text
-  let headEnd = SEARCH_OUTPUT_HEAD_CHARACTERS
-  if (isHighSurrogate(text.charCodeAt(headEnd - 1))) headEnd -= 1
-  let tailStart = text.length - SEARCH_OUTPUT_TAIL_CHARACTERS
-  if (isHighSurrogate(text.charCodeAt(tailStart - 1))) tailStart += 1
-  return `${text.slice(0, headEnd)}\n…\n${text.slice(tailStart)}`
-}
-
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff
-}
-
-function userSubmissionItemId(event: DomainEvent): string | undefined {
-  if (event.type !== 'item.started' && event.type !== 'item.completed') return undefined
-  return event.item.type === 'message' && event.item.role === 'user' ? event.item.id : undefined
 }
 
 function recoveryMutation(event: DomainEvent): RecoveryMutation | undefined {
@@ -7503,48 +7802,6 @@ function toQueuedTurn(row: QueuedTurnRow): StoredQueuedTurn | undefined {
     intent: queuedTurnIntent(row.intent),
     ...(payload.channel ? { channel: payload.channel } : {}),
   }
-}
-
-/**
- * Read one stored event without letting a row this build cannot interpret
- * deny the rest of the log. The table is shared across builds: a payload a
- * newer version wrote fails this schema, and the row becomes a tombstone —
- * still stored, skipped by every reader.
- */
-function parseDomainEvent(serialized: string, context: string): DomainEvent | undefined {
-  let value: unknown
-  try {
-    value = JSON.parse(serialized)
-  } catch {
-    console.warn(`[store] ${context}: skipped a stored event with malformed JSON`)
-    return undefined
-  }
-  // item.delta stays hand-checked: hundreds a second and zod never sees them.
-  if (value !== null && typeof value === 'object') {
-    const event = value as Record<string, unknown>
-    if (
-      event.type === 'item.delta' &&
-      typeof event.turnId === 'string' &&
-      typeof event.itemId === 'string' &&
-      typeof event.textDelta === 'string'
-    ) {
-      return {
-        type: 'item.delta',
-        turnId: event.turnId,
-        itemId: event.itemId,
-        textDelta: event.textDelta,
-      }
-    }
-  }
-  const parsed = DomainEventSchema.safeParse(value)
-  if (parsed.success) return parsed.data
-  const type =
-    value !== null && typeof value === 'object' ? (value as { type?: unknown }).type : undefined
-  console.warn(
-    `[store] ${context}: skipped a stored event this build cannot read` +
-      (typeof type === 'string' ? ` (type '${type}')` : ''),
-  )
-  return undefined
 }
 
 const USAGE_COUNTERS = [

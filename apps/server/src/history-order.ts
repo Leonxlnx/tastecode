@@ -18,6 +18,11 @@ export const HISTORY_RUNS_TABLE = `CREATE TABLE IF NOT EXISTS history_runs (
   PRIMARY KEY (thread_id, first_seq)
 ) WITHOUT ROWID;`
 
+/** A `history_keys` row with this key marks a thread whose history index covers every row. */
+export const HISTORY_INDEX_COMPLETE_KEY = ''
+/** And one with this key a thread whose runs do. */
+export const HISTORY_ORDER_COMPLETE_KEY = 'runs'
+
 /** What opened a run: the chat's own start, a turn's start or end, or anything between. */
 const CHAT = 0
 const START = 1

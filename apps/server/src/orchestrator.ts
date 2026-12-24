@@ -3227,6 +3227,8 @@ export class Orchestrator {
       }
       // A resume already under way would attach the session the chat leaves.
       await this.#resumingThreads.get(threadId)?.catch(() => undefined)
+      // The next agent is told the whole conversation, also what an earlier move hid.
+      await this.#store.returnHiddenImportsOf(threadId)
       this.#assertCheckoutWhole(stored)
       const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
       if (!stored.worktreePath) this.#assertFolderExists(workspacePath)
@@ -7133,6 +7135,8 @@ export class Orchestrator {
         throw new Error('no such checkpoint')
       }
 
+      // What a move hid in the chat is told by rows the restore can take out.
+      await this.#store.returnHiddenImportsOf(threadId)
       const repoPath = this.#repoPath(threadId)
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,

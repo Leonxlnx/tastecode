@@ -74,6 +74,7 @@ export async function runHistoryCli(
       const destination = flags.get('--output')
       if (typeof destination !== 'string')
         throw new Error('Export requires --output <new-file.ndjson>')
+      await store.returnHiddenImports()
       store.exportHistory(path.resolve(destination))
       output(`History saved to ${path.resolve(destination)}`)
       return
@@ -123,6 +124,8 @@ export async function runHistoryCli(
     const archive = flags.get('--archive')
     if (typeof archive !== 'string')
       throw new Error('Prune --apply requires --archive <new-file.ndjson>')
+    // An archive cannot tell turns that a move hid from ones a later read replaced.
+    await store.returnHiddenImports()
     const priorRefs = store.checkpointReferences()
     // A recorded directory can stop being a Git repository; that must not block every prune.
     const roots = new Map<string, string | undefined>()

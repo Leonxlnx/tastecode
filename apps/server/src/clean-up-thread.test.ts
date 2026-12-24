@@ -60,24 +60,25 @@ function older(location: string, write: (db: InstanceType<typeof DatabaseSync>) 
   }
 }
 
-/** Twenty replaced import entries, turn patches and queue changes each. */
+/** Twenty replaced versions of an imported entry, turn patches and queue changes each. */
 function olderRows(location: string) {
   older(location, (db) => {
     const event = db.prepare("INSERT INTO events (thread_id, at, payload) VALUES ('kept', 1, ?)")
-    const replaced = db.prepare(
+    const version = db.prepare(
       `INSERT INTO provider_history_events (thread_id, event_key, event_seq, active)
-       VALUES ('kept', 'a', ?, 0)`,
+       VALUES ('kept', 'a', ?, ?)`,
     )
     const patch = db.prepare(
       "INSERT INTO turn_diff_events (event_seq, thread_id, turn_id) VALUES (?, 'kept', 'turn')",
     )
     for (let index = 0; index < 20; index += 1) {
-      replaced.run(event.run(JSON.stringify(message('old', large))).lastInsertRowid)
+      version.run(event.run(JSON.stringify(message('imported', large))).lastInsertRowid, 0)
       const diff: DomainEvent = { type: 'diff.updated', turnId: 'turn', diff: `patch ${index}` }
       patch.run(event.run(JSON.stringify(diff)).lastInsertRowid)
       db.exec(`INSERT INTO queued_turn_events (thread_id, queue_id, at, mutation, payload)
                VALUES ('kept', 'queued', 1, 'enqueue', '{}')`)
     }
+    version.run(event.run(JSON.stringify(message('imported', 'current'))).lastInsertRowid, 1)
     db.exec("DELETE FROM app_settings WHERE key = 'superseded-events-cleanup'")
   })
 }
@@ -107,11 +108,12 @@ it('does every clean-up of a start in a thread of its own', async () => {
   expect(store.history('kept').map(({ event }) => event)).toEqual([
     message('kept-1', 'stays'),
     { type: 'diff.updated', turnId: 'turn', diff: 'patch 19' },
+    message('imported', 'current'),
     ...written.map(() => ({ type: 'thread.error', threadId: 'kept', message: 'now' })),
   ])
   older(location, (db) => {
     const rows = (table: string) => db.prepare(`SELECT count(*) AS rows FROM ${table}`).get()
-    expect(rows('provider_history_events')).toEqual({ rows: 0 })
+    expect(rows('provider_history_events')).toEqual({ rows: 1 })
     expect(rows('queued_turn_events')).toEqual({ rows: 0 })
     expect(rows('turn_diff_events')).toEqual({ rows: 1 })
   })

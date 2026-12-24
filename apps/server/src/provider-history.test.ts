@@ -103,6 +103,13 @@ const transcript = (
   },
   { type: 'turn.completed', turnId: `${id}-turn`, status: 'completed' },
 ]
+/** The transcript with the user's words changed. */
+const withPrompt = (events: DomainEvent[], text: string): DomainEvent[] =>
+  events.map((event) =>
+    event.type === 'item.completed' && event.item.role === 'user'
+      ? { ...event, item: { ...event.item, text } }
+      : event,
+  )
 function setup(sessions = [metadata()]) {
   const source: ProviderHistorySource = {
     list: vi.fn(async () => sessions),
@@ -2497,6 +2504,177 @@ describe('provider history integration', () => {
       '**Bold**\n\n```ts\nconst x = 1\n```',
       'Go on',
       'After the fork',
+    ])
+  })
+
+  it('keeps the earlier turns of an imported chat whose carried session only names them', async () => {
+    const sessions = [metadata('orig')]
+    // Codex saves a fork with its own turns and a reference to the session with the ones before.
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      read: vi.fn(async (session) =>
+        session.id === 'fork'
+          ? withPrompt(transcript('fork', 'After the fork', 700_000), 'Go on')
+          : transcript(session.id),
+      ),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'codex',
+      providerSessionId: 'fork',
+      carried: true,
+    })
+    history.forget('external:codex:orig')
+    sessions.push({ ...metadata('fork'), createdAt: 600_000, updatedAt: 700_000 })
+    await history.refresh()
+    const texts = ['Hello', '**Bold**\n\n```ts\nconst x = 1\n```', 'Go on', 'After the fork']
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual(texts)
+
+    // A later read of the same session replaces only what came from it.
+    sessions[1] = { ...sessions[1]!, revision: '2' }
+    vi.mocked(source.read).mockResolvedValue(
+      withPrompt(transcript('fork', 'After the fork, longer', 700_000), 'Go on'),
+    )
+    await history.refresh()
+    await history.load('external:codex:orig')
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      ...texts.slice(0, 3),
+      'After the fork, longer',
+    ])
+  })
+
+  it('counts repeated prompts before it takes a new session for a copy', async () => {
+    const sessions = [metadata('orig')]
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      // Both sessions hold the same words, the new one only once.
+      read: vi.fn(async (session) =>
+        session.id === 'next'
+          ? transcript('next', 'Third', 900_000)
+          : [...transcript('orig', 'First'), ...transcript('again', 'Second', 100_000).slice(1)],
+      ),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    const id = 'external:codex:orig'
+    await history.refresh()
+    await history.load(id)
+    store.moveThreadToProvider(id, {
+      provider: 'codex',
+      providerSessionId: 'next',
+      carried: true,
+    })
+    history.forget(id)
+    sessions.push({ ...metadata('next'), createdAt: 800_000, updatedAt: 900_000 })
+    await history.refresh()
+    await history.load(id)
+    expect(messages(id).map((item) => item.text)).toEqual([
+      'Hello',
+      'First',
+      'Hello',
+      'Second',
+      'Hello',
+      'Third',
+    ])
+  })
+
+  it('takes a new session for a copy that holds every earlier prompt in order', async () => {
+    const sessions = [metadata('orig')]
+    const both = (prefix: string) => [
+      ...transcript(`${prefix}orig`, 'First'),
+      ...withPrompt(transcript(`${prefix}again`, 'Second', 100_000), 'Go on').slice(1),
+    ]
+    const source: ProviderHistorySource = {
+      list: vi.fn(async () => sessions),
+      // The copy names its turns anew.
+      read: vi.fn(async (session) =>
+        session.id === 'copy'
+          ? [...both('copy-'), ...transcript('next', 'Third', 900_000).slice(1)]
+          : both(''),
+      ),
+    }
+    const history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
+      isBusy: () => false,
+      changed: vi.fn(),
+      log: vi.fn(),
+    })
+    histories.push(history)
+    const id = 'external:codex:orig'
+    await history.refresh()
+    await history.load(id)
+    store.moveThreadToProvider(id, { provider: 'codex', providerSessionId: 'copy', carried: true })
+    history.forget(id)
+    sessions.push({ ...metadata('copy'), createdAt: 800_000, updatedAt: 900_000 })
+    await history.refresh()
+    await history.load(id)
+    expect(messages(id).map((item) => item.text)).toEqual([
+      'Hello',
+      'First',
+      'Go on',
+      'Second',
+      'Hello',
+      'Third',
+    ])
+  })
+
+  it('keeps the earlier turns of a chat an older build moved before its new session was read', async () => {
+    const codex: ProviderHistorySource = {
+      list: vi.fn(async () => [metadata('orig')]),
+      read: vi.fn(async (session) => transcript(session.id)),
+    }
+    const claudeSessions: ProviderHistorySession[] = []
+    const claude: ProviderHistorySource = {
+      list: vi.fn(async () => claudeSessions),
+      // The first words are the same in both sessions, so only the provider tells them apart.
+      read: vi.fn(async (session) =>
+        transcript(session.id, 'From Claude', 90_000).map((event) =>
+          event.type === 'thread.started'
+            ? { ...event, thread: { ...event.thread, provider: 'claude-code' as const } }
+            : event,
+        ),
+      ),
+    }
+    const history = new ProviderHistory(
+      store,
+      [
+        { provider: 'codex', history: codex },
+        { provider: 'claude-code', history: claude },
+      ],
+      { isBusy: () => false, changed: vi.fn(), log: vi.fn() },
+    )
+    histories.push(history)
+    await history.refresh()
+    await history.load('external:codex:orig')
+    // Builds up to 0.5.1 left the rows marked as read from the provider on every move, as a
+    // carried one does today.
+    store.moveThreadToProvider('external:codex:orig', {
+      provider: 'claude-code',
+      providerSessionId: 'claude-new',
+      carried: true,
+    })
+    history.forget('external:codex:orig')
+    claudeSessions.push({ ...metadata('claude-new'), createdAt: 80_000, updatedAt: 90_000 })
+    await history.refresh()
+    await history.load('external:codex:orig')
+
+    expect(messages('external:codex:orig').map((item) => item.text)).toEqual([
+      'Hello',
+      '**Bold**\n\n```ts\nconst x = 1\n```',
+      'Hello',
+      'From Claude',
     ])
   })
 
