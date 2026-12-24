@@ -37,8 +37,51 @@ export const ScheduleRuleSchema = z.discriminatedUnion('kind', [
       .refine((days) => new Set(days).size === days.length, 'weekdays repeat'),
     time: ScheduleTimeSchema,
   }),
+  /**
+   * Whenever another program calls the schedule's own address on this computer
+   * (`schedules.webhook`). What it sends goes to the run as data.
+   */
+  z.object({ kind: z.literal('webhook') }),
 ])
 export type ScheduleRule = z.infer<typeof ScheduleRuleSchema>
+
+/** Steps after the first prompt; with it, a run has at most ten. */
+export const SCHEDULE_STEPS_MAX = 9
+
+/**
+ * What a run does after the step before it ended well. Without a `provider` it
+ * is the next message of the run's chat. With one it runs in a new chat on that
+ * agent, which gets what the steps before it answered.
+ */
+export const ScheduleStepSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    prompt: z.string().trim().min(1).max(20_000),
+    /** The run stops before this step until the person says to go on. */
+    ask: z.literal(true).optional(),
+    provider: ProviderIdSchema.optional(),
+    agent: z.string().min(1).max(200).optional(),
+    connectionId: z.string().min(1).max(200).optional(),
+    model: z.string().min(1).max(200).optional(),
+    effort: z.string().min(1).max(80).optional(),
+  })
+  .superRefine((step, context) => {
+    if ((step.provider === 'api') !== Boolean(step.connectionId)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['connectionId'],
+        message: 'connectionId is required only for api steps',
+      })
+    }
+    if (step.provider === undefined && (step.agent || step.model || step.effort)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['provider'],
+        message: 'an agent, model or effort of its own needs a provider',
+      })
+    }
+  })
+export type ScheduleStep = z.infer<typeof ScheduleStepSchema>
 
 const ScheduleSetupFields = z.object({
   /** The project the runs start in: a path `projects.list` names. */
@@ -60,6 +103,8 @@ const ScheduleSetupFields = z.object({
   /** The access level every run starts with. Nobody is there to widen it. */
   approval: ApprovalModeSchema,
   rule: ScheduleRuleSchema,
+  /** What the run does after `prompt`, in order; absent for a run of one prompt. */
+  steps: z.array(ScheduleStepSchema).min(1).max(SCHEDULE_STEPS_MAX).optional(),
 })
 
 function connectionMatchesProvider(
@@ -117,15 +162,34 @@ export const ScheduleRunSchema = z.discriminatedUnion('outcome', [
 ])
 export type ScheduleRun = z.infer<typeof ScheduleRunSchema>
 
+/**
+ * Where a run with steps stands, while it is not over. `running`: the step's
+ * chat works. `asking`: the step waits for the person's go-ahead. `stopped`: the
+ * step did not end well, or the app closed during it; `detail` says which.
+ */
+export const ScheduleProgressSchema = z.object({
+  /** The step it is at, from 1; 1 is the schedule's own prompt. */
+  step: z.number().int().min(1),
+  /** How many steps the run has. */
+  of: z.number().int().min(2),
+  state: z.enum(['running', 'asking', 'stopped']),
+  /** The chat of the step, or of the one before it while the step has not started. */
+  threadId: z.string().min(1),
+  detail: z.string().min(1).max(300).optional(),
+})
+export type ScheduleProgress = z.infer<typeof ScheduleProgressSchema>
+
 export const ScheduleSchema = ScheduleSetupFields.extend({
   id: z.string().min(1).max(64),
   paused: z.boolean(),
   createdAt: z.number().int().nonnegative(),
   /**
-   * When it next runs, Unix milliseconds. Absent while paused, and for a
-   * one-time schedule that has had its turn.
+   * When it next runs, Unix milliseconds. Absent while paused, for a one-time
+   * schedule that has had its turn, and for one a webhook starts.
    */
   nextRunAt: z.number().int().nonnegative().optional(),
   lastRun: ScheduleRunSchema.optional(),
+  /** The run with steps that is not over yet. */
+  progress: ScheduleProgressSchema.optional(),
 }).superRefine(connectionMatchesProvider)
 export type Schedule = z.infer<typeof ScheduleSchema>

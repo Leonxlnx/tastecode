@@ -342,7 +342,9 @@ function ScheduleForm({
   )
   const [kind, setKind] = useState<ScheduleWhen['kind']>(editing?.when.kind ?? 'daily')
   const [date, setDate] = useState(editing?.when.kind === 'once' ? editing.when.date : today())
-  const [time, setTime] = useState(editing?.when.time ?? '09:00')
+  const [time, setTime] = useState(
+    editing && editing.when.kind !== 'webhook' ? editing.when.time : '09:00',
+  )
   const [days, setDays] = useState<number[]>(
     editing?.when.kind === 'weekdays' ? editing.when.days : [1, 2, 3, 4, 5],
   )

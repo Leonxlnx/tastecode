@@ -75,6 +75,7 @@ export const dayName = (day: number) => DAY_NAMES[day] ?? ''
 
 /** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, 2026-12-18 at 09:00". */
 export function whenText(when: ScheduleWhen): string {
+  if (when.kind === 'webhook') return 'When its webhook is called'
   if (when.kind === 'daily') return `Every day at ${when.time}`
   if (when.kind === 'once') return `Once, ${when.date} at ${when.time}`
   const days = WEEK.filter((day) => when.days.includes(day))
