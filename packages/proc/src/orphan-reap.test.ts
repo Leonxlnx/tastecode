@@ -52,8 +52,11 @@ function tempDir(prefix: string): string {
   return dir
 }
 
+/** Windows answers through PowerShell, which needs several seconds to start on a busy machine. */
+const WAIT_MS = process.platform === 'win32' ? 40_000 : 8_000
+
 async function waitFor(check: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 8_000
+  const deadline = Date.now() + WAIT_MS
   while (!check()) {
     if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}`)
     await sleep(25)
@@ -230,7 +233,7 @@ it('recognizes a live owner and clears its registry when the child exits', async
     await killTree(child)
   }
   expect(registryFiles(registryDir)).toEqual([])
-}, 15_000)
+}, 60_000)
 
 describe('S019 orphan reaping safety guards (PID reuse, live owners, reboot, Windows)', () => {
   const NOW = Date.parse('Thu Dec 24 13:00:00 2026')

@@ -806,7 +806,8 @@ function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
     return {
       program: path.win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
       args: ['-NoProfile', '-NonInteractive', '-Command', script],
-      options: { ...options, timeout: pids ? 2_000 : 5_000 },
+      // Nobody waits for the start times, and PowerShell alone can need seconds on a busy PC.
+      options: { ...options, timeout: pids ? 30_000 : 5_000 },
       parseSnapshot: parseWindowsProcessSnapshot,
       parseStartTimes: parseWindowsStartTimes,
     }
