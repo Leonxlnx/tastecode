@@ -15,5 +15,7 @@ const css = sheet.replace(/\/\*[^]*?\*\//g, '')
 it('has the hover rules looked up by class', () => {
   const hover = css.match(/:where\(\.nd [^{}]*\{/g) ?? []
   expect(hover.length).toBeGreaterThan(10)
-  expect(css).not.toMatch(/:where\([^()]*(\([^()]*\)[^()]*)*,[^()]*(\([^()]*\)[^()]*)*\)[^\s,{]*\s*[,{]/)
+  expect(css).not.toMatch(
+    /:where\([^()]*(\([^()]*\)[^()]*)*,[^()]*(\([^()]*\)[^()]*)*\)[^\s,{]*\s*[,{]/,
+  )
 })
