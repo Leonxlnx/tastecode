@@ -500,8 +500,9 @@ Before trying one, quit the app and copy that folder; to go back, install the re
 To leave your own data alone, start the test build with folders of its own: set
 `HARNESS_DESKTOP_DATA_DIR`, `HARNESS_DATA_DIR` (both may name the same new folder) and
 `HARNESS_CONFIG_DIR` in the terminal you start it from, and quit any other Syntax first, since
-both use the same local port. Agents keep using their own sign-ins and their own history either
-way.
+both use the same local port. On Windows, untick **Run Syntax** on the installer's last page first:
+it is ticked, and would open the app with your own data. Agents keep using their own sign-ins and
+their own history either way.
 
 **It never updates.** A test build looks at no update feed and offers no update, so it stays the
 commit you installed until you install something else.
