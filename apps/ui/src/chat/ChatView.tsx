@@ -727,7 +727,10 @@ export function ChatView({
   // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
   // the chat box shows them; each of the card's rows has Edit and Remove (QueueRowActs).
   const queue = useQueue(id)
-  const queued = inOrder(data.items.filter((item) => item.kind === 'user' && item.queued), queue)
+  const queued = inOrder(
+    data.items.filter((item) => item.kind === 'user' && item.queued),
+    queue,
+  )
   const held = waitsForYou(working, queue)
   /** A Continue that waits: a second press sends no second one. */
   const goesOn = queued.find((item) => item.kind === 'user' && wordsOf(item) === CONTINUE)?.id
