@@ -96,15 +96,25 @@ describe('the project menu’s words', () => {
     status,
     real: true,
   })
-  it('says what stays when a project is removed, and that running chats stop', () => {
-    expect(removeDetail([])).toBe('The folder stays where it is.')
+  it('explains how to restore a removed project without implying data loss', () => {
+    expect(removeDetail([])).toBe('Nothing is deleted. You can reopen the folder at any time.')
+    expect(removeDetail([chat('idle')])).toBe(
+      'Nothing is deleted. Reopen the folder to see your chat again.',
+    )
+    expect(removeDetail(Array(39).fill(chat('idle')))).toBe(
+      'Nothing is deleted. Reopen the folder to see all 39 chats again.',
+    )
+  })
+  it('warns separately about running chats and chats waiting for input', () => {
     expect(removeDetail([chat('idle'), chat('running')])).toBe(
-      'The folder and its 2 chats stay where they are. Open the folder again to bring them back. Its running chat stops.',
+      'Nothing is deleted. Reopen the folder to see both chats again.\n1 active chat will stop.',
+    )
+    expect(removeDetail([chat('waiting'), chat('running'), chat('idle')])).toMatch(
+      /\n2 active chats will stop\.$/,
     )
   })
   it('counts the chats a delete takes', () => {
     expect(deleteChatsDetail(1)).toMatch(/^Its chat goes, with its messages./)
-    expect(removeDetail([chat('idle')])).toMatch(/bring it back.$/)
     expect(deleteChatsDetail(3)).toMatch(/^All 3 of its chats go/)
   })
 })

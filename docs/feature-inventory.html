@@ -4194,19 +4194,19 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Delete all of a project's chats after a centered confirmation; project removal uses
-                its own confirmation and never deletes its folder or chats
+                >Confirm before deleting all chats in a project. Removing the project from the
+                sidebar keeps its folder and chats.
                 <span
                   class="ui ui-yes"
-                  title="Delete chats and Remove from sidebar in the project’s menu, each asked first in the menu (#2719); a removed project is no longer New chat&#8217;s or Settings&#8217; project, also over a relaunch (#2811)."
+                  title="Delete chats asks in the project menu (#2719). Remove from sidebar replaces the menu with a separate question. New chat and Settings stop using a removed project, even after a restart (#2811)."
                   >new UI</span
                 >
                 <span class="d"
-                  >both name the project, its folder path and chat count; removal says how to bring
-                  the chats back, warns when running chats will stop and is not styled as
-                  destructive; a delete is answered once the chat is hidden, and its rows go
-                  afterwards in a thread of their own; a chat that is still starting is stopped
-                  first; a delete that is refused says why</span
+                  >the removal prompt explains how to see the chats again and warns when active
+                  chats will stop. Cancel or Escape returns to the project menu; a delete is
+                  answered once the chat is hidden, and its rows go afterwards in a thread of their
+                  own; a chat that is still starting is stopped first; a delete that is refused says
+                  why</span
                 ></span
               ></label
             >

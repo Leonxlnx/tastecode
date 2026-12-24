@@ -1,0 +1,57 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { ProjectMenu } from './ProjectMenu'
+import { removePlace } from './store'
+
+vi.mock('./store', () => ({ pinPlace: vi.fn(), removePlace: vi.fn() }))
+vi.mock('../../chat/store', () => ({ deleteChat: vi.fn() }))
+vi.mock('../../running', () => ({ drawRunning: () => {} }))
+vi.mock('../../menu', () => ({ light: vi.fn() }))
+
+afterEach(cleanup)
+
+it('keeps removal separate from Delete chats and shows the question through the exit', () => {
+  const place = { name: 'Docs', path: 'E:/docs', created: 1, pinned: false }
+  const chat = { id: 'one', title: 'One', project: place.path, created: 1, updated: 1 }
+  const host = document.createElement('div')
+  host.className = 'nd'
+  document.body.append(host)
+  const props = {
+    open: true,
+    place,
+    chats: [{ ...chat, status: 'idle' as const }],
+    look: {},
+    anchor: { current: host },
+    point: { x: 20, y: 30 },
+    fromKeys: false,
+    onRename: vi.fn(),
+    onLook: vi.fn(),
+    onMove: vi.fn(),
+    onGone: vi.fn(),
+    onClose: vi.fn(),
+  }
+  const { rerender } = render(<ProjectMenu {...props} />, { container: host })
+  const ask = () => fireEvent.click(screen.getByText('Remove from sidebar…'))
+  const prompt = () => screen.getByRole('dialog', { name: 'Remove from sidebar?' })
+
+  ask()
+  expect(screen.queryByText('Delete chats…')).toBeNull()
+  fireEvent.keyDown(prompt(), { key: 'Escape' })
+  expect(screen.getByText('Delete chats…')).toBeTruthy()
+  ask()
+  fireEvent.click(within(prompt()).getByText('Cancel'))
+  expect(removePlace).not.toHaveBeenCalled()
+
+  ask()
+  rerender(<ProjectMenu {...props} chats={[{ ...chat, status: 'running' }]} />)
+  expect(prompt().textContent).toContain('1 active chat will stop.')
+  fireEvent.keyDown(prompt(), { key: 'Enter', repeat: true })
+  expect(removePlace).not.toHaveBeenCalled()
+  fireEvent.click(within(prompt()).getByRole('button', { name: 'Remove' }))
+  expect(removePlace).toHaveBeenCalledExactlyOnceWith(place.path)
+  expect(props.onGone).toHaveBeenCalledExactlyOnceWith(chat.id)
+  rerender(<ProjectMenu {...props} open={false} place={undefined} chats={[]} />)
+  expect(prompt().hasAttribute('data-closing')).toBe(true)
+  expect(prompt().textContent).toContain('1 active chat will stop.')
+})

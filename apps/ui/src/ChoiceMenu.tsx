@@ -26,6 +26,14 @@ export type Choice = {
   end?: ReactNode
   on?: boolean
 }
+type Confirmation = {
+  detail: string
+  verb: string
+  busy?: string | undefined
+  /** A title gives the question the whole menu instead of unfolding it under a row. */
+  title?: string
+}
+
 export type Action =
   | {
       id: string
@@ -33,7 +41,7 @@ export type Action =
       icon: ReactNode
       end?: string
       on?: boolean
-      confirm?: { detail: string; verb: string; busy?: string | undefined }
+      confirm?: Confirmation
       onSelect: () => void
     }
   | {
@@ -134,7 +142,7 @@ export function ChoiceMenu({
   const [fit, setFit] = useState<Place | null>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<string | null>(null)
-  const [unfolded, setUnfolded] = useState<string | null>(null)
+  const [opened, setOpened] = useState<Action | null>(null)
   const [stepped, setStepped] = useState<1 | -1>(1)
   const sheet = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -143,6 +151,12 @@ export function ChoiceMenu({
   const trayLight = useRef<HTMLSpanElement>(null)
   const viewHeight = useRef(0)
   const byKeys = useRef(false)
+
+  const unfolded = opened?.id
+  // Follow live changes, but keep the question on screen if its action disappears on close.
+  const expanded = open && opened ? actions.find((action) => action.id === unfolded) : opened
+  const prompt = expanded && 'confirm' in expanded && expanded.confirm?.title ? expanded : undefined
+  const showingPrompt = !!prompt
 
   const kept = narrow(choices, query)
   const checks = choices.some((choice) => choice.id === value)
@@ -180,13 +194,14 @@ export function ChoiceMenu({
       setPlace(null)
       setFit(null)
       setQuery('')
-      setUnfolded(null)
+      setOpened(null)
       setActive(fromKeys ? `choice:${value}` : null)
       return
     }
     setClosing(true)
     const fade = window.setTimeout(() => {
       setShown(false)
+      setOpened(null)
       setClosing(false)
     }, EXIT_MS)
     return () => window.clearTimeout(fade)
@@ -227,7 +242,7 @@ export function ChoiceMenu({
     view.current
       ?.querySelector(`[data-row="${CSS.escape(`choice:${value}`)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
-  }, [open, place])
+  }, [open, place, showingPrompt])
 
   const atPointer = point !== null
   useEffect(() => {
@@ -268,7 +283,7 @@ export function ChoiceMenu({
     })
     watch.observe(box)
     return () => watch.disconnect()
-  }, [shown, host])
+  }, [shown, host, showingPrompt])
 
   useLayoutEffect(() => {
     const box = view.current
@@ -299,9 +314,9 @@ export function ChoiceMenu({
       setActive(row.key)
     } else if (row.kind === 'action' && 'confirm' in row.action && row.action.confirm) {
       if (row.action.confirm.busy) return
-      if (unfolded !== row.action.id) setUnfolded(row.action.id)
+      if (unfolded !== row.action.id) setOpened(row.action)
       else if (returnFocus) row.action.onSelect()
-      else setUnfolded(null)
+      else setOpened(null)
       setActive(row.key)
     } else if (row.kind === 'action' && !('options' in row.action) && row.action.on !== undefined) {
       row.action.onSelect()
@@ -320,7 +335,7 @@ export function ChoiceMenu({
       onClose(returnFocus)
     } else if ('options' in row.action) {
       const opening = unfolded !== row.action.id
-      setUnfolded(opening ? row.action.id : null)
+      setOpened(opening ? row.action : null)
       setActive(row.key)
     } else {
       onClose(returnFocus)
@@ -328,8 +343,38 @@ export function ChoiceMenu({
     }
   }
 
+  const cancel = (action: Action) => {
+    setOpened(null)
+    setActive(`action:${action.id}`)
+  }
+
+  const acceptPrompt = () => {
+    if (!prompt || prompt.confirm?.busy || !open) return
+    setOpened(prompt)
+    prompt.onSelect()
+  }
+
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing) return
+    if (!open) return
+    if (prompt) {
+      // Only the two buttons are available until the question is answered.
+      if (e.key === 'Escape') cancel(prompt)
+      else if (e.key === 'Tab' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const [back, accept] = e.currentTarget.querySelectorAll('button')
+        const next =
+          e.key === 'ArrowRight' ||
+          (e.key === 'Tab' && (e.target === back || (e.target === e.currentTarget && e.shiftKey)))
+        if (next) accept?.focus()
+        else back?.focus()
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        if (!e.repeat && e.target !== e.currentTarget) return
+        if (!e.repeat) acceptPrompt()
+      } else return
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     const keys = rows.map((row) => row.key)
     const at = active === null ? -1 : keys.indexOf(active)
     const go = (index: number) => {
@@ -360,10 +405,10 @@ export function ChoiceMenu({
     } else if (e.key === 'ArrowLeft' && unfolded && active?.includes(`:${unfolded}`)) {
       byKeys.current = true
       setActive(`action:${unfolded}`)
-      setUnfolded(null)
+      setOpened(null)
     } else if (e.key === 'Escape' && unfolded && !query) {
       setActive(`action:${unfolded}`)
-      setUnfolded(null)
+      setOpened(null)
     } else if (e.key === 'Escape') {
       if (query) {
         setQuery('')
@@ -385,27 +430,41 @@ export function ChoiceMenu({
     onPointerEnter: () => setActive(key),
   })
 
-  return createPortal(
-    <div
-      ref={sheet}
-      className="yl-dd yl-cm nd-menu"
-      role="dialog"
-      aria-label={label}
-      tabIndex={search ? undefined : -1}
-      aria-activedescendant={!search && active ? `${id}-${active}` : undefined}
-      data-closing={closing ? '' : undefined}
-      data-side={place?.side}
-      style={
-        place
-          ? { left: place.left, top: (fit ?? place).top, bottom: (fit ?? place).bottom, width }
-          : { left: 0, top: 0, width, visibility: 'hidden' }
-      }
-      onMouseDown={(e) => {
-        if (e.target !== input.current) e.preventDefault()
-      }}
-      onKeyDown={search ? undefined : onKeyDown}
-      onPointerLeave={() => setActive(null)}
-    >
+  const confirmButtons = (action: Exclude<Action, Select>, confirm: Confirmation) => (
+    <div className="yl-cm__confirm-actions">
+      <button className="yl-cm__btn" disabled={!!confirm.busy} onClick={() => cancel(action)}>
+        Cancel
+      </button>
+      <button
+        className="yl-cm__btn yl-cm__btn--ink"
+        disabled={!!confirm.busy}
+        aria-label={confirm.busy}
+        data-busy={confirm.busy ? '' : undefined}
+        onClick={(event) => {
+          // Above the pointer, the question can put this button under the original click.
+          if (!prompt) action.onSelect()
+          else if (event.detail < 2) acceptPrompt()
+        }}
+      >
+        <span className="yl-cm__btn-text">{confirm.verb}</span>
+        {confirm.busy && <RunningIcon kind="chase" />}
+      </button>
+    </div>
+  )
+
+  const content = prompt?.confirm ? (
+    <>
+      <div className="yl-cm__question">
+        <span className="yl-dd__icon">{prompt.icon}</span>
+        {prompt.confirm.title}
+      </div>
+      <p id={`${id}-detail`} className="yl-cm__confirm-text">
+        {prompt.confirm.detail}
+      </p>
+      {confirmButtons(prompt, prompt.confirm)}
+    </>
+  ) : (
+    <>
       <div className="yl-dd__card">
         {search && (
           <label className="yl-mp__search">
@@ -537,7 +596,7 @@ export function ChoiceMenu({
                   )}
                 </div>
               )
-              if (!confirm) return row
+              if (!confirm || confirm.title) return row
               return (
                 <Fragment key={action.id}>
                   {row}
@@ -545,28 +604,7 @@ export function ChoiceMenu({
                     <div className="yl-acc__inner">
                       <div className="yl-cm__confirm" role="group" aria-label={action.label}>
                         <p className="yl-cm__confirm-text">{confirm.detail}</p>
-                        <div className="yl-cm__confirm-actions">
-                          <button
-                            className="yl-cm__btn"
-                            disabled={!!confirm.busy}
-                            onClick={() => {
-                              setUnfolded(null)
-                              setActive(key)
-                            }}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            className="yl-cm__btn yl-cm__btn--ink"
-                            disabled={!!confirm.busy}
-                            aria-label={confirm.busy}
-                            data-busy={confirm.busy ? '' : undefined}
-                            onClick={() => action.onSelect()}
-                          >
-                            <span className="yl-cm__btn-text">{confirm.verb}</span>
-                            {confirm.busy && <RunningIcon kind="chase" />}
-                          </button>
-                        </div>
+                        {confirmButtons(action, confirm)}
                       </div>
                     </div>
                   </div>
@@ -664,6 +702,33 @@ export function ChoiceMenu({
           })}
         </div>
       )}
+    </>
+  )
+
+  return createPortal(
+    <div
+      ref={sheet}
+      className="yl-dd yl-cm nd-menu"
+      role="dialog"
+      aria-label={prompt?.confirm?.title ?? label}
+      aria-describedby={prompt ? `${id}-detail` : undefined}
+      data-prompt={prompt ? '' : undefined}
+      tabIndex={search && !prompt ? undefined : -1}
+      aria-activedescendant={!prompt && !search && active ? `${id}-${active}` : undefined}
+      data-closing={closing ? '' : undefined}
+      data-side={place?.side}
+      style={
+        place
+          ? { left: place.left, top: (fit ?? place).top, bottom: (fit ?? place).bottom, width }
+          : { left: 0, top: 0, width, visibility: 'hidden' }
+      }
+      onMouseDown={(e) => {
+        if (e.target !== input.current) e.preventDefault()
+      }}
+      onKeyDown={search && !prompt ? undefined : onKeyDown}
+      onPointerLeave={() => setActive(null)}
+    >
+      {content}
     </div>,
     host,
   )
