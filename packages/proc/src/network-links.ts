@@ -38,6 +38,9 @@ type Question = { of: 'link' | 'realpath'; at: string }
 /** Where a link points or the real path; false for what is no link, nothing for what is missing. */
 type Answer = string | false | undefined
 
+/** What was looked at already, for one list of many files, and what is being looked at. */
+export type LookedAt = Map<string, Promise<Answer>>
+
 /**
  * Whether opening `file` stays on this computer. Its path is followed part by part, and where a
  * link leads is looked at before anything there is touched. Every link counts, also a junction
@@ -47,40 +50,43 @@ type Answer = string | false | undefined
  * choice, also a whole project on a network share or a mapped drive: there, only links to
  * another computer than the project's own lead away.
  *
- * `plain` holds the folders already known to be no links, for one list of many files.
+ * With `looked`, each part of the paths of one list of files is looked at once, also when many of
+ * them are asked about at the same time.
  *
  * Rejects as `lstat` does when a part of the path cannot be read.
  */
 export async function staysOnThisComputer(
   file: string,
   opened?: string,
-  plain?: Set<string>,
+  looked?: LookedAt,
 ): Promise<boolean> {
-  const way = follow(file, opened, plain)
+  const way = follow(file, opened)
   let step = way.next()
   while (!step.done) {
     const { of, at } = step.value
-    let answer: Answer
-    if (of === 'realpath') answer = await realpath(at).catch(() => undefined)
-    else {
-      try {
-        answer = (await lstat(at)).isSymbolicLink() && (await readlink(at))
-      } catch (error) {
-        if (!isMissing(error)) throw error
-      }
+    if (of === 'realpath') {
+      step = way.next(await realpath(at).catch(() => undefined))
+      continue
     }
-    step = way.next(answer)
+    let look = looked?.get(at)
+    if (!look) looked?.set(at, (look = linkAt(at)))
+    step = way.next(await look)
   }
   return step.value
 }
 
+async function linkAt(at: string): Promise<Answer> {
+  try {
+    return (await lstat(at)).isSymbolicLink() && (await readlink(at))
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
 /** The same for code that cannot wait. */
-export function staysOnThisComputerSync(
-  file: string,
-  opened?: string,
-  plain?: Set<string>,
-): boolean {
-  const way = follow(file, opened, plain)
+export function staysOnThisComputerSync(file: string, opened?: string): boolean {
+  const way = follow(file, opened)
   let step = way.next()
   while (!step.done) {
     const { of, at } = step.value
@@ -100,9 +106,9 @@ export function staysOnThisComputerSync(
  * `existsSync` for such a file: whether it is there on this computer. One behind a link to
  * another computer is not, and like `existsSync` this never fails.
  */
-export function existsOnThisComputer(file: string, opened?: string, plain?: Set<string>): boolean {
+export function existsOnThisComputer(file: string, opened?: string): boolean {
   try {
-    return staysOnThisComputerSync(file, opened, plain) && existsSync(file)
+    return staysOnThisComputerSync(file, opened) && existsSync(file)
   } catch {
     return false
   }
@@ -113,11 +119,7 @@ function isMissing(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
-function* follow(
-  file: string,
-  opened: string | undefined,
-  plain = new Set<string>(),
-): Generator<Question, boolean, Answer> {
+function* follow(file: string, opened: string | undefined): Generator<Question, boolean, Answer> {
   const own = opened ? path.resolve(opened) : undefined
   let realOwn: string | undefined
   let ownHosts: Set<string | undefined> | undefined
@@ -158,12 +160,10 @@ function* follow(
       }
       const here = path.join(at, part)
       if (yield* leaves(here)) return false
-      const target = plain.has(here) ? false : yield { of: 'link', at: here }
+      const target = yield { of: 'link', at: here }
       if (target === undefined) return true
-      if (target === false) {
-        if (parts.length > 0) plain.add(here)
-        at = here
-      } else if (path.isAbsolute(target)) {
+      if (target === false) at = here
+      else if (path.isAbsolute(target)) {
         // `\shots` is a folder of this drive on Windows; two slashes or `\??\` lead away from it.
         const full =
           WINDOWS && !/^[\\/](?:[\\/]|\?\?)/.test(target) ? path.resolve(at, target) : target

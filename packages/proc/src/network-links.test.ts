@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   existsOnThisComputer,
   isNetworkOrDevicePath,
+  type LookedAt,
   staysOnThisComputer,
   staysOnThisComputerSync,
 } from './network-links.js'
@@ -266,10 +267,29 @@ describe('any system', () => {
   })
 
   it('looks at a folder once for a whole list of files', async () => {
-    const plain = new Set<string>()
+    const looked: LookedAt = new Map()
     const folder = `${root}repo${sep}src`
     for (const name of ['a', 'b', 'c'])
-      expect(await staysOnThisComputer(`${folder}${sep}${name}`, `${root}repo`, plain)).toBe(true)
+      expect(await staysOnThisComputer(`${folder}${sep}${name}`, `${root}repo`, looked)).toBe(true)
     expect(disk.state.asked).toEqual([folder, ...['a', 'b', 'c'].map((n) => `${folder}${sep}${n}`)])
+  })
+
+  it('looks at each part once for files asked about at the same time, links too', async () => {
+    const repo = `${root}repo`
+    const packages = `${repo}${sep}store`
+    const names = ['a', 'b', 'c']
+    const link = (name: string) => `${repo}${sep}modules${sep}${name}`
+    holds(Object.fromEntries(names.map((name) => [link(name), `..${sep}store${sep}${name}`])))
+    const looked: LookedAt = new Map()
+    const files = [...names, ...names].map((name) => link(name))
+    const answers = files.map((file) => staysOnThisComputer(file, repo, looked))
+    expect(await Promise.all(answers)).toEqual(files.map(() => true))
+    expect(disk.state.asked.sort()).toEqual(
+      [
+        `${repo}${sep}modules`,
+        packages,
+        ...names.flatMap((name) => [link(name), `${packages}${sep}${name}`]),
+      ].sort(),
+    )
   })
 })
