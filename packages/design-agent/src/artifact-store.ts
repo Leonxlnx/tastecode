@@ -9,11 +9,16 @@ type ArtifactName = 'brief.json' | 'brand.json' | 'page.json' | 'assets.json' | 
 function artifactPath(workspacePath: string, name: ArtifactName, create: boolean): string {
   const root = realpathSync(workspacePath)
   const directory = path.join(root, '.taste')
-  if (create) mkdirSync(directory, { recursive: true })
+  if (create) makeMissing(directory)
   if (!lstatSync(directory).isDirectory() || realpathSync(directory) !== directory) {
     throw new Error('Design artifact directory must be a real directory inside the workspace')
   }
   return path.join(directory, name)
+}
+
+/** `mkdirSync` looks behind a link that stands there already, wherever that leads. */
+function makeMissing(directory: string): void {
+  if (!lstatSync(directory, { throwIfNoEntry: false })) mkdirSync(directory, { recursive: true })
 }
 
 export function readDesignArtifact(workspacePath: string, name: ArtifactName): unknown {
@@ -33,7 +38,7 @@ function kitPath(workspacePath: string, name: string): string {
   let directory = root
   for (const segment of ['.taste', DESIGN_KIT_DIRECTORY]) {
     directory = path.join(directory, segment)
-    mkdirSync(directory, { recursive: true })
+    makeMissing(directory)
     if (!lstatSync(directory).isDirectory() || realpathSync(directory) !== directory) {
       throw new Error('Design kit directory must be a real directory inside the workspace')
     }
