@@ -6,6 +6,7 @@ import type {
   UserInputQuestion,
 } from '@harness/contracts'
 import { z } from 'zod'
+import { asRecord, nonEmptyString } from './errors.js'
 import type { SessionUpdate } from './protocol.js'
 
 /**
@@ -17,36 +18,47 @@ export const PLAN_HANDED_OVER =
   'The user reads this plan and answers in their next message, to build it or to ask for changes. Stay in plan mode and end your turn now in one short sentence, without repeating the plan.'
 
 const WAKE_PROMPT_ID = /^(?:task|bash|monitor|subagent)-completed-/
+const MIN_PROGRESS_UPDATE_MS = 1_000
+const SUMMARY_LIMIT = 1_000
+
+const optStr = z.string().nullable().optional()
+const optId = z.string().optional()
+const optInt = z.number().int().nonnegative().optional()
+const optNum = z.number().nonnegative().optional()
+
+const XaiTaskSnapshotSchema = z.object({
+  task_id: z.string(),
+  command: optStr,
+  description: optStr,
+  kind: optStr,
+})
+export type XaiTaskSnapshot = z.infer<typeof XaiTaskSnapshotSchema>
 
 export function isWakePromptId(promptId: string | undefined): boolean {
   return promptId !== undefined && WAKE_PROMPT_ID.test(promptId)
 }
 
 export const ExitPlanModeExtRequestSchema = z.object({
-  sessionId: z.string().optional(),
-  toolCallId: z.string().optional(),
-  planContent: z.string().nullable().optional(),
-})
-export type ExitPlanModeExtRequest = z.infer<typeof ExitPlanModeExtRequestSchema>
-
-const AskUserOptionSchema = z.object({
-  label: z.string(),
-  description: z.string().nullable().optional(),
-  preview: z.string().nullable().optional(),
-})
-
-const AskUserQuestionItemSchema = z.object({
-  question: z.string(),
-  header: z.string().nullable().optional(),
-  options: z.array(AskUserOptionSchema).nullable().optional(),
-  multiSelect: z.boolean().optional(),
+  sessionId: optId,
+  toolCallId: optId,
+  planContent: optStr,
 })
 
 export const AskUserQuestionExtRequestSchema = z.object({
-  sessionId: z.string().optional(),
-  toolCallId: z.string().optional(),
-  questions: z.array(AskUserQuestionItemSchema),
-  mode: z.string().optional(),
+  sessionId: optId,
+  toolCallId: optId,
+  mode: optId,
+  questions: z.array(
+    z.object({
+      question: z.string(),
+      header: optStr,
+      options: z
+        .array(z.object({ label: z.string(), description: optStr, preview: optStr }))
+        .nullable()
+        .optional(),
+      multiSelect: z.boolean().optional(),
+    }),
+  ),
 })
 export type AskUserQuestionExtRequest = z.infer<typeof AskUserQuestionExtRequestSchema>
 
@@ -63,13 +75,11 @@ export function mapXaiQuestions(request: AskUserQuestionExtRequest): MappedXaiQu
   for (const [index, raw] of request.questions.entries()) {
     const text = raw.question.trim()
     if (!text) continue
-    let id = text
-    if (usedIds.has(id)) id = `${text} (${index + 1})`
+    const id = usedIds.has(text) ? `${text} (${index + 1})` : text
     usedIds.add(id)
     const options = (raw.options ?? []).flatMap((opt) => {
       const label = opt.label.trim()
-      if (!label) return []
-      return [{ label, description: opt.description?.trim() || `Choose ${label}` }]
+      return label ? [{ label, description: opt.description?.trim() || `Choose ${label}` }] : []
     })
     const multiSelect = raw.multiSelect === true
     mapped.push({
@@ -91,8 +101,7 @@ export function mapXaiQuestions(request: AskUserQuestionExtRequest): MappedXaiQu
 
 /**
  * Builds Grok's `AskUserQuestionExtResponse` (`#[serde(tag = "outcome", rename_all = "snake_case")]`).
- * Empty answers map to `{ outcome: 'cancelled' }` so dismissing or declining a question card
- * cancels the tool call cleanly rather than sending an empty acceptance.
+ * Empty answers map to `{ outcome: 'cancelled' }` rather than an empty acceptance.
  */
 export function buildXaiQuestionResponse(
   mapped: readonly MappedXaiQuestion[],
@@ -105,140 +114,104 @@ export function buildXaiQuestionResponse(
       annotations: Record<string, never>
     } {
   const wireAnswers: Record<string, string | string[]> = {}
-  let answered = 0
   for (const entry of mapped) {
-    const rawValues = answers[entry.question.id] ?? answers[entry.wireKey] ?? []
-    const cleaned = rawValues.map((value) => value.trim()).filter(Boolean)
+    const cleaned = (answers[entry.question.id] ?? answers[entry.wireKey] ?? [])
+      .map((value) => value.trim())
+      .filter(Boolean)
     if (cleaned.length === 0) continue
-    answered += 1
     wireAnswers[entry.wireKey] = entry.multiSelect
       ? cleaned
       : cleaned.length === 1
         ? cleaned[0]!
         : cleaned.join(', ')
   }
-  if (answered === 0) return { outcome: 'cancelled' }
-  return { outcome: 'accepted', answers: wireAnswers, annotations: {} }
+  return Object.keys(wireAnswers).length === 0
+    ? { outcome: 'cancelled' }
+    : { outcome: 'accepted', answers: wireAnswers, annotations: {} }
 }
 
 export const XaiQueueChangedSchema = z.object({
-  sessionId: z.string().optional(),
-  runningPromptId: z.string().nullable().optional(),
-  runningKind: z.string().nullable().optional(),
-})
-
-export const XaiBackgroundTaskEntrySchema = z.object({
-  task_id: z.string(),
-  command: z.string().nullable().optional(),
-  description: z.string().nullable().optional(),
-  kind: z.string().nullable().optional(),
-  status: z.string().nullable().optional(),
+  sessionId: optId,
+  runningPromptId: optStr,
+  runningKind: optStr,
 })
 
 export const XaiSessionNotificationSchema = z.object({
-  sessionId: z.string().optional(),
+  sessionId: optId,
   update: z.record(z.string(), z.unknown()).optional(),
   _meta: z.record(z.string(), z.unknown()).optional(),
 })
 
-export const XaiTaskBackgroundedUpdateSchema = z.object({
-  sessionUpdate: z.literal('task_backgrounded'),
-  task_id: z.string(),
-  tool_call_id: z.string().optional(),
-  command: z.string().nullable().optional(),
-  description: z.string().nullable().optional(),
-  kind: z.string().nullable().optional(),
-})
+export const XaiSessionUpdateSchema = z.discriminatedUnion('sessionUpdate', [
+  XaiTaskSnapshotSchema.extend({
+    sessionUpdate: z.literal('task_backgrounded'),
+    tool_call_id: optId,
+  }),
+  z.object({
+    sessionUpdate: z.literal('task_completed'),
+    task_snapshot: XaiTaskSnapshotSchema.optional(),
+    will_wake: z.boolean().optional(),
+  }),
+  z.object({
+    sessionUpdate: z.literal('background_tasks'),
+    tasks: z.array(XaiTaskSnapshotSchema.extend({ status: optStr })),
+  }),
+  z.object({
+    sessionUpdate: z.literal('subagent_spawned'),
+    subagent_id: optId,
+    child_session_id: optId,
+    parent_session_id: optId,
+    subagent_type: optStr,
+    description: optStr,
+  }),
+  z.object({
+    sessionUpdate: z.literal('subagent_finished'),
+    subagent_id: optId,
+    child_session_id: optId,
+    status: optId,
+    tool_calls: optInt,
+    duration_ms: optNum,
+    output: optStr,
+    will_wake: z.boolean().optional(),
+  }),
+  z.object({
+    sessionUpdate: z.literal('turn_completed'),
+    prompt_id: optId,
+    stop_reason: optId,
+    agent_result: optStr,
+    usage: z.unknown().optional(),
+    error: z
+      .object({ code: z.number().optional(), message: optId, data: z.unknown().optional() })
+      .nullable()
+      .optional(),
+  }),
+])
+export type XaiSessionUpdate = z.infer<typeof XaiSessionUpdateSchema>
 
-export const XaiTaskCompletedUpdateSchema = z.object({
-  sessionUpdate: z.literal('task_completed'),
-  task_snapshot: z
-    .object({
-      task_id: z.string(),
-      command: z.string().nullable().optional(),
-      description: z.string().nullable().optional(),
-      kind: z.string().nullable().optional(),
-    })
-    .optional(),
-  will_wake: z.boolean().optional(),
-})
-
-export const XaiBackgroundTasksUpdateSchema = z.object({
-  sessionUpdate: z.literal('background_tasks'),
-  tasks: z.array(XaiBackgroundTaskEntrySchema),
-})
-
-export const XaiSubagentSpawnedUpdateSchema = z.object({
-  sessionUpdate: z.literal('subagent_spawned'),
-  subagent_id: z.string().optional(),
-  child_session_id: z.string().optional(),
-  parent_session_id: z.string().optional(),
-  subagent_type: z.string().nullable().optional(),
-  description: z.string().nullable().optional(),
-})
-
-export const XaiSubagentFinishedUpdateSchema = z.object({
-  sessionUpdate: z.literal('subagent_finished'),
-  subagent_id: z.string().optional(),
-  child_session_id: z.string().optional(),
-  status: z.string().optional(),
-  tool_calls: z.number().int().nonnegative().optional(),
-  duration_ms: z.number().nonnegative().optional(),
-  output: z.string().nullable().optional(),
-  will_wake: z.boolean().optional(),
-})
-
-export const XaiTurnCompletedUpdateSchema = z.object({
-  sessionUpdate: z.literal('turn_completed'),
-  prompt_id: z.string().optional(),
-  stop_reason: z.string().optional(),
-  agent_result: z.string().nullable().optional(),
-  error: z
-    .object({
-      code: z.number().optional(),
-      message: z.string().optional(),
-      data: z.unknown().optional(),
-    })
-    .nullable()
-    .optional(),
-  usage: z.unknown().optional(),
-})
+type XaiSubagentSpawned = Extract<XaiSessionUpdate, { sessionUpdate: 'subagent_spawned' }>
+type XaiSubagentFinished = Extract<XaiSessionUpdate, { sessionUpdate: 'subagent_finished' }>
 
 const SubagentCompletedOutputSchema = z.object({
   type: z.literal('SubagentCompleted'),
-  output: z.string().optional(),
-  subagent_id: z.string().optional(),
-  subagent_type: z.string().optional(),
-  tool_calls: z.number().int().nonnegative().optional(),
-  duration_ms: z.number().nonnegative().optional(),
-})
-
-const SubagentStartedTextSchema = z.object({
-  type: z.literal('Text'),
-  text: z.string(),
+  output: optId,
+  subagent_id: optId,
+  subagent_type: optId,
+  tool_calls: optInt,
+  duration_ms: optNum,
 })
 
 const TaskResultSchema = z.object({
   task_id: z.string(),
-  command: z.string().optional(),
-  status: z.string().optional(),
-  duration_secs: z.number().nonnegative().optional(),
-  output: z.string().optional(),
+  command: optId,
+  status: optId,
+  duration_secs: optNum,
+  output: optId,
 })
 
 const TaskOutputSchema = z.object({
   type: z.literal('TaskOutput'),
   Result: z.union([TaskResultSchema, z.array(TaskResultSchema)]),
 })
-
-const MIN_PROGRESS_UPDATE_MS = 1_000
-const SUMMARY_LIMIT = 1_000
-
-export type SpawnedSubagentInfo = {
-  childSessionId?: string
-  description?: string
-  background?: boolean
-}
 
 type SubagentRun = {
   toolCallId: string
@@ -249,48 +222,39 @@ type SubagentRun = {
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-}
+const SUBAGENT_STATES = new Map<string, SubagentState>([
+  ['completed', 'completed'],
+  ['failed', 'failed'],
+  ['error', 'failed'],
+  ['cancelled', 'interrupted'],
+  ['canceled', 'interrupted'],
+  ['interrupted', 'interrupted'],
+])
 
 function shortSummary(text: string): string {
   const trimmed = text.trim()
-  if (trimmed.length <= SUMMARY_LIMIT) return trimmed
-  return `${trimmed.slice(0, SUMMARY_LIMIT - 1)}…`
-}
-
-function mapSubagentState(status: string | undefined): SubagentState | undefined {
-  switch (status) {
-    case 'completed':
-      return 'completed'
-    case 'failed':
-    case 'error':
-      return 'failed'
-    case 'cancelled':
-    case 'canceled':
-    case 'interrupted':
-      return 'interrupted'
-    default:
-      return undefined
-  }
+  return trimmed.length <= SUMMARY_LIMIT ? trimmed : `${trimmed.slice(0, SUMMARY_LIMIT - 1)}…`
 }
 
 function isSpawnUpdate(update: SessionUpdate): boolean {
-  if (update.title === 'spawn_subagent') return true
-  const rawInput = asRecord(update.rawInput)
-  if (rawInput['variant'] === 'Task') return true
-  const meta = asRecord(update._meta)
-  const tool = asRecord(meta['x.ai/tool'])
-  return tool['name'] === 'spawn_subagent'
+  return (
+    update.title === 'spawn_subagent' ||
+    asRecord(update.rawInput)?.['variant'] === 'Task' ||
+    asRecord(asRecord(update._meta)?.['x.ai/tool'])?.['name'] === 'spawn_subagent'
+  )
+}
+
+function textFromContent(content: SessionUpdate['content']): string | undefined {
+  if (!Array.isArray(content)) return undefined
+  return nonEmptyString(
+    content.map((part) => (part.type === 'content' ? (part.content?.text ?? '') : '')).join(''),
+  )
 }
 
 /**
  * Tracks Grok ACP subagents across parent tool calls, `_x.ai/session_notification`
- * lifecycle frames (`subagent_spawned` / `subagent_finished`), and child session
- * tool updates, keeping child transcript items out of the parent chat while
- * updating each spawn row's `subagent` progress snapshot.
+ * lifecycle frames, and child session tool updates, keeping child transcript items
+ * out of the parent chat while updating each spawn row's `subagent` progress snapshot.
  */
 export class AcpSubagentTracker {
   readonly #emit: (event: DomainEvent) => void
@@ -312,31 +276,16 @@ export class AcpSubagentTracker {
     if (run && update.sessionUpdate === 'tool_call' && run.subagent.state !== 'running') {
       run = undefined
     }
+    const input = asRecord(update.rawInput)
     if (!run && isSpawnUpdate(update)) {
-      const input = asRecord(update.rawInput)
-      const name =
-        typeof input['subagent_type'] === 'string' && input['subagent_type'].trim()
-          ? input['subagent_type'].trim()
-          : undefined
-      const description =
-        typeof input['description'] === 'string' && input['description'].trim()
-          ? input['description'].trim()
-          : undefined
-      const background =
-        input['background'] === true ||
-        input['run_in_background'] === true ||
-        (input['background'] === undefined && input['run_in_background'] === undefined)
-      const subagent: Subagent = {
-        id: toolCallId,
-        ...(name ? { name } : {}),
-        ...(description ? { description } : {}),
-        state: 'running',
-        ...(background ? { background: true } : {}),
-      }
+      const bg =
+        input?.['background'] === true ||
+        input?.['run_in_background'] === true ||
+        (input?.['background'] === undefined && input?.['run_in_background'] === undefined)
       run = {
         toolCallId,
         childSessionId: undefined,
-        subagent,
+        subagent: { id: toolCallId, state: 'running', ...(bg ? { background: true } : {}) },
         item: undefined,
         sentAt: 0,
         timer: undefined,
@@ -344,72 +293,50 @@ export class AcpSubagentTracker {
       this.#byToolCallId.set(toolCallId, run)
     }
 
-    if (run) {
-      const input = asRecord(update.rawInput)
-      const name =
-        typeof input['subagent_type'] === 'string' && input['subagent_type'].trim()
-          ? input['subagent_type'].trim()
-          : undefined
-      const description =
-        typeof input['description'] === 'string' && input['description'].trim()
-          ? input['description'].trim()
-          : undefined
-      if (
-        (name && !run.subagent.name) ||
-        (description && !run.subagent.description) ||
-        input['run_in_background'] === false ||
-        input['background'] === false
-      ) {
-        const next: Subagent = {
-          ...run.subagent,
-          ...(name && !run.subagent.name ? { name } : {}),
-          ...(description && !run.subagent.description ? { description } : {}),
-        }
-        if (input['run_in_background'] === false || input['background'] === false) {
-          delete next.background
-        }
-        run.subagent = next
-      }
-
-      if (update.status === 'failed') {
-        const reason = textFromContent(update.content)
-        run.subagent = {
-          ...run.subagent,
-          state: 'failed',
-          ...(reason ? { summary: shortSummary(reason) } : {}),
-        }
-        this.#cancelTimer(run)
-      } else if (update.status === 'completed') {
-        const completed = SubagentCompletedOutputSchema.safeParse(update.rawOutput)
-        if (completed.success) {
-          const data = completed.data
-          if (data.subagent_id) this.#bindChild(run, data.subagent_id)
-          run.subagent = {
-            ...run.subagent,
-            ...(!run.subagent.name && data.subagent_type ? { name: data.subagent_type } : {}),
-            state: 'completed',
-            ...(data.tool_calls !== undefined ? { toolUses: data.tool_calls } : {}),
-            ...(data.duration_ms !== undefined ? { durationMs: data.duration_ms } : {}),
-            ...(data.output?.trim() ? { summary: shortSummary(data.output) } : {}),
-          }
-          this.#cancelTimer(run)
-        } else {
-          const started = SubagentStartedTextSchema.safeParse(update.rawOutput)
-          const match = started.success
-            ? /^subagent_id:\s*(\S+)\s*$/m.exec(started.data.text)
-            : null
-          if (match?.[1]) {
-            this.#bindChild(run, match[1])
-            run.subagent = { ...run.subagent, background: true }
-          }
-        }
+    if (!run) {
+      // Check `get_command_or_subagent_output` results for background subagents.
+      if (update.status === 'completed' && update.rawOutput !== undefined) {
+        this.#noteTaskOutput(update.rawOutput)
       }
       return
     }
 
-    // Check `get_command_or_subagent_output` results for background subagents.
-    if (update.status === 'completed' && update.rawOutput !== undefined) {
-      this.#noteTaskOutput(update.rawOutput)
+    this.#fillMeta(
+      run,
+      nonEmptyString(input?.['subagent_type']),
+      nonEmptyString(input?.['description']),
+      input?.['run_in_background'] === false || input?.['background'] === false,
+    )
+
+    if (update.status === 'failed') {
+      this.#finishRun(run, { state: 'failed', summary: textFromContent(update.content) }, false)
+    } else if (update.status === 'completed') {
+      const completed = SubagentCompletedOutputSchema.safeParse(update.rawOutput)
+      if (completed.success) {
+        const data = completed.data
+        if (data.subagent_id) this.#bindChild(run, data.subagent_id)
+        this.#finishRun(
+          run,
+          {
+            state: 'completed',
+            name: data.subagent_type,
+            toolUses: data.tool_calls,
+            durationMs: data.duration_ms,
+            summary: data.output,
+          },
+          false,
+        )
+      } else {
+        const raw = asRecord(update.rawOutput)
+        const childId =
+          raw?.['type'] === 'Text' && typeof raw['text'] === 'string'
+            ? /^subagent_id:\s*(\S+)\s*$/m.exec(raw['text'])?.[1]
+            : undefined
+        if (childId) {
+          this.#bindChild(run, childId)
+          run.subagent = { ...run.subagent, background: true }
+        }
+      }
     }
   }
 
@@ -430,89 +357,66 @@ export class AcpSubagentTracker {
   }
 
   /** Handles `_x.ai/session_notification` `subagent_spawned`. */
-  onSpawned(data: z.infer<typeof XaiSubagentSpawnedUpdateSchema>): SpawnedSubagentInfo {
+  onSpawned(data: XaiSubagentSpawned): { id: string; description: string } | undefined {
     const childId = data.child_session_id ?? data.subagent_id
-    if (!childId) return {}
+    if (!childId) return
+    const description = nonEmptyString(data.description)
+    const name = nonEmptyString(data.subagent_type)
     let run = this.#byChildSession.get(childId)
     if (!run) {
-      const description = data.description?.trim()
-      const name = data.subagent_type?.trim()
       const candidates = [...this.#byToolCallId.values()].filter(
         (entry) => entry.childSessionId === undefined && entry.subagent.state === 'running',
       )
       run =
-        (description
-          ? candidates.find(
-              (entry) =>
-                entry.subagent.description === description &&
-                (!name || !entry.subagent.name || entry.subagent.name === name),
-            )
-          : undefined) ??
-        (description
-          ? candidates.find((entry) => entry.subagent.description === description)
-          : undefined) ??
+        (description &&
+          (candidates.find(
+            (entry) =>
+              entry.subagent.description === description &&
+              (!name || !entry.subagent.name || entry.subagent.name === name),
+          ) ??
+            candidates.find((entry) => entry.subagent.description === description))) ||
         candidates[0]
     }
-    if (run) {
-      this.#bindChild(run, childId)
-      const name = data.subagent_type?.trim()
-      const description = data.description?.trim()
-      if ((name && !run.subagent.name) || (description && !run.subagent.description)) {
-        run.subagent = {
-          ...run.subagent,
-          ...(name && !run.subagent.name ? { name } : {}),
-          ...(description && !run.subagent.description ? { description } : {}),
-        }
-        if (run.item) this.#emitRun(run)
-      }
-      return {
-        childSessionId: childId,
-        description: run.subagent.description ?? description ?? run.subagent.name ?? childId,
-        background: run.subagent.background === true,
-      }
-    }
-    return {
-      childSessionId: childId,
-      description: data.description?.trim() || data.subagent_type?.trim() || childId,
-      background: false,
-    }
+    if (!run) return
+    this.#bindChild(run, childId)
+    if (this.#fillMeta(run, name, description) && run.item) this.#emitRun(run)
+    if (!run.subagent.background) return
+    return { id: childId, description: run.subagent.description ?? run.subagent.name ?? childId }
   }
 
   /** Handles `_x.ai/session_notification` `subagent_finished`. */
-  onFinished(data: z.infer<typeof XaiSubagentFinishedUpdateSchema>): string | undefined {
+  onFinished(data: XaiSubagentFinished): string | undefined {
     const childId = data.child_session_id ?? data.subagent_id
     if (!childId) return undefined
     this.#orphanChildProgress.delete(childId)
     const run = this.#byChildSession.get(childId)
     if (!run) return childId
-    const state = mapSubagentState(data.status) ?? 'completed'
-    run.subagent = {
-      ...run.subagent,
-      state,
-      ...(data.tool_calls !== undefined ? { toolUses: data.tool_calls } : {}),
-      ...(data.duration_ms !== undefined ? { durationMs: data.duration_ms } : {}),
-      ...(data.output?.trim() ? { summary: shortSummary(data.output) } : {}),
-    }
-    this.#cancelTimer(run)
-    if (run.item) this.#emitRun(run)
+    this.#finishRun(
+      run,
+      {
+        state: (data.status ? SUBAGENT_STATES.get(data.status) : undefined) ?? 'completed',
+        toolUses: data.tool_calls,
+        durationMs: data.duration_ms,
+        summary: data.output,
+      },
+      true,
+    )
     return childId
   }
 
   /** Routes a child session's `session/update` to progress counters without leaking into the parent stream. */
   onChildUpdate(childSessionId: string, update: SessionUpdate): void {
     if (update.sessionUpdate !== 'tool_call') return
-    const meta = asRecord(update._meta)
-    const tool = asRecord(meta['x.ai/tool'])
     const lastTool =
-      (typeof tool['name'] === 'string' && tool['name'].trim()) ||
-      (typeof update.title === 'string' && update.title.trim()) ||
-      undefined
+      nonEmptyString(asRecord(asRecord(update._meta)?.['x.ai/tool'])?.['name']) ??
+      nonEmptyString(update.title)
     const run = this.#byChildSession.get(childSessionId)
     if (!run) {
       const prior = this.#orphanChildProgress.get(childSessionId)
+      const nextTool = lastTool ?? prior?.lastTool
       this.#orphanChildProgress.set(childSessionId, {
         toolUses: (prior?.toolUses ?? 0) + 1,
-        ...(lastTool ? { lastTool } : prior?.lastTool ? { lastTool: prior.lastTool } : {}),
+        ...(nextTool ? { lastTool: nextTool } : {}),
       })
       return
     }
@@ -530,29 +434,70 @@ export class AcpSubagentTracker {
     return sessionId !== undefined && this.#byChildSession.has(sessionId)
   }
 
-  /** Returns currently running background subagent rows (those whose spawn call finished in background). */
+  /** Returns currently running background subagent rows. */
   runningBackgroundAgents(): Array<{ id: string; description: string }> {
-    const rows: Array<{ id: string; description: string }> = []
-    for (const run of this.#byToolCallId.values()) {
-      if (run.subagent.state !== 'running' || !run.subagent.background || !run.childSessionId) {
-        continue
-      }
-      rows.push({
-        id: run.childSessionId,
-        description: run.subagent.description ?? run.subagent.name ?? run.childSessionId,
-      })
-    }
-    return rows
+    return [...this.#byToolCallId.values()].flatMap((run) =>
+      run.subagent.state === 'running' && run.subagent.background && run.childSessionId
+        ? [
+            {
+              id: run.childSessionId,
+              description: run.subagent.description ?? run.subagent.name ?? run.childSessionId,
+            },
+          ]
+        : [],
+    )
   }
 
-  /** Called when the session process ends or is disposed; cancels pending progress timers. */
+  /** Cancels pending progress timers and clears state when the session ends or is disposed. */
   dispose(): void {
-    for (const run of this.#byToolCallId.values()) {
-      this.#cancelTimer(run)
-    }
+    for (const run of this.#byToolCallId.values()) this.#cancelTimer(run)
     this.#byToolCallId.clear()
     this.#byChildSession.clear()
     this.#orphanChildProgress.clear()
+  }
+
+  #fillMeta(
+    run: SubagentRun,
+    name: string | undefined,
+    description: string | undefined,
+    clearBackground = false,
+  ): boolean {
+    const addName = Boolean(name && !run.subagent.name)
+    const addDesc = Boolean(description && !run.subagent.description)
+    const dropBg = clearBackground && run.subagent.background !== undefined
+    if (!addName && !addDesc && !dropBg) return false
+    const next: Subagent = {
+      ...run.subagent,
+      ...(addName ? { name } : {}),
+      ...(addDesc ? { description } : {}),
+    }
+    if (dropBg) delete next.background
+    run.subagent = next
+    return true
+  }
+
+  #finishRun(
+    run: SubagentRun,
+    patch: {
+      state: SubagentState
+      name?: string | undefined
+      toolUses?: number | undefined
+      durationMs?: number | undefined
+      summary?: string | null | undefined
+    },
+    emitNow: boolean,
+  ): void {
+    const summary = patch.summary?.trim()
+    run.subagent = {
+      ...run.subagent,
+      ...(!run.subagent.name && patch.name ? { name: patch.name } : {}),
+      state: patch.state,
+      ...(patch.toolUses !== undefined ? { toolUses: patch.toolUses } : {}),
+      ...(patch.durationMs !== undefined ? { durationMs: patch.durationMs } : {}),
+      ...(summary ? { summary: shortSummary(summary) } : {}),
+    }
+    this.#cancelTimer(run)
+    if (emitNow && run.item) this.#emitRun(run)
   }
 
   #bindChild(run: SubagentRun, childSessionId: string): void {
@@ -576,18 +521,20 @@ export class AcpSubagentTracker {
     const results = Array.isArray(parsed.data.Result) ? parsed.data.Result : [parsed.data.Result]
     for (const result of results) {
       const run = this.#byChildSession.get(result.task_id)
-      const state = mapSubagentState(result.status)
+      const state = result.status ? SUBAGENT_STATES.get(result.status) : undefined
       if (!run || !state) continue
-      run.subagent = {
-        ...run.subagent,
-        state,
-        ...(result.duration_secs !== undefined
-          ? { durationMs: Math.round(result.duration_secs * 1000) }
-          : {}),
-        ...(result.output?.trim() ? { summary: shortSummary(result.output) } : {}),
-      }
-      this.#cancelTimer(run)
-      if (run.item) this.#emitRun(run)
+      this.#finishRun(
+        run,
+        {
+          state,
+          durationMs:
+            result.duration_secs !== undefined
+              ? Math.round(result.duration_secs * 1000)
+              : undefined,
+          summary: result.output,
+        },
+        true,
+      )
     }
   }
 
@@ -618,13 +565,4 @@ export class AcpSubagentTracker {
       item: { ...run.item, subagent: run.subagent },
     })
   }
-}
-
-function textFromContent(content: SessionUpdate['content']): string | undefined {
-  if (!Array.isArray(content)) return undefined
-  const text = content
-    .map((part) => (part.type === 'content' ? (part.content?.text ?? '') : ''))
-    .join('')
-    .trim()
-  return text || undefined
 }

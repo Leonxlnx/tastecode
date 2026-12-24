@@ -18,42 +18,98 @@ vi.mock('@harness/proc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@harness/proc')>()),
   spawnCli: vi.fn(() => ({ pid: 1 })),
   StdioJsonRpc: class {
-    constructor(_child: unknown, _name: string, options: { onFailure?: (error: Error) => void }) {
+    constructor() {
       const next = rpcQueue.shift() ?? activeFakeRpc
       if (!next) throw new Error('fake ACP RPC was not installed')
       activeFakeRpc = next
-      next.failTransport = options.onFailure
       return next
     }
   },
 }))
+
+const ALLOW_REJECT_OPTIONS = [
+  { optionId: 'allow-once', kind: 'allow_once', name: 'Yes' },
+  { optionId: 'reject-once', kind: 'reject_once', name: 'No' },
+]
+
+const rpcError = (data?: JsonRpcValue, code = -32603, message = 'Internal error') =>
+  new JsonRpcError(code, message, data)
 
 class FakeGrokAcpRpc implements AcpRpc {
   #onNotification: (method: string, params: JsonRpcValue | undefined) => void = () => {}
   #onServerRequest: ServerRequestHandler = (_m, _p, respond) => respond(null)
   #resolvePrompt: ((result: JsonRpcValue) => void) | undefined
   #rejectPrompt: ((error: Error) => void) | undefined
-  failTransport: ((error: Error) => void) | undefined
-  loadSession = true
   sessionId = 'sess-parent'
-  initMeta = { 'x.ai/fs_notify': true }
   newSessionError: Error | undefined
   loadSessionError: Error | undefined
-  loadReplayFrames: Array<{ method: string; params: JsonRpcValue }> = []
+  onLoad: (() => void) | undefined
   requests: Array<{ method: string; params: unknown }> = []
   notificationsSent: Array<{ method: string; params: unknown }> = []
-  disposed = false
 
   onStderr(): void {}
+  dispose(): void {}
   onNotification(handler: (method: string, params: JsonRpcValue | undefined) => void): void {
     this.#onNotification = handler
   }
   onServerRequest(handler: ServerRequestHandler): void {
     this.#onServerRequest = handler
   }
-
+  notify(method: string, params?: unknown): void {
+    this.notificationsSent.push({ method, params })
+  }
   emitNotification(method: string, params: JsonRpcValue): void {
     this.#onNotification(method, params)
+  }
+
+  update(
+    update: Record<string, JsonRpcValue>,
+    meta?: Record<string, JsonRpcValue>,
+    sessionId = this.sessionId,
+  ): void {
+    this.emitNotification('session/update', {
+      sessionId,
+      update,
+      ...(meta ? { _meta: meta } : {}),
+    })
+  }
+
+  text(text: string, meta?: Record<string, JsonRpcValue>, sessionId = this.sessionId): void {
+    this.update(
+      { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+      meta,
+      sessionId,
+    )
+  }
+
+  xai(
+    update: Record<string, JsonRpcValue>,
+    method = '_x.ai/session_notification',
+    sessionId = this.sessionId,
+  ): void {
+    this.emitNotification(method, { sessionId, update })
+  }
+
+  taskBg(task_id: string, command: string, description: string): void {
+    this.xai(
+      { sessionUpdate: 'task_backgrounded', task_id, command, description },
+      '_x.ai/task_backgrounded',
+    )
+  }
+
+  taskDone(task_id: string, command: string, description: string, will_wake = true): void {
+    this.xai(
+      {
+        sessionUpdate: 'task_completed',
+        task_snapshot: { task_id, command, description },
+        will_wake,
+      },
+      '_x.ai/task_completed',
+    )
+  }
+
+  turnDone(prompt_id: string, stop_reason = 'end_turn'): void {
+    this.xai({ sessionUpdate: 'turn_completed', prompt_id, stop_reason })
   }
 
   sendServerRequest(method: string, params: JsonRpcValue): Promise<JsonRpcValue> {
@@ -63,6 +119,35 @@ class FakeGrokAcpRpc implements AcpRpc {
       } catch (error) {
         reject(error)
       }
+    })
+  }
+
+  exitPlan(toolCallId: string, planContent: string | null = null): Promise<JsonRpcValue> {
+    return this.sendServerRequest('_x.ai/exit_plan_mode', {
+      sessionId: this.sessionId,
+      toolCallId,
+      planContent,
+    })
+  }
+
+  requestPerm(toolCall: Record<string, JsonRpcValue>): Promise<JsonRpcValue> {
+    return this.sendServerRequest('session/request_permission', {
+      sessionId: this.sessionId,
+      toolCall,
+      options: ALLOW_REJECT_OPTIONS,
+    })
+  }
+
+  askQuestions(
+    toolCallId: string,
+    questions: JsonRpcValue[],
+    mode?: string,
+  ): Promise<JsonRpcValue> {
+    return this.sendServerRequest('_x.ai/ask_user_question', {
+      sessionId: this.sessionId,
+      toolCallId,
+      questions,
+      ...(mode ? { mode } : {}),
     })
   }
 
@@ -84,64 +169,55 @@ class FakeGrokAcpRpc implements AcpRpc {
     const parse = (value: JsonRpcValue) =>
       'result' in options ? options.result.parse(value) : value
     this.requests.push({ method, params })
-    if (method === 'initialize') {
-      return Promise.resolve(
-        parse({
-          protocolVersion: 1,
-          agentCapabilities: {
-            loadSession: this.loadSession,
-            promptCapabilities: { image: true },
-            _meta: this.initMeta,
-          },
-        }),
-      )
+    switch (method) {
+      case 'initialize':
+        return Promise.resolve(
+          parse({
+            protocolVersion: 1,
+            agentCapabilities: {
+              loadSession: true,
+              promptCapabilities: { image: true },
+              _meta: { 'x.ai/fs_notify': true },
+            },
+          }),
+        )
+      case 'session/new':
+        return this.newSessionError
+          ? Promise.reject(this.newSessionError)
+          : Promise.resolve(parse({ sessionId: this.sessionId }))
+      case 'session/load':
+        this.onLoad?.()
+        return this.loadSessionError
+          ? Promise.reject(this.loadSessionError)
+          : Promise.resolve(parse({}))
+      case 'session/prompt':
+        return new Promise<JsonRpcValue>((resolve, reject) => {
+          this.#resolvePrompt = resolve
+          this.#rejectPrompt = reject
+        }).then(parse)
+      default:
+        return Promise.resolve(parse({}))
     }
-    if (method === 'session/new') {
-      if (this.newSessionError) return Promise.reject(this.newSessionError)
-      return Promise.resolve(parse({ sessionId: this.sessionId }))
-    }
-    if (method === 'session/load') {
-      for (const frame of this.loadReplayFrames) {
-        this.#onNotification(frame.method, frame.params)
-      }
-      if (this.loadSessionError) return Promise.reject(this.loadSessionError)
-      return Promise.resolve(parse({}))
-    }
-    if (method === 'session/prompt') {
-      return new Promise<JsonRpcValue>((resolve, reject) => {
-        this.#resolvePrompt = resolve
-        this.#rejectPrompt = reject
-      }).then(parse)
-    }
-    return Promise.resolve(parse({}))
-  }
-
-  notify(method: string, params?: unknown): void {
-    this.notificationsSent.push({ method, params })
-  }
-
-  dispose(): void {
-    this.disposed = true
   }
 
   endPrompt(stopReason: 'end_turn' | 'cancelled' | 'refusal' = 'end_turn'): void {
     this.#resolvePrompt?.({ stopReason })
-    this.#resolvePrompt = undefined
-    this.#rejectPrompt = undefined
+    this.#resolvePrompt = this.#rejectPrompt = undefined
   }
 
   failPrompt(error: Error): void {
     this.#rejectPrompt?.(error)
-    this.#resolvePrompt = undefined
-    this.#rejectPrompt = undefined
+    this.#resolvePrompt = this.#rejectPrompt = undefined
   }
 }
 
 let activeFakeRpc: FakeGrokAcpRpc | undefined
 const rpcQueue: FakeGrokAcpRpc[] = []
 const tempDirs: string[] = []
+const adapters: AcpAdapter[] = []
 
-afterEach(() => {
+afterEach(async () => {
+  for (const adapter of adapters.splice(0)) await adapter.dispose()
   activeFakeRpc = undefined
   rpcQueue.length = 0
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -162,35 +238,54 @@ const GROK_LAUNCH: AcpLaunchOptions = {
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
+function createGrok(overrides: Partial<AcpLaunchOptions> = {}) {
+  const fake = new FakeGrokAcpRpc()
+  activeFakeRpc = fake
+  const adapter = new AcpAdapter('grok', { ...GROK_LAUNCH, ...overrides })
+  adapters.push(adapter)
+  const events: DomainEvent[] = []
+  adapter.on('event', (event) => events.push(event))
+  return { adapter, fake, events }
+}
+
 async function startGrok(
   approval: 'ask' | 'auto' | 'full' = 'ask',
   overrides: Partial<AcpLaunchOptions> = {},
 ) {
-  const fake = new FakeGrokAcpRpc()
-  activeFakeRpc = fake
-  const adapter = new AcpAdapter('grok', { ...GROK_LAUNCH, ...overrides })
-  const events: DomainEvent[] = []
-  adapter.on('event', (event) => events.push(event))
+  const ctx = createGrok(overrides)
   const workspace = tempWorkspace()
-  const thread = await adapter.startThread(workspace, { approval })
-  return { adapter, fake, events, thread, workspace }
+  const thread = await ctx.adapter.startThread(workspace, { approval })
+  return { ...ctx, thread, workspace }
+}
+
+async function resumeGrok(
+  sessionId: string,
+  configure: (rpc: FakeGrokAcpRpc) => void,
+  workspace = tempWorkspace(),
+  approval: 'ask' | 'auto' | 'full' = 'full',
+) {
+  const ctx = createGrok()
+  configure(ctx.fake)
+  const thread = await ctx.adapter.resumeThread(`acp-grok-${sessionId}`, workspace, { approval })
+  return { ...ctx, thread }
+}
+
+function lastSubagent(events: readonly DomainEvent[], itemId: string) {
+  const last = events
+    .filter(
+      (e) => (e.type === 'item.started' || e.type === 'item.completed') && e.item.id === itemId,
+    )
+    .at(-1)
+  return last && 'item' in last ? last.item.subagent : undefined
 }
 
 describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
   it('surfaces _x.ai/exit_plan_mode as an approval in ask/auto mode and answers in Grok shape', async () => {
     const { adapter, fake, events, thread } = await startGrok('ask')
     await adapter.sendTurn(thread.id, 'Plan and build it')
+    fake.update({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' })
 
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' },
-    })
-
-    const exitResponse = fake.sendServerRequest('_x.ai/exit_plan_mode', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_63_0',
-      planContent: '# Plan\n1. Edit file',
-    })
+    const exitResponse = fake.exitPlan('call_63_0', '# Plan\n1. Edit file')
     await tick()
 
     expect(events).toContainEqual(
@@ -214,38 +309,26 @@ describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
     adapter.respondToApproval('call_63_0', 'approve')
     await expect(exitResponse).resolves.toEqual({ outcome: 'approved', feedback: null })
     expect(events).toContainEqual({ type: 'approval.resolved', id: 'call_63_0' })
-    await adapter.dispose()
   })
 
   it('answers revise on deny, abandoned on abort, and auto-approves on full access or mode upgrade', async () => {
     const { adapter, fake, events, thread } = await startGrok('full')
     await adapter.sendTurn(thread.id, 'Build it')
-    await expect(
-      fake.sendServerRequest('_x.ai/exit_plan_mode', {
-        sessionId: fake.sessionId,
-        toolCallId: 'call_full',
-        planContent: 'Quick plan',
-      }),
-    ).resolves.toEqual({ outcome: 'approved', feedback: null })
+    await expect(fake.exitPlan('call_full', 'Quick plan')).resolves.toEqual({
+      outcome: 'approved',
+      feedback: null,
+    })
     fake.endPrompt()
     await tick()
 
     await adapter.setApproval('ask')
     await adapter.sendTurn(thread.id, 'Second plan')
-    const denied = fake.sendServerRequest('_x.ai/exit_plan_mode', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_deny',
-      planContent: null,
-    })
+    const denied = fake.exitPlan('call_deny')
     await tick()
     adapter.respondToApproval('call_deny', 'deny')
     await expect(denied).resolves.toEqual({ outcome: 'revise', feedback: null })
 
-    const upgraded = fake.sendServerRequest('_x.ai/exit_plan_mode', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_upgrade',
-      planContent: null,
-    })
+    const upgraded = fake.exitPlan('call_upgrade')
     await tick()
     await adapter.setApproval('full')
     await expect(upgraded).resolves.toEqual({ outcome: 'approved', feedback: null })
@@ -257,11 +340,7 @@ describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
     })
 
     await adapter.setApproval('ask')
-    const aborted = fake.sendServerRequest('_x.ai/exit_plan_mode', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_abort',
-      planContent: null,
-    })
+    const aborted = fake.exitPlan('call_abort')
     await tick()
     adapter.respondToApproval('call_abort', 'abort')
     await expect(aborted).resolves.toEqual({ outcome: 'abandoned', feedback: null })
@@ -269,23 +348,16 @@ describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
       method: 'session/cancel',
       params: { sessionId: fake.sessionId },
     })
-    await adapter.dispose()
   })
 
   it('keeps Syntax plan turns read-only and exits stuck plan mode on a resumed build turn', async () => {
     const { adapter, fake, thread } = await startGrok('full')
     await adapter.sendTurn(thread.id, 'Just plan', [], { plan: true })
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' },
+    fake.update({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' })
+    await expect(fake.exitPlan('call_plan_turn', 'Plan body')).resolves.toEqual({
+      outcome: 'revise',
+      feedback: PLAN_HANDED_OVER,
     })
-    await expect(
-      fake.sendServerRequest('_x.ai/exit_plan_mode', {
-        sessionId: fake.sessionId,
-        toolCallId: 'call_plan_turn',
-        planContent: 'Plan body',
-      }),
-    ).resolves.toEqual({ outcome: 'revise', feedback: PLAN_HANDED_OVER })
     fake.endPrompt()
     await tick()
 
@@ -295,32 +367,21 @@ describe('S104: Grok _x.ai/exit_plan_mode and stuck plan mode recovery', () => {
       method: 'session/set_mode',
       params: { sessionId: fake.sessionId, modeId: 'default' },
     })
-    await adapter.dispose()
 
     // Resuming a session that was already saved in plan mode also recovers on build.
-    const resumedRpc = new FakeGrokAcpRpc()
-    resumedRpc.loadReplayFrames = [
-      {
-        method: 'session/update',
-        params: {
-          sessionId: 'sess-stuck',
-          update: { sessionUpdate: 'current_mode_update', currentModeId: 'plan' },
-          _meta: { isReplay: true },
-        },
-      },
-    ]
-    activeFakeRpc = resumedRpc
-    const resumed = new AcpAdapter('grok', GROK_LAUNCH)
-    const workspace = tempWorkspace()
-    const loaded = await resumed.resumeThread('acp-grok-sess-stuck', workspace, {
-      approval: 'full',
+    const resumed = await resumeGrok('sess-stuck', (rpc) => {
+      rpc.onLoad = () =>
+        rpc.update(
+          { sessionUpdate: 'current_mode_update', currentModeId: 'plan' },
+          { isReplay: true },
+          'sess-stuck',
+        )
     })
-    await resumed.sendTurn(loaded.id, 'Build it now')
-    expect(resumedRpc.requests).toContainEqual({
+    await resumed.adapter.sendTurn(resumed.thread.id, 'Build it now')
+    expect(resumed.fake.requests).toContainEqual({
       method: 'session/set_mode',
       params: { sessionId: 'sess-stuck', modeId: 'default' },
     })
-    await resumed.dispose()
   })
 })
 
@@ -331,97 +392,59 @@ describe('S105: Grok subagent isolation, progress routing, and child permissions
     await adapter.sendTurn(thread.id, 'Run two helpers')
 
     // Two concurrent spawn_subagent calls in parent session.
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: {
+    for (const [toolCallId, description] of [
+      ['call_2_0', 'child alpha'],
+      ['call_2_1', 'child beta'],
+    ] as const) {
+      fake.update({
         sessionUpdate: 'tool_call',
-        toolCallId: 'call_2_0',
+        toolCallId,
         title: 'spawn_subagent',
-        rawInput: {
-          description: 'child alpha',
-          subagent_type: 'general-purpose',
-          background: false,
-        },
+        rawInput: { description, subagent_type: 'general-purpose', background: false },
         _meta: { 'x.ai/tool': { name: 'spawn_subagent' } },
-      },
-    })
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'tool_call',
-        toolCallId: 'call_2_1',
-        title: 'spawn_subagent',
-        rawInput: {
-          description: 'child beta',
-          subagent_type: 'general-purpose',
-          background: false,
-        },
-        _meta: { 'x.ai/tool': { name: 'spawn_subagent' } },
-      },
-    })
+      })
+    }
 
     // subagent_spawned arrives out of order (beta first, then alpha), matching raw-two.log.
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
+    for (const [id, description] of [
+      ['child-beta', 'child beta'],
+      ['child-alpha', 'child alpha'],
+    ] as const) {
+      fake.xai({
         sessionUpdate: 'subagent_spawned',
-        subagent_id: 'child-beta',
-        child_session_id: 'child-beta',
+        subagent_id: id,
+        child_session_id: id,
         subagent_type: 'general-purpose',
-        description: 'child beta',
-      },
-    })
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'subagent_spawned',
-        subagent_id: 'child-alpha',
-        child_session_id: 'child-alpha',
-        subagent_type: 'general-purpose',
-        description: 'child alpha',
-      },
-    })
+        description,
+      })
+    }
 
-    // Interleaved child text, thought, tool_call, usage, and unrelated session updates.
-    fake.emitNotification('session/update', {
-      sessionId: 'child-alpha',
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'alpha0 ' } },
-    })
-    fake.emitNotification('session/update', {
-      sessionId: 'child-beta',
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'beta0 ' } },
-    })
-    fake.emitNotification('session/update', {
-      sessionId: 'child-alpha',
-      update: { sessionUpdate: 'usage_update', used: 999, size: 256_000 },
-    })
-    fake.emitNotification('session/update', {
-      sessionId: 'unrelated-session',
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'LEAK' } },
-    })
-    fake.emitNotification('session/update', {
-      sessionId: 'child-alpha',
-      update: {
+    // Interleaved child text, tool_call, usage, and unrelated session updates.
+    fake.text('alpha0 ', undefined, 'child-alpha')
+    fake.text('beta0 ', undefined, 'child-beta')
+    fake.update(
+      { sessionUpdate: 'usage_update', used: 999, size: 256_000 },
+      undefined,
+      'child-alpha',
+    )
+    fake.text('LEAK', undefined, 'unrelated-session')
+    fake.update(
+      {
         sessionUpdate: 'tool_call',
         toolCallId: 'child_call_1',
         title: 'read_file',
         _meta: { 'x.ai/tool': { name: 'read_file' } },
       },
-    })
+      undefined,
+      'child-alpha',
+    )
 
     // Child permission request arrives on parent sessionId with x.ai/requestingSessionId = child-alpha.
-    const childPerm = fake.sendServerRequest('session/request_permission', {
-      sessionId: fake.sessionId,
-      toolCall: {
-        toolCallId: 'child_edit_1',
-        kind: 'edit',
-        title: 'Write child.txt',
-        _meta: { 'x.ai/requestingSessionId': 'child-alpha' },
-      },
-      options: [
-        { optionId: 'allow-once', kind: 'allow_once', name: 'Yes' },
-        { optionId: 'reject-once', kind: 'reject_once', name: 'No' },
-      ],
+    const childPerm = fake.requestPerm({
+      toolCallId: 'child_edit_1',
+      kind: 'edit',
+      title: 'Write child.txt',
+      _meta: { 'x.ai/requestingSessionId': 'child-alpha' },
     })
     await tick()
     expect(events).toContainEqual(
@@ -436,39 +459,23 @@ describe('S105: Grok subagent isolation, progress routing, and child permissions
     })
 
     // Finish both children.
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
+    for (const [child_session_id, status, tool_calls, duration_ms, output] of [
+      ['child-alpha', 'completed', 2, 1500, 'alpha result'],
+      ['child-beta', 'failed', 1, 800, 'beta failed'],
+    ] as const) {
+      fake.xai({
         sessionUpdate: 'subagent_finished',
-        child_session_id: 'child-alpha',
-        status: 'completed',
-        tool_calls: 2,
-        duration_ms: 1500,
-        output: 'alpha result',
+        child_session_id,
+        status,
+        tool_calls,
+        duration_ms,
+        output,
         will_wake: false,
-      },
-    })
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'subagent_finished',
-        child_session_id: 'child-beta',
-        status: 'failed',
-        tool_calls: 1,
-        duration_ms: 800,
-        output: 'beta failed',
-        will_wake: false,
-      },
-    })
+      })
+    }
 
     // Parent reply arrives cleanly with zero child leakage.
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: 'parent done' },
-      },
-    })
+    fake.text('parent done')
     fake.endPrompt()
     await tick()
 
@@ -479,13 +486,7 @@ describe('S105: Grok subagent isolation, progress routing, and child permissions
     expect(messages[0]?.type === 'item.completed' && messages[0].item.text).toBe('parent done')
     expect(events.some((event) => event.type === 'usage.updated')).toBe(false)
 
-    const alphaUpdates = events.filter(
-      (event) =>
-        (event.type === 'item.started' || event.type === 'item.completed') &&
-        event.item.id === 'call_2_0',
-    )
-    const lastAlpha = alphaUpdates.at(-1)
-    expect(lastAlpha && 'item' in lastAlpha ? lastAlpha.item.subagent : undefined).toMatchObject({
+    expect(lastSubagent(events, 'call_2_0')).toMatchObject({
       id: 'call_2_0',
       name: 'general-purpose',
       description: 'child alpha',
@@ -494,20 +495,12 @@ describe('S105: Grok subagent isolation, progress routing, and child permissions
       durationMs: 1500,
       summary: 'alpha result',
     })
-
-    const betaUpdates = events.filter(
-      (event) =>
-        (event.type === 'item.started' || event.type === 'item.completed') &&
-        event.item.id === 'call_2_1',
-    )
-    const lastBeta = betaUpdates.at(-1)
-    expect(lastBeta && 'item' in lastBeta ? lastBeta.item.subagent : undefined).toMatchObject({
+    expect(lastSubagent(events, 'call_2_1')).toMatchObject({
       id: 'call_2_1',
       description: 'child beta',
       state: 'failed',
       summary: 'beta failed',
     })
-    await adapter.dispose()
   })
 })
 
@@ -515,23 +508,8 @@ describe('S106: Grok wake turns after background commands', () => {
   it('opens a provider-initiated turn, honors permissions in full/ask mode, and closes on turn_completed', async () => {
     const { adapter, fake, events, thread } = await startGrok('full')
     const turn1 = await adapter.sendTurn(thread.id, 'Start bg command')
-    fake.emitNotification('_x.ai/task_backgrounded', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'task_backgrounded',
-        task_id: 'task-1',
-        command: 'npm test',
-        description: 'run tests',
-      },
-    })
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'turn_completed',
-        prompt_id: 'prompt-user-1',
-        stop_reason: 'end_turn',
-      },
-    })
+    fake.taskBg('task-1', 'npm test', 'run tests')
+    fake.turnDone('prompt-user-1')
     fake.endPrompt()
     await tick()
 
@@ -541,51 +519,19 @@ describe('S106: Grok wake turns after background commands', () => {
       runningPromptId: 'task-completed-task-1',
       runningKind: 'prompt',
     })
-    fake.emitNotification('_x.ai/task_completed', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'task_completed',
-        task_snapshot: { task_id: 'task-1', command: 'npm test', description: 'run tests' },
-        will_wake: true,
-      },
-    })
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: 'Wake answer' },
-      },
-      _meta: { promptId: 'task-completed-task-1' },
-    })
+    fake.taskDone('task-1', 'npm test', 'run tests', true)
+    fake.text('Wake answer', { promptId: 'task-completed-task-1' })
 
     // Permission request during the wake turn is auto-allowed in Full access (not cancelled!).
     await expect(
-      fake.sendServerRequest('session/request_permission', {
-        sessionId: fake.sessionId,
-        toolCall: { toolCallId: 'call_wake_write', kind: 'edit', title: 'Write wake.txt' },
-        options: [
-          { optionId: 'allow-once', kind: 'allow_once', name: 'Yes' },
-          { optionId: 'reject-once', kind: 'reject_once', name: 'No' },
-        ],
-      }),
+      fake.requestPerm({ toolCallId: 'call_wake_write', kind: 'edit', title: 'Write wake.txt' }),
     ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
 
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'turn_completed',
-        prompt_id: 'task-completed-task-1',
-        stop_reason: 'end_turn',
-      },
-    })
+    fake.turnDone('task-completed-task-1')
     await tick()
 
     // Late frame for the already-completed prompt must NOT open another turn.
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } },
-      _meta: { promptId: 'task-completed-task-1' },
-    })
+    fake.text('late', { promptId: 'task-completed-task-1' })
 
     const startedTurns = events.flatMap((event) =>
       event.type === 'turn.started' ? [event.turn.id] : [],
@@ -604,36 +550,21 @@ describe('S106: Grok wake turns after background commands', () => {
         item: expect.objectContaining({ turnId: wakeTurnId, type: 'message', text: 'Wake answer' }),
       }),
     )
-    await adapter.dispose()
   })
 
   it('does not open a spurious wake turn during session/load history replay', async () => {
-    const fake = new FakeGrokAcpRpc()
-    fake.loadReplayFrames = [
-      {
-        method: 'session/update',
-        params: {
-          sessionId: 'sess-replay',
-          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old' } },
-          _meta: { promptId: 'task-completed-old', isReplay: true },
-        },
-      },
-      {
-        method: '_x.ai/task_backgrounded',
-        params: {
-          sessionId: 'sess-replay',
-          update: { sessionUpdate: 'task_backgrounded', task_id: 'old-task', command: 'sleep 9' },
-        },
-      },
-    ]
-    activeFakeRpc = fake
-    const adapter = new AcpAdapter('grok', GROK_LAUNCH)
-    const events: DomainEvent[] = []
-    adapter.on('event', (event) => events.push(event))
-    await adapter.resumeThread('acp-grok-sess-replay', tempWorkspace(), { approval: 'full' })
+    const { adapter, events } = await resumeGrok('sess-replay', (rpc) => {
+      rpc.onLoad = () => {
+        rpc.text('old', { promptId: 'task-completed-old', isReplay: true }, 'sess-replay')
+        rpc.xai(
+          { sessionUpdate: 'task_backgrounded', task_id: 'old-task', command: 'sleep 9' },
+          '_x.ai/task_backgrounded',
+          'sess-replay',
+        )
+      }
+    })
     expect(events.filter((event) => event.type === 'turn.started')).toEqual([])
     expect(adapter.hasBackgroundWork()).toBe(false)
-    await adapter.dispose()
   })
 })
 
@@ -641,82 +572,58 @@ describe('S107: readable ACP errors and Grok 401 sign-in refusals', () => {
   it('extracts structured data.message, data.error, string data, and formats 401 refusals', async () => {
     const { adapter, fake, events, thread } = await startGrok('full')
 
-    // 1. Grok x.ai 401 refusal strips diagnostics block and adds sign-in guidance.
-    await adapter.sendTurn(thread.id, 'hi')
-    fake.failPrompt(
-      new JsonRpcError(-32603, 'Internal error', {
-        http_status: 401,
-        message:
-          'Unauthorized (401) from https://api.x.ai/v1/chat/completions: token expired\n\n  Model:     grok-4.6\n  Auth:      OAuth\n  Available: grok-4.6, grok-4.5',
-      }),
-    )
-    await tick()
-    expect(events.findLast((event) => event.type === 'thread.error')).toEqual({
-      type: 'thread.error',
-      threadId: thread.id,
-      message: `Unauthorized (401) from https://api.x.ai/v1/chat/completions: token expired ${GROK_SIGN_IN_AGAIN}`,
-    })
+    const cases: Array<[string, JsonRpcError, string]> = [
+      // 1. Grok x.ai 401 refusal strips diagnostics block and adds sign-in guidance.
+      [
+        'hi',
+        rpcError({
+          http_status: 401,
+          message:
+            'Unauthorized (401) from https://api.x.ai/v1/chat/completions: token expired\n\n  Model:     grok-4.6\n  Auth:      OAuth\n  Available: grok-4.6, grok-4.5',
+        }),
+        `Unauthorized (401) from https://api.x.ai/v1/chat/completions: token expired ${GROK_SIGN_IN_AGAIN}`,
+      ],
+      // 2. Third-party 401 keeps refusing service line without Grok login prompt.
+      [
+        'hi 2',
+        rpcError({
+          http_status: 401,
+          message:
+            'Unauthorized (401) from http://127.0.0.1:4545/v1/chat/completions: bad key\n\n  Model: mock',
+        }),
+        'Unauthorized (401) from http://127.0.0.1:4545/v1/chat/completions: bad key',
+      ],
+      // 3. /compact failure with data.kind + data.message.
+      [
+        '/compact',
+        rpcError({
+          kind: 'compact_failed',
+          message: 'degenerate summary (9 chars for ~2029 input tokens)',
+        }),
+        'degenerate summary (9 chars for ~2029 input tokens)',
+      ],
+      // 4. String data and data.error (ACP Python SDK).
+      ['hi 4', rpcError('Rate limit exceeded'), 'Rate limit exceeded'],
+      ['hi 5', rpcError({ error: 'Upstream overloaded' }), 'Upstream overloaded'],
+    ]
 
-    // 2. Third-party 401 keeps refusing service line without Grok login prompt.
-    await adapter.sendTurn(thread.id, 'hi 2')
-    fake.failPrompt(
-      new JsonRpcError(-32603, 'Internal error', {
-        http_status: 401,
-        message:
-          'Unauthorized (401) from http://127.0.0.1:4545/v1/chat/completions: bad key\n\n  Model: mock',
-      }),
-    )
-    await tick()
-    expect(events.findLast((event) => event.type === 'thread.error')).toEqual({
-      type: 'thread.error',
-      threadId: thread.id,
-      message: 'Unauthorized (401) from http://127.0.0.1:4545/v1/chat/completions: bad key',
-    })
-
-    // 3. /compact failure with data.kind + data.message.
-    await adapter.sendTurn(thread.id, '/compact')
-    fake.failPrompt(
-      new JsonRpcError(-32603, 'Internal error', {
-        kind: 'compact_failed',
-        message: 'degenerate summary (9 chars for ~2029 input tokens)',
-      }),
-    )
-    await tick()
-    expect(events.findLast((event) => event.type === 'thread.error')).toEqual({
-      type: 'thread.error',
-      threadId: thread.id,
-      message: 'degenerate summary (9 chars for ~2029 input tokens)',
-    })
-
-    // 4. String data and data.error (ACP Python SDK).
-    await adapter.sendTurn(thread.id, 'hi 4')
-    fake.failPrompt(new JsonRpcError(-32603, 'Internal error', 'Rate limit exceeded'))
-    await tick()
-    expect(events.findLast((event) => event.type === 'thread.error')).toEqual({
-      type: 'thread.error',
-      threadId: thread.id,
-      message: 'Rate limit exceeded',
-    })
-
-    await adapter.sendTurn(thread.id, 'hi 5')
-    fake.failPrompt(new JsonRpcError(-32603, 'Internal error', { error: 'Upstream overloaded' }))
-    await tick()
-    expect(events.findLast((event) => event.type === 'thread.error')).toEqual({
-      type: 'thread.error',
-      threadId: thread.id,
-      message: 'Upstream overloaded',
-    })
-    await adapter.dispose()
+    for (const [prompt, error, message] of cases) {
+      await adapter.sendTurn(thread.id, prompt)
+      fake.failPrompt(error)
+      await tick()
+      expect(events.findLast((event) => event.type === 'thread.error')).toEqual({
+        type: 'thread.error',
+        threadId: thread.id,
+        message,
+      })
+    }
 
     // 5. session/new error also unwraps JsonRpcError.data.
-    const failingNew = new FakeGrokAcpRpc()
-    failingNew.newSessionError = new JsonRpcError(-32603, 'Internal error', {
-      message: 'Workspace not trusted',
-    })
-    activeFakeRpc = failingNew
-    const adapter2 = new AcpAdapter('grok', GROK_LAUNCH)
-    await expect(adapter2.startThread(tempWorkspace())).rejects.toThrow('Workspace not trusted')
-    await adapter2.dispose()
+    const second = createGrok()
+    second.fake.newSessionError = rpcError({ message: 'Workspace not trusted' })
+    await expect(second.adapter.startThread(tempWorkspace())).rejects.toThrow(
+      'Workspace not trusted',
+    )
   })
 })
 
@@ -725,10 +632,9 @@ describe('S110: _x.ai/ask_user_question and unknown server request errors', () =
     const { adapter, fake, events, thread } = await startGrok('ask')
     const turnId = await adapter.sendTurn(thread.id, 'Help me choose')
 
-    const answerPromise = fake.sendServerRequest('_x.ai/ask_user_question', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_49_0',
-      questions: [
+    const answerPromise = fake.askQuestions(
+      'call_49_0',
+      [
         {
           question: 'Which color?',
           options: [
@@ -747,8 +653,8 @@ describe('S110: _x.ai/ask_user_question and unknown server request errors', () =
           multiSelect: true,
         },
       ],
-      mode: 'default',
-    })
+      'default',
+    )
     await tick()
 
     const requested = events.find((event) => event.type === 'user_input.requested')
@@ -791,44 +697,33 @@ describe('S110: _x.ai/ask_user_question and unknown server request errors', () =
     })
     await expect(answerPromise).resolves.toEqual({
       outcome: 'accepted',
-      answers: {
-        'Which color?': 'Blue',
-        'Which features?': ['Auth', 'Logs'],
-      },
+      answers: { 'Which color?': 'Blue', 'Which features?': ['Auth', 'Logs'] },
       annotations: {},
     })
     expect(events).toContainEqual({ type: 'user_input.resolved', id: 'call_49_0' })
 
     // Empty answers cancel cleanly.
-    const declined = fake.sendServerRequest('_x.ai/ask_user_question', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_50_0',
-      questions: [{ question: 'Proceed?', options: [{ label: 'Yes', description: 'go' }] }],
-    })
+    const declined = fake.askQuestions('call_50_0', [
+      { question: 'Proceed?', options: [{ label: 'Yes', description: 'go' }] },
+    ])
     await tick()
     adapter.respondToUserInput('call_50_0', {})
     await expect(declined).resolves.toEqual({ outcome: 'cancelled' })
 
     // Interrupt cancels pending question cleanly.
-    const interrupted = fake.sendServerRequest('_x.ai/ask_user_question', {
-      sessionId: fake.sessionId,
-      toolCallId: 'call_51_0',
-      questions: [{ question: 'Wait?', options: [] }],
-    })
+    const interrupted = fake.askQuestions('call_51_0', [{ question: 'Wait?', options: [] }])
     await tick()
     await adapter.interrupt()
     await expect(interrupted).resolves.toEqual({ outcome: 'cancelled' })
     expect(events).toContainEqual({ type: 'user_input.resolved', id: 'call_51_0' })
-    await adapter.dispose()
   })
 
   it('rejects unknown server request methods with JSON-RPC -32601 instead of null', async () => {
-    const { adapter, fake } = await startGrok('ask')
+    const { fake } = await startGrok('ask')
     await expect(fake.sendServerRequest('_x.ai/some_future_method', {})).rejects.toMatchObject({
       name: 'JsonRpcError',
       code: -32601,
     })
-    await adapter.dispose()
   })
 })
 
@@ -846,30 +741,12 @@ describe('S111: background task retention, task list, stop, and loss reporting',
     expect(adapter.hasBackgroundWork()).toBe(false)
     expect(adapter.backgroundTasks()).toEqual([])
 
+    const bg1 = { task_id: 'bg-1', command: 'pnpm dev', description: 'dev server' }
     await adapter.sendTurn(thread.id, 'Start dev server')
-    fake.emitNotification('_x.ai/task_backgrounded', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'task_backgrounded',
-        task_id: 'bg-1',
-        command: 'pnpm dev',
-        description: 'dev server',
-      },
-    })
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'background_tasks',
-        tasks: [
-          {
-            task_id: 'bg-1',
-            command: 'pnpm dev',
-            description: 'dev server',
-            kind: 'bash',
-            status: 'running',
-          },
-        ],
-      },
+    fake.taskBg(bg1.task_id, bg1.command, bg1.description)
+    fake.xai({
+      sessionUpdate: 'background_tasks',
+      tasks: [{ ...bg1, kind: 'bash', status: 'running' }],
     })
     fake.endPrompt()
     await tick()
@@ -878,55 +755,21 @@ describe('S111: background task retention, task list, stop, and loss reporting',
     expect(adapter.backgroundTasks()).toEqual([{ id: 'bg-1', description: 'dev server' }])
 
     // When the task finishes with will_wake=true, hasBackgroundWork stays true until wake finishes.
-    fake.emitNotification('_x.ai/task_completed', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'task_completed',
-        task_snapshot: { task_id: 'bg-1', command: 'pnpm dev', description: 'dev server' },
-        will_wake: true,
-      },
-    })
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'background_tasks',
-        tasks: [
-          { task_id: 'bg-1', command: 'pnpm dev', description: 'dev server', status: 'completed' },
-        ],
-      },
-    })
+    fake.taskDone(bg1.task_id, bg1.command, bg1.description, true)
+    fake.xai({ sessionUpdate: 'background_tasks', tasks: [{ ...bg1, status: 'completed' }] })
     expect(adapter.backgroundTasks()).toEqual([])
     expect(adapter.hasBackgroundWork()).toBe(true)
 
     // Wake runs and finishes -> hasBackgroundWork becomes false.
-    fake.emitNotification('session/update', {
-      sessionId: fake.sessionId,
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Stopped.' } },
-      _meta: { promptId: 'task-completed-bg-1' },
-    })
+    fake.text('Stopped.', { promptId: 'task-completed-bg-1' })
     expect(adapter.hasBackgroundWork()).toBe(true)
-    fake.emitNotification('_x.ai/session_notification', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'turn_completed',
-        prompt_id: 'task-completed-bg-1',
-        stop_reason: 'end_turn',
-      },
-    })
+    fake.turnDone('task-completed-bg-1')
     expect(adapter.hasBackgroundWork()).toBe(false)
     expect(workStates).toEqual([true, false])
     expect(taskLists.at(-1)).toEqual([])
 
     // Start another background task and stop it explicitly.
-    fake.emitNotification('_x.ai/task_backgrounded', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'task_backgrounded',
-        task_id: 'bg-2',
-        command: 'vite',
-        description: 'vite server',
-      },
-    })
+    fake.taskBg('bg-2', 'vite', 'vite server')
     expect(adapter.backgroundTasks()).toEqual([{ id: 'bg-2', description: 'vite server' }])
     await adapter.stopBackgroundTask('bg-2')
     expect(fake.requests).toContainEqual({
@@ -938,15 +781,7 @@ describe('S111: background task retention, task list, stop, and loss reporting',
     await expect(adapter.stopBackgroundTask('bg-2')).resolves.toBeUndefined()
 
     // Start a third task, then dispose -> reports lost background task.
-    fake.emitNotification('_x.ai/task_backgrounded', {
-      sessionId: fake.sessionId,
-      update: {
-        sessionUpdate: 'task_backgrounded',
-        task_id: 'bg-3',
-        command: 'next dev',
-        description: 'next dev server',
-      },
-    })
+    fake.taskBg('bg-3', 'next dev', 'next dev server')
     await adapter.dispose()
     expect(lostReports).toEqual([['next dev server']])
     expect(adapter.hasBackgroundWork()).toBe(false)
@@ -957,77 +792,50 @@ describe('S112: provider_session_missing classification on session/load', () => 
   it('tags ACP -32002 and Grok FS_NOT_FOUND / Path not found. only when workspace exists', async () => {
     const existing = tempWorkspace()
     const missingWorkspace = join(existing, 'does-not-exist')
+    const fsNotFound = rpcError({ code: 'FS_NOT_FOUND', message: 'Path not found.' })
+
+    const loadFailure = (sessionId: string, workspace: string, err: Error) => {
+      const { adapter, fake } = createGrok()
+      fake.loadSessionError = err
+      return adapter.resumeThread(`acp-grok-${sessionId}`, workspace)
+    }
 
     // 1. Standard ACP -32002 Resource not found.
-    const rpc32002 = new FakeGrokAcpRpc()
-    rpc32002.loadSessionError = new JsonRpcError(-32002, 'Resource not found')
-    activeFakeRpc = rpc32002
-    const a1 = new AcpAdapter('grok', GROK_LAUNCH)
-    await expect(a1.resumeThread('acp-grok-gone-1', existing)).rejects.toMatchObject({
-      code: 'provider_session_missing',
-    })
-    await a1.dispose()
+    await expect(
+      loadFailure('gone-1', existing, rpcError(undefined, -32002, 'Resource not found')),
+    ).rejects.toMatchObject({ code: 'provider_session_missing' })
 
     // 2. Grok -32603 FS_NOT_FOUND when workspace exists -> provider_session_missing.
-    const rpcFs = new FakeGrokAcpRpc()
-    rpcFs.loadSessionError = new JsonRpcError(-32603, 'Internal error', {
-      code: 'FS_NOT_FOUND',
-      message: 'Path not found.',
-    })
-    activeFakeRpc = rpcFs
-    const a2 = new AcpAdapter('grok', GROK_LAUNCH)
-    await expect(a2.resumeThread('acp-grok-gone-2', existing)).rejects.toMatchObject({
+    await expect(loadFailure('gone-2', existing, fsNotFound)).rejects.toMatchObject({
       code: 'provider_session_missing',
       message: 'Path not found.',
     })
-    await a2.dispose()
 
     // 3. Grok -32603 "Path not found." when workspace itself does NOT exist -> NOT missing session.
-    const rpcNoWs = new FakeGrokAcpRpc()
-    rpcNoWs.loadSessionError = new JsonRpcError(-32603, 'Internal error', {
-      code: 'FS_NOT_FOUND',
-      message: 'Path not found.',
-    })
-    activeFakeRpc = rpcNoWs
-    const a3 = new AcpAdapter('grok', GROK_LAUNCH)
-    await expect(a3.resumeThread('acp-grok-gone-3', missingWorkspace)).rejects.not.toMatchObject({
+    await expect(loadFailure('gone-3', missingWorkspace, fsNotFound)).rejects.not.toMatchObject({
       code: 'provider_session_missing',
     })
-    await a3.dispose()
 
     // 4. Auth, permission, and config errors stay distinct.
     for (const err of [
-      new JsonRpcError(-32000, 'Authentication required'),
-      new JsonRpcError(-32603, 'Internal error', {
+      rpcError(undefined, -32000, 'Authentication required'),
+      rpcError({
         http_status: 401,
         message: 'Unauthorized (401) from https://api.x.ai/v1: expired',
       }),
-      new JsonRpcError(-32603, 'Internal error', {
-        code: 'FS_PERMISSION_DENIED',
-        message: 'Permission denied.',
-      }),
-      new JsonRpcError(-32603, 'Internal error', {
-        message: 'Model "old" is no longer available.',
-      }),
+      rpcError({ code: 'FS_PERMISSION_DENIED', message: 'Permission denied.' }),
+      rpcError({ message: 'Model "old" is no longer available.' }),
     ]) {
-      const rpcOther = new FakeGrokAcpRpc()
-      rpcOther.loadSessionError = err
-      activeFakeRpc = rpcOther
-      const aOther = new AcpAdapter('grok', GROK_LAUNCH)
-      await expect(aOther.resumeThread('acp-grok-other', existing)).rejects.not.toMatchObject({
+      await expect(loadFailure('other', existing, err)).rejects.not.toMatchObject({
         code: 'provider_session_missing',
       })
-      await aOther.dispose()
     }
   })
 
   it('also tags missing-session errors when relaunching for settings changes (#applySettings)', async () => {
     const first = new FakeGrokAcpRpc()
     const second = new FakeGrokAcpRpc()
-    second.loadSessionError = new JsonRpcError(-32603, 'Internal error', {
-      code: 'FS_NOT_FOUND',
-      message: 'Path not found.',
-    })
+    second.loadSessionError = rpcError({ code: 'FS_NOT_FOUND', message: 'Path not found.' })
     rpcQueue.push(first, second)
 
     const adapter = new AcpAdapter('grok', {
@@ -1040,14 +848,13 @@ describe('S112: provider_session_missing classification on session/load', () => 
       ],
       settings: { model: 'grok-4.6', effort: 'high' },
     })
-    const workspace = tempWorkspace()
-    const thread = await adapter.startThread(workspace, { approval: 'full' })
+    adapters.push(adapter)
+    const thread = await adapter.startThread(tempWorkspace(), { approval: 'full' })
     await expect(
       adapter.sendTurn(thread.id, 'Next turn with lower effort', [], { effort: 'low' }),
     ).rejects.toMatchObject({
       code: 'provider_session_missing',
       message: 'Path not found.',
     })
-    await adapter.dispose()
   })
 })
