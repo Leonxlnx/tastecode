@@ -102,6 +102,7 @@ export function Terminal({
   cwd,
   run,
   active,
+  takesFocus = true,
   onExit,
 }: {
   /** The terminal's id in the host, for a pane that stops it. */
@@ -110,14 +111,18 @@ export function Terminal({
   /** A command line it runs in place of a shell, and ends with. */
   run?: string
   active: boolean
+  /** Whether it takes the typing as it comes up. */
+  takesFocus?: boolean
   onExit?: (code: number) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const term = useRef<XTerm | null>(null)
   const exit = useRef(onExit)
   const activeNow = useRef(active)
+  const focuses = useRef(takesFocus)
   useEffect(() => {
     exit.current = onExit
+    focuses.current = takesFocus
   })
 
   useEffect(() => {
@@ -131,7 +136,7 @@ export function Terminal({
       const made = mount(container, { id, cwd, run }, (code) => exit.current?.(code))
       term.current = made.term
       unmount = made.dispose
-      if (activeNow.current) made.term.focus()
+      if (activeNow.current && focuses.current) made.term.focus()
     })
 
     return () => {
@@ -143,7 +148,7 @@ export function Terminal({
 
   useEffect(() => {
     activeNow.current = active
-    if (active) term.current?.focus()
+    if (active && focuses.current) term.current?.focus()
   }, [active])
 
   return <div ref={ref} className="terminal" />

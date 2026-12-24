@@ -64,6 +64,9 @@ export type PaneProps = {
   active: boolean
   /** The chat of the tab it stands beside; null for a tab with none. */
   chat?: string | null
+  /** The person brought it up here (its tool, its tab, the panel). False: it came along with the
+      tab it stands beside, whose page has the typing. */
+  chosen?: boolean
   close?: () => void
   open?: (tool: string) => void
   /** By it the Browser says what it has (panel/AgentBrowser.ts), and a tab is asked before it
@@ -375,6 +378,16 @@ function RunningNote() {
   return running > 0 ? <span className="yl-news">{running} running</span> : null
 }
 
+/** Whether the person brought up what is up beside a tab, rather than it coming along with the
+    tab: with a chat that is opened, or as the app starts. */
+export function useChosen(owner: string, up: TabId | null): boolean {
+  const [was, setWas] = useState({ owner, up, chosen: false })
+  if (was.owner === owner && was.up === up) return was.chosen
+  const chosen = was.owner === owner && up !== null
+  setWas({ owner, up, chosen })
+  return chosen
+}
+
 const ENTER_AT = 110
 const ENTER_STEP = 28
 const ENTER_MS = 420
@@ -434,6 +447,8 @@ export function RightPanel({
   const kept = visited.filter((key) => live.has(key))
   if (shown && pane && !kept.includes(paneKey(owner, pane))) kept.push(paneKey(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
+
+  const chosen = useChosen(owner, open ? pane : null)
 
   const wasOpen = useRef(open)
   const wasOwner = useRef(owner)
@@ -658,6 +673,7 @@ export function RightPanel({
                   <Suspense fallback={null}>
                     <Pane
                       active={open && on}
+                      chosen={chosen}
                       {...(mine && chat !== undefined ? { chat } : {})}
                       close={() => onClose(tab)}
                       open={(tool) => {

@@ -1,8 +1,33 @@
 // @vitest-environment happy-dom
+import { renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadPages, savePages, withPanel } from './PageTabs'
-import { agentTab, linkTab, panelTools, type TabId } from './RightPanel'
+import { agentTab, linkTab, panelTools, useChosen, type TabId } from './RightPanel'
 import type { BrowserHolds } from './panel/AgentBrowser'
+
+describe('what is up beside a tab', () => {
+  it('was chosen when it was brought up there, not when it came with the tab', () => {
+    const { result, rerender } = renderHook(
+      ({ owner, up }: { owner: string; up: TabId | null }) => useChosen(owner, up),
+      { initialProps: { owner: 'a', up: 'terminal' as TabId | null } },
+    )
+    const is = (owner: string, up: TabId | null) => {
+      rerender({ owner, up })
+      return result.current
+    }
+    // As the app starts.
+    expect(result.current).toBe(false)
+    // Another tool, and the panel shut and opened again.
+    expect(is('a', 'files')).toBe(true)
+    expect(is('a', null)).toBe(false)
+    expect(is('a', 'terminal')).toBe(true)
+    expect(is('a', 'terminal')).toBe(true)
+    // Another tab, and back to this one.
+    expect(is('b', null)).toBe(false)
+    expect(is('a', 'terminal')).toBe(false)
+    expect(is('b', 'terminal')).toBe(false)
+  })
+})
 
 describe('the right panel tools', () => {
   afterEach(() => localStorage.clear())

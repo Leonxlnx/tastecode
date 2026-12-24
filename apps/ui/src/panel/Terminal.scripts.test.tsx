@@ -9,7 +9,15 @@ const state = vi.hoisted(() => ({
   scripts: {} as Record<string, unknown[]>,
   sent: [] as unknown[],
   /** The terminals on the page, by their id in the host. */
-  terminals: new Map<string, { run?: string; cwd?: string; onExit: (code: number) => void }>(),
+  terminals: new Map<
+    string,
+    {
+      run?: string
+      cwd?: string
+      takesFocus: boolean
+      onExit: (code: number) => void
+    }
+  >(),
 }))
 vi.mock('../host', () => ({
   host: {
@@ -30,6 +38,7 @@ vi.mock('../Terminal', async () => {
       id: string
       run?: string
       cwd?: string
+      takesFocus: boolean
       onExit: (code: number) => void
     }) => {
       useEffect(() => {
@@ -154,6 +163,31 @@ describe('Run in a terminal’s head', () => {
     await show()
     expect(button('Run a script')).toBeNull()
     expect(button('New terminal')).not.toBeNull()
+  })
+})
+
+describe('the typing', () => {
+  const takes = () => [...state.terminals.values()].map((one) => one.takesFocus)
+  const beside = (chosen: boolean, active = true) =>
+    act(async () => root.render(<TerminalPane active={active} chosen={chosen} />))
+
+  it('stays with the message box when the pane only came with its chat', async () => {
+    await beside(false)
+    expect(takes()).toEqual([false])
+    // Opened or gone to in the pane, a terminal takes it.
+    await click('New terminal')
+    expect(takes()).toEqual([false, true])
+    await act(async () => box.querySelector<HTMLElement>('[role="tab"]')!.click())
+    expect(takes()).toEqual([true, false])
+    // Until the chat comes back with it.
+    await beside(false, false)
+    await beside(false)
+    expect(takes()).toEqual([false, false])
+  })
+
+  it('goes to the terminal when the person brought the pane up', async () => {
+    await beside(true)
+    expect(takes()).toEqual([true])
   })
 })
 
