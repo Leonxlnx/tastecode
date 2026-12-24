@@ -59,6 +59,10 @@ export function createQueue<C extends Queued>(deps: {
     })
   }
 
+  /** Whether the server sends a chat's waiting messages by itself: no Stop holds them. False
+      where the server doesn't say. */
+  const goes = (chat: C) => told.get(chat.ui)?.held === false
+
   /** The window asked to stop the chat: the server holds what waits on every Stop, so they
       wait for you from now, not once its hold arrives. Only where the server says `held`. */
   function stopping(chat: C) {
@@ -130,6 +134,7 @@ export function createQueue<C extends Queued>(deps: {
     handle,
     stopping,
     stopRefused,
+    goes,
     canSteer: (chat: C) => steerable.get(chat.ui) === true,
   }
 }

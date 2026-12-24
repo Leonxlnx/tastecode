@@ -130,8 +130,9 @@ const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
 /** A waiting message that left the server's list becomes an item about now, or was taken back. */
 const LEFT_QUEUE_MS = 1500
 
-/** A message the server took without queueing it has its turn by now: the chat counts as
-    working until that turn's start comes, and no longer than this if it never does. */
+/** A message the server took without queueing it has its turn by now, and one it queued while no
+    turn runs and no Stop holds the queue gets it next: the chat counts as working until that
+    turn's start comes, and no longer than this if it never does. */
 export const STARTED_MS = 10_000
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
@@ -1596,9 +1597,11 @@ export function createChatService(deps: {
       owed = false
       chat.onTheWay--
       chat.mirror.setQueued(id, result.queued)
-      // Waiting in the queue: the turn under way says whether the chat works. Started: its
-      // `turn.started` ends the wait (and, should it never come, `STARTED_MS` does).
-      if (result.queued) working(threadId, false)
+      // Waiting in the queue: the turn under way says whether the chat works. Started, or next in
+      // a queue that goes by itself (Continue, before what waited over a restart): `turn.started`
+      // ends the wait (and, should it never come, `STARTED_MS` does).
+      const next = lives.get(threadId)?.running !== true && waitList.goes(chat)
+      if (result.queued && !next) working(threadId, false)
       else
         setTimeout(() => {
           if (lives.get(threadId)?.running !== true) working(threadId, false)
