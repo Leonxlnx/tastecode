@@ -1152,6 +1152,56 @@ describe('nested repositories', () => {
     expect(await changedSince(repo, checkpoint.commit)).toEqual(['tracked.txt'])
   })
 
+  it.each([
+    ['without a commit', false],
+    ['with a commit', true],
+  ])('does not undo a restore over a file in one made since, %s', async (_, commit) => {
+    const before = await takeSnapshot(repo)
+    mkdirSync(path.join(repo, 'app'))
+    write('app/index.js', 'the agent made this\n')
+    const replaced = await restoreSnapshot(repo, before.commit)
+    const files = await filesRestored(repo, before.commit, replaced.commit)
+    expect(files).toEqual(['app/index.js'])
+    rmSync(path.join(repo, 'app'), { recursive: true, force: true })
+    initNested(commit)
+    const edited = () => changedSinceRestore(repo, before.commit, replaced.commit, files)
+    expect(await edited()).toEqual(['app/index.js'])
+    expect(read('app/index.js')).toBe('x\n')
+
+    // What the undo would write already stands there, or nothing does.
+    write('app/index.js', 'the agent made this\n')
+    expect(await edited()).toEqual([])
+    rmSync(path.join(repo, 'app', 'index.js'))
+    expect(await edited()).toEqual([])
+  })
+
+  it.each([
+    ['untracked', false],
+    ['committed as a gitlink', true],
+  ])('saves the file in one that a restore writes over, %s', async (_, gitlink) => {
+    mkdirSync(path.join(repo, 'app'))
+    write('app/index.js', 'checkpoint\n')
+    const checkpoint = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'app'), { recursive: true })
+    initNested(true)
+    write('app/index.js', 'edited, in no commit\n')
+    if (gitlink) {
+      git('add', 'app')
+      git('commit', '-q', '-m', 'add app')
+    }
+
+    const replaced = await restoreSnapshot(repo, checkpoint.commit)
+    expect(read('app/index.js')).toBe('checkpoint\n')
+    expect(git('show', `${replaced.commit}:app/index.js`)).toBe('edited, in no commit\n')
+    const files = await filesRestored(repo, checkpoint.commit, replaced.commit)
+    expect(files).toContain('app/index.js')
+    expect(await changedSinceRestore(repo, checkpoint.commit, replaced.commit, files)).toEqual([])
+
+    await restoreSnapshot(repo, replaced.commit, undefined, files)
+    expect(read('app/index.js')).toBe('edited, in no commit\n')
+    expect(nestedGit('log', '--format=%s')).toBe('scaffold\n')
+  })
+
   it('refuses to restore a file where a nested repository now has its folder', async () => {
     write('app', 'a file at the checkpoint\n')
     const checkpoint = await takeSnapshot(repo)

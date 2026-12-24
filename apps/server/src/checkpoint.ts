@@ -89,7 +89,7 @@ export class RestoreSnapshotError extends AggregateError {
  * protects it.
  *
  * `ignoredFiles` (relative to the checkout root) are captured although Git
- * ignores them.
+ * ignores them, or leaves them to a repository of their own.
  */
 export async function takeSnapshot(
   repoPath: string,
@@ -210,10 +210,18 @@ export async function takeSnapshot(
         },
       )
     const { stdout: added } = await add('-A', pathspecs)
-    if (ignoredFiles.length > 0)
+    const inNested = await inNestedRepository(repoPath, ignoredFiles)
+    const ignored = ignoredFiles.filter((file) => !inNested.includes(file))
+    if (ignored.length > 0)
       await add(
         '--force',
-        ignoredFiles.map((file) => `:(literal)${file}`),
+        ignored.map((file) => `:(literal)${file}`),
+      )
+    // `git add` takes no file out of another repository, and says nothing about it.
+    if (inNested.length > 0)
+      await runGit(
+        ['-c', 'core.safecrlf=false', 'update-index', '--add', '--replace', '-z', '--stdin'],
+        { ...temporary, input: inNested.join('\0') + '\0' },
       )
     const { stdout: tree } = await runGit(['write-tree'], temporary)
     const keep = (snapshot: Snapshot): Snapshot => {
@@ -401,6 +409,21 @@ function nestedIn(changes: readonly Change[]): string[] {
   return changes
     .filter(({ state, file }) => state === UNTRACKED && file.endsWith('/'))
     .map(({ file }) => file.slice(0, -1))
+}
+
+/** Those of `files` in a folder of the checkout that is a Git repository of its own. */
+async function inNestedRepository(root: string, files: readonly string[]): Promise<string[]> {
+  const folders = new Set(files.flatMap(foldersAbove))
+  const nested = new Set<string>()
+  await Promise.all(
+    [...folders].map((folder) =>
+      lstat(path.join(root, folder, '.git')).then(
+        () => nested.add(folder),
+        () => undefined,
+      ),
+    ),
+  )
+  return files.filter((file) => foldersAbove(file).some((folder) => nested.has(folder)))
 }
 
 /** What git does not track inside `scope`, for when there is no status to read it from. */
