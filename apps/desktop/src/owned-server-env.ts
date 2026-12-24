@@ -74,6 +74,16 @@ export function packagedEdition(packageJson: { tastecodeEdition?: unknown }): Bu
 }
 
 /**
+ * Whether this is the team's test build of one commit ("Test builds" in docs/RELEASING.md):
+ * tools/scripts/test-build.js writes that commit into the packaged package.json. Such a build
+ * never looks for updates, because whatever a feed offers is not the commit under test. Any
+ * value counts, so a damaged one cannot turn the updater on.
+ */
+export function packagedTestBuild(packageJson: { tastecodeTestBuild?: unknown }): boolean {
+  return packageJson.tastecodeTestBuild !== undefined
+}
+
+/**
  * Hands the build's edition to the server. Applied after the inherited
  * environment, unlike the feedback endpoint, so a variable set on the machine
  * cannot widen a release build. An unpackaged run passes nothing and keeps

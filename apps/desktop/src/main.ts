@@ -115,6 +115,7 @@ import {
   editionArgument,
   ownedServerEnvironment,
   packagedEdition,
+  packagedTestBuild,
   withDefaultSkills,
   withEdition,
   withFeedbackDetails,
@@ -843,14 +844,16 @@ if (!ownsSingleInstance) {
  * Node-mode child remains available as a field fallback.
  */
 /** The packaged package.json inside app.asar; unreadable means a release build. */
-function readPackagedEdition(): BuildEdition {
+function readPackagedManifest(): { tastecodeEdition?: unknown; tastecodeTestBuild?: unknown } {
   try {
-    return packagedEdition(
-      JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')),
-    )
+    return JSON.parse(readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'))
   } catch {
-    return 'release'
+    return {}
   }
+}
+
+function readPackagedEdition(): BuildEdition {
+  return packagedEdition(readPackagedManifest())
 }
 
 function startOwnedServer(): boolean {
@@ -2277,7 +2280,11 @@ if (ownsSingleInstance) {
           log: (text) => void diagnostics?.record('updater', text),
         }),
       currentVersion: app.getVersion(),
-      enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),
+      enabled:
+        app.isPackaged &&
+        !devServer &&
+        !packagedTestBuild(readPackagedManifest()) &&
+        ['darwin', 'win32'].includes(process.platform),
       installOnQuit: (info) => installsUpdateOnQuit(packagedEdition, info),
       systemHoldsReadyUpdate: process.platform === 'darwin',
       failedInstall: installAttempt.failedVersion,
