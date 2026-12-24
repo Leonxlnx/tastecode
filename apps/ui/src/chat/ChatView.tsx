@@ -73,7 +73,7 @@ import {
 } from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
-import { inOrder, QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
+import { QueueRowActs, useQueue, useWaiting, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { CONTINUE } from './resume'
 import { chatFolder } from './folder'
@@ -94,7 +94,6 @@ import {
   useChatsKnown,
   useFindAsk,
   useSummary,
-  wordsOf,
 } from './store'
 import '../styles/chat.css'
 import '../styles/features/strip.css'
@@ -727,13 +726,7 @@ export function ChatView({
   // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
   // the chat box shows them; each of the card's rows has Edit and Remove (QueueRowActs).
   const queue = useQueue(id)
-  const queued = inOrder(
-    data.items.filter((item) => item.kind === 'user' && item.queued),
-    queue,
-  )
-  const held = waitsForYou(working, queue)
-  /** A Continue that waits: a second press sends no second one. */
-  const goesOn = queued.find((item) => item.kind === 'user' && wordsOf(item) === CONTINUE)?.id
+  const { queued, held, goesOn } = useWaiting(data.items, queue, working)
   const points = useCheckpoints(id, working, data.items[0]?.id)
   const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
@@ -1169,7 +1162,7 @@ export function ChatView({
   }
 
   const say = (text: string, passedOn?: true) => {
-    // One that a Stop holds, or that waited over a restart, goes now.
+    // One waits already, so no second is sent. Held by a Stop, or over a restart, it goes now.
     if (text === CONTINUE && goesOn !== undefined) return void (held && sendQueuedNow(id, goesOn))
     if (info) sendMessage(id, [{ text, ...(passedOn ? { passedOn } : {}) }], info.setup)
   }

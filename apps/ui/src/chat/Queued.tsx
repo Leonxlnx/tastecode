@@ -30,6 +30,7 @@ import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { Act } from './items'
 import { pictureOf } from './Lightbox'
+import { CONTINUE } from './resume'
 import type { Row } from './rows'
 import '../styles/features/chatflow.css'
 
@@ -137,6 +138,20 @@ export function queuedLast(rows: Row[], queue: Queue): Row[] {
     of a queue it sends, no turn runs, yet nothing waits for you. Where it does not say: none
     goes while no turn runs. */
 export const waitsForYou = (working: boolean, queue: Queue) => queue.held ?? !working
+
+/**
+ * What the chat view needs of a chat's waiting messages: them in the order they'll go, whether
+ * they wait for you, and the Continue among them. A hook, so the rows that take a part of it are
+ * not drawn again with every piece that streams (ChatView.rows.test.tsx).
+ */
+export function useWaiting(items: ChatItem[], queue: Queue, working: boolean) {
+  const waits = items.filter((item): item is Said => item.kind === 'user' && item.queued === true)
+  return {
+    queued: inOrder(waits, queue),
+    held: waitsForYou(working, queue),
+    goesOn: waits.find((item) => wordsOf(item) === CONTINUE)?.id,
+  }
+}
 
 /** What a waiting message's note says: the designer's while the turn runs; after a Stop,
     that it waits for you. */
