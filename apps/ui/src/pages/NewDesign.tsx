@@ -1,4 +1,5 @@
 import {
+  Activity,
   lazy,
   Suspense,
   useCallback,
@@ -1310,14 +1311,17 @@ export function NewDesign() {
                 />
               )}
               {tab.page === 'settings' && (
-                <Suspense fallback={null}>
-                  <Settings
-                    onClose={closeSettings}
-                    section={settingsAt.section}
-                    run={settingsAt.run}
-                    onSection={keepSettingsSection}
-                  />
-                </Suspense>
+                // Keep the section and drafts, but stop watches and the Escape handler while away.
+                <Activity mode={on ? 'visible' : 'hidden'}>
+                  <Suspense fallback={null}>
+                    <Settings
+                      onClose={closeSettings}
+                      section={settingsAt.section}
+                      run={settingsAt.run}
+                      onSection={keepSettingsSection}
+                    />
+                  </Suspense>
+                </Activity>
               )}
               {kind?.id === 'browser' && (
                 <section className="yl-pane yl-tabpane" data-on="" aria-label="Browser">

@@ -1264,6 +1264,14 @@ place is ours (`settings/place.ts`).
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
+### Settings tab (2026-12-13)
+
+- `pages/NewDesign.tsx` keeps Settings in a React Activity so a tab switch preserves the
+  selected section and drafts and pauses its listeners while hidden (`pageKinds.tsx`: the
+  Settings kind stays mounted). `Settings.tsx` restores the scroll position when the same
+  section returns, from `settings/place.ts`. `pages/NewDesign.test.tsx` covers switching tabs,
+  Escape and opening a specific section with a shortcut.
+
 ### Chat focus (2026-12-13)
 
 - `pages/NewDesign.tsx` passes the active tab to `chat/ChatView.tsx` and the New chat box.

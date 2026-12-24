@@ -111,7 +111,11 @@ const tab = (label: RegExp) =>
   [...document.querySelectorAll('.yl-mtabs [role="tab"]')].find((one) =>
     label.test(one.textContent ?? ''),
   ) ?? null
-const shown = () => document.getElementById('settings')?.dataset['section'] ?? 'closed'
+/** The section on screen: a Settings tab behind another is kept, hidden. */
+const shown = () => {
+  const settings = document.getElementById('settings')
+  return (settings?.style.display !== 'none' && settings?.dataset['section']) || 'closed'
+}
 
 const start = async () => {
   await act(async () => root.render(<NewDesign />))
