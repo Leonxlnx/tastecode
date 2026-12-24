@@ -953,6 +953,12 @@ export class ProviderHistory {
           if (!repaired.finished) return changed
         }
         if (!proceed()) return changed
+        if (
+          current.loadedRevision === null &&
+          (await this.store.keepEarlierImports(threadId, entries, { words: shownWords, proceed }))
+        )
+          current.loadedRevision = ''
+        if (!proceed()) return changed
         const merged = await this.store.mergeProviderHistoryInSlices(
           threadId,
           current.session.revision,

@@ -2687,6 +2687,80 @@ export class Store {
     })
   }
 
+  /**
+   * Before the first read of a session the chat moved to is merged. What the chat shows of the
+   * session it left still counts as read from a provider after two moves: one by a build up to
+   * 0.5.1, and one that carried the session on as a copy. Only such a copy holds it as well, and
+   * then the read replaces it. Otherwise it becomes the chat's own here, or the read would take
+   * it out: if it came from another provider, or `entries` lack one of its prompts.
+   *
+   * `words` takes off what older builds kept around a prompt. Returns whether this was such a
+   * read. That is noted with it: a merge cut short leaves rows that tell nothing any more.
+   */
+  async keepEarlierImports(
+    threadId: string,
+    entries: readonly ProviderHistoryEntry[],
+    { words, proceed }: { words: (text: string) => string; proceed: () => boolean },
+  ): Promise<boolean> {
+    const unread = this.#db.prepare(
+      'SELECT 1 FROM provider_history WHERE thread_id = ? AND loaded_revision IS NULL',
+    )
+    if (!this.#hasMoved(threadId) || !unread.get(threadId)) return false
+    const keys = new Set<string>()
+    const prompts = new Set<string>()
+    let provider: ProviderId | undefined
+    for (const { key, event } of entries) {
+      keys.add(key)
+      if (event.type === 'thread.started') provider = event.thread.provider
+      const text = promptText(event)
+      if (text !== undefined) prompts.add(text).add(words(text))
+    }
+    const rows = this.#db.prepare(
+      `SELECT seq, key, json_extract(payload, '$.thread.provider') AS provider,
+         CASE WHEN json_extract(payload, '$.item.role') = 'user'
+           THEN json_extract(payload, '$.item.text') END AS prompt
+       FROM (
+         SELECT p.event_seq AS seq, p.event_key AS key,
+           CASE WHEN json_valid(e.payload) THEN e.payload END AS payload
+         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.active = 1 AND p.event_seq > ? ORDER BY p.event_seq)`,
+    )
+    let from: 'copied' | 'other session' | 'other provider' | undefined
+    for (let after = 0, done = false; !done && !this.#closed;) {
+      const until = performance.now() + SLICE_MS
+      done = true
+      for (const row of rows.iterate(threadId, after) as Iterable<EarlierImportRow>) {
+        after = Number(row.seq)
+        if (row.provider !== null && provider && row.provider !== provider) from = 'other provider'
+        else if (row.prompt !== null)
+          from =
+            keys.has(row.key) || prompts.has(row.prompt) || prompts.has(words(row.prompt))
+              ? 'copied'
+              : 'other session'
+        if (from !== undefined && from !== 'copied') break
+        if (performance.now() < until) continue
+        done = false
+        break
+      }
+      if (!done) await nextTurn()
+    }
+    if (this.#closed || !proceed()) return false
+    this.#transaction(() => {
+      // An entry both sessions hold under one name stays the read's to change.
+      if (from !== 'copied')
+        this.#db
+          .prepare(
+            `DELETE FROM provider_history_events WHERE thread_id = ? AND active = 1
+               AND event_key NOT IN (SELECT value FROM json_each(?))`,
+          )
+          .run(threadId, JSON.stringify(from === 'other provider' ? [] : [...keys]))
+      this.#db
+        .prepare("UPDATE provider_history SET loaded_revision = '' WHERE thread_id = ?")
+        .run(threadId)
+    })
+    return true
+  }
+
   /** Reads what a provider saved into the chat, in one transaction. */
   mergeProviderHistory(
     threadId: string,
@@ -6841,6 +6915,19 @@ export class Store {
 }
 
 export type ProviderHistoryEntry = { key: string; event: DomainEvent }
+
+type EarlierImportRow = {
+  seq: SqliteInteger
+  key: string
+  provider: string | null
+  prompt: string | null
+}
+
+/** What the user wrote, of an event that holds a prompt. */
+function promptText(event: DomainEvent): string | undefined {
+  if (event.type !== 'item.started' && event.type !== 'item.completed') return undefined
+  return event.item.role === 'user' ? event.item.text : undefined
+}
 
 /** How long work on a long chat runs before other requests get a turn. */
 const SLICE_MS = 8
