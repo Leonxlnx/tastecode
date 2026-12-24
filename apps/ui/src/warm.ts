@@ -35,6 +35,8 @@ export function warmShaders() {
       make('span', 'yl-dd__label', '', 'Warm'),
       make('kbd', 'yl-dd__key', '', '⌘'),
       make('span', 'yl-dd__avatar', `background-image:url(${logo})`),
+      // ↵ isn't in the system font: its fallback font loads here, not in the first menu showing it.
+      make('kbd', 'yl-dd__key', 'position:absolute;visibility:hidden', '↵'),
     )
     card.append(make('div', 'yl-dd__hl', 'opacity:1;height:28px'), row)
     const tray = make('div', 'yl-dd__tray')

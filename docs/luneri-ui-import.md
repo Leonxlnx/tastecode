@@ -1264,6 +1264,26 @@ place is ours (`settings/place.ts`).
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
   key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
+### `apps/ui/src`: speed pass (perf, 2026-12-18)
+
+Files already counted above. Nothing is drawn differently.
+
+- `chat/ChatView.tsx`: `Stuck` keeps its own start time (`key={pulse}`) and is mounted only while
+  the chat runs (`quietSince` and its effect are gone); the follower sets `away` only when it
+  changes (`awayNow`); the chat box's fork turn is worked out while rendering (`forkLast`), so
+  `onCommand` no longer reads `data.items`. Why: with every streamed batch the chat drew three
+  times and the chat box with about 14 of its children once; now the chat draws once and the box
+  not at all, and an idle chat runs no 5-second timer.
+- `Composer.tsx`: the two lines that read and clear the module variable `sentFrom` moved out of
+  the layout effect into `takeSentFrom()`, the same statements in the same order. Why: a module
+  variable reassigned inside the effect made the React Compiler skip the whole component (since
+  #2775); typing rendered 25% more.
+- `panel/QuickOpen.tsx`: `shownKey` moved above the ResizeObserver effect; with nothing typed,
+  only the paths no deeper than the 50th shallowest are sorted (`shallowest()`). Why: with the
+  hook between them the compiler cached nothing from the query to `shownKey`, so each arrow key
+  sorted every file again (35-49 ms at 20,000 files, now about 3 ms); the shorter sort gives the
+  same list. Its test is in `panel/QuickOpen.test.ts` (ours).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

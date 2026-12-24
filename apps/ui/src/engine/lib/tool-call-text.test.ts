@@ -50,6 +50,21 @@ describe('tool call text', () => {
     })
   })
 
+  it('finds where the arguments end past the quotes, backslashes and brackets in their strings', () => {
+    const args = { command: 'echo "}]" \\', path: 'C:\\dir\\', pattern: '\\\\"[{' }
+    expect(parseToolCall(`Bash\n${JSON.stringify(args)}\n}] done`)).toEqual({
+      name: 'Bash',
+      args,
+      output: '}] done',
+    })
+    // A string that never closes is not arguments: all of it reads as output.
+    expect(parseToolCall('Bash\n{"command":"echo \\"}\nout')).toEqual({
+      name: 'Bash',
+      args: undefined,
+      output: '{"command":"echo \\"}\nout',
+    })
+  })
+
   it('unwraps JSON output into its text', () => {
     expect(parseToolCall('mcp.tool\n{"q":1}\n[{"type":"text","text":"hello"}]').output).toBe(
       'hello',
