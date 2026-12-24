@@ -93,6 +93,7 @@ import {
   type SearchableEntry,
 } from './event-rows.js'
 import { MOVED_CHATS, REPLACED_IMPORT_KEY, UNSEARCHED_MOVES_SETTING } from './moved-imports.js'
+import { LOOKED_THROUGH_IMPORTS_SETTING } from './replaced-imports.js'
 import { DatabaseSync, type SQLInputValue, type StatementSync } from './sqlite.js'
 import { RunGroupTable } from './run-groups.js'
 import { SEEN_CHANGES_TABLE, SeenChangeTable } from './seen-changes.js'
@@ -2906,9 +2907,10 @@ export class Store {
    * a client that has the chat gets it with the new steps. Everything else such a client
    * cannot learn from new rows alone is noted as a rewrite, and it reads the chat again.
    *
-   * A row goes only for a newer one of its entry. What the provider no longer has is hidden and
-   * stays stored: its file can have been cut short, or be one of two, and nothing in it tells.
-   * Once a read has it again, it is shown in its old place, also in a chat restored since.
+   * A row goes only for a newer one of its entry, also when that has another name now. What the
+   * provider no longer has is hidden and stays stored: its file can have been cut short, or be
+   * one of two, and nothing in it tells. Once a read has it again, it is shown in its old place,
+   * also in a chat restored since.
    */
   *#mergeSteps(
     threadId: string,
@@ -2943,6 +2945,19 @@ export class Store {
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
     const samePayload = this.#db.prepare('SELECT 1 FROM events WHERE seq = ? AND payload = ?')
+    const storedNames = this.#db.prepare(
+      `SELECT json_extract(payload, '$.item.id') AS item,
+         COALESCE(json_extract(payload, '$.item.turnId'), json_extract(payload, '$.turn.id'),
+           json_extract(payload, '$.turnId')) AS turn
+       FROM events WHERE seq = ? AND json_valid(payload)`,
+    )
+    /** Whether a row holds its entry under names of before, which its place in the log goes by. */
+    const namedOtherwise = (seq: number, event: DomainEvent) => {
+      const names = sqliteRow<{ item: string | null; turn: string | null }>(storedNames, seq)
+      const item =
+        event.type === 'item.completed' || event.type === 'item.started' ? event.item.id : null
+      return names?.item !== item || names.turn !== (orderedTurnId(event) ?? null)
+    }
     const touched = () => {
       merge.changed = true
       this.#searchRevision += 1
@@ -2967,6 +2982,7 @@ export class Store {
       rewrote(end)
     }
 
+    yield* this.#followNewNames(threadId, current, entries)
     const kept = new Set(entries.map(({ key }) => key))
     const gone = [...current].flatMap(([key, seqs]) => (kept.has(key) ? [] : seqs))
     for (const key of current.keys()) if (!kept.has(key)) current.delete(key)
@@ -3044,7 +3060,8 @@ export class Store {
             ? event.turn.createdAt
             : turnAt
       touched()
-      if (seqs && !growing && !saysHowTurnStands(event)) {
+      const newName = seq !== undefined && namedOtherwise(seq, event)
+      if (seqs && !growing && !newName && !saysHowTurnStands(event)) {
         rewrote(seqs[0]!)
         // A database can hold two current rows for one key; the last one stays.
         this.#deleteImportedEvents(threadId, seqs.slice(0, -1))
@@ -3054,13 +3071,13 @@ export class Store {
       // Clients had no end of a turn that runs elsewhere, and take a newer change, plan or
       // running total over an older one. Anything else they would show twice.
       const known = event.type === 'turn.completed' && event.turnId !== merge.openTurn
-      if (seqs && (known || !saysHowTurnStands(event))) rewrote(seqs[0]!)
+      if (seqs && (known || newName || !saysHowTurnStands(event))) rewrote(seqs[0]!)
       // A turn found later than newer ones is shown before them.
       if (!seqs && turnAt < newestTurn) rewrote(1)
       const next = this.#appendEventPayload(threadId, event, at, payload, true)
       link.run(threadId, key, next)
       if (seqs) this.#deleteImportedEvents(threadId, seqs)
-      else grew = turn
+      if (!seqs || newName) grew = turn
       current.set(key, [next])
     }
 
@@ -3096,6 +3113,70 @@ export class Store {
       .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
       .run(revision, threadId)
     if (merge.changed) this.#rebuildLastSaid(threadId)
+  }
+
+  /**
+   * Links the rows of entries that this read names otherwise to their new names: a newer reader
+   * can tell the turns of a session apart where an older one took it for one, and Codex names a
+   * turn that just began after its place. Hidden as gone, the whole chat would be stored twice
+   * for good, and one restored since would lose what it shows.
+   */
+  *#followNewNames(
+    threadId: string,
+    current: Map<string, number[]>,
+    entries: readonly ProviderHistoryEntry[],
+  ): Generator<void, void> {
+    const names = new Set(entries.map(({ key }) => key))
+    const gone = [...current].filter(([key]) => !names.has(key))
+    if (gone.length === 0) return
+    /** New names by what they hold, in the order of the session. */
+    const added = new Map<string, string[]>()
+    let turnAt = this.thread(threadId)?.createdAt ?? 0
+    for (const { key, event } of entries) {
+      yield
+      if (event.type === 'turn.started') turnAt = event.turn.createdAt
+      const held = current.has(key) ? undefined : heldContent(event, turnAt)
+      if (held === undefined) continue
+      const same = added.get(held)
+      if (same) same.push(key)
+      else added.set(held, [key])
+    }
+    const read = this.#db.prepare('SELECT at, payload FROM events WHERE seq = ?')
+    const rename = this.#db.prepare(
+      'UPDATE provider_history_events SET event_key = ? WHERE thread_id = ? AND event_seq = ?',
+    )
+    const newNames = new Map<string, string>()
+    for (const [key, seqs] of added.size > 0 ? gone : []) {
+      yield
+      const row = sqliteRow<{ at: SqliteInteger; payload: string }>(read, seqs.at(-1)!)
+      const event = row && parseDomainEvent(row.payload, `imported history for thread ${threadId}`)
+      const held = event && heldContent(event, Number(row.at))
+      const name = held && added.get(held)?.shift()
+      if (!name) continue
+      for (const seq of seqs) rename.run(name, threadId, seq)
+      current.delete(key)
+      current.set(name, seqs)
+      newNames.set(key, name)
+    }
+    // Older versions go along, or the clean-up would no longer see that they were replaced.
+    const older = this.#db.prepare(
+      `SELECT event_key, event_seq FROM provider_history_events
+       WHERE thread_id = ? AND active = 0 AND event_seq > ? ORDER BY event_seq LIMIT 1000`,
+    )
+    for (let after = 0; newNames.size > 0;) {
+      const rows = sqliteRows<{ event_key: string; event_seq: SqliteInteger }>(
+        older,
+        threadId,
+        after,
+      )
+      for (const row of rows) {
+        after = Number(row.event_seq)
+        const name = newNames.get(row.event_key)
+        if (name !== undefined) rename.run(name, threadId, after)
+      }
+      if (rows.length < 1000) break
+      yield
+    }
   }
 
   /** Takes imported rows out of the chat and out of everything built from them. */
@@ -3191,7 +3272,7 @@ export class Store {
   }
 
   /**
-   * Gives chats back the turns that moving them to another provider hid (moved-imports.ts):
+   * Gives chats back the turns that moving them to another session hid (moved-imports.ts):
    * all of them one after the other, or only `threadId`, for whoever is about to read or change
    * its rows. Costs nothing for a chat that was searched, or never moved.
    */
@@ -7118,6 +7199,8 @@ export class Store {
 
     this.#db.exec('BEGIN IMMEDIATE')
     try {
+      // Newer versions of hidden rows come back in their old places, where nobody looks again.
+      this.#db.prepare('DELETE FROM app_settings WHERE key = ?').run(LOOKED_THROUGH_IMPORTS_SETTING)
       this.#deleteReplaySnapshot.run(threadId)
       this.#forgetReplaySnapshot(threadId)
       const insertEvent = this.#db.prepare(
@@ -7228,6 +7311,27 @@ export type ProviderHistoryEntry = { key: string; event: DomainEvent }
 type EarlierImportRow = {
   provider: string | null
   prompt: string | null
+}
+
+/**
+ * What an imported entry holds, without the names its reader gave it; nothing where that does
+ * not tell it from others. A turn is known by its beginning, `turnAt`.
+ */
+function heldContent(event: DomainEvent, turnAt: number): string | undefined {
+  let held: unknown[]
+  if (event.type === 'item.completed' || event.type === 'item.started') {
+    const { type, role, text, command, path, createdAt } = event.item
+    held = [type, role, text, command, path, createdAt]
+  } else if (event.type === 'usage.updated') held = [event]
+  else if (
+    event.type === 'turn.started' ||
+    event.type === 'turn.completed' ||
+    event.type === 'diff.updated' ||
+    event.type === 'plan.updated'
+  )
+    held = [event.type, turnAt]
+  else return undefined
+  return createHash('sha256').update(JSON.stringify(held)).digest('base64')
 }
 
 /** What the user wrote, of an event that holds a prompt. */
