@@ -20,7 +20,7 @@ proto['animate'] ??= () => ({
 const svg = SVGElement.prototype as unknown as Record<string, unknown>
 svg['animate'] ??= proto['animate']
 
-const SEVEN = ['Low', 'Medium', 'High', 'XHigh', 'Max', 'Ultra', 'Persistent']
+const SEVEN = ['Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra', 'Persistent']
 
 let root: Root
 let nd: HTMLElement

@@ -69,7 +69,7 @@ describe('the picker’s models', () => {
   })
 
   it('names levels the box knows and any other readably', () => {
-    expect(effortName('xhigh')).toBe('XHigh')
+    expect(effortName('xhigh')).toBe('Extra high')
     expect(effortName('minimal')).toBe('Minimal')
     expect(effortName('extra_high')).toBe('Extra High')
     expect(effortName('')).toBe('Default')

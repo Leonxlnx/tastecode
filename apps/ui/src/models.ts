@@ -318,7 +318,7 @@ const EFFORT_NAMES: Record<string, string> = {
   low: 'Low',
   medium: 'Medium',
   high: 'High',
-  xhigh: 'XHigh',
+  xhigh: 'Extra high',
   max: 'Max',
 }
 export function effortName(effort: string) {
