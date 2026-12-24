@@ -363,11 +363,24 @@ const COUNT_FILES = 2000
 /** The counts of files as they were last looked at: a file that is as it was is not read again. */
 const counted = new Map<string, { size: number; mtime: number; lines: number | null }>()
 
-/** A new file's lines; null for a binary one, 0 for one that isn't counted. */
-async function linesIn(path: string, root: string, plain: Set<string>): Promise<number | null> {
+/**
+ * A new file's lines; null for a binary one, 0 for one that isn't counted. `folders`: the ones of
+ * the opened folder `root` already known to be on this computer. In a long list each file is so
+ * looked up once, as only a link needs more.
+ */
+async function linesIn(path: string, root: string, folders: Set<string>): Promise<number | null> {
   try {
-    await onlyHere(path, root, plain)
-    const { size, mtimeMs: mtime } = await stat(path)
+    const folder = dirname(path)
+    if (!folders.has(folder)) {
+      await onlyHere(folder, root)
+      folders.add(folder)
+    }
+    let info = await lstat(path)
+    if (info.isSymbolicLink()) {
+      await onlyHere(path, root)
+      info = await stat(path)
+    }
+    const { size, mtimeMs: mtime } = info
     const known = counted.get(path)
     // Taken out and put back as the newest, so the ones no longer looked at go first.
     counted.delete(path)
@@ -512,7 +525,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
   }
   const files: Change[] = []
   let looked = 0
-  const plain = new Set<string>()
+  const folders = new Set<string>()
   const items = status.split('\0')
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
@@ -540,7 +553,7 @@ async function listChanges(path: string, root: string): Promise<Listed> {
       change.removed = count.removed
       if (count.binary) change.binary = true
     } else if (kind === 'untracked' && looked++ < COUNT_FILES) {
-      const lines = await linesIn(join(root, file), root, plain)
+      const lines = await linesIn(join(root, file), root, folders)
       if (lines === null) change.binary = true
       else change.added = lines
     }
