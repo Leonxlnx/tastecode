@@ -696,7 +696,7 @@ function PrStatus({
     <div className="f-commit-status" aria-label="Pull request status">
       {checks && (
         <>
-          <span className="yl-pr__check" data-high={checks.state === 'failing' || undefined}>
+          <span className="yl-pr__check" data-checks={checks.state}>
             {checks.state === 'failing' ? (
               <FailedIcon />
             ) : checks.state === 'pending' ? (

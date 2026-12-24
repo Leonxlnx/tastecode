@@ -29,7 +29,13 @@ vi.mock('../host', async (original) => ({
 // The chat box, the error row, hints and the running mark aren't what's measured (and need
 // a browser's popovers and workers).
 vi.mock('../Composer', () => ({ Composer: () => null }))
-vi.mock('../Tip', () => ({ Tip: () => null }))
+vi.mock('../Tip', () => ({
+  Tip: ({ label }: { label: string }) => {
+    // Of the hints only the head's count of changes: this chat has no branch beside it.
+    if (label === 'Changes') count('changes')
+    return null
+  },
+}))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
 vi.mock('./Markdown', () => ({
@@ -321,6 +327,30 @@ describe('the chat column while an answer streams', () => {
     } finally {
       if (was) Object.defineProperty(HTMLElement.prototype, 'offsetTop', was)
     }
+  })
+  it('counts the changes in the head again when a turn’s real ones come after its end', async () => {
+    const ended = (n: number, added: number, removed: number) => ({
+      item: { ...turn(n).at(-1)!, files: [{ path: `src/${n}.ts`, added, removed }] },
+    })
+    const event = (...events: unknown[]) => tell({ type: 'chat.events', chat: 'c1', events })
+    const chip = () => document.querySelector('[aria-label^="Changes: "]')
+    expect(chip()).toBeNull()
+    // By its steps, a file written whole reads as a new one.
+    await event(ended(2, 200, 0))
+    expect(chip()?.getAttribute('aria-label')).toBe('Changes: 1 file')
+    expect(chip()?.textContent).toContain('+200')
+    // The checkpoint's say: the same row, no row more.
+    await event(ended(2, 3, 4))
+    expect(chip()?.textContent).toContain('+3')
+    expect(chip()?.textContent).not.toContain('+200')
+    // Those of an earlier turn, with another one over since: the chat's own list says so.
+    await event(ended(1, 50, 0), { info: { files: [{ path: 'src/1.ts', added: 50, removed: 0 }] } })
+    expect(chip()?.getAttribute('aria-label')).toBe('Changes: 2 files')
+    expect(chip()?.textContent).toContain('+53')
+    // An answer that streams on is no reason to count again.
+    drawn.clear()
+    await event({ add: 'x3', text: ' and' })
+    expect([...drawn.keys()]).toEqual(['md:30'])
   })
   it('draws a row again when what it shows changed', async () => {
     drawn.clear()
