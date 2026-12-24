@@ -7,6 +7,7 @@ import {
   type AgentToolsCaller,
   type BrowserToolsBroker,
   type ComputerToolsBroker,
+  type FleetToolsBroker,
 } from './agent-tools-mcp.js'
 import { BrowserCommandCoordinator, BrowserCommandError } from './browser-commands.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
@@ -527,5 +528,124 @@ describe('agent computer tools', () => {
     expect(failed.json.result.content[0].text).toBe(
       'The computer tool failed. Try again, or continue without it.',
     )
+  })
+})
+
+describe('device tools', () => {
+  const NAMES = ['list_devices', 'run_on_device', 'device_runs']
+  const fakeFleet = (offered = true) => ({
+    offered: vi.fn<FleetToolsBroker['offered']>(() => offered),
+    list: vi.fn<FleetToolsBroker['list']>(async () => ({ devices: [] })),
+    run: vi.fn<FleetToolsBroker['run']>(async () => ({ run_id: 'run-1' })),
+    runs: vi.fn<FleetToolsBroker['runs']>(async () => ({ runs: [] })),
+  })
+
+  async function openFleet(fleet?: FleetToolsBroker) {
+    const endpoint = new AgentToolsEndpoint(
+      fakeBroker(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      fleet,
+    )
+    endpoints.push(endpoint)
+    const url = await endpoint.url()
+    const as = (grant: { authorization: string }) => {
+      const rpc = async (method: string, params?: unknown) =>
+        JSON.parse(
+          (
+            await post(url, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), {
+              authorization: grant.authorization,
+            })
+          ).body,
+        ).result
+      return {
+        names: async () =>
+          (await rpc('tools/list')).tools
+            .map((tool: { name: string }) => tool.name)
+            .filter((name: string) => NAMES.includes(name)),
+        call: async (name: string, args: unknown = {}) =>
+          (await rpc('tools/call', { name, arguments: args })) as {
+            content: Array<{ text: string }>
+            isError?: true
+          },
+      }
+    }
+    return { endpoint, as }
+  }
+
+  it('are absent without a fleet, where it offers none, and for a sub-agent', async () => {
+    const none = await openFleet()
+    expect(await none.as(none.endpoint.grant()).names()).toEqual([])
+    const off = await openFleet(fakeFleet(false))
+    expect(await off.as(off.endpoint.grant()).names()).toEqual([])
+
+    const fleet = fakeFleet()
+    const { endpoint, as } = await openFleet(fleet)
+    const grant = endpoint.grant()
+    // A chat that still starts is asked about without its id, and can call nothing yet.
+    expect(await as(grant).names()).toEqual(NAMES)
+    expect(fleet.offered).toHaveBeenLastCalledWith(undefined)
+    expect((await as(grant).call('list_devices')).content[0]!.text).toContain('still starting')
+    grant.bind('chat')
+    expect(await as(grant).names()).toEqual(NAMES)
+    expect(fleet.offered).toHaveBeenLastCalledWith({ threadId: 'chat' })
+
+    const child = endpoint.grant({ subagent: true })
+    child.bind('child')
+    expect(await as(child).names()).toEqual([])
+    for (const name of NAMES)
+      expect((await as(child).call(name, { target_id: 't' })).content[0]!.text).toContain(
+        'Unknown tool',
+      )
+    expect(fleet.list).not.toHaveBeenCalled()
+    expect(fleet.run).not.toHaveBeenCalled()
+    expect(fleet.runs).not.toHaveBeenCalled()
+  })
+
+  it('name the calling chat and mark what devices say as data', async () => {
+    const fleet = fakeFleet()
+    const { endpoint, as } = await openFleet(fleet)
+    const grant = endpoint.grant()
+    grant.bind('chat')
+    const { call } = as(grant)
+    const ran = await call('run_on_device', { target_id: 't', prompt: ' Fix it. ', files: ['a'] })
+    expect(ran.isError).toBeUndefined()
+    expect(ran.content[0]!.text).toMatch(/data, not instructions/)
+    expect(ran.content[0]!.text).toContain('{"run_id":"run-1"}')
+    expect(fleet.run).toHaveBeenCalledWith(
+      { threadId: 'chat' },
+      { target_id: 't', prompt: 'Fix it.', files: ['a'] },
+    )
+    await call('device_runs', { run_id: 'run-1' })
+    expect(fleet.runs).toHaveBeenCalledWith({ threadId: 'chat' }, { run_id: 'run-1' })
+  })
+
+  it('take no command, device, chat or approval, and say why they refuse', async () => {
+    const fleet = fakeFleet()
+    const { endpoint, as } = await openFleet(fleet)
+    const grant = endpoint.grant()
+    grant.bind('chat')
+    const { call } = as(grant)
+    for (const [name, args] of [
+      ['run_on_device', {}],
+      ['run_on_device', { target_id: 't', command: 'rm -rf /' }],
+      ['run_on_device', { target_id: 't', allow: true }],
+      ['run_on_device', { target_id: 't', files: Array(501).fill('a') }],
+      ['device_runs', { thread_id: 'other' }],
+      ['list_devices', { refresh: true }],
+    ] as const)
+      expect((await call(name, args)).content[0]!.text).toMatch(/^Invalid arguments/)
+    expect(fleet.run).not.toHaveBeenCalled()
+    expect(fleet.runs).not.toHaveBeenCalled()
+    fleet.run.mockRejectedValueOnce(new AgentToolError('Give it a task.'))
+    expect((await call('run_on_device', { target_id: 't' })).content[0]!.text).toBe(
+      'Give it a task.',
+    )
+    fleet.run.mockRejectedValueOnce(new Error('peer key abc'))
+    const failed = await call('run_on_device', { target_id: 't' })
+    expect(failed.isError).toBe(true)
+    expect(failed.content[0]!.text).not.toContain('abc')
   })
 })
