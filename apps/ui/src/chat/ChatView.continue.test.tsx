@@ -117,9 +117,29 @@ describe('Continue after the app closed', () => {
     // The server has it, before the older message, and starts the agent: that can take long.
     await tell({ type: 'chat.events', chat: 'c1', events: [{ item: asked('go', CONTINUE, true) }] })
     await queue(['go', 'q1'], false)
-    await state('idle')
+    expect(waiting()).toEqual([CONTINUE, 'and the tests'])
+    // It takes it out of its list before the agent has it.
+    await queue(['q1'], false)
     expect(waiting()).toEqual([CONTINUE, 'and the tests'])
     expect(carryOn()).toBeUndefined()
+  })
+
+  it('comes back when the agent did not take it, and a press sends the one that waits', async () => {
+    await press()
+    await state('running')
+    await tell({ type: 'chat.events', chat: 'c1', events: [{ item: asked('go', CONTINUE, true) }] })
+    await queue(['go', 'q1'], false)
+    await queue(['q1'], false)
+    // The server put it back, and the engine says that it waits (engine/chat/queue.ts).
+    await queue(['go', 'q1'], true)
+    await state('idle')
+    expect(waiting()).toEqual([CONTINUE, 'and the tests'])
+    expect(page.querySelector('.yl-queue__note')?.textContent).toBe(
+      '2 messages wait until you send again',
+    )
+    await press()
+    expect(sent('chat.send')).toHaveLength(1)
+    expect(sent('chat.queued')).toEqual([{ type: 'chat.queued', chat: 'c1', item: 'go' }])
   })
 
   it('is not sent twice when a Stop holds the first: that one goes now', async () => {

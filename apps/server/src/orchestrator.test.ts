@@ -6864,6 +6864,26 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('count as a turn that starts while the agent has one sent ahead, and wait again if it refuses it', async () => {
+      const { orchestrator, thread, session } = await stoppedWithQueue()
+      const waiting = () => orchestrator.queue(thread.id).items.map((item) => item.text)
+      session.release = () => {}
+      await orchestrator.submitTurn(thread.id, 'Continue.', [], {}, 'go', 'desktop', true)
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'Continue.']))
+      // It is in no list any more. A client that asks is told that a turn comes.
+      expect(waiting()).toEqual(['sent by accident'])
+      expect(orchestrator.isTurnRunning(thread.id)).toBe(true)
+
+      session.sendError = new Error('refused')
+      session.release?.()
+      await vi.waitFor(() => expect(waiting()).toEqual(['Continue.', 'sent by accident']))
+      await vi.waitFor(() => expect(orchestrator.isTurnRunning(thread.id)).toBe(false))
+      // No Stop holds them, yet the server does not send it again by itself.
+      expect(orchestrator.queue(thread.id).held).toBe(false)
+      expect(session.sent).toEqual(['running', 'Continue.'])
+      await orchestrator.disposeAll()
+    })
+
     describe('tell clients whether they are held', () => {
       it('held after the Stop, and no longer once the user sends again', async () => {
         const { orchestrator, thread, session, queueHelds } = await stoppedWithQueue()

@@ -35,6 +35,14 @@ describe('a theme’s sheet', () => {
     expect(css).toMatch(/:not\(\[data-material\]\) body \{\n {2}background: #/)
   })
 
+  it('sets the ink of a selection once, not on every element', () => {
+    const css = themeCss([paintOf(theme(), 'dark'), paintOf(theme({ look: 'light' }), 'light')])
+    expect(css.match(/\S*[ ]?::selection/g)).toEqual([
+      ":root[data-theme='dark']::selection",
+      ":root[data-theme='light']::selection",
+    ])
+  })
+
   it('leaves the prompt bar its shape when corners change', () => {
     const css = themeCss([paintOf(theme({ corners: 0.5 }), 'dark')])
     expect(css).toMatch(/\.nd\.nd\.nd \{\n {2}--yl-r-control: 4px;\n {2}--yl-r-panel: 9px;/)

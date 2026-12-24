@@ -308,7 +308,8 @@ function sideCss({ look, colours, fonts, corners, grain }: ThemePaint): string {
       ...tokens(PROMPT, colours),
       ...(fonts.interface ? [] : ['--font-ui: var(--font-system)']),
     ]),
-    block(`:root[data-theme='${look}'] ::selection`, [
+    // On the root alone: everything takes it over, and no element is asked for it one by one.
+    block(`:root[data-theme='${look}']::selection`, [
       `background-color: ${hex(parseColour(colours.selection)!)}`,
     ]),
   ]

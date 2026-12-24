@@ -202,6 +202,26 @@ describe('the gallery', () => {
     act(() => before.closeEditor())
   })
 
+  it('keeps a theme chosen while a new one was on its way back, when that one is discarded', async () => {
+    const before = await open([{ ...night, name: 'Harbour' }])
+    await act(async () => before.makeOwnTheme((await before.themeById('harbour'))!))
+    window.dispatchEvent(new Event('pagehide'))
+    act(() => root.unmount())
+    root = createRoot(page)
+    line.host!.quiet = true
+    const app = await open()
+    void app.resumeEditor()
+    await press(tile('Pixel'))
+    await act(() => vi.waitFor(() => expect(app.themesView().selection.dark).toBe('pixel')))
+    line.host!.quiet = false
+    await act(async () => line.host!.tell())
+    expect(app.editorView()).toMatchObject({ id: 'my-harbour', fresh: true })
+    await act(() => app.discardEditor())
+    expect(app.themesView().selection).toMatchObject({ dark: 'pixel', light: 'pixel' })
+    expect(names()).not.toContain('My Harbour')
+    act(() => before.closeEditor())
+  })
+
   it('marks the look that is on the page while a theme is edited, and the choice again after it', async () => {
     const app = await open()
     await press(tile('Pixel'))
