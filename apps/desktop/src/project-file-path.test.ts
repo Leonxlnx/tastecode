@@ -61,7 +61,9 @@ describe('projectFilePath', () => {
 
         for (const file of [path.join(root, 'away.ts'), path.join(root, 'away', 'a.ts')])
           await expect(projectFilePath(file, root)).rejects.toThrow('Network file paths')
-        expect(realpath).not.toHaveBeenCalled()
+        // The opened folder itself is the user's, and may be looked up.
+        const looked = vi.mocked(realpath).mock.calls.map(([asked]) => asked)
+        expect(looked.filter((asked) => asked !== root)).toEqual([])
 
         const real = await realpath(path.join(root, 'src', 'a.ts'))
         await expect(projectFilePath(path.join(root, 'local', 'a.ts'), root)).resolves.toBe(real)
