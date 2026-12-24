@@ -34,6 +34,10 @@ export type OwnedSpawnOptions = SpawnOptions & {
 /**
  * Native executable spawn with a private process group on POSIX. A bare `command` is looked
  * up on PATH here and started by its full path, never from `cwd` (locate.ts).
+ *
+ * On Windows it gets a console without a window, which everything it starts shares, unless
+ * the caller says `windowsHide: false`. It is never detached there: a detached program has no
+ * console, so each console program it starts would open a black window of its own.
  */
 export function spawnOwned(
   command: string,
@@ -53,7 +57,11 @@ export function spawnOwned(
   const { keepGroupAfterExit, runsPastExit, ...spawnOptions } = options
   const cwd = typeof spawnOptions.cwd === 'string' ? spawnOptions.cwd : undefined
   const program = programFile(command, spawnOptions.env, cwd)
-  const child = spawn(program, args, { ...spawnOptions, detached: process.platform !== 'win32' })
+  const child = spawn(program, args, {
+    windowsHide: true,
+    ...spawnOptions,
+    detached: process.platform !== 'win32',
+  })
   if (child.pid && !runsPastExit) ownUntilExit(child)
   if (process.platform !== 'win32' && child.pid) {
     const group = child.pid

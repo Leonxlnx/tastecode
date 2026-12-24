@@ -4,6 +4,7 @@ import {
   editionFromArguments,
   ownedServerEnvironment,
   packagedEdition,
+  packagedTestBuild,
   withDefaultSkills,
   withEdition,
   withFeedbackDetails,
@@ -106,6 +107,13 @@ describe('build edition', () => {
     expect(packagedEdition({})).toBe('release')
     expect(packagedEdition({ tastecodeEdition: 'nightly' })).toBe('release')
     expect(packagedEdition({ tastecodeEdition: true })).toBe('release')
+  })
+
+  it('knows a test build by its commit and takes no other build for one', () => {
+    expect(packagedTestBuild({ tastecodeTestBuild: 'a'.repeat(40) })).toBe(true)
+    expect(packagedTestBuild({ tastecodeTestBuild: '' })).toBe(true)
+    const release = { tastecodeEdition: 'dev', version: '0.6.0' }
+    expect(packagedTestBuild(release)).toBe(false)
   })
 
   it('overrides an inherited edition and leaves an unpackaged run alone', () => {
