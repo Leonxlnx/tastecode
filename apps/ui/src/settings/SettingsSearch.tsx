@@ -88,7 +88,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   ],
   schedules: [
     { label: 'Schedules', words: 'scheduled automatic timer repeat daily cron' },
-    { label: 'New schedule', words: 'chat start by itself time later' },
+    { label: 'New schedule', words: 'chat start by itself time later steps workflow webhook' },
   ],
   browser: [
     { label: 'Extensions', words: 'add-ons chrome unpacked' },

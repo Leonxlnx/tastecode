@@ -10,6 +10,8 @@ const fake = vi.hoisted(() => ({
   saved: [] as unknown[],
   shownAll: 0,
   reads: 0,
+  asked: [] as unknown[],
+  copied: [] as string[],
   /** Keys the picker lists and that can run now. */
   runnable: new Set<string>(['codex:gpt-5.5']),
 }))
@@ -23,8 +25,14 @@ vi.mock('../features/schedules/schedules', async (real) => {
     saveSchedule: (draft: unknown) => fake.saved.push(draft),
     showAllSchedules: () => (fake.shownAll += 1),
     readSchedules: () => (fake.reads += 1),
+    continueRun: (id: string) => fake.asked.push(['continue', id]),
+    endRun: (id: string) => fake.asked.push(['end', id]),
+    askWebhook: (id: string, renew = false) => fake.asked.push(['webhook', id, renew]),
   }
 })
+vi.mock('../clipboard', () => ({
+  copyText: async (words: string) => void fake.copied.push(words),
+}))
 
 vi.mock('../agents', () => ({
   useNow: () => 0,
@@ -116,6 +124,8 @@ beforeEach(() => {
     saved: [],
     shownAll: 0,
     reads: 0,
+    asked: [],
+    copied: [],
     runnable: new Set(['codex:gpt-5.5']),
   })
   el = document.createElement('div')
@@ -255,5 +265,104 @@ describe('Settings › Schedules', () => {
     expect(text()).not.toContain('Nightly')
     await act(async () => button('Show all').click())
     expect(fake.shownAll).toBe(1)
+  })
+
+  const submit = () =>
+    act(async () =>
+      el
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+  const typeInto = async (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!
+    await act(async () => {
+      set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('adds, changes and removes the steps of a run', async () => {
+    fake.schedules = state([
+      schedule({
+        steps: [
+          { name: 'Fix', prompt: 'Fix it.', agent: 'cursor', model: 'sonnet-4' },
+          { name: 'Ship', prompt: 'Push it.', ask: true },
+        ],
+      }),
+    ])
+    await draw()
+    expect(text()).toContain('Then Fix, Ship (asks first)')
+    await act(async () => button('Edit').click())
+    const step = (number: number) =>
+      el.querySelector<HTMLElement>(`[role="group"][aria-label="Step ${number}"]`)!
+    expect(step(2).textContent).toContain('New chat on sonnet-4 · Cursor')
+    expect(step(3).textContent).toContain('Same chat')
+    expect(step(3).querySelector<HTMLInputElement>('[type="checkbox"]')!.checked).toBe(true)
+
+    await act(async () => button('New step').click())
+    // A step without words can't be saved.
+    expect(button('Save').hasAttribute('disabled')).toBe(true)
+    await typeInto(step(4).querySelector('input')!, 'Tell')
+    await typeInto(step(4).querySelector('textarea')!, 'Write it up.')
+    expect(button('Save').hasAttribute('disabled')).toBe(false)
+    await act(async () =>
+      [...step(3).querySelectorAll('button')].find((one) => one.textContent === 'Remove')!.click(),
+    )
+    await submit()
+    expect((fake.saved as ScheduleDraft[])[0]?.steps).toEqual([
+      { name: 'Fix', prompt: 'Fix it.', agent: 'cursor', model: 'sonnet-4' },
+      { name: 'Tell', prompt: 'Write it up.' },
+    ])
+  })
+
+  it('says where a run stands, and takes it on or ends it', async () => {
+    const progress = { step: 3, of: 3, chat: 't1' }
+    fake.schedules = state([schedule({ progress: { ...progress, state: 'asking' } })])
+    await draw()
+    expect(text()).toContain('Needs you')
+    expect(text()).toContain('Waits for you before step 3 of 3')
+    await act(async () => button('Go on').click())
+    fake.schedules = state([
+      schedule({ progress: { ...progress, state: 'stopped', detail: 'step 3 of 3 failed: no' } }),
+    ])
+    await draw()
+    expect(text()).toContain('step 3 of 3 failed: no')
+    await act(async () => button('Try again').click())
+    await act(async () => button('End run').click())
+    expect(fake.asked).toEqual([
+      ['continue', 's1'],
+      ['continue', 's1'],
+      ['end', 's1'],
+    ])
+    fake.schedules = state([schedule({ progress: { ...progress, state: 'running' } })])
+    await draw()
+    expect(text()).toContain('Working on step 3 of 3')
+    expect(button('Go on')).toBeUndefined()
+  })
+
+  it('shows a webhook’s address only when asked, and takes no time for one', async () => {
+    const hooked = schedule({ when: { kind: 'webhook' } })
+    delete hooked.next
+    fake.schedules = state([hooked])
+    await draw()
+    expect(text()).toContain('When its webhook is called')
+    await act(async () => button('Show address').click())
+    expect(fake.asked).toEqual([['webhook', 's1', false]])
+    const url = 'http://127.0.0.1:4311/hooks/s1/secret'
+    fake.schedules = { ...state([hooked]), webhook: { id: 's1', url } }
+    await draw()
+    expect(text()).toContain(url)
+    await act(async () => button('Copy').click())
+    expect(fake.copied).toEqual([url])
+    expect(button('Copied')).toBeDefined()
+    await act(async () => button('New address').click())
+    expect(fake.asked.at(-1)).toEqual(['webhook', 's1', true])
+
+    await act(async () => button('Edit').click())
+    expect(
+      [...el.querySelectorAll('form label')].some((one) => one.textContent?.startsWith('Time')),
+    ).toBe(false)
+    await submit()
+    expect((fake.saved as ScheduleDraft[])[0]?.when).toEqual({ kind: 'webhook' })
   })
 })
