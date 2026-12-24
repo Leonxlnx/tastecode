@@ -257,7 +257,8 @@ function listV2(db: DatabaseSync): SavedChat[] {
   const messages = hasTable(db, 'orchestration_v2_projection_messages')
     ? 'orchestration_v2_projection_messages'
     : 'orchestration_v2_projection_turn_items'
-  const dated = tableColumns(db, messages).has('updated_at')
+  const messageColumns = tableColumns(db, messages)
+  const dated = messageColumns.has('updated_at') && messageColumns.has('created_at')
   const providerThreads = readProviderThreads(db)
   const handoffs = readContextHandoffs(db)
   const providerThreadsByThread = new Map<string, Set<string>>()
@@ -275,7 +276,12 @@ function listV2(db: DatabaseSync): SavedChat[] {
               ${threads.has('pinned_at') ? 't.pinned_at,' : ''}
               ${threads.has('pin_order_key') ? 't.pin_order_key,' : ''}
               p.workspace_root, ${runtime ? 'r.resume_cursor_json,' : ''}
-              ${dated ? `(SELECT MAX(m.updated_at) FROM ${messages} m WHERE m.thread_id = t.thread_id) AS last_message_at,` : ''}
+              ${
+                dated
+                  ? `(SELECT MAX(m.updated_at) FROM ${messages} m WHERE m.thread_id = t.thread_id) AS last_message_at,
+              (SELECT MAX(m.created_at) FROM ${messages} m WHERE m.thread_id = t.thread_id) AS last_started_at,`
+                  : ''
+              }
               EXISTS (SELECT 1 FROM ${messages} m
                 WHERE m.thread_id = t.thread_id) AS has_messages
          FROM orchestration_v2_projection_threads t
@@ -378,6 +384,7 @@ function savedChat(
   // T3 Code also touches a chat when it settles or tidies it up, often a week later.
   const touchedAt = time(row['updated_at']) ?? createdAt
   const updatedAt = time(row['last_message_at']) ?? touchedAt
+  const lastMessageAt = time(row['last_started_at'] ?? row['last_message_at'])
   const isMultiSession = mergedSessions !== undefined
   const nativeSession = isMultiSession
     ? undefined
@@ -405,6 +412,7 @@ function savedChat(
       createdAt,
       updatedAt,
       touchedAt,
+      ...(lastMessageAt === undefined ? {} : { lastMessageAt }),
       revision: text(row['updated_at']) ?? '',
       archived: row['archived_at'] !== null && row['archived_at'] !== undefined,
       archivedAt: time(row['archived_at']),

@@ -613,7 +613,7 @@ export function ImportPicker({
           {!finished && <RunningIcon kind="chase" />}
           <span>
             {finished
-              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')} · ${grouped(finished.matched ?? 0)} already here`
+              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')} · ${grouped(finished.matched ?? 0)} already here${finished.duplicates ? ` · ${plural(finished.duplicates, 'duplicate')} removed` : ''}`
               : `Importing T3 Code · ${grouped(shownDone)} of ${plural(job?.total ?? workspace?.chats ?? 0, 'chat')}`}
           </span>
         </div>

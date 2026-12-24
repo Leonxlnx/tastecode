@@ -1330,6 +1330,39 @@ export function startServer(
     return { ...newest, reset: true }
   }
 
+  async function deleteChat(threadId: string): Promise<void> {
+    // Closing ends a running turn, so nothing the provider still writes can
+    // land in the chat; its saved session is kept out of history imports.
+    await orchestrator.close(threadId)
+    const releaseCheckpoints = orchestrator.checkpointRelease(threadId)
+    const attached = store.threadAttachments(threadId)
+    store.beginThreadDelete(threadId, { keepSessionOut: true })
+    orchestrator.forgetDeletedThread(threadId)
+    schedules.chatGone(threadId, 'deleted')
+    lifecycleScheduler.changed()
+    // The chat is gone for every reader, so every client hears it now, and
+    // the person who deleted it gets the answer. Its rows go afterwards: for
+    // a long chat that takes longer than a client waits for an answer. A
+    // failure or a quit leaves them under a durable mark for the next
+    // delete or start; the user has no chat left to retry.
+    announceListChange()
+    void store.finishThreadDeletes().catch((error: unknown) => {
+      if (historyClosing) return
+      console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
+    })
+    if (attached.length > 0) {
+      try {
+        await attachments.remove(store.unnamedAttachments(attached))
+      } catch (error) {
+        console.error(`[server] removing a chat's files failed: ${messageOf(error)}`)
+      }
+    }
+    // Not waited for: the chat is gone, and git can take seconds in a large repository.
+    void releaseCheckpoints().catch((error: unknown) => {
+      console.error(`[server] removing old checkpoints failed: ${messageOf(error)}`)
+    })
+  }
+
   const chatImport = new ChatImportService({
     store,
     history: () => {
@@ -1354,6 +1387,11 @@ export function startServer(
       announceListChange()
     },
     progress: (job) => push.broadcast('chatImport.progress', job),
+    isBusy: (threadId) =>
+      orchestrator.isTurnRunning(threadId) || orchestrator.hasBackgroundWork(threadId),
+    remove: async (threadIds) => {
+      for (const threadId of threadIds) await deleteChat(threadId)
+    },
     log: (message) => console.log(`[import] ${message}`),
   })
 
@@ -2469,36 +2507,7 @@ export function startServer(
         if (store.thread(p.threadId)?.worktreeBranch) {
           throw new Error('discard the isolated session checkout before deleting it')
         }
-        // Closing ends a running turn, so nothing the provider still writes can
-        // land in the chat; its saved session is kept out of history imports.
-        await orchestrator.close(p.threadId)
-        const releaseCheckpoints = orchestrator.checkpointRelease(p.threadId)
-        const attached = store.threadAttachments(p.threadId)
-        store.beginThreadDelete(p.threadId, { keepSessionOut: true })
-        orchestrator.forgetDeletedThread(p.threadId)
-        schedules.chatGone(p.threadId, 'deleted')
-        lifecycleScheduler.changed()
-        // The chat is gone for every reader, so every client hears it now, and
-        // the person who deleted it gets the answer. Its rows go afterwards: for
-        // a long chat that takes longer than a client waits for an answer. A
-        // failure or a quit leaves them under a durable mark for the next
-        // delete or start; the user has no chat left to retry.
-        announceListChange()
-        void store.finishThreadDeletes().catch((error: unknown) => {
-          if (historyClosing) return
-          console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
-        })
-        if (attached.length > 0) {
-          try {
-            await attachments.remove(store.unnamedAttachments(attached))
-          } catch (error) {
-            console.error(`[server] removing a chat's files failed: ${messageOf(error)}`)
-          }
-        }
-        // Not waited for: the chat is gone, and git can take seconds in a large repository.
-        void releaseCheckpoints().catch((error: unknown) => {
-          console.error(`[server] removing old checkpoints failed: ${messageOf(error)}`)
-        })
+        await deleteChat(p.threadId)
         return {}
       }
 

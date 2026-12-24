@@ -65,6 +65,7 @@ export type ImportJob = {
   imported: number
   workspace?: string
   matched?: number
+  duplicates?: number
   failed: number
   /** Folders that became projects. */
   projects: string[]

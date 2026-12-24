@@ -32,6 +32,8 @@ export type SavedChat = ProviderHistorySession & {
   archivedAt?: number | undefined
   /** When the app last wrote the chat, which can be long after its last message. */
   touchedAt?: number
+  /** When its last message was begun, to tell whether an imported copy has it. */
+  lastMessageAt?: number
   settings?: Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>
   /** The session this chat runs on in that provider's own history, when it has one. */
   nativeSession?: string
@@ -92,6 +94,10 @@ type Dependencies = {
   readers: readonly ChatImportReader[]
   /** Where the pictures of saved prompts are kept. Absent: they stay in the chat's rows. */
   attachmentsDir?: string
+  /** A chat with a turn under way is left as it is. */
+  isBusy?(threadId: string): boolean
+  /** Deletes chats as a user would: their saved sessions stay on disk and out of the list. */
+  remove?(threadIds: string[]): Promise<void>
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
   log(message: string): void
@@ -99,6 +105,9 @@ type Dependencies = {
 
 /** How often a running import reports. Each report repaints a progress bar. */
 const REPORT_EVERY_MS = 120
+
+/** How far apart two apps may date the same message. */
+const SAME_MESSAGE_MS = 60_000
 
 /** How many chats that could not be imported a job names; `failed` counts them all. */
 const FAILED_NAMED = 50
@@ -336,15 +345,86 @@ export class ChatImportService {
   }
 
   /**
-   * Earlier imports dated a chat by when its app last wrote it, which put old chats on top.
-   * One used here since keeps its own date, as does one the provider dated.
+   * Brings a chat imported earlier up to what its app has now. One used here since keeps its
+   * own turns and date, as one the provider dated keeps that date.
    */
-  #redate(threadId: string, saved: SavedChat): void {
+  async #update(threadId: string, saved: SavedChat, reader?: ChatImportReader): Promise<void> {
     const { store } = this.deps
     const at = store.thread(threadId)?.lastActiveAt
-    if (at === undefined || at === saved.updatedAt || store.hasLocalHistory(threadId)) return
-    if (threadId.startsWith('imported:') || at === saved.touchedAt)
+    if (at === undefined || this.deps.isBusy?.(threadId) || store.hasLocalHistory(threadId)) return
+    const copy = reader && threadId === importedThreadId(reader.id, saved.id)
+    if (
+      copy &&
+      (at !== saved.updatedAt ||
+        (store.importedUntil(threadId) ?? 0) < (saved.lastMessageAt ?? saved.updatedAt))
+    ) {
+      const entries = await this.#entries(reader, saved, threadId)
+      const proceed = () => !this.#closed && !this.deps.isBusy?.(threadId)
+      // An app that lost a chat's messages must not empty the copy.
+      if (!entries.length || !proceed()) return
+      const merged = await store.mergeProviderHistoryInSlices(threadId, saved.revision, entries, {
+        proceed,
+      })
+      if (!merged.finished) return
+    }
+    // Earlier imports dated a chat by when its app last wrote it, which put old chats on top.
+    if (at !== saved.updatedAt && (copy || at === saved.touchedAt))
       store.setThreadLastActive(threadId, saved.updatedAt)
+  }
+
+  /**
+   * Provider history lists each session of a folder as a chat, and a chat of another app can
+   * have run on several. Those an imported copy holds in full are taken off the list. One
+   * answered here, or continued elsewhere after the copy ends, has more and stays.
+   */
+  async #removeDuplicates(
+    copies: ReadonlyMap<string, SavedChat>,
+    used: ReadonlySet<string>,
+    history: ProviderHistory,
+  ): Promise<number> {
+    const { store, remove } = this.deps
+    if (!remove) return 0
+    const found = new Set<string>()
+    for (const [copy, saved] of copies) {
+      if (this.#closed || this.#stopping) break
+      const sessions = [
+        ...(saved.mergedSessions ?? []),
+        ...(saved.nativeSession
+          ? [{ provider: saved.provider, sessionId: saved.nativeSession }]
+          : []),
+      ]
+      // A copy answered here was not brought up to what its app has now.
+      const read = store.importedUntil(copy) ?? 0
+      const whole = read + SAME_MESSAGE_MS >= (saved.lastMessageAt ?? saved.updatedAt)
+      const until = (whole ? saved.updatedAt : read) + SAME_MESSAGE_MS
+      for (const { provider, sessionId } of sessions) {
+        const id = `external:${provider}:${sessionId}`
+        const thread = store.thread(id)
+        const kept = () =>
+          this.deps.isBusy?.(id) || store.queuedTurns(id).length > 0 || store.hasLocalHistory(id)
+        if (!thread || thread.worktreePath || used.has(id) || found.has(id) || kept()) continue
+        if (thread.lastActiveAt > until) {
+          // A provider also writes to a session when it only closes it: its messages decide.
+          const loaded = await history.load(id).then(
+            () => true,
+            () => false,
+          )
+          const last = store.importedUntil(id)
+          // Its file was deleted before it was ever read: the copy is all there is of it.
+          const lost =
+            !loaded &&
+            last === undefined &&
+            history.savedSessions(provider)?.every(({ session }) => session.id !== sessionId)
+          if (!lost && (!loaded || last === undefined || last > until)) continue
+          if (kept()) continue
+        }
+        if (thread.pinned) store.setThreadPinned(copy, true, saved.pinOrder)
+        found.add(id)
+      }
+      await nextTurn()
+    }
+    if (found.size) await remove([...found])
+    return found.size
   }
 
   /** A repeat import can precede a rescan or outlive the provider's source file. */
@@ -380,6 +460,8 @@ export class ChatImportService {
       else this.#adoptFolders(chosen, job, history, projects)
       let reported = Date.now()
       let newest = -Infinity
+      const copies = new Map<string, SavedChat>()
+      const used = new Set<string>()
       for (const listed of chosen) {
         if (this.#closed) break
         if (this.#stopping) {
@@ -405,7 +487,7 @@ export class ChatImportService {
           }
           if (existing) {
             job.matched = (job.matched ?? 0) + 1
-            if (saved) this.#redate(existing, saved)
+            if (saved) await this.#update(existing, saved, listed.reader)
             // A provider can discover a chat before T3 is imported. Upgrade
             // its automatic title only if it still has the provider's name.
             if (
@@ -424,6 +506,9 @@ export class ChatImportService {
           }
           if (saved?.settings && (!existing || !store.threadSettings(thread).model))
             store.setThreadSettings(thread, saved.settings)
+          if (projects && saved && thread === importedThreadId(chat.source, saved.id))
+            copies.set(thread, saved)
+          else if (projects) used.add(thread)
           if (!existing || saved?.pinOrder || session || saved?.settings) changed.push(thread)
           if (!projects) flush()
         } catch (error) {
@@ -441,6 +526,10 @@ export class ChatImportService {
         }
         // A large import must not hold every open chat's streaming behind it.
         await nextTurn()
+      }
+      if (projects && !job.stopped) {
+        const duplicates = await this.#removeDuplicates(copies, used, history)
+        if (duplicates) job.duplicates = duplicates
       }
     } catch (error) {
       job.failed += job.total - job.done
@@ -542,6 +631,14 @@ export class ChatImportService {
     return this.#copyChat(reader, saved, projectPath)
   }
 
+  async #entries(reader: ChatImportReader, saved: SavedChat, threadId: string) {
+    return withKeptPictures(
+      importedEvents(await reader.read(saved), threadId, []),
+      this.deps.attachmentsDir,
+      this.deps.log,
+    )
+  }
+
   async #copyChat(
     reader: ChatImportReader,
     saved: SavedChat,
@@ -550,11 +647,7 @@ export class ChatImportService {
     const { store } = this.deps
     const threadId = importedThreadId(reader.id, saved.id)
     if (store.hasImportedChat(threadId)) return threadId
-    const entries = await withKeptPictures(
-      importedEvents(await reader.read(saved), threadId, []),
-      this.deps.attachmentsDir,
-      this.deps.log,
-    )
+    const entries = await this.#entries(reader, saved, threadId)
     if (!entries.length) throw new Error('This chat has nothing to import.')
     store.addImportedThread(
       threadId,

@@ -238,6 +238,9 @@ async function service(options: {
       }),
       openCodeChatReader({ root: options.opencode ?? path.join(root, 'no-opencode') }),
     ],
+    remove: async (ids) => {
+      for (const id of ids) store.beginThreadDelete(id, { keepSessionOut: true })
+    },
     changed: () => {},
     progress: (job) => {
       if (job.state === 'finished') finished.splice(0).forEach((finish) => finish(job))
@@ -856,8 +859,10 @@ describe('full T3 Code import', () => {
     const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
     db.exec(`
       ALTER TABLE orchestration_v2_projection_messages ADD updated_at TEXT;
+      ALTER TABLE orchestration_v2_projection_messages ADD created_at TEXT;
       UPDATE orchestration_v2_projection_messages SET updated_at = CASE thread_id
         WHEN 'new' THEN '2026-09-03' WHEN 'middle' THEN '2026-09-02' ELSE '2026-09-01' END;
+      UPDATE orchestration_v2_projection_messages SET created_at = updated_at;
     `)
     db.close()
     const { service: scanner, run } = await service({ t3 })
@@ -880,6 +885,119 @@ describe('full T3 Code import', () => {
     await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 3 })
     expect(store.thread(ids[2]!)?.lastActiveAt).toBe(dates[2])
     expect(store.thread(ids[1]!)?.lastActiveAt).toBe(wrong)
+  })
+
+  it('removes the provider chats a copy holds in full, and keeps those that have more', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: site, native: 'last' }])
+    const said = Date.parse('2026-10-02T10:00:00.000Z')
+    const provider = (id: string) => [
+      `provider-${id}`,
+      JSON.stringify({ appThreadId: 'chat', nativeThreadRef: { nativeId: id } }),
+    ]
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.exec(`
+      ALTER TABLE orchestration_v2_projection_messages ADD updated_at TEXT;
+      ALTER TABLE orchestration_v2_projection_messages ADD created_at TEXT;
+      UPDATE orchestration_v2_projection_messages
+        SET updated_at = '2026-10-02T10:00:00.000Z', created_at = '2026-10-02T10:00:00.000Z';
+    `)
+    const add = db.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)')
+    for (const id of ['first', 'closed-late', 'went-on', 'answered', 'lost', 'unreadable'])
+      add.run(...provider(id))
+    db.close()
+    store.addProject(site)
+    const at = (id: string, updatedAt: number) => ({ ...session(id, site), updatedAt })
+    const later = said + 3_600_000
+    const sessions = [
+      at('last', said),
+      at('first', said),
+      at('closed-late', later),
+      at('went-on', later),
+      at('answered', said),
+      at('unrelated', said),
+      at('unreadable', later),
+      at('lost', later),
+    ]
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource(sessions, {
+        read: async ({ id }) =>
+          (id === 'lost' || id === 'unreadable' ? [] : transcript(id)).map((event) =>
+            id === 'went-on' && event.type === 'item.completed'
+              ? { ...event, item: { ...event.item, createdAt: later } }
+              : event,
+          ),
+      }),
+    })
+    store.append('external:codex:answered', {
+      type: 'turn.started',
+      turn: { id: 'mine', threadId: 'external:codex:answered', status: 'running', createdAt: said },
+    })
+    store.setThreadPinned('external:codex:first', true)
+    // Its file is deleted, while the other one is there and only fails to be read.
+    sessions.pop()
+    await history.refresh()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 1, duplicates: 4, failed: 0 })
+    const left = [
+      'external:codex:answered',
+      'external:codex:unreadable',
+      'external:codex:unrelated',
+      'external:codex:went-on',
+      importedThreadId('t3-code', 'chat'),
+    ]
+    const ids = () =>
+      store
+        .threads()
+        .map(({ id }) => id)
+        .sort()
+    expect(ids()).toEqual(left)
+    expect(store.thread(left[4]!)?.pinned).toBe(true)
+
+    // Neither the next listing nor another import brings them back.
+    await history.refresh()
+    await scanner.scan()
+    expect(await run('t3-code')).not.toHaveProperty('duplicates')
+    expect(ids()).toEqual(left)
+  })
+
+  it('adds what a chat went on with in T3 Code since it was imported', async () => {
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [{ id: 'chat', folder: folder('site') }])
+    const { service: scanner, run } = await service({ t3 })
+    await scanner.scan()
+    await run('t3-code')
+    const id = importedThreadId('t3-code', 'chat')
+    const texts = () =>
+      store
+        .history(id)
+        .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : []))
+    expect(texts()).toEqual(['Fix the header', 'Fixed.'])
+
+    const goOn = (ordinal: number, text: string, day: string) => {
+      const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+      db.prepare(
+        "INSERT INTO orchestration_v2_projection_turn_items VALUES (?, 'chat', NULL, ?, 'user_message', 'completed', ?, ?)",
+      ).run(`chat-${ordinal}`, ordinal, day, JSON.stringify({ text }))
+      db.prepare('UPDATE orchestration_v2_projection_threads SET updated_at = ?').run(day)
+      db.close()
+    }
+    goOn(2, 'And the footer', '2026-10-05T10:00:00.000Z')
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({ imported: 0, matched: 1, failed: 0 })
+    expect(texts()).toEqual(['Fix the header', 'Fixed.', 'And the footer'])
+
+    // Once answered here, the chat is its own.
+    store.append(id, {
+      type: 'turn.started',
+      turn: { id: 'mine', threadId: id, status: 'running', createdAt: 1 },
+    })
+    goOn(3, 'And the sidebar', '2026-10-06T10:00:00.000Z')
+    await scanner.scan()
+    await run('t3-code')
+    expect(texts()).toEqual(['Fix the header', 'Fixed.', 'And the footer'])
   })
 
   it('can import only an empty project', async () => {

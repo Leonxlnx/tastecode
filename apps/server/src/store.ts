@@ -2273,6 +2273,20 @@ export class Store {
     }
   }
 
+  /** When the last message read into the chat from its source was written. */
+  importedUntil(id: string): number | undefined {
+    const row = sqliteRow<{ at: SqliteInteger | null }>(
+      this.#db.prepare(
+        `SELECT MAX(json_extract(e.payload, '$.item.createdAt')) AS at
+         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.active = 1
+           AND json_extract(e.payload, '$.item.type') = 'message'`,
+      ),
+      id,
+    )
+    return row?.at == null ? undefined : Number(row.at)
+  }
+
   /** An intentional restore to an empty transcript is still a completed import. */
   hasImportedChat(id: string): boolean {
     return this.#hasImportedChat.get(id) !== undefined

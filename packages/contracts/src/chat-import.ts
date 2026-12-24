@@ -81,6 +81,8 @@ export const ChatImportJobSchema = z.object({
   workspace: z.string().optional(),
   /** Chats matched to an existing local thread. */
   matched: z.number().optional(),
+  /** Provider chats taken off the list because an imported chat holds all of them. */
+  duplicates: z.number().optional(),
   failed: z.number(),
   /** Folders that became projects. */
   projects: z.array(z.string()),
