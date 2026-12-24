@@ -995,66 +995,78 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
-:where(.nd)
-  :where(
-    .nd-nav__item,
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-cproj,
-    .yl-crow,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part,
-    .yl-chat__model .nd-effort-trigger,
-    .yl-chat__chip,
-    .yl-mp__pin,
-    .yl-tool,
-    .yl-textbtn,
-    .yl-chip,
-    .yl-row,
-    .yl-more,
-    .yl-launch__row,
-    .yl-hist,
-    .yl-starter,
-    .yl-task__row,
-    .yl-status__item,
-    .yl-view__action:not([data-ink]),
-    .yl-sim__answer,
-    .yl-ptab__close,
-    .yl-term-tab__close,
-    .yl-hist__delete,
-    .yl-task__stop,
-    .yl-off__device,
-    .yl-set__row,
-    .yl-set__btn:not([data-ink]),
-    .yl-set__add,
-    .yl-set__toggle,
-    .yl-agents__go[data-quiet],
-    .yl-hov
-  ) {
+/* One class to a :where(), so the browser looks each rule up by it. With a list in it,
+   `:where(.nd) :where(.a, .b)`, it can't: every element was tried against every one of these rules,
+   an eighth of the time a long chat's rows took to style (style-cost.css.test.ts). */
+:where(.nd) :where(.nd-nav__item),
+:where(.nd) :where(.nd-workspace),
+:where(.nd) :where(.yl-chats__organize),
+:where(.nd) :where(.yl-cproj),
+:where(.nd) :where(.yl-crow),
+:where(.nd) :where(.yl-crow__act),
+:where(.nd) :where(.yl-chat__btn),
+:where(.nd) :where(.yl-chat__part),
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger),
+:where(.nd) :where(.yl-chat__chip),
+:where(.nd) :where(.yl-mp__pin),
+:where(.nd) :where(.yl-tool),
+:where(.nd) :where(.yl-textbtn),
+:where(.nd) :where(.yl-chip),
+:where(.nd) :where(.yl-row),
+:where(.nd) :where(.yl-more),
+:where(.nd) :where(.yl-launch__row),
+:where(.nd) :where(.yl-hist),
+:where(.nd) :where(.yl-starter),
+:where(.nd) :where(.yl-task__row),
+:where(.nd) :where(.yl-status__item),
+:where(.nd) :where(.yl-view__action:not([data-ink])),
+:where(.nd) :where(.yl-sim__answer),
+:where(.nd) :where(.yl-ptab__close),
+:where(.nd) :where(.yl-term-tab__close),
+:where(.nd) :where(.yl-hist__delete),
+:where(.nd) :where(.yl-task__stop),
+:where(.nd) :where(.yl-off__device),
+:where(.nd) :where(.yl-set__row),
+:where(.nd) :where(.yl-set__btn:not([data-ink])),
+:where(.nd) :where(.yl-set__add),
+:where(.nd) :where(.yl-set__toggle),
+:where(.nd) :where(.yl-agents__go[data-quiet]),
+:where(.nd) :where(.yl-hov) {
   --yl-hover: var(--yl-menu-hover);
   --yl-hover-from: 0.9;
   position: relative;
   isolation: isolate;
 }
 
-:where(.nd) :where(.nd-nav__item, .nd-workspace, .yl-chats__organize, .yl-cproj, .yl-crow) {
+:where(.nd) :where(.nd-nav__item),
+:where(.nd) :where(.nd-workspace),
+:where(.nd) :where(.yl-chats__organize),
+:where(.nd) :where(.yl-cproj),
+:where(.nd) :where(.yl-crow) {
   --yl-hover: var(--nd-row-hover);
 }
 
-:where(.nd) :where(.yl-crow__act, .yl-mp__pin, .yl-term-tab__close, .yl-task__stop) {
+:where(.nd) :where(.yl-crow__act),
+:where(.nd) :where(.yl-mp__pin),
+:where(.nd) :where(.yl-term-tab__close),
+:where(.nd) :where(.yl-task__stop) {
   --yl-hover: rgb(var(--yl-fg) / 6%);
 }
 
-:where(.nd) :where(.yl-set__add, .yl-set__btn:not([data-ink]), .yl-agents__go[data-quiet]) {
+:where(.nd) :where(.yl-set__add),
+:where(.nd) :where(.yl-set__btn:not([data-ink])),
+:where(.nd) :where(.yl-agents__go[data-quiet]) {
   --yl-hover: rgb(var(--yl-fg) / 5%);
 }
 
-:where(.nd) :where(.yl-ptab__close, .yl-hist__delete) {
+:where(.nd) :where(.yl-ptab__close),
+:where(.nd) :where(.yl-hist__delete) {
   --yl-hover: rgb(var(--yl-fg) / 7%);
 }
 
-:where(.nd) :where(.yl-chat__btn, .yl-chat__part, .yl-chat__model .nd-effort-trigger) {
+:where(.nd) :where(.yl-chat__btn),
+:where(.nd) :where(.yl-chat__part),
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger) {
   --yl-hover: var(--yl-chat-hover);
 }
 
@@ -1062,58 +1074,68 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   --yl-hover: var(--yl-chat-tray-hover);
 }
 
-:where(.nd) :where(.nd-nav__item, .yl-cproj, .yl-crow, .yl-chats__organize) {
+:where(.nd) :where(.nd-nav__item),
+:where(.nd) :where(.yl-cproj),
+:where(.nd) :where(.yl-crow),
+:where(.nd) :where(.yl-chats__organize) {
   --yl-hover-from: 0.93 0.9;
 }
 
-:where(.nd) :where(.yl-row, .yl-more, .yl-launch__row, .yl-hist, .yl-starter, .yl-task__row) {
+:where(.nd) :where(.yl-row),
+:where(.nd) :where(.yl-more),
+:where(.nd) :where(.yl-launch__row),
+:where(.nd) :where(.yl-hist),
+:where(.nd) :where(.yl-starter),
+:where(.nd) :where(.yl-task__row) {
   --yl-hover-from: 0.965 0.9;
 }
 
-:where(.nd) :where(.yl-tl__row, .yl-files__row, .yl-q__opt, .yl-plan__head) {
+:where(.nd) :where(.yl-tl__row),
+:where(.nd) :where(.yl-files__row),
+:where(.nd) :where(.yl-q__opt),
+:where(.nd) :where(.yl-plan__head) {
   --yl-hover-from: 0.985 0.9;
 }
 
-:where(.nd) :where(.yl-set__row, .yl-set__add, .yl-set__toggle) {
+:where(.nd) :where(.yl-set__row),
+:where(.nd) :where(.yl-set__add),
+:where(.nd) :where(.yl-set__toggle) {
   --yl-hover-from: 0.98 0.9;
 }
 
-:where(.nd)
-  :where(
-    .nd-nav__item,
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-cproj,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part,
-    .yl-chat__model .nd-effort-trigger,
-    .yl-chat__chip,
-    .yl-mp__pin,
-    .yl-tool,
-    .yl-textbtn,
-    .yl-chip,
-    .yl-row,
-    .yl-more,
-    .yl-launch__row,
-    .yl-hist,
-    .yl-starter,
-    .yl-task__row,
-    .yl-status__item,
-    .yl-view__action:not([data-ink]),
-    .yl-sim__answer,
-    .yl-ptab__close,
-    .yl-term-tab__close,
-    .yl-hist__delete,
-    .yl-task__stop,
-    .yl-off__device,
-    .yl-set__row,
-    .yl-set__btn:not([data-ink]),
-    .yl-set__add,
-    .yl-set__toggle,
-    .yl-agents__go[data-quiet],
-    .yl-hov
-  )::before,
+:where(.nd) :where(.nd-nav__item)::before,
+:where(.nd) :where(.nd-workspace)::before,
+:where(.nd) :where(.yl-chats__organize)::before,
+:where(.nd) :where(.yl-cproj)::before,
+:where(.nd) :where(.yl-crow__act)::before,
+:where(.nd) :where(.yl-chat__btn)::before,
+:where(.nd) :where(.yl-chat__part)::before,
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger)::before,
+:where(.nd) :where(.yl-chat__chip)::before,
+:where(.nd) :where(.yl-mp__pin)::before,
+:where(.nd) :where(.yl-tool)::before,
+:where(.nd) :where(.yl-textbtn)::before,
+:where(.nd) :where(.yl-chip)::before,
+:where(.nd) :where(.yl-row)::before,
+:where(.nd) :where(.yl-more)::before,
+:where(.nd) :where(.yl-launch__row)::before,
+:where(.nd) :where(.yl-hist)::before,
+:where(.nd) :where(.yl-starter)::before,
+:where(.nd) :where(.yl-task__row)::before,
+:where(.nd) :where(.yl-status__item)::before,
+:where(.nd) :where(.yl-view__action:not([data-ink]))::before,
+:where(.nd) :where(.yl-sim__answer)::before,
+:where(.nd) :where(.yl-ptab__close)::before,
+:where(.nd) :where(.yl-term-tab__close)::before,
+:where(.nd) :where(.yl-hist__delete)::before,
+:where(.nd) :where(.yl-task__stop)::before,
+:where(.nd) :where(.yl-off__device)::before,
+:where(.nd) :where(.yl-set__row)::before,
+:where(.nd) :where(.yl-set__btn:not([data-ink]))::before,
+:where(.nd) :where(.yl-set__add)::before,
+:where(.nd) :where(.yl-set__toggle)::before,
+:where(.nd) :where(.yl-agents__go[data-quiet])::before,
+:where(.nd) :where(.yl-hov)::before,
 :where(.nd) :where(.yl-crow)::after {
   content: '';
   position: absolute;
@@ -1130,57 +1152,53 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 280ms var(--nd-glide);
 }
 
-:where(.nd)
-  :where(
-    .nd-nav__item:not([aria-current='page']),
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-cproj,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part,
-    .yl-chat__model .nd-effort-trigger,
-    .yl-chat__chip,
-    .yl-mp__pin,
-    .yl-tool:not(:disabled),
-    .yl-textbtn,
-    .yl-chip,
-    .yl-row,
-    .yl-more,
-    .yl-launch__row,
-    .yl-hist,
-    .yl-starter,
-    .yl-task__row,
-    .yl-status__item,
-    .yl-view__action:not([data-ink]),
-    .yl-sim__answer:not(:disabled),
-    .yl-ptab__close,
-    .yl-term-tab__close,
-    .yl-hist__delete,
-    .yl-task__stop,
-    .yl-off__device,
-    .yl-set__row,
-    .yl-set__btn:not([data-ink]),
-    .yl-set__add,
-    .yl-set__toggle,
-    .yl-agents__go[data-quiet],
-    .yl-hov:not(:disabled)
-  ):hover::before,
-:where(.nd)
-  :where(
-    .nd-workspace,
-    .yl-chats__organize,
-    .yl-crow__act,
-    .yl-chat__btn,
-    .yl-chat__part--model,
-    .yl-chat__chip,
-    .yl-chip,
-    .yl-status__item,
-    .yl-off__device
-  )[aria-expanded='true']::before,
-:where(.nd) :where(.yl-hist:focus-within, .yl-status__item:focus-visible)::before,
+:where(.nd) :where(.nd-nav__item:not([aria-current='page'])):hover::before,
+:where(.nd) :where(.nd-workspace):hover::before,
+:where(.nd) :where(.yl-chats__organize):hover::before,
+:where(.nd) :where(.yl-cproj):hover::before,
+:where(.nd) :where(.yl-crow__act):hover::before,
+:where(.nd) :where(.yl-chat__btn):hover::before,
+:where(.nd) :where(.yl-chat__part):hover::before,
+:where(.nd) :where(.yl-chat__model .nd-effort-trigger):hover::before,
+:where(.nd) :where(.yl-chat__chip):hover::before,
+:where(.nd) :where(.yl-mp__pin):hover::before,
+:where(.nd) :where(.yl-tool:not(:disabled)):hover::before,
+:where(.nd) :where(.yl-textbtn):hover::before,
+:where(.nd) :where(.yl-chip):hover::before,
+:where(.nd) :where(.yl-row):hover::before,
+:where(.nd) :where(.yl-more):hover::before,
+:where(.nd) :where(.yl-launch__row):hover::before,
+:where(.nd) :where(.yl-hist):hover::before,
+:where(.nd) :where(.yl-starter):hover::before,
+:where(.nd) :where(.yl-task__row):hover::before,
+:where(.nd) :where(.yl-status__item):hover::before,
+:where(.nd) :where(.yl-view__action:not([data-ink])):hover::before,
+:where(.nd) :where(.yl-sim__answer:not(:disabled)):hover::before,
+:where(.nd) :where(.yl-ptab__close):hover::before,
+:where(.nd) :where(.yl-term-tab__close):hover::before,
+:where(.nd) :where(.yl-hist__delete):hover::before,
+:where(.nd) :where(.yl-task__stop):hover::before,
+:where(.nd) :where(.yl-off__device):hover::before,
+:where(.nd) :where(.yl-set__row):hover::before,
+:where(.nd) :where(.yl-set__btn:not([data-ink])):hover::before,
+:where(.nd) :where(.yl-set__add):hover::before,
+:where(.nd) :where(.yl-set__toggle):hover::before,
+:where(.nd) :where(.yl-agents__go[data-quiet]):hover::before,
+:where(.nd) :where(.yl-hov:not(:disabled)):hover::before,
+:where(.nd) :where(.nd-workspace)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chats__organize)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-crow__act)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chat__btn)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chat__part--model)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chat__chip)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-chip)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-status__item)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-off__device)[aria-expanded='true']::before,
+:where(.nd) :where(.yl-hist:focus-within)::before,
+:where(.nd) :where(.yl-status__item:focus-visible)::before,
 :where(.nd) :where(.yl-cproj__row:hover > .yl-cproj)::before,
-:where(.nd) :where(.yl-crow:hover, .yl-crow[data-menu])::after {
+:where(.nd) :where(.yl-crow:hover)::after,
+:where(.nd) :where(.yl-crow[data-menu])::after {
   opacity: 1;
   scale: 1;
 }

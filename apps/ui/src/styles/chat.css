@@ -5656,8 +5656,9 @@ html[data-render='soft']
   cursor: default;
 }
 
-/* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
-.yl-thread__col ::selection {
+/* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. On the
+   column, as the inks of Find: what is inside takes it over, and is not asked one by one. */
+.yl-thread__col::selection {
   background: var(--th-selection, light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%)));
 }
 

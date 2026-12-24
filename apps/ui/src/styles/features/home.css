@@ -476,8 +476,10 @@
 }
 
 /* A command stands on a ground of its own, a little higher than the line. Too long, it ends in dots
-   on that ground, which is always whole. */
-.f-home__line:has(code) {
+   on that ground, which is always whole. Marked, not found by :has(code): each piece of code that
+   came in anywhere, as in a long chat being scrolled, then had the browser look around it for this
+   line, a third of all the time the rows took to style (style-cost.css.test.ts). */
+.f-home__line[data-code] {
   display: flex;
   align-items: baseline;
   gap: 0.4em;
@@ -485,7 +487,7 @@
   white-space: nowrap;
 }
 
-.f-home__line:has(code) > span {
+.f-home__line[data-code] > span {
   flex: none;
 }
 

@@ -3633,6 +3633,25 @@ describe('a message on its way before its turn starts', () => {
     expect(stateOf(of, 'th-1')).toBe('idle')
   })
 
+  it('counts as working until its turn starts when it is next in a queue nothing holds', async () => {
+    // Continue after a restart: the server puts it before the message that waited, answers, and
+    // only then starts the agent.
+    const waits = (id: string) => ({ id, text: 'wait please', attachments: [], createdAt: 5 })
+    const { of, take, transport } = await slow(() => ({ queued: true, queuedTurn: waits('q1') }))
+    transport.emit('thread.queue', {
+      threadId: 'th-1',
+      items: [waits('q1'), waits('q0')],
+      canSteer: true,
+      held: false,
+    })
+    take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    // Should no turn come of it, the chat is at rest again.
+    await wait(STARTED_MS)
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
   it('is at rest again after STARTED_MS when no turn start comes', async () => {
     const { of, take } = await slow()
     take()

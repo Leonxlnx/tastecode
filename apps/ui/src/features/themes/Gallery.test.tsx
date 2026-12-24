@@ -190,9 +190,12 @@ describe('the gallery', () => {
     await press(button('Make your own'))
     expect(button('Make your own').disabled).toBe(true)
     expect(app.editorView()).toBeUndefined()
+    const word = () => page.querySelector('.yl-themes__note[role="status"]')?.textContent
+    expect(word()).toContain('unsaved changes to “Harbour” come back')
     line.host!.quiet = false
     await act(async () => line.host!.tell())
     expect(app.editorView()).toMatchObject({ id: 'harbour', dirty: true, leaving: true })
+    expect(word()).toBeUndefined()
     await act(() => app.finishLeaving(true))
     await act(() => vi.waitFor(() => expect(app.editorView()?.id).toBe('my-harbour')))
     act(() => app.closeEditor())
