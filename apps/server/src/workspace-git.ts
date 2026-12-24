@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { GitError, runGit } from '@harness/proc/git'
+import { staysOnThisComputer } from '@harness/proc/network-links'
 import { linkOf, linkSettings, parseSettings } from './branch-link.js'
 import { ownershipRefusal } from './git-ownership.js'
 
@@ -199,7 +200,10 @@ async function refuseConflicts(cwd: string, git: GitCommand): Promise<void> {
   const marked: string[] = []
   const unclear: string[] = []
   for (const [name, stages] of sides) {
-    const bytes = await readFile(path.join(cwd, name)).catch(() => undefined)
+    const file = path.join(cwd, name)
+    const bytes = await staysOnThisComputer(file, cwd)
+      .then((stays) => (stays ? readFile(file) : undefined))
+      .catch(() => undefined)
     if (bytes && CONFLICT_MARK.test(bytes.toString('latin1'))) marked.push(name)
     else if (
       !bytes ||

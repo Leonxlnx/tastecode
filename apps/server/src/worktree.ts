@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
+import { existsOnThisComputer } from '@harness/proc/network-links'
 import { takeSnapshot } from './checkpoint.js'
 import { ownershipRefusal } from './git-ownership.js'
 import { CHECKOUT_TIMEOUT_MS, listWorkspaceBranches } from './workspace.js'
@@ -328,7 +329,7 @@ async function hasUnpushedSubmodules(checkout: string): Promise<boolean> {
   const folders = await submoduleFolders(checkout)
   if (folders === undefined) return true
   for (const folder of folders) {
-    if (!existsSync(path.join(folder, '.git'))) continue
+    if (!existsOnThisComputer(path.join(folder, '.git'), checkout)) continue
     const only = await git(folder, [
       'rev-list',
       '-n',
