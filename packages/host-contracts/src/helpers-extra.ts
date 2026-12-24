@@ -33,6 +33,10 @@ export type ChatHelper = {
   report?: string
   /** It waits for you: to allow a step, or for an answer. */
   needs?: 'approval' | 'input'
+  /** It hasn't started its next stretch yet: others work, or its agent asked for a pause. */
+  queued?: true
+  /** The branch its work is on, when it worked in a checkout of its own. */
+  branch?: string
   /** Where it runs when that isn't the chat's own agent: the agent's name and the model. */
   on?: string
   /**

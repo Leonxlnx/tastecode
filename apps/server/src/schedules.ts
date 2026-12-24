@@ -167,6 +167,8 @@ function nextDueOf(
 
 /** The first time the rule is due strictly after `after`; undefined when it never is again. */
 export function nextDueAfter(rule: ScheduleRule, after: number, zone: string): number | undefined {
+  // Another program says when.
+  if (rule.kind === 'webhook') return undefined
   const { hour, minute } = parseTime(rule.time)
   if (rule.kind === 'once') {
     const at = wallTimeInstant(zone, parseDate(rule.date), hour, minute)
