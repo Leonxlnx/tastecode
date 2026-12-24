@@ -24,7 +24,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
+import type { ChatFile, ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
 import { GoalCard, keepGoal, useGoal } from '../OverCards'
@@ -629,7 +629,8 @@ const ChatRow = memo(function ChatRow({
 
 /**
  * What the chat's turns changed, together, in its head; a press opens Changes. The turns are read
- * only as one ends or rows come or go, never while an answer streams.
+ * only as one ends, rows come or go, or a turn's real changes arrive after its end (its row is
+ * written again and the chat's own list of files is a new one), never while an answer streams.
  */
 const HeadChanges = memo(
   function HeadChanges({
@@ -637,7 +638,10 @@ const HeadChanges = memo(
     onChanges,
   }: {
     chat: string
-    ended: string | undefined
+    /** The last turn's row, as it was written last. */
+    ended: ChatItem | undefined
+    /** The chat's own list, for an earlier turn's changes. */
+    files: ChatFile[] | undefined
     count: number
     items: ChatItem[]
     onChanges: () => void
@@ -670,6 +674,7 @@ const HeadChanges = memo(
   (was, now) =>
     was.chat === now.chat &&
     was.ended === now.ended &&
+    was.files === now.files &&
     was.count === now.count &&
     was.onChanges === now.onChanges,
 )
@@ -727,7 +732,8 @@ export function ChatView({
   // the chat box shows them; each of the card's rows has Edit and Remove (QueueRowActs).
   const queue = useQueue(id)
   const points = useCheckpoints(id, working, data.items[0]?.id)
-  const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
+  const lastEnd = data.items.findLast((item) => item.kind === 'turn')
+  const lastTurn = lastEnd?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const last = data.items[data.items.length - 1]
@@ -1346,7 +1352,8 @@ export function ChatView({
           )}
           <HeadChanges
             chat={id}
-            ended={lastTurn}
+            ended={lastEnd}
+            files={info?.files}
             count={data.items.length}
             items={data.items}
             onChanges={onChanges}
