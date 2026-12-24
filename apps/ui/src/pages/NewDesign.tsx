@@ -575,7 +575,9 @@ export function NewDesign() {
       // or the shown page's chat box, not on the page's body.
       const leaving = shell.current?.querySelector('.yl-page[data-on]')
       requestAnimationFrame(() => {
-        if (!mayMoveFocus(document, leaving)) return
+        // The page that comes up has given its box the focus; nobody typed there yet.
+        const box = shownChatBox(shell.current)
+        if (document.activeElement !== box && !mayMoveFocus(document, leaving)) return
         afterSettings(settingsOpener.current, shell.current)?.focus({ preventScroll: true })
         settingsOpener.current = null
       })
