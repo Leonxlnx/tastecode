@@ -194,24 +194,18 @@ export async function takeSnapshot(
   const stagingObjectsDir = objectsDir ? path.join(indexDir, 'objects') : undefined
 
   try {
-    if (stagingObjectsDir) await mkdir(stagingObjectsDir)
-    const existingAlternates = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES
-    const temporaryEnv = {
-      GIT_INDEX_FILE: indexFile,
-      ...(stagingObjectsDir && objectsDir
-        ? {
-            GIT_OBJECT_DIRECTORY: stagingObjectsDir,
-            GIT_ALTERNATE_OBJECT_DIRECTORIES: existingAlternates
-              ? `${gitAlternateDir(objectsDir)}${path.delimiter}${existingAlternates}`
-              : gitAlternateDir(objectsDir),
-          }
-        : {}),
+    const env: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexFile }
+    if (stagingObjectsDir && objectsDir) {
+      await mkdir(stagingObjectsDir)
+      env.GIT_OBJECT_DIRECTORY = stagingObjectsDir
+      env.GIT_ALTERNATE_OBJECT_DIRECTORIES = [
+        gitAlternateDir(objectsDir),
+        process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES,
+      ]
+        .filter(Boolean)
+        .join(path.delimiter)
     }
-    const temporary = {
-      cwd: repoPath,
-      env: temporaryEnv,
-      timeoutMs,
-    } satisfies GitOptions
+    const temporary = { cwd: repoPath, env, timeoutMs } satisfies GitOptions
     // Seed from HEAD so the snapshot is a diff against it rather than a tree
     // built from nothing.
     const seeded =
@@ -258,16 +252,13 @@ export async function takeSnapshot(
       untracked.filter((file) => !file.endsWith('/')),
       maxUntrackedBytes,
     )
+    const excluded = [...nested, ...oversized]
     const needsPrecompose =
-      precompose ||
-      (process.platform === 'darwin' &&
-        [scope, ...nested, ...oversized, ...ignoredFiles].some(hasNonAscii) &&
-        (await precomposeUnicode(repoPath)))
+      precompose || (await precomposeUnicode(repoPath, [scope, ...excluded, ...ignoredFiles]))
     const toSpec = (file: string) => toGitPath(file, needsPrecompose)
     const pathspecs = [
       `:(literal)${toSpec(scope)}`,
-      ...nested.map((dir) => `:(exclude,literal)${toSpec(dir)}`),
-      ...oversized.map((file) => `:(exclude,literal)${toSpec(file)}`),
+      ...excluded.map((file) => `:(exclude,literal)${toSpec(file)}`),
     ]
     // Through stdin: one pathspec per nested repository could outgrow the
     // Windows command line.
@@ -308,7 +299,7 @@ export async function takeSnapshot(
     const treeId = tree.trim()
     const clean = treeId === base.tree
     if (clean && changes !== undefined) {
-      await assertNoMissedWorkingChanges(repoPath, scope, temporary, changes, nested, oversized)
+      await assertNoMissedWorkingChanges(repoPath, scope, temporary, changes, excluded)
     }
     const skipped = oversized.length > 0 ? { skippedUntracked: oversized } : {}
     const keep = (snapshot: Snapshot): Snapshot => {
@@ -423,39 +414,28 @@ async function assertNoMissedWorkingChanges(
   scope: string,
   temporary: GitOptions,
   changes: readonly Change[],
-  nested: readonly string[],
-  oversized: readonly string[],
+  excluded: readonly string[],
 ): Promise<void> {
-  const skippedKeys = new Set([...nested, ...oversized].map(fileKey))
-  const eligible = changes.filter(
-    ({ state, file }) =>
-      !(state === UNTRACKED && (file.endsWith('/') || skippedKeys.has(fileKey(file)))),
+  const skippedKeys = new Set(excluded.map(fileKey))
+  const skipped = (file: string) => skippedKeys.has(fileKey(file))
+  const eligible = changes.some(
+    ({ state, file }) => state !== UNTRACKED || (!file.endsWith('/') && !skipped(file)),
   )
-  if (eligible.length === 0) return
-  let trackedMissed = await runGit(['diff', '--name-only', '-z', '--', `:(literal)${scope}`], {
-    ...temporary,
-    maxBuffer: LIST_LIMIT,
-  }).then(
-    ({ stdout }) =>
-      stdout
-        .split('\0')
-        .filter(
-          (file) =>
-            file !== '' &&
-            !skippedKeys.has(fileKey(file)) &&
-            !foldersAbove(file).some((above) => skippedKeys.has(fileKey(above))),
-        ),
-    () => [],
+  if (!eligible) return
+
+  const list = (args: string[]) =>
+    runGit([...args, '-z', '--', `:(literal)${scope}`], {
+      ...temporary,
+      maxBuffer: LIST_LIMIT,
+    }).then(
+      ({ stdout }) => stdout.split('\0').filter((file) => file && !skipped(file)),
+      () => [],
+    )
+  let trackedMissed = (await list(['diff', '--name-only'])).filter(
+    (file) => !foldersAbove(file).some(skipped),
   )
-  let untrackedMissed = await runGit(
-    ['ls-files', '--others', '--exclude-standard', '-z', '--', `:(literal)${scope}`],
-    { ...temporary, maxBuffer: LIST_LIMIT },
-  ).then(
-    ({ stdout }) =>
-      stdout
-        .split('\0')
-        .filter((file) => file !== '' && !file.endsWith('/') && !skippedKeys.has(fileKey(file))),
-    () => [],
+  let untrackedMissed = (await list(['ls-files', '--others', '--exclude-standard'])).filter(
+    (file) => !file.endsWith('/'),
   )
   if (trackedMissed.length === 0 && untrackedMissed.length === 0) return
   if (await sparseCheckout(repoPath)) {
@@ -504,34 +484,24 @@ function gitAlternateDir(dir: string): string {
 async function finalizeStagedObjects(stagingDir: string, targetDir: string): Promise<void> {
   const entries = await readdir(stagingDir).catch(() => [])
   for (const name of entries) {
-    if (/^[0-9a-f]{2}$/.test(name)) {
-      const srcBucket = path.join(stagingDir, name)
-      const destBucket = path.join(targetDir, name)
-      const objects = await readdir(srcBucket).catch(() => [])
-      const ready = objects.filter((file) => /^[0-9a-f]{38,62}$/.test(file))
-      if (ready.length === 0) continue
-      await mkdir(destBucket, { recursive: true })
-      for (const oid of ready) {
-        await moveGitObject(path.join(srcBucket, oid), path.join(destBucket, oid))
+    if (name !== 'pack' && !/^[0-9a-f]{2}$/.test(name)) continue
+    const source = path.join(stagingDir, name)
+    const target = path.join(targetDir, name)
+    const files: string[] = await readdir(source).catch(() => [])
+    const ready =
+      name === 'pack'
+        ? files.filter((file) => /^pack-[0-9a-f]+\.idx$/.test(file))
+        : files.filter((file) => /^[0-9a-f]{38,62}$/.test(file))
+    if (ready.length === 0) continue
+    await mkdir(target, { recursive: true })
+    for (const file of ready) {
+      if (name === 'pack') {
+        // Publish a complete pack before making its index visible to Git.
+        const pack = file.replace(/\.idx$/, '.pack')
+        if (!files.includes(pack)) continue
+        await moveGitObject(path.join(source, pack), path.join(target, pack))
       }
-      continue
-    }
-    if (name === 'pack') {
-      const srcPack = path.join(stagingDir, 'pack')
-      const destPack = path.join(targetDir, 'pack')
-      const packFiles: string[] = await readdir(srcPack).catch(() => [])
-      const bases = packFiles
-        .filter((file) => /^pack-[0-9a-f]+\.idx$/.test(file))
-        .map((file) => file.slice(0, -'.idx'.length))
-      if (bases.length === 0) continue
-      await mkdir(destPack, { recursive: true })
-      for (const base of bases) {
-        const packName = `${base}.pack`
-        const idxName = `${base}.idx`
-        if (!packFiles.includes(packName)) continue
-        await moveGitObject(path.join(srcPack, packName), path.join(destPack, packName))
-        await moveGitObject(path.join(srcPack, idxName), path.join(destPack, idxName))
-      }
+      await moveGitObject(path.join(source, file), path.join(target, file))
     }
   }
 }
@@ -544,13 +514,7 @@ async function moveGitObject(src: string, dest: string): Promise<void> {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'EEXIST') return
     if (code !== 'EXDEV') {
-      if (
-        await lstat(dest).then(
-          () => true,
-          () => false,
-        )
-      )
-        return
+      if (await lstat(dest).catch(() => undefined)) return
       if (code !== 'EPERM' && code !== 'EACCES') throw error
     }
   }
@@ -560,14 +524,7 @@ async function moveGitObject(src: string, dest: string): Promise<void> {
     await rename(tmpDest, dest)
   } catch (error) {
     await rm(tmpDest, { force: true }).catch(() => undefined)
-    if (
-      await lstat(dest).then(
-        () => true,
-        () => false,
-      )
-    )
-      return
-    throw error
+    if (!(await lstat(dest).catch(() => undefined))) throw error
   }
 }
 
@@ -576,13 +533,13 @@ function hasNonAscii(value: string): boolean {
   return false
 }
 
-function toGitPath(value: string, precompose: boolean): string {
+function toGitPath(value: string, precompose = false): string {
   const posix = value.split(path.sep).join('/')
   return precompose ? posix.normalize('NFC') : posix
 }
 
-async function precomposeUnicode(repoPath: string): Promise<boolean> {
-  if (process.platform !== 'darwin') return false
+async function precomposeUnicode(repoPath: string, files: readonly string[]): Promise<boolean> {
+  if (process.platform !== 'darwin' || !files.some(hasNonAscii)) return false
   return (
     (await git(repoPath, ['config', '--type=bool', '--get', 'core.precomposeunicode'])) === 'true'
   )
@@ -596,9 +553,8 @@ export async function checkpointScope(
   repoPath: string,
   root = canonicalCheckoutRoot(repoPath),
 ): Promise<{ scope: string; precompose: boolean }> {
-  const raw = (path.relative(root, realpathSync(repoPath)) || '.').split(path.sep).join('/')
-  const precompose =
-    process.platform === 'darwin' && hasNonAscii(raw) && (await precomposeUnicode(root))
+  const raw = toGitPath(path.relative(root, realpathSync(repoPath)) || '.')
+  const precompose = await precomposeUnicode(root, [raw])
   return { scope: precompose ? raw.normalize('NFC') : raw, precompose }
 }
 
@@ -849,24 +805,18 @@ export async function restoreSnapshot(
   const { scope, precompose } = await checkpointScope(repoPath, root)
   repoPath = root
   assertCommit(commit)
-  const effectiveOnly =
+  const ownedKeys =
     only === undefined
       ? undefined
-      : await expandWithRenameSources(repoPath, commit, replaced.commit, scope, only)
-  const listed = among(effectiveOnly)
-  const skippedKeys = new Set((replaced.skippedUntracked ?? []).map(fileKey))
-  if (skippedKeys.size > 0) {
-    const overwritten = await overwrittenSkippedFiles(
-      repoPath,
-      commit,
-      replaced.skippedUntracked!,
-      listed,
+      : await restoreFileKeys(repoPath, commit, replaced.commit, scope, only)
+  const listed = (file: string) => ownedKeys === undefined || matchesFileSet(file, ownedKeys)
+  const skipped = replaced.skippedUntracked ?? []
+  const skippedKeys = new Set(skipped.map(fileKey))
+  const overwritten = await overwrittenSkippedFiles(repoPath, commit, skipped, listed)
+  if (overwritten.length > 0)
+    throw new Error(
+      `Cannot restore: "${overwritten[0]}" is a large untracked file skipped by snapshots and would be overwritten without a backup. Move it aside, then restore again.`,
     )
-    if (overwritten.length > 0)
-      throw new Error(
-        `Cannot restore: "${overwritten[0]}" is a large untracked file skipped by snapshots and would be overwritten without a backup. Move it aside, then restore again.`,
-      )
-  }
 
   // `add -A` leaves out a file that became ignored after the checkpoint, yet
   // the restore below overwrites it with the checkpoint's version. The
@@ -889,50 +839,23 @@ export async function restoreSnapshot(
 
   // With `only`: those of its files that differ now, the only ones written.
   const files =
-    effectiveOnly &&
-    listed(await changedBetween(repoPath, commit, replaced.commit, scope))
-      .split('\0')
-      .filter(Boolean)
+    ownedKeys && (await changedBetween(repoPath, commit, replaced.commit, scope)).filter(listed)
 
-  // Anything that exists now and did not exist at the checkpoint. Computed
-  // against the snapshot we just took rather than the live tree, so untracked
-  // files are included. Treat renames as delete/add so their new paths are removed too.
-  // `-z`: with git's default quotePath, a non-ASCII filename comes out
-  // escape-quoted, the rm below silently no-ops, and the restore is partial
-  // without any error. NUL-delimited output is always the literal path.
-  const added = await git(repoPath, [
-    'diff',
-    '--no-renames',
-    '--name-only',
-    '-z',
-    '--diff-filter=A',
-    commit,
-    replaced.commit,
-    '--',
-    `:(literal)${scope}`,
-  ])
-  if (added === undefined) throw new Error('could not list files to restore')
-  const rollbackAdded = await git(repoPath, [
-    'diff',
-    '--no-renames',
-    '--name-only',
-    '-z',
-    '--diff-filter=A',
-    replaced.commit,
-    commit,
-    '--',
-    `:(literal)${scope}`,
-  ])
-  if (rollbackAdded === undefined) throw new Error('could not list files for restore rollback')
-  if (options?.guardUnpairedMoves && effectiveOnly && listed(added)) {
+  // Compare snapshots so untracked files count. Rollback also needs all added names
+  // to avoid traversing a link or file that was in the way before the restore.
+  const added = await changedBetween(repoPath, commit, replaced.commit, scope, { filter: 'A' })
+  const rollbackAdded = await changedBetween(repoPath, replaced.commit, commit, scope, {
+    filter: 'A',
+    error: 'could not list files for restore rollback',
+  })
+  const removing = added.filter(listed)
+  if (options?.guardUnpairedMoves && ownedKeys && removing.length > 0) {
     // A heavily rewritten move can look like an unrelated deletion and addition.
     // Refuse to remove a potential sole copy. Rollback uses an already verified file set.
-    const restored = new Set(effectiveOnly.map(fileKey))
-    const missing = rollbackAdded.split('\0').find((file) => file && !restored.has(fileKey(file)))
+    const missing = rollbackAdded.find((file) => !listed(file))
     if (missing) {
-      const first = listed(added).split('\0')[0]
       throw new Error(
-        `Restore stopped because "${missing}" is missing and "${first}" may be its only copy. Check both files before trying again.`,
+        `Restore stopped because "${missing}" is missing and "${removing[0]}" may be its only copy. Check both files before trying again.`,
       )
     }
   }
@@ -948,21 +871,17 @@ export async function restoreSnapshot(
     throw new Error(
       `Cannot restore: "${blocking}" is a folder now and holds files or a repository that no checkpoint can bring back. Move the folder elsewhere, then restore again.`,
     )
-  const needsPrecompose =
-    precompose ||
-    (process.platform === 'darwin' &&
-      (files?.some(hasNonAscii) ?? false) &&
-      (await precomposeUnicode(repoPath)))
+  const needsPrecompose = precompose || (await precomposeUnicode(repoPath, files ?? []))
   try {
-    await restoreTree(repoPath, commit, scope, listed(added), files, new Set(), needsPrecompose)
+    await restoreTree(repoPath, commit, scope, removing, files, new Set(), needsPrecompose)
   } catch (error) {
     try {
-      const replacedNames = new Set(added.split('\0'))
+      const replacedNames = new Set(added)
       await restoreTree(
         repoPath,
         replaced.commit,
         scope,
-        listed(rollbackAdded),
+        rollbackAdded.filter(listed),
         files,
         replacedNames,
         needsPrecompose,
@@ -987,21 +906,10 @@ export function matchesFileSet(file: string, keys: ReadonlySet<string>): boolean
   return keys.has(fileKey(file))
 }
 
-/** Cuts one of git's `-z` lists down to the files in `only`; without it the list stays whole. */
-function among(only: readonly string[] | undefined): (files: string) => string {
-  if (only === undefined) return (files) => files
-  const keys = new Set(
-    only
-      .map((entry) => entry.replace(/\/+$/, ''))
-      .filter((entry) => entry !== '' && entry !== '.')
-      .map(fileKey),
-  )
-  return (files) =>
-    files
-      .split('\0')
-      .filter((file) => file !== '' && matchesFileSet(file, keys))
-      .map((file) => `${file}\0`)
-      .join('')
+function cleanFileNames(files: readonly string[]): string[] {
+  return files
+    .map((entry) => entry.replace(/\/+$/, ''))
+    .filter((entry) => entry !== '' && entry !== '.')
 }
 
 /** Files recorded inside directory `dir/` of snapshot `commit` (empty if `dir` is absent or a file). */
@@ -1021,11 +929,41 @@ async function treeFilesUnder(root: string, commit: string, dir: string): Promis
   return out.split('\0').filter(Boolean)
 }
 
-/**
- * Rename pairs between two snapshots within `scope`, including files inside a verified whole-folder
- * move (where `oldDir` completely disappeared in `to` and `newDir` did not exist in `from`) whose
- * own content was rewritten enough to defeat per-file similarity detection.
- */
+type Rename = { from: string; to: string }
+
+/** A same-name rename can identify a folder move only if both directories have a unique peer. */
+async function movedFolders(root: string, from: string, to: string, renames: readonly Rename[]) {
+  const sources = new Map<string, Set<string>>()
+  const destinations = new Map<string, Set<string>>()
+  const link = (peers: Map<string, Set<string>>, dir: string, peer: string) => {
+    const matches = peers.get(dir) ?? new Set<string>()
+    matches.add(peer)
+    peers.set(dir, matches)
+  }
+  for (const pair of renames) {
+    if (path.posix.basename(pair.from) !== path.posix.basename(pair.to)) continue
+    const oldDir = path.posix.dirname(pair.from)
+    const newDir = path.posix.dirname(pair.to)
+    if (oldDir === newDir || oldDir === '.' || newDir === '.') continue
+    link(sources, newDir, oldDir)
+    link(destinations, oldDir, newDir)
+  }
+
+  const verified = new Map<string, string>()
+  for (const [newDir, candidates] of sources) {
+    if (candidates.size !== 1) continue
+    const [oldDir] = candidates
+    if (!oldDir || destinations.get(oldDir)?.size !== 1) continue
+    // The destination must be new and the entire source must have disappeared.
+    const [before, after] = await Promise.all([
+      treeFilesUnder(root, from, newDir),
+      treeFilesUnder(root, to, oldDir),
+    ])
+    if (before.length === 0 && after.length === 0) verified.set(newDir, oldDir)
+  }
+  return verified
+}
+
 async function renamePairsBetween(root: string, from: string, to: string, scope: string) {
   const out = await git(root, [
     'diff',
@@ -1039,71 +977,40 @@ async function renamePairsBetween(root: string, from: string, to: string, scope:
   ])
   if (out === undefined) throw new Error('Could not verify moves since the checkpoint.')
   const fields = out.split('\0')
-  const renames: Array<{ from: string; to: string }> = []
-  const deleted: string[] = []
+  const renames: Rename[] = []
+  const deleted = new Map<string, string>()
   const added: string[] = []
   for (let at = 0; at < fields.length;) {
-    const code = fields[at++] ?? ''
+    const code = fields[at++]!
     if (!code) continue
+    const file = fields[at++]
     if (code.startsWith('R') || code.startsWith('C')) {
-      const oldPath = fields[at++]
-      const newPath = fields[at++]
-      if (code.startsWith('R') && oldPath && newPath) renames.push({ from: oldPath, to: newPath })
+      const target = fields[at++]
+      if (code.startsWith('R') && file && target) renames.push({ from: file, to: target })
       continue
     }
-    const file = fields[at++]
     if (!file) continue
-    if (code.startsWith('D')) deleted.push(file)
+    if (code.startsWith('D')) deleted.set(fileKey(file), file)
     else if (code.startsWith('A')) added.push(file)
   }
-  if (renames.length > 0 && deleted.length > 0 && added.length > 0) {
-    const candidatesByNew = new Map<string, Set<string>>()
-    const candidatesByOld = new Map<string, Set<string>>()
-    for (const pair of renames) {
-      if (path.posix.basename(pair.from) !== path.posix.basename(pair.to)) continue
-      const oldDir = path.posix.dirname(pair.from)
-      const newDir = path.posix.dirname(pair.to)
-      if (oldDir === newDir || oldDir === '.' || newDir === '.') continue
-      const olds = candidatesByNew.get(newDir) ?? new Set<string>()
-      olds.add(oldDir)
-      candidatesByNew.set(newDir, olds)
-      const news = candidatesByOld.get(oldDir) ?? new Set<string>()
-      news.add(newDir)
-      candidatesByOld.set(oldDir, news)
-    }
-    const verifiedMovedDirs = new Map<string, string>()
-    for (const [newDir, olds] of candidatesByNew) {
-      if (olds.size !== 1) continue
-      const oldDir = [...olds][0]!
-      if ((candidatesByOld.get(oldDir)?.size ?? 0) !== 1) continue
-      // Only treat as a whole-folder move if `newDir` did not exist at `from`
-      // and `oldDir` is completely gone at `to`.
-      const [inFromNew, inToOld] = await Promise.all([
-        treeFilesUnder(root, from, newDir),
-        treeFilesUnder(root, to, oldDir),
-      ])
-      if (inFromNew.length === 0 && inToOld.length === 0) {
-        verifiedMovedDirs.set(newDir, oldDir)
-      }
-    }
-    if (verifiedMovedDirs.size > 0) {
-      const deletedByKey = new Map(deleted.map((file) => [fileKey(file), file]))
-      for (const file of added) {
-        for (const [newDir, oldDir] of verifiedMovedDirs) {
-          const prefix = `${newDir}/`
-          if (!file.startsWith(prefix)) continue
-          const candidate = `${oldDir}/${file.slice(prefix.length)}`
-          const match = deletedByKey.get(fileKey(candidate))
-          if (match) {
-            renames.push({ from: match, to: file })
-            break
-          }
+
+  // Inside a verified folder move even a complete rewrite can be paired by relative path.
+  if (renames.length && deleted.size && added.length) {
+    const moved = await movedFolders(root, from, to, renames)
+    for (const file of added) {
+      for (const [newDir, oldDir] of moved) {
+        if (!file.startsWith(`${newDir}/`)) continue
+        const previous = path.posix.join(oldDir, file.slice(newDir.length + 1))
+        const match = deleted.get(fileKey(previous))
+        if (match) {
+          renames.push({ from: match, to: file })
+          break
         }
       }
     }
   }
-  // Only an ancestor of a changed path can be a moved folder. In a normal edit,
-  // avoid two extra Git processes per file to prove that it isn't a directory.
+
+  // Only ancestors of changed paths warrant extra Git calls to check for folder moves.
   const folders = new Set<string>()
   for (const file of fields) {
     if (!file.includes('/')) continue
@@ -1112,103 +1019,78 @@ async function renamePairsBetween(root: string, from: string, to: string, scope:
   return { renames, folders }
 }
 
-/**
- * Expand a filtered file list with:
- * 1. Verified rename sources (`pair.from`) when `pair.to` is explicitly owned.
- * 2. Exact single-file move destination (`pair.to`) when BOTH `pair.from` and its target directory
- *    `dirname(pair.to)` are explicitly named (e.g. `mv tmp.txt src`) and `pair.from -> pair.to`
- *    is a verified rename keeping the same basename — never expanding any other file in `src/`.
- * 3. Exact matched file pairs of a verified whole-folder move when BOTH `oldDir` and `newDir`
- *    are explicitly named, `oldDir` completely disappeared in `to`, and `newDir` did not exist in
- *    `from` — never matching unrelated files in existing directories.
- */
-async function expandWithRenameSources(
+/** Exact file keys for restore, including the verified other side of a move. */
+async function restoreFileKeys(
   root: string,
   from: string,
   to: string,
   scope: string,
   files: readonly string[],
-): Promise<string[]> {
-  if (files.length === 0) return []
-  const cleaned = files
-    .map((entry) => entry.replace(/\/+$/, ''))
-    .filter((entry) => entry !== '' && entry !== '.')
+): Promise<ReadonlySet<string>> {
+  const cleaned = cleanFileNames(files)
   const keys = new Set(cleaned.map(fileKey))
-  const out = [...cleaned]
-  const addPath = (file: string) => {
-    const key = fileKey(file)
-    if (keys.has(key)) return
-    keys.add(key)
-    out.push(file)
-  }
+  if (files.length === 0) return keys
 
   const { renames, folders } = await renamePairsBetween(root, from, to, scope)
   for (const pair of renames) {
-    if (matchesFileSet(pair.to, keys) && !matchesFileSet(pair.from, keys)) {
-      addPath(pair.from)
+    if (matchesFileSet(pair.to, keys)) {
+      keys.add(fileKey(pair.from))
     } else if (
+      // `mv file src` names both the source and destination folder. Only include src/file.
       matchesFileSet(pair.from, keys) &&
-      !matchesFileSet(pair.to, keys) &&
       path.posix.basename(pair.from) === path.posix.basename(pair.to) &&
-      keys.has(fileKey(path.posix.dirname(pair.to)))
+      matchesFileSet(path.posix.dirname(pair.to), keys)
     ) {
-      addPath(pair.to)
+      keys.add(fileKey(pair.to))
     }
   }
 
-  // Check explicitly named whole-folder moves (`mv old-dir new-dir`): only when `oldDir` is
-  // completely gone in `to` and `newDir` did not exist in `from`.
-  const oldDirFiles = new Map<string, string[]>()
-  const newDirFiles = new Map<string, string[]>()
+  // For `mv old-dir new-dir` require both names, a complete move and one matching destination.
   const namedFolders = cleaned.filter((entry) => folders.has(fileKey(entry)))
-  if (namedFolders.length < 2) return out
-  for (const entry of namedFolders) {
-    const [inFrom, inTo] = await Promise.all([
-      treeFilesUnder(root, from, entry),
-      treeFilesUnder(root, to, entry),
+  if (namedFolders.length < 2) return keys
+  const sources = new Map<string, string[]>()
+  const destinations = new Map<string, Map<string, string>>()
+  for (const dir of namedFolders) {
+    const [before, after] = await Promise.all([
+      treeFilesUnder(root, from, dir),
+      treeFilesUnder(root, to, dir),
     ])
-    if (inFrom.length > 0 && inTo.length === 0) oldDirFiles.set(entry, inFrom)
-    else if (inFrom.length === 0 && inTo.length > 0) newDirFiles.set(entry, inTo)
+    if (before.length && !after.length) sources.set(dir, before)
+    if (!before.length && after.length) {
+      destinations.set(
+        dir,
+        new Map(after.map((file) => [fileKey(file.slice(dir.length + 1)), file])),
+      )
+    }
   }
-  if (oldDirFiles.size > 0 && newDirFiles.size > 0) {
-    for (const [oldDir, fromFiles] of oldDirFiles) {
-      const oldPrefix = `${oldDir}/`
-      const relFrom = fromFiles.map((f) => f.slice(oldPrefix.length))
-      const matches: Array<{ newDir: string; toByRel: Map<string, string> }> = []
-      for (const [newDir, toFiles] of newDirFiles) {
-        const newPrefix = `${newDir}/`
-        const toByRel = new Map(toFiles.map((f) => [fileKey(f.slice(newPrefix.length)), f]))
-        if (relFrom.some((rel) => toByRel.has(fileKey(rel)))) {
-          matches.push({ newDir, toByRel })
-        }
-      }
-      if (matches.length !== 1) continue
-      const { toByRel } = matches[0]!
-      for (let idx = 0; idx < fromFiles.length; idx += 1) {
-        const oldFile = fromFiles[idx]!
-        const movedFile = toByRel.get(fileKey(relFrom[idx]!))
-        if (movedFile) {
-          addPath(oldFile)
-          addPath(movedFile)
-        }
+  for (const [dir, originals] of sources) {
+    const relative = originals.map((file) => fileKey(file.slice(dir.length + 1)))
+    const matches = [...destinations.values()].filter((dest) =>
+      relative.some((key) => dest.has(key)),
+    )
+    if (matches.length !== 1) continue
+    const destination = matches[0]!
+    for (const [index, original] of originals.entries()) {
+      const moved = destination.get(relative[index]!)
+      if (moved) {
+        keys.add(fileKey(original))
+        keys.add(fileKey(moved))
       }
     }
   }
-
-  return out
+  return keys
 }
 
 async function overwrittenSkippedFiles(
   root: string,
   commit: string,
   skipped: readonly string[],
-  listed: (files: string) => string,
+  matches: (file: string) => boolean,
 ): Promise<string[]> {
   if (skipped.length === 0) return []
-  const hits: string[] = []
-  const matches = (file: string) => listed(`${file}\0`) !== ''
+  const hits = new Set<string>()
 
-  // 1. Direct collision: `commit` holds a file at the exact same path as an oversized skipped file.
+  // A file in the checkpoint would overwrite a skipped file at the same path.
   const directCandidates = skipped.filter(matches)
   if (directCandidates.length > 0) {
     const held = await git(root, [
@@ -1220,11 +1102,12 @@ async function overwrittenSkippedFiles(
       '--',
       ...directCandidates.map((file) => `:(literal)${file}`),
     ])
-    for (const file of held ? held.split('\0').filter(Boolean) : []) hits.push(file)
+    for (const file of held?.split('\0') ?? []) {
+      if (file) hits.add(file)
+    }
   }
 
-  // 2. File-over-dir collision: `commit` holds a file/link at an ancestor folder of a skipped file
-  //    (e.g. `weights` was a file at C0, now `weights/model.bin` is oversized untracked).
+  // A file or link could replace a folder containing a skipped file.
   const ancestorToSkipped = new Map<string, string>()
   for (const file of skipped) {
     for (const above of foldersAbove(file)) {
@@ -1239,7 +1122,7 @@ async function overwrittenSkippedFiles(
       '--',
       ...[...ancestorToSkipped.keys()].map((dir) => `:(literal)${dir}`),
     ])
-    for (const entry of ancestors ? ancestors.split('\0').filter(Boolean) : []) {
+    for (const entry of ancestors?.split('\0') ?? []) {
       const tab = entry.indexOf('\t')
       if (tab === -1) continue
       const meta = entry.slice(0, tab)
@@ -1247,41 +1130,42 @@ async function overwrittenSkippedFiles(
       // Only non-tree entries (blobs, symlinks, gitlinks) replace a directory on restore.
       if (!meta.includes(' tree ')) {
         const skippedChild = ancestorToSkipped.get(name)
-        if (skippedChild) hits.push(skippedChild)
+        if (skippedChild) hits.add(skippedChild)
       }
     }
   }
 
-  // 3. Dir-over-file collision: `commit` holds files under `<skippedFile>/`, so restoring them
-  //    would remove the oversized file standing at `<skippedFile>`.
+  // A restored directory could also replace the skipped file itself.
   for (const file of skipped) {
-    if (hits.includes(file)) continue
+    if (hits.has(file)) continue
     const under = await treeFilesUnder(root, commit, file)
-    if (under.some(matches)) hits.push(file)
+    if (under.some(matches)) hits.add(file)
   }
 
-  return [...new Set(hits)]
+  return [...hits]
 }
 
-/** The files that differ between two snapshots, as git's `-z` list. */
+/** Treat moves as deletion/addition. NUL separation keeps every filename literal. */
 async function changedBetween(
   root: string,
   from: string,
   to: string,
   scope: string,
-): Promise<string> {
+  options: { filter?: 'A' | 'D' | 'DT'; error?: string } = {},
+): Promise<string[]> {
   const changed = await git(root, [
     'diff',
     '--no-renames',
     '--name-only',
     '-z',
+    ...(options.filter ? [`--diff-filter=${options.filter}`] : []),
     from,
     to,
     '--',
     `:(literal)${scope}`,
   ])
-  if (changed === undefined) throw new Error('could not list files to restore')
-  return changed
+  if (changed === undefined) throw new Error(options.error ?? 'could not list files to restore')
+  return changed.split('\0').filter(Boolean)
 }
 
 /**
@@ -1298,7 +1182,7 @@ export async function filesRestored(
   assertCommit(replaced)
   const root = canonicalCheckoutRoot(repoPath)
   const { scope } = await checkpointScope(repoPath, root)
-  return (await changedBetween(root, restored, replaced, scope)).split('\0').filter(Boolean)
+  return changedBetween(root, restored, replaced, scope)
 }
 
 /**
@@ -1314,21 +1198,10 @@ async function ignoredSinceCheckpoint(
   checkpoint: string,
   snapshot: string,
   scope: string,
-  listed: (files: string) => string,
+  listed: (file: string) => boolean,
   skippedKeys: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
-  const missing = await git(root, [
-    'diff',
-    '--no-renames',
-    '--name-only',
-    '-z',
-    '--diff-filter=D',
-    checkpoint,
-    snapshot,
-    '--',
-    `:(literal)${scope}`,
-  ])
-  if (missing === undefined) throw new Error('could not list files to restore')
+  const missing = await changedBetween(root, checkpoint, snapshot, scope, { filter: 'D' })
   const folders = new Map<string, Promise<boolean>>()
   const realFolder = (folder: string): Promise<boolean> => {
     if (folder === '.') return Promise.resolve(true)
@@ -1345,7 +1218,7 @@ async function ignoredSinceCheckpoint(
     return known
   }
   const files = new Set<string>()
-  for (const file of listed(missing).split('\0').filter(Boolean)) {
+  for (const file of missing.filter(listed)) {
     if (skippedKeys.has(fileKey(file))) continue
     if (!(await realFolder(path.posix.dirname(file)))) {
       const blocker = await blockingAncestor(root, file)
@@ -1382,13 +1255,13 @@ async function restoreTree(
   repoPath: string,
   commit: string,
   scope: string,
-  added: string,
+  added: readonly string[],
   files?: readonly string[],
   replacedNames: ReadonlySet<string> = new Set(),
   precompose = false,
 ): Promise<void> {
   const removed = new Set<string>()
-  for (const file of added.split('\0').filter(Boolean)) {
+  for (const file of added) {
     removed.add(file)
     if (
       foldersAbove(file).some((folder) => replacedNames.has(folder)) &&
@@ -1477,24 +1350,13 @@ async function folderNoSnapshotHolds(
   checkpoint: string,
   snapshot: string,
   scope: string,
-  listed: (files: string) => string,
+  listed: (file: string) => boolean,
   skippedKeys: ReadonlySet<string> = new Set(),
 ): Promise<string | undefined> {
   // Deleted, or changed type: a file the snapshot holds as a submodule's gitlink.
-  const replaced = await git(root, [
-    'diff',
-    '--no-renames',
-    '--name-only',
-    '-z',
-    '--diff-filter=DT',
-    checkpoint,
-    snapshot,
-    '--',
-    `:(literal)${scope}`,
-  ])
-  if (replaced === undefined) throw new Error('could not list files to restore')
+  const replaced = await changedBetween(root, checkpoint, snapshot, scope, { filter: 'DT' })
   const looked: LookedAt = new Map()
-  for (const file of listed(replaced).split('\0').filter(Boolean)) {
+  for (const file of replaced.filter(listed)) {
     const at = path.join(root, file)
     if (!(await staysOnThisComputer(path.dirname(at), root, looked).catch(() => false))) continue
     if (!(await lstat(at).catch(() => undefined))?.isDirectory()) continue
@@ -1540,18 +1402,9 @@ export async function changedSince(repoPath: string, commit: string): Promise<st
   const now = await takeSnapshot(repoPath)
   const root = canonicalCheckoutRoot(repoPath)
   const { scope } = await checkpointScope(repoPath, root)
-  const out = await git(root, [
-    'diff',
-    '--no-renames',
-    '--name-only',
-    '-z',
-    commit,
-    now.commit,
-    '--',
-    `:(literal)${scope}`,
-  ])
-  if (out === undefined) throw new Error('could not read checkpoint changes')
-  return out.split('\0').filter(Boolean)
+  return changedBetween(root, commit, now.commit, scope, {
+    error: 'could not read checkpoint changes',
+  })
 }
 
 /**
@@ -1567,9 +1420,9 @@ export async function changedSinceFor(
   const root = canonicalCheckoutRoot(repoPath)
   const { scope } = await checkpointScope(repoPath, root)
   const changed = await changedBetween(root, commit, now.commit, scope)
-  if (own === undefined) return changed.split('\0').filter(Boolean)
-  const expanded = await expandWithRenameSources(root, commit, now.commit, scope, own)
-  return among(expanded)(changed).split('\0').filter(Boolean)
+  if (own === undefined) return changed
+  const keys = await restoreFileKeys(root, commit, now.commit, scope, own)
+  return changed.filter((file) => matchesFileSet(file, keys))
 }
 
 /**
@@ -1589,7 +1442,8 @@ export async function changedSinceRestore(
   if (files.length === 0) return []
   const root = canonicalCheckoutRoot(repoPath)
   const { scope } = await checkpointScope(repoPath, root)
-  const listed = among(files)
+  const keys = new Set(cleanFileNames(files).map(fileKey))
+  const listed = (file: string) => matchesFileSet(file, keys)
   let now = await takeSnapshot(repoPath)
   const ignored = new Set([
     ...(await ignoredSinceCheckpoint(root, restored, now.commit, scope, listed)),
@@ -1685,11 +1539,10 @@ export async function patchSince(
   const root = canonicalCheckoutRoot(repoPath)
   const { scope: rawScope, precompose } = await checkpointScope(repoPath, root)
   const scope = rawScope === '.' ? '' : rawScope
-  const posix = (value: string) => value.split(path.sep).join('/')
   const rootFiles = files.map((file) =>
-    scope === '' ? posix(file) : posix(path.posix.join(scope, posix(file))),
+    scope === '' ? toGitPath(file) : path.posix.join(scope, toGitPath(file)),
   )
-  const expanded = await expandWithRenameSources(root, commit, now.commit, rawScope, rootFiles)
+  const expandedKeys = await restoreFileKeys(root, commit, now.commit, rawScope, rootFiles)
   // Resolve to exact changed files only so a directory name in `files` never widens `git diff`.
   const statusRaw = await git(root, [
     'diff',
@@ -1702,41 +1555,29 @@ export async function patchSince(
     `:(literal)${rawScope}`,
   ])
   if (statusRaw === undefined) return undefined
-  const expandedKeys = new Set(
-    expanded
-      .map((entry) => entry.replace(/\/+$/, ''))
-      .filter((entry) => entry !== '' && entry !== '.')
-      .map(fileKey),
-  )
   const exactChanged: string[] = []
-  const addedOwned: string[] = []
-  const unpairedDeleted: string[] = []
+  let addedOwned: string | undefined
+  let unpairedDeleted: string | undefined
   const statusFields = statusRaw.split('\0')
   for (let at = 0; at + 1 < statusFields.length; at += 2) {
     const code = statusFields[at]!
     const file = statusFields[at + 1]!
     if (!code || !file) continue
-    const owned = matchesFileSet(file, expandedKeys)
-    if (owned) {
+    if (matchesFileSet(file, expandedKeys)) {
       exactChanged.push(file)
-      if (code.startsWith('A')) addedOwned.push(file)
+      if (code.startsWith('A')) addedOwned ??= file
     } else if (code.startsWith('D')) {
-      unpairedDeleted.push(file)
+      unpairedDeleted ??= file
     }
   }
   if (exactChanged.length === 0) return ''
-  // S001 guard: never emit a `new file` undo patch that would delete an added file while a file
-  // deleted in the same turn remains missing without a verified rename match.
-  if (addedOwned.length > 0 && unpairedDeleted.length > 0) {
+  // An unmatched deletion could make this new file the only surviving copy.
+  if (addedOwned && unpairedDeleted) {
     throw new Error(
-      `Refusing to build an undo patch that deletes added file "${addedOwned[0]}" while "${unpairedDeleted[0]}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
+      `Refusing to build an undo patch that deletes added file "${addedOwned}" while "${unpairedDeleted}" was deleted since the checkpoint without a verified rename match. Original files are preserved in snapshot ${now.commit}.`,
     )
   }
-  const needsPrecompose =
-    precompose ||
-    (process.platform === 'darwin' &&
-      exactChanged.some(hasNonAscii) &&
-      (await precomposeUnicode(root)))
+  const needsPrecompose = precompose || (await precomposeUnicode(root, exactChanged))
   const folderPrefix = toGitPath(realpathSync(repoPath), needsPrecompose)
   const out = await git(
     root,

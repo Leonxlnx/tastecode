@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import {
   changedSince,
   changedSinceFor,
@@ -34,27 +34,36 @@ import {
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true })
 
+function commitAll(dir: string, message: string) {
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-q', '-m', message)
+}
+
 function makeRepo(): string {
+  resetSnapshotBackoff()
   const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-restore-bugs-'))
+  onTestFinished(async () => {
+    resetSnapshotBackoff()
+    await clearSnapshotRefs(dir).catch(() => undefined)
+    rmSync(dir, { recursive: true, force: true })
+  })
   git(dir, 'init', '-q')
   git(dir, 'config', 'user.email', 'test@example.com')
   git(dir, 'config', 'user.name', 'Test User')
   writeFileSync(path.join(dir, 'file.txt'), 'line 1\nline 2\nline 3\n')
-  git(dir, 'add', '.')
-  git(dir, 'commit', '-q', '-m', 'init')
+  commitAll(dir, 'init')
   return dir
 }
 
 const cmdEvent = (
   id: string,
-  turnId: string,
   command: string,
   status: 'started' | 'completed' | 'failed' = 'completed',
 ): WriteEvent => ({
   type: status === 'started' ? 'item.started' : 'item.completed',
   item: {
     id,
-    turnId,
+    turnId: 't1',
     type: 'command',
     status,
     command,
@@ -63,66 +72,47 @@ const cmdEvent = (
 })
 
 describe('S001: rename preservation on Undo and Restore', () => {
-  let repo: string
-
-  beforeEach(() => {
-    repo = makeRepo()
-  })
-
-  afterEach(async () => {
-    await clearSnapshotRefs(repo).catch(() => undefined)
-    rmSync(repo, { recursive: true, force: true })
-  })
-
   it('restores original file (with uncommitted edits) when agent moves and edits under a new name', async () => {
-    writeFileSync(path.join(repo, 'file.txt'), 'line 1\nline 2\nline 3\nuncommitted line\n')
+    const repo = makeRepo()
+    const source = path.join(repo, 'file.txt')
+    const target = path.join(repo, 'renamed.txt')
+    const original = 'line 1\nline 2\nline 3\nuncommitted line\n'
+    const edited = original + 'agent added\n'
+    const moveAndEdit = () => {
+      renameSync(source, target)
+      writeFileSync(target, edited)
+    }
+    const expectOriginal = () => {
+      expect(existsSync(target)).toBe(false)
+      expect(readFileSync(source, 'utf8')).toBe(original)
+    }
+
+    writeFileSync(source, original)
     const before = await takeSnapshot(repo)
+    moveAndEdit()
 
-    // Agent ran `mv file.txt renamed.txt` via shell and edited `renamed.txt` with edit tool.
-    renameSync(path.join(repo, 'file.txt'), path.join(repo, 'renamed.txt'))
-    writeFileSync(
-      path.join(repo, 'renamed.txt'),
-      'line 1\nline 2\nline 3\nuncommitted line\nagent added\n',
-    )
-
-    // Dialog preview (changedSinceFor) names both paths when only renamed.txt was reported.
+    // Preview and Undo must find both sides even when only the new name was reported.
     const listed = await changedSinceFor(repo, before.commit, ['renamed.txt'])
     expect(listed.sort()).toEqual(['file.txt', 'renamed.txt'])
-
-    // Turn diff Undo (patchSince -> reverseUnifiedDiff) restores file.txt and deletes renamed.txt.
     const patch = await patchSince(repo, before.commit, ['renamed.txt'])
     expect(patch).toBeTruthy()
     expect(patch).toContain('file.txt')
     expect(patch).toContain('renamed.txt')
-
     await reverseUnifiedDiff(repo, patch!, before.commit)
-    expect(existsSync(path.join(repo, 'renamed.txt'))).toBe(false)
-    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(
-      'line 1\nline 2\nline 3\nuncommitted line\n',
-    )
+    expectOriginal()
 
-    // Re-apply move and verify restoreSnapshot(..., ['renamed.txt']) also restores file.txt and is undoable.
-    renameSync(path.join(repo, 'file.txt'), path.join(repo, 'renamed.txt'))
-    writeFileSync(
-      path.join(repo, 'renamed.txt'),
-      'line 1\nline 2\nline 3\nuncommitted line\nagent added\n',
-    )
+    moveAndEdit()
     const replaced = await restoreSnapshot(repo, before.commit, undefined, ['renamed.txt'])
-    expect(existsSync(path.join(repo, 'renamed.txt'))).toBe(false)
-    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(
-      'line 1\nline 2\nline 3\nuncommitted line\n',
-    )
+    expectOriginal()
     expect(replaced.files?.sort()).toEqual(['file.txt', 'renamed.txt'])
 
-    // Undo the restore -> moves back cleanly to renamed.txt.
     await restoreSnapshot(repo, replaced.commit, undefined, replaced.files)
-    expect(existsSync(path.join(repo, 'file.txt'))).toBe(false)
-    expect(readFileSync(path.join(repo, 'renamed.txt'), 'utf8')).toBe(
-      'line 1\nline 2\nline 3\nuncommitted line\nagent added\n',
-    )
+    expect(existsSync(source)).toBe(false)
+    expect(readFileSync(target, 'utf8')).toBe(edited)
   })
 
   it('restores short rewritten moved files when the shell mv command is recorded', async () => {
+    const repo = makeRepo()
     writeFileSync(path.join(repo, 'small.txt'), 'alpha\n')
     const before = await takeSnapshot(repo)
 
@@ -132,7 +122,7 @@ describe('S001: rename preservation on Undo and Restore', () => {
     const own = checkoutFiles(
       repo,
       writtenPaths([
-        cmdEvent('c1', 't1', 'mv small.txt small-renamed.txt'),
+        cmdEvent('c1', 'mv small.txt small-renamed.txt'),
         {
           type: 'item.completed',
           item: {
@@ -153,12 +143,12 @@ describe('S001: rename preservation on Undo and Restore', () => {
   })
 
   it('pairs a heavily rewritten file inside a moved folder without restoring unrelated deletions', async () => {
+    const repo = makeRepo()
     mkdirSync(path.join(repo, 'dir'))
     writeFileSync(path.join(repo, 'dir', 'keep.txt'), 'same content here\nline two\n')
     writeFileSync(path.join(repo, 'dir', 'rewritten.txt'), 'old short\n')
     writeFileSync(path.join(repo, 'unrelated.txt'), 'user file\n')
-    git(repo, 'add', '.')
-    git(repo, 'commit', '-q', '-m', 'add dir and unrelated')
+    commitAll(repo, 'add dir and unrelated')
     const before = await takeSnapshot(repo)
 
     // User deletes unrelated.txt outside this chat.
@@ -179,17 +169,6 @@ describe('S001: rename preservation on Undo and Restore', () => {
 })
 
 describe('S041: shell command write tracking and restore-scope', () => {
-  let repo: string
-
-  beforeEach(() => {
-    repo = makeRepo()
-  })
-
-  afterEach(async () => {
-    await clearSnapshotRefs(repo).catch(() => undefined)
-    rmSync(repo, { recursive: true, force: true })
-  })
-
   it('extracts write/move/delete targets from shell commands while ignoring read-only inputs', () => {
     expect(
       commandWrittenPaths(`/bin/zsh -lc 'printf "two" > cl2.txt && mv a.txt cl-moved.txt'`).sort(),
@@ -215,17 +194,17 @@ describe('S041: shell command write tracking and restore-scope', () => {
   it('includes completed command targets in writtenPaths and skips failed commands', () => {
     expect(
       writtenPaths([
-        cmdEvent('c1', 't1', 'printf "two" > cl2.txt && mv a.txt cl-moved.txt', 'completed'),
-        cmdEvent('c2', 't1', 'rm denied.txt', 'failed'),
+        cmdEvent('c1', 'printf "two" > cl2.txt && mv a.txt cl-moved.txt'),
+        cmdEvent('c2', 'rm denied.txt', 'failed'),
       ]).sort(),
     ).toEqual(['a.txt', 'cl-moved.txt', 'cl2.txt'])
   })
 
   it('restores shell-written and shell-moved files while leaving concurrent user edits untouched', async () => {
+    const repo = makeRepo()
     writeFileSync(path.join(repo, 'a.txt'), 'original a\n')
     writeFileSync(path.join(repo, 'user.txt'), 'user original\n')
-    git(repo, 'add', '.')
-    git(repo, 'commit', '-q', '-m', 'seed')
+    commitAll(repo, 'seed')
     const before = await takeSnapshot(repo)
 
     // Agent writes via shell only (no file_change events).
@@ -236,9 +215,7 @@ describe('S041: shell command write tracking and restore-scope', () => {
 
     const own = checkoutFiles(
       repo,
-      writtenPaths([
-        cmdEvent('c1', 't1', 'printf "two" > cl2.txt && mv a.txt cl-moved.txt', 'completed'),
-      ]),
+      writtenPaths([cmdEvent('c1', 'printf "two" > cl2.txt && mv a.txt cl-moved.txt')]),
     )
     const allChanged = await changedSince(repo, before.commit)
     const partitioned = partitionChangedFiles(allChanged, own)
@@ -253,14 +230,14 @@ describe('S041: shell command write tracking and restore-scope', () => {
   })
 
   it('verifies whole-folder move via snapshots in changedSinceFor and restoreSnapshot without blind recursive matching in ownOnly', async () => {
+    const repo = makeRepo()
     mkdirSync(path.join(repo, 'old-dir'))
     writeFileSync(path.join(repo, 'old-dir', 'nested.txt'), 'hello\n')
-    git(repo, 'add', '.')
-    git(repo, 'commit', '-q', '-m', 'dir')
+    commitAll(repo, 'dir')
     const before = await takeSnapshot(repo)
 
     renameSync(path.join(repo, 'old-dir'), path.join(repo, 'new-dir'))
-    const own = checkoutFiles(repo, writtenPaths([cmdEvent('c1', 't1', 'mv old-dir new-dir')]))
+    const own = checkoutFiles(repo, writtenPaths([cmdEvent('c1', 'mv old-dir new-dir')]))
     // ownOnly uses exact file matching only (never recursive directory prefixes).
     expect(ownOnly(['old-dir/nested.txt', 'new-dir/nested.txt', 'other.txt'], own)).toEqual([])
     // Snapshot-backed changedSinceFor & restoreSnapshot verify the whole-folder move safely.
@@ -276,26 +253,18 @@ describe('S041: shell command write tracking and restore-scope', () => {
 })
 
 describe('S042: accented / NFD subfolder paths on macOS', () => {
-  let repo: string
-
-  beforeEach(() => {
-    repo = makeRepo()
-  })
-
-  afterEach(async () => {
-    await clearSnapshotRefs(repo).catch(() => undefined)
-    rmSync(repo, { recursive: true, force: true })
-  })
+  function accentedFolder(repo: string) {
+    const dir = path.join(repo, 'uni', 'U\u0308bung')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'a.txt'), 'before\n')
+    commitAll(repo, 'accented folder')
+    return dir
+  }
 
   it('snapshots and restores changes inside an NFD accented subfolder with core.precomposeunicode=true', async () => {
-    const nfdSub = path.join('uni', 'U\u0308bung')
-    const nfcSub = path.join('uni', '\u00dcbung')
-    const nfdDir = path.join(repo, nfdSub)
-    const nfcDir = path.join(repo, nfcSub)
-    mkdirSync(nfdDir, { recursive: true })
-    writeFileSync(path.join(nfdDir, 'a.txt'), 'before\n')
-    git(repo, 'add', '.')
-    git(repo, 'commit', '-q', '-m', 'accented folder')
+    const repo = makeRepo()
+    const nfdDir = accentedFolder(repo)
+    const nfcDir = path.join(repo, 'uni', '\u00dcbung')
 
     const before = await takeSnapshot(nfdDir)
     expect(before.clean).toBe(true)
@@ -320,12 +289,9 @@ describe('S042: accented / NFD subfolder paths on macOS', () => {
   })
 
   it('also works when core.precomposeunicode is explicitly false', async () => {
+    const repo = makeRepo()
     git(repo, 'config', 'core.precomposeunicode', 'false')
-    const nfdDir = path.join(repo, 'uni', 'U\u0308bung')
-    mkdirSync(nfdDir, { recursive: true })
-    writeFileSync(path.join(nfdDir, 'a.txt'), 'before\n')
-    git(repo, 'add', '.')
-    git(repo, 'commit', '-q', '-m', 'accented raw')
+    const nfdDir = accentedFolder(repo)
 
     const before = await takeSnapshot(nfdDir)
     writeFileSync(path.join(nfdDir, 'a.txt'), 'after\n')
@@ -336,27 +302,17 @@ describe('S042: accented / NFD subfolder paths on macOS', () => {
 })
 
 describe('S048: large untracked files and timeout backoff', () => {
-  let repo: string
-
-  beforeEach(() => {
-    resetSnapshotBackoff()
-    repo = makeRepo()
-  })
-
-  afterEach(async () => {
-    resetSnapshotBackoff()
-    await clearSnapshotRefs(repo).catch(() => undefined)
-    rmSync(repo, { recursive: true, force: true })
-  })
+  const limit = { maxUntrackedBytes: 1024 }
 
   it('skips oversized untracked files, reports them, and preserves them on full-folder recovery restore', async () => {
-    const before = await takeSnapshot(repo, { maxUntrackedBytes: 1024 })
+    const repo = makeRepo()
+    const before = await takeSnapshot(repo, limit)
     writeFileSync(path.join(repo, 'file.txt'), 'modified\n')
     writeFileSync(path.join(repo, 'small.txt'), 'small\n')
     const huge = Buffer.alloc(4096, 0x41)
     writeFileSync(path.join(repo, 'huge.bin'), huge)
 
-    const snap = await takeSnapshot(repo, { maxUntrackedBytes: 1024 })
+    const snap = await takeSnapshot(repo, limit)
     expect(snap.clean).toBe(false)
     expect(snap.skippedUntracked).toEqual(['huge.bin'])
 
@@ -368,17 +324,18 @@ describe('S048: large untracked files and timeout backoff', () => {
 
     // Full-folder recovery restore (only === undefined) must restore file.txt, remove small.txt,
     // and NOT delete the skipped huge.bin.
-    await restoreSnapshot(repo, before.commit, undefined, undefined, { maxUntrackedBytes: 1024 })
+    await restoreSnapshot(repo, before.commit, undefined, undefined, limit)
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('line 1\nline 2\nline 3\n')
     expect(existsSync(path.join(repo, 'small.txt'))).toBe(false)
     expect(readFileSync(path.join(repo, 'huge.bin')).equals(huge)).toBe(true)
   })
 
   it('refuses restore instead of overwriting an unbacked-up oversized untracked file colliding with checkpoint', async () => {
+    const repo = makeRepo()
     writeFileSync(path.join(repo, 'asset.bin'), 'small original\n')
     git(repo, 'add', 'asset.bin')
     git(repo, 'commit', '-q', '-m', 'add asset')
-    const before = await takeSnapshot(repo, { maxUntrackedBytes: 1024 })
+    const before = await takeSnapshot(repo, limit)
 
     // Remove tracked asset and replace with an oversized untracked file at the same path.
     git(repo, 'rm', '-q', 'asset.bin')
@@ -386,13 +343,14 @@ describe('S048: large untracked files and timeout backoff', () => {
     const huge = Buffer.alloc(4096, 0x42)
     writeFileSync(path.join(repo, 'asset.bin'), huge)
 
-    await expect(
-      restoreSnapshot(repo, before.commit, undefined, undefined, { maxUntrackedBytes: 1024 }),
-    ).rejects.toThrow('large untracked file skipped by snapshots')
+    await expect(restoreSnapshot(repo, before.commit, undefined, undefined, limit)).rejects.toThrow(
+      'large untracked file skipped by snapshots',
+    )
     expect(readFileSync(path.join(repo, 'asset.bin')).equals(huge)).toBe(true)
   })
 
   it('backs off after a snapshot timeout until working tree changes, and cleans new tmp_pack files only', async () => {
+    const repo = makeRepo()
     const packDir = path.join(repo, '.git', 'objects', 'pack')
     mkdirSync(packDir, { recursive: true })
     // Pre-existing tmp_pack from another concurrent git process must NOT be touched.

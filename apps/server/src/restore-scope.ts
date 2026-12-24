@@ -129,122 +129,87 @@ export function commandWrittenPaths(command: string, depth = 0): string[] {
   if (segments === null) return []
 
   const out = new Set<string>()
-  let cwd = ''
-  let cwdUnknown = false
-
-  const record = (raw: string | undefined) => {
-    const clean = cleanShellPath(raw)
-    if (!clean) return
-    if (isAbsoluteShellPath(clean)) {
-      out.add(clean)
-      return
-    }
-    if (cwdUnknown) return
-    const resolved = cwd
-      ? path.posix.normalize(path.posix.join(cwd, clean))
-      : path.posix.normalize(clean)
-    if (resolved && resolved !== '.' && resolved !== '..' && !resolved.startsWith('../')) {
-      out.add(resolved)
-    }
+  // An unknown directory only becomes known again after an absolute cd.
+  let cwd: string | undefined = ''
+  const record = (raw: string) => {
+    const file = resolveShellPath(cwd, raw)
+    if (file) out.add(file)
   }
 
   for (const segment of segments) {
     const parsed = parseSimpleCommand(segment)
-    const unwrapped = stripCommandWrappers(parsed.words)
-    if (unwrapped === null) {
-      cwdUnknown = true
+    const words = stripCommandWrappers(parsed.words)
+    if (words === null) {
+      cwd = undefined
       continue
     }
-    const words = unwrapped
-    if (words.length > 0 && CONTROL_FLOW_OR_GUARD.has(words[0]!)) return []
-
+    const [head, ...args] = words
+    if (head !== undefined && CONTROL_FLOW_OR_GUARD.has(head)) return []
     for (const target of parsed.redirects) record(target)
-    if (words.length === 0) continue
+    if (head === undefined) continue
 
-    const cmd = path.posix.basename(words[0]!.replaceAll('\\', '/'))
-    const args = words.slice(1)
-
-    // Unwrap `sh -c "..."`, `bash -lc "..."`, `zsh -c "..."`
-    const inner = unwrapShellInvocation(cmd, args)
-    if (inner !== undefined) {
-      for (const nested of commandWrittenPaths(inner, depth + 1)) record(nested)
-      continue
-    }
-
+    const cmd = path.posix.basename(head.replaceAll('\\', '/'))
     if (cmd === 'pushd' || cmd === 'popd') {
-      cwdUnknown = true
-      cwd = ''
-      continue
-    }
-
-    if (cmd === 'cd') {
-      const targets = positionalArgs(args, new Set())
-      if (targets.length !== 1) {
-        cwdUnknown = true
-        cwd = ''
-        continue
-      }
-      const target = targets[0]!
-      const clean = cleanShellPath(target)
-      if (!clean || target === '~' || target.startsWith('~/')) {
-        cwdUnknown = true
-        cwd = ''
-      } else if (isAbsoluteShellPath(clean)) {
-        cwd = clean
-        cwdUnknown = false
-      } else if (!cwdUnknown) {
-        const next = cwd
-          ? path.posix.normalize(path.posix.join(cwd, clean))
-          : path.posix.normalize(clean)
-        if (next === '..' || next.startsWith('../')) {
-          cwdUnknown = true
-          cwd = ''
-        } else {
-          cwd = next === '.' ? '' : next
-        }
-      }
-      continue
-    }
-
-    if (cmd === 'mv') {
-      for (const target of mvTargets(args)) record(target)
-      continue
-    }
-    if (cmd === 'rm') {
-      for (const target of rmTargets(args)) record(target)
-      continue
-    }
-    if (cmd === 'cp' || cmd === 'install') {
-      for (const target of copyDestinationTargets(args, cmd === 'install')) record(target)
-      continue
-    }
-    if (cmd === 'tee') {
-      for (const target of positionalArgs(args, new Set(['--output-error']))) record(target)
-      continue
-    }
-    if (cmd === 'truncate') {
-      for (const target of positionalArgs(args, new Set(['-r', '-s', '--reference', '--size'])))
-        record(target)
-      continue
-    }
-    if (cmd === 'ln') {
-      for (const target of lnTargets(args)) record(target)
-      continue
-    }
-    if (cmd === 'sed') {
-      for (const target of sedInPlaceTargets(args)) record(target)
-      continue
-    }
-    if (cmd === 'git') {
-      for (const target of gitCommandTargets(args)) record(target)
+      cwd = undefined
+    } else if (cmd === 'cd') {
+      const { files: targets } = pathArgs(args)
+      cwd = targets.length === 1 ? resolveShellPath(cwd, targets[0]) : undefined
+    } else {
+      for (const target of commandTargets(cmd, args, depth)) record(target)
     }
   }
   return [...out]
 }
 
-type ShellToken = { kind: 'word' | 'op'; value: string; quoted?: boolean }
+function commandTargets(cmd: string, args: readonly string[], depth: number): string[] {
+  switch (cmd) {
+    case 'mv':
+    case 'cp':
+    case 'install':
+    case 'ln':
+      return transferTargets(cmd, args)
+    case 'rm':
+      return hasFlag(args, ['--recursive', '--interactive', '--dir'], 'rRiId')
+        ? []
+        : pathArgs(args).files
+    case 'tee':
+      return pathArgs(args, ['--output-error']).files
+    case 'truncate':
+      return pathArgs(args, ['-r', '-s', '--reference', '--size']).files
+    case 'sed':
+      return sedInPlaceTargets(args)
+    case 'git':
+      return gitCommandTargets(args)
+    default: {
+      const inner = unwrapShellInvocation(cmd, args)
+      return inner === undefined ? [] : commandWrittenPaths(inner, depth + 1)
+    }
+  }
+}
+
+function resolveShellPath(cwd: string | undefined, raw: string | undefined): string | undefined {
+  const clean = cleanShellPath(raw)
+  if (!clean || isAbsoluteShellPath(clean)) return clean
+  if (cwd === undefined) return undefined
+  const resolved = path.posix.join(cwd, clean)
+  if (resolved === '..' || resolved.startsWith('../')) return undefined
+  return resolved === '.' ? '' : resolved
+}
+
+type ShellToken = { kind: 'word' | 'op'; value: string }
 
 type PendingHeredoc = { delimiter: string; stripTabs: boolean }
+
+// Longest first so here-strings (<<<) are distinct from heredocs (<< and <<-).
+const SHELL_OPERATORS = ['&>>', '<<<', '<<-', '<<', '&&', '||', '>>', '>|', '&>', '<>']
+
+function shellOperator(input: string, at: number): string | undefined {
+  const first = input[at]!
+  if (';()|&><'.includes(first))
+    return SHELL_OPERATORS.find((op) => input.startsWith(op, at)) ?? first
+  // A file descriptor can prefix a redirect, as in 2>&1.
+  return /^\d+(?:>>|>\||>&|>|<)/.exec(input.slice(at))?.[0]
+}
 
 function isAbsoluteShellPath(value: string): boolean {
   return path.isAbsolute(value) || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
@@ -259,40 +224,21 @@ function tokenizeShell(input: string): ShellToken[] | null {
   const pendingHeredocs: PendingHeredoc[] = []
   let i = 0
 
-  const readWord = (): { value: string; quoted: boolean } | null => {
+  const readWord = (): string | null => {
     let word = ''
-    let quoted = false
     while (i < input.length) {
       const c = input[i]!
-      if (
-        c === ' ' ||
-        c === '\t' ||
-        c === '\r' ||
-        c === '\n' ||
-        c === ';' ||
-        c === '|' ||
-        c === '&' ||
-        c === '>' ||
-        c === '<' ||
-        c === '(' ||
-        c === ')'
-      )
-        break
+      if (' \t\r\n;|&><()'.includes(c)) break
       if (c === '`') return null
       if (c === '$' && input[i + 1] === '(') return null
       if (c === "'") {
-        quoted = true
-        i += 1
-        while (i < input.length && input[i] !== "'") {
-          word += input[i]
-          i += 1
-        }
-        if (input[i] !== "'") return null
-        i += 1
+        const end = input.indexOf("'", i + 1)
+        if (end === -1) return null
+        word += input.slice(i + 1, end)
+        i = end + 1
         continue
       }
       if (c === '"') {
-        quoted = true
         i += 1
         while (i < input.length && input[i] !== '"') {
           if (input[i] === '`') return null
@@ -310,7 +256,6 @@ function tokenizeShell(input: string): ShellToken[] | null {
         continue
       }
       if (c === '\\' && i + 1 < input.length) {
-        quoted = true
         if (input[i + 1] !== '\n') word += input[i + 1]
         i += 2
         continue
@@ -318,7 +263,7 @@ function tokenizeShell(input: string): ShellToken[] | null {
       word += c
       i += 1
     }
-    return { value: word, quoted }
+    return word
   }
 
   const consumeHeredocBodies = (): boolean => {
@@ -354,175 +299,72 @@ function tokenizeShell(input: string): ShellToken[] | null {
       if (pendingHeredocs.length > 0 && !consumeHeredocBodies()) return null
       continue
     }
-    if (ch === ';') {
-      tokens.push({ kind: 'op', value: ';' })
-      i += 1
-      continue
-    }
     if (ch === '#') {
       while (i < input.length && input[i] !== '\n') i += 1
       continue
     }
-    if (ch === '(' || ch === ')') {
-      tokens.push({ kind: 'op', value: ch })
-      i += 1
-      continue
-    }
-    const three = input.slice(i, i + 3)
-    if (three === '&>>' || three === '<<<') {
-      tokens.push({ kind: 'op', value: three })
-      i += 3
-      continue
-    }
-    if (three === '<<-' || input.slice(i, i + 2) === '<<') {
-      const stripTabs = three === '<<-'
-      tokens.push({ kind: 'op', value: stripTabs ? '<<-' : '<<' })
-      i += stripTabs ? 3 : 2
-      while (i < input.length && (input[i] === ' ' || input[i] === '\t')) i += 1
-      const delim = readWord()
-      if (!delim || !delim.value || /[$`*?[\]]/.test(delim.value)) return null
-      tokens.push({ kind: 'word', value: delim.value, quoted: delim.quoted })
-      pendingHeredocs.push({ delimiter: delim.value, stripTabs })
-      continue
-    }
-    const two = input.slice(i, i + 2)
-    if (two === '<(' || two === '>(') return null
-    if (
-      two === '&&' ||
-      two === '||' ||
-      two === '>>' ||
-      two === '>|' ||
-      two === '&>' ||
-      two === '<>'
-    ) {
-      tokens.push({ kind: 'op', value: two })
-      i += 2
-      continue
-    }
-    if (ch === '|' || ch === '&' || ch === '>' || ch === '<') {
-      tokens.push({ kind: 'op', value: ch })
-      i += 1
-      continue
-    }
-    // Check fd-prefixed redirection like `1>`, `1>>`, `2>`, `2>&1`
-    const fd = /^([0-9]+)(>>|>\||>&|>|<)/.exec(input.slice(i))
-    if (fd) {
-      tokens.push({ kind: 'op', value: fd[0] })
-      i += fd[0].length
+    if (input.startsWith('<(', i) || input.startsWith('>(', i)) return null
+
+    const op = shellOperator(input, i)
+    if (op) {
+      tokens.push({ kind: 'op', value: op })
+      i += op.length
+      if (op === '<<' || op === '<<-') {
+        while (input[i] === ' ' || input[i] === '\t') i += 1
+        const delimiter = readWord()
+        if (!delimiter || /[$`*?[\]]/.test(delimiter)) return null
+        tokens.push({ kind: 'word', value: delimiter })
+        pendingHeredocs.push({ delimiter, stripTabs: op === '<<-' })
+      }
       continue
     }
     const word = readWord()
     if (word === null) return null
-    tokens.push({ kind: 'word', value: word.value, quoted: word.quoted })
+    tokens.push({ kind: 'word', value: word })
   }
-  if (pendingHeredocs.length > 0) return null
-  return tokens
+  return pendingHeredocs.length ? null : tokens
 }
 
-/**
- * Split tokens into unconditionally executed simple-command segments, returning `null` if the
- * command uses conditional branching (`||`, non-final `;`-masked `&&`), backgrounding (`&`),
- * subshells (`(`, `)`), or control-flow/guard keywords (`if`, `test`, `[`, `[[`, etc.).
- */
 function splitSafeSegments(tokens: readonly ShellToken[]): ShellToken[][] | null {
-  for (const token of tokens) {
-    if (
-      token.kind === 'op' &&
-      (token.value === '||' || token.value === '&' || token.value === '(' || token.value === ')')
-    ) {
-      return null
-    }
-  }
-
-  // Group into non-empty `;`-separated statements first.
-  const statements: ShellToken[][] = []
-  let currentStatement: ShellToken[] = []
-  for (const token of tokens) {
-    if (token.kind === 'op' && token.value === ';') {
-      if (currentStatement.length > 0) statements.push(currentStatement)
-      currentStatement = []
-    } else {
-      currentStatement.push(token)
-    }
-  }
-  if (currentStatement.length > 0) statements.push(currentStatement)
-
-  // A non-final `;`-statement containing `&&` can fail its LHS, skip its RHS, and still exit 0
-  // because a later statement succeeds (e.g. `test -f x && rm y; true`). Refuse it.
-  for (let idx = 0; idx < statements.length - 1; idx += 1) {
-    if (statements[idx]!.some((t) => t.kind === 'op' && t.value === '&&')) return null
-  }
-
   const segments: ShellToken[][] = []
-  for (const statement of statements) {
-    let current: ShellToken[] = []
-    for (const token of statement) {
-      if (token.kind === 'op' && (token.value === '&&' || token.value === '|')) {
-        if (current.length > 0) segments.push(current)
-        current = []
-      } else {
-        current.push(token)
-      }
+  let current: ShellToken[] = []
+  let sawAnd = false
+  let endedAndChain = false
+  for (const token of tokens) {
+    const op = token.kind === 'op' ? token.value : undefined
+    // A later statement can mask a failed && and a skipped write. Allow trailing separators.
+    if (op === ';') endedAndChain = sawAnd
+    else if (endedAndChain) return null
+    if (op === '||' || op === '&' || op === '(' || op === ')') return null
+    if (op === '&&') sawAnd = true
+    if (op === ';' || op === '&&' || op === '|') {
+      if (current.length) segments.push(current)
+      current = []
+    } else {
+      current.push(token)
     }
-    if (current.length > 0) segments.push(current)
   }
-
-  for (const segment of segments) {
-    // Inspect the command word (skipping leading env assignments and redirections).
-    const head = firstCommandToken(segment)
-    if (head && !head.quoted && CONTROL_FLOW_OR_GUARD.has(head.value)) return null
-  }
+  if (current.length) segments.push(current)
   return segments
-}
-
-function firstCommandToken(segment: readonly ShellToken[]): ShellToken | undefined {
-  for (let i = 0; i < segment.length; i += 1) {
-    const token = segment[i]!
-    if (token.kind === 'op') {
-      const next = segment[i + 1]
-      if (next?.kind === 'op' && next.value === '&') {
-        i += 2
-      } else if (next?.kind === 'word') {
-        i += 1
-      }
-      continue
-    }
-    if (!token.quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(token.value)) continue
-    return token
-  }
-  return undefined
 }
 
 const OUTPUT_REDIR = /^(?:1?>|1?>>|1?>\||&>|&>>|<>)$/
 
-type SimpleCommand = { words: string[]; redirects: string[] }
-
-function parseSimpleCommand(tokens: readonly ShellToken[]): SimpleCommand {
+function parseSimpleCommand(tokens: readonly ShellToken[]) {
   const words: string[] = []
   const redirects: string[] = []
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i]!
-    if (token.kind === 'op') {
-      const next = tokens[i + 1]
-      // Skip `&1` / `&2` fd duplication like `> &1` or `2>&1`.
-      if (next?.kind === 'op' && next.value === '&') {
-        i += 2
-        continue
-      }
-      if (token.value.endsWith('>&')) {
-        if (next?.kind === 'word') i += 1
-        continue
-      }
-      if (OUTPUT_REDIR.test(token.value) && next?.kind === 'word') {
-        redirects.push(next.value)
-        i += 1
-      } else if (next?.kind === 'word') {
-        // Input, heredoc, or stderr redirection: consume its target without treating it as written.
-        i += 1
-      }
+    if (token.kind === 'word') {
+      words.push(token.value)
       continue
     }
-    words.push(token.value)
+    // Consume every redirect operand, including inputs, heredoc delimiters and duplicated fds.
+    const next = tokens[i + 1]
+    if (next?.kind === 'word') {
+      if (OUTPUT_REDIR.test(token.value)) redirects.push(next.value)
+      i += 1
+    }
   }
   return { words, redirects }
 }
@@ -589,195 +431,67 @@ function hasFlag(
   args: readonly string[],
   longFlags: readonly string[],
   shortChars: string,
-  takesValue: ReadonlySet<string> = new Set(),
+  takesValue: readonly string[] = [],
 ): boolean {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!
-    if (arg === '--') return false
+    if (arg === '--') break
     if (!arg.startsWith('-') || arg === '-') continue
     if (arg.startsWith('--')) {
-      const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg
-      if (longFlags.includes(name)) return true
-      if (takesValue.has(arg)) i += 1
-      continue
+      if (longFlags.includes(arg.split('=', 1)[0]!)) return true
+    } else {
+      for (const flag of arg.slice(1)) if (shortChars.includes(flag)) return true
     }
-    for (let j = 1; j < arg.length; j += 1) {
-      if (shortChars.includes(arg[j]!)) return true
-    }
-    if (takesValue.has(arg)) i += 1
+    if (takesValue.includes(arg)) i += 1
   }
   return false
 }
 
-function positionalArgs(args: readonly string[], takesValue: ReadonlySet<string>): string[] {
-  const out: string[] = []
-  let literal = false
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i]!
-    if (!literal && arg === '--') {
-      literal = true
-      continue
-    }
-    if (!literal && arg.startsWith('-') && arg !== '-') {
-      if (takesValue.has(arg)) i += 1
-      continue
-    }
-    out.push(arg)
-  }
-  return out
-}
-
-function rmTargets(args: readonly string[]): string[] {
-  if (hasFlag(args, ['--recursive', '--interactive', '--dir'], 'rRiId')) return []
-  return positionalArgs(args, new Set())
-}
-
-function mvTargets(args: readonly string[]): string[] {
-  const takesValue = new Set(['-t', '--target-directory', '-S', '--suffix'])
-  if (hasFlag(args, ['--no-clobber', '--interactive', '--update'], 'niu', takesValue)) return []
+function pathArgs(args: readonly string[], takesValue: readonly string[] = []) {
+  const files: string[] = []
   let targetDir: string | undefined
-  const positional: string[] = []
-  let literal = false
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!
-    if (!literal && arg === '--') {
-      literal = true
-      continue
-    }
-    if (!literal && (arg === '-t' || arg === '--target-directory')) {
-      targetDir = args[++i]
-      continue
-    }
-    if (!literal && arg.startsWith('--target-directory=')) {
+    if (arg === '--') return { files: files.concat(args.slice(i + 1)), targetDir }
+    if (!arg.startsWith('-') || arg === '-') {
+      files.push(arg)
+    } else if (takesValue.includes(arg)) {
+      const value = args[++i]
+      if (arg === '-t' || arg === '--target-directory') targetDir = value
+    } else if (arg.startsWith('--target-directory=')) {
       targetDir = arg.slice('--target-directory='.length)
-      continue
     }
-    if (!literal && (arg === '-S' || arg === '--suffix' || arg === '--backup')) {
-      if (arg !== '--backup') i += 1
-      continue
-    }
-    if (!literal && arg.startsWith('-') && arg !== '-') continue
-    positional.push(arg)
   }
-  if (targetDir !== undefined) {
-    if (!cleanShellPath(targetDir)) return []
-    return [
-      ...positional,
-      ...positional.map((src) => path.posix.join(targetDir!, path.posix.basename(src))),
-    ]
-  }
-  if (positional.length < 2) return []
-  const dst = positional.at(-1)!
-  const sources = positional.slice(0, -1)
-  if (sources.length > 1 || dst.endsWith('/')) {
-    if (!cleanShellPath(dst)) return []
-    return [...sources, ...sources.map((src) => path.posix.join(dst, path.posix.basename(src)))]
-  }
-  return [sources[0]!, dst]
+  return { files, targetDir }
 }
 
-function copyDestinationTargets(args: readonly string[], isInstall: boolean): string[] {
-  const takesValue = isInstall
-    ? new Set([
-        '-t',
-        '--target-directory',
-        '-g',
-        '-m',
-        '-o',
-        '-S',
-        '--group',
-        '--mode',
-        '--owner',
-        '--suffix',
-      ])
-    : new Set(['-t', '--target-directory', '-S', '--suffix'])
-  if (
-    isInstall
-      ? hasFlag(args, ['--directory'], 'd', takesValue)
-      : hasFlag(
-          args,
-          ['--no-clobber', '--interactive', '--update', '--recursive', '--archive'],
-          'niurRa',
-          takesValue,
-        )
-  ) {
-    return []
-  }
-  let targetDir: string | undefined
-  const positional: string[] = []
-  let literal = false
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i]!
-    if (!literal && arg === '--') {
-      literal = true
-      continue
-    }
-    if (!literal && (arg === '-t' || arg === '--target-directory')) {
-      targetDir = args[++i]
-      continue
-    }
-    if (!literal && arg.startsWith('--target-directory=')) {
-      targetDir = arg.slice('--target-directory='.length)
-      continue
-    }
-    if (!literal && arg.startsWith('-') && arg !== '-') {
-      if (takesValue.has(arg)) i += 1
-      continue
-    }
-    positional.push(arg)
-  }
-  if (targetDir !== undefined) {
-    if (!cleanShellPath(targetDir)) return []
-    return positional.map((src) => path.posix.join(targetDir!, path.posix.basename(src)))
-  }
-  if (positional.length < 2) return []
-  const dst = positional.at(-1)!
-  const sources = positional.slice(0, -1)
-  if (sources.length > 1 || dst.endsWith('/')) {
-    if (!cleanShellPath(dst)) return []
-    return sources.map((src) => path.posix.join(dst, path.posix.basename(src)))
-  }
-  return [dst]
+// A conditional or recursive transfer gives no proof of which files were written.
+const MOVE_GUARDS = ['--no-clobber', '--interactive', '--update']
+const TRANSFER_GUARDS = {
+  mv: { long: MOVE_GUARDS, short: 'niu' },
+  cp: { long: [...MOVE_GUARDS, '--recursive', '--archive'], short: 'niurRa' },
+  install: { long: ['--directory'], short: 'd' },
+  ln: { long: ['--interactive'], short: 'i' },
 }
+const TRANSFER_OPTIONS = ['-t', '--target-directory', '-S', '--suffix']
+const INSTALL_OPTIONS = [...TRANSFER_OPTIONS, '-g', '-m', '-o', '--group', '--mode', '--owner']
 
-function lnTargets(args: readonly string[]): string[] {
-  const takesValue = new Set(['-S', '-t', '--suffix', '--target-directory'])
-  if (hasFlag(args, ['--interactive'], 'i', takesValue)) return []
-  let targetDir: string | undefined
-  const positional: string[] = []
-  let literal = false
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i]!
-    if (!literal && arg === '--') {
-      literal = true
-      continue
-    }
-    if (!literal && (arg === '-t' || arg === '--target-directory')) {
-      targetDir = args[++i]
-      continue
-    }
-    if (!literal && arg.startsWith('--target-directory=')) {
-      targetDir = arg.slice('--target-directory='.length)
-      continue
-    }
-    if (!literal && arg.startsWith('-') && arg !== '-') {
-      if (takesValue.has(arg)) i += 1
-      continue
-    }
-    positional.push(arg)
-  }
-  if (targetDir !== undefined) {
-    if (!cleanShellPath(targetDir)) return []
-    return positional.map((src) => path.posix.join(targetDir!, path.posix.basename(src)))
-  }
-  if (positional.length < 2) return []
-  const dst = positional.at(-1)!
-  const sources = positional.slice(0, -1)
-  if (sources.length > 1 || dst.endsWith('/')) {
-    if (!cleanShellPath(dst)) return []
-    return sources.map((src) => path.posix.join(dst, path.posix.basename(src)))
-  }
-  return [dst]
+function transferTargets(cmd: keyof typeof TRANSFER_GUARDS, args: readonly string[]): string[] {
+  const { long, short } = TRANSFER_GUARDS[cmd]
+  const takesValue = cmd === 'install' ? INSTALL_OPTIONS : TRANSFER_OPTIONS
+  if (hasFlag(args, long, short, takesValue)) return []
+
+  const { files: sources, targetDir } = pathArgs(args, takesValue)
+  const dest = targetDir ?? sources.pop()
+  if (dest === undefined || sources.length === 0) return []
+
+  // Only an explicit directory or several sources justify appending the basename.
+  const directory = targetDir !== undefined || sources.length > 1 || dest.endsWith('/')
+  if (directory && !cleanShellPath(dest)) return []
+  const targets = directory
+    ? sources.map((src) => path.posix.join(dest, path.posix.basename(src)))
+    : [dest]
+  return cmd === 'mv' ? [...sources, ...targets] : targets
 }
 
 function sedInPlaceTargets(args: readonly string[]): string[] {
@@ -828,17 +542,9 @@ function gitCommandTargets(args: readonly string[]): string[] {
     }
     if (flag === '-C') {
       const raw = args[at + 1]
-      const next = cleanShellPath(raw)
-      if (!next || raw?.startsWith('~')) return []
-      if (isAbsoluteShellPath(next)) {
-        repoDir = next
-      } else {
-        const joined = repoDir
-          ? path.posix.normalize(path.posix.join(repoDir, next))
-          : path.posix.normalize(next)
-        if (joined === '..' || joined.startsWith('../')) return []
-        repoDir = joined === '.' ? '' : joined
-      }
+      const next = resolveShellPath(repoDir, raw)
+      if (next === undefined || raw?.startsWith('~')) return []
+      repoDir = next
       at += 2
       continue
     }
@@ -852,11 +558,11 @@ function gitCommandTargets(args: readonly string[]): string[] {
       : targets
   if (sub === 'mv') {
     if (hasFlag(rest, ['--dry-run'], 'n')) return []
-    return prefix(mvTargets(rest))
+    return prefix(transferTargets('mv', rest))
   }
   if (sub === 'rm') {
     if (hasFlag(rest, ['--dry-run', '--cached', '--recursive'], 'nr')) return []
-    return prefix(positionalArgs(rest, new Set()))
+    return prefix(pathArgs(rest).files)
   }
   return []
 }
@@ -916,7 +622,7 @@ export function pathsInPatch(patch: string): string[] {
     const named = /^(?:--- |\+\+\+ |rename from |rename to |copy from |copy to )(.*)$/.exec(line)
     if (!named) continue
     const prefixed = line.startsWith('--- ') || line.startsWith('+++ ')
-    const file = unquote(named[1]!.replace(/\t.*$/, ''))
+    const file = unquoteGitPath(named[1]!)
     if (file === '/dev/null') {
       sawFileLines = true
       continue
@@ -943,9 +649,14 @@ function gitHeaderPaths(rest: string): string[] {
     : []
 }
 
+/** Decode a path from a patch header, excluding any tab-separated timestamp. */
+export function unquoteGitPath(value: string): string {
+  return unquote(value.replace(/\t.*$/, ''))
+}
+
 /** The file a patch's `--- ` or `+++ ` line names; undefined for none (/dev/null). */
 export function patchedFile(named: string): string | undefined {
-  const file = unquote(named.replace(/\t.*$/, ''))
+  const file = unquoteGitPath(named)
   return file === '/dev/null' ? undefined : withoutSide(file)
 }
 
@@ -1004,10 +715,7 @@ export function checkoutFiles(folder: string, paths: readonly string[]): string[
     !path.isAbsolute(relative) &&
     relative !== '..' &&
     !relative.startsWith(`..${path.sep}`) &&
-    (scope === '' ||
-      fileKey(relative) === scope ||
-      fileKey(relative).startsWith(`${scope}${path.sep}`)) &&
-    (scope === '' || fileKey(relative) !== scope)
+    (scope === '' || fileKey(relative).startsWith(`${scope}${path.sep}`))
   const out = new Set<string>()
   for (const file of paths) {
     const named = norm(file.trim())
@@ -1029,13 +737,7 @@ export function checkoutFiles(folder: string, paths: readonly string[]): string[
 
 /** `files` (as git names them) that are explicitly named in `own` (exact file match only). */
 export function ownOnly(files: readonly string[], own: readonly string[]): string[] {
-  const keys = new Set(
-    own
-      .map((entry) => entry.replace(/\/+$/, ''))
-      .filter((entry) => entry !== '' && entry !== '.')
-      .map(fileKey),
-  )
-  return files.filter((file) => matchesFileSet(file, keys))
+  return partitionChangedFiles(files, own).own
 }
 
 export type ChangedFilePartition = { own: string[]; other: string[] }
