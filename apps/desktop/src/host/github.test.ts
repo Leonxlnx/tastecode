@@ -66,9 +66,19 @@ const found = (number: number, over: object = {}) => ({
 })
 
 /** The pull request GitHub's GraphQL API answers, with these check contexts on its last commit. */
-function answer(contexts: object[], all: { state?: string; total?: number } = {}): Ran {
+function answer(
+  contexts: object[],
+  all: {
+    state?: string
+    total?: number
+    latestOpinionatedReviews?: object[]
+    latestReviews?: object[]
+    reviewRequests?: object[]
+    reviewDecision?: string
+  } = {},
+): Ran {
   const pullRequest = {
-    ...found(7),
+    ...found(7, all.reviewDecision !== undefined ? { reviewDecision: all.reviewDecision } : {}),
     body: '',
     createdAt: '2026-12-13T00:00:00Z',
     changedFiles: 1,
@@ -77,8 +87,9 @@ function answer(contexts: object[], all: { state?: string; total?: number } = {}
     comments: { totalCount: 0 },
     labels: { nodes: [] },
     files: { nodes: [] },
-    latestReviews: { nodes: [] },
-    reviewRequests: { nodes: [] },
+    latestOpinionatedReviews: { nodes: all.latestOpinionatedReviews ?? [] },
+    latestReviews: { nodes: all.latestReviews ?? [] },
+    reviewRequests: { nodes: all.reviewRequests ?? [] },
     last: {
       nodes: [
         {
@@ -399,5 +410,60 @@ describe('pull request detail checks', () => {
       'ci/error': 'failing',
       'ci/wait': 'pending',
     })
+  })
+})
+
+describe('pull request detail reviews', () => {
+  it('keeps an opinionated review when the same reviewer later replies with a comment', async () => {
+    tools.runTool.mockResolvedValue(
+      answer([], {
+        reviewDecision: 'CHANGES_REQUESTED',
+        latestOpinionatedReviews: [
+          {
+            state: 'CHANGES_REQUESTED',
+            author: { login: 'alex', avatarUrl: 'https://avatars.githubusercontent.com/u/1' },
+          },
+          { state: 'APPROVED', author: { login: 'sam' } },
+          { state: 'DISMISSED', author: { login: 'pat' } },
+        ],
+        latestReviews: [
+          { state: 'COMMENTED', author: { login: 'Alex' } },
+          { state: 'COMMENTED', author: { login: 'sam' } },
+          { state: 'COMMENTED', author: { login: 'pat' } },
+          { state: 'COMMENTED', author: { login: 'lee' } },
+        ],
+        reviewRequests: [
+          { requestedReviewer: { __typename: 'User', login: 'alex' } },
+          { requestedReviewer: { __typename: 'User', login: 'morgan' } },
+          { requestedReviewer: { __typename: 'Team', name: 'core' } },
+        ],
+      }),
+    )
+
+    const { detail, row } = await pullRequestDetail('o/r', 7)
+    const asked = tools.runTool.mock.calls[0]![1].find((arg) => arg.startsWith('query='))
+    expect(asked).toContain('latestOpinionatedReviews(first: 20)')
+    expect(row?.review).toBe('changes')
+    expect(detail?.reviews).toEqual([
+      { who: 'alex', state: 'changes', avatar: 'https://avatars.githubusercontent.com/u/1' },
+      { who: 'sam', state: 'approved' },
+      { who: 'pat', state: 'dismissed' },
+      { who: 'lee', state: 'commented' },
+      { who: 'morgan', state: 'requested' },
+      { who: 'core', state: 'requested' },
+    ])
+  })
+
+  it('still reads latestReviews when latestOpinionatedReviews is empty', async () => {
+    tools.runTool.mockResolvedValue(
+      answer([], {
+        reviewDecision: '',
+        latestOpinionatedReviews: [],
+        latestReviews: [{ state: 'COMMENTED', author: { login: 'ana' } }],
+      }),
+    )
+
+    const { detail } = await pullRequestDetail('o/r', 7)
+    expect(detail?.reviews).toEqual([{ who: 'ana', state: 'commented' }])
   })
 })

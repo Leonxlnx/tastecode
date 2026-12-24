@@ -12,12 +12,13 @@ import { Heading, Segments, Toggle } from '../../Settings'
 import { ChevronIcon } from '../../pages/NavIcons'
 import { SwapText } from '../../pages/SwapText'
 import {
-  PRESET_CHOICES,
+  BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
   presetOf,
   sameBackdrop,
   setBackdrop,
+  shownSource,
   useBackdrop,
   type BackdropColour,
   type BackdropConfig,
@@ -40,11 +41,7 @@ import {
 import { BackdropEffect } from './BackdropEffect'
 import { GRADIENT_PICTURES, GradientBackdrop } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
-import { setHomeLook, useHomeLook } from '../home/config'
-import { useBehindChats, useHomeGround } from '../home/ground'
-import { HomeSetting } from '../home/HomeSetting'
 import { inWords, Range } from './Range'
-import { useEditing } from '../themes/editor'
 import {
   resetSliders,
   setOwnBackground,
@@ -58,30 +55,14 @@ import {
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
-/**
- * Settings › Appearance, under the themes: the New chat page (features/home/HomeSetting.tsx) and
- * what stands behind it. The gradient has its framings; the animated one comes with Sable's choices
- * (Settings › Appearance › Background there): a live miniature whose focus point can be dragged,
- * the presets, and every part of the look. Changes show at once and are kept at once. The fields
- * here exist only while this page is open, and stop with it like any other.
- */
+/** Background settings apply immediately. Only the active preview needs a canvas. */
 export function Appearance() {
   const cfg = useBackdrop()
-  const look = useHomeLook()
-  const { behind } = useHomeGround(look)
   const { theme, wallpaper, own, used } = useThemeWallpaper()
   const moved = useMovedSliders()
-  // Its editor has the same sliders, beside this page.
-  const editing = useEditing()
   const stoppedFor = useStoppedWallpaper()
-  // What the theme brings, wallpaper or bands, is the first choice and the one that stands until the
-  // person takes another. TasteCode's: an amount of 0 draws nothing (shownSource), so the switch
-  // says off then. Taking the amount down to 0 turns it off and keeps the strength it had, which
-  // turning it on brings back; a 0 kept from before comes back at the default strength.
-  const source = behind === 'bands' ? 'theme' : behind
-  const differs = look !== 'bands' || own || moved || !sameBackdrop(cfg, DEFAULT_BACKDROP)
-  // Without a wallpaper the chats' bands have the page to themselves: off would change nothing.
-  const leads = wallpaper !== undefined && wallpaper.kind !== 'colour' && wallpaper.leads !== false
+  const source = used ? 'theme' : shownSource(cfg)
+  const differs = own || moved || !sameBackdrop(cfg, DEFAULT_BACKDROP)
   const effect = source === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect
   const { picture } = useKeptPicture()
   const shown = source !== 'off' && (source !== 'picture' || picture !== undefined)
@@ -89,12 +70,12 @@ export function Appearance() {
   const moves =
     source === 'gradient' ||
     source === 'pattern' ||
-    (behind === 'theme' && wallpaper?.kind === 'program') ||
+    (source === 'theme' && wallpaper?.kind === 'program') ||
     (source === 'picture' && shown && effect === 'drift')
-  const quietly = useBehindChats()
+  const quietly = shown && !(source === 'theme' && wallpaper?.kind === 'colour')
   const choose = (next: BackdropSource | 'theme') => {
     setOwnBackground(next !== 'theme')
-    if (next === 'theme') setBackdrop({ source: 'bands' })
+    if (next === 'theme') setBackdrop({ source: 'gradient' })
     else if (next === 'pattern' && cfg.amount <= 0)
       setBackdrop({ source: next, amount: DEFAULT_BACKDROP.amount })
     else setBackdrop({ source: next })
@@ -107,7 +88,6 @@ export function Appearance() {
             className="yl-set__btn"
             data-soft=""
             onClick={() => {
-              setHomeLook('bands')
               setOwnBackground(false)
               resetSliders(theme.id)
               setBackdrop(DEFAULT_BACKDROP)
@@ -119,27 +99,24 @@ export function Appearance() {
       </Heading>
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
-          <HomeSetting />
           <Row label="Background">
             <Segments<BackdropSource | 'theme'>
               label="Background"
               value={source}
               onChange={choose}
               options={[
-                { id: 'theme', label: 'Theme' },
+                ...(wallpaper ? [{ id: 'theme' as const, label: 'Theme' }] : []),
                 { id: 'gradient', label: 'Gradient' },
                 { id: 'pattern', label: 'Pattern' },
                 { id: 'picture', label: 'Picture' },
-                ...(look === 'quiet' || leads || source === 'off'
-                  ? [{ id: 'off' as const, label: 'Off' }]
-                  : []),
+                { id: 'off', label: 'Off' },
               ]}
             />
           </Row>
-          {source === 'theme' && used && behind === 'theme' && (
+          {source === 'theme' && (
             <>
               {stoppedFor && <p className="yl-bg__hint">{stoppedFor}</p>}
-              {!editing && <ThemeSliders />}
+              <ThemeSliders />
             </>
           )}
           {source === 'gradient' && <LookTiles value={cfg.look} />}
@@ -519,7 +496,7 @@ function Preview({ cfg }: { cfg: BackdropConfig }) {
 function Presets({ cfg }: { cfg: BackdropConfig }) {
   return (
     <div className="yl-bg__presets" role="radiogroup" aria-label="Presets">
-      {PRESET_CHOICES.map((p) => {
+      {BACKDROP_PRESETS.map((p) => {
         const on = presetOf(cfg)?.id === p.id
         return (
           <button

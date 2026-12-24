@@ -363,6 +363,8 @@ describe('git that hangs at its start', () => {
       ['check-ignore', '--', 'dist'],
       ['show-ref', '--verify', '--quiet', 'refs/heads/main'],
       ['worktree', 'list', '--porcelain'],
+      ['sparse-checkout', 'check-rules', '-z'],
+      ['sparse-checkout', 'list'],
       ['hash-object', '-t', 'tree', '--stdin'],
     ])
       expect(onlyReads(args), args.join(' ')).toBe(true)
@@ -373,6 +375,8 @@ describe('git that hangs at its start', () => {
       ['remote', 'add', 'origin', 'x'],
       ['commit', '-m', 'x'],
       ['worktree', 'remove', 'list'],
+      ['sparse-checkout', 'set', 'list'],
+      ['sparse-checkout', 'disable'],
       ['worktree', 'prune'],
       ['worktree', 'add', '--no-checkout', 'list'],
       ['hash-object', '-w', '--stdin'],

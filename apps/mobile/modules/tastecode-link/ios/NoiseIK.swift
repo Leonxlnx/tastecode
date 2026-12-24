@@ -17,6 +17,7 @@ enum NoiseError: Error {
   case invalidKey
   case authenticationFailed
   case nonceExhausted
+  case invalidLength
 }
 
 let noiseProtocolName = "Noise_IK_25519_ChaChaPoly_SHA256"
@@ -69,9 +70,14 @@ private func dh(_ privateKey: Curve25519.KeyAgreement.PrivateKey, _ publicKey: D
   return bytes
 }
 
-/// One direction of an established link. Messages must be read in the order sent.
+/// One direction of an ordered link. A short final record authenticates the
+/// end of the frame, including an empty record at an exact multiple.
 final class NoiseCipher {
-  private let key: SymmetricKey
+  private static let recordBytes = 65_535
+  private static let payloadBytes = recordBytes - tagBytes
+  private static let maxFrameBytes = 64 * 1024 * 1024
+  static let maxWireBytes = maxFrameBytes + (maxFrameBytes / payloadBytes + 1) * tagBytes
+  private var key: SymmetricKey
   private var counter: UInt64 = 0
 
   init(key: Data) {
@@ -79,15 +85,49 @@ final class NoiseCipher {
   }
 
   func encrypt(_ plaintext: Data) throws -> Data {
-    try seal(key, next(), Data(), plaintext)
+    guard plaintext.count <= Self.maxFrameBytes else { throw NoiseError.invalidLength }
+    if plaintext.count < Self.payloadBytes { return try encryptRecord(plaintext) }
+    var output = Data(capacity: plaintext.count + (plaintext.count / Self.payloadBytes + 1) * tagBytes)
+    var tail = plaintext
+    while tail.count >= Self.payloadBytes {
+      output.append(try encryptRecord(tail.prefix(Self.payloadBytes)))
+      tail = tail.dropFirst(Self.payloadBytes)
+    }
+    output.append(try encryptRecord(tail))
+    return output
   }
 
   func decrypt(_ message: Data) throws -> Data {
-    try open(key, next(), Data(), message)
+    guard message.count <= Self.maxWireBytes, message.count % Self.recordBytes >= tagBytes else {
+      throw NoiseError.invalidLength
+    }
+    if message.count < Self.recordBytes { return try decryptRecord(message) }
+    var output = Data(capacity: message.count)
+    var tail = message
+    while !tail.isEmpty {
+      output.append(try decryptRecord(tail.prefix(Self.recordBytes)))
+      tail = tail.dropFirst(Self.recordBytes)
+    }
+    return output
+  }
+
+  private func encryptRecord(_ plaintext: Data) throws -> Data {
+    let nonce = try next()
+    return try seal(key, nonce, Data(), plaintext)
+  }
+
+  private func decryptRecord(_ message: Data) throws -> Data {
+    let nonce = try next()
+    return try open(key, nonce, Data(), message)
   }
 
   private func next() throws -> UInt64 {
     guard counter < UInt64.max else { throw NoiseError.nonceExhausted }
+    // Noise §11.3. Keep the nonce moving when the key changes.
+    if counter != 0, counter % 4096 == 0 {
+      let nextKey = try seal(key, UInt64.max, Data(), Data(count: keyBytes))
+      key = SymmetricKey(data: nextKey.prefix(keyBytes))
+    }
     defer { counter += 1 }
     return counter
   }

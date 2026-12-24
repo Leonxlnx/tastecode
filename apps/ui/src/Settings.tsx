@@ -1,17 +1,17 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
-import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
+import type { Agent, AgentAccount, AgentLimit, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
   cancelSignIn,
   chooseAccount,
   logoFor,
   nameOf,
+  readLimits,
   refreshAgents,
   removeAccount,
   signIn,
   signOut,
-  tightest,
   useAgents,
   useNow,
   when,
@@ -29,6 +29,7 @@ import {
 } from './chat/store'
 import { setThoughtsShown, useThoughtsShown } from './chat/thoughts'
 import { Avatar } from './Avatar'
+import { OPEN_MENU } from './chat/escape'
 import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import { STEER_KEYS } from './chat/whileWorking'
 import {
@@ -55,7 +56,7 @@ import {
   AgentsIcon,
   BrowserIcon,
   GitHubIcon,
-  CalendarIcon,
+  HistoryIcon,
   InfoIcon,
   KeyboardIcon,
   PlugIcon,
@@ -78,6 +79,7 @@ import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
 import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
+import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
@@ -89,17 +91,21 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { ReadingSetting } from './features/reading/ReadingSetting'
-import { Gallery } from './features/themes/Gallery'
-import './styles/features/strip.css'
+import { ThemePicker } from './features/themes/ThemePicker'
 import { canSetUp, renameAccount } from './features/agentset/store'
 import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
-import { limitsUnread } from './engine/agents/limits'
+import { accountCanReadLimits, isElapsed } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
 import { possessive } from './possessive'
-import { isRawProblem, plainProblem } from './settings/problem'
+import {
+  isExternalKeyProblem,
+  isRawProblem,
+  isSignInProblem,
+  plainProblem,
+} from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -130,8 +136,16 @@ export function standingText(
       whole: true,
     }
   }
-  const limit = tightest(account)
-  if (!limit) return { text: 'Signed in' }
+  const shared = (account.limits ?? []).filter((limit) => limit.kind !== 'model')
+  const current = shared.filter((limit) => !isElapsed(limit, now))
+  const limit = current.reduce<AgentLimit | undefined>(
+    (most, one) => (!most || one.percent > most.percent ? one : most),
+    undefined,
+  )
+  if (!limit) {
+    if (shared.some((one) => isElapsed(one, now))) return { text: 'Limits outdated' }
+    return { text: 'Signed in' }
+  }
   const { text, high } = showLimit(limit, display)
   return { text: `${text} · ${limit.label}`, high }
 }
@@ -167,6 +181,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
     void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
   }
 
+  const externalKeyProblem = isExternalKeyProblem(account.problem)
+  const needsSignIn = !externalKeyProblem && (!account.signedIn || isSignInProblem(account.problem))
+
   // The one thing to do with it now, at the row's end (signing in only where the agent can
   // be signed in from here).
   // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
@@ -180,11 +197,11 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         }
       : account.signedIn === null && !account.problem
         ? null
-        : !account.signedIn
+        : needsSignIn
           ? agent.login
             ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
             : null
-          : !inUse
+          : !inUse && account.signedIn
             ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
             : null
 
@@ -202,7 +219,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span className="yl-set__mark" data-on={inUse ? '' : undefined} aria-hidden />
           <span className="yl-set__name">{name}</span>
           {account.plan && <span className="yl-set__plan">{account.plan}</span>}
-          {inUse && account.signedIn && <span className="yl-set__tag">In use</span>}
+          {inUse && account.signedIn && !needsSignIn && !externalKeyProblem && (
+            <span className="yl-set__tag">In use</span>
+          )}
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
@@ -213,7 +232,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 : (state.title ?? state.text)
             }
           >
-            {account.signingIn && <RunningIcon />}
+            {account.signingIn && <RunningIcon kind="chase" />}
             <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
@@ -275,9 +294,27 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
-            {account.limits.map((limit) => (
-              <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
-            ))}
+            {account.limits.map((limit) =>
+              isElapsed(limit, now) ? (
+                <div key={limit.id} className="yl-limit">
+                  <div className="yl-limit__top">
+                    <span>{limit.label}</span>
+                    <span className="yl-limit__value">Unknown</span>
+                  </div>
+                  <span
+                    className="yl-limit__track"
+                    role="progressbar"
+                    aria-label={`${name}, ${limit.label}`}
+                    aria-valuetext="Reset passed, refresh to read"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  />
+                  <div className="yl-limit__resets">Reset passed · refresh to read</div>
+                </div>
+              ) : (
+                <LimitBar key={limit.id} name={name} limit={limit} display={display} now={now} />
+              ),
+            )}
             {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
               <p className="yl-set__note">
                 {account.metered
@@ -295,14 +332,34 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               <>
                 <p className="yl-set__note">
                   {possessive(agent.name)} own sign-in on this computer.
-                  {/* Only an account that is signed in can be signed out there. */}
-                  {account.signedIn && ` Sign it out in ${agent.name}.`}
+                  {/* Only an account that is signed in without a sign-in refusal can be signed out there. */}
+                  {account.signedIn &&
+                    !needsSignIn &&
+                    !externalKeyProblem &&
+                    ` Sign it out in ${agent.name}.`}
                 </p>
-                {canRename && (
+                {(canRename ||
+                  (agent.login &&
+                    !account.signingIn &&
+                    account.signedIn &&
+                    !externalKeyProblem)) && (
                   <div className="yl-set__ask">
-                    <button className="yl-set__btn" onClick={startRename}>
-                      Rename
-                    </button>
+                    {canRename && (
+                      <button className="yl-set__btn" onClick={startRename}>
+                        Rename
+                      </button>
+                    )}
+                    {agent.login &&
+                      !account.signingIn &&
+                      account.signedIn &&
+                      !externalKeyProblem && (
+                        <button
+                          className="yl-set__btn"
+                          onClick={() => signIn(agent.id, account.id)}
+                        >
+                          Sign in again
+                        </button>
+                      )}
                   </div>
                 )}
               </>
@@ -467,7 +524,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
-  { id: 'schedules', label: 'Schedules', icon: <CalendarIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
   ...(browserProfileAvailable()
     ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
     : []),
@@ -481,6 +538,68 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
       <h2>{title}</h2>
       {children}
     </div>
+  )
+}
+
+const LOOKS: { id: ThemeChoice; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+]
+
+const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
+
+function LookPreview({ look }: { look: 'light' | 'dark' }) {
+  return (
+    <span className="yl-look__shot" data-look={look} aria-hidden>
+      <span className="yl-look__rail">
+        <i data-on />
+        <i />
+        <i />
+      </span>
+      <span className="yl-look__page">
+        <i />
+        <i />
+        <span className="yl-look__box" />
+      </span>
+    </span>
+  )
+}
+
+function Appearance() {
+  const choice = useThemeChoice()
+  return (
+    <>
+      <Heading title="Appearance" />
+      <p className="yl-set__hint">System follows {SYSTEM_NAME}, light or dark, as it changes.</p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Appearance">
+          {LOOKS.map((one) => (
+            <button
+              key={one.id}
+              className="yl-look"
+              role="radio"
+              aria-checked={choice === one.id}
+              onClick={() => setThemeChoice(one.id)}
+            >
+              <span className="yl-look__frame">
+                {one.id === 'system' ? (
+                  <>
+                    <LookPreview look="light" />
+                    <span className="yl-look__half">
+                      <LookPreview look="dark" />
+                    </span>
+                  </>
+                ) : (
+                  <LookPreview look={one.id} />
+                )}
+              </span>
+              <span className="yl-look__label">{one.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -513,6 +632,8 @@ function General() {
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
+      <Appearance />
+
       <Heading title="Tabs" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">
@@ -690,14 +811,21 @@ function SendTestIcon() {
 function Agents() {
   const { known, complete, agents } = useAgents()
   const now = useNow()
-  // TasteCode's: a provider whose limits are read only for a view that shows them (Claude
-  // Code) read "Its limits haven't been read yet" until Read limits again was pressed. This
-  // page shows them, so it reads them once as it opens.
-  const readLimits = useRef(false)
+  // Request non-forced visible limit reads once per signed-in account as this view opens:
+  // the server reuses fresh cached values within its interval and fills in missing or stale
+  // windows (e.g. a weekly limit when only a live 5-hour event arrived).
+  const askedLimits = useRef(new Set<string>())
   useEffect(() => {
-    if (readLimits.current || !complete || !limitsUnread(agents)) return
-    readLimits.current = true
-    refreshAgents()
+    if (!complete) return
+    for (const agent of agents) {
+      for (const account of agent.accounts) {
+        if (!accountCanReadLimits(agent, account)) continue
+        const key = `${agent.id}\u0000${account.id}`
+        if (askedLimits.current.has(key)) continue
+        askedLimits.current.add(key)
+        readLimits(agent.id, account.id)
+      }
+    }
   }, [complete, agents])
   return (
     <>
@@ -877,7 +1005,7 @@ function GitHub() {
                     )}
                     {one.active && one.ok && <span className="yl-set__tag">In use</span>}
                     <span className="yl-set__state" data-high={!one.ok || undefined}>
-                      {switching === one.login && <RunningIcon />}
+                      {switching === one.login && <RunningIcon kind="chase" />}
                       {one.ok ? 'Signed in' : 'Sign-in expired'}
                     </span>
                   </div>
@@ -1109,7 +1237,7 @@ export function Settings({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
       // A menu or a field of its own takes Escape first.
-      if (document.querySelector('.yl-dd:not([data-warm])')) return
+      if (document.querySelector(OPEN_MENU)) return
       if (
         (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')
       ) {
@@ -1132,10 +1260,9 @@ export function Settings({
         <h1 className="yl-set__title">Settings</h1>
         {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
         <SettingsSearch sections={SECTIONS} onGo={pick} />
-        <button className="yl-set__btn" data-soft="" onClick={onClose}>
+        <button className="yl-set__btn" onClick={onClose}>
           Done
         </button>
-        <span className="yl-strip" data-band="page" aria-hidden />
       </header>
       <div className="yl-set__layout">
         <nav className="yl-set__nav" aria-label="Sections">
@@ -1155,7 +1282,7 @@ export function Settings({
           {section === 'general' && <General />}
           {section === 'appearance' && (
             <>
-              <Gallery />
+              <ThemePicker />
               <Backdrop />
               <ReadingSetting />
             </>

@@ -11,8 +11,8 @@ describe('Codex login status', () => {
     expect(parseCodexLoginStatus(`${stdout}\n`, 0)).toBe('authenticated')
   })
 
-  it('recognizes the provider-owned signed-out response', () => {
-    expect(parseCodexLoginStatus('Not logged in\n', 1)).toBe('unauthenticated')
+  it('leaves Not logged in as unknown so account/read can allow custom model providers', () => {
+    expect(parseCodexLoginStatus('Not logged in\n', 1)).toBe('unknown')
   })
 
   it('does not guess from an unsuccessful or unknown response', () => {

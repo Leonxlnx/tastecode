@@ -25,7 +25,7 @@ import {
   removeAgentDeviceLauncher,
   writeAgentDeviceConfig,
 } from './agent-shim.js'
-import { LocalSimulatorHost, type ReadySimulatorHost } from './host.js'
+import { LocalSimulatorHost, type ReadySimulatorHost, type SimulatorHostSummary } from './host.js'
 
 const HUB_TICKET_TTL_MS = 30 * 60_000
 const MAX_ACTIVE_TICKETS = 32
@@ -162,8 +162,7 @@ export class SimulatorService {
     }
 
     const summary = await this.#host.summary()
-    const anyPlatform = summary.platforms.some((platform) => platform.available)
-    if (!anyPlatform) {
+    if (!canListDevices(summary)) {
       this.#hostStatus = 'idle'
       this.#hostStatusDetail = undefined
       return this.#publishState()
@@ -192,7 +191,7 @@ export class SimulatorService {
       return this.#buildState()
     }
     const summary = await this.#host.summary()
-    if (!summary.platforms.some((platform) => platform.available)) {
+    if (!canListDevices(summary)) {
       this.#devices = []
       this.#hostStatus = 'idle'
       this.#hostStatusDetail = undefined
@@ -839,6 +838,18 @@ export class SimulatorService {
   get cachedState(): SimulatorState | undefined {
     return this.#cachedState
   }
+}
+
+/**
+ * Whether any platform can discover existing devices. Android emulators and attached devices
+ * can be listed with `adb` and `emulator` even when the optional command-line tools
+ * (`avdmanager`/`sdkmanager`, only needed to create new AVDs) are not installed.
+ */
+function canListDevices(summary: SimulatorHostSummary): boolean {
+  return (
+    summary.platforms.some((platform) => platform.available) ||
+    (summary.androidSdk.adb && summary.androidSdk.emulator)
+  )
 }
 
 /**

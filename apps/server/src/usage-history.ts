@@ -398,8 +398,12 @@ export class UsageHistoryService {
     const base = this.#cache ?? emptyUsageCache()
     // The worker gets fingerprints only; the entries stay here instead of being
     // re-read from disk by the worker and cloned back after every scan.
+    const roots = this.#roots()
+    const scannedAccounts = new Set(
+      roots.map((source) => accountKey(source.provider, source.accountId)),
+    )
     const request: UsageScanRequest = {
-      sources: this.#roots(),
+      sources: roots,
       indexed: base.files.map((file) => ({
         path: file.path,
         provider: file.provider,
@@ -425,7 +429,8 @@ export class UsageHistoryService {
         ),
       )
       .then((result) => {
-        if (!abort.signal.aborted) return this.#applyScan(base, result, generatedAt, unscanned)
+        if (!abort.signal.aborted)
+          return this.#applyScan(base, result, generatedAt, unscanned, scannedAccounts)
       })
       .catch((error: unknown) => {
         if (this.#disposed) return
@@ -470,9 +475,10 @@ export class UsageHistoryService {
     result: UsageScanResult,
     generatedAt: number,
     unscanned: ReadonlySet<ProviderId>,
+    scannedAccounts: ReadonlySet<string>,
   ): Promise<void> {
     if (this.#cache !== base) return
-    const cache = mergeScan(base, result, generatedAt, unscanned)
+    const cache = mergeScan(base, result, generatedAt, unscanned, scannedAccounts)
     if (cache !== base) {
       this.#cache = cache
       this.#sources = cache.sources
@@ -902,22 +908,143 @@ async function parseUsageFile(
  * indexed files and source states as they are, after the scanned ones, so a
  * build that offers them again reads on from the same index.
  */
+const pathKey = (filePath: string) =>
+  process.platform === 'linux' ? filePath : filePath.toLowerCase()
+
+const baseNameKey = (filePath: string) => pathKey(path.basename(filePath))
+
+const GROK_LOG_SLICE = /#before-\d{4}-\d{2}-\d{2}$/
+
+/**
+ * The underlying file a cached entry comes from. Grok re-reads its legacy
+ * `unified.jsonl` under a `#before-YYYY-MM-DD` path once per-session usage
+ * files exist, so the earlier reading must not be retained beside it.
+ */
+const logicalFileKey = (provider: ProviderId, filePath: string) =>
+  pathKey(provider === 'grok' ? filePath.replace(GROK_LOG_SLICE, '') : filePath)
+
+function sessionKeysOf(
+  file: Pick<CachedUsageFile, 'provider' | 'accountId' | 'entries'>,
+): Set<string> {
+  const account = accountKey(file.provider, file.accountId)
+  const keys = new Set<string>()
+  for (const entry of file.entries) keys.add(`${account}\u0000${entry.sessionId}`)
+  return keys
+}
+
 function mergeScan(
   base: UsageCache,
   result: UsageScanResult,
   generatedAt: number,
   unscanned: ReadonlySet<ProviderId>,
+  scannedAccounts: ReadonlySet<string>,
 ): UsageCache {
   const indexed = new Map(base.files.map((file) => [file.path, file]))
   const parsed = new Map(result.files.map((file) => [file.path, file]))
   const files: CachedUsageFile[] = []
+  const presentPaths = new Set<string>()
+  const presentLogicalPaths = new Set<string>()
+  const presentByBaseName = new Map<string, Set<string>>()
+  const newlyPresentSessionKeys = new Set<string>()
+  /** Newly discovered files that can inherit `createdMs` if they replaced a moved file. */
+  const newlyPresentByBaseName = new Map<string, number[]>()
+  const newlyPresentBySession = new Map<string, number[]>()
+
   for (const filePath of new Set(result.paths)) {
+    const keyPath = pathKey(filePath)
+    if (presentPaths.has(keyPath)) continue
+    presentPaths.add(keyPath)
+    const prior = indexed.get(filePath)
     const update = parsed.get(filePath)
-    const file = update
-      ? indexedFile(update, indexed.get(filePath), generatedAt)
-      : indexed.get(filePath)
-    if (file) files.push(file)
+    const file = update ? indexedFile(update, prior, generatedAt) : prior
+    if (!file) continue
+    const fileIndex = files.length
+    files.push(file)
+    presentLogicalPaths.add(`${file.provider}\u0000${logicalFileKey(file.provider, file.path)}`)
+    const account = accountKey(file.provider, file.accountId)
+    const sessionKeys = sessionKeysOf(file)
+    const priorSessionKeys = prior ? sessionKeysOf(prior) : undefined
+    const nameKey = `${account}\u0000${baseNameKey(file.path)}`
+    let byName = presentByBaseName.get(nameKey)
+    if (!byName) presentByBaseName.set(nameKey, (byName = new Set()))
+    if (!prior) {
+      let indices = newlyPresentByBaseName.get(nameKey)
+      if (!indices) newlyPresentByBaseName.set(nameKey, (indices = []))
+      indices.push(fileIndex)
+    }
+    for (const key of sessionKeys) {
+      byName.add(key)
+      if (!priorSessionKeys?.has(key)) {
+        newlyPresentSessionKeys.add(key)
+        if (!prior) {
+          let indices = newlyPresentBySession.get(key)
+          if (!indices) newlyPresentBySession.set(key, (indices = []))
+          indices.push(fileIndex)
+        }
+      }
+    }
   }
+
+  // Count how many indexed files held each session so a single-file move/rename can be
+  // distinguished from a multi-file session (such as Claude subagent logs) where one file
+  // was deleted while another remains.
+  const baseSessionFileCount = new Map<string, number>()
+  for (const prior of base.files) {
+    for (const key of sessionKeysOf(prior)) {
+      baseSessionFileCount.set(key, (baseSessionFileCount.get(key) ?? 0) + 1)
+    }
+  }
+
+  // Keep indexed entries of archive files that disappeared (e.g. Claude's 30-day transcript
+  // cleanup), unless their account was removed, the index was reset, or the file moved to a
+  // newly discovered path (such as Codex archiving a rollout into archived_sessions/).
+  for (const prior of base.files) {
+    if (presentPaths.has(pathKey(prior.path))) continue
+    if (unscanned.has(prior.provider)) continue
+    if (
+      presentLogicalPaths.has(
+        `${prior.provider}\u0000${logicalFileKey(prior.provider, prior.path)}`,
+      )
+    ) {
+      continue
+    }
+    const account = accountKey(prior.provider, prior.accountId)
+    if (!scannedAccounts.has(account)) continue
+    if (prior.entries.length === 0) continue
+    const nameKey = `${account}\u0000${baseNameKey(prior.path)}`
+    const sameNameSessions = presentByBaseName.get(nameKey)
+    const keptEntries = prior.entries.filter((entry) => {
+      const key = `${account}\u0000${entry.sessionId}`
+      if (sameNameSessions?.has(key)) return false
+      if (baseSessionFileCount.get(key) === 1 && newlyPresentSessionKeys.has(key)) return false
+      return true
+    })
+    if (keptEntries.length === 0) {
+      if (prior.createdMs !== undefined && prior.createdMs > 0) {
+        const priorSessions = sessionKeysOf(prior)
+        const candidates = new Set<number>([
+          ...(newlyPresentByBaseName.get(nameKey) ?? []),
+          ...[...priorSessions].flatMap((key) => newlyPresentBySession.get(key) ?? []),
+        ])
+        for (const index of candidates) {
+          const moved = files[index]
+          if (!moved || accountKey(moved.provider, moved.accountId) !== account) continue
+          const movedSessions = sessionKeysOf(moved)
+          if (![...priorSessions].some((key) => movedSessions.has(key))) continue
+          if (moved.createdMs === undefined || prior.createdMs < moved.createdMs) {
+            files[index] = { ...moved, createdMs: prior.createdMs }
+          }
+        }
+      }
+      continue
+    }
+    if (keptEntries.length === prior.entries.length) {
+      files.push(prior.checkpoint === undefined ? prior : withoutCheckpoint(prior))
+    } else {
+      files.push({ ...withoutCheckpoint(prior), entries: keptEntries })
+    }
+  }
+
   let sources = result.sources
   if (unscanned.size > 0) {
     for (const file of base.files) if (unscanned.has(file.provider)) files.push(file)

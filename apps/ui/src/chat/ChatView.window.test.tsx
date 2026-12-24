@@ -264,15 +264,6 @@ function atTop() {
   return null
 }
 
-/** Where a row that is drawn stands on the screen. */
-const topOf = (row: string | null | undefined) => {
-  layout()
-  for (const child of document.querySelectorAll<HTMLElement>('.yl-thread__col [data-turn] > *'))
-    if ((child.dataset.row ?? child.textContent) === row)
-      return placed.get(child)!.top - scrollTopNow()
-  return null
-}
-
 beforeEach(async () => {
   sent.length = 0
   await tell({
@@ -363,7 +354,7 @@ describe('a long chat in the column', () => {
       await wait()
       // Turns came in above, and nothing moved on the screen.
       expect(drawn()[0]).not.toBe(first)
-      expect(topOf(seen!.row)).toBe(seen!.offset)
+      expect(atTop()).toEqual(seen)
     }
     expect(drawn()[0]).toBe('u1')
     expect(steps).toBeLessThanOrEqual(10)
@@ -446,7 +437,7 @@ describe('a long chat in the column', () => {
         box().dispatchEvent(new Event('scroll'))
       })
       await wait()
-      expect(topOf(here!.row)).toBe(here!.offset)
+      expect(atTop()).toEqual(here)
     }
     expect(drawn()[0]).toBe('u41')
   })

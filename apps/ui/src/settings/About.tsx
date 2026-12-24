@@ -79,23 +79,26 @@ function Diagnostics() {
 
   return (
     <>
-      <div className="yl-set__card">
-        <Toggle
-          label="Keep a diagnostics log on this computer"
-          detail="Writes crashes, hangs and errors of the app’s window to a file that stays on this computer"
-          on={on}
-          onChange={change}
-        />
+      <Heading title="Diagnostics" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <Toggle
+            label="Keep a diagnostics log on this computer"
+            detail="Writes crashes, hangs and errors of the app’s window to a file that stays on this computer"
+            on={on}
+            onChange={change}
+          />
+        </div>
+        <button
+          className="yl-set__add"
+          onClick={() => void shell.openDiagnostics?.().catch(() => {})}
+        >
+          <span className="yl-set__icon">
+            <ExternalIcon />
+          </span>
+          Open diagnostics folder
+        </button>
       </div>
-      <button
-        className="yl-set__add"
-        onClick={() => void shell.openDiagnostics?.().catch(() => {})}
-      >
-        <span className="yl-set__icon">
-          <ExternalIcon />
-        </span>
-        Open diagnostics folder
-      </button>
     </>
   )
 }
@@ -213,7 +216,9 @@ export function About() {
                 <span className="yl-set__name">Updates</span>
                 {state && (
                   <span className="yl-set__state">
-                    {(lookingNow || downloading || preparing || stopping) && <RunningIcon />}
+                    {(lookingNow || downloading || preparing || stopping) && (
+                      <RunningIcon kind="chase" />
+                    )}
                     {state}
                   </span>
                 )}
@@ -311,8 +316,8 @@ export function About() {
             </div>
           )}
         </div>
-        <Diagnostics />
       </div>
+      <Diagnostics />
       <Heading title="Source" />
       <div className="yl-set__sheet">
         <div className="yl-set__card">

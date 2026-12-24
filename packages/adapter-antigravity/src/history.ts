@@ -29,11 +29,18 @@ type Row = Record<string, unknown>
 const PROMPT = 14
 const REPLY = 15
 const TOOL = 132
+const READER = 2
 const RUNNING = 'CASCADE_RUN_STATUS_RUNNING'
 /** How long a conversation marked running may go without a change before it counts as stopped. */
 export const ANTIGRAVITY_QUIET_MS = 30 * 60_000
 
 export type AntigravityHistorySource = ProviderHistorySource & {
+  /**
+   * Antigravity type 14 steps do not always persist attachment paths/metadata
+   * alongside the prompt text. When a saved prompt carries no attachments,
+   * the server may match it against one nearby local turn by exact sent text.
+   */
+  readonly omitsAttachments: true
   /** `now` is the clock that decides what is recent; tests pass their own. */
   live(now?: number): Promise<ProviderLiveSession[]>
 }
@@ -52,6 +59,7 @@ export function createAntigravityHistorySource(
   /** Each conversation's first prompt and time, kept while its summary stays the same. */
   const opened = new Map<string, { key: string; first: { words: string; at: number } | null }>()
   return {
+    omitsAttachments: true,
     // agy acp's session id is the conversation's id; TasteCode prefixes it.
     resolveSessionId: (threadId) =>
       threadId.startsWith(ACP_THREAD_PREFIX) ? threadId.slice(ACP_THREAD_PREFIX.length) : threadId,
@@ -70,7 +78,7 @@ export function createAntigravityHistorySource(
           const workspacePath = workspaceOf(row['workspace_uris'])
           if (!workspacePath) continue
           const updatedAt = time(row['last_modified_time']) ?? 0
-          const key = `${String(row['last_modified_time'])}:${String(row['step_count'])}`
+          const key = `r${READER}:${String(row['last_modified_time'])}:${String(row['step_count'])}`
           present.add(file)
           let entry = opened.get(file)
           if (entry?.key !== key) {
@@ -194,7 +202,7 @@ function firstPrompt(db: DatabaseSync): { words: string; at: number } | null {
   const payload = row?.['step_payload']
   if (!(payload instanceof Uint8Array)) return null
   const words = unwrapped(string(payload, [19, 2]) ?? '')
-  return words ? { words, at: stepTime(payload) ?? 0 } : null
+  return words.trim() ? { words, at: stepTime(payload) ?? 0 } : null
 }
 
 export function antigravityHistoryEvents(
@@ -208,8 +216,15 @@ export function antigravityHistoryEvents(
     const id = `${session.id}:${step.index}`
     if (step.type === PROMPT) {
       const words = unwrapped(string(step.payload, [19, 2]) ?? '')
-      if (!words) continue
-      turns.push({ id, createdAt: at, ended: false, items: [message(id, id, 'user', words, at)] })
+      const attachments = promptAttachments(step.payload)
+      if (!words.trim() && attachments.length === 0) continue
+      const user = message(id, id, 'user', words, at)
+      turns.push({
+        id,
+        createdAt: at,
+        ended: false,
+        items: [attachments.length ? { ...user, attachments } : user],
+      })
       continue
     }
     const turn = turns.at(-1)
@@ -323,17 +338,78 @@ function message(
 }
 
 /**
+ * Attachment paths or inline media markers stored alongside the prompt text in a
+ * type 14 (`CortexStepUserInput`) step's field 19, excluding field 19.2 (the text).
+ */
+const MEDIA_MIME = /^(?:image\/[a-z0-9.+-]+|application\/pdf)$/i
+
+function promptAttachments(payload: Uint8Array): string[] {
+  const userInput = submessage(payload, [19])
+  if (!userInput) return []
+  const attachments: string[] = []
+  const seenPaths = new Set<string>()
+  for (const entry of fields(userInput)) {
+    if (entry.number === 2 || !entry.bytes) continue
+    const found = scanAttachmentSubmessage(entry.bytes, 0)
+    if (found.paths.length > 0) {
+      for (const file of found.paths) {
+        if (!seenPaths.has(file)) {
+          seenPaths.add(file)
+          attachments.push(file)
+        }
+      }
+    } else if (found.mime) {
+      attachments.push(`data:${found.mime.toLowerCase()};base64,`)
+    }
+  }
+  return attachments
+}
+
+type ScannedAttachments = { paths: string[]; mime?: string }
+
+function scanAttachmentSubmessage(bytes: Uint8Array, depth: number): ScannedAttachments {
+  const paths: string[] = []
+  let mime: string | undefined
+  const utf8 = Buffer.from(bytes).toString('utf8')
+  const asPath = fileUriPath(utf8)
+  if (asPath) return { paths: [asPath] }
+  if (MEDIA_MIME.test(utf8)) return { paths: [], mime: utf8 }
+  if (depth >= 4) return { paths }
+  for (const field of fields(bytes)) {
+    if (!field.bytes) continue
+    const child = scanAttachmentSubmessage(field.bytes, depth + 1)
+    paths.push(...child.paths)
+    if (!mime && child.mime) mime = child.mime
+  }
+  return mime ? { paths, mime } : { paths }
+}
+
+function fileUriPath(value: string): string | undefined {
+  if (!value.startsWith('file://') || /[\r\n\0]/.test(value)) return undefined
+  try {
+    const resolved = fileURLToPath(value)
+    return path.isAbsolute(resolved) ? resolved : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The summary's preview of the first prompt. It is cut short, so one that begins
  * inside TasteCode's instructions holds none of the user's words.
  */
 function preview(value: unknown): string | undefined {
-  const words = unwrapped(text(value) ?? '')
+  const words = unwrapped(text(value) ?? '').trim()
   return words && !words.startsWith('<system-instructions>') ? words : undefined
 }
 
-/** A prompt's words, without the instructions TasteCode puts before them. */
+/**
+ * A prompt's words, without the instructions TasteCode puts before them.
+ * Preserves the user's own leading and trailing whitespace so echo matching
+ * against local submissions does not duplicate prompts with trailing spaces.
+ */
 function unwrapped(words: string): string {
-  return words.replace(/^<system-instructions>[\s\S]*?<\/system-instructions>\s*/, '').trim()
+  return words.replace(/^<system-instructions>[\s\S]*?<\/system-instructions>(?:\r?\n)+/, '')
 }
 
 function title(words: string): string {

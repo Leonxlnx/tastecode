@@ -8,8 +8,16 @@ import {
   type ChatItem,
   type ChatSummary,
 } from '@yolren/contracts'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Agent } from '@yolren/contracts'
 
+const agentList = vi.hoisted(() => ({ current: [] as Agent[] }))
+vi.mock('../agents', () => ({
+  useAgents: () => ({ agents: agentList.current, known: true }),
+  agentsNow: () => ({ agents: agentList.current, known: true }),
+  logoFor: () => '',
+  nameOf: (_agent: unknown, account: { label?: string; id: string }) => account.label ?? account.id,
+}))
 vi.mock('../host', () => ({
   host: { available: false, engine: false, send: () => {}, on: () => () => {} },
   request: vi.fn(),
@@ -41,12 +49,22 @@ vi.mock('../ChoiceMenu', () => ({
   ),
 }))
 
-const { ContinueRow } = await import('./ErrorActions')
+const { ContinueRow, failedAsk } = await import('./ErrorActions')
+const { setFast } = await import('../features/agentset/fast')
+const { setMode } = await import('../features/agentset/modes')
 
 let root: Root | undefined
+beforeEach(() => {
+  sendMessage.mockClear()
+  agentList.current = []
+  setFast(false)
+  setMode('ultracode', false)
+})
 afterEach(() => {
   act(() => root?.unmount())
   document.body.replaceChildren()
+  setFast(false)
+  setMode('ultracode', false)
 })
 
 describe('carrying a failed chat on in another agent', () => {
@@ -89,5 +107,199 @@ describe('carrying a failed chat on in another agent', () => {
     ])
     expect(sent[2]).toMatchObject({ agent: 'claude-code', model: 'm1' })
     expect(onOpen).toHaveBeenCalledWith('new-chat')
+  })
+
+  it('keeps a worktree chat isolated on its branch for both other agents and another account (S031)', async () => {
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    agentList.current = [
+      {
+        id: 'codex',
+        name: 'Codex',
+        active: 'default',
+        accounts: [
+          {
+            id: 'default',
+            label: 'Personal',
+            signedIn: true,
+            standing: 'held',
+            limits: [],
+          },
+          {
+            id: 'work',
+            label: 'Work',
+            signedIn: true,
+            standing: 'ready',
+            limits: [],
+          },
+        ],
+        models: [
+          {
+            id: 'gpt-5',
+            name: 'GPT-5',
+            efforts: ['high'],
+            default: true,
+            tiers: [{ id: 'priority', name: 'Fast' }],
+          },
+        ],
+      } as unknown as Agent,
+    ]
+    setFast(true)
+
+    const items: ChatItem[] = [
+      { id: 'u1', kind: 'user', at: 1, parts: [{ text: 'Finish feature' }] },
+      { id: 't1', kind: 'turn', state: 'failed', ms: 10, files: [] },
+    ]
+    const chat = {
+      id: 'c-wt',
+      agent: 'codex',
+      state: 'failed',
+      cwd: 'E:/repo',
+      branch: 'tastecode/wt-1',
+      checkout: 'E:/trees/wt-1',
+    }
+    const info = {
+      account: 'default',
+      setup: { agent: 'codex', model: 'gpt-5', effort: 'high', mode: 'auto' },
+    }
+    const onOpen = vi.fn()
+    await act(async () =>
+      root!.render(
+        <ContinueRow
+          chat={chat as unknown as ChatSummary}
+          info={info as unknown as ChatInfo}
+          items={items}
+          onOpen={onOpen}
+        />,
+      ),
+    )
+
+    // Continue in another agent
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-pick="claude-code"]')!.click()
+      await new Promise((done) => setTimeout(done, 0))
+    })
+    let sent = sendMessage.mock.lastCall as unknown as unknown[]
+    expect(sent[3]).toBe('E:/repo')
+    expect(sent[6]).toEqual({ isolate: true, base: 'tastecode/wt-1' })
+    expect(sent[8]).toBe('c-wt')
+
+    // Continue on another account (also checks S065 tier preservation)
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-pick=":account"]')!.click()
+      await new Promise((done) => setTimeout(done, 0))
+    })
+    sent = sendMessage.mock.lastCall as unknown as unknown[]
+    expect(sent[2]).toMatchObject({ agent: 'codex', model: 'gpt-5', tier: 'priority' })
+    expect(sent[3]).toBe('E:/repo')
+    expect(sent[6]).toEqual({ isolate: true, base: 'tastecode/wt-1' })
+    expect(sent[8]).toBe('c-wt')
+    expect(sent[9]).toBe('work')
+  })
+
+  it('keeps a projectless chat in its work folder instead of creating a new empty one (S031)', async () => {
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    const items: ChatItem[] = [
+      { id: 'u1', kind: 'user', at: 1, parts: [{ text: 'Check my draft' }] },
+      { id: 't1', kind: 'turn', state: 'failed', ms: 10, files: [] },
+    ]
+    const chat = {
+      id: 'c-alone',
+      agent: 'codex',
+      state: 'failed',
+      cwd: '',
+      work: 'E:/chats/c-alone',
+    }
+    const info = { setup: { agent: 'codex', mode: 'ask' } }
+    await act(async () =>
+      root!.render(
+        <ContinueRow
+          chat={chat as unknown as ChatSummary}
+          info={info as unknown as ChatInfo}
+          items={items}
+          onOpen={vi.fn()}
+        />,
+      ),
+    )
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-pick="claude-code"]')!.click()
+      await new Promise((done) => setTimeout(done, 0))
+    })
+    const sent = sendMessage.mock.lastCall as unknown as unknown[]
+    expect(sent[3]).toBe('E:/chats/c-alone')
+    expect(sent[6]).toBeUndefined()
+  })
+
+  it('sends the failed prompt instead of a live queued follow-up (S032)', async () => {
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    const items: ChatItem[] = [
+      { id: 'u1', kind: 'user', at: 1, parts: [{ text: 'Fix the login bug' }] },
+      { id: 'q1', kind: 'user', at: 2, queued: true, parts: [{ text: 'Then update the docs' }] },
+      { id: 't1', kind: 'turn', state: 'failed', ms: 10, files: [] },
+    ]
+    const chat = { id: 'c1', agent: 'codex', state: 'failed', cwd: 'E:/work' }
+    const info = { setup: { agent: 'codex', mode: 'ask' } }
+    await act(async () =>
+      root!.render(
+        <ContinueRow
+          chat={chat as unknown as ChatSummary}
+          info={info as unknown as ChatInfo}
+          items={items}
+          onOpen={vi.fn()}
+        />,
+      ),
+    )
+    expect(box.querySelector('.f-agentset-cont')?.getAttribute('data-open')).toBe('true')
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-pick="claude-code"]')!.click()
+      await new Promise((done) => setTimeout(done, 0))
+    })
+    const sent = sendMessage.mock.lastCall as unknown as unknown[]
+    expect(sent[1]).toEqual([{ text: 'Fix the login bug' }])
+  })
+
+  it('still offers and sends the failed prompt after reload with a held queue (S032)', async () => {
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    // After reload: queued item appears after the failed turn, and summary.state is 'idle'.
+    const items: ChatItem[] = [
+      { id: 'u1', kind: 'user', at: 1, parts: [{ text: 'Fix the login bug' }] },
+      { id: 't1', kind: 'turn', state: 'failed', ms: 10, files: [] },
+      { id: 'q1', kind: 'user', at: 2, queued: true, parts: [{ text: 'Then update the docs' }] },
+    ]
+    const chat = { id: 'c1', agent: 'codex', state: 'idle', cwd: 'E:/work' }
+    const info = { setup: { agent: 'codex', mode: 'ask' } }
+    await act(async () =>
+      root!.render(
+        <ContinueRow
+          chat={chat as unknown as ChatSummary}
+          info={info as unknown as ChatInfo}
+          items={items}
+          onOpen={vi.fn()}
+        />,
+      ),
+    )
+    expect(box.querySelector('.f-agentset-cont')?.getAttribute('data-open')).toBe('true')
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-pick="claude-code"]')!.click()
+      await new Promise((done) => setTimeout(done, 0))
+    })
+    const sent = sendMessage.mock.lastCall as unknown as unknown[]
+    expect(sent[1]).toEqual([{ text: 'Fix the login bug' }])
+  })
+
+  it('hides the offer if a non-queued message followed the failed turn (S032)', () => {
+    const items: ChatItem[] = [
+      { id: 'u1', kind: 'user', at: 1, parts: [{ text: 'Fix the login bug' }] },
+      { id: 't1', kind: 'turn', state: 'failed', ms: 10, files: [] },
+      { id: 'u2', kind: 'user', at: 2, parts: [{ text: 'Try something else' }] },
+    ]
+    expect(failedAsk(items)).toBeNull()
   })
 })

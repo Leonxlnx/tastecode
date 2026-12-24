@@ -140,19 +140,26 @@ export function Terminal({
     if (!container) return
     let disposed = false
     let unmount = () => {}
+    let moved = false
+    const onFocusIn = (e: FocusEvent) => {
+      if (!(e.target instanceof Node) || !container.contains(e.target)) moved = true
+    }
+    document.addEventListener('focusin', onFocusIn, true)
 
     void document.fonts.load(`12px ${terminalLook().fontFamily}`).finally(() => {
+      document.removeEventListener('focusin', onFocusIn, true)
       if (disposed) return
       const made = mount(container, { id, cwd, run }, (code, mute) =>
         exit.current?.(code, mute, container.contains(document.activeElement)),
       )
       term.current = made.term
       unmount = made.dispose
-      if (activeNow.current && (tookOver?.typing ?? focuses.current)) made.term.focus()
+      if (activeNow.current && !moved && (tookOver?.typing ?? focuses.current)) made.term.focus()
     })
 
     return () => {
       disposed = true
+      document.removeEventListener('focusin', onFocusIn, true)
       term.current = null
       unmount()
     }
@@ -160,8 +167,9 @@ export function Terminal({
 
   useEffect(() => {
     activeNow.current = active
-    if (active && focuses.current) term.current?.focus()
-  }, [active])
+    focuses.current = takesFocus
+    if (active && takesFocus) term.current?.focus()
+  }, [active, takesFocus])
 
   return <div ref={ref} className="terminal" />
 }

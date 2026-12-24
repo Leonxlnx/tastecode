@@ -22,7 +22,7 @@ import { askSettings } from '../../settingsAsk'
 import { useWelcomeDone, useWelcomeUp } from '../../Welcome'
 import { canSetUp } from '../agentset/store'
 import { useOnboardKept } from '../onboard/state'
-import { countsOf, offerOf, stillListing, useImports } from './imports'
+import { countsOf, offerOf, stillListing, t3Workspace, useImports } from './imports'
 import '../../styles/features/upgrade.css'
 
 /** `due` once judged a first start, `skip` for a profile that had chats, `done` once
@@ -73,7 +73,13 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   const agents = useAgents()
   const welcomeUp = useWelcomeUp()
   const welcomeDone = useWelcomeDone()
-  const offer = offerOf(imports)
+  const workspace = t3Workspace(imports)
+  const offer = offerOf(
+    workspace
+      ? { ...imports, chats: imports.chats.filter((chat) => chat.source !== 't3-code') }
+      : imports,
+  )
+  const available = !!workspace || offer.total > 0
   // The Welcome sheet comes up while no agent is signed in (Welcome.tsx): wait until it can't.
   const welcomeMay = canSetUp() && !welcomeDone && !connected(agents.agents)
   // Only once every source has listed: a large history still listing would be left out of the
@@ -81,7 +87,8 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   const open =
     imports.known &&
     !stillListing(imports) &&
-    offer.total > 0 &&
+    available &&
+    !imports.job?.workspace &&
     agents.known &&
     !welcomeUp &&
     !welcomeMay
@@ -97,13 +104,22 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   return (
     <div className="yl-acc yl-agents" data-open={open ? '' : undefined} inert={!open}>
       <div className="yl-acc__inner">
-        {offer.total > 0 && (
+        {available && (
           <section className="yl-agents__card" aria-label="Chats on this computer">
             <div className="yl-agents__title">Chats on this computer</div>
-            <div className="yl-agents__line">
-              Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
-              {projects.toLocaleString('en-US')} {projects === 1 ? 'project' : 'projects'}.
-            </div>
+            {workspace && (
+              <div className="yl-agents__line">
+                T3 Code · {workspace.projects.toLocaleString('en-US')}{' '}
+                {workspace.projects === 1 ? 'project' : 'projects'} ·{' '}
+                {workspace.chats.toLocaleString('en-US')} {workspace.chats === 1 ? 'chat' : 'chats'}
+              </div>
+            )}
+            {offer.total > 0 && (
+              <div className="yl-agents__line">
+                Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
+                {projects.toLocaleString('en-US')} {projects === 1 ? 'project' : 'projects'}.
+              </div>
+            )}
             {/* A tool whose listing failed is not in the count: said, as Import chats says it,
                 while the window keeps asking until it is read (engine/imports). */}
             {failed.map((source) => (

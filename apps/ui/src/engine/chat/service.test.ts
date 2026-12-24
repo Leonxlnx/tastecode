@@ -3258,9 +3258,9 @@ describe('what else the window asks', () => {
     const found = of('chat.found')
     expect(found.find((one) => one.id === 'ask-1')?.hits.map((one) => one.text)).toEqual([
       'one',
+      'five',
       'two',
       'three',
-      'five',
     ])
     expect(found.find((one) => one.id === 'ask-2')?.hits).toEqual([])
   })

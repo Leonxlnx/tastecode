@@ -71,7 +71,7 @@ describe('Codex account homes', () => {
 
   it("checks the sign-in of the account's folder", async () => {
     const run = vi.fn().mockResolvedValue({ code: 1, stdout: 'Not logged in\n' })
-    await expect(codexLoginStatus(run, { accountHome: home })).resolves.toBe('unauthenticated')
+    await expect(codexLoginStatus(run, { accountHome: home })).resolves.toBe('unknown')
     expect(run).toHaveBeenCalledWith('codex', ['login', 'status'], undefined, {
       env: { CODEX_HOME: home },
     })

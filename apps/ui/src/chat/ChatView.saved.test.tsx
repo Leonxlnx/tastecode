@@ -83,11 +83,10 @@ const said = (text: string) => ({ id: `x-${text}`, kind: 'text', text }) as Chat
 let host: HTMLElement
 let root: Root
 const column = () => host.querySelector<HTMLElement>('.yl-thread__col')!
-/** What the column says under the chat's title, which stands over all that is shown of it. */
+/** The fixed header holds the title separately from the transcript. */
 const under = () => {
-  const text = column().textContent!
-  expect(text.startsWith('A chat')).toBe(true)
-  return text.slice('A chat'.length)
+  expect(host.querySelector('.yl-thread__head .yl-thread__title')?.textContent).toBe('A chat')
+  return column().textContent!
 }
 beforeEach(async () => {
   hold.mockClear()

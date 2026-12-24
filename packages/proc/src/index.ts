@@ -5,7 +5,23 @@ export { LineBuffer, MAX_PROTOCOL_FRAME_BYTES, ProtocolFrameError, readSseData }
 export { applyDesktopPath, desktopPath } from './desktop-path.js'
 export type { DesktopPathOptions } from './desktop-path.js'
 export { insideWorkspace } from './inside-workspace.js'
-export { holdsProcessGroup, killTree, spawnOwned } from './kill.js'
+export {
+  disableOwnedProcessTracking,
+  enableOwnedProcessTracking,
+  holdsProcessGroup,
+  killTree,
+  ownedProcessesDirectory,
+  reapOrphanedProcesses,
+  reapOrphanedProcessesSync,
+  spawnOwned,
+} from './kill.js'
+export type {
+  LiveProcessInfo,
+  OwnedProcessRecord,
+  ReapOrphansOptions,
+  ReapOrphansResult,
+  TrackedProcessEntry,
+} from './kill.js'
 export {
   argumentPromptLimit,
   commandEnvironment,

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { preventImageSelection, useImageMenu } from './ImageMenu'
 
 const DELAY_MS = 220
 const EXIT_MS = 100
@@ -23,6 +24,7 @@ export function ImagePeek() {
   const card = useRef<HTMLDivElement>(null)
   const over = useRef<HTMLElement | null>(null)
   const timer = useRef(0)
+  const imageMenu = useImageMenu()
 
   useEffect(() => {
     const hide = () => {
@@ -62,10 +64,24 @@ export function ImagePeek() {
       setViewLeaving(false)
       setView(el.dataset['peek']!)
     }
+    // Composer chips are plain DOM nodes in the editable field.
+    const down = (e: MouseEvent) => {
+      if (peekOf(e.target)) preventImageSelection(e)
+    }
+    const showMenu = (e: MouseEvent) => {
+      const el = peekOf(e.target)
+      if (!el) return
+      hide()
+      imageMenu.show(e, el, el.dataset['peek']!)
+    }
+    document.addEventListener('mousedown', down, true)
+    document.addEventListener('contextmenu', showMenu, true)
     document.addEventListener('pointerover', enter)
     document.addEventListener('click', press, true)
     addEventListener('blur', hide)
     return () => {
+      document.removeEventListener('mousedown', down, true)
+      document.removeEventListener('contextmenu', showMenu, true)
       document.removeEventListener('pointerover', enter)
       document.removeEventListener('click', press, true)
       removeEventListener('blur', hide)
@@ -97,7 +113,7 @@ export function ImagePeek() {
   }
 
   useEffect(() => {
-    if (!view) return
+    if (!view || imageMenu.open) return
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.preventDefault()
@@ -136,12 +152,15 @@ export function ImagePeek() {
             role="dialog"
             aria-label="Image"
             data-closing={viewLeaving || undefined}
-            onClick={close}
+            onClick={() => {
+              if (!imageMenu.open) close()
+            }}
           >
-            <img src={view} alt="" draggable={false} />
+            <img src={view} alt="" draggable={false} {...imageMenu.menuOn(view)} />
           </div>,
           root,
         )}
+      {imageMenu.menu}
     </>
   )
 }

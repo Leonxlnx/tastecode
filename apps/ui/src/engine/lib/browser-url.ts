@@ -29,12 +29,9 @@ export function browserAddress(value: string): BrowserAddress {
   if (url.protocol === 'http:' && !isLoopbackHostname(url.hostname)) {
     return { error: PLAIN_HTTP_LOOPBACK_ONLY }
   }
-  // 0.0.0.0 is a listen address Chromium refuses to connect to, and plain-HTTP localhost can
-  // resolve to IPv6 first while dev servers bind 127.0.0.1.
-  if (
-    url.hostname === '0.0.0.0' ||
-    (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '[::1]'))
-  ) {
+  // 0.0.0.0 is a listen address Chromium refuses to connect to; keep localhost and [::1] as asked,
+  // matching the address bar (panel/Browser.tsx toUrl), so servers bound to IPv6 localhost work.
+  if (url.hostname === '0.0.0.0') {
     url.hostname = '127.0.0.1'
   }
   return { url: url.href }

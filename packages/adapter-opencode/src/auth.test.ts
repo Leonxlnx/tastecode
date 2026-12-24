@@ -123,6 +123,27 @@ describe('openCodeAccount', () => {
     })
   })
 
+  it('is ready when opencode models lists free or local models despite no stored credential (S118)', async () => {
+    const run = vi.fn(async (_command: string, args: string[]) => {
+      if (args[0] === 'auth' && args.includes('--format')) return { code: 0, stdout: '[]' }
+      if (args[0] === 'models') {
+        return { code: 0, stdout: 'opencode/big-pickle\nollama/llama2:latest\n' }
+      }
+      return { code: 0, stdout: '' }
+    })
+    await expect(openCodeAccount(run)).resolves.toEqual({ signedIn: true })
+    expect(run).toHaveBeenCalledWith('opencode', ['models'], OPENCODE_AUTH_TIMEOUT_MS)
+  })
+
+  it('rejects when opencode models fails after an empty auth listing so unknown state is kept (S118)', async () => {
+    const run = vi.fn(async (_command: string, args: string[]) => {
+      if (args[0] === 'auth' && args.includes('--format')) return { code: 0, stdout: '[]' }
+      if (args[0] === 'models') return { code: 1, stdout: '' }
+      return { code: 0, stdout: '' }
+    })
+    await expect(openCodeAccount(run)).rejects.toThrow('opencode models exited with code 1')
+  })
+
   it('rejects what it cannot read, so the last known answer can stand', async () => {
     await expect(openCodeAccount(answering('', 1))).rejects.toThrow(
       'opencode auth list exited with code 1',

@@ -17,6 +17,7 @@
  */
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -31,10 +32,10 @@ import { GoalCard, keepGoal, useGoal } from '../OverCards'
 import { host, revealEntry } from '../host'
 import {
   BranchIcon,
-  ChangesIcon,
   CollapseIcon,
   InfoIcon,
   NoFolderIcon,
+  ChangesIcon,
   RunningIcon,
   SearchIcon,
   TaskDoneIcon,
@@ -47,9 +48,9 @@ import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
 import { typesText } from '../pages/focusReturn'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
+import { runningLook } from '../chats'
 import { Tip } from '../Tip'
-import { AgentChip } from '../AgentChip'
-import { useOwnBand } from '../features/home/slot'
+import { WorkingChip } from '../WorkingMark'
 import { BesideRow } from './BesideRow'
 import { freeEscape, looseEscape } from './escape'
 import { FindBar } from './FindBar'
@@ -97,7 +98,6 @@ import {
   useSummary,
 } from './store'
 import '../styles/chat.css'
-import '../styles/features/strip.css'
 import { ContinueRow } from './ErrorActions'
 import { markedAs, tryAgain } from './again'
 import { ComputerRow } from '../features/computer/ComputerRow'
@@ -115,7 +115,7 @@ import {
   type WorkRow,
 } from './rows'
 import { KeepPlace } from './KeepPlace'
-import { LongRows } from './LongRows'
+import { chunksOf, FEW, LongRows } from './LongRows'
 import { Nothing } from './Nothing'
 import { useTurnWindow } from './window'
 import { stopUntil, UntilCard } from './Until'
@@ -129,7 +129,6 @@ import {
   useJumpAsk,
   type Mark,
 } from './navigator'
-import { ChatName } from './ChatName'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { useThoughtsShown } from './thoughts'
@@ -358,8 +357,6 @@ export const REST_MS = 1000
 const KEEPS_ROWS =
   'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
 const px = (value: string) => parseFloat(value) || 0
-/** This far from the end (in px) the way back to it shows. */
-const AWAY_PX = 120
 
 /** Where Ctrl+F is not this chat's: the right panel and sheets have their own. */
 const OWN_FIND = '.yl-panel, dialog, [role="dialog"]'
@@ -426,7 +423,7 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
                     {task.state === 'done' ? (
                       <TaskDoneIcon />
                     ) : task.state === 'running' ? (
-                      <RunningIcon />
+                      <RunningIcon kind="chase" />
                     ) : (
                       <TaskOpenIcon />
                     )}
@@ -469,6 +466,23 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
 const rowViews = (rows: Row[], chat: string, stood = false) =>
   rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={chat} stood={stood} />)
 
+function rowHasItem(row: Row, item: string): boolean {
+  return row.kind === 'item' ? row.item.id === item : row.items.some((step) => step.id === item)
+}
+
+/** If `item` sits in a middle chunk of a long work list (not mounted initially by LongRows),
+    returns that chunk's `[from, to)` slice so WorkView renders it immediately. */
+function keepChunkOf(rows: Row[], item: string | undefined): { from: number; to: number } | null {
+  if (!item) return null
+  const at = rows.findIndex((row) => rowHasItem(row, item))
+  if (at < 0) return null
+  const chunks = chunksOf(rows.length, (i) => heftOf(rows[i]!))
+  if (chunks.reduce((sum, chunk) => sum + chunk.weight, 0) <= FEW) return null
+  const index = chunks.findIndex((chunk) => at >= chunk.from && at < chunk.to)
+  if (index <= 0 || index >= chunks.length - 1) return null
+  return chunks[index]!
+}
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
     had folded by then (`under`) stays away, and with that opened ("Earlier work"), all of it
     stands. Taken once: the next turn may begin while they still read here. */
@@ -477,16 +491,21 @@ function WorkView({
   chat,
   gather,
   under,
+  keep,
 }: {
   row: WorkRow
   chat: string
   gather: boolean
   under: EarlierRow | undefined
+  keep?: string | undefined
 }) {
   const [opened] = useOpen(under?.id ?? '')
   const [whole] = useState(opened)
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
+  const [pinned, setPinned] = useState(keep)
+  if (keep && pinned !== keep) setPinned(keep)
   const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  const kept = keepChunkOf(row.rows, pinned)
   // What the line says it did; a helper's own steps are the helper's.
   const tools = row.from.flatMap((one) =>
     one.kind === 'steps' ? one.items.filter((step) => step.kind === 'tool' && !step.parent) : [],
@@ -499,11 +518,40 @@ function WorkView({
       gather={gather}
       stood={whole ? undefined : rowViews(stood, chat, true)}
     >
-      {row.rows.length > 0 && (
-        <LongRows count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
-          {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />}
-        </LongRows>
-      )}
+      {row.rows.length > 0 &&
+        (kept ? (
+          <>
+            {kept.from > 0 && (
+              <LongRows key="before" count={kept.from} weigh={(at) => heftOf(row.rows[at]!)}>
+                {(at) => (
+                  <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />
+                )}
+              </LongRows>
+            )}
+            {row.rows.slice(kept.from, kept.to).map((one) => (
+              <WorkRowView key={rowKey(one)} row={one} chat={chat} />
+            ))}
+            {kept.to < row.rows.length && (
+              <LongRows
+                key="after"
+                count={row.rows.length - kept.to}
+                weigh={(at) => heftOf(row.rows[kept.to + at]!)}
+              >
+                {(at) => (
+                  <WorkRowView
+                    key={rowKey(row.rows[kept.to + at]!)}
+                    row={row.rows[kept.to + at]!}
+                    chat={chat}
+                  />
+                )}
+              </LongRows>
+            )}
+          </>
+        ) : (
+          <LongRows key="all" count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
+            {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />}
+          </LongRows>
+        ))}
     </Work>
   )
 }
@@ -538,6 +586,7 @@ const ChatRow = memo(function ChatRow({
   folded,
   gather,
   under,
+  keep,
 }: {
   row: ChatRowOf
   id: string
@@ -573,10 +622,13 @@ const ChatRow = memo(function ChatRow({
   gather: boolean
   /** With `gather`, a turn's work: what of it had folded for the reader as it ended. */
   under: EarlierRow | undefined
+  /** Item to render immediately inside a long work row so KeepPlace can anchor on it. */
+  keep?: string | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
-  if (row.kind === 'work') return <WorkView row={row} chat={id} gather={gather} under={under} />
+  if (row.kind === 'work')
+    return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')
     return (
       <Earlier id={row.id} steps={row.steps} gather={gather} stood={rowViews(row.rows, id, true)}>
@@ -716,7 +768,6 @@ export function ChatView({
   const known = useChatsKnown()
   const summary = useSummary(id)
   const data = useChat(id)
-  const band = useOwnBand(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
   // A turn seen working here: its work folds up in front of the reader when it ends (Work).
@@ -754,6 +805,7 @@ export function ChatView({
   const lastTurn = lastEnd?.id
   const lastUser = data.items.findLast((item) => item.kind === 'user')?.id
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
+  const look = runningLook(id)
   const last = data.items[data.items.length - 1]
   const busy = atWork(data.items, info?.doing)
   const overdue = info?.overdue ?? 0
@@ -860,7 +912,7 @@ export function ChatView({
     const inner = column.current
     if (!box || !inner) return
     const following = followEnd(box, inner, (px) => {
-      const far = px > AWAY_PX
+      const far = px > 280
       if (far === awayNow.current) return
       awayNow.current = far
       setAway(far)
@@ -1156,7 +1208,19 @@ export function ChatView({
     return () => document.removeEventListener('keydown', onKey)
   }, [id])
 
+  const [keptItem, setKeptItem] = useState<{ chat: string; turn: string; item: string } | null>(
+    null,
+  )
+  const onKeep = useCallback((item: string, turn: string | undefined, chat: string) => {
+    if (turn) setKeptItem({ chat, turn, item })
+  }, [])
+  const activeKeep = keptItem?.chat === id ? keptItem : null
+
   const toLatest = () => {
+    if (follower.current) {
+      follower.current.toEnd(true)
+      return
+    }
     const box = scroller.current
     if (!box) return
     box.dispatchEvent(new Event(PUT))
@@ -1225,9 +1289,11 @@ export function ChatView({
   const nowLine = lined ? (
     <div key="now" className="yl-thread__now">
       <div className="yl-now" role="status">
-        <span className="yl-now__mark">{waiting ? <WaitingIcon /> : <RunningIcon />}</span>
+        <span className="yl-now__mark">
+          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+        </span>
         <span className="yl-now__doing">
-          {waiting ? 'Needs you' : <NowWords doing={info?.doing ?? ''} word={word} />}
+          {waiting ? 'Waiting for you' : <NowWords doing={info?.doing ?? ''} word={word} />}
         </span>
         {info?.since ? <Clock since={info.since} /> : null}
         {steps > 0 && <span className="yl-now__steps">· {stepsSaid(steps)}</span>}
@@ -1299,6 +1365,11 @@ export function ChatView({
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
         }
+        keep={
+          row.kind === 'work' && activeKeep && row.end.id === activeKeep.turn
+            ? activeKeep.item
+            : undefined
+        }
       />
     )
     // Restore's card goes under a message of yours or a turn's line; the working line under
@@ -1332,7 +1403,6 @@ export function ChatView({
   return (
     <div
       className="yl-thread"
-      data-band={band}
       onKeyDown={(e) => {
         if (!working || !freeEscape(e.nativeEvent)) return
         // Pressed in the text (a step just clicked) with Find open, it closes Find first.
@@ -1343,7 +1413,6 @@ export function ChatView({
     >
       <header className="yl-thread__head">
         <h1 className="yl-thread__title">{summary.title}</h1>
-        <span className="yl-thread__gap" />
         <div className="yl-thread__where">
           {!summary.cwd ? (
             <span className="yl-thread__chip">
@@ -1385,11 +1454,11 @@ export function ChatView({
             items={data.items}
             onChanges={onChanges}
           />
-          {/* Whose chat it is (AgentChip.tsx). */}
-          {summary.agent && (
-            <AgentChip agent={summary.agent} working={summary.state === 'running'} />
-          )}
+          {/* Which agent works right now, last so nothing moves; gone when the turn ends
+              (WorkingMark.tsx). */}
+          {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
         </div>
+        <span className="yl-thread__gap" />
         <ToolFold shown={[...opened].filter((key) => !isPromptFold(key)).length > 1}>
           <HeadTool
             label="Collapse all"
@@ -1433,9 +1502,15 @@ export function ChatView({
           <InfoIcon />
         </HeadTool>
       </header>
-      <span className="yl-strip" aria-hidden />
 
-      <KeepPlace chat={id} first={first} whole={!more} ended={lastTurn} box={scroller} />
+      <KeepPlace
+        chat={id}
+        first={first}
+        ended={lastTurn}
+        keep={activeKeep ? `${activeKeep.turn}:${activeKeep.item}` : undefined}
+        onKeep={onKeep}
+        box={scroller}
+      />
       <div
         className="yl-thread__scroll"
         ref={scroller}
@@ -1450,9 +1525,6 @@ export function ChatView({
                   <div aria-hidden data-space="rest" style={{ height: rest }} />
                 ) : (
                   <>
-                    {data.loaded && !more && !isBlank(data) && (
-                      <ChatName title={summary.title} scroller={scroller} />
-                    )}
                     {span.above !== null && (
                       <div data-space="above" style={{ height: span.above }} />
                     )}
@@ -1484,8 +1556,8 @@ export function ChatView({
           inert={!away}
           onClick={toLatest}
         >
-          {waiting ? <WaitingIcon /> : <ChevronIcon size={14} />}
-          {waiting ? 'Needs you' : working ? 'Running' : 'Latest'}
+          <ChevronIcon size={14} />
+          Latest
         </button>
         <ComputerRow chat={id} />
         <BesideRow chat={summary} onOpen={onFork} />

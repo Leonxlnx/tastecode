@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,6 +21,11 @@ import {
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { commandEnvironment } from '@harness/proc/cli'
+import {
+  disableOwnedProcessTracking,
+  enableOwnedProcessTracking,
+  reapOrphanedProcessesSync,
+} from '@harness/proc/kill'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import { agentHistoryHome, historyHome } from './signed-out-start.js'
 import {
@@ -97,7 +101,7 @@ import {
   stoppable,
   stopWrites,
 } from './workspace-git.js'
-import { lastTurnFailure, RunGroups, runGroupsEnabled } from './run-groups.js'
+import { lastTurnFailure, lastTurnState, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { SavedPrompts } from './saved-prompts.js'
 import {
@@ -283,10 +287,17 @@ export function startServer(
   assertSafeBind(host, options.accessToken)
   const databasePath = storeLocation()
   const releaseDataLease = acquireDataLease(databasePath)
+  const ownedProcessRoot = databasePath === ':memory:' ? undefined : path.dirname(databasePath)
   let store: Store
   try {
+    if (ownedProcessRoot) {
+      // End this database's verified orphan sessions before recovering interrupted chats.
+      reapOrphanedProcessesSync(ownedProcessRoot)
+      enableOwnedProcessTracking(ownedProcessRoot)
+    }
     store = new Store(databasePath)
   } catch (error) {
+    if (ownedProcessRoot) disableOwnedProcessTracking()
     releaseDataLease()
     throw error
   }
@@ -336,6 +347,7 @@ export function startServer(
     try {
       store.close()
     } finally {
+      if (ownedProcessRoot) disableOwnedProcessTracking()
       releaseDataLease()
     }
     throw error
@@ -712,6 +724,12 @@ export function startServer(
           : undefined
       },
       status: (threadId) => orchestrator.inboxStatus(threadId),
+      queueHeld: (threadId) => orchestrator.queue?.(threadId)?.held === true,
+      isStopped: (threadId) => orchestrator.isStopped?.(threadId) === true,
+      lastTurn: (threadId) => {
+        const event = store.lastTurnBoundary(threadId)
+        return event && lastTurnState([event])
+      },
       removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
       interrupt: (threadId) => orchestrator.interrupt(threadId),
       failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
@@ -830,12 +848,17 @@ export function startServer(
       }
     },
     busy: (threadId) => {
-      if (orchestrator.isWorking(threadId)) return true
+      if (orchestrator.isWorking(threadId) || orchestrator.hasBackgroundAgents(threadId))
+        return true
       try {
         return orchestrator.queue(threadId).items.length > 0
       } catch {
         return false
       }
+    },
+    chatOpen: (threadId) => {
+      const thread = store.thread(threadId)
+      return thread !== undefined && thread.closedAt === undefined
     },
     start: (schedule, title) => startScheduledRun(scheduledChats, schedule, title),
     goOn: (threadId, prompt) =>
@@ -1307,6 +1330,39 @@ export function startServer(
     return { ...newest, reset: true }
   }
 
+  async function deleteChat(threadId: string): Promise<void> {
+    // Closing ends a running turn, so nothing the provider still writes can
+    // land in the chat; its saved session is kept out of history imports.
+    await orchestrator.close(threadId)
+    const releaseCheckpoints = orchestrator.checkpointRelease(threadId)
+    const attached = store.threadAttachments(threadId)
+    store.beginThreadDelete(threadId, { keepSessionOut: true })
+    orchestrator.forgetDeletedThread(threadId)
+    schedules.chatGone(threadId, 'deleted')
+    lifecycleScheduler.changed()
+    // The chat is gone for every reader, so every client hears it now, and
+    // the person who deleted it gets the answer. Its rows go afterwards: for
+    // a long chat that takes longer than a client waits for an answer. A
+    // failure or a quit leaves them under a durable mark for the next
+    // delete or start; the user has no chat left to retry.
+    announceListChange()
+    void store.finishThreadDeletes().catch((error: unknown) => {
+      if (historyClosing) return
+      console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
+    })
+    if (attached.length > 0) {
+      try {
+        await attachments.remove(store.unnamedAttachments(attached))
+      } catch (error) {
+        console.error(`[server] removing a chat's files failed: ${messageOf(error)}`)
+      }
+    }
+    // Not waited for: the chat is gone, and git can take seconds in a large repository.
+    void releaseCheckpoints().catch((error: unknown) => {
+      console.error(`[server] removing old checkpoints failed: ${messageOf(error)}`)
+    })
+  }
+
   const chatImport = new ChatImportService({
     store,
     history: () => {
@@ -1331,6 +1387,11 @@ export function startServer(
       announceListChange()
     },
     progress: (job) => push.broadcast('chatImport.progress', job),
+    isBusy: (threadId) =>
+      orchestrator.isTurnRunning(threadId) || orchestrator.hasBackgroundWork(threadId),
+    remove: async (threadIds) => {
+      for (const threadId of threadIds) await deleteChat(threadId)
+    },
     log: (message) => console.log(`[import] ${message}`),
   })
 
@@ -2260,7 +2321,7 @@ export function startServer(
 
       case 'chatImport.start': {
         const p = parseParams(method, params)
-        return chatImport.start(p.chats)
+        return 'workspace' in p ? chatImport.startWorkspace(p.workspace) : chatImport.start(p.chats)
       }
 
       case 'chatImport.stop':
@@ -2368,8 +2429,7 @@ export function startServer(
         // Only a picture this chat's messages attached, or one its replies
         // show as a Markdown image (agents show screenshots that way); never
         // any file by name.
-        await loadProviderHistoryForRead(p.threadId)
-        const named = await orchestrator.historyHas(p.threadId, ({ event }) => {
+        const isNamed = ({ event }: { event: DomainEvent }) => {
           if (event.type !== 'item.started' && event.type !== 'item.completed') return false
           const { item } = event
           if (item.attachments?.includes(p.path)) return true
@@ -2379,7 +2439,13 @@ export function startServer(
             item.role === 'assistant' &&
             showsImage(item.text ?? '', p.path)
           )
-        })
+        }
+        let named = await orchestrator.historyHas(p.threadId, isNamed)
+        // Only a picture the chat does not know yet waits for what its provider saved since.
+        if (!named) {
+          await loadProviderHistoryForRead(p.threadId)
+          named = await orchestrator.historyHas(p.threadId, isNamed)
+        }
         // A message of this chat's still waiting in its queue is not in its log yet; Edit
         // reads its pictures back from there.
         const waiting =
@@ -2446,35 +2512,7 @@ export function startServer(
         if (store.thread(p.threadId)?.worktreeBranch) {
           throw new Error('discard the isolated session checkout before deleting it')
         }
-        // Closing ends a running turn, so nothing the provider still writes can
-        // land in the chat; its saved session is kept out of history imports.
-        await orchestrator.close(p.threadId)
-        const releaseCheckpoints = orchestrator.checkpointRelease(p.threadId)
-        const attached = store.threadAttachments(p.threadId)
-        store.beginThreadDelete(p.threadId, { keepSessionOut: true })
-        orchestrator.forgetDeletedThread(p.threadId)
-        lifecycleScheduler.changed()
-        // The chat is gone for every reader, so every client hears it now, and
-        // the person who deleted it gets the answer. Its rows go afterwards: for
-        // a long chat that takes longer than a client waits for an answer. A
-        // failure or a quit leaves them under a durable mark for the next
-        // delete or start; the user has no chat left to retry.
-        announceListChange()
-        void store.finishThreadDeletes().catch((error: unknown) => {
-          if (historyClosing) return
-          console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
-        })
-        if (attached.length > 0) {
-          try {
-            await attachments.remove(store.unnamedAttachments(attached))
-          } catch (error) {
-            console.error(`[server] removing a chat's files failed: ${messageOf(error)}`)
-          }
-        }
-        // Not waited for: the chat is gone, and git can take seconds in a large repository.
-        void releaseCheckpoints().catch((error: unknown) => {
-          console.error(`[server] removing old checkpoints failed: ${messageOf(error)}`)
-        })
+        await deleteChat(p.threadId)
         return {}
       }
 
@@ -2909,23 +2947,23 @@ export function startServer(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
           )
         // A Stop sent right behind the prompt waits for it, history read included.
-        const result = await orchestrator.trackSubmission(p.threadId, async () => {
-          await loadProviderHistory(p.threadId)
-          return orchestrator.submitTurn(
-            p.threadId,
-            p.text,
-            p.attachments,
-            {
-              model: p.model,
-              effort: p.effort,
-              serviceTier: p.serviceTier,
-              ...(p.plan ? { plan: true } : {}),
-            },
-            p.clientSubmissionId,
-            origin,
-            p.ahead,
-          )
-        })
+        const result = await orchestrator.submitTurn(
+          p.threadId,
+          p.text,
+          p.attachments,
+          {
+            model: p.model,
+            effort: p.effort,
+            serviceTier: p.serviceTier,
+            ...(p.plan ? { plan: true } : {}),
+          },
+          p.clientSubmissionId,
+          origin,
+          p.ahead,
+          async () => {
+            await loadProviderHistory(p.threadId)
+          },
+        )
         // A client that names its model sent with that setup; the others follow it.
         if (p.model !== undefined) adoptTurnSettings(p.threadId, p)
         return result
@@ -3044,6 +3082,7 @@ export function startServer(
       case 'thread.close': {
         const p = parseParams(method, params)
         await orchestrator.close(p.threadId)
+        schedules.chatGone(p.threadId, 'closed')
         return {}
       }
 
@@ -3297,6 +3336,7 @@ export function startServer(
       try {
         store.close()
       } finally {
+        if (ownedProcessRoot) disableOwnedProcessTracking()
         releaseDataLease()
       }
       const errors = results

@@ -15,6 +15,8 @@ export function limitWindowFull(source: ProviderLimitSource | undefined, now: nu
   return source.limits.some(
     (limit) =>
       limit.action === undefined &&
+      limit.valueLabel === undefined &&
+      limit.overall !== false &&
       limit.usedPercent >= 100 &&
       (limit.resetsAt === undefined || limit.resetsAt > now),
   )

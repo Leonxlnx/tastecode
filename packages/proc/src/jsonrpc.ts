@@ -369,6 +369,22 @@ export class StdioJsonRpc {
         this.#onNotification(method, message.params)
       }
     } catch (error) {
+      // A server-request handler may throw JsonRpcError (for example -32601
+      // Method not found) to reply with a structured JSON-RPC error instead of
+      // a null result or a generic -32603 crash.
+      if (id !== undefined && method !== undefined && !responded && error instanceof JsonRpcError) {
+        responded = true
+        this.#write({
+          jsonrpc: '2.0',
+          id,
+          error: {
+            code: error.code,
+            message: error.message,
+            ...(error.data !== undefined ? { data: error.data } : {}),
+          },
+        })
+        return
+      }
       this.#onStderr(`handler failed for ${method ?? 'response'}: ${String(error)}`)
       // Without a reply the peer blocks on this id and the turn never ends.
       if (id !== undefined && method !== undefined && !responded) {

@@ -192,7 +192,7 @@ export function ShipForm({
           {steps.map((one) => (
             <li key={one} data-state={one === step ? 'run' : done.includes(one) ? 'done' : 'wait'}>
               {one === step ? (
-                <RunningIcon />
+                <RunningIcon kind="chase" />
               ) : done.includes(one) ? (
                 <CheckDiscIcon />
               ) : (

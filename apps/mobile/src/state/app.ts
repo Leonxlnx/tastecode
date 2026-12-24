@@ -1,6 +1,6 @@
 import { TasteLink } from '../../modules/tastecode-link'
 import { Connection } from '../link/connection'
-import { loadPairing, parsePairingLink, savePairing, type Pairing } from '../link/pairing'
+import { loadPairing, parsePairingLink, PairingLinkError, type Pairing } from '../link/pairing'
 import { Store } from '../store'
 import { Catalog } from './catalog'
 import { Projects } from './projects'
@@ -42,16 +42,22 @@ export function startLink(): void {
 
 /**
  * Pairs with the computer a pairing link names and connects. The pairing
- * secret goes in the first link's handshake; the computer forgets it once used.
+ * secret stays in memory until the computer confirms the encrypted session.
  */
 export function pairWith(link: string): Pairing {
   const next = parsePairingLink(link)
+  const current = pairing.get()
+  const trusted = current?.secret ? loadPairing() : current
+  if (trusted && trusted.key !== next.key) {
+    throw new PairingLinkError(
+      'Forget the current computer in Settings before pairing a different one.',
+    )
+  }
   // A new computer starts clean: nothing of the previous one's chats remains.
   sessions.clear()
   projects.state.set({ status: 'idle', error: undefined, projects: [], activity: {} })
   catalog.state.set({ status: 'idle', sources: [] })
   catalog.hidden.set(new Set())
-  savePairing(next)
   pairing.set(next)
   connection.start(next)
   return next

@@ -10,6 +10,8 @@ const server = vi.hoisted(() => ({
   asked: [] as ClientMessage[],
   /** Reads the server refuses before it hands the picture out. */
   refusals: 0,
+  /** Data URL returned by the next chat.image response. */
+  url: 'data:image/png;base64,SHOT',
 }))
 vi.mock('../host', () => ({
   host: {
@@ -23,7 +25,7 @@ vi.mock('../host', () => ({
       server.refusals -= 1
       return { type: 'chat.image', id: 'ask-1' }
     }
-    return { type: 'chat.image', id: 'ask-1', url: 'data:image/png;base64,SHOT' }
+    return { type: 'chat.image', id: 'ask-1', url: server.url }
   },
 }))
 vi.mock('../icons', () => ({
@@ -64,6 +66,21 @@ describe('pictures in a reply', () => {
   ])('never asks for a picture on another computer: %s', (source) => {
     expect(localPath(source)).toBeUndefined()
     expect(picturesOf(`![chart](${source})`)).toBeNull()
+    expect(picturesOf(`![chart](<${source}>)`)).toBeNull()
+  })
+
+  it('keeps spaces and parentheses inside angle brackets, separate from the title', () => {
+    expect(
+      picturesOf(
+        '![Desk](</shots/First Boot (draft)/1 the desk.jpg>)\n' +
+          '![Hall](<C:\\Early pictures (2)\\big hall.jpg> "Preview")',
+      ),
+    ).toEqual([
+      { alt: 'Desk', path: '/shots/First Boot (draft)/1 the desk.jpg' },
+      { alt: 'Hall', path: 'C:\\Early pictures (2)\\big hall.jpg' },
+    ])
+    expect(picturesOf('![Desk](</shots/desk.jpg)')).toBeNull()
+    expect(picturesOf('![Desk](</shots/desk.jpg>) and more')).toBeNull()
   })
 
   it('takes a paragraph as pictures only when it is nothing else', () => {
@@ -86,6 +103,8 @@ describe('ReplyPictures', () => {
   })
   beforeEach(() => {
     server.asked = []
+    server.refusals = 0
+    server.url = 'data:image/png;base64,SHOT'
     page = document.createElement('div')
     document.body.append(page)
     root = createRoot(page)
@@ -176,5 +195,99 @@ describe('ReplyPictures', () => {
     expect(page.innerHTML).toBe('<p>words</p>')
     expect(server.asked).toEqual([])
     server.engine = true
+  })
+
+  it('re-reads a retaken screenshot at the same path for a later reply and keeps each reply’s version', async () => {
+    server.url = 'data:image/png;base64,SHOT_V1'
+    await act(async () =>
+      root.render(
+        <PictureChat value="chat-retake">
+          <div data-item="m1">
+            <ReplyPictures text="![Shot](/tmp/shot.png)">
+              <p>words</p>
+            </ReplyPictures>
+          </div>
+        </PictureChat>,
+      ),
+    )
+    expect(server.asked).toHaveLength(1)
+    expect(page.querySelector('[data-item="m1"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,SHOT_V1',
+    )
+
+    // The agent overwrites /tmp/shot.png and shows it in a second reply.
+    server.url = 'data:image/png;base64,SHOT_V2'
+    await act(async () =>
+      root.render(
+        <PictureChat value="chat-retake">
+          <div data-item="m1">
+            <ReplyPictures text="![Shot](/tmp/shot.png)">
+              <p>words</p>
+            </ReplyPictures>
+          </div>
+          <div data-item="m2">
+            <ReplyPictures text="![Shot](/tmp/shot.png)">
+              <p>words</p>
+            </ReplyPictures>
+          </div>
+        </PictureChat>,
+      ),
+    )
+    expect(server.asked).toHaveLength(2)
+    expect(page.querySelector('[data-item="m1"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,SHOT_V1',
+    )
+    expect(page.querySelector('[data-item="m2"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,SHOT_V2',
+    )
+
+    // Opening the second reply's picture large shows the new screenshot too, and Download saves it.
+    await act(async () => page.querySelector<HTMLButtonElement>('[data-item="m2"] button')!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT_V2')
+    let savedHref: string | null = null
+    let savedName: string | null = null
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      savedHref = this.getAttribute('href')
+      savedName = this.getAttribute('download')
+    })
+    const download = [...dialog.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Download',
+    )!
+    await act(async () => download.click())
+    clickSpy.mockRestore()
+    expect(savedHref).toBe('data:image/png;base64,SHOT_V2')
+    expect(savedName).toBe('shot.png')
+
+    // Unmounting and remounting (as chat windowing does) restores each reply's cached version
+    // immediately without re-asking the server.
+    act(() => root.unmount())
+    root = createRoot(page)
+    server.asked = []
+    act(() =>
+      root.render(
+        <PictureChat value="chat-retake">
+          <div data-item="m1">
+            <ReplyPictures text="![Shot](/tmp/shot.png)">
+              <p>words</p>
+            </ReplyPictures>
+          </div>
+          <div data-item="m2">
+            <ReplyPictures text="![Shot](/tmp/shot.png)">
+              <p>words</p>
+            </ReplyPictures>
+          </div>
+        </PictureChat>,
+      ),
+    )
+    expect(server.asked).toEqual([])
+    expect(page.querySelector('[data-item="m1"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,SHOT_V1',
+    )
+    expect(page.querySelector('[data-item="m2"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,SHOT_V2',
+    )
   })
 })

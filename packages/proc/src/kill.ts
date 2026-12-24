@@ -1,10 +1,23 @@
 import {
+  execFile,
   spawn,
   spawnSync,
   ChildProcess,
   type ChildProcessWithoutNullStreams,
   type SpawnOptions,
 } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { programFile, systemProgram } from './locate.js'
 
 export type KillableProcess = Pick<ChildProcess, 'exitCode' | 'signalCode' | 'pid' | 'kill'>
@@ -62,7 +75,10 @@ export function spawnOwned(
     ...spawnOptions,
     detached: process.platform !== 'win32',
   })
-  if (child.pid && !runsPastExit) ownUntilExit(child)
+  if (child.pid && !runsPastExit) {
+    ownUntilExit(child)
+    trackOwnedChild(child, program, Boolean(keepGroupAfterExit))
+  }
   if (process.platform !== 'win32' && child.pid) {
     const group = child.pid
     groups.set(child, group)
@@ -104,6 +120,7 @@ function retireWhenEmpty(child: KillableProcess, group: number): void {
     clearInterval(timer)
     if (groups.get(child) === group) groups.delete(child)
     openGroups.delete(group)
+    untrackOwnedChild(child)
   }, KEPT_GROUP_POLL_MS)
   timer.unref()
 }
@@ -175,9 +192,13 @@ async function terminate(child: KillableProcess, retry: boolean): Promise<void> 
     }
     groups.delete(child)
     openGroups.delete(group)
+    untrackOwnedChild(child)
     return
   }
-  if (child.exitCode != null || child.signalCode != null) return
+  if (child.exitCode != null || child.signalCode != null) {
+    untrackOwnedChild(child)
+    return
+  }
   // A failed spawn has no process to signal. Its native handle may still
   // contain pid 0, which means the caller's own process group on POSIX.
   if (!child.pid && child.kill === ChildProcess.prototype.kill) return
@@ -208,6 +229,7 @@ async function terminate(child: KillableProcess, retry: boolean): Promise<void> 
   if (!(await waitUntil(() => child.exitCode != null || child.signalCode != null, 1_000))) {
     throw new Error('Child process did not exit after forced termination')
   }
+  untrackOwnedChild(child)
 }
 
 /**
@@ -222,7 +244,14 @@ async function terminate(child: KillableProcess, retry: boolean): Promise<void> 
  */
 function ownUntilExit(child: ChildProcess): void {
   unfinished.add(child)
-  child.once('exit', () => unfinished.delete(child))
+  child.once('exit', () => {
+    unfinished.delete(child)
+    if (process.platform === 'win32') untrackOwnedChild(child)
+  })
+  child.once('error', () => {
+    unfinished.delete(child)
+    untrackOwnedChild(child)
+  })
   if (stopsOwnedTreesAtExit) return
   stopsOwnedTreesAtExit = true
   process.once('exit', () => stopUnfinishedTrees())
@@ -243,6 +272,7 @@ export function stopUnfinishedTrees(
       const batch = pids.slice(start, start + TASKKILL_PIDS_PER_RUN)
       launch([...batch.flatMap((pid) => ['/pid', String(pid)]), '/T', '/F'])
     }
+    removeActiveTrackerFile()
     return
   }
   for (const group of openGroups) {
@@ -252,6 +282,7 @@ export function stopUnfinishedTrees(
       // Already gone.
     }
   }
+  removeActiveTrackerFile()
 }
 
 /** How long the exit may wait for taskkill; it has needed 30 s on a loaded PC. */
@@ -448,4 +479,722 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolea
     await new Promise<void>((resolve) => setTimeout(resolve, 25))
   }
   return true
+}
+
+const OWNED_PROCESSES_SUBDIR = 'owned-processes'
+const OWNER_FILE_PATTERN = /^owner-(\d+)-[0-9a-f]+\.json$/
+const START_TIME_BATCH_MS = 15
+const START_TIME_TOLERANCE_MS = 3_000
+const BOOT_TOLERANCE_MS = 10_000
+const MAX_DESCENDANT_ONLY_AGE_MS = 24 * 60 * 60 * 1_000
+const SYNC_SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4))
+
+export type TrackedProcessEntry = {
+  pid: number
+  pgid?: number | undefined
+  command: string
+  spawnedAtMs: number
+  startedAt?: string | undefined
+  keepGroupAfterExit?: boolean | undefined
+}
+
+export type OwnedProcessRecord = {
+  version: 1
+  ownerPid: number
+  ownerStartedAt?: string | undefined
+  ownerRecordedAt: number
+  entries: TrackedProcessEntry[]
+}
+
+export type LiveProcessInfo = {
+  pid: number
+  pgid?: number | undefined
+  ppid: number
+  stat?: string | undefined
+  startedAt: string
+  startedAtMs: number
+  comm: string
+}
+
+export type ReapOrphansOptions = {
+  /** Only inspect records written by this specific dead owner PID. */
+  ownerPid?: number | undefined
+  /**
+   * Caller already observed `ownerPid` exit (e.g. desktop supervisor). Still verifies
+   * any currently live process at `ownerPid` does not match `ownerStartedAt`.
+   */
+  ownerConfirmedDead?: boolean | undefined
+  /** Injectable test seams (defaults use real OS process table & signals). */
+  platform?: NodeJS.Platform | undefined
+  selfPid?: number | undefined
+  selfPgid?: number | undefined
+  now?: number | undefined
+  bootTimeMs?: number | undefined
+  snapshot?: readonly LiveProcessInfo[] | undefined
+  terminateGroup?: ((pgid: number) => void | Promise<void>) | undefined
+  terminatePid?: ((pid: number) => void | Promise<void>) | undefined
+}
+
+export type ReapOrphansResult = {
+  reaped: Array<{ pid: number; pgid?: number | undefined; command: string }>
+  skipped: Array<{ pid: number; pgid?: number | undefined; reason: string }>
+}
+
+type ActiveTracker = {
+  dir: string
+  file: string
+  ownerStartedAt?: string | undefined
+  entries: Map<KillableProcess, TrackedProcessEntry>
+  pendingStartTime: Set<KillableProcess>
+  startTimeTimer?: NodeJS.Timeout | undefined
+  disposed: boolean
+}
+
+let activeTracker: ActiveTracker | undefined
+
+/** Where an owning process persists live child process groups for crash recovery. */
+export function ownedProcessesDirectory(dataDir: string): string {
+  return path.join(dataDir, OWNED_PROCESSES_SUBDIR)
+}
+
+/**
+ * Persist every owned child tree spawned by this process (`!runsPastExit`) into
+ * `<dataDir>/owned-processes/owner-<pid>-<token>.json`. If this process dies hard
+ * (SIGKILL, OOM, native crash) without running Node's `exit` event, a restarted
+ * server or supervisor can verify and terminate surviving agent groups without
+ * touching other live sessions or reused PIDs.
+ */
+export function enableOwnedProcessTracking(dataDir: string): () => void {
+  const dir = ownedProcessesDirectory(dataDir)
+  if (activeTracker && !activeTracker.disposed && activeTracker.dir === dir) {
+    const existing = activeTracker
+    return () => disableOwnedProcessTracking(existing)
+  }
+  disableOwnedProcessTracking()
+  const token = randomBytes(6).toString('hex')
+  const tracker: ActiveTracker = {
+    dir,
+    file: path.join(dir, `owner-${process.pid}-${token}.json`),
+    entries: new Map(),
+    pendingStartTime: new Set(),
+    disposed: false,
+  }
+  activeTracker = tracker
+  void readProcessStartTimesAsync([process.pid]).then((times) => {
+    if (tracker.disposed) return
+    const own = times.get(process.pid)
+    if (!own) return
+    tracker.ownerStartedAt = own
+    if (tracker.entries.size > 0) flushTracker(tracker)
+  })
+  return () => disableOwnedProcessTracking(tracker)
+}
+
+/** Stop persisting owned processes for this process and remove its registry file. */
+export function disableOwnedProcessTracking(target?: ActiveTracker): void {
+  const tracker = activeTracker
+  if (!tracker || (target && tracker !== target)) return
+  tracker.disposed = true
+  removeActiveTrackerFile()
+  tracker.pendingStartTime.clear()
+  tracker.entries.clear()
+  activeTracker = undefined
+}
+
+function removeActiveTrackerFile(): void {
+  const tracker = activeTracker
+  if (!tracker) return
+  clearTimeout(tracker.startTimeTimer)
+  tracker.startTimeTimer = undefined
+  unlinkQuietly(tracker.file)
+  unlinkQuietly(`${tracker.file}.tmp`)
+}
+
+function trackOwnedChild(child: ChildProcess, program: string, keepGroupAfterExit: boolean): void {
+  const tracker = activeTracker
+  if (!tracker || tracker.disposed || !child.pid) return
+  const entry: TrackedProcessEntry = {
+    pid: child.pid,
+    ...(process.platform !== 'win32' ? { pgid: child.pid } : {}),
+    command: path.basename(program),
+    spawnedAtMs: Date.now(),
+    ...(keepGroupAfterExit ? { keepGroupAfterExit: true } : {}),
+  }
+  tracker.entries.set(child, entry)
+  flushTracker(tracker)
+  tracker.pendingStartTime.add(child)
+  if (!tracker.startTimeTimer) {
+    tracker.startTimeTimer = setTimeout(() => {
+      tracker.startTimeTimer = undefined
+      void populateTrackedStartTimes(tracker)
+    }, START_TIME_BATCH_MS)
+    tracker.startTimeTimer.unref()
+  }
+}
+
+function untrackOwnedChild(child: KillableProcess): void {
+  const tracker = activeTracker
+  if (!tracker || tracker.disposed) return
+  tracker.pendingStartTime.delete(child)
+  if (tracker.entries.delete(child)) flushTracker(tracker)
+}
+
+function flushTracker(tracker: ActiveTracker): void {
+  if (tracker.disposed) return
+  if (tracker.entries.size === 0) return unlinkQuietly(tracker.file)
+  const record: OwnedProcessRecord = {
+    version: 1,
+    ownerPid: process.pid,
+    ownerStartedAt: tracker.ownerStartedAt,
+    ownerRecordedAt: Date.now(),
+    entries: [...tracker.entries.values()],
+  }
+  const tmp = `${tracker.file}.tmp`
+  try {
+    mkdirSync(tracker.dir, { recursive: true, mode: 0o700 })
+    if (!lstatSync(tracker.dir).isDirectory()) return
+    writeFileSync(tmp, JSON.stringify(record), { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    renameSync(tmp, tracker.file)
+  } catch {
+    unlinkQuietly(tmp)
+  }
+}
+
+async function populateTrackedStartTimes(tracker: ActiveTracker): Promise<void> {
+  if (tracker.disposed || tracker.pendingStartTime.size === 0) return
+  const batch = [...tracker.pendingStartTime]
+  tracker.pendingStartTime.clear()
+  const pids = batch.map((child) => tracker.entries.get(child)?.pid).filter(isPid)
+  if (pids.length === 0) return
+  const times = await readProcessStartTimesAsync(pids)
+  if (tracker.disposed || times.size === 0) return
+  let changed = false
+  for (const child of batch) {
+    const entry = tracker.entries.get(child)
+    if (!entry) continue
+    const startedAt = times.get(entry.pid)
+    if (startedAt && entry.startedAt !== startedAt) {
+      entry.startedAt = startedAt
+      changed = true
+    }
+  }
+  if (changed) flushTracker(tracker)
+}
+
+function unlinkQuietly(file: string): void {
+  try {
+    unlinkSync(file)
+  } catch {
+    // Already gone or inaccessible.
+  }
+}
+
+function normalizeStartTime(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
+function isPid(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function parsePosixStartTimes(stdout: string): Map<number, string> {
+  const result = new Map<number, string>()
+  for (const line of stdout.split(/\r?\n/)) {
+    const match =
+      /^\s*(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s*$/.exec(line)
+    if (!match) continue
+    const pid = Number(match[1])
+    if (isPid(pid)) result.set(pid, normalizeStartTime(match[2]!))
+  }
+  return result
+}
+
+/** Parse `LC_ALL=C ps -A -o pid= -o pgid= -o ppid= -o stat= -o lstart= -o comm=` output. */
+export function parsePosixProcessSnapshot(stdout: string): LiveProcessInfo[] {
+  const rows: LiveProcessInfo[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const match =
+      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/.exec(
+        line,
+      )
+    if (!match) continue
+    const pid = Number(match[1])
+    const pgid = Number(match[2])
+    const ppid = Number(match[3])
+    const startedAt = normalizeStartTime(match[5]!)
+    const startedAtMs = Date.parse(startedAt)
+    if (
+      !Number.isSafeInteger(pid) ||
+      !Number.isSafeInteger(pgid) ||
+      !Number.isSafeInteger(ppid) ||
+      !Number.isFinite(startedAtMs)
+    ) {
+      continue
+    }
+    rows.push({
+      pid,
+      pgid,
+      ppid,
+      stat: match[4]!,
+      startedAt,
+      startedAtMs,
+      comm: match[6]!.trim(),
+    })
+  }
+  return rows
+}
+
+/** Parse tab-separated `ProcessId\tParentProcessId\tCreationMs\tName` Windows snapshot output. */
+export function parseWindowsProcessSnapshot(stdout: string): LiveProcessInfo[] {
+  const rows: LiveProcessInfo[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const parts = trimmed.split('\t')
+    if (parts.length < 4) continue
+    const pid = Number(parts[0])
+    const ppid = Number(parts[1])
+    const startedAtMs = Number(parts[2])
+    const comm = parts.slice(3).join('\t').trim()
+    if (
+      !Number.isSafeInteger(pid) ||
+      !Number.isSafeInteger(ppid) ||
+      !Number.isFinite(startedAtMs)
+    ) {
+      continue
+    }
+    rows.push({
+      pid,
+      ppid,
+      startedAt: String(startedAtMs),
+      startedAtMs,
+      comm,
+    })
+  }
+  return rows
+}
+
+// Send literal tabs. PowerShell leaves backtick escapes untouched in single-quoted strings.
+const WINDOWS_SNAPSHOT_SCRIPT =
+  "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0}\t{1}\t{2}\t{3}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(), $_.Name } }"
+
+function windowsStartTimeScript(pids: readonly number[]): string {
+  const filter = pids.map((pid) => `ProcessId = ${pid}`).join(' OR ')
+  return `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { if ($_.CreationDate) { '{0}\t{1}' -f $_.ProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }`
+}
+
+function parseWindowsStartTimes(stdout: string): Map<number, string> {
+  const result = new Map<number, string>()
+  for (const line of stdout.split(/\r?\n/)) {
+    const parts = line.trim().split('\t')
+    if (parts.length !== 2) continue
+    const pid = Number(parts[0])
+    const ms = Number(parts[1])
+    if (isPid(pid) && Number.isFinite(ms)) result.set(pid, String(ms))
+  }
+  return result
+}
+
+/** A filtered query only needs start times. A full snapshot also identifies the tree. */
+function processQuery(platform: NodeJS.Platform, pids?: readonly number[]) {
+  const options = {
+    encoding: 'utf8' as const,
+    maxBuffer: (pids ? 1 : 8) * 1024 * 1024,
+  }
+  if (platform === 'win32') {
+    const script = pids ? windowsStartTimeScript(pids) : WINDOWS_SNAPSHOT_SCRIPT
+    return {
+      program: path.win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      args: ['-NoProfile', '-NonInteractive', '-Command', script],
+      // Nobody waits for the start times, and PowerShell alone can need seconds on a busy PC.
+      options: { ...options, timeout: pids ? 30_000 : 5_000 },
+      parseSnapshot: parseWindowsProcessSnapshot,
+      parseStartTimes: parseWindowsStartTimes,
+    }
+  }
+  const selection = pids ? ['-p', pids.join(',')] : ['-A']
+  const columns = pids ? ['pid', 'lstart'] : ['pid', 'pgid', 'ppid', 'stat', 'lstart', 'comm']
+  return {
+    program: 'ps',
+    args: [...selection, ...columns.flatMap((column) => ['-o', `${column}=`])],
+    options: {
+      ...options,
+      timeout: pids ? 1_000 : 2_000,
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+    },
+    parseSnapshot: parsePosixProcessSnapshot,
+    parseStartTimes: parsePosixStartTimes,
+  }
+}
+
+function runProcessQuery({
+  program,
+  args,
+  options,
+}: ReturnType<typeof processQuery>): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(systemProgram(program), args, { ...options, windowsHide: true }, (error, stdout) =>
+      resolve(error ? undefined : stdout),
+    )
+  })
+}
+
+async function readProcessStartTimesAsync(pids: readonly number[]): Promise<Map<number, string>> {
+  const valid = [...new Set(pids.filter(isPid))]
+  if (valid.length === 0) return new Map()
+  const query = processQuery(process.platform, valid)
+  const output = await runProcessQuery(query)
+  return output === undefined ? new Map() : query.parseStartTimes(output)
+}
+
+async function readProcessSnapshotAsync(
+  platform: NodeJS.Platform,
+): Promise<LiveProcessInfo[] | undefined> {
+  const query = processQuery(platform)
+  const output = await runProcessQuery(query)
+  return output === undefined ? undefined : query.parseSnapshot(output)
+}
+
+function readProcessSnapshotSync(platform: NodeJS.Platform): LiveProcessInfo[] | undefined {
+  const { program, args, options, parseSnapshot } = processQuery(platform)
+  const result = spawnSync(systemProgram(program), args, { ...options, windowsHide: true })
+  return result.error || result.status !== 0 ? undefined : parseSnapshot(result.stdout)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function parseOwnedProcessRecord(raw: string): OwnedProcessRecord | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(parsed)) return undefined
+  const { version, ownerPid, ownerRecordedAt, ownerStartedAt, entries: items } = parsed
+  if (version !== 1 || !isPid(ownerPid) || !isTimestamp(ownerRecordedAt) || !Array.isArray(items)) {
+    return undefined
+  }
+  const entries: TrackedProcessEntry[] = []
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    const { pid, pgid, command, spawnedAtMs, startedAt, keepGroupAfterExit } = item
+    if (!isPid(pid) || typeof command !== 'string' || !isTimestamp(spawnedAtMs)) continue
+    entries.push({
+      pid,
+      ...(isPid(pgid) ? { pgid } : {}),
+      command,
+      spawnedAtMs,
+      ...(typeof startedAt === 'string' && startedAt ? { startedAt } : {}),
+      ...(keepGroupAfterExit === true ? { keepGroupAfterExit } : {}),
+    })
+  }
+  return {
+    version,
+    ownerPid,
+    ...(typeof ownerStartedAt === 'string' && ownerStartedAt ? { ownerStartedAt } : {}),
+    ownerRecordedAt,
+    entries,
+  }
+}
+
+type CandidateRecordFile = { file: string; record: OwnedProcessRecord }
+
+function loadCandidateRecordFiles(
+  dataDir: string,
+  selfPid: number,
+  ownerPidFilter: number | undefined,
+): CandidateRecordFile[] {
+  const dir = ownedProcessesDirectory(dataDir)
+  let names: string[]
+  try {
+    if (!lstatSync(dir).isDirectory()) return []
+    names = readdirSync(dir)
+  } catch {
+    return []
+  }
+  const candidates: CandidateRecordFile[] = []
+  for (const name of names) {
+    const match = OWNER_FILE_PATTERN.exec(name)
+    if (!match) continue
+    const filePid = Number(match[1])
+    if (filePid === selfPid) continue
+    if (ownerPidFilter !== undefined && filePid !== ownerPidFilter) continue
+    const file = path.join(dir, name)
+    let text: string
+    try {
+      const info = lstatSync(file)
+      if (
+        !info.isFile() ||
+        info.size > 4 * 1024 * 1024 ||
+        (process.getuid && info.uid !== process.getuid())
+      )
+        continue
+      text = readFileSync(file, 'utf8')
+    } catch {
+      continue
+    }
+    const record = parseOwnedProcessRecord(text)
+    if (!record) {
+      unlinkQuietly(file)
+      continue
+    }
+    if (record.ownerPid !== filePid || record.ownerPid === selfPid) continue
+    if (ownerPidFilter !== undefined && record.ownerPid !== ownerPidFilter) continue
+    candidates.push({ file, record })
+  }
+  return candidates
+}
+
+function prepareReap(dataDir: string, options: ReapOrphansOptions) {
+  const platform = options.platform ?? process.platform
+  const selfPid = options.selfPid ?? process.pid
+  const candidates = loadCandidateRecordFiles(dataDir, selfPid, options.ownerPid)
+  return { platform, selfPid, candidates, options }
+}
+
+function isZombieProcess(proc: LiveProcessInfo): boolean {
+  return Boolean(proc.stat && proc.stat.startsWith('Z'))
+}
+
+function windowsCommandMatches(liveComm: string, recordedCommand: string): boolean {
+  const normalize = (value: string) =>
+    path.win32
+      .basename(value)
+      .toLowerCase()
+      .replace(/\.(?:exe|com|cmd|bat)$/i, '')
+  const live = normalize(liveComm)
+  const recorded = normalize(recordedCommand)
+  return Boolean(live && recorded && live === recorded)
+}
+
+function ownerIsAlive(
+  record: OwnedProcessRecord,
+  owner: LiveProcessInfo | undefined,
+  options: ReapOrphansOptions,
+): boolean {
+  if (!owner || isZombieProcess(owner)) return false
+  if (record.ownerStartedAt !== undefined) return owner.startedAt === record.ownerStartedAt
+  // Without an exact start time, require both a witnessed exit and evidence of PID reuse.
+  return !(
+    options.ownerConfirmedDead === true &&
+    options.ownerPid === record.ownerPid &&
+    owner.startedAtMs >= record.ownerRecordedAt - START_TIME_TOLERANCE_MS
+  )
+}
+
+function identityMismatch(
+  entry: TrackedProcessEntry,
+  live: LiveProcessInfo,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (entry.startedAt !== undefined) {
+    return live.startedAt === entry.startedAt ? undefined : 'pid-reused'
+  }
+  if (
+    Math.abs(live.startedAtMs - entry.spawnedAtMs) > START_TIME_TOLERANCE_MS ||
+    (platform === 'win32' && !windowsCommandMatches(live.comm, entry.command))
+  ) {
+    return 'start-time-mismatch'
+  }
+}
+
+type ReapTarget = ReapOrphansResult['reaped'][number]
+
+function planOrphanReap(
+  { platform, selfPid, candidates, options }: ReturnType<typeof prepareReap>,
+  snapshot: readonly LiveProcessInfo[],
+) {
+  const now = options.now ?? Date.now()
+  const bootTimeMs = options.bootTimeMs ?? now - os.uptime() * 1_000
+  const bootCutoff = bootTimeMs - BOOT_TOLERANCE_MS
+  const byPid = new Map<number, LiveProcessInfo>()
+  for (const proc of snapshot) byPid.set(proc.pid, proc)
+  const selfPgid = options.selfPgid ?? byPid.get(selfPid)?.pgid
+  const targets = new Map<number, ReapTarget>()
+  const skipped: ReapOrphansResult['skipped'] = []
+  const removableFiles: string[] = []
+
+  function schedule(target: ReapTarget) {
+    if (!targets.has(target.pid)) targets.set(target.pid, target)
+  }
+
+  function groupSkipReason(entry: TrackedProcessEntry, pgid: number, stale: boolean) {
+    if (pgid === selfPid || pgid === selfPgid) return 'self-group'
+    // Every detached child we spawn leads its own group. Never signal an
+    // arbitrary group from a damaged record, especially the reserved group 1.
+    if (pgid !== entry.pid) return 'foreign-group'
+    const members = snapshot.filter((proc) => proc.pgid === pgid && !isZombieProcess(proc))
+    if (members.length === 0) return 'gone'
+    const leader = members.find((proc) => proc.pid === entry.pid)
+    if (leader) return identityMismatch(entry, leader, platform)
+    if (stale) return 'stale-leaderless'
+
+    const earliest = entry.spawnedAtMs - START_TIME_TOLERANCE_MS
+    const memberPids = new Set(members.map((member) => member.pid))
+    const validDescendants = members.every((member) => {
+      if (member.pid === selfPid || member.startedAtMs < earliest) return false
+      if (member.ppid === 1 || member.ppid === entry.pid || memberPids.has(member.ppid)) return true
+      const parent = byPid.get(member.ppid)
+      return !parent || parent.startedAtMs < earliest
+    })
+    if (!validDescendants) return 'foreign-group'
+  }
+
+  for (const { file, record } of candidates) {
+    const preBoot =
+      record.ownerRecordedAt < bootCutoff &&
+      record.entries.every((entry) => entry.spawnedAtMs < bootCutoff)
+    const alive = !preBoot && ownerIsAlive(record, byPid.get(record.ownerPid), options)
+    if (!alive) removableFiles.push(file)
+    if (preBoot || alive) {
+      const reason = preBoot ? 'pre-boot' : 'owner-alive'
+      for (const { pid, pgid } of record.entries) skipped.push({ pid, pgid, reason })
+      continue
+    }
+
+    const stale = now - record.ownerRecordedAt > MAX_DESCENDANT_ONLY_AGE_MS
+    for (const entry of record.entries) {
+      const { pid, command } = entry
+      if (pid <= 1 || pid > 0x7fffffff || pid === selfPid) {
+        skipped.push({ pid, pgid: entry.pgid, reason: 'self' })
+        continue
+      }
+      if (platform !== 'win32') {
+        const pgid = entry.pgid ?? pid
+        const reason = groupSkipReason(entry, pgid, stale)
+        if (reason) skipped.push({ pid, pgid, reason })
+        else schedule({ pid, pgid, command })
+        continue
+      }
+
+      const live = byPid.get(pid)
+      if (live) {
+        const reason = identityMismatch(entry, live, platform)
+        if (reason) skipped.push({ pid, reason })
+        else schedule({ pid, command })
+      } else if (stale) {
+        skipped.push({ pid, reason: 'stale-leaderless' })
+      } else {
+        const orphans = snapshot.filter(
+          (proc) =>
+            proc.ppid === pid &&
+            proc.pid !== selfPid &&
+            proc.startedAtMs >= entry.spawnedAtMs - START_TIME_TOLERANCE_MS,
+        )
+        if (orphans.length === 0) skipped.push({ pid, reason: 'gone' })
+        for (const orphan of orphans) schedule({ pid: orphan.pid, command })
+      }
+    }
+  }
+
+  return { targets: [...targets.values()], skipped, removableFiles }
+}
+
+async function terminateOrphanGroupAsync(pgid: number): Promise<void> {
+  try {
+    if ((await signalGroup(pgid, 'SIGTERM')) && !(await waitForGroupExit(pgid, 500))) {
+      await signalGroup(pgid, 'SIGKILL')
+      await waitForGroupExit(pgid, 1_000)
+    }
+  } catch {
+    // Best-effort cleanup of a dead owner's group; never fail startup or supervision.
+  }
+}
+
+function signalGroupSync(pgid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(-pgid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function waitForGroupExitSync(pgid: number, timeoutMs: number): boolean {
+  const deadline = Date.now() + timeoutMs
+  while (true) {
+    try {
+      if (!groupExists(pgid)) return true
+    } catch {
+      // EPERM while the last member disappears: poll until deadline.
+    }
+    if (Date.now() >= deadline) return false
+    Atomics.wait(SYNC_SLEEP_ARRAY, 0, 0, 25)
+  }
+}
+
+function terminateOrphanGroupSync(pgid: number): void {
+  if (signalGroupSync(pgid, 'SIGTERM') && !waitForGroupExitSync(pgid, 500)) {
+    signalGroupSync(pgid, 'SIGKILL')
+    waitForGroupExitSync(pgid, 1_000)
+  }
+}
+
+function terminateTarget(
+  { pid, pgid }: ReapTarget,
+  options: ReapOrphansOptions,
+  mode: 'sync' | 'async',
+) {
+  if (pgid !== undefined) {
+    if (options.terminateGroup) return options.terminateGroup(pgid)
+    return mode === 'sync' ? terminateOrphanGroupSync(pgid) : terminateOrphanGroupAsync(pgid)
+  }
+  if (options.terminatePid) return options.terminatePid(pid)
+  return mode === 'sync'
+    ? runTaskkillBeforeExit(['/pid', String(pid), '/T', '/F'])
+    : stopWindowsTree(pid, () => undefined, false)
+}
+
+/**
+ * Find and terminate surviving agent process groups left behind by a previous
+ * owner process that died hard (SIGKILL, OOM, native crash) for `dataDir`.
+ *
+ * Skips any record whose owner is still alive, skips pre-boot records, and
+ * validates process start time so reused PIDs and other live sessions are
+ * never touched.
+ */
+export async function reapOrphanedProcesses(
+  dataDir: string,
+  options: ReapOrphansOptions = {},
+): Promise<ReapOrphansResult> {
+  const request = prepareReap(dataDir, options)
+  if (!request.candidates.length) return { reaped: [], skipped: [] }
+  const snapshot = options.snapshot ?? (await readProcessSnapshotAsync(request.platform))
+  if (!snapshot) return { reaped: [], skipped: [] }
+  const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
+  const reaped: ReapOrphansResult['reaped'] = []
+  await Promise.all(
+    targets.map(async (target) => {
+      await terminateTarget(target, options, 'async')
+      reaped.push(target)
+    }),
+  )
+  for (const file of removableFiles) unlinkQuietly(file)
+  return { reaped, skipped }
+}
+
+/**
+ * Synchronous variant of `reapOrphanedProcesses` for synchronous server startup
+ * (before `recoverInterruptedThreads()` and before accepting connections). Returns
+ * immediately with zero subprocesses when no stale owner files exist.
+ */
+export function reapOrphanedProcessesSync(
+  dataDir: string,
+  options: ReapOrphansOptions = {},
+): ReapOrphansResult {
+  const request = prepareReap(dataDir, options)
+  if (!request.candidates.length) return { reaped: [], skipped: [] }
+  const snapshot = options.snapshot ?? readProcessSnapshotSync(request.platform)
+  if (!snapshot) return { reaped: [], skipped: [] }
+  const { targets, skipped, removableFiles } = planOrphanReap(request, snapshot)
+  for (const target of targets) void terminateTarget(target, options, 'sync')
+  for (const file of removableFiles) unlinkQuietly(file)
+  return { reaped: targets, skipped }
 }

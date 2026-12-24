@@ -21,8 +21,6 @@ beforeAll(() => {
 
 async function show(stored: object) {
   localStorage.setItem('yolren.backdrop', JSON.stringify(stored))
-  // The page the background is behind; the bands of the other one have it only once it is taken.
-  localStorage.setItem('yolren.home', 'quiet')
   vi.resetModules()
   const { ChatBackdrop } = await import('./home')
   const page = document.createElement('div')

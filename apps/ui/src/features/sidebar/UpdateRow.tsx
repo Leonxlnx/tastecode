@@ -52,7 +52,7 @@ export function UpdateRow() {
         <span className="nd-nav__content">
           <span className="yl-foot__icon" aria-hidden>
             {busy && !waiting ? (
-              <RunningIcon />
+              <RunningIcon kind="chase" />
             ) : retry ? (
               <RefreshIcon />
             ) : waiting ? (

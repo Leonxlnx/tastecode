@@ -37,35 +37,17 @@
   align-items: center;
   gap: 10px;
   height: 48px;
-  /* Its title stands over the words it is about, on the column's left edge. */
-  padding: 0 10px 0 max(24px, calc((100% - 720px) / 2));
+  padding: 0 10px 0 24px;
 }
 
 .yl-thread__title {
-  transition: opacity 160ms ease;
   min-width: 0;
   margin: 0;
   overflow: hidden;
   color: var(--nd-text);
-  font: 600 18px / 24px var(--font-display);
-  letter-spacing: -0.012em;
+  font: 600 14px / 20px var(--font-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-/* Its title is in sight, large, at the start of the column (ChatName.tsx). */
-.yl-thread[data-named] .yl-thread__title {
-  opacity: 0;
-}
-
-.yl-thread__big {
-  max-width: 100%;
-  padding: 22px 0 18px;
-  color: var(--nd-text);
-  font: 600 34px / 40px var(--font-display);
-  letter-spacing: -0.024em;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
 }
 
 .yl-thread__where {
@@ -98,24 +80,6 @@
   flex: none;
   color: var(--nd-text-3);
   transition: color var(--dur-hover) ease;
-}
-
-/* Whose chat it is (AgentChip.tsx). */
-.yl-thread__logo {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 14px;
-  height: 18px;
-}
-
-.yl-thread__logo > .yl-logo {
-  width: 14px;
-  height: 14px;
-}
-
-.yl-thread__chip > .yl-th__counts {
-  gap: 5px;
 }
 
 .yl-thread__name {
@@ -196,56 +160,20 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-y: auto;
   overflow-anchor: none;
   /* TasteCode's: the transcript fades out under the chat's head and above the prompt bar, so a
-     line is never cut hard at either edge. Nothing of it is seen in the 12px under the head's own
-     line (strip.css), where halves of letters read as dirt. */
+     line is never cut hard at either edge. */
   mask-image: linear-gradient(
     to bottom,
-    transparent 18px,
-    #000 42px,
+    transparent 0,
+    #000 18px,
     #000 calc(100% - 56px),
     transparent 100%
   );
 }
 
-/* The mask does all of it here. As high as the line of what the agent does now reaches down when it
-   stays at the top (.yl-thread__now): a message gone to lands under it. */
-.yl-thread__scroll > .yl-edge {
-  --yl-edge-h: 72px;
-}
-
-.yl-thread__scroll > .yl-edge::after {
-  display: none;
-}
-
 /* Drawn in software (engine/core/render.ts), the mask repaints the whole column on every
-   scroll step of a streaming answer: no fade there. The page's own ground lies over its top. */
+   scroll step of a streaming answer: no fade there. */
 html[data-render='soft'] .yl-thread__scroll {
   mask-image: none;
-}
-
-html[data-render='soft'] .yl-thread__scroll > .yl-edge::after {
-  display: block;
-  background: linear-gradient(
-    var(--nd-main-bg) 18px,
-    color-mix(in srgb, var(--nd-main-bg) 0%, transparent) 42px
-  );
-}
-
-/* What the mask did there at the foot, painted once: the answer ends softly over the box, never cut
-   through a line. It lies under the box, whose edge stands one pixel over the dock. A picture behind
-   the chat has nothing to fade to, and neither have the bands of New chat while they go. */
-html[data-render='soft']
-  .nd-body:not(:has(> :is(.yl-backdrop, .f-home-leave)))
-  .yl-thread__dock::before {
-  content: '';
-  position: absolute;
-  z-index: 0;
-  right: 0;
-  bottom: 100%;
-  left: 0;
-  height: 24px;
-  background: linear-gradient(transparent, var(--nd-main-bg));
-  pointer-events: none;
 }
 
 .yl-thread__col {
@@ -254,34 +182,8 @@ html[data-render='soft']
   gap: 14px;
   width: min(720px, 100%);
   margin: 0 auto;
-  padding: 42px 0 28px;
+  padding: 16px 0 28px;
   user-select: text;
-  /* What is read here, and how wide a line of it gets: about 75 letters. Code, tables and what
-     changed have the whole column. */
-  --yl-measure: 620px;
-}
-
-/* Settings › Appearance › Chats (features/reading/size.ts). The code goes along; a line keeps its
-   number of letters. */
-:is(.yl-thread__col, .f-reading) {
-  --yl-read: 16px;
-  --yl-read-line: 26px;
-}
-
-:root[data-read='small'] :is(.yl-thread__col, .f-reading) {
-  --yl-read: 14px;
-  --yl-read-line: 23px;
-  --yl-measure: 560px;
-  --yl-read-code: 12px;
-  --yl-read-code-line: 19px;
-}
-
-:root[data-read='large'] :is(.yl-thread__col, .f-reading) {
-  --yl-read: 18px;
-  --yl-read-line: 29px;
-  --yl-measure: 690px;
-  --yl-read-code: 14.5px;
-  --yl-read-code-line: 22px;
 }
 
 .yl-thread__col button {
@@ -386,11 +288,11 @@ html[data-render='soft']
   position: absolute;
   z-index: 2;
   /* Over the dock, which holds the box's note when one shows (--yl-note-room). */
-  bottom: calc(100% + 12px);
+  bottom: calc(100% + 10px);
   left: 50%;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 28px;
   padding: 0 12px 0 8px;
   border-radius: var(--yl-r-control);
@@ -492,7 +394,7 @@ html[data-render='soft']
   color: var(--nd-text);
 }
 
-/* In a narrow chat (a side panel open) the line keeps what is happening whole ("Needs you"
+/* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
    was cut to "Wai…" beside the hint): how many steps were taken goes first, then the "esc to stop"
    hint; the box's own Stop button stays, and Escape still stops.
    Scrolled past, it stays at the top of the column over the work under it: a long turn says what
@@ -501,8 +403,7 @@ html[data-render='soft']
 .yl-thread__now {
   position: sticky;
   z-index: 6;
-  /* Clear of the fade under the chat's head. */
-  top: 40px;
+  top: 10px;
   flex: none;
   /* In the column under the message being answered: its mark on the steps' icon line, as high
      as the turn's own line that takes its place when the turn ends. */
@@ -523,7 +424,7 @@ html[data-render='soft']
     content: '';
     position: absolute;
     z-index: -1;
-    inset: -40px -8px -16px;
+    inset: -12px -8px -16px;
     background: linear-gradient(
       to top,
       color-mix(in srgb, var(--nd-main-bg) 0%, transparent),
@@ -1010,18 +911,13 @@ html[data-render='soft']
   animation: yl-th-in 260ms var(--nd-glide) backwards;
 }
 
-/* The answer's reading rhythm: a line of about 1.63 (26px on the chat's 16px, 23px on the 14px of a
-   panel), blocks 0.85em apart, headings with more room above than below so they belong to what
-   follows. */
+/* The answer's reading rhythm: a 23px line on the 14px body (about 1.64, as Sable reads), blocks
+   0.85em apart, headings with more room above than below so they belong to what follows. */
 .yl-md {
   /* A step under the full white (Sable's 86 % mix), so bold terms and headings stand out. */
   color: color-mix(in oklab, var(--nd-text) 84%, var(--nd-text-2));
   font: 400 var(--yl-read, 14px) / var(--yl-read-line, 23px) var(--font-ui);
   overflow-wrap: anywhere;
-}
-
-.yl-md :is(p, h2, h3, h4, h5, h6, blockquote, ul, ol) {
-  max-width: var(--yl-measure, none);
 }
 
 .yl-md > :first-child {
@@ -1037,7 +933,7 @@ html[data-render='soft']
 }
 
 .yl-md p {
-  margin: 0 0 0.86em;
+  margin: 0 0 12px;
   white-space: pre-line;
 }
 
@@ -1083,30 +979,31 @@ html[data-render='soft']
 }
 
 .yl-md :is(h2, h3, h4, h5, h6) {
-  margin: 1.5em 0 0.5em;
+  margin: 22px 0 8px;
   color: var(--nd-text);
-  font: 600 1em / 1.5 var(--font-ui);
+  font: 600 14px / 21px var(--font-ui);
   letter-spacing: -0.005em;
   text-wrap: balance;
 }
 
-/* The three that lead are set in the face of the titles on New chat, smaller. */
 .yl-md [data-level='1'] {
-  margin: 1.6em 0 0.5em;
-  font: 600 1.5em / 1.3 var(--font-display);
-  letter-spacing: -0.02em;
+  margin: 28px 0 10px;
+  font-size: 21px;
+  line-height: 27px;
+  letter-spacing: -0.022em;
 }
 
 .yl-md [data-level='2'] {
-  margin: 1.6em 0 0.5em;
-  font: 600 1.25em / 1.4 var(--font-display);
+  margin: 26px 0 8px;
+  font-size: 17.5px;
+  line-height: 24px;
   letter-spacing: -0.016em;
 }
 
 .yl-md [data-level='3'] {
-  margin: 1.65em 0 0.45em;
-  font: 600 1.0625em / 1.5 var(--font-display);
-  letter-spacing: -0.008em;
+  font-size: 15px;
+  line-height: 22px;
+  letter-spacing: -0.01em;
 }
 
 .yl-md > :is(h2, h3, h4, h5, h6):first-child {
@@ -1119,7 +1016,7 @@ html[data-render='soft']
 }
 
 .yl-md :is(ul, ol) {
-  margin: 0 0 0.86em;
+  margin: 0 0 12px;
   padding-left: 22px;
 }
 
@@ -1157,7 +1054,7 @@ html[data-render='soft']
 
 .yl-md__box {
   position: absolute;
-  top: calc((var(--yl-read-line, 23px) - 13px) / 2);
+  top: 5px;
   left: -19px;
   width: 12px;
   height: 12px;
@@ -1173,18 +1070,17 @@ html[data-render='soft']
 }
 
 .yl-md :not(pre) > code {
-  margin: 0 1px;
-  padding: 2px 4px;
+  padding: 2px 5px;
   border-radius: calc(5px * var(--th-round, 1));
   background: rgb(var(--yl-fg) / 6.5%);
   color: var(--nd-text);
-  font: 400 0.875em / 1 var(--font-mono);
+  font: 380 12.25px / 1 var(--font-mono);
 }
 
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
    after a word, instead of a pill's padding away. */
 .yl-md :not(pre) > code[data-tight] {
-  margin-right: -2px;
+  margin-right: -3px;
 }
 
 .yl-md__code {
@@ -1201,7 +1097,7 @@ html[data-render='soft']
   margin: 0;
   padding: 2px 15px 13px;
   overflow-x: auto;
-  font: 400 var(--yl-read-code, 13px) / var(--yl-read-code-line, 20px) var(--font-mono);
+  font: 400 var(--yl-read-code, 12.5px) / var(--yl-read-code-line, 20px) var(--font-mono);
   white-space: pre;
 }
 
@@ -1328,8 +1224,8 @@ html[data-render='soft']
 
 .yl-md table {
   border-collapse: collapse;
-  font-size: calc(var(--yl-read, 14px) - 1.5px);
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1455,9 +1351,7 @@ html[data-render='soft']
 
 .yl-tl__words {
   display: flex;
-  /* All of the row: what a step is on has the room there is, and what came of it (its counts, its
-     time) stands at one edge in every row. */
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
@@ -1515,14 +1409,6 @@ html[data-render='soft']
   color: var(--nd-text-3);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-.yl-tl__note + .yl-tl__time::before {
-  content: '· ';
-}
-
-.yl-tl__note:has(+ .yl-tl__time) {
-  margin-right: -4px;
 }
 
 .yl-tl__time:has(> :empty) {
@@ -1627,11 +1513,6 @@ html[data-render='soft']
 
 .yl-thread .yl-th__diff {
   margin: 2px 8px 8px 32px;
-  font: 400 13px / 20px var(--font-mono);
-}
-
-.yl-thread .yl-th__diff .yl-diff__line {
-  min-height: 20px;
 }
 
 .yl-tl__out {
@@ -1662,9 +1543,9 @@ html[data-render='soft']
 }
 
 .yl-tl__thought .yl-md {
-  --yl-read: 13px;
-  --yl-read-line: 20px;
   color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* An opened step's whole command, path or query (its row shows the first words). */
@@ -2044,84 +1925,11 @@ html[data-render='soft']
 
 .yl-files__head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0 8px;
-  min-height: 36px;
-  padding: 0 2px 0 10px;
-  color: var(--nd-text-3);
-}
-
-/* A file's row over what changed in it. Opened, it stays under the chat's head while its lines go
-   by, so a long diff always says whose it is. */
-.yl-files__line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.yl-files__line[data-open] {
-  position: sticky;
-  z-index: 2;
-  top: 42px;
-  margin: 0 -4px;
-  padding: 0 4px;
-  background: var(--yl-paper);
-  border-bottom: 1px solid var(--yl-menu-line);
-}
-
-.yl-files__line > .yl-files__row {
-  flex: 1 1 200px;
-  width: auto;
-  min-width: 0;
-}
-
-/* One file changed: its row is the card's head, and there is no other. */
-.yl-files__file[data-alone] > .yl-files__line {
-  min-height: 36px;
-  padding-right: 2px;
-}
-
-.yl-files__file[data-alone] > .yl-files__line[data-open] {
-  padding-right: 6px;
-}
-
-.yl-files__file[data-alone] .yl-files__row {
-  padding-left: 10px;
-}
-
-.yl-files__file[data-alone] .yl-files__row > .nd-icon:first-child {
-  flex: none;
-  color: var(--nd-text-3);
-}
-
-.yl-files__file[data-alone] .yl-files__name {
-  font-weight: 500;
-}
-
-/* What can be done with the newest changes. */
-.yl-files__acts {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  margin-left: auto;
-}
-
-.yl-files__acts:empty {
-  display: none;
-}
-
-.yl-files__acts .yl-set__btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
+  gap: 8px;
+  height: 32px;
   padding: 0 10px;
-  font-size: 13px;
-}
-
-.yl-files__acts .yl-set__btn[data-ink] {
-  margin-left: 4px;
+  color: var(--nd-text-3);
 }
 
 .yl-files__title {
@@ -2136,7 +1944,7 @@ html[data-render='soft']
   gap: 8px;
   width: 100%;
   height: 28px;
-  padding: 0 10px 0 32px;
+  padding: 0 10px 0 34px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   font: 400 13px / 18px var(--font-ui);
@@ -2164,18 +1972,6 @@ html[data-render='soft']
   text-overflow: ellipsis;
 }
 
-/* How much changed stands at one edge in every row; the head has its own beside its words. The
-   chevron waits in the margin under the head's icon, so it moves nothing. */
-.yl-files__file:not([data-alone]) .yl-th__counts {
-  margin-left: auto;
-}
-
-.yl-files__file:not([data-alone]) .yl-tl__chev {
-  position: absolute;
-  left: 10px;
-  margin: 0;
-}
-
 .yl-files__new {
   flex: none;
   height: 16px;
@@ -2186,16 +1982,8 @@ html[data-render='soft']
   font: 500 11px / 16px var(--font-ui);
 }
 
-/* A diff lies in the card itself, from edge to edge: no box inside the box. */
 .yl-files .yl-th__diff {
-  margin: 0 -4px 4px;
-  border-width: 0 0 1px;
-  border-radius: 0;
-}
-
-.yl-files__file[data-ends] .yl-th__diff {
-  margin-bottom: -4px;
-  border-bottom: 0;
+  margin: 2px 6px 6px;
 }
 
 .yl-files__tray {
@@ -2285,6 +2073,7 @@ html[data-render='soft']
 
 .yl-work__head .yl-tl__detail {
   color: var(--nd-text-3);
+  font-size: 12.5px;
   transition: color var(--dur-hover) ease;
 }
 
@@ -2327,9 +2116,9 @@ html[data-render='soft']
 }
 
 .yl-work__said .yl-md {
-  --yl-read: 14px;
-  --yl-read-line: 22px;
   color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* Already there when the work folds, or back in a long list: no step comes in again. */
@@ -5641,31 +5430,31 @@ html[data-render='soft']
   opacity: 1;
 }
 
-/* The rail beside the column: one mark per message you sent, the one at the view's top marked, and
-   its first words under the pointer (ChatRail.tsx). In a narrow chat it keeps clear of the scroll
-   bar; only the marks take the pointer. */
+/* The rail at the column's right edge: one mark per message you sent, the one at the view's top
+   marked (ChatRail.tsx). Clear of the scroll bar; only the marks take the pointer. */
 .yl-navrail {
   position: absolute;
-  left: min(calc(50% + 384px), calc(100% - 30px));
-  z-index: 7;
-  width: 16px;
+  right: 14px;
+  z-index: 4;
+  width: 12px;
   pointer-events: none;
 }
 
 .yl-navrail__mark {
   position: absolute;
-  left: 0;
-  width: 10px;
+  right: 0;
+  width: 8px;
   height: 2px;
   margin-top: -1px;
   padding: 0;
   border: 0;
   border-radius: 1px;
   background: var(--nd-text-3);
+  opacity: 0.45;
   pointer-events: auto;
   cursor: pointer;
   transition:
-    background-color 120ms ease-out,
+    opacity 120ms ease-out,
     width 120ms ease-out;
 }
 
@@ -5673,45 +5462,17 @@ html[data-render='soft']
 .yl-navrail__mark::before {
   content: '';
   position: absolute;
-  inset: -5px -6px;
+  inset: -3px -4px;
 }
 
 .yl-navrail__mark:hover {
-  background: var(--nd-text);
-}
-
-.yl-navrail__mark[data-words]::after {
-  content: attr(data-words);
-  position: absolute;
-  top: 50%;
-  right: calc(100% + 10px);
-  max-width: 320px;
-  padding: 0 10px;
-  overflow: hidden;
-  border: 0.5px solid var(--yl-card-line);
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--yl-paper);
-  background-clip: padding-box;
-  box-shadow: var(--yl-card-float);
-  color: var(--nd-text);
-  font: 400 13px / 28px var(--font-ui);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  opacity: 0;
-  translate: 0 -50%;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-
-.yl-navrail__mark:is(:hover, :focus-visible)::after {
   opacity: 1;
 }
 
-/* Where you are, in the colour of the band the chat came from (features/strip.css). */
 .yl-navrail__mark[data-on] {
-  width: 16px;
-  background: var(--yl-tick, var(--nd-text));
+  width: 11px;
+  background: var(--th-mark, var(--nd-text));
+  opacity: 0.6;
 }
 
 /* A form: a few questions answered at once, sent as the user's reply. */
@@ -5861,35 +5622,7 @@ html[data-render='soft']
 }
 
 .yl-msg__bubble .yl-msg__chip {
-  height: 28px;
-  margin: 0 8px 0 0;
-  padding: 0 9px 0 7px;
-}
-
-/* A picture is seen, not named: its number is for a screen reader. */
-.yl-msg__bubble .yl-msg__chip:has(> img) {
-  height: auto;
-  margin: 2px 8px 0 0;
-  padding: 0;
-  background: none;
-}
-
-.yl-msg__bubble .yl-msg__chip > img {
-  width: auto;
-  min-width: 40px;
-  max-width: 120px;
-  height: 44px;
-  border-radius: calc(9px * var(--th-round, 1));
-  corner-shape: squircle;
-  box-shadow: var(--yl-card-edge);
-}
-
-.yl-msg__bubble .yl-msg__chip > img + .yl-msg__chipname {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  margin: 0 4px 0 -3px;
 }
 
 /* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
@@ -5897,7 +5630,7 @@ html[data-render='soft']
    Not found by :has(.yl-tl__chev): each step that came in with one then had the browser work
    out the styles of the whole page again. */
 .yl-work__head:not(:disabled) {
-  margin-left: -24px;
+  margin-left: -22px;
 }
 
 /* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
@@ -5913,6 +5646,6 @@ html[data-render='soft']
   color: var(--nd-text);
 }
 
-.yl-tl[data-state='failed'] :is(.yl-tl__icon, .yl-tl__note) {
+.yl-tl[data-state='failed'] .yl-tl__icon {
   color: var(--yl-del);
 }

@@ -42,12 +42,18 @@ const claude: Agent = {
     account('acc-4', { label: 'Out', signedIn: false, standing: 'off' }),
   ],
 }
-const refreshed = vi.hoisted(() => ({ count: 0 }))
+const readLimitsCalls = vi.hoisted(() => [] as [string, string][])
+const signInCalls = vi.hoisted(() => [] as [string, string][])
+const state = vi.hoisted(() => ({ agents: [] as Agent[], now: 1_000_000 }))
 vi.mock('../agents', async (original) => ({
   ...(await original<object>()),
-  useAgents: () => ({ known: true, complete: true, agents: [claude] }),
-  refreshAgents: () => {
-    refreshed.count += 1
+  useAgents: () => ({ known: true, complete: true, agents: state.agents }),
+  useNow: () => state.now,
+  readLimits: (agent: string, id: string) => {
+    readLimitsCalls.push([agent, id])
+  },
+  signIn: (agent: string, id: string) => {
+    signInCalls.push([agent, id])
   },
 }))
 
@@ -60,7 +66,10 @@ HTMLElement.prototype.hidePopover ??= () => {}
 let root: Root
 let page: HTMLElement
 beforeEach(() => {
-  refreshed.count = 0
+  state.agents = [claude]
+  state.now = 1_000_000
+  readLimitsCalls.length = 0
+  signInCalls.length = 0
   page = document.createElement('div')
   document.body.append(page)
   root = createRoot(page)
@@ -84,9 +93,9 @@ describe('Settings › Agents: what each account offers', () => {
   })
 
   it('says a failed check in a sentence, keeping the raw failure on hover and in the detail', () => {
-    const state = page.querySelectorAll('.yl-set__account')[2]!.querySelector('.yl-set__state')!
-    expect(state.textContent).toBe('Couldn’t check sign-in')
-    expect(state.getAttribute('title')).toBe('auth.status failed')
+    const stateEl = page.querySelectorAll('.yl-set__account')[2]!.querySelector('.yl-set__state')!
+    expect(stateEl.textContent).toBe('Couldn’t check sign-in')
+    expect(stateEl.getAttribute('title')).toBe('auth.status failed')
     const notes = [
       ...page.querySelectorAll('.yl-set__account')[2]!.querySelectorAll('.yl-set__note'),
     ]
@@ -99,9 +108,102 @@ describe('Settings › Agents: what each account offers', () => {
     expect(add.nextElementSibling?.getAttribute('role')).toBe('alert')
   })
 
-  it('reads limits once as it opens when a signed-in account shows none yet', () => {
-    expect(refreshed.count).toBe(1)
+  it('requests a non-forced visible limit read once per signed-in account as it opens, even with partial limits (S089)', () => {
+    expect(readLimitsCalls).toEqual([['claude-code', 'default']])
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))
-    expect(refreshed.count).toBe(1)
+    expect(readLimitsCalls).toEqual([['claude-code', 'default']])
+
+    // Re-mounting with partial (5-hour only) limits still requests a visible read once.
+    act(() => root.unmount())
+    readLimitsCalls.length = 0
+    state.agents = [
+      {
+        ...claude,
+        accounts: [
+          account('default', {
+            email: 'me@example.com',
+            limits: [{ id: 'five_hour', label: 'Session', percent: 12, kind: 'session' }],
+          }),
+          account('metered', { metered: true }),
+          account('signed-out', { signedIn: false, standing: 'off' }),
+        ],
+      },
+    ]
+    root = createRoot(page)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    expect(readLimitsCalls).toEqual([['claude-code', 'default']])
+  })
+
+  it('offers Sign in on a built-in account with an expired sign-in refusal and hides it for an external API key error (S086)', () => {
+    act(() => root.unmount())
+    state.agents = [
+      {
+        ...claude,
+        accounts: [
+          account('default', {
+            email: 'me@example.com',
+            signedIn: true,
+            problem: 'Sign-in expired. Sign in again.',
+          }),
+          account('ext', {
+            label: 'Key',
+            signedIn: true,
+            problem:
+              'Claude Code could not authenticate with its external API key. Check ANTHROPIC_API_KEY.',
+          }),
+        ],
+      },
+    ]
+    root = createRoot(page)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    // Default built-in account with expired refusal gets Sign in and drops the "In use" tag.
+    expect(lineButtons()[0]).toEqual(['Sign in'])
+    expect(page.querySelectorAll('.yl-set__account')[0]!.querySelector('.yl-set__tag')).toBeNull()
+    // External API key problem does not offer Sign in.
+    expect(lineButtons()[1]).not.toContain('Sign in')
+
+    // Clicking Sign in triggers signIn for the built-in account.
+    const btn = page
+      .querySelectorAll('.yl-set__account')[0]!
+      .querySelector<HTMLButtonElement>(':scope > .yl-set__line > button.yl-set__btn')!
+    act(() => btn.click())
+    expect(signInCalls).toEqual([['claude-code', 'default']])
+  })
+
+  it('offers Sign in again inside a built-in account detail and shows elapsed limits as unknown instead of 0% (S086, S089)', () => {
+    act(() => root.unmount())
+    state.agents = [
+      {
+        ...claude,
+        accounts: [
+          account('default', {
+            email: 'me@example.com',
+            signedIn: true,
+            standing: 'unknown',
+            limits: [
+              {
+                id: 'seven_day',
+                label: 'Weekly',
+                percent: 20,
+                resetsAt: state.now - 10_000,
+                kind: 'week',
+              },
+            ],
+          }),
+        ],
+      },
+    ]
+    root = createRoot(page)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    const row = page.querySelector('.yl-set__account')!
+    expect(row.querySelector('.yl-set__state')?.textContent).toBe('Limits outdated')
+    expect(row.querySelector('.yl-limit__value')?.textContent).toBe('Unknown')
+    expect(row.querySelector('.yl-limit__resets')?.textContent).toBe(
+      'Reset passed · refresh to read',
+    )
+    const detailButtons = [...row.querySelectorAll('.yl-set__ask button')].map(
+      (button) => button.textContent,
+    )
+    expect(detailButtons).toContain('Sign in again')
   })
 })

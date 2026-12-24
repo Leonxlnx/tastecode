@@ -32,6 +32,9 @@ describe('chat import contracts', () => {
     const params = methods['chatImport.start'].params
     expect(params.safeParse({ chats: ['codex:session-1'] }).success).toBe(true)
     expect(params.safeParse({ chats: [] }).success).toBe(false)
+    expect(params.safeParse({ workspace: 't3-code' }).success).toBe(true)
+    expect(params.safeParse({ workspace: 'codex' }).success).toBe(false)
+    expect(params.safeParse({ workspace: 't3-code', path: '/other' }).success).toBe(false)
     expect(params.parse({ chats: ['codex:session-1'], path: '/etc/passwd' })).toEqual({
       chats: ['codex:session-1'],
     })

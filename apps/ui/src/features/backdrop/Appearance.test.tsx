@@ -65,7 +65,6 @@ beforeAll(() => {
 
 beforeEach(async () => {
   localStorage.clear()
-  localStorage.setItem('yolren.home', 'quiet')
   vi.resetModules()
   page = document.createElement('div')
   document.body.append(page)
@@ -113,7 +112,7 @@ describe('Settings › Appearance', () => {
     const config = await open()
     await choose('Gradient')
     const tiles = [...page.querySelectorAll<HTMLElement>('[aria-label="Gradient"] .yl-bg__look')]
-    expect(tiles.map((t) => t.textContent)).toEqual(['Left', 'Right', 'Horizon'])
+    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
     // By day they are drawn, pale as the page is; at night the kept pictures are the same.
     const drawn = () =>
       tiles.map((t) => t.querySelector<HTMLElement>('.yl-backdrop')?.dataset['look'])
@@ -135,40 +134,28 @@ describe('Settings › Appearance', () => {
     expect(named('radio', 'Drift')).toBeNull()
   })
 
-  it('is one group: the two pages, then what stands behind either of them', async () => {
-    localStorage.removeItem('yolren.home')
+  it('uses the original gradient even with the retired layout saved', async () => {
+    localStorage.setItem('yolren.home', 'bands')
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'bands' }))
     const config = await open()
-    expect(page.querySelectorAll('[data-heading]')).toHaveLength(1)
-    expect(checked('New chat page')).toBe('Colour bands')
-    expect(checked('Background')).toBe('Theme')
-    // Bands with no wallpaper under them already have the page to themselves.
-    expect(named('radio', 'Off')).toBeNull()
+    expect(config.backdrop().source).toBe('gradient')
+    expect(checked('Background')).toBe('Gradient')
+    expect(named('radiogroup', 'New chat page')).toBeNull()
     await press(named('switch', 'Behind chats'))
     expect(config.backdrop().behindChats).toBe(true)
-    await choose('Gradient')
-    expect(checked('Background')).toBe('Gradient')
-    await choose('Quiet')
-    expect(checked('Background')).toBe('Gradient')
-    await choose('Theme')
-    expect(config.backdrop().source).toBe('bands')
   })
 
-  it('leaves the bands in full where a background was chosen before they were there', async () => {
-    localStorage.removeItem('yolren.home')
-    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient' }))
+  it('keeps the saved background when switching from Quiet', async () => {
+    localStorage.setItem('yolren.home', 'quiet')
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'off' }))
     await open()
-    expect(checked('Background')).toBe('Theme')
-    await choose('Quiet')
-    expect(checked('Background')).toBe('Gradient')
+    expect(checked('Background')).toBe('Off')
   })
 
-  it('offers one choice of background, the theme’s first, then the gradient with its look and one effect', async () => {
+  it('offers the gradient with its look and one effect', async () => {
     const config = await open()
-    expect(config.backdrop().source).toBe('bands')
-    expect(checked('Background')).toBe('Theme')
-    expect(named('radiogroup', 'Effect')).toBeNull()
-    await choose('Gradient')
-    expect(checked('Gradient')).toBe('Left')
+    expect(config.backdrop().source).toBe('gradient')
+    expect(checked('Gradient')).toBe('Logo')
     expect(q('.yl-bg__presets')).toBeNull()
     await choose('Horizon')
     expect(config.backdrop().look).toBe('horizon')
@@ -186,7 +173,7 @@ describe('Settings › Appearance', () => {
     expect(config.backdrop().source).toBe('pattern')
     expect(named('radiogroup', 'Gradient')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
-    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(4)
+    expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(config.BACKDROP_PRESETS.length)
     expect(checkedPreset()).toBe('Quiet')
     await choose('Off')
     expect(config.backdrop().source).toBe('off')
@@ -227,7 +214,11 @@ describe('Settings › Appearance', () => {
       JSON.stringify({ source: 'pattern', still: true, behindChats: true }),
     )
     const config = await open()
-    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
+    await press(
+      [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((item) =>
+        item.textContent?.includes('Corner'),
+      )!,
+    )
     expect(config.presetOf(config.backdrop())?.id).toBe('corner')
     expect(config.backdrop()).toMatchObject({ still: true, behindChats: true })
   })
@@ -235,7 +226,11 @@ describe('Settings › Appearance', () => {
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
     await choose('Pattern')
-    await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][2]!)
+    await press(
+      [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((item) =>
+        item.textContent?.includes('ASCII'),
+      )!,
+    )
     expect(config.backdrop().amount).toBe(36)
     await press(q('[aria-label="More amount"]'))
     expect(config.backdrop().amount).toBe(40)
@@ -282,7 +277,7 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, the page as the theme has it', async () => {
+  it('resets to the gradient', async () => {
     const config = await open()
     await choose('Pattern')
     await press(named('radio', 'Mint'))
@@ -292,8 +287,7 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Theme')
-    expect(checked('New chat page')).toBe('Colour bands')
+    expect(checked('Background')).toBe('Gradient')
     await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })

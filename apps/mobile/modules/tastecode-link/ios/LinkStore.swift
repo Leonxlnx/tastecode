@@ -11,13 +11,13 @@ enum LinkStore {
   private static let pairingAccount = "pairing"
 
   static func deviceKey() throws -> Curve25519.KeyAgreement.PrivateKey {
-    if let data = read(deviceKeyAccount),
-      let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)
-    {
-      return key
+    if let data = try read(deviceKeyAccount) {
+      return try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)
     }
+    // A locked Keychain or a missing key must not silently change a paired phone's identity.
+    guard try read(pairingAccount) == nil else { throw LinkStoreError.keychain(errSecItemNotFound) }
     let key = Curve25519.KeyAgreement.PrivateKey()
-    try write(deviceKeyAccount, key.rawRepresentation)
+    try insert(deviceKeyAccount, key.rawRepresentation)
     return key
   }
 
@@ -26,7 +26,7 @@ enum LinkStore {
   }
 
   static func pairing() -> String? {
-    read(pairingAccount).flatMap { String(data: $0, encoding: .utf8) }
+    (try? read(pairingAccount)).flatMap { String(data: $0, encoding: .utf8) }
   }
 
   static func setPairing(_ json: String) throws {
@@ -45,13 +45,16 @@ enum LinkStore {
     ]
   }
 
-  private static func read(_ account: String) -> Data? {
+  private static func read(_ account: String) throws -> Data? {
     var item = query(account)
     item[kSecReturnData as String] = true
     item[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: AnyObject?
-    guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess else { return nil }
-    return result as? Data
+    let status = SecItemCopyMatching(item as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess else { throw LinkStoreError.keychain(status) }
+    guard let data = result as? Data else { throw LinkStoreError.keychain(errSecDecode) }
+    return data
   }
 
   private static func write(_ account: String, _ data: Data) throws {
@@ -59,6 +62,10 @@ enum LinkStore {
     let status = SecItemUpdate(query(account) as CFDictionary, update as CFDictionary)
     if status == errSecSuccess { return }
     guard status == errSecItemNotFound else { throw LinkStoreError.keychain(status) }
+    try insert(account, data)
+  }
+
+  private static func insert(_ account: String, _ data: Data) throws {
     var item = query(account)
     item[kSecValueData as String] = data
     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

@@ -8,6 +8,7 @@ const fake = vi.hoisted(() => ({
   imports: undefined as unknown,
   started: [] as string[][],
   scans: 0,
+  workspace: 0,
   stops: 0,
   listeners: new Set<() => void>(),
 }))
@@ -30,6 +31,9 @@ vi.mock('../features/imports/imports', async (real) => {
         },
         () => fake.imports,
       ),
+    importT3Workspace: () => {
+      fake.workspace++
+    },
     startImport: (chats: string[]) => fake.started.push(chats),
     scanImports: () => (fake.scans += 1),
     stopImport: () => (fake.stops += 1),
@@ -146,7 +150,7 @@ const openList = () => click(button('Pick single chats'))
 const bringWords = () => el.querySelector('.yl-ip__foot [data-ink]')?.textContent ?? ''
 
 beforeEach(() => {
-  Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
+  Object.assign(fake, { imports: SCANNED, started: [], scans: 0, workspace: 0 })
   fake.listeners.clear()
   el = document.createElement('div')
   // The designer's menus open inside the app's root.
@@ -161,6 +165,37 @@ afterEach(() => {
 })
 
 describe('Settings › Import chats', () => {
+  it('offers the whole workspace separately even when no individual chats are left', async () => {
+    const workspace = { projects: 2, chats: 1, pinned: 1, archived: 1, unavailable: 0 }
+    const scanned: ImportsState = {
+      ...SCANNED,
+      sources: [{ id: 't3-code', name: 'T3 Code', state: 'ready', workspace }],
+      chats: [],
+    }
+    fake.imports = scanned
+    await draw()
+    expect(text()).toContain('2 projects · 1 chat · 1 pinned · 1 archived')
+    await click(button('Import all from T3 Code'))
+    expect(fake.workspace).toBe(1)
+    expect(fake.started).toEqual([])
+    expect(button('Stop')).toBeDefined()
+    await act(() =>
+      setImports({
+        ...scanned,
+        job: {
+          state: 'finished',
+          done: 1,
+          total: 1,
+          imported: 0,
+          matched: 1,
+          failed: 0,
+          workspace: 't3-code',
+          projects: ['/empty'],
+        },
+      }),
+    )
+    expect(text()).toContain('1 new project · 0 new chats · 1 already here')
+  })
   it('opens with nothing on: one switch per agent with its count, and no long list', async () => {
     await draw()
     expect(agents()).toEqual([

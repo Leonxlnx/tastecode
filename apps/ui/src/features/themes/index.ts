@@ -1,29 +1,23 @@
 /**
- * Themes for a page to list, choose and edit: the hooks and actions a gallery or an editor needs,
+ * Themes for a page to list and choose: hooks and actions for Settings,
  * and nothing about how they are kept (store.ts) or drawn (@harness/themes, ThemeBackdrop.tsx).
  * docs/THEMES.md says what a theme holds.
  */
-import type { Theme, ThemeProblem, ThemeSelection } from '@harness/contracts'
-import { builtInThemes, isBuiltInTheme, SYNTAX_THEME } from '@harness/themes'
+import type { Theme, ThemeProblem } from '@harness/contracts'
+import { builtInThemes } from '@harness/themes'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { onLook, shownLook, type Look } from '../../theme'
-import { takesOwn, useBackdrop } from '../backdrop/config'
+import { useBackdrop } from '../backdrop/config'
 import { onThemes, slidersOf, themesView, watchThemes } from './store'
 
 export {
-  bringThemeBack,
   chooseTheme,
-  deleteTheme,
-  duplicateTheme,
   resetSliders,
   restoreSelection,
-  saveTheme,
   setOwnBackground,
   setSlider,
-  takeThemeAway,
   themeColours,
 } from './store'
-export { isBuiltInTheme, SYNTAX_THEME }
 
 const useView = () => useSyncExternalStore(onThemes, themesView)
 
@@ -46,9 +40,6 @@ export function useThemes(): {
   }
 }
 
-/** The theme that was just deleted, for as long as it can come back (`bringThemeBack`). */
-export const useLeavingTheme = (): Theme | undefined => useView().leaving
-
 export const useShownLook = (): Look => useSyncExternalStore(onLook, shownLook)
 
 /** The theme a look is drawn with (the look on the page, unless told which). */
@@ -57,9 +48,6 @@ export function useCurrentTheme(look?: Look): Theme {
   const now = useShownLook()
   return current[look ?? now]
 }
-
-/** What is chosen and there: the look the app follows, and the theme of each look. */
-export const useThemeSelection = (): ThemeSelection => useView().there
 
 /** What is wrong with the chosen theme of a look, with file, key and reason. */
 export function useThemeProblems(look?: Look): readonly ThemeProblem[] {
@@ -76,7 +64,7 @@ export function useThemeWallpaper(look?: Look) {
   const theme = useCurrentTheme(look)
   const wallpaper = theme.sides[look ?? now]?.wallpaper
   const { source } = useBackdrop()
-  const own = takesOwn(ownBackground[look ?? now], source)
+  const own = ownBackground[look ?? now] || source === 'off'
   return { theme, wallpaper, own, used: wallpaper !== undefined && !own }
 }
 
@@ -93,7 +81,3 @@ export function useSliderValues(theme: Theme, look: Look): Readonly<Record<strin
     ]),
   )
 }
-
-/** One theme by its id, as it is now. */
-export const useTheme = (id: string): Theme | undefined =>
-  useThemes().themes.find((theme) => theme.id === id)

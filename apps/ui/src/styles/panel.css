@@ -3,7 +3,7 @@
   --yl-panel-fit: clamp(
     320px,
     var(--yl-panel-w, 440px),
-    calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - var(--yl-side, 0px) - 460px)
+    calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - 460px)
   );
   --yl-add-bg: var(--th-added-fill, rgb(var(--yl-add-rgb) / 8%));
   --yl-del-bg: var(--th-removed-fill, rgb(var(--yl-del-rgb) / 7%));
@@ -70,7 +70,7 @@
 .nd .nd-views {
   right: max(
     calc(var(--yl-controls-w) + var(--nd-card-inset) + 36px),
-    calc(var(--yl-panel-now, var(--yl-panel-col)) + var(--yl-side, 0px) + var(--nd-card-inset))
+    calc(var(--yl-panel-now, var(--yl-panel-col)) + var(--nd-card-inset))
   );
 }
 
@@ -148,6 +148,22 @@
 
 .nd[data-chat='hidden'] .yl-wide-toggle {
   color: var(--nd-text);
+}
+
+.yl-chat__window {
+  transform-box: fill-box;
+  transform-origin: left center;
+  scale: 1.45 1;
+  transition: scale 320ms var(--nd-glide);
+}
+
+.yl-wide-toggle:hover .yl-chat__window,
+.nd[data-chat='hidden'] .yl-chat__window {
+  scale: 0.35 1;
+}
+
+.nd[data-chat='hidden'] .yl-wide-toggle:hover .yl-chat__window {
+  scale: 1.45 1;
 }
 
 @property --yl-on-x {
@@ -359,6 +375,17 @@
     scale 280ms var(--nd-glide);
 }
 
+/* With a theme that draws lines around things, the open tab has one under its name. */
+.yl-ptab[data-on] .yl-ptab__main::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  bottom: 0;
+  left: 9px;
+  height: 2px;
+  background: var(--th-frame-on, transparent);
+}
+
 .yl-ptab:not([data-on]):hover .yl-ptab__main::before {
   opacity: 1;
   scale: 1;
@@ -417,7 +444,7 @@
   display: inline;
 }
 
-.yl-ptab:hover .yl-ptab__label {
+.yl-ptab:hover:not([data-only]) .yl-ptab__label {
   --yl-cut: 18px;
 }
 
@@ -446,20 +473,6 @@
   opacity: 1;
   scale: 1;
   transition-delay: 60ms, 60ms, 0s, 0s;
-}
-
-/* The tab that is up keeps its close mark, with room of its own beside the name. */
-.yl-ptab[data-on] .yl-ptab__close {
-  opacity: 1;
-  scale: 1;
-}
-
-.yl-ptab[data-on]:not([data-narrow]) .yl-ptab__main {
-  padding-right: 28px;
-}
-
-.yl-ptab[data-on]:hover .yl-ptab__label {
-  --yl-cut: 0px;
 }
 
 .yl-ptab__close:hover {
@@ -665,7 +678,7 @@
   z-index: 4;
   top: var(--nd-head-h);
   bottom: var(--nd-card-inset);
-  right: calc(var(--yl-panel-now, var(--yl-panel-col)) + var(--yl-side, 0px));
+  right: var(--yl-panel-now, var(--yl-panel-col));
   width: var(--nd-card-inset);
   cursor: col-resize;
   -webkit-app-region: no-drag;
@@ -1304,7 +1317,7 @@
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__n {
-  color: color-mix(in srgb, var(--th-added, var(--yl-faint)) 70%, var(--yl-faint));
+  color: var(--th-added, var(--yl-faint));
 }
 
 .yl-diff__line[data-kind='add'] .yl-diff__sign {
@@ -1317,7 +1330,7 @@
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__n {
-  color: color-mix(in srgb, var(--th-removed, var(--yl-faint)) 70%, var(--yl-faint));
+  color: var(--th-removed, var(--yl-faint));
 }
 
 .yl-diff__line[data-kind='del'] .yl-diff__sign {
@@ -1492,25 +1505,6 @@
   color: var(--th-text-faint, light-dark(#a9aab0, #656567));
 }
 
-/* What changed is read first: every other name is a step quieter. */
-.yl-tree__row:not([data-ignored], [data-current], [data-selected], :hover, :focus-visible) {
-  color: var(--nd-text-2);
-}
-
-.yl-tree__row[data-changed='mine']:not([data-ignored]) {
-  color: var(--nd-text);
-}
-
-/* Changed, but not by the chat that is up: its counts stand back as its name does. */
-.yl-tree__row[data-changed='other']:not(:hover, :focus-visible) > .yl-th__counts {
-  opacity: 0.6;
-}
-
-.yl-tree__row > .yl-th__counts {
-  margin-left: auto;
-  padding: 0 4px 0 8px;
-}
-
 .yl-tree__name {
   min-width: 0;
   overflow: hidden;
@@ -1543,11 +1537,7 @@
   height: 5px;
   margin: 0 8px 0 auto;
   border-radius: 50%;
-  background: var(--nd-text);
-}
-
-.yl-tree__row[data-changed='other'] > .yl-tree__dot {
-  background: var(--th-text-faint, light-dark(#a9aab0, #656567));
+  background: var(--nd-text-3);
 }
 
 .yl-tree__kids {
@@ -1793,7 +1783,6 @@
 
 .yl-terms__body {
   overflow: hidden;
-  /* A theme's own terminal colour fills the pane to its edges. */
   background: var(--th-terminal, transparent);
   animation: none;
   mask-image: none;
@@ -4884,23 +4873,5 @@ section + section > .yl-filter__group {
 @container (max-width: 380px) {
   .yl-edfind__count {
     display: none;
-  }
-}
-
-/* Room at the window's right edge for a theme being edited (features/themes/ThemeEditor.tsx): the page
-   and the right panel give it up; the window's own buttons stay in their corner, over it. */
-.nd {
-  --yl-side: 0px;
-  padding-right: var(--yl-side);
-  transition: padding-right 320ms var(--nd-glide);
-}
-
-.nd[data-editing] {
-  --yl-side: 304px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nd {
-    transition: none;
   }
 }

@@ -365,4 +365,155 @@ describe('Pi adapter', () => {
     await expect(adapter.modelContextWindow('openrouter/unlisted')).resolves.toBeUndefined()
     adapter.dispose()
   })
+
+  it('keeps the turn open across Pi 0.84 overflow auto-compaction until agent_settled (S120)', async () => {
+    const child = new FakeChild()
+    let streaming = false
+    let buffered = ''
+    child.stdin.setEncoding('utf8')
+    child.stdin.on('data', (chunk: string) => {
+      buffered += chunk
+      for (;;) {
+        const nl = buffered.indexOf('\n')
+        if (nl < 0) break
+        const cmd = PiCommandSchema.parse(JSON.parse(buffered.slice(0, nl)))
+        buffered = buffered.slice(nl + 1)
+        const data =
+          cmd.type === 'get_state' ? { sessionId: 'session-compact', isStreaming: streaming } : {}
+        child.stdout.write(
+          `${JSON.stringify({ id: cmd.id, type: 'response', command: cmd.type, success: true, data })}\n`,
+        )
+        if (cmd.type === 'prompt') {
+          streaming = true
+          // Pi 0.84 emits context overflow error + agent_end while isStreaming remains true.
+          child.stdout.write(
+            [
+              {
+                type: 'message_end',
+                message: { stopReason: 'error', errorMessage: 'context_length_exceeded' },
+              },
+              { type: 'agent_end', willRetry: false },
+            ]
+              .map((e) => JSON.stringify(e))
+              .join('\n') + '\n',
+          )
+        }
+      }
+    })
+
+    const adapter = new PiAdapter({ command: 'pi', spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Long prompt')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // Must NOT have failed or completed on the first agent_end!
+    expect(events.some((e) => e.type === 'turn.completed')).toBe(false)
+    expect(events.some((e) => e.type === 'thread.error')).toBe(false)
+
+    // Now Pi runs compaction, clears error via willRetry, streams recovery answer, and settles.
+    child.stdout.write(
+      [
+        { type: 'compaction_start' },
+        { type: 'compaction_end', willRetry: true },
+        { type: 'agent_start' },
+        {
+          type: 'message_update',
+          assistantMessageEvent: { type: 'text_delta', delta: 'Recovered answer' },
+        },
+        { type: 'message_end', message: { stopReason: 'stop' } },
+        { type: 'agent_end', willRetry: false },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n') + '\n',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Still waits for agent_settled!
+    expect(events.some((e) => e.type === 'turn.completed')).toBe(false)
+
+    streaming = false
+    child.stdout.write(`${JSON.stringify({ type: 'agent_settled' })}\n`)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(events.some((e) => e.type === 'thread.error')).toBe(false)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'item.completed',
+        item: expect.objectContaining({ type: 'message', text: 'Recovered answer' }),
+      }),
+    )
+    expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'completed' })
+    await adapter.dispose()
+  })
+
+  it('waits for agent_settled during post-answer threshold compaction before accepting follow-up (S120)', async () => {
+    const child = new FakeChild()
+    let streaming = false
+    let buffered = ''
+    child.stdin.setEncoding('utf8')
+    child.stdin.on('data', (chunk: string) => {
+      buffered += chunk
+      for (;;) {
+        const nl = buffered.indexOf('\n')
+        if (nl < 0) break
+        const cmd = PiCommandSchema.parse(JSON.parse(buffered.slice(0, nl)))
+        buffered = buffered.slice(nl + 1)
+        if (cmd.type === 'prompt' && streaming) {
+          child.stdout.write(
+            `${JSON.stringify({
+              id: cmd.id,
+              type: 'response',
+              command: 'prompt',
+              success: false,
+              error: 'Agent is already processing.',
+            })}\n`,
+          )
+          continue
+        }
+        const data =
+          cmd.type === 'get_state' ? { sessionId: 'session-thresh', isStreaming: streaming } : {}
+        child.stdout.write(
+          `${JSON.stringify({ id: cmd.id, type: 'response', command: cmd.type, success: true, data })}\n`,
+        )
+        if (cmd.type === 'prompt') {
+          streaming = true
+          child.stdout.write(
+            [
+              {
+                type: 'message_update',
+                assistantMessageEvent: { type: 'text_delta', delta: 'Answer' },
+              },
+              { type: 'message_end', message: { stopReason: 'stop' } },
+              { type: 'agent_end', willRetry: false },
+            ]
+              .map((e) => JSON.stringify(e))
+              .join('\n') + '\n',
+          )
+        }
+      }
+    })
+
+    const adapter = new PiAdapter({ command: 'pi', spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'First')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(events.some((e) => e.type === 'turn.completed')).toBe(false)
+
+    // Threshold compaction finishes and Pi settles.
+    child.stdout.write(`${JSON.stringify({ type: 'compaction_start' })}\n`)
+    child.stdout.write(`${JSON.stringify({ type: 'compaction_end', willRetry: false })}\n`)
+    streaming = false
+    child.stdout.write(`${JSON.stringify({ type: 'agent_settled' })}\n`)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(events.filter((e) => e.type === 'turn.completed')).toHaveLength(1)
+    // Follow-up now succeeds without "Agent is already processing".
+    await expect(adapter.sendTurn(thread.id, 'Second')).resolves.toContain(thread.id)
+    await adapter.dispose()
+  })
 })

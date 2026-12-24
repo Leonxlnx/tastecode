@@ -1,3 +1,4 @@
+import { codexOverallLimit } from './account-home.js'
 import {
   CodexResetCreditSchema,
   type CodexRateLimitResponse,
@@ -13,6 +14,7 @@ export type ProviderLimit = {
   resetsAt?: number | undefined
   windowMinutes?: number | undefined
   valueLabel?: string | undefined
+  overall?: boolean | undefined
   action?: 'consume-reset' | undefined
   resetCredits?: { id?: string | undefined; expiresAt: number | null }[] | undefined
 }
@@ -148,15 +150,17 @@ function bucketRows(
     if (usedPercent === undefined) return []
     const resetsAt = resetTimestamp(window.resetsAt)
     const minutes = window.windowDurationMins
+    const id = `${limitId}:${index === 0 ? 'primary' : 'secondary'}`
     return [
       {
         // primary and secondary are slots, not durations, so the slot names the row.
-        id: `${limitId}:${index === 0 ? 'primary' : 'secondary'}`,
+        id,
         label:
           friendlyLimitLabel(limitId, snapshot.limitName, window.windowDurationMins) ??
           prefix + rateLimitLabel(window.windowDurationMins, index === 0 ? 'Primary' : 'Secondary'),
         usedPercent,
-        ...(!(resetsAt === undefined) ? { resetsAt } : {}),
+        overall: codexOverallLimit(id),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
         ...(minutes !== null && Number.isInteger(minutes) && minutes > 0
           ? { windowMinutes: minutes }
           : {}),

@@ -639,11 +639,15 @@
                 <span class="d"
                   >low to max, Haiku 5.5 included, Haiku 4.5 has none, Opus 4.7 defaults xhigh;
                   Ultracode is a switch inside the effort control, beside its slider (the effort
-                  chip reads "Ultracode · High" while it is on), on every model with xhigh while
-                  Claude Code reports it available: the chosen level is sent with Claude Code's
-                  ultracode setting, and turning it on or off restarts the session; a chat saved on
-                  the old Ultracode level still runs xhigh with it. Codex 0.166 or newer also offers
-                  Persistent after Ultra (unproven against the service)</span
+                  chip reads "Ultracode · High" while it is on), which holding the slider's left
+                  edge for about a second also flips, keeping the level, on every model with xhigh
+                  while Claude Code reports it available: the chosen level is sent with Claude
+                  Code's ultracode setting, and turning it on or off restarts the session; a chat
+                  saved on the old Ultracode level still runs xhigh with it. Codex 0.166 or newer
+                  also offers Persistent, the same switch and hold beside the slider: it runs in
+                  place of the level (the chip reads "Persistent" and the slider stands empty),
+                  which comes back when it is turned off, and picking a level turns it off; on a
+                  model whose tier has that switch it stays the level after Ultra</span
                 ></span
               ></label
             >
@@ -751,18 +755,19 @@
                 <span class="d"
                   >while a shell command, agent, monitor or workflow a turn started in the
                   background still runs (Claude Code's live task list, housekeeping tasks left out),
-                  the idle release and the warm-runtime limit leave its process alone; when the work
-                  ends, the turn Claude starts to report it shows once, without a prompt, and Stop
-                  ends it like any other turn. The idle window starts again when the work ends. If
-                  the process ends first, the chat’s next ordinary prompt in this server session
-                  tells the agent which tasks lost their completion reports. The note lists up to
-                  ten task names and stays out of the chat history. The shell commands and monitors
-                  still running (a local server a turn started, for instance) are listed in the
-                  right panel's Background tasks tool, one row each named by its chat's title, with
-                  Stop, which asks Claude Code to stop that task (backgroundTasks.list, .changed and
-                  .stop; helpers stay in the Helpers tool); The list is read again after a reconnect
-                  and after Stop, and a row says that its task is stopping or why it could not be
-                  stopped</span
+                  the idle release and the warm-runtime limit leave its process alone. Claude Code
+                  uses live effort changes when available and refuses a restart that would end
+                  background work. When that work ends, the turn Claude starts to report it shows
+                  once, without a prompt, and Stop ends it like any other turn. The idle window
+                  starts again when the work ends. If the process ends first, the chat’s next
+                  ordinary prompt in this server session tells the agent which tasks lost their
+                  completion reports. The note lists up to ten task names and stays out of the chat
+                  history. The shell commands and monitors still running (a local server a turn
+                  started, for instance) are listed in the right panel's Background tasks tool, one
+                  row each named by its chat's title, with Stop, which asks Claude Code to stop that
+                  task (backgroundTasks.list, .changed and .stop; helpers stay in the Helpers tool);
+                  The list is read again after a reconnect and after Stop, and a row says that its
+                  task is stopping or why it could not be stopped</span
                 ></span
               ></label
             >
@@ -1913,7 +1918,8 @@
                   and one written after it runs; a message being handed over when a Stop ends the
                   agent goes back to the queue; after a restart Continue goes before the messages
                   that wait, and changing the access mode leaves them waiting; messages go in the
-                  order Enter was pressed</span
+                  order Enter was pressed. A refused prompt waits for retry or removal. A restart
+                  returns unsent messages to their original chats for review</span
                 ></span
               ></label
             >
@@ -2233,14 +2239,14 @@
                 (file parts), Antigravity (ACP image blocks) and Cursor (--image) receive images as
                 pixels, and Pi has none yet; raster images and videos get lightweight composer
                 previews, sent image previews above their message, and an app-native full-window
-                viewer that opens without a reveal delay or photo size animation; desktop image
-                previews and browser images offer a native Copy Image context menu; links offer a
-                native Open, separator, and Copy Link menu; selected images reach ACP image blocks
-                when the agent advertises image prompts and resource links otherwise, so Grok's MCP
-                mode no longer accepts then fails an image; attachments can send without typed text
-                and name a new session from their filenames, while rejected sends restore the
-                original draft and attachment set; in the web build a drop or a paste says by name
-                that it needs the desktop app
+                viewer that opens without a reveal delay or photo size animation. Right-click a chat
+                image, attachment or Files preview for Copy image in the app's menu. Browser pages
+                keep their native image menu. Links offer a native Open, separator, and Copy Link
+                menu; selected images reach ACP image blocks when the agent advertises image prompts
+                and resource links otherwise, so Grok's MCP mode no longer accepts then fails an
+                image; attachments can send without typed text and name a new session from their
+                filenames, while rejected sends restore the original draft and attachment set; in
+                the web build a drop or a paste says by name that it needs the desktop app
                 <span
                   class="ui ui-part"
                   title="Images and files, paste and drop; pictures open in a full-window viewer (#2713); a picture in the chat box shows a bigger preview on hover (#2792); a reloaded message shows its attachments before its words (#2747); capability gating, PDF and video in part (gap 21)."
@@ -3045,10 +3051,10 @@
                   >in every chat with a folder, Local ones included: against the folder's last
                   commit, as Changes shows it, never outside the chat's folder. Undo reverses only
                   that hunk's lines and refuses when the file changed so it no longer applies; Put
-                  back restores the bytes exactly, until the chat's next turn, in any order, and
-                  only if the lines the undo wrote and the three lines around them still stand as it
-                  left them. Keep writes nothing: the hunk folds to its header, marked Kept, and
-                  counts toward "n of m kept". A rename or a binary file is one action; a new or
+                  back stays available when switching chats and restores the bytes until the next
+                  turn, only if the lines the undo wrote and the three lines around them still stand
+                  as it left them. Keep writes nothing: the hunk folds to its header, marked Kept,
+                  and counts toward "n of m kept". A rename or a binary file is one action; a new or
                   deleted file is one hunk. The actions wait while the agent works. Line endings
                   stay as they were under core.autocrlf; A file that is not UTF-8 gets its own bytes
                   back, or the undo refuses and writes nothing</span
@@ -3142,11 +3148,12 @@
                   its agent and the sub-agents it started reported writing: file changes and turn
                   diffs); files other chats, the user, editors or generators changed stay as they
                   are, the confirmation lists only the chat's files (with none, it says "None of
-                  this chat’s files changed since."), and Undo puts back the same files; Undo of a
-                  restore refuses when the restored files were edited since, and names them. Turns a
-                  restore took out do not come back from the provider's saved session. A changed
-                  checkout is saved with 8 git starts instead of 12 before the agent gets the
-                  message, and saved states nobody needs any more are removed</span
+                  this chat’s files changed since."). Undo steps through consecutive restores in
+                  reverse order until the chat continues. Undo of a restore refuses when the
+                  restored files were edited since, and names them. Turns a restore took out do not
+                  come back from the provider's saved session. A changed checkout is saved with 8
+                  git starts instead of 12 before the agent gets the message, and saved states
+                  nobody needs any more are removed</span
                 ></span
               ></label
             >
@@ -3268,19 +3275,23 @@
                   folders, Bring in N chats and Look again; a line per source says whether the next
                   message goes on in the same session or starts a new one with a copy; progress
                   shows while it runs, and the chats that could not be read are named. Archived
-                  chats stay out. The classic interface's page had: Settings, Import chats listed
-                  what Codex, Claude Code, Grok, T3 Code and OpenCode saved on this computer,
-                  wherever it ran: an app filter with a count per app, one framed list of folders
-                  with a count and last use (each folder names its apps once), search over titles
-                  and paths, and a tick for a whole folder or a single chat, kept across filters,
-                  with the Import bar held at the foot of the pane. Archived chats stay out until
-                  asked for. Importing makes each chosen folder a project, brings in only what was
-                  chosen, keeps what was left out available for later, and reports progress and how
-                  many chats could not be read. A chat a provider can resume keeps its session, and
-                  one T3 Code ran on a provider session is listed once; any other chat is marked
-                  Copy and its next prompt hands the transcript to a new session. The other apps'
-                  stores are only read, and T3 Code pictures are copied into the app's data folder.
-                  Desktop only: phone links cannot call it</span
+                  chats stay out of individual selection. Import all from T3 Code includes archived
+                  chats, empty projects, custom names, project pins and ordered chat pins. It keeps
+                  local edits when it finds an existing chat, adds what the chat went on with in T3
+                  Code since, and removes provider chats that an imported chat holds in full. The
+                  classic interface's page had: Settings, Import chats listed what Codex, Claude
+                  Code, Grok, T3 Code and OpenCode saved on this computer, wherever it ran: an app
+                  filter with a count per app, one framed list of folders with a count and last use
+                  (each folder names its apps once), search over titles and paths, and a tick for a
+                  whole folder or a single chat, kept across filters, with the Import bar held at
+                  the foot of the pane. Archived chats stay out until asked for. Importing makes
+                  each chosen folder a project, brings in only what was chosen, keeps what was left
+                  out available for later, and reports progress and how many chats could not be
+                  read. A chat a provider can resume keeps its session, and one T3 Code ran on a
+                  provider session is listed once; any other chat is marked Copy and its next prompt
+                  hands the transcript to a new session. The other apps' stores are only read, and
+                  T3 Code attachments are copied into the app's data folder. Desktop only: phone
+                  links cannot call it</span
                 ></span
               ></label
             >
@@ -4959,18 +4970,11 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >The New chat page: your chats on bands around the prompt bar
-                <span
-                  class="ui ui-yes"
-                  title="apps/ui/src/features/home. In every theme; Settings, Appearance, New chat page has Quiet, a list, instead."
-                  >new UI</span
-                >
+                >New chat with a centered prompt
+                <span class="ui ui-yes" title="apps/ui/src/features/home/HomeLine.tsx">new UI</span>
                 <span class="d"
-                  >The chats that matter now lie on dithered bands around the prompt bar: first the
-                  one that needs you, which can be answered there, then those at work with a light
-                  that runs along the band, then what finished and the rest, those of another day a
-                  step back. A band opens its chat, and the band, its title and its colour go on
-                  into the chat. A theme gives the five colours and the size of the cells</span
+                  >The question “What are we building?” sits above the prompt. Arrow Up recalls the
+                  last prompt when the field is empty. Recent chats stay in the sidebar.</span
                 ></span
               ></label
             >
@@ -4978,19 +4982,16 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Themes: a gallery, and an editor for your own
+                >Choose a light or dark theme
                 <span
                   class="ui ui-yes"
-                  title="packages/themes, apps/ui/src/features/themes, docs/THEMES.md. The app's own look is the theme Syntax."
+                  title="apps/ui/src/features/themes/ThemePicker.tsx, docs/THEMES.md"
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings &gt; Appearance shows the built-in themes and your own as small windows.
-                  A theme says three colours and may say every other one, the fonts, the corners,
-                  the colours and cells of New chat, and a wallpaper that can be a small program.
-                  Make your own starts a copy and changes it live beside a sample chat; text that
-                  could not be read is moved until it can, and says so. Files can be shared, and an
-                  agent can write one</span
+                  >General keeps the System, Light and Dark options. Appearance lists built-in and
+                  local themes for the active look. The default is Syntax. Local theme files can be
+                  changed in a text editor.</span
                 ></span
               ></label
             >
@@ -5005,7 +5006,7 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings &gt; Appearance &gt; Chats: the words of every chat at 14, 16 or 18 px
+                  >Settings &gt; Appearance &gt; Chats: the words of every chat at 13, 14 or 16 px
                   with its code, and a few lines beside the choice to see it on</span
                 ></span
               ></label
@@ -5017,9 +5018,8 @@
                 >Only what changed, in the Files panel
                 <span class="ui ui-yes" title="apps/ui/src/panel/Files.tsx">new UI</span>
                 <span class="d"
-                  >Changed beside the filter turns the tree into the list of changed files with
-                  their counts, this chat's under a name of their own and the others below; in the
-                  tree this chat's files stand out from what somebody else changed</span
+                  >The file tree marks each change with a letter. Changed lists only the changed
+                  files with line counts and shows this chat’s files first.</span
                 ></span
               ></label
             >
@@ -5034,9 +5034,9 @@
                   >new UI</span
                 >
                 <span class="d"
-                  >the review asked of you next on a band of its own, Review and Fix with agent on
-                  the rows, those that wait for their author in a group below, and how many need you
-                  beside Pull requests in the sidebar</span
+                  >Compact rows group reviews by who needs to act. The sidebar counts pending
+                  reviews and failed checks. Open a PR for Review with agent or, when one of your
+                  checks fails, Fix with agent.</span
                 ></span
               ></label
             >
@@ -5709,16 +5709,16 @@
             <label
               ><input type="checkbox" /><span
                 >End-to-end encrypted link on the local network or a tailnet
-                <span class="ui ui-na" title="Already paired phones keep working; pairing is gap 1."
+                <span class="ui ui-na" title="Update both apps together. Saved keys still work."
                   >server or adapter</span
                 >
                 <span class="d"
-                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pinned to the computer's key, which
-                  lives in the OS credential store per data folder; the listener answers only
-                  private, link-local, loopback and 100.64.0.0/10 peers, refuses anything carrying
-                  an Origin header, throttles failed handshakes, and drops a link whose frame fails
-                  authentication; Node and CryptoKit both reproduce the published cacophony
-                  vector</span
+                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pins the computer's key. The
+                  computer keeps its key in the OS credential store per data folder. The listener
+                  accepts only private, link-local, loopback and 100.64.0.0/10 peers. It refuses an
+                  Origin header and limits failed handshakes. Pairing requires proof of the new
+                  session keys. Each direction rotates its key every 4,096 records. Invalid records
+                  close the link. The phone checks the link on wake and on network changes.</span
                 ></span
               ></label
             >
@@ -6575,29 +6575,30 @@
                   the close button on the left or the right (default) of every tab, the right
                   panel's and the terminals' too; reorder by drag (Escape puts a held tab back) or
                   Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997), Ctrl/Cmd+T (or N),
-                  W and 1-9; each tab keeps its own right panel; tabs that don't fit fold into an N
-                  more button (#2780); a tab can also be a Browser or a Terminal (#2978 #2988
-                  #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat tab at once, a Browser or
-                  Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
-                  Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
-                  a Browser tab is named by its page, a Terminal tab keeps its shell while another
-                  tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from inside a
-                  Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings › Keyboard
-                  shortcuts says "not in a Terminal" beside those; from inside a Browser page the
-                  tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T, Ctrl+N,
-                  Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the same
-                  list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while the
-                  page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both come
-                  back after a restart in their order, a Browser tab on its address (one whose page
-                  flooded its console and was slowed down or ended shows that address over its start
-                  page and loads it only on Enter or Reload, and says why it waits); a chat tab
-                  further back than the one just left gives its rows back after a second and draws
-                  only what is on the screen when it comes back, at the same place; the window's top
-                  row is 44 px high (was 40), the tabs and the sidebar's and window's buttons 8 px
-                  under its upper edge (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
-                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each
-                  New chat tab keeps its own unsent text, also over a restart; the tab of a chat
-                  read from another app shows its title at once and comes back after a restart</span
+                  W and 1-9; the last tab cannot be closed; each tab keeps its own right panel; tabs
+                  that don't fit fold into an N more button (#2780); a tab can also be a Browser or
+                  a Terminal (#2978 #2988 #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat
+                  tab at once, a Browser or Terminal tab opens from the palette (New Browser tab,
+                  New Terminal tab), the Browser pane's Open in a tab moves its page up, and a
+                  link's menu has Open in Tab; a Browser tab is named by its page, a Terminal tab
+                  keeps its shell while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9
+                  switch tabs from inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and
+                  Settings › Keyboard shortcuts says "not in a Terminal" beside those; from inside a
+                  Browser page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9,
+                  Ctrl+T, Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read
+                  from the same list (<code>appKeys.ts</code>, its rows marked
+                  <code>fromPages</code>), while the page keeps every other key, Ctrl+K, Ctrl+B and
+                  Ctrl+J among them), and both come back after a restart in their order, a Browser
+                  tab on its address (one whose page flooded its console and was slowed down or
+                  ended shows that address over its start page and loads it only on Enter or Reload,
+                  and says why it waits); a chat tab further back than the one just left gives its
+                  rows back after a second and draws only what is on the screen when it comes back,
+                  at the same place; the window's top row is 44 px high (was 40), the tabs and the
+                  sidebar's and window's buttons 8 px under its upper edge
+                  (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>, <code>tabs.ts</code>,
+                  <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>); each New chat tab keeps
+                  its own unsent text, also over a restart; the tab of a chat read from another app
+                  shows its title at once and comes back after a restart</span
                 ></span
               ></label
             >

@@ -157,6 +157,9 @@ vi.mock('./store.js', () => ({
     thread(id: string) {
       return state.threads.get(id)
     }
+    lastTurnBoundary() {
+      return undefined
+    }
     markThreadThisRun(id: string, flag: ThreadRunFlag) {
       if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
     }
@@ -385,6 +388,9 @@ vi.mock('./orchestrator.js', () => ({
       state.invalidated.push(threadId)
     }
     async submitTurn(...args: unknown[]) {
+      const readHistory = args[7]
+      if (typeof readHistory === 'function')
+        await this.trackSubmission(String(args[0]), async () => readHistory())
       // The sixth argument says who sent it, for computer use.
       state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
       return { queued: false, turnId: 'turn' }
@@ -2814,17 +2820,24 @@ describe('phone links', () => {
     // The welcome frame follows the handshake reply at once, so one listener reads both.
     const handshake = new Promise<{ payload: Buffer; session: NoiseSession }>((resolve) => {
       let session: NoiseSession | undefined
+      let accepted = false
       socket.on('message', (data: Buffer) => {
-        if (session) {
-          frames.push(JSON.parse(session.receive.decrypt(data).toString()))
+        if (!session) {
+          const read = initiator.readMessage2(data)
+          expect(read.payload.length).toBe(0)
+          session = read.session
+          socket.send(session.send.encrypt(Buffer.from(JSON.stringify(hello))))
           return
         }
-        const read = initiator.readMessage2(data)
-        session = read.session
-        resolve(read)
+        const payload = session.receive.decrypt(data)
+        if (accepted) frames.push(JSON.parse(payload.toString()))
+        else {
+          accepted = true
+          resolve({ payload, session })
+        }
       })
     })
-    socket.send(initiator.writeMessage1(Buffer.from(JSON.stringify(hello))))
+    socket.send(initiator.writeMessage1(Buffer.alloc(0)))
     const { payload, session } = await handshake
     return { answer: JSON.parse(payload.toString()), socket, session, frames }
   }

@@ -29,7 +29,7 @@ describe('the sidebar rows', () => {
 
   it('come in the order of use: the frequent ones first', () => {
     act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
-    expect(labels(page)).toEqual(['New chat', 'Needs you', 'Pull requests', 'New project'])
+    expect(labels(page)).toEqual(['New chat', 'Waiting', 'Pull requests', 'New project'])
   })
 
   it('keep an order the person dragged into place', () => {
@@ -38,6 +38,6 @@ describe('the sidebar rows', () => {
       JSON.stringify(['new-project', 'new-chat', 'pull-requests', 'waiting']),
     )
     act(() => root.render(<ModuleNav active="new-chat" onSelect={() => {}} />))
-    expect(labels(page)).toEqual(['New project', 'New chat', 'Pull requests', 'Needs you'])
+    expect(labels(page)).toEqual(['New project', 'New chat', 'Pull requests', 'Waiting'])
   })
 })

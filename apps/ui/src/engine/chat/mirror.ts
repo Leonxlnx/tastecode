@@ -39,7 +39,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { dropFiles, filesOf, mergeFiles } from './diff'
+import { dropFiles, filesOf, mergeFiles, parseDiff } from './diff'
 import { Doing, overdueFrom } from './doing'
 import { leadOf } from './lead'
 import { withPaths } from './images'
@@ -58,6 +58,7 @@ import {
   sentWords,
   shown,
   toolRow,
+  toolRows,
   userParts,
   type QuestionRow,
   type ShownPart,
@@ -112,6 +113,25 @@ function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): 
   return call.args ? input === JSON.stringify(call.args) : input.startsWith(call.cut ?? '')
 }
 
+/** Every approval id the app asks with for itself starts with this (app-asks.ts): it outlives
+    the turn and ends only when explicitly resolved. */
+const APP_ASK_PREFIX = 'app-ask-'
+const isAppAsk = (id: string) => id.startsWith(APP_ASK_PREFIX)
+
+/** The approval request id behind an asking tool row, so Waiting pairs each row with its own card. */
+const askRowIds = new WeakMap<ChatItem, string>()
+const markAskRow = (row: ChatItem, id: string) => {
+  askRowIds.set(row, id)
+}
+export const askIdOf = (item: ChatItem): string | undefined => askRowIds.get(item)
+
+const matchesApprovalKind = (request: ApprovalRequest, item: Item): boolean =>
+  request.kind === 'command'
+    ? item.type === 'command'
+    : request.kind === 'file_change'
+      ? item.type === 'file_change'
+      : item.type === 'tool_call' || item.type === 'command' || item.type === 'file_change'
+
 /** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
 const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 export type ProviderNotice = NonNullable<Item['notice']>
@@ -123,6 +143,8 @@ export const OUTPUT_MS = 250
 /** One of the server's items, and the row it's drawn as. */
 type Dev = {
   row: string
+  /** All rows this item owns when it spans several (e.g. a multi-file change). */
+  rows?: string[] | undefined
   /** As last heard; a tool's text grows here as its output streams, a think's as it thinks. */
   item: Item
   /** When this window first heard of it. */
@@ -388,12 +410,16 @@ export class ChatMirror {
     if (page && (!dev.page || new URL(page).host !== new URL(dev.page).host)) dev.page = page
   }
 
-  /** A step's row. A command's has the page it serves, also when what said so is gone from the
-      end of its output that is kept. */
-  private stepRow(dev: Dev): ToolRow {
-    const row = toolRow(dev.row, dev.item, this.cwd)
-    dev.page ??= row.page
-    return dev.page && row.state !== 'failed' ? { ...row, page: dev.page } : row
+  /** A step's rows (one per file for a multi-file change). A command's has the page it serves,
+      also when what said so is gone from the end of its output that is kept. */
+  private stepRows(dev: Dev): ToolRow[] {
+    const rows = toolRows(dev.row, dev.item, this.cwd)
+    const first = rows[0]
+    if (first) {
+      dev.page ??= first.page
+      if (dev.page && first.state !== 'failed') rows[0] = { ...first, page: dev.page }
+    }
+    return rows
   }
 
   /** Whether an event at this place in the log is new, noting the place. */
@@ -522,7 +548,14 @@ export class ChatMirror {
       so a chat sent whole again redraws only the rows that did. */
   private handed(item: ChatItem): ChatItem {
     let out = this.given.get(item.id)
-    if (!out) this.given.set(item.id, (out = copy(item)))
+    if (!out) {
+      out = copy(item)
+      const askId =
+        askRowIds.get(item) ??
+        (item.kind === 'tool' && item.state === 'asking' ? this.askRows.get(item.id) : undefined)
+      if (askId !== undefined) markAskRow(out, askId)
+      this.given.set(item.id, out)
+    }
     return out
   }
 
@@ -714,25 +747,37 @@ export class ChatMirror {
     const dev: Dev = { row, item: kept, seen: was?.seen ?? this.now() }
     if (was?.counted) dev.counted = true
     if (was?.page) dev.page = was.page
+    // One pass for both: an edit's diff is read once (mergeFiles copies what it keeps).
+    const madeRows = this.stepRows(dev)
+    const nextIds = new Set(madeRows.map((one) => one.id))
+    for (const oldId of was?.rows ?? []) {
+      if (oldId === row || nextIds.has(oldId)) continue
+      if (this.drop(oldId) && !this.quiet) this.resetOwed = true
+      this.steps.delete(oldId)
+    }
+    dev.rows = madeRows.length > 1 ? madeRows.map((one) => one.id) : undefined
     this.devs.set(item.id, dev)
-    this.steps.set(row, item.id)
+    for (const one of madeRows) this.steps.set(one.id, item.id)
     this.dirty.delete(item.id)
     if (kept.status === 'started') this.open.set(row, item.id)
     else this.open.delete(row)
     const turn = this.turn?.id === item.turnId ? this.turn : undefined
     if (turn) {
       if (kept.status !== 'failed') delete turn.lastFailed
-      else if (!turn.lastFailed?.includes(row)) (turn.lastFailed ??= []).push(row)
+      else
+        for (const one of madeRows)
+          if (!turn.lastFailed?.includes(one.id)) (turn.lastFailed ??= []).push(one.id)
     }
-    // One row for both: an edit's diff is read once (mergeFiles copies what it keeps).
-    const made = this.stepRow(dev)
     if (kept.type === 'file_change' && kept.status === 'completed' && !dev.counted) {
       dev.counted = true
-      if (made.file && this.turn) this.turn.files = mergeFiles(this.turn.files, [made.file])
+      const files = madeRows.flatMap((one) => (one.file ? [one.file] : []))
+      if (files.length > 0 && this.turn) this.turn.files = mergeFiles(this.turn.files, files)
     }
-    const shown = this.asking(made)
-    this.put(shown)
-    this.doingNow(shown, kept.timeoutMs)
+    const primary = this.asking(madeRows[0]!)
+    this.put(primary)
+    for (const extra of madeRows.slice(1))
+      this.put(primary.state === 'denied' ? { ...extra, state: 'denied' } : extra)
+    this.doingNow(primary, kept.timeoutMs)
   }
 
   /** What the line of the turn under way names (doing.ts). Told only when a step starts or
@@ -778,7 +823,16 @@ export class ChatMirror {
     if (ask.state === 'open') {
       const { request } = ask
       const all = this.wants(request, row)
-      return turnWide({ ...row, ...all, state: 'asking', always: ALWAYS }, request)
+      const outsideDetail =
+        row.tool === 'edit' && row.file?.path && OUTSIDE.test(row.file.path)
+          ? { detail: row.file.path }
+          : {}
+      const shownRow = turnWide(
+        { ...row, ...outsideDetail, ...all, state: 'asking', always: ALWAYS },
+        request,
+      )
+      markAskRow(shownRow, request.id)
+      return shownRow
     }
     if (ask.state === 'denied') return { ...row, state: 'denied' }
     return row
@@ -786,8 +840,25 @@ export class ChatMirror {
 
   /** What an ask about a tool call wants to be allowed, as far as its row doesn't say it: the
       call's input, from the ask or, where that came without it or cut, from the call's own
-      step. With neither whole, the ask's text as it came, and that there is more. */
+      step. With neither whole, the ask's text as it came, and that there is more. For a
+      multi-file edit, lists every affected file so the approval card names them all. */
   private wants(request: ApprovalRequest, row: ToolRow): { full?: string } {
+    if (request.kind === 'file_change') {
+      const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
+      if (step?.type === 'file_change' && step.text) {
+        const seen = new Set<string>()
+        const paths: string[] = []
+        for (const file of parseDiff(step.text, false)) {
+          const path = shown(file.path, this.cwd)
+          const key = path.replace(/\\/g, '/').toLowerCase()
+          if (!path || seen.has(key)) continue
+          seen.add(key)
+          paths.push(path)
+        }
+        if (paths.length > 1) return { full: paths.join('\n') }
+      }
+      return {}
+    }
     const call = askedCall(request)
     if (!call) return {}
     const step = this.devs.get(this.steps.get(row.id) ?? '')?.item
@@ -816,11 +887,14 @@ export class ChatMirror {
         this.aboutNow(dev.row, shown.live === true, dev.item.text)
       } else if (dev) {
         if (soon && dev.told !== undefined && now - dev.told < OUTPUT_MS) continue
-        const row = this.asking(this.stepRow(dev))
+        const madeRows = this.stepRows(dev)
+        const row = this.asking(madeRows[0]!)
         // A command keeps its end, which goes on changing; anything else keeps its start.
         if (row.cut && dev.item.type === 'command') dev.told = now
         else if (row.cut) dev.full = true
         this.put(row)
+        for (const extra of madeRows.slice(1))
+          this.put(row.state === 'denied' ? { ...extra, state: 'denied' } : extra)
       }
       this.dirty.delete(id)
     }
@@ -914,17 +988,20 @@ export class ChatMirror {
 
   /** What a turn left open is closed: nothing is written, thought or run any more. */
   private closeOpen(state: TurnRow['state']): void {
-    for (const [row] of this.open) {
-      const item = this.rowAt(row)
-      if (!item) continue
-      if (item.kind === 'text' || item.kind === 'thinking') {
-        const { live: _live, ...rest } = item
-        this.put(rest)
-      } else if (item.kind === 'tool' && item.state === 'running') {
-        // A helper whose call was still open doesn't run on either.
-        const how = state === 'stopped' ? 'stopped' : 'failed'
-        const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
-        this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
+    for (const [row, itemId] of this.open) {
+      const targets = (itemId !== undefined ? this.devs.get(itemId)?.rows : undefined) ?? [row]
+      for (const target of targets) {
+        const item = this.rowAt(target)
+        if (!item) continue
+        if (item.kind === 'text' || item.kind === 'thinking') {
+          const { live: _live, ...rest } = item
+          this.put(rest)
+        } else if (item.kind === 'tool' && item.state === 'running') {
+          // A helper whose call was still open doesn't run on either.
+          const how = state === 'stopped' ? 'stopped' : 'failed'
+          const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
+          this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
+        }
       }
     }
     this.open.clear()
@@ -933,19 +1010,30 @@ export class ChatMirror {
   /**
    * The asks are over with their turn: one nobody answered can't be answered now (the host
    * marks it denied too); one that was allowed, and whose step never showed as an item of its
-   * own, went the way the turn did.
+   * own, went the way the turn did. App asks (`app-ask-`) intentionally outlive their turn and
+   * stay open until explicitly resolved.
    */
   private closeAsks(well: boolean, stopped = false): void {
-    for (const ask of this.asks.values()) {
+    for (const [id, ask] of [...this.asks]) {
+      if (isAppAsk(id) && ask.state === 'open') continue
       const item = ask.row ? this.rowAt(ask.row) : undefined
-      if (item?.kind !== 'tool') continue
-      const { always: _always, ...rest } = item
-      if (item.state === 'asking') this.put({ ...rest, state: 'denied' })
-      else if (ask.own && item.state === 'running')
-        this.put({ ...rest, state: well || stopped ? 'done' : 'failed' })
+      if (item?.kind === 'tool') {
+        const { always: _always, ...rest } = item
+        if (item.state === 'asking') {
+          this.put({ ...rest, state: 'denied' })
+          const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
+          for (const extraId of step?.rows ?? []) {
+            if (extraId === item.id) continue
+            const extra = this.rowAt(extraId)
+            if (extra?.kind === 'tool' && extra.state === 'running')
+              this.put({ ...extra, state: 'denied' })
+          }
+        } else if (ask.own && item.state === 'running')
+          this.put({ ...rest, state: well || stopped ? 'done' : 'failed' })
+      }
+      this.asks.delete(id)
+      if (ask.row !== undefined && this.askRows.get(ask.row) === id) this.askRows.delete(ask.row)
     }
-    this.asks.clear()
-    this.askRows.clear()
   }
 
   /**
@@ -977,10 +1065,12 @@ export class ChatMirror {
     const rows = new Map<string, string[]>()
     for (const dev of this.devs.values()) {
       if (dev.item.turnId !== turnId || dev.item.type !== 'file_change') continue
-      const row = this.rowAt(dev.row)
-      if (row?.kind !== 'tool' || !row.file) continue
-      const at = files.find((file) => samePath(file.path, row.file!.path))
-      if (at) rows.set(at.path, [...(rows.get(at.path) ?? []), dev.row])
+      for (const rowId of dev.rows ?? [dev.row]) {
+        const row = this.rowAt(rowId)
+        if (row?.kind !== 'tool' || !row.file) continue
+        const at = files.find((file) => samePath(file.path, row.file!.path))
+        if (at) rows.set(at.path, [...(rows.get(at.path) ?? []), rowId])
+      }
     }
     for (const [path, ids] of rows) {
       const file = files.find((one) => one.path === path)
@@ -1058,8 +1148,14 @@ export class ChatMirror {
 
   /* ---------- Asks ---------- */
 
-  /** The running step an ask is about, if it shows as an item already. */
+  /** The running step an ask is about, if it shows as an item already. Matches by item ID first
+      (Codex approvals carry the item's id without a file path), then by command/path/call. */
   private stepOf(request: ApprovalRequest): string | undefined {
+    for (const [row, id] of this.open) {
+      if (id !== request.id || this.askRows.has(row)) continue
+      const item = this.devs.get(id)?.item
+      if (item && matchesApprovalKind(request, item)) return row
+    }
     const call = askedCall(request)
     for (const [row, id] of this.open) {
       const item = id === undefined ? undefined : this.devs.get(id)?.item
@@ -1073,10 +1169,22 @@ export class ChatMirror {
     return undefined
   }
 
-  /** An ask's own row that a step now starting is about: the step takes the row over. */
+  /** An ask's own row that a step now starting is about: the step takes the row over. Matches by
+      item ID first, then by command/path/call. */
   private rowOfAsk(item: Item): string | undefined {
     if (item.type !== 'command' && item.type !== 'file_change' && item.type !== 'tool_call')
       return undefined
+    const byId = this.asks.get(item.id)
+    if (
+      byId &&
+      byId.own &&
+      byId.row &&
+      byId.state !== 'denied' &&
+      matchesApprovalKind(byId.request, item)
+    ) {
+      byId.own = false
+      return byId.row
+    }
     for (const ask of this.asks.values()) {
       if (!ask.own || !ask.row || ask.state === 'denied') continue
       const { request } = ask
@@ -1158,7 +1266,17 @@ export class ChatMirror {
   }
 
   private asked(request: ApprovalRequest): void {
-    if (this.asks.has(request.id)) return
+    const existing = this.asks.get(request.id)
+    if (existing) {
+      // Ignore duplicates only while the same question is still open; a retried command
+      // reusing its itemId after an answer is a new question.
+      if (existing.state === 'open') return
+      this.asks.delete(request.id)
+    }
+    // Drop any prior row binding left behind by an earlier answered/replayed ask with this id.
+    for (const [askRow, askId] of [...this.askRows]) {
+      if (askId === request.id) this.askRows.delete(askRow)
+    }
     // In a log the ask is only noted: most were answered long ago, and how isn't recorded.
     // Those still open when the log ends get their rows then (showOpenAsks).
     if (this.quiet) {
@@ -1171,14 +1289,21 @@ export class ChatMirror {
   private showAsk(request: ApprovalRequest): void {
     const step = this.stepOf(request)
     const row = step ?? `ask:${request.id}`
+    const existingAt = step === undefined ? this.at.get(row) : undefined
+    const behindTurn =
+      existingAt !== undefined &&
+      this.items.slice(existingAt + 1).some((one) => one.kind === 'turn')
     this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
     this.askRows.set(row, request.id)
     const item = step === undefined ? undefined : this.rowAt(step)
     this.put(this.asking(item?.kind === 'tool' ? item : this.ownRow(row, request)))
+    // A standalone ask re-announced after its turn ended (e.g. a background sub-agent) moves to
+    // the chat's end so live matches replay and the card stays in sight after the turn's answer.
+    if (behindTurn) this.toEnd(row)
   }
 
   private showOpenAsks(): void {
-    for (const [id, ask] of this.asks) {
+    for (const [id, ask] of [...this.asks]) {
       if (ask.row || ask.state !== 'open') continue
       this.asks.delete(id)
       this.showAsk(ask.request)
@@ -1192,24 +1317,34 @@ export class ChatMirror {
     const item = ask.row ? this.rowAt(ask.row) : undefined
     if (item?.kind !== 'tool') return
     const { always: _always, ...rest } = item
+    const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
     if (!allow) {
       this.doing.ended(item.id)
       this.tellDoing()
-      return this.put({ ...rest, state: 'denied' })
+      this.put({ ...rest, state: 'denied' })
+      for (const extraId of step?.rows ?? []) {
+        if (extraId === item.id) continue
+        const extra = this.rowAt(extraId)
+        if (extra?.kind === 'tool') this.put({ ...extra, state: 'denied' })
+      }
+      return
     }
     // More access was all it asked for: it has it, and nothing runs by that.
     if (ask.own && ask.request.kind === 'permissions' && !askedCall(ask.request)) {
       this.put({ ...rest, state: 'done' })
       return
     }
-    const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
     // It runs from then on: the time it waited for the answer is none of its own.
-    if (step) step.item = { ...step.item, createdAt: at }
-    const running: ToolRow = step
-      ? toolRow(item.id, step.item, this.cwd)
-      : { ...rest, state: 'running', at }
+    if (step) {
+      step.item = { ...step.item, createdAt: at }
+      const madeRows = this.stepRows(step)
+      for (const one of madeRows) this.put(one)
+      this.doingNow(madeRows[0]!, step.item.timeoutMs)
+      return
+    }
+    const running: ToolRow = { ...rest, state: 'running', at }
     this.put(running)
-    this.doingNow(running, step?.item.timeoutMs)
+    this.doingNow(running)
   }
 
   /** `at`: when, where the server says it. `by`: the mode that allowed it (`null`: one the
@@ -1517,8 +1652,34 @@ export class ChatMirror {
   whole(id: string, item: Item): void {
     const row = this.rowAt(id)
     if (row?.kind !== 'tool' || !row.more) return
+    const itemId = this.steps.get(id) ?? id
+    const dev = this.devs.get(itemId)
+    const baseRow = dev?.row ?? id
+    const rebuilt = toolRows(baseRow, item, this.cwd)
+    if (rebuilt.length > 1) {
+      for (const next of rebuilt) {
+        const existing = this.rowAt(next.id)
+        if (existing?.kind !== 'tool') continue
+        const {
+          more: _more,
+          output: _output,
+          cut: _cut,
+          hunks: _hunks,
+          full: _full,
+          ...rest
+        } = existing
+        this.put({
+          ...rest,
+          ...(next.full === undefined ? {} : { full: next.full }),
+          ...(next.output === undefined ? {} : { output: next.output }),
+          ...(next.cut === undefined ? {} : { cut: next.cut }),
+          ...(next.hunks === undefined ? {} : { hunks: next.hunks }),
+        })
+      }
+      return
+    }
     const { more: _more, output: _output, cut: _cut, hunks: _hunks, full: _full, ...rest } = row
-    const { output, cut, hunks, full } = toolRow(id, item, this.cwd)
+    const { output, cut, hunks, full } = rebuilt[0] ?? toolRow(id, item, this.cwd)
     this.put({
       ...rest,
       ...(full === undefined ? {} : { full }),
@@ -1612,6 +1773,11 @@ export class ChatMirror {
       if (item?.kind !== 'tool') return
       const asking = this.asking(item)
       this.put(asking)
+      const step = ask.own ? undefined : this.devs.get(this.steps.get(item.id) ?? '')
+      if (step?.rows && step.rows.length > 1) {
+        const rebuilt = this.stepRows(step)
+        for (const extra of rebuilt.slice(1)) this.put(extra)
+      }
       this.doingNow(asking)
       return
     }

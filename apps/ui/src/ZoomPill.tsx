@@ -53,6 +53,7 @@ export function ZoomPill() {
   return (
     <div
       className="yl-dd yl-zoom"
+      data-no-escape=""
       role="group"
       aria-label="Zoom"
       data-closing={closing || undefined}

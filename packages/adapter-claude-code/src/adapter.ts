@@ -6,6 +6,7 @@ import type {
   ModelInfo,
   Options as ClaudeQueryOptions,
   PermissionResult,
+  PermissionUpdate,
   SDKMessage,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
@@ -31,7 +32,7 @@ import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
 import { readableApiError, signedOutError } from './api-error.js'
-import { withAttachedFilePaths } from './attached-files.js'
+import { withAttachedFilePaths } from '@harness/proc/attached-files'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import { mapClaudeCommands, mapClaudeMcpServers } from './inventory.js'
@@ -89,6 +90,10 @@ export { CLAUDE_CAPABILITIES } from './capabilities.js'
 const SUPPORTED = '2.1'
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit'])
+const BROAD_RULE_TOOLS = new Set([...SHELL_TOOLS, ...EDIT_TOOLS, 'WebFetch'])
+const WILDCARD_ONLY_RULE = /^\*+(?::\*+)*$/
+/** The error code the server reads on a resume whose saved session the provider cannot find. */
+const PROVIDER_SESSION_MISSING = 'provider_session_missing'
 /**
  * Captured from claude 2.1.296, which advertises `msg_lifecycle_v1` on system/init. The SDK's
  * message union does not declare it: each uuid-stamped prompt is reported queued, started and
@@ -594,6 +599,66 @@ export function claudeEffortOptions(
   }
 }
 
+export type ClaudeLiveFlagSettings = {
+  effortLevel?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
+  ultracode?: boolean
+}
+
+/**
+ * The flag-settings patch to move a live Claude query from `previous` to `next` effort/tier
+ * without restarting its process. Per SDK `applyFlagSettings`, `effortLevel: null` resets to
+ * the model's default effort, `ultracode: true|false` toggles Ultracode alone, and changing
+ * `effortLevel` without `ultracode` turns Ultracode off so both keys travel when Ultracode
+ * stays on. Returns `undefined` when the effective settings are unchanged.
+ */
+export function claudeLiveEffortSettings(
+  previous: Pick<ClaudeStartOptions, 'effort' | 'serviceTier'>,
+  next: Pick<ClaudeStartOptions, 'effort' | 'serviceTier'>,
+): ClaudeLiveFlagSettings | undefined {
+  const before = claudeEffortOptions(previous.effort, previous.serviceTier)
+  const after = claudeEffortOptions(next.effort, next.serviceTier)
+  const beforeUltracode = before.settings !== undefined
+  const afterUltracode = after.settings !== undefined
+  const effortChanged = before.effort !== after.effort
+  const ultracodeChanged = beforeUltracode !== afterUltracode
+  if (!effortChanged && !ultracodeChanged) return undefined
+  return {
+    ...(effortChanged ? { effortLevel: after.effort ?? null } : {}),
+    ...(ultracodeChanged || (effortChanged && afterUltracode) ? { ultracode: afterUltracode } : {}),
+  }
+}
+
+/**
+ * Keeps only allow-rules scoped to `toolName` and rewrites every destination to `'session'`.
+ * Drops mode promotions (`setMode`), directory grants (`addDirectories`/`removeDirectories`),
+ * rule replacements/removals, cross-tool rules, and unscoped or wildcard-only rules for broad
+ * tools so "Always this session" never escalates access or persists to project settings.
+ */
+export function sessionPermissionUpdates(
+  toolName: string,
+  suggestions: readonly PermissionUpdate[],
+): PermissionUpdate[] {
+  const scoped: PermissionUpdate[] = []
+  for (const update of suggestions) {
+    if (update.type !== 'addRules' || update.behavior !== 'allow') continue
+    const rules = update.rules.filter((rule) => {
+      if (rule.toolName !== toolName) return false
+      const content = rule.ruleContent?.trim()
+      if (content !== undefined && (!content || WILDCARD_ONLY_RULE.test(content))) return false
+      if (BROAD_RULE_TOOLS.has(toolName) && !content) return false
+      return true
+    })
+    if (rules.length === 0) continue
+    scoped.push({
+      type: 'addRules',
+      rules,
+      behavior: 'allow',
+      destination: 'session',
+    })
+  }
+  return scoped
+}
+
 /**
  * Claude Code offers Ultracode only while dynamic workflows are enabled and the
  * model supports xhigh effort. Discovery learns the first half from the
@@ -746,9 +811,14 @@ function applyClaudeTurnOptions(
 
 /** claude 2.1.296 fails `--resume` of an id it has no transcript for with this result. */
 function isMissingClaudeConversation(error: unknown): boolean {
-  return /No conversation found with session ID/i.test(
-    error instanceof Error ? error.message : String(error),
-  )
+  const message = error instanceof Error ? error.message : String(error)
+  if (/No conversation found with session ID/i.test(message)) return true
+  if (typeof error === 'object' && error !== null && 'startExitDetail' in error) {
+    const detail = (error as { startExitDetail?: unknown }).startExitDetail
+    if (typeof detail === 'string' && /No conversation found with session ID/i.test(detail))
+      return true
+  }
+  return false
 }
 
 /**
@@ -797,9 +867,9 @@ export async function claudeUserMessage(
   )
   const prompt = withAttachedFilePaths(text, files)
 
-  const content: Exclude<SDKUserMessage['message']['content'], string> = [
-    { type: 'text', text: prompt },
-  ]
+  // Claude Code only recognizes slash commands and skills when the last content block is text;
+  // images go first in attachment order, followed by the text block.
+  const content: Exclude<SDKUserMessage['message']['content'], string> = []
   for (const file of attachments) {
     const mediaType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
     if (mediaType)
@@ -808,6 +878,7 @@ export async function claudeUserMessage(
         source: { type: 'base64', media_type: mediaType, data: await readFile(file, 'base64') },
       })
   }
+  content.push({ type: 'text', text: prompt })
   return {
     type: 'user',
     message: { role: 'user', content },
@@ -854,6 +925,7 @@ class PromptQueue implements AsyncIterable<SDKUserMessage> {
 type PendingApproval = {
   /** `mode`: the access mode that answered it rather than the person. */
   finish(result: PermissionResult, mode?: ApprovalMode): void
+  toolName: string
   input: ToolInput
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
@@ -920,6 +992,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #starting: Promise<void> | undefined
   readonly #processes = new Set<ReturnType<ClaudeSpawn>>()
   #activeTurnId: string | undefined
+  #lastPromptTurnId: string | undefined
   /** The latest turn, running or not: a question asked between turns belongs to it. */
   #lastTurnId: string | undefined
   /** The turn showed an answer or a line of Claude Code's own, so its result says nothing new. */
@@ -936,6 +1009,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * it ended on that error or went on from it.
    */
   #heldApiError: DomainEvent[] | undefined
+  #heldApiErrorKind: string | undefined
   /**
    * Steers sent during the current turn, by uuid, and whether the CLI reported that their run
    * started, so a stop receipt or a result can tell which of them still run.
@@ -1005,6 +1079,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #stoppableTasks: BackgroundRow[] = []
   /** The live background helpers and workflows. */
   #backgroundAgents: BackgroundRow[] = []
+  /**
+   * A background helper finished outside an active turn and Claude's follow-up turn has not
+   * emitted its opening frame yet. Bounded by a timer so a silent finish never stalls callers.
+   */
+  #pendingAgentFollowUp = false
+  #pendingAgentFollowUpTimer: ReturnType<typeof setTimeout> | undefined
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -1165,8 +1245,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#assertThread(threadId)
     if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
       throw new Error('Claude prompt preparation was interrupted')
+    // An unsolicited reply may have arrived while reading the attachments.
+    if (this.#activeTurnId) throw new Error('Claude already has a running turn')
     queue.push(message)
-    const turnId = this.#startTurn()
+    const turnId = this.#startTurn(true)
     if (message.uuid) this.#waitingPrompt = { uuid: message.uuid, queued: false }
     return turnId
   }
@@ -1177,8 +1259,37 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     const previous = this.#options
     const next = applyClaudeTurnOptions(previous, options)
-    if (previous.effort !== next.effort || previous.serviceTier !== next.serviceTier) {
-      await this.#restartSession(next)
+    const flagSettings = claudeLiveEffortSettings(previous, next)
+    if (flagSettings) {
+      const query = this.#requireQuery()
+      if (typeof query.applyFlagSettings === 'function') {
+        if (previous.model !== next.model) {
+          await query.setModel(next.model)
+          if (query !== this.#query)
+            throw new Error('Claude session changed during model selection')
+          this.#options = { ...this.#options, model: next.model }
+        }
+        let applied = false
+        try {
+          await query.applyFlagSettings(flagSettings)
+          applied = true
+        } catch (error) {
+          if (query !== this.#query || this.#disposed)
+            throw new Error('Claude session changed during effort selection')
+          this.#log(
+            `Claude live effort update failed: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+        if (applied) {
+          if (query !== this.#query)
+            throw new Error('Claude session changed during effort selection')
+          if (flagSettings.ultracode === true) this.#confirmUltracode(query)
+        } else {
+          await this.#restartSession(next)
+        }
+      } else {
+        await this.#restartSession(next)
+      }
     } else if (previous.model !== next.model) {
       const query = this.#requireQuery()
       await query.setModel(next.model)
@@ -1199,8 +1310,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
   }
 
-  #startTurn(): string {
+  /** Called as a turn starts, before the send promise settles. */
+  isPromptTurn(id: string): boolean {
+    return this.#lastPromptTurnId === id
+  }
+
+  #startTurn(prompted = false): string {
+    this.#clearPendingAgentFollowUp()
     const turnId = `${this.#threadId}-turn-${crypto.randomUUID()}`
+    if (prompted) this.#lastPromptTurnId = turnId
     this.#activeTurnId = turnId
     this.#steerPreparation = Promise.resolve()
     this.#lastTurnId = turnId
@@ -1511,25 +1629,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   respondToApproval(approvalId: string, decision: ApprovalDecision): void {
     const pending = this.#pendingApprovals.get(approvalId)
     if (!pending) return
-    const common = {
-      toolUseID: pending.toolUseId,
-      decisionClassification:
-        decision === 'approve-session'
-          ? ('user_permanent' as const)
-          : decision === 'approve'
-            ? ('user_temporary' as const)
-            : ('user_reject' as const),
-    }
     if (decision === 'approve' || decision === 'approve-session') {
+      const updatedPermissions =
+        decision === 'approve-session'
+          ? sessionPermissionUpdates(pending.toolName, pending.suggestions)
+          : []
       pending.finish({
         behavior: 'allow',
         updatedInput: pending.input,
-        ...(decision === 'approve-session' && pending.suggestions.length > 0
-          ? {
-              updatedPermissions: pending.suggestions,
-            }
-          : {}),
-        ...common,
+        ...(updatedPermissions.length > 0 ? { updatedPermissions } : {}),
+        toolUseID: pending.toolUseId,
+        decisionClassification:
+          updatedPermissions.length > 0 ? ('user_permanent' as const) : ('user_temporary' as const),
       })
       return
     }
@@ -1538,7 +1649,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       message:
         decision === 'abort' ? 'User cancelled tool execution.' : 'User declined tool execution.',
       ...(decision === 'abort' ? { interrupt: true } : {}),
-      ...common,
+      toolUseID: pending.toolUseId,
+      decisionClassification: 'user_reject' as const,
     })
     if (decision === 'abort') {
       void this.interrupt().catch((error: unknown) => {
@@ -1748,10 +1860,37 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     return this.#backgroundAgents
   }
 
+  /** A background helper finished outside an active turn and its follow-up turn has not started yet. */
+  hasPendingBackgroundAgentReport(): boolean {
+    return this.#pendingAgentFollowUp
+  }
+
+  #markPendingAgentFollowUp(): void {
+    if (this.#disposed || this.#activeTurnId) return
+    this.#pendingAgentFollowUp = true
+    clearTimeout(this.#pendingAgentFollowUpTimer)
+    this.#pendingAgentFollowUpTimer = setTimeout(() => {
+      this.#pendingAgentFollowUpTimer = undefined
+      this.#pendingAgentFollowUp = false
+    }, 30_000)
+    this.#pendingAgentFollowUpTimer.unref?.()
+  }
+
+  #clearPendingAgentFollowUp(): void {
+    this.#pendingAgentFollowUp = false
+    clearTimeout(this.#pendingAgentFollowUpTimer)
+    this.#pendingAgentFollowUpTimer = undefined
+  }
+
   #setBackgroundLists(tasks: BackgroundRow[], agents: BackgroundRow[]): void {
     if (sameRows(tasks, this.#stoppableTasks) && sameRows(agents, this.#backgroundAgents)) return
+    const nextIds = new Set(agents.map((row) => row.id))
+    const helperFinished = this.#backgroundAgents.some((row) => !nextIds.has(row.id))
     this.#stoppableTasks = tasks
     this.#backgroundAgents = agents
+    if (helperFinished && !this.#activeTurnId && !this.#disposed) {
+      this.#markPendingAgentFollowUp()
+    }
     this.emit('backgroundTasksChanged')
   }
 
@@ -1759,6 +1898,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #endBackgroundWork(): void {
     const lost = this.#backgroundTasks.filter((label) => label !== undefined)
     this.#setBackgroundLists([], [])
+    this.#clearPendingAgentFollowUp()
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
       this.#wakes.clear()
@@ -1952,27 +2092,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         await this.#startQuery(sessionId)
       })
       .catch(async (error: unknown) => {
-        if (resume !== true || this.#disposed || !isMissingClaudeConversation(error)) throw error
-        // A session whose first prompt never reached the CLI has no transcript,
-        // so --resume can never succeed. Create it under the same id instead.
-        this.#log(`Claude session ${sessionId} has no transcript yet; creating it`)
-        // A new generation keeps the failed query's late end from reporting a disconnect.
-        this.#queryGeneration += 1
-        this.#promptQueue?.close()
-        this.#query?.close()
-        this.#promptQueue = undefined
-        this.#query = undefined
-        this.#resumeOnRestart = false
-        this.#tasks = []
-        this.#pendingTaskTools.clear()
-        await this.#startQuery(undefined)
-      })
-      .catch(async (error: unknown) => {
         const message = this.#redactor.redact(
           error instanceof Error ? error.message : String(error),
         )
+        // Only the server knows whether this chat had completed turns (handover + notice) or
+        // never reached the CLI (silent fresh start). Signal the missing session and let it decide.
+        const missing = resume === true && !this.#disposed && isMissingClaudeConversation(error)
         await this.dispose()
-        throw claudeStartError(message, error)
+        const startError = claudeStartError(message, error)
+        if (missing) throw Object.assign(startError, { code: PROVIDER_SESSION_MISSING })
+        throw startError
       })
     this.#starting = starting
     try {
@@ -2299,6 +2428,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
   async #restartSession(options: ClaudeStartOptions): Promise<void> {
     if (this.#activeTurnId) throw new Error('Claude effort cannot change during a running turn')
+    if (
+      this.hasBackgroundWork() ||
+      this.#subagents.hasRunning() ||
+      this.#pendingAgentFollowUp ||
+      this.#pendingApprovals.size ||
+      this.#pendingUserInputs.size
+    ) {
+      throw new Error(
+        'This version of Claude Code needs a restart to change effort. Keep the current effort or wait for background work to finish.',
+      )
+    }
     const generation = ++this.#queryGeneration
     this.#queryAbort?.abort()
     this.#promptQueue?.close()
@@ -2418,7 +2558,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (message.error)
         for (const block of event.message?.content ?? [])
           if (block.type === 'text' && block.text)
-            this.#turnErrors.push(readableApiError(block.text))
+            this.#turnErrors.push(readableApiError(block.text, message.error))
       // Claude Code puts a request the API refused into a made-up assistant message that
       // names the error (claude 2.1.332: `isApiErrorMessage`, `error`, model `<synthetic>`).
       // Its run then ends on it, and the `success` result says is_error, which the CLI sets
@@ -2427,6 +2567,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // result that says the run succeeded after all. Text that a Stop caused is not held.
       if (message.error && !this.#interruptRequested) {
         this.#heldApiError = [...(this.#heldApiError ?? []), ...events]
+        this.#heldApiErrorKind = message.error
       } else {
         this.#waits.answers()
         this.#settleHeldApiError(false)
@@ -2646,7 +2787,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       return
     }
 
-    if (message.type === 'system' && this.#subagents.onTaskMessage(message)) return
+    if (message.type === 'system' && this.#subagents.onTaskMessage(message)) {
+      if (message.subtype === 'task_notification' && !this.#activeTurnId) {
+        this.#markPendingAgentFollowUp()
+      }
+      return
+    }
 
     if (message.type === 'system') {
       if (message.subtype === 'compact_boundary') {
@@ -2977,20 +3123,24 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    */
   #settleHeldApiError(endedOnIt: boolean): void {
     const held = this.#heldApiError
+    const errorKind = this.#heldApiErrorKind
     if (!held) return
     this.#heldApiError = undefined
+    this.#heldApiErrorKind = undefined
     let signedOut = false
     this.#emitDomainEvents(
       held.map((event) => {
         if (event.type !== 'item.completed' || event.item.type !== 'message') return event
         if (event.item.text) this.#log(`Claude API error: ${event.item.text}`)
-        if (event.item.text && signedOutError(event.item.text)) signedOut = true
+        if (endedOnIt && event.item.text && signedOutError(event.item.text, errorKind)) {
+          signedOut = true
+        }
         return {
           ...event,
           item: {
             ...event.item,
             ...(endedOnIt ? { type: 'error' as const } : {}),
-            ...(event.item.text ? { text: readableApiError(event.item.text) } : {}),
+            ...(event.item.text ? { text: readableApiError(event.item.text, errorKind) } : {}),
           },
         }
       }),
@@ -3070,6 +3220,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         })
       this.#pendingApprovals.set(id, {
         finish,
+        toolName,
         input: parsedInput,
         suggestions: options.suggestions ?? [],
         toolUseId: options.toolUseID,
@@ -3215,6 +3366,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#tellRefusal()
     // The run ended on a held API error and the process went before its result: that error
     // is the turn's one error, as saved history shows it, not the session's end after it.
+    const apiErrorKind = this.#heldApiErrorKind
     const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
     this.#settleHeldApiError(false)
     if (apiError)
@@ -3222,7 +3374,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.emit('event', {
       type: 'thread.error',
       threadId: this.#threadId,
-      message: apiError ? this.#redactor.redact(readableApiError(apiError)) : message,
+      message: apiError ? this.#redactor.redact(readableApiError(apiError, apiErrorKind)) : message,
     })
     this.#completeStreamingItems('failed', this.#interruptRequested ? 'interrupted' : 'failed')
     this.emit('event', {
@@ -3234,7 +3386,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#interruptRequested = false
     this.#settlePending(message)
     this.#clearStreamingState()
-    if (apiError && signedOutError(apiError)) this.emit('signedOut')
+    if (apiError && signedOutError(apiError, apiErrorKind)) this.emit('signedOut')
   }
 
   #clearStreamingState(): void {
@@ -3608,24 +3760,42 @@ function claudeStartError(
   written?: string,
 ): Error {
   const error = new Error(message)
+  const code =
+    typeof cause === 'object' &&
+    cause !== null &&
+    'code' in cause &&
+    typeof (cause as { code?: unknown }).code === 'string'
+      ? (cause as { code: string }).code
+      : undefined
+  const causeDetail =
+    typeof cause === 'object' &&
+    cause !== null &&
+    'startExitDetail' in cause &&
+    typeof (cause as { startExitDetail?: unknown }).startExitDetail === 'string'
+      ? (cause as { startExitDetail: string }).startExitDetail
+      : undefined
   const exit = starting ? CLAUDE_PROCESS_EXIT.exec(message) : null
   if (exit) {
-    const detail = lastLine(exit[2]) ?? written
+    const detail = lastLine(exit[2]) ?? written ?? causeDetail
     return Object.assign(error, {
       startExitCode: Number(exit[1]),
       ...(detail ? { startExitDetail: detail } : {}),
+      ...(code ? { code } : {}),
     })
   }
-  if (typeof cause !== 'object' || cause === null || !('startExitCode' in cause)) return error
-  const { startExitCode, startExitDetail } = cause as {
-    startExitCode?: unknown
-    startExitDetail?: unknown
+  const extra: Record<string, unknown> = {}
+  if (code) extra.code = code
+  if (typeof cause === 'object' && cause !== null && 'startExitCode' in cause) {
+    const { startExitCode, startExitDetail } = cause as {
+      startExitCode?: unknown
+      startExitDetail?: unknown
+    }
+    if (typeof startExitCode === 'number') {
+      extra.startExitCode = startExitCode
+      if (typeof startExitDetail === 'string') extra.startExitDetail = startExitDetail
+    }
   }
-  if (typeof startExitCode !== 'number') return error
-  return Object.assign(error, {
-    startExitCode,
-    ...(typeof startExitDetail === 'string' ? { startExitDetail } : {}),
-  })
+  return Object.keys(extra).length > 0 ? Object.assign(error, extra) : error
 }
 
 /** The line a chat shows when its session started without some of its MCP servers. */

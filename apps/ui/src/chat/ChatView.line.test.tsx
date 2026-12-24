@@ -310,7 +310,7 @@ describe('where the working line stands', () => {
       expect(inSight()).toEqual(had)
       view.reading = true
       await ends('x4')
-      expect(heads()[0]!.textContent).toMatch(/^Worked for 5s · /)
+      expect(heads()[0]!.textContent).toBe('Worked for 5s · Read 4 files')
       expect(inSight()).toEqual([...had, 'x4'])
       await pass(2000)
       expect(inSight()).toEqual([...had, 'x4'])

@@ -703,6 +703,8 @@ export class ProviderControls {
   readonly #accountFallbackMs: number
   /** Keyed by provider and agent; an auth change deletes the provider's entries. */
   readonly #accounts = new Map<string, AccountEntry>()
+  /** Accounts whose runtime refused a turn for expired/revoked credentials, latched until sign-in or a completed turn. */
+  readonly #signInRefused = new Set<string>()
   /** Accounts read in this launch, whose next read never answers from the last launch. */
   readonly #accountsAsked = new Set<string>()
   readonly #projectInventories = new Map<ProviderId, ProjectInventoryCache>()
@@ -1431,8 +1433,17 @@ export class ProviderControls {
     const missingDetails = entry.detailsOmitted === true && intent !== 'background'
     // A refresh or retry reads past recent values; an answer that the account
     // has no plan limits still holds.
+    const hasElapsed =
+      intent !== 'background' &&
+      entry.value?.status === 'ready' &&
+      entry.value.limits.some(
+        (limit) =>
+          limit.resetsAt !== undefined &&
+          limit.resetsAt > entry.readAt &&
+          limit.resetsAt <= startedAt,
+      )
     const forced = (intent === 'refresh' || intent === 'retry') && entry.value?.status === 'ready'
-    if (entry.value && startedAt < entry.freshUntil && !missingDetails && !forced) {
+    if (entry.value && startedAt < entry.freshUntil && !missingDetails && !hasElapsed && !forced) {
       return Promise.resolve(entry.value)
     }
     const capabilities: ProviderControlCapabilities = PROVIDER_CAPABILITIES[provider]
@@ -1638,7 +1649,16 @@ export class ProviderControls {
     const owned = () => this.#accounts.get(key) === entry && newest()
     const reading = read()
       .then(
-        (account) => {
+        (raw) => {
+          // A real sign-out lets the next CLI login through. The refusal only
+          // overrides a stale positive answer for the same identity.
+          if (
+            owned() &&
+            (!raw.signedIn || (entry.value?.email && raw.email && entry.value.email !== raw.email))
+          )
+            this.#signInRefused.delete(key)
+          const account =
+            raw.signedIn && this.#signInRefused.has(key) ? { ...raw, signedIn: false } : raw
           if (owned()) {
             entry.value = account
             entry.at = Date.now()
@@ -1732,13 +1752,36 @@ export class ProviderControls {
    */
   async recheckAccount(provider: ProviderId, agent?: string): Promise<void> {
     if (this.#closed) return
-    const entry = this.#accounts.get(accountKey(provider, agent))
-    if (entry?.reading) return
+    const key = accountKey(provider, agent)
+    const wasRefused = this.#signInRefused.has(key)
+    this.#signInRefused.add(key)
+    const entry = this.#accounts.get(key)
     const before = entry?.value?.signedIn
-    if (entry) entry.at = Number.NEGATIVE_INFINITY
+    if (entry?.reading) {
+      await entry.reading.catch(() => undefined)
+    }
+    const current = this.#accounts.get(key)
+    if (current) current.at = Number.NEGATIVE_INFINITY
     const account = await this.forProvider(provider).account(agent)
-    if (before === true && !account.signedIn && !this.#closed)
-      this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
+    if (
+      (before === true || (before === undefined && !wasRefused)) &&
+      !account.signedIn &&
+      !this.#closed
+    )
+      this.#options.onLogin?.(provider, {
+        loginId: null,
+        success: false,
+        error: this.#signInRefused.has(key) ? 'Sign-in expired. Sign in again.' : null,
+      })
+  }
+
+  /** Clears a latched sign-in refusal once a sign-in or turn succeeds on this account. */
+  clearSignInRefused(provider: ProviderId, agent?: string): void {
+    if (this.#closed) return
+    const key = accountKey(provider, agent)
+    if (!this.#signInRefused.delete(key)) return
+    this.#accounts.delete(key)
+    this.#options.onLogin?.(provider, { loginId: null, success: true, error: null })
   }
 
   #forgetAccounts(provider: ProviderId): void {
@@ -1747,6 +1790,9 @@ export class ProviderControls {
     // Deleting the entry being visited is safe while iterating a Map.
     for (const key of this.#accounts.keys()) {
       if (key === prefix || key.startsWith(`${prefix}\u0000`)) this.#accounts.delete(key)
+    }
+    for (const key of this.#signInRefused) {
+      if (key === prefix || key.startsWith(`${prefix}\u0000`)) this.#signInRefused.delete(key)
     }
   }
 

@@ -60,11 +60,17 @@ export class ThreadSession {
   /** Prompts queued from here whose `thread.sendTurn` has not answered yet. */
   #sending = new Map<string, QueuedTurn>()
   #lastSeq = 0
-  /** Live events that arrive while a full read is in flight. */
+  /** Live events that arrive while a history read or resync is in flight. */
   #buffer: HistoryEntry[] | undefined
   #frame: ReturnType<typeof setTimeout> | undefined
   #subscriptions: Array<() => void> = []
   #loading: Promise<void> | undefined
+  #resyncing: Promise<void> | undefined
+  #resyncAgain = false
+  #resyncFailed = false
+  #reloadOnResync = false
+  #failedAppliedSeq = 0
+  #disposed = false
   #shown = true
   /** The long steps opened here, whole: history sends only a part of them. */
   #whole = new Map<string, Item>()
@@ -107,36 +113,55 @@ export class ThreadSession {
   }
 
   dispose(): void {
+    this.#disposed = true
     clearTimeout(this.#frame)
+    this.#frame = undefined
+    this.#buffer = undefined
     for (const unsubscribe of this.#subscriptions) unsubscribe()
     this.#subscriptions = []
   }
 
   /** Reads the newest turns, replacing whatever is shown. */
   load(): Promise<void> {
-    this.#loading ??= this.#load().finally(() => {
+    if (this.#disposed) return Promise.resolve()
+    this.#loading ??= this.#startLoad().finally(() => {
       this.#loading = undefined
     })
     return this.#loading
   }
 
-  async #load(): Promise<void> {
+  async #startLoad(): Promise<void> {
+    if (this.#resyncing) await this.#resyncing
+    if (this.#disposed) return
+    await this.#load()
+  }
+
+  async #load(): Promise<boolean> {
     this.#buffer = []
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         page: { turnLimit: NEWEST_TURNS },
       })
+      if (this.#disposed) return false
       this.#adopt(result)
+      return true
     } catch (error) {
-      const buffered = this.#buffer
+      if (this.#disposed) return false
+      const buffered = this.#buffer ?? []
       this.#buffer = undefined
       // Keep what is on screen; live events that arrived meanwhile still apply.
-      for (const entry of buffered ?? []) this.#apply(entry.event, entry.seq)
+      if (this.state.get().status === 'ready' && (this.#resyncFailed || this.#reloadOnResync)) {
+        for (const entry of buffered) this.#applyWithoutCursor(entry.event, entry.seq)
+      } else {
+        for (const entry of buffered) this.#apply(entry.event, entry.seq)
+      }
       this.#patch({
         status: this.state.get().status === 'ready' ? 'ready' : 'error',
         error: message(error),
+        ...(buffered.length > 0 ? { view: this.#model.view() } : {}),
       })
+      return false
     }
   }
 
@@ -153,7 +178,21 @@ export class ThreadSession {
     this.#buffer = undefined
     this.#model = model
     this.#lastSeq = lastSeq
-    for (const entry of buffered) this.#apply(entry.event, entry.seq)
+    this.#resyncFailed = false
+    this.#reloadOnResync = false
+    this.#failedAppliedSeq = lastSeq
+    let stillElsewhere = elsewhere
+    for (const entry of buffered) {
+      if (this.#apply(entry.event, entry.seq) && stillElsewhere) {
+        if (
+          entry.event.type === 'turn.started' ||
+          entry.event.type === 'turn.completed' ||
+          entry.event.type === 'thread.error'
+        ) {
+          stillElsewhere = false
+        }
+      }
+    }
     // A prompt sent while this read was in flight stays until the computer confirms it.
     for (const item of local) {
       if (!model.view().items.some((existing) => existing.id === item.id)) {
@@ -161,43 +200,116 @@ export class ThreadSession {
       }
     }
     this.#keepWhole()
+    clearTimeout(this.#frame)
+    this.#frame = undefined
     this.#patch({
       status: 'ready',
       error: undefined,
       view: this.#model.view(),
       approval: result.approval ?? 'ask',
       olderCursor: result.page?.olderCursor ?? undefined,
-      elsewhere,
+      elsewhere: stillElsewhere,
     })
   }
 
   /** Catches up after a reconnect or a missed push, without reloading what is shown. */
-  async resync(): Promise<void> {
-    if (this.state.get().status !== 'ready' || this.#loading) {
-      await this.load()
-      return
+  resync(): Promise<void> {
+    if (this.#disposed) return Promise.resolve()
+    if (this.#resyncing) {
+      this.#resyncAgain = true
+      return this.#resyncing
     }
-    try {
-      const result = await this.connection.request('thread.history', {
-        threadId: this.threadId,
-        afterSeq: this.#lastSeq,
-      })
-      if (result.reset) {
-        await this.load()
+    if (this.state.get().status !== 'ready') {
+      return this.load()
+    }
+    this.#resyncing = this.#resync().finally(() => {
+      this.#resyncing = undefined
+    })
+    return this.#resyncing
+  }
+
+  async #resync(): Promise<void> {
+    if (this.#loading) await this.#loading
+    if (this.#disposed) return
+    while (!this.#disposed) {
+      this.#resyncAgain = false
+      if (this.state.get().status !== 'ready' || this.#reloadOnResync) {
+        const loaded = await this.#load()
+        if (this.#disposed) return
+        if (loaded) void this.#readQueue()
+        if (!this.#resyncAgain) return
+        continue
+      }
+      this.#buffer ??= []
+      try {
+        const result = await this.connection.request('thread.history', {
+          threadId: this.threadId,
+          afterSeq: this.#lastSeq,
+        })
+        if (this.#disposed) return
+        if (result.reset) {
+          this.#reloadOnResync = true
+          const loaded = await this.#load()
+          if (this.#disposed) return
+          if (loaded) void this.#readQueue()
+          if (!this.#resyncAgain) return
+          continue
+        }
+        for (const entry of result.events) this.#apply(entry.event, entry.seq)
+        const elsewhere = runsElsewhere(result)
+        this.#model.setRunning(result.running || elsewhere)
+        this.#resyncFailed = false
+        this.#failedAppliedSeq = this.#lastSeq
+        if (this.#resyncAgain) {
+          // Another reconnect or gap arrived while this read was in flight: keep
+          // buffering so a post-gap push cannot advance #lastSeq before we catch up.
+          continue
+        }
+        const buffered = this.#buffer ?? []
+        this.#buffer = undefined
+        let stillElsewhere = elsewhere
+        for (const entry of buffered) {
+          if (this.#apply(entry.event, entry.seq) && stillElsewhere) {
+            if (
+              entry.event.type === 'turn.started' ||
+              entry.event.type === 'turn.completed' ||
+              entry.event.type === 'thread.error'
+            ) {
+              stillElsewhere = false
+            }
+          }
+        }
+        this.#keepWhole()
+        clearTimeout(this.#frame)
+        this.#frame = undefined
+        this.#patch({
+          view: this.#model.view(),
+          approval: result.approval ?? this.state.get().approval,
+          elsewhere: stillElsewhere,
+        })
+        void this.#readQueue()
+        return
+      } catch {
+        if (this.#disposed) return
+        if (this.#resyncAgain) continue
+        const buffered = this.#buffer ?? []
+        this.#buffer = undefined
+        if (!this.#resyncFailed) {
+          this.#resyncFailed = true
+          this.#failedAppliedSeq = this.#lastSeq
+        }
+        let appliedBuffered = false
+        for (const entry of buffered) {
+          if (this.#applyWithoutCursor(entry.event, entry.seq)) appliedBuffered = true
+        }
+        if (appliedBuffered) {
+          this.#reloadOnResync = true
+          clearTimeout(this.#frame)
+          this.#frame = undefined
+          this.#patch({ view: this.#model.view() })
+        }
         return
       }
-      for (const entry of result.events) this.#apply(entry.event, entry.seq)
-      this.#keepWhole()
-      const elsewhere = runsElsewhere(result)
-      this.#model.setRunning(result.running || elsewhere)
-      this.#patch({
-        view: this.#model.view(),
-        approval: result.approval ?? this.state.get().approval,
-        elsewhere,
-      })
-      void this.#readQueue()
-    } catch {
-      // The next open or gap tries again.
     }
   }
 
@@ -216,7 +328,10 @@ export class ThreadSession {
     this.#behind ??= this.#buffer?.length ? 'whole' : 'tail'
     if (!this.#shown) return
     // A read under way may have asked before the change.
-    await this.#loading
+    while (this.#loading || this.#resyncing) {
+      await (this.#loading ?? this.#resyncing)
+    }
+    if (this.#disposed || !this.#behind) return
     const whole = this.#behind === 'whole'
     this.#behind = undefined
     await (whole ? this.load() : this.resync())
@@ -463,7 +578,12 @@ export class ThreadSession {
       this.#buffer.push({ seq: seq ?? -1, event })
       return
     }
-    if (!this.#apply(event, seq)) return
+    if (this.#resyncFailed) {
+      if (!this.#applyWithoutCursor(event, seq)) return
+      this.#reloadOnResync = true
+    } else if (!this.#apply(event, seq)) {
+      return
+    }
     if (event.type === 'item.delta') {
       this.#frame ??= setTimeout(() => {
         this.#frame = undefined
@@ -481,6 +601,16 @@ export class ThreadSession {
     if (seq !== undefined && seq >= 0) {
       if (seq <= this.#lastSeq) return false
       this.#lastSeq = seq
+    }
+    this.#model.apply(event)
+    return true
+  }
+
+  /** Applies a live event after a failed resync without advancing the last complete cursor. */
+  #applyWithoutCursor(event: DomainEvent, seq: number | undefined): boolean {
+    if (seq !== undefined && seq >= 0) {
+      if (seq <= this.#failedAppliedSeq) return false
+      this.#failedAppliedSeq = seq
     }
     this.#model.apply(event)
     return true

@@ -182,7 +182,7 @@ function Foot({
         )}
         {view.primary?.working && (
           <span className="f-onboard__go" data-quiet="" data-working="" role="status">
-            <RunningIcon />
+            <RunningIcon kind="loop" />
             {view.primary.label}
           </span>
         )}

@@ -1,7 +1,7 @@
 import type { DomainEvent } from '@harness/contracts'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
-import { fileKey } from './checkpoint.js'
+import { fileKey, matchesFileSet } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 
 /**
@@ -35,7 +35,10 @@ export type WriteEvent = Extract<
  * nothing either.
  */
 export function writtenPaths(events: readonly WriteEvent[]): string[] {
-  const items = new Map<string, { turnId: string; failed: boolean; paths: string[] }>()
+  const items = new Map<
+    string,
+    { turnId: string; failed: boolean; paths: string[]; command?: string }
+  >()
   const diffs = new Map<string, string>()
   for (const event of events) {
     if (event.type === 'diff.updated') {
@@ -43,6 +46,21 @@ export function writtenPaths(events: readonly WriteEvent[]): string[] {
       continue
     }
     const { item } = event
+    if (item.type === 'command') {
+      const known = items.get(item.id)
+      const command = item.command ?? known?.command
+      const succeeded =
+        event.type === 'item.completed' &&
+        item.status === 'completed' &&
+        (item.exitCode === undefined || item.exitCode === 0)
+      items.set(item.id, {
+        turnId: item.turnId,
+        failed: !succeeded,
+        paths: succeeded && command ? commandWrittenPaths(command) : [],
+        ...(command ? { command } : {}),
+      })
+      continue
+    }
     if (item.type !== 'file_change') continue
     const paths = [
       ...(item.path ? [item.path] : []),
@@ -64,6 +82,502 @@ export function writtenPaths(events: readonly WriteEvent[]): string[] {
   }
   for (const diff of diffs.values()) for (const file of pathsInPatch(diff)) out.add(file)
   return [...out]
+}
+
+const CONTROL_FLOW_OR_GUARD = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'fi',
+  'case',
+  'esac',
+  'for',
+  'select',
+  'while',
+  'until',
+  'do',
+  'done',
+  'function',
+  '{',
+  '}',
+  '!',
+  'test',
+  '[',
+  '[[',
+  'false',
+  'exit',
+  'return',
+  'exec',
+  'eval',
+  'source',
+  '.',
+])
+
+/**
+ * Literal file paths explicitly written, moved, copied to, or removed by an unconditional,
+ * non-branching shell command. Refuses conditional branches (`||`, `if`, `test`/`[`/`[[`,
+ * non-final `;`-masked `&&`), subshells, command substitutions, dry-run/no-clobber/recursive
+ * flags, metadata-only commands (`chmod`, `touch`), and relative paths after unresolved `cd`
+ * or `pushd`/`popd`. Never guesses directories or extracts read-only inputs.
+ */
+export function commandWrittenPaths(command: string, depth = 0): string[] {
+  if (!command.trim() || depth > 3) return []
+  const tokens = tokenizeShell(command)
+  if (tokens === null) return []
+  const segments = splitSafeSegments(tokens)
+  if (segments === null) return []
+
+  const out = new Set<string>()
+  // An unknown directory only becomes known again after an absolute cd.
+  let cwd: string | undefined = ''
+  const record = (raw: string) => {
+    const file = resolveShellPath(cwd, raw)
+    if (file) out.add(file)
+  }
+
+  for (const segment of segments) {
+    const parsed = parseSimpleCommand(segment)
+    const words = stripCommandWrappers(parsed.words)
+    if (words === null) {
+      cwd = undefined
+      continue
+    }
+    const [head, ...args] = words
+    if (head !== undefined && CONTROL_FLOW_OR_GUARD.has(head)) return []
+    for (const target of parsed.redirects) record(target)
+    if (head === undefined) continue
+
+    const cmd = path.posix.basename(head.replaceAll('\\', '/'))
+    if (cmd === 'pushd' || cmd === 'popd') {
+      cwd = undefined
+    } else if (cmd === 'cd') {
+      const { files: targets } = pathArgs(args)
+      cwd = targets.length === 1 ? resolveShellPath(cwd, targets[0]) : undefined
+    } else {
+      for (const target of commandTargets(cmd, args, depth)) record(target)
+    }
+  }
+  return [...out]
+}
+
+function commandTargets(cmd: string, args: readonly string[], depth: number): string[] {
+  switch (cmd) {
+    case 'mv':
+    case 'cp':
+    case 'install':
+    case 'ln':
+      return transferTargets(cmd, args)
+    case 'rm':
+      return hasFlag(args, ['--recursive', '--interactive', '--dir'], 'rRiId')
+        ? []
+        : pathArgs(args).files
+    case 'tee':
+      return pathArgs(args, ['--output-error']).files
+    case 'truncate':
+      return pathArgs(args, ['-r', '-s', '--reference', '--size']).files
+    case 'sed':
+      return sedInPlaceTargets(args)
+    case 'git':
+      return gitCommandTargets(args)
+    default: {
+      const inner = unwrapShellInvocation(cmd, args)
+      return inner === undefined ? [] : commandWrittenPaths(inner, depth + 1)
+    }
+  }
+}
+
+function resolveShellPath(cwd: string | undefined, raw: string | undefined): string | undefined {
+  const clean = cleanShellPath(raw)
+  if (!clean || isAbsoluteShellPath(clean)) return clean
+  if (cwd === undefined) return undefined
+  const resolved = path.posix.join(cwd, clean)
+  if (resolved === '..' || resolved.startsWith('../')) return undefined
+  return resolved === '.' ? '' : resolved
+}
+
+type ShellToken = { kind: 'word' | 'op'; value: string }
+
+type PendingHeredoc = { delimiter: string; stripTabs: boolean }
+
+// Longest first so here-strings (<<<) are distinct from heredocs (<< and <<-).
+const SHELL_OPERATORS = ['&>>', '<<<', '<<-', '<<', '&&', '||', '>>', '>|', '&>', '<>']
+
+function shellOperator(input: string, at: number): string | undefined {
+  const first = input[at]!
+  if (';()|&><'.includes(first))
+    return SHELL_OPERATORS.find((op) => input.startsWith(op, at)) ?? first
+  // A file descriptor can prefix a redirect, as in 2>&1.
+  return /^\d+(?:>>|>\||>&|>|<)/.exec(input.slice(at))?.[0]
+}
+
+function isAbsoluteShellPath(value: string): boolean {
+  return path.isAbsolute(value) || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
+}
+
+/**
+ * Tokenize a simple POSIX shell string, properly skipping heredoc bodies (`<<`, `<<-`) and
+ * returning `null` on unclosed quotes/heredocs or dynamic command/process substitutions.
+ */
+function tokenizeShell(input: string): ShellToken[] | null {
+  const tokens: ShellToken[] = []
+  const pendingHeredocs: PendingHeredoc[] = []
+  let i = 0
+
+  const readWord = (): string | null => {
+    let word = ''
+    while (i < input.length) {
+      const c = input[i]!
+      if (' \t\r\n;|&><()'.includes(c)) break
+      if (c === '`') return null
+      if (c === '$' && input[i + 1] === '(') return null
+      if (c === "'") {
+        const end = input.indexOf("'", i + 1)
+        if (end === -1) return null
+        word += input.slice(i + 1, end)
+        i = end + 1
+        continue
+      }
+      if (c === '"') {
+        i += 1
+        while (i < input.length && input[i] !== '"') {
+          if (input[i] === '`') return null
+          if (input[i] === '$' && input[i + 1] === '(') return null
+          if (input[i] === '\\' && i + 1 < input.length && '"\\$`\n'.includes(input[i + 1]!)) {
+            if (input[i + 1] !== '\n') word += input[i + 1]
+            i += 2
+          } else {
+            word += input[i]
+            i += 1
+          }
+        }
+        if (input[i] !== '"') return null
+        i += 1
+        continue
+      }
+      if (c === '\\' && i + 1 < input.length) {
+        if (input[i + 1] !== '\n') word += input[i + 1]
+        i += 2
+        continue
+      }
+      word += c
+      i += 1
+    }
+    return word
+  }
+
+  const consumeHeredocBodies = (): boolean => {
+    while (pendingHeredocs.length > 0) {
+      const { delimiter, stripTabs } = pendingHeredocs.shift()!
+      let closed = false
+      while (i < input.length) {
+        let end = input.indexOf('\n', i)
+        if (end === -1) end = input.length
+        let line = input.slice(i, end)
+        if (line.endsWith('\r')) line = line.slice(0, -1)
+        const candidate = stripTabs ? line.replace(/^\t+/, '') : line
+        i = end < input.length ? end + 1 : input.length
+        if (candidate === delimiter) {
+          closed = true
+          break
+        }
+      }
+      if (!closed) return false
+    }
+    return true
+  }
+
+  while (i < input.length) {
+    const ch = input[i]!
+    if (ch === ' ' || ch === '\t' || ch === '\r') {
+      i += 1
+      continue
+    }
+    if (ch === '\n') {
+      tokens.push({ kind: 'op', value: ';' })
+      i += 1
+      if (pendingHeredocs.length > 0 && !consumeHeredocBodies()) return null
+      continue
+    }
+    if (ch === '#') {
+      while (i < input.length && input[i] !== '\n') i += 1
+      continue
+    }
+    if (input.startsWith('<(', i) || input.startsWith('>(', i)) return null
+
+    const op = shellOperator(input, i)
+    if (op) {
+      tokens.push({ kind: 'op', value: op })
+      i += op.length
+      if (op === '<<' || op === '<<-') {
+        while (input[i] === ' ' || input[i] === '\t') i += 1
+        const delimiter = readWord()
+        if (!delimiter || /[$`*?[\]]/.test(delimiter)) return null
+        tokens.push({ kind: 'word', value: delimiter })
+        pendingHeredocs.push({ delimiter, stripTabs: op === '<<-' })
+      }
+      continue
+    }
+    const word = readWord()
+    if (word === null) return null
+    tokens.push({ kind: 'word', value: word })
+  }
+  return pendingHeredocs.length ? null : tokens
+}
+
+function splitSafeSegments(tokens: readonly ShellToken[]): ShellToken[][] | null {
+  const segments: ShellToken[][] = []
+  let current: ShellToken[] = []
+  let sawAnd = false
+  let endedAndChain = false
+  for (const token of tokens) {
+    const op = token.kind === 'op' ? token.value : undefined
+    // A later statement can mask a failed && and a skipped write. Allow trailing separators.
+    if (op === ';') endedAndChain = sawAnd
+    else if (endedAndChain) return null
+    if (op === '||' || op === '&' || op === '(' || op === ')') return null
+    if (op === '&&') sawAnd = true
+    if (op === ';' || op === '&&' || op === '|') {
+      if (current.length) segments.push(current)
+      current = []
+    } else {
+      current.push(token)
+    }
+  }
+  if (current.length) segments.push(current)
+  return segments
+}
+
+const OUTPUT_REDIR = /^(?:1?>|1?>>|1?>\||&>|&>>|<>)$/
+
+function parseSimpleCommand(tokens: readonly ShellToken[]) {
+  const words: string[] = []
+  const redirects: string[] = []
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!
+    if (token.kind === 'word') {
+      words.push(token.value)
+      continue
+    }
+    // Consume every redirect operand, including inputs, heredoc delimiters and duplicated fds.
+    const next = tokens[i + 1]
+    if (next?.kind === 'word') {
+      if (OUTPUT_REDIR.test(token.value)) redirects.push(next.value)
+      i += 1
+    }
+  }
+  return { words, redirects }
+}
+
+function stripCommandWrappers(words: readonly string[]): string[] | null {
+  let at = 0
+  while (at < words.length) {
+    const word = words[at]!
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+      at += 1
+      continue
+    }
+    if (word === 'env') {
+      at += 1
+      while (at < words.length) {
+        const arg = words[at]!
+        if (arg === '--') {
+          at += 1
+          break
+        }
+        if (
+          arg === '-C' ||
+          arg === '--chdir' ||
+          arg.startsWith('--chdir=') ||
+          arg === '-S' ||
+          arg === '--split-string' ||
+          arg.startsWith('--split-string=')
+        ) {
+          return null
+        }
+        if (arg === '-u' || arg === '--unset') {
+          at += 2
+          continue
+        }
+        if (arg.startsWith('-')) {
+          at += 1
+          continue
+        }
+        break
+      }
+      continue
+    }
+    if (word === 'command' || word === 'nohup' || word === 'time') {
+      at += 1
+      while (at < words.length && words[at]!.startsWith('-')) at += 1
+      continue
+    }
+    break
+  }
+  return words.slice(at)
+}
+
+function unwrapShellInvocation(cmd: string, args: readonly string[]): string | undefined {
+  if (!['sh', 'bash', 'zsh', 'dash', 'ksh'].includes(cmd)) return undefined
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (arg === '--') return undefined
+    if (/^-[a-zA-Z]*c$/.test(arg)) return args[i + 1]
+  }
+  return undefined
+}
+
+function hasFlag(
+  args: readonly string[],
+  longFlags: readonly string[],
+  shortChars: string,
+  takesValue: readonly string[] = [],
+): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (arg === '--') break
+    if (!arg.startsWith('-') || arg === '-') continue
+    if (arg.startsWith('--')) {
+      if (longFlags.includes(arg.split('=', 1)[0]!)) return true
+    } else {
+      for (const flag of arg.slice(1)) if (shortChars.includes(flag)) return true
+    }
+    if (takesValue.includes(arg)) i += 1
+  }
+  return false
+}
+
+function pathArgs(args: readonly string[], takesValue: readonly string[] = []) {
+  const files: string[] = []
+  let targetDir: string | undefined
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (arg === '--') return { files: files.concat(args.slice(i + 1)), targetDir }
+    if (!arg.startsWith('-') || arg === '-') {
+      files.push(arg)
+    } else if (takesValue.includes(arg)) {
+      const value = args[++i]
+      if (arg === '-t' || arg === '--target-directory') targetDir = value
+    } else if (arg.startsWith('--target-directory=')) {
+      targetDir = arg.slice('--target-directory='.length)
+    }
+  }
+  return { files, targetDir }
+}
+
+// A conditional or recursive transfer gives no proof of which files were written.
+const MOVE_GUARDS = ['--no-clobber', '--interactive', '--update']
+const TRANSFER_GUARDS = {
+  mv: { long: MOVE_GUARDS, short: 'niu' },
+  cp: { long: [...MOVE_GUARDS, '--recursive', '--archive'], short: 'niurRa' },
+  install: { long: ['--directory'], short: 'd' },
+  ln: { long: ['--interactive'], short: 'i' },
+}
+const TRANSFER_OPTIONS = ['-t', '--target-directory', '-S', '--suffix']
+const INSTALL_OPTIONS = [...TRANSFER_OPTIONS, '-g', '-m', '-o', '--group', '--mode', '--owner']
+
+function transferTargets(cmd: keyof typeof TRANSFER_GUARDS, args: readonly string[]): string[] {
+  const { long, short } = TRANSFER_GUARDS[cmd]
+  const takesValue = cmd === 'install' ? INSTALL_OPTIONS : TRANSFER_OPTIONS
+  if (hasFlag(args, long, short, takesValue)) return []
+
+  const { files: sources, targetDir } = pathArgs(args, takesValue)
+  const dest = targetDir ?? sources.pop()
+  if (dest === undefined || sources.length === 0) return []
+
+  // Only an explicit directory or several sources justify appending the basename.
+  const directory = targetDir !== undefined || sources.length > 1 || dest.endsWith('/')
+  if (directory && !cleanShellPath(dest)) return []
+  const targets = directory
+    ? sources.map((src) => path.posix.join(dest, path.posix.basename(src)))
+    : [dest]
+  return cmd === 'mv' ? [...sources, ...targets] : targets
+}
+
+function sedInPlaceTargets(args: readonly string[]): string[] {
+  let inPlace = false
+  let hasExplicitScript = false
+  const positional: string[] = []
+  let literal = false
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (!literal && arg === '--') {
+      literal = true
+      continue
+    }
+    if (!literal && arg.startsWith('-') && arg !== '-') {
+      if (arg === '-i' || arg === '--in-place') {
+        inPlace = true
+        // BSD/macOS `sed -i '' 's/a/b/' file`: an empty next arg is the backup suffix.
+        if (args[i + 1] === '') i += 1
+      } else if (arg.startsWith('-i') || arg.startsWith('--in-place=')) {
+        inPlace = true
+      } else if (arg === '-e' || arg === '-f' || arg === '--expression' || arg === '--file') {
+        hasExplicitScript = true
+        i += 1
+      } else if (arg.startsWith('--expression=') || arg.startsWith('--file=')) {
+        hasExplicitScript = true
+      }
+      continue
+    }
+    positional.push(arg)
+  }
+  if (!inPlace) return []
+  return hasExplicitScript ? positional : positional.slice(1)
+}
+
+function gitCommandTargets(args: readonly string[]): string[] {
+  const takesValue = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
+  let at = 0
+  let repoDir = ''
+  while (at < args.length && args[at]!.startsWith('-')) {
+    const flag = args[at]!
+    if (
+      flag === '--git-dir' ||
+      flag.startsWith('--git-dir=') ||
+      flag === '--work-tree' ||
+      flag.startsWith('--work-tree=')
+    ) {
+      return []
+    }
+    if (flag === '-C') {
+      const raw = args[at + 1]
+      const next = resolveShellPath(repoDir, raw)
+      if (next === undefined || raw?.startsWith('~')) return []
+      repoDir = next
+      at += 2
+      continue
+    }
+    at += takesValue.has(flag) ? 2 : 1
+  }
+  const sub = args[at]
+  const rest = args.slice(at + 1)
+  const prefix = (targets: string[]) =>
+    repoDir
+      ? targets.map((t) => (isAbsoluteShellPath(t) ? t : path.posix.join(repoDir, t)))
+      : targets
+  if (sub === 'mv') {
+    if (hasFlag(rest, ['--dry-run'], 'n')) return []
+    return prefix(transferTargets('mv', rest))
+  }
+  if (sub === 'rm') {
+    if (hasFlag(rest, ['--dry-run', '--cached', '--recursive'], 'nr')) return []
+    return prefix(pathArgs(rest).files)
+  }
+  return []
+}
+
+function cleanShellPath(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (trimmed === '-' || trimmed === '.' || trimmed === '..') return undefined
+  if (trimmed === '/dev/null' || trimmed === '/dev/stdout' || trimmed === '/dev/stderr')
+    return undefined
+  // Skip tilde expansions, unexpanded shell variables, command substitutions, or globs.
+  if (trimmed === '~' || trimmed.startsWith('~/')) return undefined
+  if (/[$`*?[\]]/.test(trimmed)) return undefined
+  return trimmed
 }
 
 /**
@@ -108,7 +622,7 @@ export function pathsInPatch(patch: string): string[] {
     const named = /^(?:--- |\+\+\+ |rename from |rename to |copy from |copy to )(.*)$/.exec(line)
     if (!named) continue
     const prefixed = line.startsWith('--- ') || line.startsWith('+++ ')
-    const file = unquote(named[1]!.replace(/\t.*$/, ''))
+    const file = unquoteGitPath(named[1]!)
     if (file === '/dev/null') {
       sawFileLines = true
       continue
@@ -135,9 +649,14 @@ function gitHeaderPaths(rest: string): string[] {
     : []
 }
 
+/** Decode a path from a patch header, excluding any tab-separated timestamp. */
+export function unquoteGitPath(value: string): string {
+  return unquote(value.replace(/\t.*$/, ''))
+}
+
 /** The file a patch's `--- ` or `+++ ` line names; undefined for none (/dev/null). */
 export function patchedFile(named: string): string | undefined {
-  const file = unquote(named.replace(/\t.*$/, ''))
+  const file = unquoteGitPath(named)
   return file === '/dev/null' ? undefined : withoutSide(file)
 }
 
@@ -179,11 +698,12 @@ function unquote(file: string): string {
  * never used. Paths outside the folder are left out.
  */
 export function checkoutFiles(folder: string, paths: readonly string[]): string[] {
-  const root = canonicalCheckoutRoot(folder)
-  const resolvedFolder = path.resolve(folder)
+  const norm = (value: string) => (process.platform === 'darwin' ? value.normalize('NFC') : value)
+  const root = norm(canonicalCheckoutRoot(folder))
+  const resolvedFolder = norm(path.resolve(folder))
   let realFolder = resolvedFolder
   try {
-    realFolder = realpathSync(folder)
+    realFolder = norm(realpathSync(folder))
   } catch {
     // A folder that is gone holds nothing to restore; its paths stay as given.
   }
@@ -191,15 +711,14 @@ export function checkoutFiles(folder: string, paths: readonly string[]): string[
   const scope = fileKey(folderInRoot)
   const inScope = (relative: string) =>
     relative !== '' &&
+    relative !== '.' &&
     !path.isAbsolute(relative) &&
     relative !== '..' &&
     !relative.startsWith(`..${path.sep}`) &&
-    (scope === '' ||
-      fileKey(relative) === scope ||
-      fileKey(relative).startsWith(`${scope}${path.sep}`))
+    (scope === '' || fileKey(relative).startsWith(`${scope}${path.sep}`))
   const out = new Set<string>()
   for (const file of paths) {
-    const named = file.trim()
+    const named = norm(file.trim())
     if (!named) continue
     const candidates = path.isAbsolute(named)
       ? [
@@ -209,14 +728,36 @@ export function checkoutFiles(folder: string, paths: readonly string[]): string[
         ]
       : [path.join(folderInRoot, named), path.normalize(named)]
     for (const relative of candidates) {
-      if (inScope(relative)) out.add(relative.split(path.sep).join('/'))
+      const cleaned = relative.replace(new RegExp(`${path.sep === '\\' ? '\\\\' : '/'}+$`), '')
+      if (inScope(cleaned)) out.add(cleaned.split(path.sep).join('/'))
     }
   }
   return [...out]
 }
 
-/** `files` (as git names them) that are among `own`. */
+/** `files` (as git names them) that are explicitly named in `own` (exact file match only). */
 export function ownOnly(files: readonly string[], own: readonly string[]): string[] {
-  const keys = new Set(own.map(fileKey))
-  return files.filter((file) => keys.has(fileKey(file)))
+  return partitionChangedFiles(files, own).own
+}
+
+export type ChangedFilePartition = { own: string[]; other: string[] }
+
+/** Split changed files into those owned by this chat and those changed outside its tracked edits. */
+export function partitionChangedFiles(
+  files: readonly string[],
+  own: readonly string[],
+): ChangedFilePartition {
+  const keys = new Set(
+    own
+      .map((entry) => entry.replace(/\/+$/, ''))
+      .filter((entry) => entry !== '' && entry !== '.')
+      .map(fileKey),
+  )
+  const owned: string[] = []
+  const other: string[] = []
+  for (const file of files) {
+    if (matchesFileSet(file, keys)) owned.push(file)
+    else other.push(file)
+  }
+  return { own: owned, other }
 }

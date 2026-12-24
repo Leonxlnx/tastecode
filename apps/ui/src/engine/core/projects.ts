@@ -28,7 +28,36 @@ function same(a: unknown, b: unknown): boolean {
   )
 }
 
+const DEFAULT_LIFECYCLE = { state: 'active' as const, keepActive: false }
+
+/** Normalizes fields the server omits from `projects.list` when equal to their defaults. */
+function normalizeSessionField<K extends keyof ServerSession>(
+  key: K,
+  value: ServerSession[K],
+): unknown {
+  if (key === 'unread' || key === 'pinned' || key === 'stopped') return value === true
+  if (key === 'status') return value ?? 'idle'
+  if (key === 'lifecycle') {
+    if (!value) return DEFAULT_LIFECYCLE
+    const lifecycle = value as NonNullable<ServerSession['lifecycle']>
+    if (lifecycle.state === 'active' && !lifecycle.keepActive && lifecycle.wokeAt === undefined) {
+      return DEFAULT_LIFECYCLE
+    }
+    return lifecycle
+  }
+  return value
+}
+
+function normalizeProjectField<K extends keyof ProjectChange>(
+  key: K,
+  value: ProjectChange[K],
+): unknown {
+  if (key === 'pinned') return value === true
+  return value
+}
+
 type ProjectChange = Partial<Pick<ServerProject, 'name' | 'pinned'>>
+type FieldBaseline = { value: unknown; lastActiveAt?: number }
 
 export function createProjectsStore(connection: Connection): ProjectsStore {
   const listeners = new Set<() => void>()
@@ -39,6 +68,9 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
   let shown: readonly ServerProject[] = []
   let byId = new Map<string, SessionEntry>()
   const patches = new Map<string, Partial<ServerSession>>()
+  /** The server's normalized value (and activity time) when each local patch key was set, so a
+      newer server state that skipped an intermediate value still supersedes the local patch. */
+  const patchBases = new Map<string, Partial<Record<keyof ServerSession, FieldBaseline>>>()
   const removed = new Set<string>()
   const projectPatches = new Map<string, ProjectChange>()
   const removedProjects = new Set<string>()
@@ -59,6 +91,12 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       read, or a change that named it. A change about another chat leaves it as it was. */
   const arrived = new Map<string, number>()
 
+  function rawSession(threadId: string): ServerSession | undefined {
+    for (const project of read)
+      for (const session of project.sessions) if (session.id === threadId) return session
+    return undefined
+  }
+
   /** Applies a change to `read`; false when it doesn't fit, and the list must be read. */
   function apply(change: DataOf<'projects.changed'>): boolean {
     if (change.revision === undefined || revision === undefined) return false
@@ -74,20 +112,48 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       for (const { session } of named.insert ?? []) arrived.set(session.id, heardCount)
       for (const id of named.remove ?? []) arrived.delete(id)
     }
+    // Settle on every revision so an intermediate confirmation in a burst (e.g. read -> working,
+    // or unpin -> remote pin) retires the local patch before the next revision overwrites `read`.
+    settle()
     return true
   }
 
   function settle() {
-    // A change of ours the server now says too is done with; one it doesn't have yet stays.
+    // A change of ours the server now says too (or has moved past) is done with; one it doesn't
+    // have yet stays.
     const here = new Set<string>()
     for (const project of read)
       for (const session of project.sessions) {
         here.add(session.id)
         const patch = patches.get(session.id)
         if (!patch) continue
-        for (const key of Object.keys(patch) as (keyof ServerSession)[])
-          if (same(session[key], patch[key])) delete patch[key]
-        if (Object.keys(patch).length === 0) patches.delete(session.id)
+        const bases = patchBases.get(session.id)
+        for (const key of Object.keys(patch) as (keyof ServerSession)[]) {
+          const serverValue = normalizeSessionField(key, session[key])
+          const patchValue = normalizeSessionField(key, patch[key])
+          const base = bases?.[key]
+          const matched = same(serverValue, patchValue)
+          const superseded =
+            base !== undefined &&
+            (!same(serverValue, base.value) ||
+              ((key === 'unread' || key === 'status') &&
+                base.lastActiveAt !== undefined &&
+                session.lastActiveAt !== undefined &&
+                session.lastActiveAt > base.lastActiveAt))
+          if (matched || superseded) {
+            delete patch[key]
+            if (bases) delete bases[key]
+          }
+        }
+        if (Object.keys(patch).length === 0) {
+          patches.delete(session.id)
+          patchBases.delete(session.id)
+        }
+      }
+    for (const id of patches.keys())
+      if (!here.has(id)) {
+        patches.delete(id)
+        patchBases.delete(id)
       }
     for (const id of removed) if (!here.has(id)) removed.delete(id)
     const paths = new Set(read.map((project) => project.path))
@@ -95,7 +161,8 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       const patch = projectPatches.get(project.path)
       if (!patch) continue
       for (const key of Object.keys(patch) as (keyof ProjectChange)[])
-        if (project[key] === patch[key]) delete patch[key]
+        if (same(normalizeProjectField(key, project[key]), normalizeProjectField(key, patch[key])))
+          delete patch[key]
       if (Object.keys(patch).length === 0) projectPatches.delete(project.path)
     }
     for (const path of removedProjects) if (!paths.has(path)) removedProjects.delete(path)
@@ -138,6 +205,7 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
         for (const project of read)
           for (const session of project.sessions) arrived.set(session.id, readHeard)
         revision = list.revision
+        settle()
         const missed = heard
         heard = []
         // Heard before this reply: already in it, or the next ones after it.
@@ -199,7 +267,12 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     const patch = patches.get(threadId)
     if (patch) {
       delete patch.lifecycle
-      if (Object.keys(patch).length === 0) patches.delete(threadId)
+      const bases = patchBases.get(threadId)
+      if (bases) delete bases.lifecycle
+      if (Object.keys(patch).length === 0) {
+        patches.delete(threadId)
+        patchBases.delete(threadId)
+      }
     }
     build()
   })
@@ -222,6 +295,17 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     arrived: (threadId) => arrived.get(threadId),
     refresh,
     patch(threadId, change) {
+      const current = rawSession(threadId)
+      if (current) {
+        const bases = patchBases.get(threadId) ?? {}
+        for (const key of Object.keys(change) as (keyof ServerSession)[]) {
+          bases[key] = {
+            value: normalizeSessionField(key, current[key]),
+            ...(current.lastActiveAt !== undefined ? { lastActiveAt: current.lastActiveAt } : {}),
+          }
+        }
+        patchBases.set(threadId, bases)
+      }
       patches.set(threadId, { ...patches.get(threadId), ...change })
       build()
     },
@@ -230,6 +314,7 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       else {
         removed.add(threadId)
         patches.delete(threadId)
+        patchBases.delete(threadId)
       }
       build()
     },
@@ -237,7 +322,12 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       const patch = patches.get(threadId)
       if (!patch || !(key in patch)) return
       delete patch[key]
-      if (Object.keys(patch).length === 0) patches.delete(threadId)
+      const bases = patchBases.get(threadId)
+      if (bases) delete bases[key]
+      if (Object.keys(patch).length === 0) {
+        patches.delete(threadId)
+        patchBases.delete(threadId)
+      }
       build()
     },
     patchProject(path, change) {

@@ -719,7 +719,9 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       // The start fails and the prompt goes back; the queue is reloaded from the database.
       await until(() => session.failSends === 0)
       await until(() => h.orchestrator.queue(chat.id).items.length === 1)
-      await h.orchestrator.submitTurn(chat.id, 'queued two', [], {}, undefined, 'desktop')
+      const held = h.orchestrator.queue(chat.id)
+      expect(held.held).toBe(true)
+      await h.orchestrator.steerQueuedTurn(chat.id, held.items[0]!.id, 'desktop')
       await until(() => session.sent.length === 2)
       expect(session.sent[1]).toBe('queued one')
       started(session, chat.id, 2)
@@ -738,7 +740,9 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       // The first start fails; the whole queue is reloaded from the database.
       await until(() => session.failSends === 0)
       await until(() => h.orchestrator.queue(chat.id).items.length === 3)
-      await h.orchestrator.submitTurn(chat.id, 'desktop three', [], {}, undefined, 'desktop')
+      const held = h.orchestrator.queue(chat.id)
+      expect(held.held).toBe(true)
+      await h.orchestrator.steerQueuedTurn(chat.id, held.items[0]!.id, 'desktop')
       await until(() => session.sent.length === 2)
       expect(session.sent[1]).toBe('desktop one')
       started(session, chat.id, 2)
@@ -797,7 +801,9 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       ended(session, 1)
       await until(() => session.failSends === 0)
       await until(() => h.orchestrator.queue(chat.id).items.length === 2)
-      await h.orchestrator.submitTurn(chat.id, 'later', [], {}, undefined, 'desktop')
+      const held = h.orchestrator.queue(chat.id)
+      expect(held.held).toBe(true)
+      await h.orchestrator.steerQueuedTurn(chat.id, held.items[0]!.id, 'desktop')
       // The computer's own prompt starts first and keeps "Always".
       await until(() => session.sent.length === 2)
       started(session, chat.id, 2)

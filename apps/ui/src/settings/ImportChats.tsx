@@ -7,13 +7,13 @@
  *
  * The first-start offer (features/imports/ImportOffer.tsx) opens this page.
  */
-import { ImportIcon } from '../icons'
+import { HistoryIcon } from '../icons'
 import { Heading } from '../Settings'
 import { ImportPicker } from '../features/imports/ImportPicker'
 import { offerOf, useImports } from '../features/imports/imports'
 
 export function ImportNavIcon() {
-  return <ImportIcon />
+  return <HistoryIcon />
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -50,7 +50,8 @@ export function ImportChats() {
       {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
       {offer.archived > 0 && (
         <p className="yl-set__hint yl-set__hint--after">
-          {plural(offer.archived, 'archived chat')} {offer.archived === 1 ? 'is' : 'are'} left out.
+          {plural(offer.archived, 'archived chat')} {offer.archived === 1 ? 'is' : 'are'} left out
+          {imports.sources.some((one) => one.workspace) ? ' of the individual picker' : ''}.
         </p>
       )}
     </>

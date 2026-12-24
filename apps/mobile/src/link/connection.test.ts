@@ -4,13 +4,21 @@ import type { LinkStatus } from './connection'
 const native = vi.hoisted(() => ({
   listeners: new Map<string, (event: never) => void>(),
   attempts: [] as number[],
+  send: vi.fn((_frame: string) => true),
+  writePairing: vi.fn((_json: string) => undefined),
   emit(name: string, event: unknown): void {
     native.listeners.get(name)?.(event as never)
   },
 }))
 
 vi.mock('react-native', () => ({
-  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+  AppState: {
+    currentState: 'active',
+    addEventListener: (name: string, listener: (event: never) => void) => {
+      native.listeners.set(name, listener)
+      return { remove: () => native.listeners.delete(name) }
+    },
+  },
 }))
 vi.mock('expo-device', () => ({ deviceName: 'Test Phone', modelName: 'iPhone' }))
 vi.mock('../../modules/tastecode-link', () => ({
@@ -23,9 +31,9 @@ vi.mock('../../modules/tastecode-link', () => ({
       native.attempts.push(Date.now())
       return native.attempts.length
     },
-    send: () => false,
+    send: native.send,
     close: () => undefined,
-    writePairing: () => undefined,
+    writePairing: native.writePairing,
   },
 }))
 
@@ -66,7 +74,139 @@ async function refuseFor(ms: number, step = 50): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers()
   native.attempts = []
+  native.send.mockClear()
+  native.writePairing.mockClear()
   answered = 0
+})
+
+function open(attempt = native.attempts.length): void {
+  native.emit('onLinkState', {
+    attempt,
+    state: 'open',
+    host: '192.168.1.2',
+    deviceId: 'd',
+    serverName: 'Mac',
+  })
+}
+
+function answer(id: string, attempt = native.attempts.length): void {
+  native.emit('onLinkFrames', { attempt, frames: [JSON.stringify({ id, result: {} })] })
+}
+
+describe('changing networks and sessions', () => {
+  it('probes once on a path change and keeps a healthy connection', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    native.emit('onPathChange', { satisfied: true, wifi: true, expensive: false })
+    native.emit('onPathChange', { satisfied: true, wifi: false, expensive: true })
+    native.emit('onPathChange', { satisfied: true, wifi: true, expensive: false })
+    expect(native.send).toHaveBeenCalledTimes(1)
+    const probe = JSON.parse(native.send.mock.calls[0]![0])
+    expect(probe.method).toBe('system.info')
+    answer(probe.id)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(native.attempts).toHaveLength(1)
+    expect(connection.status.get().phase).toBe('open')
+    connection.stop()
+  })
+
+  it('recovers a stale socket after wake without resending a request that may have run', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    const sent = connection.request('thread.pin', { threadId: 'chat', pinned: true })
+    const uncertain = expect(sent).rejects.toThrow(/may still have done it/)
+    native.emit('change', 'background')
+    native.emit('change', 'active')
+    await vi.advanceTimersByTimeAsync(4000)
+    await uncertain
+    expect(native.attempts).toHaveLength(2)
+    const queued = connection.request('system.info', {})
+    open(1)
+    expect(connection.status.get().phase).toBe('connecting')
+    open(2)
+    expect(native.send.mock.calls.map(([frame]) => JSON.parse(frame).method)).toEqual([
+      'thread.pin',
+      'system.info',
+      'system.info',
+    ])
+    const id = JSON.parse(native.send.mock.calls.at(-1)![0]).id
+    native.emit('onLinkFrames', { attempt: 1, frames: [JSON.stringify({ id, result: 'stale' })] })
+    answer(id)
+    await expect(queued).resolves.toEqual({})
+    connection.stop()
+  })
+
+  it('pauses reconnection in the background and resumes once on return', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    open()
+    native.emit('change', 'background')
+    native.emit('onLinkState', { attempt: 1, state: 'closed', code: 'network', error: 'Offline' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(native.attempts).toHaveLength(1)
+    native.emit('change', 'active')
+    expect(native.attempts).toHaveLength(2)
+    connection.stop()
+  })
+
+  it('never sends a queued action to another computer', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    const queued = connection.request('thread.pin', { threadId: 'old', pinned: true })
+    connection.start({ ...pairing, key: 'other' })
+    await expect(queued).rejects.toThrow(/Disconnected/)
+    open()
+    expect(native.send).not.toHaveBeenCalled()
+    connection.stop()
+  })
+
+  it('rejects queued and new requests after revocation, including after a network change', async () => {
+    const connection = new Connection()
+    connection.start(pairing)
+    const queued = connection.request('system.info', {})
+    native.emit('onLinkState', {
+      attempt: 1,
+      state: 'failed',
+      error: 'Revoked',
+      code: 'not_paired',
+    })
+    await expect(queued).rejects.toThrow('Revoked')
+    await expect(connection.request('system.info', {})).rejects.toThrow('Revoked')
+    native.emit('onPathChange', { satisfied: true, wifi: true, expensive: false })
+    native.emit('onPathChange', { satisfied: true, wifi: false, expensive: true })
+    open(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(connection.status.get()).toMatchObject({ phase: 'refused', code: 'not_paired' })
+    expect(native.attempts).toHaveLength(1)
+    expect(native.send).not.toHaveBeenCalled()
+    connection.stop()
+  })
+
+  it('only persists the confirmed computer and never its one-time code', () => {
+    const connection = new Connection()
+    connection.start({ ...pairing, secret: 'one-use' })
+    expect(native.writePairing).not.toHaveBeenCalled()
+    open()
+    expect(native.writePairing).toHaveBeenCalledTimes(1)
+    const saved = JSON.parse(native.writePairing.mock.calls[0]![0])
+    expect(saved).toMatchObject({ deviceId: 'd', key: pairing.key, lastHost: pairing.hosts[0] })
+    expect(saved).not.toHaveProperty('secret')
+    connection.stop()
+  })
+
+  it('stops cleanly if the device cannot store the confirmed key', () => {
+    const connection = new Connection()
+    native.writePairing.mockImplementationOnce(() => {
+      throw new Error('test failure')
+    })
+    connection.start({ ...pairing, secret: 'one-use' })
+    open()
+    expect(connection.status.get()).toMatchObject({ phase: 'refused', code: 'keychain' })
+    expect(native.send).not.toHaveBeenCalled()
+    connection.stop()
+  })
 })
 
 afterEach(() => {

@@ -23,6 +23,7 @@ import { useRef, useState, useSyncExternalStore } from 'react'
 import type { ChatItem, ChatPart } from '@yolren/contracts'
 import { IMAGE_NOT_ATTACHED } from '../engine/chat/words'
 import { handedBack } from '../features/answers/drafts'
+import { insertInField } from '../features/composer/insert'
 import { host, request } from '../host'
 import { PencilIcon, SendIcon } from '../icons'
 import { inView } from '../message'
@@ -179,14 +180,7 @@ function putInBox(chat: string, box: HTMLElement | null, words: string) {
   if (!box?.isConnected || !inView(box))
     return handedBack({ type: 'chat.draft', chat, parts: [{ text: words }], why: '' })
   const typed = (box.textContent ?? '').trim() !== '' || box.querySelector('.yl-inline') !== null
-  box.focus({ preventScroll: true })
-  const start = document.createRange()
-  start.setStart(box, 0)
-  start.collapse(true)
-  const selection = getSelection()
-  selection?.removeAllRanges()
-  selection?.addRange(start)
-  document.execCommand('insertText', false, typed ? `${words}\n\n` : words)
+  insertInField(box, typed ? `${words}\n\n` : words, 'prepend')
 }
 
 /** Takes a waiting message back from the server's queue; whether it was. Not taken back (it

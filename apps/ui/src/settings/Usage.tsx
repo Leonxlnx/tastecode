@@ -184,7 +184,7 @@ export function Usage() {
               </div>
             ) : (
               <p className="yl-set__loading">
-                <RunningIcon />
+                <RunningIcon kind="chase" />
                 Reading your agents’ histories…
               </p>
             )}
@@ -195,7 +195,7 @@ export function Usage() {
           <div className="yl-set__card">
             {indexing ? (
               <p className="yl-set__loading">
-                <RunningIcon />
+                <RunningIcon kind="chase" />
                 Reading your agents’ histories{progressOf(indexing)}…
               </p>
             ) : (
@@ -400,7 +400,7 @@ function Rebuild() {
             </span>
             {rebuilding || reading ? (
               <span className="yl-set__state">
-                <RunningIcon />
+                <RunningIcon kind="chase" />
                 {!reading
                   ? 'Clearing'
                   : reading.total > 0

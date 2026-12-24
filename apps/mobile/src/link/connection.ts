@@ -27,10 +27,10 @@ type Pending = {
 /** Retries back off 1, 2, 4, 8 seconds, then keep trying every 10 while the app is open. */
 const MAX_RETRY_MS = 10_000
 const HEALTH_INTERVAL_MS = 20_000
-const QUIET_BEFORE_CHECK_MS = 25_000
+const PROBE_TIMEOUT_MS = 4_000
 /** How long an attempt someone sees stays on screen, so an instant refusal does not flash. */
 const SHOWN_ATTEMPT_MS = 600
-const REFUSALS = new Set(['not_paired', 'pairing_expired'])
+const REFUSALS = new Set(['not_paired', 'pairing_expired', 'bad_key', 'bad_hello'])
 
 /**
  * The phone's side of the protocol, over the native encrypted link. Requests
@@ -52,6 +52,7 @@ export class Connection {
   #retryTimer: ReturnType<typeof setTimeout> | undefined
   #retryDelay = 0
   #healthTimer: ReturnType<typeof setInterval> | undefined
+  #probeAttempt: number | undefined
   #appState: string = AppState.currentState ?? 'active'
   #network: string | undefined
   #onPairingChange: (pairing: Pairing) => void = () => {}
@@ -64,7 +65,9 @@ export class Connection {
       const network = `${event.satisfied} ${event.wifi} ${event.expensive}`
       const changed = this.#network !== undefined && network !== this.#network
       this.#network = network
-      if (changed && event.satisfied && this.status.get().phase !== 'open') this.#retry(false)
+      if (!changed || !event.satisfied || this.#appState !== 'active') return
+      if (this.status.get().phase === 'open') this.#checkHealth(true)
+      else this.#retry(false)
     })
     AppState.addEventListener('change', (state) => this.#onAppState(state))
   }
@@ -79,6 +82,8 @@ export class Connection {
   }
 
   start(pairing: Pairing): void {
+    // Nothing queued for one computer may be delivered to another.
+    if (this.#pairing && this.#pairing.key !== pairing.key) this.stop()
     this.#pairing = pairing
     this.#retryDelay = 0
     this.#connect()
@@ -86,7 +91,8 @@ export class Connection {
 
   stop(): void {
     this.#pairing = undefined
-    this.#attempt += 1
+    this.#attempt = 0
+    this.#probeAttempt = undefined
     clearTimeout(this.#retryTimer)
     clearInterval(this.#healthTimer)
     TasteLink.close()
@@ -95,7 +101,6 @@ export class Connection {
     this.status.set({ phase: 'idle' })
   }
 
-  /** Tries again now, as Try Again asks; the screens show the attempt. */
   /** Keeps a name the person chose for the computer, or goes back to its own with none. */
   relabel(label: string | undefined): void {
     const pairing = this.#pairing
@@ -108,6 +113,7 @@ export class Connection {
     this.#onPairingChange(next)
   }
 
+  /** Tries again now, as Try Again asks. */
   reconnectNow(): void {
     this.#retry(true)
   }
@@ -117,6 +123,8 @@ export class Connection {
     params: ParamsOf<M>,
     timeoutMs = 60_000,
   ): Promise<ResultOf<M>> {
+    const status = this.status.get()
+    if (status.phase === 'refused') return Promise.reject(new Error(status.error))
     const id = String(this.#nextId++)
     const frame = JSON.stringify({ id, method, params })
     return new Promise<ResultOf<M>>((resolve, reject) => {
@@ -187,6 +195,10 @@ export class Connection {
     const pairing = this.#pairing
     if (!pairing) return
     clearTimeout(this.#retryTimer)
+    clearInterval(this.#healthTimer)
+    this.#probeAttempt = undefined
+    this.#attempt = 0
+    this.#rejectSent()
     const previous = this.status.get()
     if (shown || previous.phase !== 'waiting') {
       this.status.set({
@@ -200,7 +212,7 @@ export class Connection {
     }
     const hello = JSON.stringify({
       v: 1,
-      name: phoneName(),
+      name: phoneName().trim().slice(0, 80) || 'Phone',
       ...(pairing.secret ? { pair: pairing.secret } : {}),
     })
     try {
@@ -210,32 +222,38 @@ export class Connection {
         port: pairing.port,
         hello,
       })
-    } catch (error) {
+    } catch {
+      this.#rejectAll(new Error('Could not start the encrypted link.'))
+      this.#queue = []
       this.status.set({
         phase: 'refused',
-        error: error instanceof Error ? error.message : String(error),
+        error: 'Could not start the encrypted link. Check the pairing code and device key.',
         code: 'bad_key',
       })
     }
   }
 
   #onState(event: LinkStateEvent): void {
-    if (event.attempt !== this.#attempt) return
+    if (!this.#pairing || !this.#attempt || event.attempt !== this.#attempt) return
     if (event.state === 'open') {
       this.#opened(event.host, event.deviceId, event.serverName)
       return
     }
     clearInterval(this.#healthTimer)
+    this.#attempt = 0
+    this.#probeAttempt = undefined
     const previous = this.status.get()
     this.#rejectSent()
-    if (REFUSALS.has(event.code) && (event.code === 'not_paired' || this.#pairing?.secret)) {
+    if (REFUSALS.has(event.code)) {
+      this.#rejectAll(new Error(event.error))
+      this.#queue = []
       this.status.set({ phase: 'refused', error: event.error, code: event.code })
       return
     }
     if (previous.phase === 'open') {
       // A link that dropped while open usually comes straight back.
       this.status.set({ phase: 'connecting', since: Date.now(), error: event.error })
-      this.#retryTimer = setTimeout(() => this.#connect(), 300)
+      this.#retryTimer = setTimeout(() => this.#retryIfActive(), 300)
       return
     }
     const delay = this.#nextDelay(event.code)
@@ -249,10 +267,14 @@ export class Connection {
           code: event.code,
           retryAt: Date.now() + delay,
         })
-        this.#retryTimer = setTimeout(() => this.#connect(), delay)
+        this.#retryTimer = setTimeout(() => this.#retryIfActive(), delay)
       },
       Math.max(0, SHOWN_ATTEMPT_MS - shownFor),
     )
+  }
+
+  #retryIfActive(): void {
+    if (this.#appState === 'active') this.#connect()
   }
 
   #opened(host: string, deviceId: string, serverName: string): void {
@@ -269,8 +291,18 @@ export class Connection {
         next.name !== pairing.name ||
         next.secret !== pairing.secret
       ) {
+        try {
+          savePairing(next)
+        } catch {
+          this.stop()
+          this.status.set({
+            phase: 'refused',
+            error: 'Could not save this pairing in Keychain.',
+            code: 'keychain',
+          })
+          return
+        }
         this.#pairing = next
-        savePairing(next)
         this.#onPairingChange(next)
       }
     }
@@ -288,13 +320,15 @@ export class Connection {
   }
 
   #nextDelay(code: string): number {
-    if (code === 'disabled' || code === 'local_network_denied') return 10_000
+    if (code === 'disabled' || code === 'local_network_denied' || code === 'update_required')
+      return MAX_RETRY_MS
     this.#retryDelay = this.#retryDelay === 0 ? 1_000 : Math.min(this.#retryDelay * 2, MAX_RETRY_MS)
     return this.#retryDelay
   }
 
   #onFrames(event: LinkFramesEvent): void {
-    if (event.attempt !== this.#attempt) return
+    if (!this.#attempt || event.attempt !== this.#attempt || this.status.get().phase !== 'open')
+      return
     this.#lastFrameAt = Date.now()
     for (const raw of event.frames) {
       let frame: Record<string, unknown>
@@ -363,13 +397,26 @@ export class Connection {
     this.#pending.clear()
   }
 
-  #checkHealth(): void {
+  #checkHealth(force = false): void {
     if (this.#appState !== 'active' || this.status.get().phase !== 'open') return
-    if (Date.now() - this.#lastFrameAt < QUIET_BEFORE_CHECK_MS) return
+    if (!force && Date.now() - this.#lastFrameAt < HEALTH_INTERVAL_MS) return
     const attempt = this.#attempt
-    this.request('system.info', {}, 8_000).catch(() => {
-      if (attempt === this.#attempt && this.status.get().phase === 'open') this.#retry(false)
-    })
+    if (this.#probeAttempt === attempt) return
+    this.#probeAttempt = attempt
+    const lastFrame = this.#lastFrameAt
+    void this.request('system.info', {}, PROBE_TIMEOUT_MS)
+      .catch(() => {
+        if (
+          attempt !== this.#attempt ||
+          this.#appState !== 'active' ||
+          this.#lastFrameAt !== lastFrame
+        )
+          return
+        if (this.status.get().phase === 'open') this.#retry(false)
+      })
+      .finally(() => {
+        if (attempt === this.#probeAttempt) this.#probeAttempt = undefined
+      })
   }
 
   #onAppState(state: AppStateStatus): void {
@@ -378,8 +425,7 @@ export class Connection {
     if (state !== 'active' || previous === 'active') return
     // Coming back from the background: the socket may have died while suspended.
     if (this.status.get().phase === 'open') {
-      this.#lastFrameAt = 0
-      this.#checkHealth()
+      this.#checkHealth(true)
     } else {
       this.#retry(false)
     }

@@ -95,6 +95,39 @@ export function prepareMcpConfig(
   return { servers: result, environment }
 }
 
+function isDisabledMcpOverride(entry: JsonValue): boolean {
+  return (
+    typeof entry === 'object' &&
+    entry !== null &&
+    !Array.isArray(entry) &&
+    entry['enabled'] === false &&
+    entry['command'] === undefined &&
+    entry['url'] === undefined
+  )
+}
+
+/** True when any prepared entry turns off an inherited server (`{ enabled: false }` without transport). */
+export function hasDisabledMcpOverride(servers: Readonly<Record<string, JsonValue>>): boolean {
+  return Object.values(servers).some(isDisabledMcpOverride)
+}
+
+/**
+ * Drops `{ enabled: false }` overrides for servers absent from this account and
+ * workspace's effective Codex config. Codex rejects an override without a
+ * transport when no matching entry exists in config.toml.
+ */
+export function filterDisabledMcpServers(
+  servers: Readonly<PreparedMcpConfig['servers']>,
+  configuredIds: ReadonlySet<string>,
+): PreparedMcpConfig['servers'] {
+  const filtered: PreparedMcpConfig['servers'] = {}
+  for (const [id, entry] of Object.entries(servers)) {
+    if (isDisabledMcpOverride(entry) && !configuredIds.has(id)) continue
+    filtered[id] = entry
+  }
+  return filtered
+}
+
 /**
  * Codex hands its own environment to every shell command the model runs, so
  * the header credentials would reach `printenv`. An `exclude` override would

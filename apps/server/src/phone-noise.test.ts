@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CipherState,
+  encryptWithKey,
   generateNoiseKeyPair,
   NoiseError,
   NoiseInitiator,
@@ -125,5 +127,35 @@ describe('Noise IK', () => {
     const large = Buffer.alloc(3 * 1024 * 1024, 7)
     expect(client.receive.decrypt(server.send.encrypt(large)).equals(large)).toBe(true)
     expect(server.receive.decrypt(client.send.encrypt(large)).equals(large)).toBe(true)
+  })
+
+  it('authenticates record boundaries including an exact multiple and rejects a cut frame', () => {
+    const key = generateNoiseKeyPair().privateKey
+    for (const size of [0, 1, 65518, 65519, 65520, 2 * 65519]) {
+      const body = Buffer.alloc(size, 42)
+      const frame = new CipherState(key).encrypt(body)
+      expect(frame.length).toBe(size + 16 * (Math.floor(size / 65519) + 1))
+      expect(new CipherState(key).decrypt(frame).equals(body)).toBe(true)
+      if (frame.length > 65535) {
+        expect(() => new CipherState(key).decrypt(frame.subarray(0, 65535))).toThrow(NoiseError)
+        const changed = Buffer.from(frame)
+        changed[65535]! ^= 1
+        expect(() => new CipherState(key).decrypt(changed)).toThrow(NoiseError)
+      }
+    }
+  })
+
+  it('rotates each direction at record 4096 using Noise REKEY and keeps the counter', () => {
+    const key = generateNoiseKeyPair().privateKey
+    const send = new CipherState(key)
+    const receive = new CipherState(key)
+    const empty = Buffer.alloc(0)
+    const message = Buffer.from('rotation')
+    for (let i = 0; i < 4096; i++) receive.decrypt(send.encrypt(empty))
+    const next = encryptWithKey(key, (1n << 64n) - 1n, empty, Buffer.alloc(32)).subarray(0, 32)
+    const frame = send.encrypt(message)
+    expect(frame).toEqual(encryptWithKey(next, 4096n, empty, message))
+    expect(frame).not.toEqual(encryptWithKey(key, 4096n, empty, message))
+    expect(receive.decrypt(frame)).toEqual(message)
   })
 })

@@ -14,3 +14,15 @@ const RAW =
 export const isRawProblem = (problem: string) => RAW.test(problem)
 
 export const plainProblem = (problem: string) => (isRawProblem(problem) ? CHECK_FAILED : problem)
+
+const EXTERNAL_KEY = /\bexternal API key\b|\b(?:ANTHROPIC|OPENAI)_API_KEY\b/i
+const SIGN_IN_REFUSED =
+  /\bsign[- ]?in\b|\bsigned out\b|\bexpired\b|\bauthenticat|\bunauthorized\b|\b401\b/i
+
+/** Whether a problem describes a bad external API key (fixed in env, not via browser sign-in). */
+export const isExternalKeyProblem = (problem: string | undefined): boolean =>
+  problem !== undefined && EXTERNAL_KEY.test(problem)
+
+/** Whether a problem indicates an expired or refused sign-in that signing in again can recover. */
+export const isSignInProblem = (problem: string | undefined): boolean =>
+  problem !== undefined && !EXTERNAL_KEY.test(problem) && SIGN_IN_REFUSED.test(problem)

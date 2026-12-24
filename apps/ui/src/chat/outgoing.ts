@@ -1,5 +1,6 @@
 import type { AgentId, ChatEffort, ChatMode, ChatPart, ChatSetup } from '@yolren/contracts'
 import { pathOf } from '../features/answers/paths'
+import { listedAs } from '../listed-as'
 import { mentionWords, type Attachment, type Part } from '../message'
 import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from '../models'
 
@@ -128,14 +129,12 @@ export function runs(model: string): { agent: AgentId; model: string } | null {
   return { agent: agent.id, model: entry.model }
 }
 
-/** The picker's model for an agent's (by the agent's own id for it; none named: the
-    agent's default). Null when the agent doesn't list it. */
+/** The picker's model for an agent's (by the agent's own id for it, or another it was saved
+    under; none named: the agent's default). Null when the agent has nothing like it. */
 export function pickerModel(agent: AgentId, model: string): string | null {
   const owner = agentOf(agent)
   const listed = owner?.models ?? []
-  const own = model
-    ? listed.find((one) => one.id === model)
-    : (listed.find((one) => one.default) ?? listed[0])
+  const own = model ? listedAs(listed, model) : (listed.find((one) => one.default) ?? listed[0])
   return owner && own ? modelKey(owner.id, own.id) : null
 }
 

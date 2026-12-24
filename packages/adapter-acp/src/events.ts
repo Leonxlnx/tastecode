@@ -1,4 +1,5 @@
 import type { DomainEvent, Item, PlanStep } from '@harness/contracts'
+import { effectiveToolKind } from './approvals.js'
 import { changedRegions, type ChangedRegion } from './line-diff.js'
 import type { SessionUpdate, ToolCallContent, ToolCallFields, ToolKind } from './protocol.js'
 import { pathsOfToolCall } from './workspace-paths.js'
@@ -208,7 +209,10 @@ export class Streamer {
     // content it does carry replaces the last one, as ACP has it: Grok sends a
     // command's output from the start again with every new piece.
     const known = this.#call(id, update.sessionUpdate === 'tool_call')
-    const kind = update.kind ?? known.kind
+    const kind = effectiveToolKind({
+      kind: update.kind ?? known.kind,
+      ...(Array.isArray(update.content) ? { content: update.content } : {}),
+    })
     const title = update.title ?? known.title
     const output = outputOf(update.content) || known.output
     const finished = update.status === 'completed' || update.status === 'failed'

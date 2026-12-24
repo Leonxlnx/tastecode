@@ -14,7 +14,7 @@ export function ComputerRow({ chat }: { chat: string }) {
       <div className="yl-acc__inner">
         <div className="yl-now" role="status">
           <span className="yl-now__mark">
-            <RunningIcon />
+            <RunningIcon kind="chase" />
           </span>
           <span className="yl-now__doing">Using your computer</span>
           <span className="yl-thread__gap" />

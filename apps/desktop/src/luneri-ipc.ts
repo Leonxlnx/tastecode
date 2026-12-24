@@ -1,3 +1,4 @@
+import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   BrowserWindow,
@@ -41,33 +42,141 @@ export function isAllowedLuneriSender(facts: SenderFacts): boolean {
   )
 }
 
+// Compared without case: macOS and Windows disks ignore it, and refusing a folder that only
+// differs in case is the safe mistake.
+function isWithin(parent: string, child: string, pathApi: PathApi): boolean {
+  const relative = pathApi.relative(parent.toLowerCase(), child.toLowerCase())
+  return (
+    relative === '' ||
+    (!relative.startsWith(`..${pathApi.sep}`) && relative !== '..' && !pathApi.isAbsolute(relative))
+  )
+}
+
+/**
+ * The checkout folder name when `resolved` lies strictly inside a chat checkout under
+ * `worktreeRoot` (not `worktreeRoot` itself, not the checkout's root, and not Git metadata).
+ */
+function checkoutName(
+  resolved: string,
+  worktreeRoot: string,
+  pathApi: PathApi,
+): string | undefined {
+  const relative = pathApi.relative(worktreeRoot.toLowerCase(), resolved.toLowerCase())
+  if (
+    relative === '' ||
+    relative === '..' ||
+    relative.startsWith(`..${pathApi.sep}`) ||
+    pathApi.isAbsolute(relative)
+  ) {
+    return undefined
+  }
+  const parts = relative.split(pathApi.sep)
+  if (parts.length < 2 || parts.includes('.git')) return undefined
+  const resolvedParts = resolved.split(pathApi.sep)
+  return resolvedParts[resolvedParts.length - parts.length] || undefined
+}
+
 /**
  * A path the page may move to the Trash: absolute, not a drive or filesystem root, nothing of
- * the app's own data, and neither the home folder nor a folder that holds it. Undefined when
- * it is not one.
+ * the app's own data (except files and folders strictly inside a chat checkout under
+ * `<data>/trees`, excluding Git metadata), and neither the home folder nor a folder that holds
+ * it. Undefined when it is not one.
  */
 export function trashablePath(
   value: unknown,
   protectedDirectory: string,
   homeDirectory: string,
   pathApi: PathApi = path,
+  worktreeDirectory?: string,
 ): string | undefined {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0')) return undefined
   if (!pathApi.isAbsolute(value)) return undefined
   const resolved = pathApi.resolve(value)
   if (pathApi.parse(resolved).root === resolved) return undefined
-  // Compared without case: macOS and Windows disks ignore it, and refusing a folder that only
-  // differs in case is the safe mistake.
-  const within = (parent: string, child: string) => {
-    const relative = pathApi.relative(parent.toLowerCase(), child.toLowerCase())
-    return !relative.startsWith('..') && !pathApi.isAbsolute(relative)
+  const protectedResolved = pathApi.resolve(protectedDirectory)
+  const worktreeResolved = pathApi.resolve(
+    worktreeDirectory ?? pathApi.join(protectedResolved, 'trees'),
+  )
+  // Never the app's data folder itself or a folder that holds it.
+  if (isWithin(resolved, protectedResolved, pathApi)) return undefined
+  // Inside the app's data, only descendants of a chat checkout under trees are trashable.
+  if (
+    isWithin(protectedResolved, resolved, pathApi) &&
+    !checkoutName(resolved, worktreeResolved, pathApi)
+  ) {
+    return undefined
   }
-  // Neither the app's data nor a folder that holds it.
-  if (within(protectedDirectory, resolved) || within(resolved, protectedDirectory)) return undefined
   // Not the home folder or a folder that holds it: a wrong path must not take everything.
-  if (pathApi.isAbsolute(homeDirectory) && within(resolved, pathApi.resolve(homeDirectory)))
+  if (
+    pathApi.isAbsolute(homeDirectory) &&
+    isWithin(resolved, pathApi.resolve(homeDirectory), pathApi)
+  )
     return undefined
   return resolved
+}
+
+async function verifiedTrashTarget(
+  value: unknown,
+  protectedDirectory: string,
+  homeDirectory: string,
+  worktreeDirectory?: string,
+): Promise<string | undefined> {
+  const target = trashablePath(value, protectedDirectory, homeDirectory, path, worktreeDirectory)
+  if (!target) return undefined
+  const protectedResolved = path.resolve(protectedDirectory)
+  const worktreeResolved = path.resolve(worktreeDirectory ?? path.join(protectedResolved, 'trees'))
+  const inProtected = isWithin(protectedResolved, target, path)
+  const expectedCheckout = inProtected
+    ? checkoutName(target, worktreeResolved, path)?.toLowerCase()
+    : undefined
+  let realParent: string
+  try {
+    realParent = await realpath(path.dirname(target))
+  } catch (error) {
+    // Inside the app's data folder, require an existing checkout parent to verify symlinks and
+    // git worktree metadata. Outside it, preserve letting the trash call reject missing paths.
+    if (!inProtected && (error as NodeJS.ErrnoException)?.code === 'ENOENT') return target
+    return undefined
+  }
+  const realProtected = await realpath(protectedResolved).catch(() =>
+    inProtected ? undefined : protectedResolved,
+  )
+  if (!realProtected) return undefined
+  const realHome = path.isAbsolute(homeDirectory)
+    ? await realpath(homeDirectory).catch(() => path.resolve(homeDirectory))
+    : homeDirectory
+  const realWorktree = await realpath(worktreeResolved).catch(() =>
+    inProtected ? undefined : path.join(realProtected, 'trees'),
+  )
+  if (!realWorktree) return undefined
+  const realTarget = trashablePath(
+    path.join(realParent, path.basename(target)),
+    realProtected,
+    realHome,
+    path,
+    realWorktree,
+  )
+  if (!realTarget) return undefined
+  const realInProtected = isWithin(realProtected, realTarget, path)
+  if (inProtected || realInProtected) {
+    const realCheckout = checkoutName(realTarget, realWorktree, path)
+    if (!realCheckout) return undefined
+    // A symlink inside one checkout must never resolve outside that checkout.
+    if (expectedCheckout !== undefined && realCheckout.toLowerCase() !== expectedCheckout)
+      return undefined
+    // Only a real git worktree root under trees is exempted from app-data protection.
+    const checkoutRoot = path.join(realWorktree, realCheckout)
+    try {
+      const rootStat = await lstat(checkoutRoot)
+      if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return undefined
+      const gitMeta = await lstat(path.join(checkoutRoot, '.git'))
+      if (gitMeta.isSymbolicLink() || (!gitMeta.isFile() && !gitMeta.isDirectory()))
+        return undefined
+    } catch {
+      return undefined
+    }
+  }
+  return target
 }
 
 /** A path the page may show in the file manager: absolute, normalised. */
@@ -84,7 +193,7 @@ export function parseLuneriNote(value: unknown): LuneriNote | undefined {
   const { title, body, tag } = value as Record<string, unknown>
   if (typeof title !== 'string' || typeof body !== 'string' || typeof tag !== 'string')
     return undefined
-  if (tag.length === 0 || tag.length > 256) return undefined
+  if (tag.length > 256) return undefined
   return { title: title.slice(0, 120), body: body.slice(0, 240), tag }
 }
 
@@ -103,6 +212,8 @@ export type LuneriIpcDependencies = {
   trash: (path: string) => Promise<boolean>
   reveal: (path: string) => void
   protectedDirectory: string
+  /** Where chat worktrees live when different from `<protectedDirectory>/trees`. */
+  worktreeDirectory?: string
   /** The user's home folder: neither it nor a folder holding it is ever trashed. */
   homeDirectory: string
   popOut: (from: BrowserWindow | null) => void
@@ -133,7 +244,12 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   })
   ipcMain.handle(C.trash, async (event, value: unknown) => {
     if (!deps.isAllowedSender(event)) return false
-    const target = trashablePath(value, deps.protectedDirectory, deps.homeDirectory)
+    const target = await verifiedTrashTarget(
+      value,
+      deps.protectedDirectory,
+      deps.homeDirectory,
+      deps.worktreeDirectory,
+    )
     return target ? deps.trash(target) : false
   })
   on(C.reveal, (_event, value) => {

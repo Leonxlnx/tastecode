@@ -11,7 +11,6 @@
  * where the list names one.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { SearchIcon } from '../icons'
 import type { SettingsSection } from '../Settings'
 
 export type SearchEntry = {
@@ -27,6 +26,7 @@ export type SearchEntry = {
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
+    { label: 'Appearance', words: 'dark light system colour look' },
     { label: 'Close button', words: 'close tab x cross left right side' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
@@ -39,9 +39,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   ],
   appearance: [
     { label: 'Theme', words: 'appearance dark light system mode colour look' },
-    { label: 'Make your own', words: 'theme custom editor colours font corners' },
-    { label: 'High contrast', words: 'theme accessibility readable' },
-    { label: 'New chat page', words: 'home start chats bands quiet list wallpaper' },
+    { label: 'Text size', words: 'chat font reading code small medium large' },
     {
       label: 'Background',
       words: 'wallpaper backdrop gradient animated pattern picture image photo',
@@ -62,7 +60,6 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       words: 'chat wallpaper gradient quiet background',
       behind: 'New chat page',
     },
-    { label: 'Text size', words: 'chats font bigger larger smaller reading zoom code' },
     { label: 'Effect', words: 'grain dither drift texture', behind: 'New chat page' },
     {
       label: 'Fine tuning',
@@ -84,7 +81,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Reply before working', words: 'replies reply first short answer before tools' },
   ],
   import: [
-    { label: 'Import chats', words: 'bring in sessions history claude codex existing' },
+    {
+      label: 'Import chats',
+      words: 'bring in sessions history claude codex existing t3 code projects pins',
+    },
     { label: 'All folders', words: 'projects sessions' },
   ],
   models: [{ label: 'Model picker', words: 'models hide show list choose' }],
@@ -290,7 +290,6 @@ export function SettingsSearch({
         if (!box.current?.contains(e.relatedTarget as Node | null)) setOpen(false)
       }}
     >
-      <SearchIcon size={14} />
       <input
         className="yl-set__search"
         type="text"

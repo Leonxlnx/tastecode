@@ -38,7 +38,11 @@ export type FakePr = {
   body: string
   comments: string[]
   /** `commit`: the one the review is about. */
-  reviews: { who: string; state: 'approved' | 'changes'; commit?: string }[]
+  reviews: {
+    who: string
+    state: 'approved' | 'changes' | 'commented' | 'dismissed'
+    commit?: string
+  }[]
   requested: string[]
   assignees: string[]
   labels: string[]

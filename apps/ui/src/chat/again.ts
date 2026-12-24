@@ -15,6 +15,7 @@ import {
 import { FORM_REPLY_PREFIX, PASSED_ON_PREFIX, UNTIL_PROMPT_PREFIX } from '../engine/core/dev'
 import { withCreatify } from '../features/composer/creatify'
 import { draftOf } from './Queued'
+import { withTier } from './setupTier'
 import { sendMessage } from './store'
 
 export const TRY_AGAIN = 'Try that again.'
@@ -63,13 +64,13 @@ const underWay = new Set<string>()
 
 export async function tryAgain(chat: string, items: ChatItem[], turn: string, info: ChatInfo) {
   const mine = unanswered(items, turn)
-  if (mine.length === 0) return void sendMessage(chat, [{ text: TRY_AGAIN }], info.setup)
+  if (mine.length === 0) return void sendMessage(chat, [{ text: TRY_AGAIN }], withTier(info.setup))
   if (underWay.has(chat)) return
   underWay.add(chat)
   try {
     const parts = await asSent(chat, mine)
     const back = info.can?.edit !== false && mine.length === 1 ? mine[0]!.id : undefined
-    sendMessage(chat, parts, info.setup, undefined, back)
+    sendMessage(chat, parts, withTier(info.setup), undefined, back)
   } finally {
     underWay.delete(chat)
   }

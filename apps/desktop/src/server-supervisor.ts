@@ -170,6 +170,12 @@ type SupervisorCallbacks = {
   onComputerUse?: ((using: boolean) => boolean) | undefined
   /** Ends the interface's terminals in a folder; settles once they are gone. */
   onEndTerminals?: ((folder: string) => Promise<void>) | undefined
+  /**
+   * Reaps detached child process groups left behind by a server that died hard
+   * (SIGKILL, OOM, native crash) or was force-stopped. Invoked immediately on exit
+   * with the dead server's PID when known, and awaited before launching a replacement.
+   */
+  onReapOrphans?: ((ownerPid?: number) => void | Promise<void>) | undefined
 }
 
 type CommandSupervisorOptions = {
@@ -181,6 +187,7 @@ type CommandSupervisorOptions = {
 }
 
 export type SupervisedServerProcess = {
+  pid?: number | undefined
   stdout: NodeJS.ReadableStream | null
   stderr: NodeJS.ReadableStream | null
   kill: () => boolean
@@ -210,6 +217,9 @@ export type SupervisorOptions = SupervisorCallbacks &
 
 function supervisedChildProcess(child: ChildProcess): SupervisedServerProcess {
   return {
+    get pid() {
+      return child.pid
+    },
     stdout: child.stdout,
     stderr: child.stderr,
     kill: () => child.kill('SIGKILL'),
@@ -255,6 +265,8 @@ export class ServerSupervisor {
   #takenPort: number | undefined
   /** The last error a server said, across attempts: the reason once the restarts end. */
   #lastWords: { text: string; at: number } | undefined
+  #orphanCleanup: Promise<void> | undefined
+  #startingAfterCleanup = false
 
   constructor(options: SupervisorOptions) {
     this.#options = options
@@ -282,11 +294,11 @@ export class ServerSupervisor {
 
   /** Starts again after giving up. Only a user action calls this, so it cannot loop. */
   restart(): boolean {
-    if (this.#stopped || this.#child || !this.#gaveUp) return false
+    if (this.#stopped || this.#child || this.#startingAfterCleanup || !this.#gaveUp) return false
     this.#gaveUp = false
     this.#failures = 0
     this.#lastWords = undefined
-    this.start()
+    this.#startAfterCleanup(this.#orphanCleanup)
     return true
   }
 
@@ -295,12 +307,12 @@ export class ServerSupervisor {
    * or instead of waiting for the next one. Only a user action calls this, so it cannot loop.
    */
   retryNow(): boolean {
-    if (this.#stopped || this.#child) return false
+    if (this.#stopped || this.#child || this.#startingAfterCleanup) return false
     if (this.#gaveUp) return this.restart()
     if (!this.#restartTimer) return false
     clearTimeout(this.#restartTimer)
     this.#restartTimer = undefined
-    this.start()
+    this.#startAfterCleanup(this.#orphanCleanup)
     return true
   }
 
@@ -311,7 +323,8 @@ export class ServerSupervisor {
    * A ready line from an earlier child never settles a later attempt's wait.
    */
   whenReady(timeoutMs = SERVER_READY_WAIT_MS): Promise<void> {
-    if (this.#child ? this.#ready : !this.#restartTimer) return Promise.resolve()
+    if (this.#child ? this.#ready : !this.#restartTimer && !this.#startingAfterCleanup)
+      return Promise.resolve()
     return new Promise((resolve) => {
       const release = () => {
         clearTimeout(deadline)
@@ -320,6 +333,55 @@ export class ServerSupervisor {
       }
       const deadline = setTimeout(release, timeoutMs)
       this.#readyWaiters.add(release)
+    })
+  }
+
+  #reapOrphans(ownerPid: number | undefined): Promise<void> {
+    const reap = this.#options.onReapOrphans
+    if (!reap) return Promise.resolve()
+    const invoke = () =>
+      new Promise<void>((resolve) => {
+        let settled = false
+        const finish = () => {
+          if (settled) return
+          settled = true
+          clearTimeout(budget)
+          resolve()
+        }
+        const budget = setTimeout(finish, SERVER_TREE_STOP_BUDGET_MS)
+        budget.unref?.()
+        let result: void | Promise<void>
+        try {
+          result = reap(ownerPid)
+        } catch (error: unknown) {
+          this.#options.onLog(`orphan cleanup failed: ${String(error)}`)
+          finish()
+          return
+        }
+        void Promise.resolve(result)
+          .catch((error: unknown) => {
+            this.#options.onLog(`orphan cleanup failed: ${String(error)}`)
+          })
+          .finally(finish)
+      })
+    const chained = this.#orphanCleanup ? this.#orphanCleanup.then(invoke) : invoke()
+    this.#orphanCleanup = chained
+    void chained.finally(() => {
+      if (this.#orphanCleanup === chained) this.#orphanCleanup = undefined
+    })
+    return chained
+  }
+
+  #startAfterCleanup(cleanup: Promise<void> | undefined): void {
+    if (!cleanup) {
+      this.start()
+      return
+    }
+    if (this.#startingAfterCleanup) return
+    this.#startingAfterCleanup = true
+    void cleanup.finally(() => {
+      this.#startingAfterCleanup = false
+      if (!this.#stopped && !this.#child) this.start()
     })
   }
 
@@ -462,6 +524,7 @@ export class ServerSupervisor {
       if (finished || forced) return
       forced = true
       clearTimeout(timer)
+      const deadPid = child.pid
       if (child.killTree) {
         // The app still quits when taskkill is slow on a loaded PC.
         const budget = setTimeout(finish, SERVER_TREE_STOP_BUDGET_MS)
@@ -470,6 +533,9 @@ export class ServerSupervisor {
           .catch((error: unknown) => {
             this.#options.onLog(`server could not be stopped: ${String(error)}`)
           })
+          .then(() =>
+            this.#options.onReapOrphans ? this.#reapOrphans(deadPid) : Promise.resolve(),
+          )
           .finally(() => {
             clearTimeout(budget)
             finish()
@@ -480,7 +546,10 @@ export class ServerSupervisor {
         child.kill()
       } catch (error) {
         this.#options.onLog(`server could not be stopped: ${String(error)}`)
-      } finally {
+      }
+      if (this.#options.onReapOrphans) {
+        void this.#reapOrphans(deadPid).finally(finish)
+      } else {
         finish()
       }
     }
@@ -551,11 +620,14 @@ export class ServerSupervisor {
       }
     }
     const startFailed = !this.#ready
+    const deadPid = child.pid
     this.#child = undefined
     this.#ready = false
     // This attempt is over: its waiters go and find out what holds the port.
     this.#releaseReadyWaiters()
     if (this.#stopped) return
+    // Reap detached agent groups of the dead server immediately, even if we back off or give up.
+    const cleanup = this.#options.onReapOrphans ? this.#reapOrphans(deadPid) : undefined
     try {
       this.#options.onCrashed?.(!startFailed)
     } catch (error) {
@@ -596,7 +668,7 @@ export class ServerSupervisor {
     this.#options.onLog(`restarting server in ${delay}ms (attempt ${this.#failures})`)
     this.#restartTimer = setTimeout(() => {
       this.#restartTimer = undefined
-      this.start()
+      this.#startAfterCleanup(cleanup)
     }, delay)
   }
 }

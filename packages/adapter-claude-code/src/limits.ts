@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { withClaudeAccount } from './account-home.js'
+import { claudeOverallLimit, withClaudeAccount } from './account-home.js'
 import type { ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
 import {
@@ -18,6 +18,7 @@ export type ProviderLimit = {
   resetsAt?: number | undefined
   windowMinutes?: number | undefined
   valueLabel?: string | undefined
+  overall?: boolean | undefined
 }
 
 export type ClaudeLimitSource =
@@ -97,6 +98,7 @@ function windowRow(
       id,
       label,
       usedPercent: window.utilization,
+      overall: claudeOverallLimit(id),
       ...(window.resets_at === null ? {} : { resetsAt: window.resets_at }),
       ...(windowMinutes === undefined ? {} : { windowMinutes }),
     },
@@ -190,6 +192,7 @@ function liveRow(
       id: type,
       label: window.label,
       usedPercent: Math.round(utilization * 10_000) / 100,
+      overall: claudeOverallLimit(type),
       ...(resetsAt === null || resetsAt === undefined ? {} : { resetsAt: resetsAt * 1000 }),
       windowMinutes: window.windowMinutes,
     },

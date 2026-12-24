@@ -7,9 +7,50 @@
  * When the app's server couldn't start (`failed`) nothing is held: the words stay in the box,
  * and `unsent` says so while the server is down and they stay the same.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react'
+import { host } from '../../host'
 import type { Part } from '../../message'
 import { filesComing, unfinished, wordsOfBox } from '../drafts/kept'
+
+export type ChatReadStatus = { failed: boolean; missing: boolean }
+const READ_UNKNOWN: ChatReadStatus = { failed: false, missing: false }
+const readStatuses = new Map<string, ChatReadStatus>()
+const readListeners = new Set<() => void>()
+
+host.on((message) => {
+  if (message.type === 'chat.history') {
+    const failed = message.missing === true || message.failed !== undefined
+    const missing = message.missing === true
+    const prev = readStatuses.get(message.chat)
+    if (prev && prev.failed === failed && prev.missing === missing) return
+    readStatuses.set(message.chat, { failed, missing })
+    for (const listener of readListeners) listener()
+  } else if (message.type === 'chat.deleted' && message.gone) {
+    if (readStatuses.delete(message.chat)) {
+      for (const listener of readListeners) listener()
+    }
+  }
+})
+
+const subscribeRead = (listener: () => void) => {
+  readListeners.add(listener)
+  return () => {
+    readListeners.delete(listener)
+  }
+}
+
+/** Whether a chat's last history read failed or found the chat missing. */
+export const useChatReadStatus = (chat: string | null): ChatReadStatus =>
+  useSyncExternalStore(subscribeRead, () =>
+    chat ? (readStatuses.get(chat) ?? READ_UNKNOWN) : READ_UNKNOWN,
+  )
 
 const keyOf = (parts: readonly Part[]) => JSON.stringify(parts)
 
@@ -22,17 +63,25 @@ export function useHeldSend(at: {
   form: RefObject<HTMLFormElement | null>
   /** The app's server couldn't start: nothing sent now would go. */
   failed?: boolean
-}): { hold: (sent: readonly Part[]) => void; unsent: boolean } {
-  const { parts, ready, settled, form, failed = false } = at
+  /** The chat's history couldn't be read (or is missing): do not auto-send a held prompt. */
+  readFailed?: boolean
+}): { hold: (sent: readonly Part[]) => void; unsent: boolean; readUnsent: boolean } {
+  const { parts, ready, settled, form, failed = false, readFailed = false } = at
   // The words that were sent (as `keyOf` has them), while they wait.
   const [held, setHeld] = useState<string | null>(null)
   // The words that were sent while the server couldn't start, while they stay.
   const [unsent, setUnsent] = useState<string | null>(null)
+  // The words that were held while a chat's history read failed, while they stay.
+  const [readUnsent, setReadUnsent] = useState<string | null>(null)
   const now = keyOf(parts)
 
   useEffect(() => {
     if (unsent !== null && unsent !== now) setUnsent(null)
   }, [unsent, now])
+
+  useEffect(() => {
+    if (readUnsent !== null && readUnsent !== now) setReadUnsent(null)
+  }, [readUnsent, now])
 
   useEffect(() => {
     if (held === null) return
@@ -41,22 +90,29 @@ export function useHeldSend(at: {
       if (held === keyOf(parts)) setUnsent(held)
       return
     }
+    if (readFailed) {
+      setHeld(null)
+      if (held === keyOf(parts)) setReadUnsent(held)
+      return
+    }
     if (held !== keyOf(parts) || (settled && !ready)) setHeld(null)
     else if (ready) {
       setHeld(null)
       form.current?.requestSubmit()
     }
-  }, [held, parts, ready, settled, form, failed])
+  }, [held, parts, ready, settled, form, failed, readFailed])
 
   return {
     /** `sent`: what the box held as it was sent, which may not be drawn yet. */
     hold: (sent) => {
       if (sent.length === 0) return
       if (failed) setUnsent(keyOf(sent))
+      else if (readFailed) setReadUnsent(keyOf(sent))
       else if (!settled) setHeld(keyOf(sent))
     },
     // Only while the server is down: once it is back the words can simply be sent.
     unsent: failed && unsent !== null && unsent === now,
+    readUnsent: readFailed && readUnsent !== null && readUnsent === now,
   }
 }
 

@@ -90,6 +90,7 @@ import { useAskToClose } from './leave'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 import { copyText } from '../clipboard'
+import { useImageMenu } from '../ImageMenu'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
@@ -901,11 +902,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           const renaming = editing?.kind === 'rename' && editing.path === path
           const icon = entry.dir ? (
             <span className="yl-row__icon yl-tree__icon">
-              {openDirs.includes(path) ? (
-                <FolderOpenIcon size={14} className="yl-tree__folder" />
-              ) : (
-                <FolderIcon size={14} className="yl-tree__folder" />
-              )}
+              <FolderIcon size={14} className="yl-tree__folder" />
               <ChevronIcon size={14} className="yl-row__chevron" />
             </span>
           ) : (
@@ -936,7 +933,6 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
               data-path={path}
               data-dir={entry.dir || undefined}
               data-ignored={entry.ignored || undefined}
-              data-changed={markOf(changes, changeKey(path), entry.dir)}
               data-current={(!entry.dir && file?.path === path) || undefined}
               data-selected={selected === path || undefined}
               data-fresh={fresh === path || undefined}
@@ -961,18 +957,18 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
             >
               {icon}
               <span className="yl-tree__name">{entry.name}</span>
-              {!entry.dir ? (
-                <Changed change={changes?.files.get(changeKey(path))} />
-              ) : changes?.dirs.has(changeKey(path)) ? (
-                <span
-                  className="yl-tree__dot"
-                  title={
-                    changes.dirs.get(changeKey(path))
-                      ? 'Holds changes of this chat'
-                      : 'Holds changes'
-                  }
-                />
-              ) : null}
+              {(() => {
+                const status = !entry.dir ? changes?.files.get(changeKey(path))?.status : undefined
+                if (status)
+                  return (
+                    <span className="yl-tree__mark" data-status={status} title={WORD[status]}>
+                      {LETTER[status]}
+                    </span>
+                  )
+                return entry.dir && changes?.dirs.has(changeKey(path)) ? (
+                  <span className="yl-tree__dot" title="Holds changes" />
+                ) : null
+              })()}
             </button>
           )
           if (!entry.dir) return <div key={entry.name}>{row}</div>
@@ -1022,8 +1018,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
   return (
     <>
       <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
-        {/* Over the tree the field finds a file; over an open one, which has none, this does. */}
-        <ToolFold shown={!!root && viewing}>
+        {root && (
           <Tool
             label="Go to file"
             keys={`${MOD}P`}
@@ -1033,7 +1028,7 @@ export function FilesPane({ active, place: paneId }: PaneProps) {
           >
             <SearchIcon />
           </Tool>
-        </ToolFold>
+        )}
         <ToolFold shown={!!root && !viewing}>
           <Tool label="New file" onClick={() => void startNew(false)}>
             <FilePlusIcon />
@@ -1335,6 +1330,7 @@ function Viewer({
   const at = relative.lastIndexOf('/')
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const [url, setUrl] = useState<string | null>(null)
+  const imageMenu = useImageMenu()
   const editor = useRef<EditorHandle>(null)
   const [dirty, setDirty] = useState(false)
   const [state, setState] = useState<
@@ -1709,11 +1705,14 @@ function Viewer({
               <img
                 src={url}
                 alt={relative}
+                draggable={false}
+                {...imageMenu.menuOn(url)}
                 onLoad={(e) =>
                   setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
                 }
               />
             )}
+            {imageMenu.menu}
           </div>
         ) : (
           <Empty

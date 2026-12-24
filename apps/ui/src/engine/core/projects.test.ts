@@ -302,4 +302,107 @@ describe('projects store: changes the server names', () => {
     expect(t.reads).toBe(1)
     expect(t.store.projects()).toEqual([project('/one', sessions), two])
   })
+
+  it('settles local read, unpin, and unarchive patches when the server omits default fields (S057)', async () => {
+    const initial = [
+      project('/one', [
+        chat('a', {
+          unread: true,
+          status: 'ready',
+          pinned: true,
+          lifecycle: { state: 'settled', settledAt: 2, reason: 'manual' },
+          lastActiveAt: 100,
+        }),
+      ]),
+    ]
+    const t = setup(initial)
+    await flush()
+
+    // User opens the unread chat, unpins it, and unarchives it.
+    t.store.patch('a', {
+      unread: false,
+      status: 'idle',
+      pinned: false,
+      lifecycle: { state: 'active', keepActive: false },
+    })
+
+    // Server sends an update omitting default fields (as project-list.ts does).
+    t.change(
+      [project('/one', [chat('a', { lastActiveAt: 100 })])],
+      [{ path: '/one', update: [chat('a', { lastActiveAt: 100 })] }],
+    )
+    await vi.advanceTimersByTimeAsync(200)
+
+    // Subsequent server states (failed, approval, working, unread, remote pin, archive) must show.
+    for (const next of [
+      chat('a', { status: 'failed', lastActiveAt: 100 }),
+      chat('a', { status: 'approval', lastActiveAt: 100 }),
+      chat('a', { status: 'working', running: true, lastActiveAt: 100 }),
+      chat('a', { status: 'ready', unread: true, pinned: true, lastActiveAt: 100 }),
+    ]) {
+      t.change([project('/one', [next])], [{ path: '/one', update: [next] }])
+      await vi.advanceTimersByTimeAsync(200)
+      expect(t.store.session('a')?.session).toEqual(next)
+    }
+  })
+
+  it('retires a local read patch when a newer server state skips the intermediate idle list (S057)', async () => {
+    const t = setup([
+      project('/one', [chat('a', { unread: true, status: 'ready', lastActiveAt: 100 })]),
+    ])
+    await flush()
+
+    t.store.patch('a', { unread: false, status: 'idle' })
+
+    // A stale in-flight list with the pre-patch state must NOT undo the local read patch.
+    t.server.projects = [
+      project('/one', [chat('a', { unread: true, status: 'ready', lastActiveAt: 100 })]),
+    ]
+    await t.store.refresh()
+    expect(t.store.session('a')?.session.status).toBe('idle')
+    expect(t.store.session('a')?.session.unread).toBe(false)
+
+    // Next list jumps straight to approval (skipping idle) -> supersedes local status patch.
+    t.change(
+      [project('/one', [chat('a', { status: 'approval', lastActiveAt: 100 })])],
+      [{ path: '/one', update: [chat('a', { status: 'approval', lastActiveAt: 100 })] }],
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    expect(t.store.session('a')?.session.status).toBe('approval')
+  })
+
+  it('retires a read patch after reconnect when a newer turn finished offline (S057)', async () => {
+    const t = setup([
+      project('/one', [chat('a', { unread: true, status: 'ready', lastActiveAt: 100 })]),
+    ])
+    await flush()
+
+    t.store.patch('a', { unread: false, status: 'idle' })
+
+    // Connection drops; a new turn finishes offline with newer lastActiveAt.
+    t.server.projects = [
+      project('/one', [chat('a', { unread: true, status: 'ready', lastActiveAt: 250 })]),
+    ]
+    t.resync()
+    await flush()
+    expect(t.store.session('a')?.session.unread).toBe(true)
+    expect(t.store.session('a')?.session.status).toBe('ready')
+  })
+
+  it('settles intermediate confirmations within a burst before a later revision arrives (S057)', async () => {
+    const t = setup([project('/one', [chat('a', { pinned: true })])])
+    await flush()
+
+    t.store.patch('a', { pinned: false })
+
+    // Rev 11 confirms unpin (pinned omitted), and 20 ms later rev 12 re-pins from phone.
+    t.change([project('/one', [chat('a')])], [{ path: '/one', update: [chat('a')] }])
+    await vi.advanceTimersByTimeAsync(20)
+    t.change(
+      [project('/one', [chat('a', { pinned: true })])],
+      [{ path: '/one', update: [chat('a', { pinned: true })] }],
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    expect(t.store.session('a')?.session.pinned).toBe(true)
+  })
 })

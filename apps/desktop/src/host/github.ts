@@ -303,6 +303,7 @@ const DETAIL = `query($owner: String!, $name: String!, $number: Int!) {
       comments { totalCount }
       labels(first: 12) { nodes { name } }
       files(first: 100) { nodes { path additions deletions changeType } }
+      latestOpinionatedReviews(first: 20) { nodes { state author { login avatarUrl(size: 40) } } }
       latestReviews(first: 20) { nodes { state author { login avatarUrl(size: 40) } } }
       reviewRequests(first: 20) {
         nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 40) } ... on Team { name } } }
@@ -437,23 +438,34 @@ export async function pullRequestDetail(
           : lastLine(done.stderr) || 'GitHub didn’t answer.',
     }
 
-  const reviews: PullRequestDetail['reviews'] = []
-  for (const raw of list(node['latestReviews'])) {
-    const review = fields(raw)
-    const author = fields(review['author'])
-    const who = str(author['login'])
-    const state = REVIEW[str(review['state'])]
-    if (!who || !state) continue
-    const avatar = avatarOf(author['avatarUrl'])
-    reviews.push({ who, state, ...(avatar ? { avatar } : {}) })
+  const byReviewer = new Map<string, PullRequestDetail['reviews'][number]>()
+  const addReviews = (rawList: unknown) => {
+    for (const raw of list(rawList)) {
+      const review = fields(raw)
+      const author = fields(review['author'])
+      const who = str(author['login'])
+      const state = REVIEW[str(review['state'])]
+      if (!who || !state) continue
+      const key = who.toLowerCase()
+      if (byReviewer.has(key)) continue
+      const avatar = avatarOf(author['avatarUrl'])
+      byReviewer.set(key, { who, state, ...(avatar ? { avatar } : {}) })
+    }
   }
+  // A reply to a review thread is a COMMENTED review in latestReviews and must not replace a
+  // reviewer's approval or change request from latestOpinionatedReviews.
+  addReviews(node['latestOpinionatedReviews'])
+  addReviews(node['latestReviews'])
   for (const raw of list(node['reviewRequests'])) {
     const asked = fields(fields(raw)['requestedReviewer'])
     const who = str(asked['login']) || str(asked['name'])
-    if (!who || reviews.some((one) => one.who === who)) continue
+    if (!who) continue
+    const key = who.toLowerCase()
+    if (byReviewer.has(key)) continue
     const avatar = avatarOf(asked['avatarUrl'])
-    reviews.push({ who, state: 'requested', ...(avatar ? { avatar } : {}) })
+    byReviewer.set(key, { who, state: 'requested', ...(avatar ? { avatar } : {}) })
   }
+  const reviews = [...byReviewer.values()]
 
   const rollup = rollupOf(node['last'])
   const contexts = list(rollup['contexts'])

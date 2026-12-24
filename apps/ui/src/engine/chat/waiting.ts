@@ -38,7 +38,10 @@ const LINE_MAX = 160
 /** The longest command that may be answered from its one line alone (`ChatWaiting.whole`), and
     what such a command is written with: letters every eye reads the same. */
 const WHOLE_MAX = 90
+/** What a command is written with: letters every eye reads the same. */
 const PLAIN = /^[\x20-\x7e]+$/
+/** App asks (`app-ask-`) intentionally outlive their turn until explicitly resolved. */
+const isAppAsk = (id: string) => id.startsWith('app-ask-')
 
 type Waits = {
   asks: Map<string, ChatWaiting>
@@ -241,9 +244,13 @@ export function createWaiting(deps: {
       case 'turn.completed': {
         const waits = chats.get(threadId)
         if (!waits) return false
-        // The turn's asks went with it; a question can outlive its turn (as in the chat).
-        let changed = waits.asks.size > 0
-        waits.asks.clear()
+        // The turn's own asks went with it; app asks (`app-ask-`) and questions outlive the turn.
+        let changed = false
+        for (const id of [...waits.asks.keys()]) {
+          if (isAppAsk(id)) continue
+          waits.asks.delete(id)
+          changed = true
+        }
         const planning = waits.planning
         waits.planning = undefined
         if (planning && planning.turn === event.turnId && event.status === 'completed') {
@@ -260,8 +267,12 @@ export function createWaiting(deps: {
       case 'thread.error': {
         const waits = chats.get(threadId)
         if (!waits) return false
-        const changed = waits.asks.size > 0 || waits.questions.size > 0
-        waits.asks.clear()
+        let changed = waits.questions.size > 0
+        for (const id of [...waits.asks.keys()]) {
+          if (isAppAsk(id)) continue
+          waits.asks.delete(id)
+          changed = true
+        }
         waits.questions.clear()
         waits.planning = undefined
         return changed

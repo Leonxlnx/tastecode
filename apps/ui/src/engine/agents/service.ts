@@ -204,8 +204,11 @@ export function createAgentsService(deps: {
   })
 
   /** Whether the server can tell this source's sign-in (`auth.status` asks its CLI). */
-  const checkable = (source: Source) =>
-    source.installed === true && extra.detail(source.id)?.kind !== 'connection'
+  const checkable = (source: Source) => {
+    // A custom harness owns its sign-in. The built-in tool cannot report it.
+    const kind = extra.detail(source.id)?.kind
+    return source.installed === true && kind !== 'connection' && kind !== 'harness'
+  }
 
   const fail = (key: string, text: string, signIn = false) =>
     problems.set(key, { text, at: Date.now(), ...(signIn ? { signIn } : {}) })

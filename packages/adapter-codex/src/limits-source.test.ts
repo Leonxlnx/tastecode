@@ -171,6 +171,7 @@ describe('Codex rate-limit source', () => {
         limits: [
           {
             id: 'codex:primary',
+            overall: true,
             label: 'Weekly',
             usedPercent: 1,
             resetsAt: 1_792_673_856_000,
@@ -185,6 +186,7 @@ describe('Codex rate-limit source', () => {
       expect(updated).toHaveBeenCalledExactlyOnceWith([
         {
           id: 'codex:primary',
+          overall: true,
           label: 'Weekly',
           usedPercent: 3,
           resetsAt: 1_792_673_856_000,
@@ -212,6 +214,7 @@ describe('Codex rate-limit source', () => {
       expect(updated).toHaveBeenCalledExactlyOnceWith([
         {
           id: 'spark:primary',
+          overall: false,
           label: 'GPT-5.3-Codex-Spark 5 hours',
           usedPercent: 40,
           windowMinutes: 300,
@@ -238,10 +241,10 @@ describe('Codex rate-limit source', () => {
       other.rpc.emitNotification('account/rateLimits/updated', sparkUpdate(20))
 
       expect(chat.updated.mock.lastCall?.[0]).toMatchObject([
-        { id: 'spark:primary', label: 'GPT-5.3-Codex-Spark 5 hours' },
+        { id: 'spark:primary', overall: false, label: 'GPT-5.3-Codex-Spark 5 hours' },
       ])
       expect(other.updated.mock.lastCall?.[0]).toMatchObject([
-        { id: 'spark:primary', label: 'Spark 5 hours' },
+        { id: 'spark:primary', overall: false, label: 'Spark 5 hours' },
       ])
       chat.adapter.dispose()
       other.adapter.dispose()

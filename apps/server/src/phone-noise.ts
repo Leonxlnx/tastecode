@@ -24,9 +24,8 @@ import {
  * answer. Both sides prove their static keys, the session keys are ephemeral,
  * and the phone's identity is never sent in the clear.
  *
- * After the handshake each WebSocket message is one transport message. Unlike
- * Noise's own framing they may be larger than 65535 bytes; the WebSocket
- * delimits them and ChaCha20-Poly1305 has no practical size limit.
+ * The IK handshake carries no application data. The first transport message
+ * proves the phone received this session's reply before it can pair.
  */
 
 export const NOISE_PROTOCOL_NAME = 'Noise_IK_25519_ChaChaPoly_SHA256'
@@ -36,6 +35,13 @@ const TAG_BYTES = 16
 const EMPTY = Buffer.alloc(0)
 /** 2^64 - 1 is reserved by the spec; a link never gets close. */
 const MAX_NONCE = 0xffff_ffff_ffff_fffen
+const RECORD_BYTES = 65_535
+const PAYLOAD_BYTES = RECORD_BYTES - TAG_BYTES
+const REKEY_INTERVAL = 4096n
+const ZERO_KEY = Buffer.alloc(KEY_BYTES)
+export const MAX_PHONE_FRAME_BYTES = 64 * 1024 * 1024
+export const MAX_PHONE_WIRE_BYTES =
+  MAX_PHONE_FRAME_BYTES + (Math.floor(MAX_PHONE_FRAME_BYTES / PAYLOAD_BYTES) + 1) * TAG_BYTES
 
 export type NoiseKeyPair = { publicKey: Buffer; privateKey: Buffer }
 
@@ -128,8 +134,7 @@ export function encryptWithKey(
     authTagLength: TAG_BYTES,
   })
   cipher.setAAD(associatedData, { plaintextLength: plaintext.length })
-  const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
-  return Buffer.concat([body, cipher.getAuthTag()])
+  return Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()])
 }
 
 export function decryptWithKey(
@@ -146,32 +151,68 @@ export function decryptWithKey(
   decipher.setAAD(associatedData, { plaintextLength: body.length })
   decipher.setAuthTag(ciphertext.subarray(ciphertext.length - TAG_BYTES))
   try {
-    return Buffer.concat([decipher.update(body), decipher.final()])
+    const plaintext = decipher.update(body)
+    const tail = decipher.final()
+    return tail.length ? Buffer.concat([plaintext, tail]) : plaintext
   } catch {
     throw new NoiseError('Message failed authentication')
   }
 }
 
-/** One direction of an established link. Messages must be read in the order sent. */
+/**
+ * One direction of the link. A WebSocket message contains full Noise records
+ * followed by one short record (empty plaintext at an exact multiple). Losing
+ * the last record can therefore never turn a prefix into a complete frame.
+ */
 export class CipherState {
   #key: Buffer
   #counter = 0n
 
   constructor(key: Buffer) {
-    this.#key = key
+    this.#key = Buffer.from(key)
   }
 
   encrypt(plaintext: Buffer): Buffer {
-    return encryptWithKey(this.#key, this.#next(), EMPTY, plaintext)
+    if (plaintext.length > MAX_PHONE_FRAME_BYTES) throw new NoiseError('Frame too large')
+    if (plaintext.length < PAYLOAD_BYTES) return this.#seal(plaintext)
+    const records: Buffer[] = []
+    for (let offset = 0; offset <= plaintext.length; offset += PAYLOAD_BYTES) {
+      records.push(this.#seal(plaintext.subarray(offset, offset + PAYLOAD_BYTES)))
+    }
+    return Buffer.concat(records)
   }
 
   decrypt(ciphertext: Buffer): Buffer {
-    return decryptWithKey(this.#key, this.#next(), EMPTY, ciphertext)
+    if (ciphertext.length > MAX_PHONE_WIRE_BYTES || ciphertext.length % RECORD_BYTES < TAG_BYTES) {
+      throw new NoiseError('Invalid record length')
+    }
+    if (ciphertext.length < RECORD_BYTES) return this.#open(ciphertext)
+    const chunks: Buffer[] = []
+    for (let offset = 0; offset < ciphertext.length; offset += RECORD_BYTES) {
+      chunks.push(this.#open(ciphertext.subarray(offset, offset + RECORD_BYTES)))
+    }
+    return Buffer.concat(chunks)
+  }
+
+  #seal(plaintext: Buffer): Buffer {
+    const nonce = this.#next()
+    return encryptWithKey(this.#key, nonce, EMPTY, plaintext)
+  }
+
+  #open(ciphertext: Buffer): Buffer {
+    const nonce = this.#next()
+    return decryptWithKey(this.#key, nonce, EMPTY, ciphertext)
   }
 
   #next(): bigint {
     if (this.#counter > MAX_NONCE) throw new NoiseError('Link nonce exhausted')
     const counter = this.#counter
+    // Noise §11.3. Each direction advances independently, without resetting its nonce.
+    if (counter !== 0n && counter % REKEY_INTERVAL === 0n) {
+      const next = encryptWithKey(this.#key, MAX_NONCE + 1n, EMPTY, ZERO_KEY)
+      this.#key.fill(0)
+      this.#key = next.subarray(0, KEY_BYTES)
+    }
     this.#counter += 1n
     return counter
   }

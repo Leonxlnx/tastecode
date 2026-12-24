@@ -3,10 +3,12 @@
  * (FindBar.tsx), and only when nothing else on the page had a use for the key.
  */
 
+/** An open menu sheet that owns Escape (excludes shader warmup and passive notices). */
+export const OPEN_MENU = '.yl-dd:not([data-warm]):not([data-no-escape])'
+
 /** What is up over the chat and takes Escape itself: a menu, the effort slider, a sheet, a
     recording under way in the box. */
-const TAKES_ESCAPE =
-  '.yl-dd:not([data-warm]), .nd-menu, .nd-effort, dialog[open], [aria-modal], .yl-page[data-on] .f-composer-voice[data-state]'
+const TAKES_ESCAPE = `${OPEN_MENU}, .nd-menu, .nd-effort, dialog[open], [aria-modal], .yl-page[data-on] .f-composer-voice[data-state]`
 
 /** Whether this key is an Escape nobody else used. One that drops a half-typed word of an input
     method is used. */

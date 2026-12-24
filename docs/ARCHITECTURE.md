@@ -135,13 +135,29 @@ offered, phone access is off until the user turns it on in Settings › Phone. T
 reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_ChaChaPoly_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
 `tastecode://pair` link holding the computer's static X25519 key, its port, its addresses (local
-name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes; the first phone to
-present it is registered by its public key, and the code closes. The phone pins the computer's
-key, so no address in the code has to be trusted and nothing can stand in the middle. After the
-handshake each WebSocket message is one ChaCha20-Poly1305 frame, larger than Noise's own 64 KiB
-limit when a history page needs it; a frame that fails authentication closes the link. Both
-implementations (Node's crypto in `apps/server/src/phone-noise.ts`, CryptoKit in
-`apps/mobile/modules/tastecode-link`) reproduce the published cacophony vector byte for byte.
+name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes. The code must
+come from the intended computer. Its public key is pinned. A link cannot replace another
+computer's pin until the user forgets it.
+
+Both IK handshake payloads are empty. The first IK message can be replayed, so it cannot
+register a device or spend a pairing code. The phone sends its name and any one-time secret
+in the first encrypted transport record. The computer checks that record against the current
+pairing and revocation state before admitting the phone. The computer's answer, including
+any refusal reason, is encrypted. Both apps must be updated together. The QR format and saved
+keys stay the same. The WebSocket upgrade, timing and traffic sizes remain visible on the
+network. The protection for app data comes from [Noise IK](https://noiseprotocol.org/noise.html).
+
+Each binary WebSocket message holds a single app frame of up to 64 MiB. It consists of
+zero or more full 65,535-byte Noise records followed by one shorter authenticated record.
+An exact multiple of 65,519 plaintext bytes ends with an encrypted empty record. A missing
+terminator, invalid tag, out-of-order record or invalid UTF-8 closes the link. Each direction
+applies Noise REKEY after 4,096 records, retaining its counter. The server tests check the
+published cacophony vector. On macOS they also run the Swift client against the Node listener.
+
+The last working address leads the next connection attempt. Other addresses start 180 ms
+apart, or immediately after a failure. A verified refusal ends the race. Network changes
+and foregrounding probe the live session first. Requests already sent have an unknown
+outcome on disconnect and are never queued for automatic replay.
 
 The server's private key lives in the OS credential store, one per data folder; paired phones
 are stored as public keys in `app_settings`. A phone may call only `PHONE_METHODS`: reading and
@@ -761,6 +777,12 @@ resume joins provider history as one conversation. Any other chat is copied in a
 handover, so its next prompt carries the transcript to a new session. A chat's folder becomes a
 project only here, and the folder's unchosen sessions keep the marker a removed copy has, so
 choosing one chat does not bring in the rest of the folder; they can still be imported later.
+A separate T3 Code workspace import reads the project catalog independently, including empty
+folders. It restores project names and pins, chat pin order, model choices and archived chats.
+A project archive applies to its chats since projects have no archive flag here. The server
+accepts only the source id and uses its own scan. Repeat imports match existing chats and
+restore their pins. Provider accounts and permissions stay local. The reader streams tool
+rows, copies supported attachments and recovers messages missing from the turn log.
 Background rescans stay cheap: Codex reuses indexed transcript file stats for up to 60 seconds
 while its state index is unchanged, and Grok keeps a parsed session summary until the file's
 size or modification time changes.
@@ -811,6 +833,21 @@ record HEAD instead of the working file. _Rejected:_ a plain `read-tree` for eve
 (no stat data, so every tracked file was hashed before each turn: `add -A` took 404 ms of a
 451 ms snapshot of a 2,487-file checkout) · listing changes with `git status` against the
 real index (it hides the same marked files and may lock the index the agent is using).
+
+Consecutive restores keep a stack of undo records per chat. Each record keeps its own
+checkpoint references and the delivery state of the sub-agents it removed. Undo must take
+the newest record first. Sending a new turn releases the stack. A single record could lose
+the original state after a second restore.
+
+The window keeps pending sends in local storage. After a reload, it checks their submission
+IDs against the server's queue and history. It offers unsent work as a draft for the same
+chat. Automatic resend could run a command twice. For an older chat, the server claims a
+queue row before reading the provider's history. A restart returns an unfinished claim to
+the queue. Only a start that belongs to the prompt can consume the claim.
+
+The server records its owned child processes under `owned-processes` in its data folder.
+The desktop supervisor and a replacement server check the process records after a crash.
+A PID alone is insufficient because the operating system can reuse it.
 
 **Search is FTS5** over message and tool-output text. Instant search across every session
 ever, for almost no implementation cost — and "what was that command three weeks ago in the
@@ -1404,6 +1441,11 @@ same behaviour (`apps/server/src/computer-use/`).
 
 ## Themes people write themselves
 
+The centered New chat page keeps a single prompt. Recent chats already have a sidebar, so
+the page no longer needs a second list or a separate layout setting. The theme menu in
+Settings selects the active light or dark look. The window leaves saved files in place and
+does not load an editor or preview sessions.
+
 A theme is a file in the data folder's `themes` folder ([THEMES.md](./THEMES.md) is how one is
 written, for people and agents alike).
 
@@ -1510,6 +1552,8 @@ registry entry, which is deliberately a good first outside contribution.
 
 | Date       | Change                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-24 | Restored the centered composer and compact chat layout. Kept theme selection and removed the in-app theme editor.                                                                                                                                                                                         |
+| 2026-12-24 | Kept pending messages across restarts, retained consecutive Restore steps and added process ownership checks after a crash.                                                                                                                                                                               |
 | 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
 | 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                                                                                                                                                         |
 | 2026-10-16 | Sent user-initiated feedback to the team's Trecko inbox through the local server; the inbox key stays in the server process and out of git.                                                                                                                                                               |
@@ -1580,6 +1624,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-14 | Moved phone pairing into the authenticated Noise session, bounded and rekeyed transport records, and added connection checks on network changes.                                                                                                                                                          |
 | 2026-12-18 | Speed pass: sidebar cache kept on sub-agent starts and settings, per-delta zod fast paths, no schemas in the launch chunk, one chat render per batch. Pi tool updates no longer repeat output.                                                                                                            |
 | 2026-12-22 | Added themes people write themselves: files in the data folder, three colours or everything by name, a checked GLSL wallpaper in a worker, live edits, and agent tools; the app's own look is unchanged.                                                                                                  |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |

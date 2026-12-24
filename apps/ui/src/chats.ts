@@ -7,6 +7,7 @@
 import type { ChatState, ChatSummary, Place } from '@yolren/contracts'
 import { helpersAsking } from './chat/background-words'
 import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
+import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
 /** stopped: at rest after its last turn was cut when the app closed (not new, not failed). */
@@ -33,6 +34,7 @@ export type Chat = {
   /** Pinned, as TasteCode's server keeps it (every client shows it). None: the host keeps no
       pins, the list's own say. */
   pinned?: boolean
+  pinOrder?: string
   /** Archived: listed under Archived, at the end, not in its project. */
   archived?: boolean
 }
@@ -75,6 +77,7 @@ export function listed(chat: ChatSummary): Chat {
     ...(chat.agent ? { agent: chat.agent } : {}),
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
+    ...(chat.pinOrder ? { pinOrder: chat.pinOrder } : {}),
     ...(chat.archived === undefined ? {} : { archived: chat.archived }),
   }
 }
@@ -87,20 +90,28 @@ export function pinsOf(kept: string[], chats: Chat[]): string[] {
     const chat = byId.get(id)
     return chat !== undefined && chat.pinned !== false
   })
-  const more = chats.filter((chat) => chat.pinned && !own.includes(chat.id)).map((one) => one.id)
+  const placed = new Set(own)
+  const more = chats
+    .filter((chat) => chat.pinned && !placed.has(chat.id))
+    .sort((a, b) => {
+      if (!a.pinOrder || !b.pinOrder) return Number(!!a.pinOrder) - Number(!!b.pinOrder)
+      return a.pinOrder < b.pinOrder ? -1 : a.pinOrder > b.pinOrder ? 1 : 0
+    })
+    .map((one) => one.id)
   return more.length ? [...own, ...more] : own
 }
 
-/** The projects the chats are in: a folder for each place the host's chats run, by name
-    (so they don't swap places as chats move), No folder for those that have none, then
+/** The projects the chats are in: a folder for each place the host's chats run, the one with
+    the newest chat by the `sort` first, No folder for those that have none, then
     the examples' projects. With the server's projects (`places`), those too (with no
-    chats as well), by their names there, the pinned ones first. Once you've moved one,
+    chats as well, at the end by name), the pinned ones first. Once you've moved one,
     each group keeps your `order` (features/sidebar/order). */
 export function projectsOf(
   chats: Chat[],
   examples: boolean,
   places?: Place[] | null,
   order: readonly string[] = [],
+  sort: Sort = 'updated',
 ): Project[] {
   const folders = new Map<string, Project>()
   for (const place of places ?? [])
@@ -127,7 +138,13 @@ export function projectsOf(
   }
   const none = folders.delete(NO_FOLDER.id)
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
-  const named = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const newest = new Map<string, number>()
+  for (const chat of chats)
+    if (!chat.archived)
+      newest.set(chat.project, Math.max(newest.get(chat.project) ?? 0, timeOf(chat, sort)))
+  const named = [...folders.values()].sort(
+    (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) || a.name.localeCompare(b.name),
+  )
   return [
     ...applyProjectOrder(
       named.filter((project) => pinned.has(project.id)),
@@ -336,8 +353,8 @@ function dayOf(time: number, now: number): (typeof DAYS)[number] {
 
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
- * the rest in sections, newest first by the sort, then the archived ones. Projects keep
- * their own order (the project menu's), so they don't swap places as chats move. In the
+ * the rest in sections, newest first by the sort, then the archived ones. Projects come in
+ * the order `projectsOf` gives them. In the
  * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
  */
 export function organize(
@@ -390,6 +407,31 @@ export function organize(
     sections = rest.length ? [{ kind: 'flat', key: 'list', chats: rest }] : []
   }
   return { pinned: pins, sections, archived }
+}
+
+export type RunningLook = { kind: RunningKind; phase: number; pace: number }
+
+const KINDS: RunningKind[] = ['loop', 'chase', 'knot', 'helix', 'grid']
+const looks = new Map<string, RunningLook>()
+let bag: RunningKind[] = []
+let lastKind: RunningKind | null = null
+
+export function runningLook(id: string): RunningLook {
+  let look = looks.get(id)
+  if (!look) {
+    if (!bag.length) {
+      bag = [...KINDS]
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[bag[i], bag[j]] = [bag[j]!, bag[i]!]
+      }
+      if (bag.at(-1) === lastKind) bag.unshift(bag.pop()!)
+    }
+    lastKind = bag.pop()!
+    look = { kind: lastKind, phase: Math.random(), pace: 0.9 + Math.random() * 0.2 }
+    looks.set(id, look)
+  }
+  return look
 }
 
 export function ago(time: number, now: number): string {

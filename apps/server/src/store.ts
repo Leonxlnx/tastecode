@@ -55,7 +55,9 @@ import type {
 } from '@harness/contracts'
 import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
+import { APP_ASK_PREFIX } from './app-asks.js'
 import { canonicalDataPath } from './data-lease.js'
+import { inEveryProductName } from './earlier-product-names.js'
 import {
   HISTORY_INDEX_COMPLETE_KEY,
   HISTORY_ORDER_COMPLETE_KEY,
@@ -249,6 +251,7 @@ export type StoredSidebarThread = {
   accountId?: string | undefined
   title: string
   pinned: boolean
+  pinOrder?: string | undefined
   createdAt: number
   closedAt?: number | undefined
   /** The private checkout folder this chat works in, when it is isolated. */
@@ -368,6 +371,11 @@ type InterruptedThreadState = {
 }
 
 const RESTART_INTERRUPTION_MESSAGE = `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`
+const RESTART_INTERRUPTION_MESSAGES = new Set(
+  inEveryProductName(
+    (name) => `Turn interrupted: ${name} restarted. Send a new message to continue.`,
+  ),
+)
 
 // v2 bounds indexed tool output; the rebuild shrinks rows written before the bound.
 const SEARCH_INDEX_VERSION = 'session_search_v2'
@@ -660,12 +668,14 @@ CREATE TABLE IF NOT EXISTS checkpoint_repositories (
 
 CREATE TABLE IF NOT EXISTS restore_undos (
   token            TEXT PRIMARY KEY,
-  thread_id        TEXT NOT NULL UNIQUE,
+  thread_id        TEXT NOT NULL,
   checkpoint_seq   INTEGER NOT NULL,
   snapshot_commit  TEXT NOT NULL,
   events_json      TEXT NOT NULL,
   checkpoints_json TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_restore_undos_thread ON restore_undos (thread_id);
 
 -- The prompts that restores took out of a chat. A provider that saves no times
 -- keeps them in its session with nothing that tells them from new ones.
@@ -804,6 +814,7 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'usage_events', column: 'account_id', definition: 'TEXT' },
   { table: 'projects', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'threads', column: 'pin_order', definition: 'TEXT' },
   { table: 'threads', column: 'worktree_path', definition: 'TEXT' },
   { table: 'threads', column: 'worktree_branch', definition: 'TEXT' },
   // The checkout whose removal began, so a removal that got stuck can be finished.
@@ -854,6 +865,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'restore_undos', column: 'restored_before', definition: 'INTEGER' },
   // The checkpoint the restore put back: what its Undo compares the files with.
   { table: 'restore_undos', column: 'restored_commit', definition: 'TEXT' },
+  // Prior `delivered_at` values for sub-agent runs dismissed by the restore, restored on Undo.
+  { table: 'restore_undos', column: 'subagent_delivered_json', definition: 'TEXT' },
 ]
 
 type SqliteInteger = number | bigint
@@ -890,6 +903,7 @@ type ThreadRow = {
   provider_session_id: string | null
   title: string
   pinned: SqliteInteger
+  pin_order: string | null
   created_at: SqliteInteger
   closed_at: SqliteInteger | null
   worktree_path: string | null
@@ -919,6 +933,7 @@ type SidebarThreadRow = Pick<
   | 'account_id'
   | 'title'
   | 'pinned'
+  | 'pin_order'
   | 'created_at'
   | 'closed_at'
   | 'worktree_path'
@@ -1012,12 +1027,14 @@ type CheckpointRow = {
   created_at: SqliteInteger
 }
 type RestoreUndoRow = {
+  token: string
   thread_id: string
   snapshot_commit: string
   checkpoint_seq: SqliteInteger
   events_json: string
   checkpoints_json: string
   restored_before: SqliteInteger | null
+  subagent_delivered_json: string | null
 }
 type SnapshotCommitRow = {
   snapshot_commit: string
@@ -1085,6 +1102,12 @@ const StoredCheckpointRowsSchema = z.array(
     commit_sha: z.string(),
     label: z.string(),
     created_at: z.number().safe().int(),
+  }),
+)
+const RestoredSubagentDeliveredSchema = z.array(
+  z.object({
+    itemId: z.string(),
+    deliveredAt: z.number().safe().int().nullable(),
   }),
 )
 const ReplaySnapshotSchema = z.array(
@@ -1597,9 +1620,14 @@ export class Store {
     this.#threadDeletes = new ThreadDeletes(this.#db)
     this.#unsearchedMoves = this.#findUnsearchedMoves()
     this.#superseded = new SupersededEvents(this.#db)
-    // Once the chat goes on, its restore cannot be undone, and what it removed is not needed.
+    // Once the chat goes on past the current restore point, none of its stacked restores can be undone.
     this.#dropPassedRestoreUndo = this.#db.prepare(
-      'DELETE FROM restore_undos WHERE thread_id = ? AND checkpoint_seq < ?',
+      `DELETE FROM restore_undos
+       WHERE thread_id = ?1
+         AND EXISTS (
+           SELECT 1 FROM restore_undos
+           WHERE thread_id = ?1 AND checkpoint_seq < ?2
+         )`,
     )
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
@@ -1638,7 +1666,7 @@ export class Store {
     )
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
-              t.pinned, t.created_at, t.closed_at,
+              t.pinned, t.pin_order, t.created_at, t.closed_at,
               t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
               t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at, t.last_said,
               s.model AS settings_model
@@ -1918,6 +1946,47 @@ export class Store {
       })
       columns.add(column)
     }
+    this.#migrateRestoreUndoStack()
+  }
+
+  /** Allow multiple stacked restores per chat before the conversation continues. */
+  #migrateRestoreUndoStack(): void {
+    const indexes = sqliteRows<{ name: string; unique: SqliteInteger; origin: string }>(
+      this.#db.prepare(`PRAGMA index_list(restore_undos)`),
+    )
+    const hasUniqueThread = indexes.some((index) => {
+      if (Number(index.unique) !== 1 || index.origin !== 'u') return false
+      const cols = sqliteRows<{ name: string }>(
+        this.#db.prepare(`PRAGMA index_info("${index.name.replaceAll('"', '""')}")`),
+      )
+      return cols.length === 1 && cols[0]?.name === 'thread_id'
+    })
+    if (!hasUniqueThread) return
+    this.#transaction(() => {
+      this.#db.exec(`
+        CREATE TABLE restore_undos_stacked (
+          token            TEXT PRIMARY KEY,
+          thread_id        TEXT NOT NULL,
+          checkpoint_seq   INTEGER NOT NULL,
+          snapshot_commit  TEXT NOT NULL,
+          events_json      TEXT NOT NULL,
+          checkpoints_json TEXT NOT NULL,
+          files_json       TEXT,
+          restored_before  INTEGER,
+          restored_commit  TEXT,
+          subagent_delivered_json TEXT
+        );
+        INSERT INTO restore_undos_stacked
+          (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
+           files_json, restored_before, restored_commit, subagent_delivered_json)
+        SELECT token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
+               files_json, restored_before, restored_commit, subagent_delivered_json
+        FROM restore_undos ORDER BY rowid;
+        DROP TABLE restore_undos;
+        ALTER TABLE restore_undos_stacked RENAME TO restore_undos;
+        CREATE INDEX IF NOT EXISTS idx_restore_undos_thread ON restore_undos (thread_id);
+      `)
+    })
   }
 
   /**
@@ -1986,14 +2055,14 @@ export class Store {
 
   // ---- projects ----------------------------------------------------------
 
-  addProject(projectPath: string, name?: string): StoredProject {
+  addProject(projectPath: string, name?: string, createdAt = Date.now()): StoredProject {
     const retained = this.#projectCache.get(projectPath)
     if (retained) return retained
     const project: StoredProject = {
       path: projectPath,
       name: name ?? path.basename(projectPath),
       pinned: false,
-      createdAt: Date.now(),
+      createdAt,
     }
     // Adding a project twice is a normal thing for a user to do; it must not
     // wipe the name they gave it.
@@ -2164,6 +2233,7 @@ export class Store {
       updatedAt: number
       archived?: boolean | undefined
       revision: string
+      agent?: string | undefined
       providerSessionId?: string | undefined
     },
     entries: Array<{ key: string; event: DomainEvent }>,
@@ -2178,6 +2248,7 @@ export class Store {
           this.addThread({
             id,
             provider,
+            agent: chat.agent,
             providerSessionId: chat.providerSessionId,
             projectPath: chat.projectPath,
             title: chat.title || 'Untitled chat',
@@ -2200,6 +2271,20 @@ export class Store {
       this.#invalidateSidebarThreads()
       throw error
     }
+  }
+
+  /** When the last message read into the chat from its source was written. */
+  importedUntil(id: string): number | undefined {
+    const row = sqliteRow<{ at: SqliteInteger | null }>(
+      this.#db.prepare(
+        `SELECT MAX(json_extract(e.payload, '$.item.createdAt')) AS at
+         FROM provider_history_events p JOIN events e ON e.seq = p.event_seq
+         WHERE p.thread_id = ? AND p.active = 1
+           AND json_extract(e.payload, '$.item.type') = 'message'`,
+      ),
+      id,
+    )
+    return row?.at == null ? undefined : Number(row.at)
   }
 
   /** An intentional restore to an empty transcript is still a completed import. */
@@ -2381,13 +2466,17 @@ export class Store {
     )?.value
   }
 
-  setThreadPinned(id: string, pinned: boolean): void {
-    this.#db.prepare(`UPDATE threads SET pinned = ? WHERE id = ?`).run(pinned ? 1 : 0, id)
+  setThreadPinned(id: string, pinned: boolean, pinOrder?: string): void {
+    this.#db
+      .prepare(`UPDATE threads SET pinned = ?, pin_order = ? WHERE id = ?`)
+      .run(pinned ? 1 : 0, pinOrder ?? null, id)
     this.#updateCachedThread(id, (thread) =>
       thread.pinned === pinned ? thread : { ...thread, pinned },
     )
     this.#updateSidebarThread(id, (thread) =>
-      thread.pinned === pinned ? thread : { ...thread, pinned },
+      thread.pinned === pinned && thread.pinOrder === pinOrder
+        ? thread
+        : { ...thread, pinned, pinOrder },
     )
   }
 
@@ -2529,19 +2618,14 @@ export class Store {
       )
       .run(provider, session.id, threadId, JSON.stringify(session))
     const thread = this.thread(threadId)
-    if (thread && Number.isFinite(session.updatedAt) && session.updatedAt > thread.lastActiveAt) {
-      this.#db
-        .prepare('UPDATE threads SET last_active_at = ? WHERE id = ?')
-        .run(session.updatedAt, threadId)
-      this.#updateCachedThread(threadId, (current) => ({
-        ...current,
-        lastActiveAt: session.updatedAt,
-      }))
-      this.#updateSidebarThread(threadId, (current) => ({
-        ...current,
-        lastActiveAt: session.updatedAt,
-      }))
-    }
+    if (thread && Number.isFinite(session.updatedAt) && session.updatedAt > thread.lastActiveAt)
+      this.setThreadLastActive(threadId, session.updatedAt)
+  }
+
+  setThreadLastActive(id: string, at: number): void {
+    this.#db.prepare('UPDATE threads SET last_active_at = ? WHERE id = ?').run(at, id)
+    this.#updateCachedThread(id, (thread) => ({ ...thread, lastActiveAt: at }))
+    this.#updateSidebarThread(id, (thread) => ({ ...thread, lastActiveAt: at }))
   }
 
   /**
@@ -5454,12 +5538,14 @@ export class Store {
     const usage = this.#lastHistoryStateEvent(threadId, 'usage.updated', seq)
     const error = this.#lastHistoryStateEvent(threadId, 'thread.error', seq)
     const completed = this.#lastHistoryStateEvent(threadId, 'turn.completed', seq)
-    const approvals = this.#openHistoryRequests(
-      threadId,
-      'approval',
-      Math.max(error?.seq ?? 0, completed?.seq ?? 0),
-      seq,
-    )
+    const cutoff = Math.max(error?.seq ?? 0, completed?.seq ?? 0)
+    const approvals = this.#openHistoryRequests(threadId, 'approval', cutoff, seq)
+    // App asks (`app-ask-`) outlive turns and thread errors until explicitly resolved.
+    if (cutoff > 0) {
+      for (const [id, entry] of this.#openHistoryRequests(threadId, 'approval', 0, seq)) {
+        if (id.startsWith(APP_ASK_PREFIX) && !approvals.has(id)) approvals.set(id, entry)
+      }
+    }
     const userInputs = this.#openHistoryRequests(threadId, 'user_input', error?.seq ?? 0, seq)
     const contextUsage = usage && this.#lastContextUsage(threadId, usage)
     return {
@@ -7034,6 +7120,127 @@ export class Store {
     ).map((row) => row.session_id)
   }
 
+  /** Run lists need only the last boundary, even in a chat with thousands of events. */
+  lastTurnBoundary(threadId: string): DomainEvent | undefined {
+    if (this.#deleting(threadId)) return undefined
+    const row = sqliteRow<{ payload: string }>(
+      this.#db.prepare(
+        `SELECT e.payload FROM events e
+       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+       WHERE e.thread_id = ? AND (p.active IS NULL OR p.active = 1)
+         AND json_valid(e.payload)
+         AND json_extract(e.payload, '$.type') IN ('turn.started','turn.completed','thread.error')
+       ORDER BY e.seq DESC LIMIT 1`,
+      ),
+      threadId,
+    )
+    return row && parseDomainEvent(row.payload, 'last turn boundary')
+  }
+
+  /**
+   * How the chat's latest turn stands, from its stored transcript (so it survives restarts):
+   * whether it only planned, and how it ended. Undefined when the chat has no turns yet.
+   */
+  latestTurnState(threadId: string):
+    | {
+        turnId: string
+        plan: boolean
+        status: 'running' | 'completed' | 'failed' | 'stopped' | 'restart_interrupted'
+      }
+    | undefined {
+    if (this.#deleting(threadId)) return undefined
+    const stmt = this.#db.prepare(
+      `SELECT e.payload FROM events e
+       LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+       WHERE e.thread_id = ? AND (p.active IS NULL OR p.active = 1)
+       ORDER BY e.seq DESC`,
+    )
+    let endedTurnId: string | undefined
+    let endedStatus: 'completed' | 'failed' | 'stopped' | undefined
+    let sawRestartNotice = false
+    let sawNonRestartError = false
+    for (const row of stmt.iterate(threadId) as Iterable<{ payload: string }>) {
+      const event = parseDomainEvent(row.payload, `latest turn state for thread ${threadId}`)
+      if (!event) continue
+      if (event.type === 'thread.error') {
+        if (RESTART_INTERRUPTION_MESSAGES.has(event.message)) sawRestartNotice = true
+        else if (endedStatus === undefined) sawNonRestartError = true
+      } else if (event.type === 'turn.completed' && endedStatus === undefined) {
+        endedTurnId = event.turnId
+        endedStatus = event.status === 'interrupted' ? 'stopped' : event.status
+      } else if (event.type === 'turn.started') {
+        const plan = event.turn.plan !== undefined
+        const status =
+          endedTurnId === event.turn.id && endedStatus !== undefined
+            ? endedStatus === 'stopped' && sawRestartNotice
+              ? 'restart_interrupted'
+              : endedStatus
+            : sawNonRestartError
+              ? 'failed'
+              : sawRestartNotice
+                ? 'restart_interrupted'
+                : 'running'
+        return { turnId: event.turn.id, plan, status }
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * The turns and newly created sub-agent items that exist only after `seq`, so a Restore can
+   * stop and dismiss only the sub-agent runs belonging to the removed tail.
+   */
+  subagentRunsAfter(threadId: string, seq: number) {
+    const turnIds = new Set<string>()
+    const afterItemIds = new Set<string>()
+    const rows = sqliteRows<{ payload: string }>(
+      this.#db.prepare(
+        `SELECT e.payload FROM events e
+         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+         WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1)
+         ORDER BY e.seq`,
+      ),
+      threadId,
+      seq,
+    )
+    for (const row of rows) {
+      const event = parseDomainEvent(row.payload, `removed turns of thread ${threadId}`)
+      if (!event) continue
+      if (event.type === 'turn.started') turnIds.add(event.turn.id)
+      else if (
+        (event.type === 'item.started' || event.type === 'item.completed') &&
+        event.item.subagent !== undefined
+      ) {
+        afterItemIds.add(event.item.id)
+      }
+    }
+    if (afterItemIds.size > 0) {
+      const keptRows = sqliteRows<{ payload: string }>(
+        this.#db.prepare(
+          `SELECT e.payload FROM events e
+           LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+           WHERE e.thread_id = ? AND e.seq <= ? AND (p.active IS NULL OR p.active = 1)
+             AND json_valid(e.payload)
+             AND json_extract(e.payload, '$.type') IN ('item.started', 'item.completed')
+             AND json_extract(e.payload, '$.item.subagent') IS NOT NULL`,
+        ),
+        threadId,
+        seq,
+      )
+      for (const row of keptRows) {
+        const event = parseDomainEvent(row.payload, `kept subagents of thread ${threadId}`)
+        if (
+          event &&
+          (event.type === 'item.started' || event.type === 'item.completed') &&
+          event.item.subagent !== undefined
+        ) {
+          afterItemIds.delete(event.item.id)
+        }
+      }
+    }
+    return { itemIds: afterItemIds, turnIds }
+  }
+
   /**
    * Save and remove the conversation tail so a restore remains reversible.
    * `files`: the ones the restore put back, the only ones its Undo touches.
@@ -7045,6 +7252,7 @@ export class Store {
     commit: string,
     files?: readonly string[],
     restored?: string,
+    dismissedSubagents?: ReadonlyArray<{ itemId: string; deliveredAt: number | null }>,
   ): string {
     this.#returnHiddenImportsNow(threadId)
     const token = randomUUID()
@@ -7067,14 +7275,16 @@ export class Store {
 
     this.#db.exec('BEGIN IMMEDIATE')
     try {
-      this.#db.prepare(`DELETE FROM restore_undos WHERE thread_id = ?`).run(threadId)
+      // Keep stacked earlier restores while the chat has not continued past them; drop any
+      // restore whose checkpoint lies behind `seq` (meaning the chat had already moved on).
+      this.#dropPassedRestoreUndo.run(threadId, seq)
       this.#db
         .prepare(
           `INSERT INTO restore_undos
              (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
-              files_json, restored_before, restored_commit)
+              files_json, restored_before, restored_commit, subagent_delivered_json)
            VALUES (?, ?, ?, ?, ?, ?, ?,
-             (SELECT COALESCE(restored_at, 0) FROM threads WHERE id = ?), ?)`,
+             (SELECT COALESCE(restored_at, 0) FROM threads WHERE id = ?), ?, ?)`,
         )
         .run(
           token,
@@ -7086,6 +7296,9 @@ export class Store {
           files === undefined ? null : JSON.stringify(files),
           threadId,
           restored ?? null,
+          dismissedSubagents && dismissedSubagents.length > 0
+            ? JSON.stringify(dismissedSubagents)
+            : null,
         )
       this.#db
         .prepare(
@@ -7119,27 +7332,38 @@ export class Store {
     )
   }
 
+  /** The newest undo token on the chat's restore stack, if one remains. */
+  latestRestoreUndoToken(threadId: string): string | undefined {
+    const row = sqliteRow<{ token: string }>(
+      this.#db.prepare(
+        'SELECT token FROM restore_undos WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1',
+      ),
+      threadId,
+    )
+    return row?.token
+  }
+
   #countRestore(threadId: string): void {
     this.#restores.set(threadId, (this.#restores.get(threadId) ?? 0) + 1)
   }
 
   /**
-   * What a restore replaced; `files` when it put back only those (an older row: the folder),
-   * and `restored`, the commit it put back (an older row does not say).
+   * What the latest stacked restore replaced; `files` when it put back only those (an older row:
+   * the folder), and `restored`, the commit it put back (an older row does not say). Only the
+   * newest restore on the stack can be undone next.
    */
   restoreUndo(
     threadId: string,
     token: string,
   ): { commit: string; files?: string[]; restored?: string } | undefined {
-    const row = sqliteRow<SnapshotCommitRow>(
+    const row = sqliteRow<SnapshotCommitRow & { token: string }>(
       this.#db.prepare(
-        `SELECT snapshot_commit, files_json, restored_commit FROM restore_undos
-         WHERE thread_id = ? AND token = ?`,
+        `SELECT token, snapshot_commit, files_json, restored_commit FROM restore_undos
+         WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1`,
       ),
       threadId,
-      token,
     )
-    if (!row) return undefined
+    if (!row || row.token !== token) return undefined
     const files =
       row.files_json === null ? undefined : z.array(z.string()).parse(JSON.parse(row.files_json))
     return {
@@ -7150,8 +7374,8 @@ export class Store {
   }
 
   /**
-   * What a chat's agent said it wrote after `afterSeq`: its file changes and
-   * its turn diffs, oldest first. Read for a restore, not as a chat streams.
+   * What a chat's agent said it wrote after `afterSeq`: its file changes, shell
+   * commands and turn diffs, oldest first. Read for a restore, not as a chat streams.
    */
   writesAfter(threadId: string, afterSeq: number): WriteEvent[] {
     if (this.#deleting(threadId)) return []
@@ -7163,7 +7387,7 @@ export class Store {
            AND json_valid(e.payload)
            AND (json_extract(e.payload, '$.type') = 'diff.updated'
              OR (json_extract(e.payload, '$.type') IN ('item.started', 'item.completed')
-               AND json_extract(e.payload, '$.item.type') = 'file_change'))
+               AND json_extract(e.payload, '$.item.type') IN ('file_change', 'command')))
          ORDER BY e.seq`,
       ),
       threadId,
@@ -7182,14 +7406,18 @@ export class Store {
     return out
   }
 
-  /** Put back the exact event/checkpoint rows removed by the latest restore. */
-  applyRestoreUndo(threadId: string, token: string): void {
+  /**
+   * Put back the exact event/checkpoint rows removed by the latest stacked restore.
+   * Returns the next remaining undo token on the stack, if any.
+   */
+  applyRestoreUndo(threadId: string, token: string): string | undefined {
     const row = sqliteRow<RestoreUndoRow>(
-      this.#db.prepare(`SELECT * FROM restore_undos WHERE thread_id = ? AND token = ?`),
+      this.#db.prepare(
+        `SELECT * FROM restore_undos WHERE thread_id = ? ORDER BY rowid DESC LIMIT 1`,
+      ),
       threadId,
-      token,
     )
-    if (!row) throw new Error('restore can no longer be undone')
+    if (!row || row.token !== token) throw new Error('restore can no longer be undone')
     if (this.lastSeq(threadId) > Number(row.checkpoint_seq)) {
       throw new Error('restore can only be undone before the session continues')
     }
@@ -7276,6 +7504,12 @@ export class Store {
         older.map(({ event_seq }) => Number(event_seq)),
       )
       this.#db.prepare(`DELETE FROM restore_undos WHERE token = ?`).run(token)
+      if (row.subagent_delivered_json !== null) {
+        const dismissed = RestoredSubagentDeliveredSchema.parse(
+          JSON.parse(row.subagent_delivered_json),
+        )
+        this.subagents.restoreDelivered(dismissed)
+      }
       this.#db
         .prepare(
           `DELETE FROM withdrawn_prompts WHERE thread_id = ?1
@@ -7292,6 +7526,7 @@ export class Store {
         .run(row.restored_before, threadId)
       this.#db.exec('COMMIT')
       this.#countRestore(threadId)
+      return this.latestRestoreUndoToken(threadId)
     } catch (error) {
       this.#db.exec('ROLLBACK')
       throw error
@@ -8047,6 +8282,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     ...(row.account_id === null ? {} : { accountId: row.account_id }),
     title: row.title,
     pinned: row.pinned === 1,
+    ...(row.pin_order ? { pinOrder: row.pin_order } : {}),
     createdAt: Number(row.created_at),
     ...(row.closed_at === null ? {} : { closedAt: Number(row.closed_at) }),
     ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),

@@ -1,0 +1,64 @@
+/* A mode that runs in the level's place (Persistent) is on: the slider has no level to show, so
+   its thumb and ink are gone, after they have run to the pill's end. */
+.nd-effort__fill,
+.nd-effort__thumb {
+  transition: opacity 90ms ease-out;
+}
+
+.nd-effort__slider[data-empty] .nd-effort__fill,
+.nd-effort__slider[data-empty] .nd-effort__thumb {
+  opacity: 0;
+  transition: opacity 140ms ease 110ms;
+}
+
+/* What the hold gesture draws on the mode's pill (ModePill.tsx); the pill itself is in effort.css.
+   The ink is the slider's own fill, so the two read as one liquid. */
+.nd-effort__mode-ring,
+.nd-effort__mode-well,
+.nd-effort__mode-ink,
+.nd-effort__mode-inked {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  pointer-events: none;
+}
+
+.nd-effort__mode-well {
+  overflow: hidden;
+}
+
+.nd-effort__mode-ink {
+  visibility: hidden;
+  background: var(--nd-effort-fill-a);
+}
+
+.nd-effort__mode-inked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-sizing: border-box;
+  padding: 0 9px 0 14px;
+  color: #ffffff;
+}
+
+.nd-effort__mode-inked::before {
+  content: attr(data-face);
+}
+
+.nd-effort__mode .nd-effort__mode-inked .yl-switch {
+  background: rgb(255 255 255 / 24%);
+}
+
+.nd-effort__mode .nd-effort__mode-inked .yl-switch[data-on] {
+  background: transparent;
+}
+
+.nd-effort__mode-neck {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+  fill: var(--nd-effort-fill-a);
+}

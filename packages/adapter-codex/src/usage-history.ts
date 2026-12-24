@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { LocalUsageRecord, ProviderId } from '@harness/contracts'
@@ -18,7 +19,7 @@ type CodexUsage = {
   totalTokens: number
 }
 
-/** Codex writes one JSONL rollout per session under `<CODEX_HOME>/sessions`. */
+/** Codex writes one JSONL rollout per session under `<CODEX_HOME>/sessions` (and moves archived rollouts to `<CODEX_HOME>/archived_sessions`). */
 export const CODEX_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageRecord> = {
   provider: 'codex',
   label: 'Codex',
@@ -26,7 +27,41 @@ export const CODEX_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageRecor
     path.join(home, 'sessions'),
   // 2: a fork no longer counts the usage of the thread it was forked from.
   revision: 2,
-  discover: (root) => discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory),
+  discover: async (root) => {
+    const basename = path.basename(root)
+    const isSessionsRoot =
+      process.platform === 'linux' ? basename === 'sessions' : basename.toLowerCase() === 'sessions'
+    if (!isSessionsRoot) {
+      return discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory)
+    }
+    const archivedRoot = path.join(path.dirname(root), 'archived_sessions')
+    const [primary, primaryReal, archivedReal] = await Promise.all([
+      discoverOptionalCodexArchive(root),
+      realpath(root).catch(() => undefined),
+      realpath(archivedRoot).catch(() => undefined),
+    ])
+    const sameTarget =
+      primaryReal !== undefined &&
+      archivedReal !== undefined &&
+      (process.platform === 'linux'
+        ? primaryReal === archivedReal
+        : primaryReal.toLowerCase() === archivedReal.toLowerCase())
+    const archived = sameTarget
+      ? { available: false, files: [] }
+      : await discoverOptionalCodexArchive(archivedRoot)
+    return {
+      available: primary.available || archived.available,
+      files: [...primary.files, ...archived.files],
+    }
+  },
+}
+
+async function discoverOptionalCodexArchive(root: string) {
+  try {
+    return await discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory)
+  } catch {
+    return { available: false, files: [] }
+  }
 }
 
 /** Reads Codex JSONL without exposing its cumulative wire format to the core. */

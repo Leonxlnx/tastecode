@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { innerRoot } from './history-transcript.js'
 import { object } from './history-values.js'
 import type { RolloutEnd } from './rollout-files.js'
+import { recordTrimmer } from './trimmed-record.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -74,6 +75,7 @@ export async function scanTranscriptRecords(
   range?: ScanRange,
 ): Promise<number> {
   const turns = currentTurn(localTurnIds)
+  const trim = recordTrimmer()
   const wanted = (prefix: string): boolean => {
     const match = RECORD_PREFIX.exec(prefix)
     if (!match) return true
@@ -90,6 +92,7 @@ export async function scanTranscriptRecords(
   for await (const line of rolloutLines(file, keep, range)) {
     const record = parseRecord(line)
     if (!record) continue
+    trim(record, line.length)
     visit(index++, record, line.length)
     turns.observe(record)
   }

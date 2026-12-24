@@ -2,18 +2,29 @@ import type { DiffDecision, DiffFile, DiffHunk, DiffLine, SessionDiff } from '@h
 import { createHash, randomUUID } from 'node:crypto'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { staysOnThisComputer } from '@harness/proc/network-links'
-import { realpathSync } from 'node:fs'
-import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  rmdir,
+  writeFile,
+} from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
-import { snapshotBase, takeSnapshot } from './checkpoint.js'
+import { checkpointScope, snapshotBase, takeSnapshot } from './checkpoint.js'
 import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { decodePatch, encodePatch, shownPatch } from './patch-bytes.js'
-import { patchedFile } from './restore-scope.js'
+import { patchedFile, unquoteGitPath } from './restore-scope.js'
 import { readFilePatch, readReviewPatches, readWorkingFilePatch } from './review-patches.js'
 import type { Store } from './store.js'
 
-type ParsedHunk = { value: DiffHunk; patch: string }
+type ParsedHunk = { value: DiffHunk; patch: string; raw: string }
 type ParsedFile = { value: DiffFile; patch: string; targetId: string; hunks: ParsedHunk[] }
 type ParsedDiff = { value: SessionDiff; files: ParsedFile[] }
 type DecisionReader = Pick<Store, 'diffDecisions'>
@@ -66,7 +77,7 @@ export async function reviewDiffHunk(
 
   const target = hunkTarget(hunkId)
   if (decision === 'reject')
-    await reject(repoPath, threadId, file, hunk.patch, target, store, onReject)
+    await reject(repoPath, threadId, file, hunk.patch, target, store, onReject, hunk)
   store.setDiffDecision(threadId, target, decision)
   return readSessionDiff(repoPath, threadId, store)
 }
@@ -113,11 +124,17 @@ export class ApplyRefusedError extends Error {
 /** One file a reject wrote: its bytes before and after (null: there was no file). */
 type FileBytes = { path: string; before: Buffer | null; after: Buffer | null }
 
+/** One index entry a reject changed: its mode/blob before and after (null: absent from index). */
+type IndexBlob = { mode: string; oid: string }
+type IndexBytes = { path: string; before: IndexBlob | null; after: IndexBlob | null }
+
 /** What one reject took out: the files it wrote, as they were, and the decision it replaced. */
 export type RejectedFiles = {
   target: string
   previous: DiffDecision | undefined
   files: FileBytes[]
+  /** Exact index entries before/after reject when the index was also updated. */
+  index?: IndexBytes[]
 }
 
 /** Above this, a reject is not kept to be put back: it would sit in memory until the next turn. */
@@ -139,6 +156,7 @@ async function reject(
   target: string,
   store: Store,
   onReject: ((rejected: RejectedFiles) => void) | undefined,
+  rejectedHunk?: ParsedHunk,
 ): Promise<void> {
   // A rename writes both names. Paths are from the repository's top, inside the chat's folder.
   const root = canonicalCheckoutRoot(repoPath)
@@ -149,10 +167,30 @@ async function reject(
   const linked = async () =>
     (await Promise.all(absolute.map((one) => throughLink(root, one)))).some(Boolean)
   const keep = onReject !== undefined && !(await linked())
-  const before = keep ? await Promise.all(absolute.map(readBytes)) : []
-  await applyUnifiedDiff(repoPath, patch, { reverse: true, keepEndings: true })
+  const [before, beforeIndex, head] = await Promise.all([
+    keep ? Promise.all(absolute.map(readBytes)) : Promise.resolve([]),
+    readIndexEntries(root, paths),
+    headOf(root),
+  ])
+  const shouldSyncIndex =
+    beforeIndex !== undefined && (await indexDiffersFromHead(root, head, paths, beforeIndex))
+  const exactIndexMatch = shouldSyncIndex && (await indexMatchesWorking(root, paths))
+  await reversePatch(repoPath, patch, { keepEndings: true })
   // Written. Nothing after this may throw: the change is on disk, so the decision is recorded and
   // the answer read from the disk. Only what puts it back can be lost (then there is no Put back).
+  let indexChange: { index: IndexBytes[] } | undefined
+  if (shouldSyncIndex) {
+    indexChange = await syncRejectedIndex(
+      repoPath,
+      root,
+      head,
+      file,
+      paths,
+      beforeIndex,
+      exactIndexMatch,
+      rejectedHunk,
+    )
+  }
   if (!onReject || !keep) return
   const after = await readAfterWrite(absolute, () => linked())
   if (!after) return
@@ -162,7 +200,385 @@ async function reject(
     0,
   )
   if (size <= UNDO_BYTES)
-    onReject({ target, previous: store.diffDecision(threadId, target), files })
+    onReject({
+      target,
+      previous: store.diffDecision(threadId, target),
+      files,
+      ...indexChange,
+    })
+}
+
+async function readIndexEntries(
+  root: string,
+  paths: readonly string[],
+): Promise<Map<string, IndexBlob | null> | undefined> {
+  if (paths.length === 0) return new Map()
+  try {
+    const { stdout } = await runGit(
+      ['ls-files', '--stage', '-z', '--', ...paths.map((one) => `:(top,literal)${one}`)],
+      { cwd: root },
+    )
+    const entries = new Map<string, IndexBlob | null>(paths.map((one) => [one, null]))
+    for (const record of stdout.split('\0')) {
+      if (!record) continue
+      const tab = record.indexOf('\t')
+      if (tab < 0) continue
+      const [mode, oid, stage] = record.slice(0, tab).split(' ')
+      const file = record.slice(tab + 1)
+      if (stage !== '0') return undefined // Never change a conflicted index.
+      if (mode && oid) entries.set(file, { mode, oid })
+    }
+    return entries
+  } catch {
+    return undefined
+  }
+}
+
+async function indexDiffersFromHead(
+  root: string,
+  head: string | undefined,
+  paths: readonly string[],
+  entries: ReadonlyMap<string, IndexBlob | null>,
+): Promise<boolean> {
+  if (!head) return [...entries.values()].some((entry) => entry !== null)
+  try {
+    const { stdout } = await runGit(
+      [
+        'diff',
+        '--cached',
+        '--name-only',
+        '-z',
+        '--',
+        ...paths.map((one) => `:(top,literal)${one}`),
+      ],
+      { cwd: root },
+    )
+    return stdout.split('\0').some(Boolean)
+  } catch {
+    return false
+  }
+}
+
+/** True when the index entries for `paths` match the working tree with no assume-unchanged/skip-worktree flags. */
+async function indexMatchesWorking(root: string, paths: readonly string[]): Promise<boolean> {
+  if (paths.length === 0) return false
+  try {
+    const pathspecs = paths.flatMap((one) => [
+      `:(top,literal)${one}`,
+      `:(top,literal,exclude)${one}/`,
+    ])
+    const [diffResult, lsResult] = await Promise.all([
+      runGit(['diff', '--no-ext-diff', '--no-textconv', '--raw', '-z', '--', ...pathspecs], {
+        cwd: root,
+      }),
+      runGit(['ls-files', '-v', '-z', '--', ...pathspecs], { cwd: root }),
+    ])
+    if (diffResult.stdout !== '') return false
+    for (const record of lsResult.stdout.split('\0')) {
+      if (!record) continue
+      if (!record.startsWith('H ')) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function sameIndexBlob(a: IndexBlob | null, b: IndexBlob | null): boolean {
+  if (a === null || b === null) return a === b
+  return a.mode === b.mode && a.oid === b.oid
+}
+
+type PatchEdit = {
+  /** 1-based line position in the base (HEAD) file where this edit starts. */
+  oldStart: number
+  /** 1-based line position in the target (index/working) file where this edit starts. */
+  newStart: number
+  deleted: string[]
+  added: string[]
+}
+
+/**
+ * Extracts atomic HEAD-anchored edits from one or more unified diff hunks.
+ * Each line string preserves its trailing `\n` unless marked with `\ No newline at end of file`,
+ * and preserves non-UTF-8 bytes via `decodePatch` surrogate-escaping.
+ */
+function parsePatchEdits(text: string): PatchEdit[] {
+  const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n')
+  const edits: PatchEdit[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[i]!)
+    if (!header) continue
+    let oldRemaining = Number(header[2] ?? 1)
+    let newRemaining = Number(header[4] ?? 1)
+    let oldLine = Number(header[1]) + (oldRemaining === 0 ? 1 : 0)
+    let newLine = Number(header[3]) + (newRemaining === 0 ? 1 : 0)
+    let current: PatchEdit | undefined
+    while (i + 1 < lines.length && (oldRemaining > 0 || newRemaining > 0)) {
+      const line = lines[i + 1]!
+      const kind = line[0] ?? ' '
+      if (kind !== ' ' && kind !== '+' && kind !== '-') {
+        if (line !== '\\ No newline at end of file') break
+        i++
+        continue
+      }
+      i++
+      if (kind === ' ') current = undefined
+      else {
+        if (!current) {
+          current = { oldStart: oldLine, newStart: newLine, deleted: [], added: [] }
+          edits.push(current)
+        }
+        const target = kind === '-' ? current.deleted : current.added
+        const ending = lines[i + 1] === '\\ No newline at end of file' ? '' : '\n'
+        target.push(line.slice(1) + ending)
+      }
+      if (kind !== '+') {
+        oldLine++
+        oldRemaining--
+      }
+      if (kind !== '-') {
+        newLine++
+        newRemaining--
+      }
+    }
+  }
+  return edits
+}
+
+function samePatchEdit(a: PatchEdit, b: PatchEdit): boolean {
+  return (
+    a.oldStart === b.oldStart &&
+    a.deleted.length === b.deleted.length &&
+    a.added.length === b.added.length &&
+    a.deleted.every((line, i) => line === b.deleted[i]) &&
+    a.added.every((line, i) => line === b.added[i])
+  )
+}
+
+function parseModeChange(patch: string): { oldMode: string; newMode: string } | undefined {
+  const headerEnd = patch.indexOf('\n@@ ')
+  const header = headerEnd < 0 ? patch : patch.slice(0, headerEnd)
+  const oldMode = /^old mode (\d+)$/m.exec(header)?.[1]
+  const newMode = /^new mode (\d+)$/m.exec(header)?.[1]
+  return oldMode && newMode ? { oldMode, newMode } : undefined
+}
+
+async function readBlobBytes(root: string, oid: string): Promise<Buffer | undefined> {
+  try {
+    return (await runGitBytes(['cat-file', 'blob', oid], { cwd: root })).stdout
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Reverses only those staged edits in `:file.path` whose HEAD-anchored coordinates and exact
+ * bytes match the rejected working-tree edit(s). Never uses fuzzy line-offset matching and
+ * never overwrites staged-only content.
+ */
+async function reverseMatchedStagedEdits(
+  root: string,
+  head: string | undefined,
+  file: ParsedFile,
+  beforeBlob: IndexBlob,
+  rejectedHunk: ParsedHunk | undefined,
+): Promise<void> {
+  const base = head ?? (await snapshotBase(root)).tree
+  const patchPaths = file.value.previousPath
+    ? [file.value.previousPath, file.value.path]
+    : [file.value.path]
+  const stagedPatch = await gitPatch(root, [
+    'diff',
+    '--cached',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--find-renames',
+    '--unified=3',
+    base,
+    '--',
+    ...patchPaths.flatMap((name) => [`:(top,literal)${name}`, `:(top,literal,exclude)${name}/`]),
+  ])
+  if (!stagedPatch || isBinaryPatch(stagedPatch)) return
+  const headerEnd = stagedPatch.indexOf('\n@@ ')
+  const stagedHeader = headerEnd < 0 ? stagedPatch : stagedPatch.slice(0, headerEnd)
+  if (/^(?:new|deleted) file mode /m.test(stagedHeader)) return
+  if (file.value.status === 'renamed') {
+    const renameFrom = /^rename from (.+)$/m.exec(stagedHeader)?.[1]
+    const renameTo = /^rename to (.+)$/m.exec(stagedHeader)?.[1]
+    if (
+      !renameFrom ||
+      !renameTo ||
+      unquoteGitPath(renameFrom) !== file.value.previousPath ||
+      unquoteGitPath(renameTo) !== file.value.path
+    )
+      return
+  } else if (/^rename (?:from|to) /m.test(stagedHeader)) {
+    return
+  }
+
+  const stagedEdits = parsePatchEdits(stagedPatch)
+  const rejectedEdits = parsePatchEdits(rejectedHunk ? rejectedHunk.raw : file.patch)
+  const matched = stagedEdits.filter((sEdit) =>
+    rejectedEdits.some((wEdit) => samePatchEdit(sEdit, wEdit)),
+  )
+
+  let nextMode = beforeBlob.mode
+  if (!rejectedHunk && file.value.status === 'modified') {
+    const stagedMode = parseModeChange(stagedPatch)
+    const fileMode = parseModeChange(file.patch)
+    if (
+      stagedMode &&
+      fileMode &&
+      stagedMode.oldMode === fileMode.oldMode &&
+      stagedMode.newMode === fileMode.newMode &&
+      beforeBlob.mode === stagedMode.newMode
+    ) {
+      nextMode = stagedMode.oldMode
+    }
+  }
+  if (!matched.length) {
+    if (nextMode !== beforeBlob.mode)
+      await setIndexEntry(root, file.value.path, nextMode, beforeBlob.oid)
+    return
+  }
+  const beforeBytes = await readBlobBytes(root, beforeBlob.oid)
+  if (!beforeBytes) return
+  const indexLines = splitLines(beforeBytes, 'keep')
+  // Verify every matched edit against exact index line coordinates before mutating anything.
+  matched.sort((a, b) => a.newStart - b.newStart)
+  let cursor = 0
+  const nextParts: Buffer[] = []
+  for (const edit of matched) {
+    const start = edit.newStart - 1
+    if (start < cursor || start + edit.added.length > indexLines.length) return
+    for (let i = 0; i < edit.added.length; i += 1) {
+      if (!indexLines[start + i]!.equals(encodePatch(edit.added[i]!))) return
+    }
+    for (let i = cursor; i < start; i += 1) nextParts.push(indexLines[i]!)
+    for (const deletedLine of edit.deleted) nextParts.push(encodePatch(deletedLine))
+    cursor = start + edit.added.length
+  }
+  for (let i = cursor; i < indexLines.length; i += 1) nextParts.push(indexLines[i]!)
+  await writeIndexBlob(root, file.value.path, nextMode, Buffer.concat(nextParts))
+}
+
+async function writeIndexBlob(root: string, file: string, mode: string, input: Buffer) {
+  const { stdout } = await runGit(['hash-object', '-w', '--stdin'], { cwd: root, input })
+  const oid = stdout.trim()
+  if (oid) await setIndexEntry(root, file, mode, oid)
+}
+
+async function setIndexEntry(root: string, file: string, mode: string, oid: string) {
+  await runGit(['update-index', '-z', '--index-info'], {
+    cwd: root,
+    input: `${mode} ${oid} 0\t${file}\0`,
+  })
+}
+
+/**
+ * Reverse the rejected lines in the Git index too when those paths have staged changes,
+ * without blindly staging unrelated unstaged edits or destroying staged-only content.
+ */
+async function syncRejectedIndex(
+  repoPath: string,
+  root: string,
+  head: string | undefined,
+  file: ParsedFile,
+  paths: readonly string[],
+  beforeEntries: ReadonlyMap<string, IndexBlob | null>,
+  exactIndexMatch: boolean,
+  rejectedHunk: ParsedHunk | undefined,
+): Promise<{ index: IndexBytes[] } | undefined> {
+  try {
+    if (
+      exactIndexMatch &&
+      (!rejectedHunk || file.value.status === 'added' || file.value.status === 'deleted')
+    ) {
+      // Index matches the pre-reject working tree exactly: reversing the full file patch
+      // in the index cannot lose staged-only data or hit a mismatched hunk.
+      await reversePatch(repoPath, file.patch, {
+        keepEndings: true,
+        cached: true,
+      })
+    } else if (
+      !file.value.binary &&
+      (file.value.status === 'modified' ||
+        (file.value.status === 'renamed' && rejectedHunk !== undefined))
+    ) {
+      const beforeBlob = beforeEntries.get(file.value.path) ?? null
+      if (beforeBlob) {
+        await reverseMatchedStagedEdits(root, head, file, beforeBlob, rejectedHunk)
+      }
+    }
+    // For added/deleted/renamed/binary files where the index differs from the pre-reject working
+    // tree, the index holds staged-only state that differs from what was rejected: leave it intact.
+  } catch {
+    // Never fail a completed working-tree reject over an index sync error.
+  }
+  const afterIndex = await readIndexEntries(root, paths)
+  if (!afterIndex) return undefined
+  const index = paths.map((path) => ({
+    path,
+    before: beforeEntries.get(path) ?? null,
+    after: afterIndex.get(path) ?? null,
+  }))
+  return index.some(({ before, after }) => !sameIndexBlob(before, after)) ? { index } : undefined
+}
+
+async function restoreRejectedIndex(root: string, rejected: RejectedFiles): Promise<void> {
+  if (!rejected.index || rejected.index.length === 0) return
+  const paths = rejected.index.map((entry) => entry.path)
+  const current = await readIndexEntries(root, paths)
+  if (!current) return
+  const matchesAfter = rejected.index.every((entry) =>
+    sameIndexBlob(current.get(entry.path) ?? null, entry.after),
+  )
+  if (matchesAfter) {
+    const toRemove: string[] = []
+    const toRestore: string[] = []
+    for (const entry of rejected.index) {
+      if (entry.before === null) toRemove.push(entry.path)
+      else {
+        const exists = await runGit(['cat-file', '-e', entry.before.oid], { cwd: root }).then(
+          () => true,
+          () => false,
+        )
+        if (!exists) return
+        toRestore.push(`${entry.before.mode} ${entry.before.oid} 0\t${entry.path}`)
+      }
+    }
+    if (toRemove.length > 0) {
+      await runGit(['update-index', '--force-remove', '-z', '--stdin'], {
+        cwd: root,
+        input: `${toRemove.join('\0')}\0`,
+      })
+    }
+    if (toRestore.length > 0) {
+      await runGit(['update-index', '-z', '--index-info'], {
+        cwd: root,
+        input: `${toRestore.join('\0')}\0`,
+      })
+    }
+    return
+  }
+  // Out-of-order Put back for a single modified file whose index blob changed elsewhere:
+  // use exact context-verified putBackBytes rather than fuzzy git apply --cached.
+  if (rejected.index.length !== 1) return
+  const { path: file, before, after } = rejected.index[0]!
+  const now = current.get(file)
+  if (!before || !after || !now || now.mode !== after.mode) return
+  const [beforeBytes, afterBytes, nowBytes] = await Promise.all([
+    readBlobBytes(root, before.oid),
+    readBlobBytes(root, after.oid),
+    readBlobBytes(root, now.oid),
+  ])
+  if (!beforeBytes || !afterBytes || !nowBytes) return
+  const restored = putBackBytes({ path: file, before: beforeBytes, after: afterBytes }, nowBytes)
+  if (restored) await writeIndexBlob(root, file, before.mode, restored)
 }
 
 /**
@@ -265,6 +681,7 @@ export async function restoreRejectedFiles(
       await writeFile(one.path, bytes)
     }
   }
+  await restoreRejectedIndex(root, rejected).catch(() => undefined)
   if (rejected.previous) store.setDiffDecision(threadId, rejected.target, rejected.previous)
   else store.clearDiffDecision(threadId, rejected.target)
   // One file changed in place: only it is read again (see LastRead).
@@ -391,8 +808,8 @@ async function parseDiff(
   onlyPath?: string,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
-  // Git's top-level literal pathspecs use '/' even on Windows.
-  const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
+  // Git's top-level literal pathspecs use '/' even on Windows, and match Git's Unicode form on macOS.
+  const { scope } = await checkpointScope(repoPath, root)
   // Before the first commit, changes are shown against the empty tree.
   // Both only read HEAD; one after the other they cost a read a few git runs more.
   const keeps = store !== undefined && onlyPath === undefined
@@ -496,7 +913,7 @@ async function lastRead(
   const read = lastReads.get(threadId)
   if (!read || (version !== undefined && !read.versions.includes(version))) return undefined
   if (!read.indexTrusted || canonicalCheckoutRoot(repoPath) !== read.root) return undefined
-  const scope = path.relative(read.root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
+  const { scope } = await checkpointScope(repoPath, read.root)
   if (scope !== read.scope) return undefined
   if ((await headOf(read.root)) !== read.head) return undefined
   return read
@@ -665,18 +1082,6 @@ async function quickReview(
   if (hunkId !== undefined && !hunk) return undefined
   const target = hunk ? hunkTarget(hunk.value.id) : fileTarget(file.targetId)
 
-  if (decision === 'accept') {
-    // Nothing is written: it counts only if those lines are on disk as the window shows them.
-    const now = await readOneFile(read, threadId, store, filePath)
-    const there = hunk
-      ? now?.hunks.some((one) => one.value.id === hunk.value.id)
-      : now?.targetId === file.targetId
-    if (!now || !there) return undefined
-    store.setDiffDecision(threadId, target, decision)
-    withDecisions([now], threadId, store)
-    return answerWith(threadId, read, filePath, now)
-  }
-
   // The file as it is on disk now (the caller holds the chat's review lock): the patch written
   // is cut from this read, so its line numbers are where the lines are. One from the last read
   // could be off when lines above changed since, and git apply would then take the nearest
@@ -684,13 +1089,18 @@ async function quickReview(
   const now = await readOneFile(read, threadId, store, filePath)
   const fresh = hunk ? now?.hunks.find((one) => one.value.id === hunk.value.id) : undefined
   if (!now || (hunk ? !fresh : now.targetId !== file.targetId)) return undefined
+  if (decision === 'accept') {
+    store.setDiffDecision(threadId, target, decision)
+    withDecisions([now], threadId, store)
+    return answerWith(threadId, read, filePath, now)
+  }
   const absolute = path.join(read.root, ...filePath.split('/'))
   // git apply may still move a hunk if the file changed after that read: written only where
   // its lines stand exactly.
   if (!(await linesStandAt(read.root, absolute, fresh ? [fresh.value] : now.value.hunks)))
     return undefined
   try {
-    await reject(repoPath, threadId, now, fresh?.patch ?? now.patch, target, store, onReject)
+    await reject(repoPath, threadId, now, fresh?.patch ?? now.patch, target, store, onReject, fresh)
   } catch (error) {
     // Refused before anything was written: the full way reads afresh and says why.
     if (error instanceof ApplyRefusedError) return undefined
@@ -888,6 +1298,7 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
         lines: values,
       },
       patch: `${applyOldHeader}\n${newHeader}\n${applyRaw}`,
+      raw,
     }
   })
 }
@@ -910,7 +1321,7 @@ export async function reverseUnifiedDiff(
   patch: string,
   before?: string,
 ): Promise<void> {
-  return applyUnifiedDiff(repoPath, patch, { reverse: true, before: { commit: before } })
+  return reversePatch(repoPath, patch, { before: { commit: before } })
 }
 
 /** `patch` with the files' own bytes in the lines that lost some (see decodePatch). */
@@ -1000,29 +1411,71 @@ async function withOwnLetters(
   return lines.join('\n')
 }
 
-/** A file's lines, without their line endings. */
-function splitLines(bytes: Buffer): Buffer[] {
+/** Index comparisons need exact line endings. Recovering a patch's lost letters only needs the text. */
+function splitLines(bytes: Buffer, endings: 'strip' | 'keep' = 'strip'): Buffer[] {
   const lines: Buffer[] = []
   for (let start = 0; start < bytes.length;) {
     const newline = bytes.indexOf(10, start)
-    const end = newline < 0 ? bytes.length : newline
-    lines.push(bytes.subarray(start, end > start && bytes[end - 1] === 13 ? end - 1 : end))
-    start = end + 1
+    const next = newline < 0 ? bytes.length : newline + 1
+    let end = next
+    if (endings === 'strip') {
+      if (newline >= 0) end--
+      if (end > start && bytes[end - 1] === 13) end--
+    }
+    lines.push(bytes.subarray(start, end))
+    start = next
   }
   return lines
 }
 
-/** Apply one provider or Git-generated patch, or reverse it, without touching unrelated work. */
-async function applyUnifiedDiff(
+type ApplyResult = { code: number; stderr: string }
+
+/** Use the same Git options in the checkout, the index and the temporary folder. */
+async function runReverse(
+  cwd: string,
+  input: Buffer,
+  extra: readonly string[],
+  autocrlf?: string,
+  ceiling?: string,
+): Promise<ApplyResult> {
+  const args = [
+    ...(autocrlf === undefined ? [] : ['-c', `core.autocrlf=${autocrlf}`]),
+    'apply',
+    '--reverse',
+    '--binary',
+    '--recount',
+    '--whitespace=nowarn',
+    ...extra,
+    '-',
+  ]
+  // Keep the messages in English so the subfolder check can read Git's verbose output.
+  const env = { LC_ALL: 'C', ...(ceiling && { GIT_CEILING_DIRECTORIES: ceiling }) }
+  try {
+    const { stderr } = await runGit(args, { cwd, env, timeoutMs: 30_000, input })
+    return { code: 0, stderr }
+  } catch (error) {
+    if (error instanceof GitError && typeof error.code === 'number')
+      return { code: error.code, stderr: error.stderr }
+    throw error
+  }
+}
+
+// Keep Git's message in the cause for logs without exposing it in the UI.
+function applyFailure({ code, stderr }: ApplyResult) {
+  return new ApplyRefusedError(new Error(stderr.trim() || `git apply exited with ${code}`))
+}
+
+/** Reverse one provider or Git-generated patch without touching unrelated work. */
+async function reversePatch(
   repoPath: string,
   patch: string,
   {
-    reverse,
     keepEndings = false,
+    cached = false,
     before,
   }: {
-    reverse: boolean
     keepEndings?: boolean
+    cached?: boolean
     /** The patch is text from the chat's log, not Git's own bytes (see withOwnLetters). */
     before?: { commit: string | undefined }
   },
@@ -1102,37 +1555,27 @@ async function applyUnifiedDiff(
   // what was not undone stays byte for byte; a checkout that needs it (CRLF on disk, LF in the
   // repository) does not apply that way and is tried again as Git would by default.
   const root = canonicalCheckoutRoot(repoPath)
-  const scope = gitPath(path.relative(root, realpathSync(repoPath)))
-  const input = encodePatch(
-    before ? await withOwnLetters(root, scope, relative, before.commit) : relative,
-  )
-  let config: string[] = []
-  const apply = (extra: readonly string[]) =>
-    runGit(
-      [
-        ...config,
-        'apply',
-        ...(reverse ? ['--reverse'] : []),
-        '--binary',
-        '--recount',
-        '--whitespace=nowarn',
-        ...extra,
-        '-',
-      ],
-      // Untranslated, so the checks below can read Git's verbose lines.
-      { cwd: repoPath, env: { LC_ALL: 'C' }, timeoutMs: 30_000, input },
-    ).then(
-      ({ stderr }) => ({ code: 0, stderr }),
-      (error: unknown) => {
-        if (error instanceof GitError && typeof error.code === 'number')
-          return { code: error.code, stderr: error.stderr }
-        throw error
-      },
-    )
-  // Git's own reason stays out of the message the user sees, but goes along as the
-  // cause, so a log or a failed test says which file and line did not apply.
-  const failure = (result: { code: number | null; stderr: string }) =>
-    new ApplyRefusedError(new Error(result.stderr.trim() || `git apply exited with ${result.code}`))
+  const { scope: rawScope } = await checkpointScope(repoPath, root)
+  const scope = rawScope === '.' ? '' : rawScope
+  const resolvedPatch = before
+    ? await withOwnLetters(root, scope, relative, before.commit)
+    : relative
+
+  // `git apply --reverse` applies multi-section patches with overlapping paths (such as a rename
+  // followed by an edit, an empty create followed by a fill, or a create followed by a rename) in
+  // forward order, exiting 0 while corrupting files. Preflight and reverse overlapping sections
+  // newest-first in an isolated staging folder before writing anything to the checkout.
+  const sections = splitPatchSections(resolvedPatch)
+  if (needsSequentialReverse(sections)) {
+    if (cached)
+      refuse('Refusing to reverse a patch with multiple overlapping sections in the index.')
+    await reverseSectionsAtomically(root, scope, named, sections, keepEndings)
+    return
+  }
+
+  const input = encodePatch(resolvedPatch)
+  const apply = (extra: readonly string[], autocrlf?: string) =>
+    runReverse(repoPath, input, cached ? ['--cached', ...extra] : extra, autocrlf)
 
   // In a subfolder, Git reads a Git patch's paths from the repository root and
   // skips, without failing, every file outside the folder. Checkpoint diffs and
@@ -1144,7 +1587,7 @@ async function applyUnifiedDiff(
   if (scope !== '' && named.paths > 0 && named.inProject === named.paths)
     extra = [`--directory=${scope}`]
   else if (scope !== '') {
-    const applies = (result: { code: number | null; stderr: string }) =>
+    const applies = (result: ApplyResult) =>
       result.code === 0 && !/^Skipped patch /m.test(result.stderr)
     const fromRoot = await apply(['--check', '--verbose'])
     if (!applies(fromRoot)) {
@@ -1153,17 +1596,388 @@ async function applyUnifiedDiff(
       // A patch that also edited files outside the folder still reverses the
       // ones inside it, as before.
       else if (fromRoot.code !== 0 || !/^Checking patch /m.test(fromRoot.stderr))
-        throw failure(fromRoot)
+        throw applyFailure(fromRoot)
     }
   }
-  if (keepEndings) {
-    config = ['-c', 'core.autocrlf=false']
-    const kept = await apply(extra)
-    config = []
-    if (kept.code === 0) return
-  }
+  if (keepEndings && (await apply(extra, 'false')).code === 0) return
   const result = await apply(extra)
-  if (result.code !== 0) throw failure(result)
+  if (result.code !== 0) throw applyFailure(result)
+}
+
+type ParsedPatchSection = {
+  raw: string
+  created: boolean
+  deleted: boolean
+  symlink: boolean
+  from: string | undefined
+  to: string | undefined
+}
+
+function parseDiffGitHeader(line: string): { from: string; to: string } | undefined {
+  if (!line.startsWith('diff --git ')) return undefined
+  const rest = line.slice('diff --git '.length)
+  if (rest.startsWith('"') || rest.endsWith('"')) {
+    const match = rest.startsWith('"')
+      ? /^("(?:\\.|[^"\\])*") ("(?:\\.|[^"\\])*"|b\/.*)$/.exec(rest)
+      : /^(a\/.*?) ("(?:\\.|[^"\\])*")$/.exec(rest)
+    if (!match) return undefined
+    const from = patchedFile(match[1]!)
+    const to = patchedFile(match[2]!)
+    return from !== undefined && to !== undefined ? { from, to } : undefined
+  }
+  // Identical unquoted paths (supports spaces in filenames).
+  if (rest.startsWith('a/') && rest.length >= 5 && (rest.length - 5) % 2 === 0) {
+    const half = (rest.length - 5) / 2
+    if (rest.slice(2 + half, 5 + half) === ' b/') {
+      const left = rest.slice(2, 2 + half)
+      const right = rest.slice(5 + half)
+      if (left === right) return { from: left, to: right }
+    }
+  }
+  const match = /^a\/(\S+) b\/(\S+)$/.exec(rest)
+  return match ? { from: match[1]!, to: match[2]! } : undefined
+}
+
+function splitPatchSections(patch: string): ParsedPatchSection[] {
+  const allLines = patch.endsWith('\n') ? patch.slice(0, -1).split('\n') : patch.split('\n')
+  const rawSections: string[][] = []
+  let current: string[] | undefined
+  let insideContent = false
+  let binary = false
+  let oldLeft = 0
+  let newLeft = 0
+  for (const line of allLines) {
+    if (line.startsWith('diff --git ') && (!insideContent || (oldLeft <= 0 && newLeft <= 0))) {
+      current = [line]
+      rawSections.push(current)
+      insideContent = false
+      binary = false
+      oldLeft = newLeft = 0
+      continue
+    }
+    if (!current) continue
+    current.push(line)
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line)
+    if (hunk) {
+      insideContent = true
+      oldLeft = Number(hunk[1] ?? 1)
+      newLeft = Number(hunk[2] ?? 1)
+    } else if (insideContent && !binary) {
+      if (line === '' || line.startsWith(' ')) {
+        oldLeft -= 1
+        newLeft -= 1
+      } else if (line.startsWith('-')) oldLeft -= 1
+      else if (line.startsWith('+')) newLeft -= 1
+    }
+    if (line === 'GIT binary patch') insideContent = binary = true
+  }
+
+  return rawSections.map((sectionLines) => {
+    let created = false
+    let deleted = false
+    let symlink = false
+    let renameFrom: string | undefined
+    let renameTo: string | undefined
+    let copyFrom: string | undefined
+    let copyTo: string | undefined
+    let minusPath: string | undefined
+    let plusPath: string | undefined
+    for (let i = 1; i < sectionLines.length; i += 1) {
+      const line = sectionLines[i]!
+      if (line.startsWith('@@') || line.startsWith('Binary files ') || line === 'GIT binary patch')
+        break
+      if (line.startsWith('new file mode ')) {
+        created = true
+        if (line.endsWith(' 120000')) symlink = true
+      } else if (line.startsWith('deleted file mode ')) {
+        deleted = true
+        if (line.endsWith(' 120000')) symlink = true
+      } else if (line.startsWith('old mode ') || line.startsWith('new mode ')) {
+        if (line.endsWith(' 120000')) symlink = true
+      } else if (line === '--- /dev/null') {
+        created = true
+      } else if (line === '+++ /dev/null') {
+        deleted = true
+      } else if (line.startsWith('rename from ')) {
+        renameFrom = unquoteGitPath(line.slice('rename from '.length))
+      } else if (line.startsWith('rename to ')) {
+        renameTo = unquoteGitPath(line.slice('rename to '.length))
+      } else if (line.startsWith('copy from ')) {
+        copyFrom = unquoteGitPath(line.slice('copy from '.length))
+      } else if (line.startsWith('copy to ')) {
+        copyTo = unquoteGitPath(line.slice('copy to '.length))
+      } else if (line.startsWith('--- ') && !minusPath) {
+        minusPath = patchedFile(line.slice(4))
+      } else if (line.startsWith('+++ ') && !plusPath) {
+        plusPath = patchedFile(line.slice(4))
+      }
+    }
+    const headerPaths = parseDiffGitHeader(sectionLines[0]!)
+    const from = created ? undefined : (renameFrom ?? copyFrom ?? minusPath ?? headerPaths?.from)
+    const to = deleted ? undefined : (renameTo ?? copyTo ?? plusPath ?? headerPaths?.to)
+    return {
+      raw: `${sectionLines.join('\n')}\n`,
+      created,
+      deleted,
+      symlink,
+      from,
+      to,
+    }
+  })
+}
+
+function sectionPaths(section: ParsedPatchSection): string[] {
+  const out: string[] = []
+  if (section.from) out.push(section.from)
+  if (section.to && section.to !== section.from) out.push(section.to)
+  return out
+}
+
+function isParentPath(parent: string, child: string): boolean {
+  return child.length > parent.length && child.startsWith(`${parent}/`)
+}
+
+/**
+ * True when a multi-section patch touches the same path (or parent/child path) across more than
+ * one section, except for a lone Git symlink typechange pair (delete + create of mode 120000).
+ */
+function needsSequentialReverse(sections: readonly ParsedPatchSection[]): boolean {
+  if (sections.length < 2) return false
+  const touches = new Map<string, ParsedPatchSection[]>()
+  for (const section of sections) {
+    for (const file of sectionPaths(section)) {
+      const previous = touches.get(file)
+      if (previous) previous.push(section)
+      else touches.set(file, [section])
+    }
+  }
+  for (const [file, hits] of touches) {
+    // Look up each parent instead of comparing every pair of paths in a large patch.
+    for (let at = file.indexOf('/'); at >= 0; at = file.indexOf('/', at + 1)) {
+      if (touches.has(file.slice(0, at))) return true
+    }
+    if (hits.length === 1) continue
+    const [first, second] = hits
+    if (hits.length === 2 && first?.deleted && second?.created && (first.symlink || second.symlink))
+      continue
+    return true
+  }
+  return false
+}
+
+function isSafeRelativePath(value: string): boolean {
+  if (!value || value.startsWith('/') || value.includes('\0') || value.includes('\\')) return false
+  const parts = value.split('/')
+  return parts.every((part) => part !== '' && part !== '.' && part !== '..' && part !== '.git')
+}
+
+type StagedEntry = { kind: 'file'; bytes: Buffer; mode: number } | { kind: 'dir' } | null
+
+async function readStagedEntry(absPath: string): Promise<StagedEntry | 'unsupported'> {
+  try {
+    const st = await lstat(absPath)
+    if (st.isFile()) return { kind: 'file', bytes: await readFile(absPath), mode: st.mode & 0o777 }
+    if (st.isDirectory()) return { kind: 'dir' }
+    return 'unsupported'
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function sameStagedEntry(a: StagedEntry, b: StagedEntry): boolean {
+  if (a === null || b === null) return a === b
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'dir' && b.kind === 'dir') return true
+  if (a.kind === 'file' && b.kind === 'file') return a.bytes.equals(b.bytes) && a.mode === b.mode
+  return false
+}
+
+async function directoryOnlyContainsPaths(
+  root: string,
+  dirRel: string,
+  allowed: ReadonlySet<string>,
+): Promise<boolean> {
+  const dirAbs = path.join(root, ...dirRel.split('/'))
+  const entries = await readdir(dirAbs, { withFileTypes: true })
+  for (const entry of entries) {
+    const childRel = `${dirRel}/${entry.name}`
+    if (entry.isDirectory()) {
+      if (!(await directoryOnlyContainsPaths(root, childRel, allowed))) return false
+    } else if (!allowed.has(childRel)) {
+      return false
+    }
+  }
+  return true
+}
+
+async function pruneEmptyDirs(root: string, fileAbs: string): Promise<void> {
+  const realRoot = await realpath(root)
+  let dir = path.dirname(fileAbs)
+  for (;;) {
+    const realDir = await realpath(dir).catch(() => undefined)
+    if (!realDir || realDir === realRoot) return
+    const rel = path.relative(realRoot, realDir)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return
+    try {
+      await rmdir(dir)
+    } catch {
+      return
+    }
+    const up = path.dirname(dir)
+    if (up === dir) return
+    dir = up
+  }
+}
+
+/**
+ * Preflights and reverses a multi-section overlapping patch newest-first in an isolated temp
+ * staging folder, committing to the checkout only after every section succeeds cleanly.
+ */
+async function reverseSectionsAtomically(
+  root: string,
+  scope: string,
+  named: { paths: number; inProject: number },
+  sections: readonly ParsedPatchSection[],
+  keepEndings: boolean,
+): Promise<void> {
+  const prepare = (prefix: string) => prepareReverse(root, scope, prefix, sections, keepEndings)
+  const prefix = named.paths > 0 && named.inProject === named.paths ? scope : ''
+  const { original, final } = await prepare(prefix).catch((error: unknown) => {
+    // Retry ambiguous paths only while all writes are still in the temporary folder.
+    if (!(error instanceof ApplyRefusedError) || prefix === scope) throw error
+    return prepare(scope)
+  })
+  const touchedPaths = [...original.keys()]
+
+  // Re-verify disk state and directory-replacement safety before mutating the real checkout.
+  const deleting = new Set(
+    touchedPaths.filter((rel) => final.get(rel) === null && original.get(rel)?.kind === 'file'),
+  )
+  for (const rel of touchedPaths) {
+    const abs = path.join(root, ...rel.split('/'))
+    if ((await throughLink(root, abs)) || !(await staysInside(root, abs))) {
+      refuse(`Checkout path became unsafe during reverse: ${rel}`)
+    }
+    const now = await readStagedEntry(abs)
+    if (now === 'unsupported' || !sameStagedEntry(now, original.get(rel) ?? null)) {
+      refuse(`File changed during reverse: ${rel}`)
+    }
+    if (
+      original.get(rel)?.kind === 'dir' &&
+      final.get(rel)?.kind === 'file' &&
+      !(await directoryOnlyContainsPaths(root, rel, deleting))
+    ) {
+      refuse(`Directory contains unrelated files and cannot be replaced: ${rel}`)
+    }
+  }
+
+  // Phase 1: remove deleted files and prune empty parent directories inside root.
+  for (const rel of deleting) {
+    const abs = path.join(root, ...rel.split('/'))
+    await rm(abs, { force: true })
+    await pruneEmptyDirs(root, abs)
+  }
+  // Phase 2: write created or updated files.
+  for (const rel of touchedPaths) {
+    const next = final.get(rel) ?? null
+    if (next?.kind !== 'file') continue
+    const prev = original.get(rel) ?? null
+    if (sameStagedEntry(prev, next)) continue
+    const abs = path.join(root, ...rel.split('/'))
+    await mkdir(path.dirname(abs), { recursive: true })
+    await writeFile(abs, next.bytes)
+    if (process.platform !== 'win32') {
+      const prevMode = prev?.kind === 'file' ? prev.mode : undefined
+      if (prevMode !== next.mode && (prevMode !== undefined || (next.mode & 0o111) !== 0)) {
+        await chmod(abs, next.mode)
+      }
+    }
+  }
+}
+
+type PreparedReverse = { original: Map<string, StagedEntry>; final: Map<string, StagedEntry> }
+
+function refuse(reason: string): never {
+  throw new ApplyRefusedError(new Error(reason))
+}
+
+/** Check scope and replay sections newest-first. This function never writes to the checkout. */
+async function prepareReverse(
+  root: string,
+  scope: string,
+  prefix: string,
+  sections: readonly ParsedPatchSection[],
+  keepEndings: boolean,
+): Promise<PreparedReverse> {
+  const patches: string[] = []
+  const touched = new Set<string>()
+  for (const section of sections) {
+    if (section.symlink)
+      refuse('Refusing to reverse overlapping sections containing symbolic links.')
+    const paths = sectionPaths(section).map((file) => (prefix ? `${prefix}/${file}` : file))
+    if (!paths.length) refuse('Could not determine file paths in patch.')
+    if (!paths.every(isSafeRelativePath)) refuse('Refusing unsafe path in patch.')
+    if (scope) {
+      const inside = paths.filter((file) => file === scope || isParentPath(scope, file))
+      if (!inside.length) continue
+      if (inside.length !== paths.length)
+        refuse('Refusing patch section that crosses project folder boundary.')
+    }
+    for (const file of paths) touched.add(file)
+    patches.push(section.raw)
+  }
+  if (!patches.length) refuse('Patch does not touch any file in this project.')
+
+  const files = [...touched]
+  const original = new Map<string, StagedEntry>()
+  const final = new Map<string, StagedEntry>()
+  const stage = await mkdtemp(path.join(os.tmpdir(), 'harness-reverse-stage-'))
+  try {
+    for (const rel of files) {
+      const abs = path.join(root, ...rel.split('/'))
+      if ((await throughLink(root, abs)) || !(await staysInside(root, abs)))
+        refuse(`Refusing to reverse patch through symlink or outside checkout: ${rel}`)
+      const entry = await readStagedEntry(abs)
+      if (entry === 'unsupported') refuse(`Unsupported file type: ${rel}`)
+      if (entry?.kind === 'dir' && !files.some((other) => isParentPath(rel, other)))
+        refuse(`Path is a directory: ${rel}`)
+      original.set(rel, entry)
+      if (entry?.kind !== 'file') continue
+      const copy = path.join(stage, ...rel.split('/'))
+      await mkdir(path.dirname(copy), { recursive: true })
+      await writeFile(copy, entry.bytes)
+      if (process.platform !== 'win32') await chmod(copy, entry.mode)
+    }
+
+    const ceiling = await realpath(path.dirname(stage)).catch(() => path.dirname(stage))
+    const extra = prefix ? [`--directory=${prefix}`] : []
+    let autocrlf: string | undefined
+    for (const patch of patches.reverse()) {
+      const input = encodePatch(patch)
+      let result = await runReverse(stage, input, extra, 'false', ceiling)
+      if (result.code === 0) continue
+      // Only read the checkout's setting if a patch actually needs the fallback.
+      if (!keepEndings)
+        autocrlf ??= await runGit(['config', '--get', 'core.autocrlf'], { cwd: root }).then(
+          ({ stdout }) => stdout.trim(),
+          () => '',
+        )
+      if (keepEndings || (autocrlf && autocrlf !== 'false'))
+        result = await runReverse(stage, input, extra, autocrlf, ceiling)
+      if (result.code !== 0) throw applyFailure(result)
+    }
+
+    for (const rel of files) {
+      const entry = await readStagedEntry(path.join(stage, ...rel.split('/')))
+      if (entry === 'unsupported')
+        refuse(`Refusing unsupported file type produced by patch: ${rel}`)
+      final.set(rel, entry)
+    }
+    return { original, final }
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => undefined)
+  }
 }
 
 function gitPath(value: string): string {

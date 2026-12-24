@@ -58,6 +58,35 @@ describe('pairing links', () => {
     expect(decodeBase64Url(base64Url('Grüße, 世界'))).toBe('Grüße, 世界')
   })
 
+  it.each([
+    { port: 0 },
+    { port: -1 },
+    { port: 65536 },
+    { port: 1.5 },
+    { name: '' },
+    { name: 'a'.repeat(121) },
+    { key: 'A'.repeat(43) },
+    { key: key.slice(0, -1) + 'B' },
+    { hosts: Array(17).fill('mac.local') },
+    { hosts: ['mac.local/#'] },
+    { hosts: ['user@mac.local'] },
+    { hosts: ['192.168.0.1:8080'] },
+    { hosts: ['198.51.100.1'] },
+    { hosts: ['192.168.1.256'] },
+    { hosts: ['10.0.0.01'] },
+    { hosts: ['.local'] },
+    { expiresAt: undefined },
+    { expiresAt: 'later' },
+    { expiresAt: 1000 },
+  ])('does not trust an invalid address or code (%#)', (change) => {
+    expect(() => parsePairingLink(link({ ...payload, ...change }), 1000)).toThrow(PairingLinkError)
+  })
+
+  it('accepts a LAN and a tailnet address together', () => {
+    const hosts = ['Studio-Mac.local', '10.0.0.1', '172.31.0.1', '100.64.1.1']
+    expect(parsePairingLink(link({ ...payload, hosts }), 1000).hosts).toEqual(hosts)
+  })
+
   it('tries the address that worked last first', () => {
     const pairing = { name: 'Mac', key, port: 1, hosts: ['a.local', '10.0.0.2', '100.64.0.9'] }
     expect(orderedHosts({ ...pairing, lastHost: '100.64.0.9' })).toEqual([

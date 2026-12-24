@@ -47,8 +47,7 @@ describe('the app’s own look', () => {
 
   it('is no sheet on the page', () => {
     expect(themeCss([undefined, undefined])).toBe('')
-    // Its picture in the gallery and a copy of it need the bands and the code's colours said; the
-    // page has them itself.
+    // Existing theme files can still carry legacy colour keys without changing the app's own look.
     expect(SYNTAX_THEME.sides.dark?.colours).toEqual({ ...SYNTAX_BANDS.dark, ...SYNTAX_CODE.dark })
   })
 

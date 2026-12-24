@@ -44,9 +44,10 @@ const MAX_LINEAGE = 32
  * Which reading of a rollout a revision stands for. A new value makes the server read every
  * saved chat once more when it is opened, so what an older reader got wrong is replaced: 2
  * parts older chats into their turns, leaves out prompts the user took back, and shows what a
- * fork or an edited chat goes on from.
+ * fork or an edited chat goes on from; 3 follows edited rollouts named `<thread>_<rollout>`
+ * and composes turn diffs across renames, empty files, and missing final newlines.
  */
-const READER = 2
+const READER = 3
 
 export type CodexHistoryOptions = { codexHome?: string }
 
@@ -67,7 +68,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
   let stats: { at: number; files: Map<string, SavedFile> } | undefined
   let listing: Promise<ProviderHistorySession[]> | undefined
   /** Every rollout the last listing found. */
-  let rollouts: string[] = []
+  let rollouts: SavedFile[] = []
   const liveCache: CodexLiveCache = new Map()
 
   async function list(): Promise<ProviderHistorySession[]> {
@@ -103,7 +104,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       const key = rolloutKey(file)
       return byKey.has(key) && !changedKeys.has(key) ? reusable.get(file) : undefined
     })
-    rollouts = files.map(({ file }) => file)
+    rollouts = files
     if (!reusable) stats = { at: now, files: new Map() }
     for (const saved of files) stats!.files.set(saved.file, saved)
     const found = new Map<string, SessionPart[]>()
@@ -166,6 +167,23 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     )
   }
 
+  function findRollout(rolloutId: string): string | undefined {
+    const dashed = `-${rolloutId}.jsonl`
+    const underscored = `_${rolloutId}.jsonl`
+    let best: SavedFile | undefined
+    for (const saved of rollouts) {
+      const name = path.basename(saved.file)
+      if (!name.endsWith(dashed) && !name.endsWith(underscored)) continue
+      if (
+        !best ||
+        saved.mtimeMs > best.mtimeMs ||
+        (saved.mtimeMs === best.mtimeMs && saved.file < best.file)
+      )
+        best = saved
+    }
+    return best?.file
+  }
+
   /**
    * The rollouts that hold a session's conversation, oldest first, from its own files. One
    * that goes on from another counts that one up to where it left it, and none of the turns
@@ -186,9 +204,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         result.unshift(part)
         const base = await rolloutBase(part.file)
         if (base) {
-          before = rollouts.find((other) =>
-            path.basename(other).endsWith(`-${base.rolloutId}.jsonl`),
-          )
+          before = findRollout(base.rolloutId)
           end = base.end
         }
       }

@@ -5,10 +5,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import type { DomainEvent } from '@harness/contracts'
-import { argumentPromptLimit } from '@harness/proc'
 import { spawnOwned } from '@harness/proc/kill'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CursorAdapter, CURSOR_CAPABILITIES } from './adapter.js'
+import {
+  CursorAdapter,
+  CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS,
+  CURSOR_CAPABILITIES,
+  resetCursorBackgroundShellTimeoutForTests,
+} from './adapter.js'
 import { resetCursorModelsForTests } from './listing.js'
 import { resetCursorIndexForTests } from './models.js'
 
@@ -39,7 +43,17 @@ afterEach(() => {
   Object.defineProperty(process, 'platform', platform)
   vi.unstubAllEnvs()
   vi.mocked(spawnOwned).mockReset()
+  resetCursorBackgroundShellTimeoutForTests()
 })
+
+function readStdin(child: FakeChild): string {
+  const chunks: Buffer[] = []
+  let chunk: Buffer | string | null
+  while ((chunk = child.stdin.read() as Buffer | string | null) !== null) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
 
 class FakeChild extends ChildProcess {
   override stdin = new PassThrough()
@@ -177,10 +191,24 @@ describe('Cursor adapter', () => {
     }
   })
 
-  it('says how long a prompt its command line can carry', () => {
-    const limit = new CursorAdapter().promptLimit
-    expect(limit).toBeGreaterThan(0)
-    if (process.platform !== 'win32') expect(limit).toBe(argumentPromptLimit())
+  it('delivers prompts over stdin without imposing a command-line prompt limit', async () => {
+    const child = new FakeChild()
+    let args: string[] = []
+    const adapter = new CursorAdapter({
+      spawn: (_command, value) => {
+        args = value
+        return child
+      },
+    })
+    expect('promptLimit' in adapter).toBe(false)
+    const thread = await adapter.startThread('/repo')
+    const large = 'x'.repeat(50_000)
+    await adapter.sendTurn(thread.id, large)
+
+    expect(args.join(' ')).not.toContain(large.slice(0, 100))
+    expect(child.stdin.writableEnded).toBe(true)
+    expect(readStdin(child)).toBe(large)
+    await adapter.dispose()
   })
 
   it('starts and maps the documented stream-json wire format', async () => {
@@ -215,9 +243,13 @@ describe('Cursor adapter', () => {
       'stream-json',
       '--model',
       'cursor-model',
-      '--',
-      '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nUpdate README',
+      '--background-shell-timeout',
+      String(CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS),
     ])
+    expect(child.stdin.writableEnded).toBe(true)
+    expect(readStdin(child)).toBe(
+      '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nUpdate README',
+    )
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: 'item.delta', textDelta: "I'll update " }),
@@ -232,8 +264,8 @@ describe('Cursor adapter', () => {
 
   it('starts the bundled node.exe on Windows so a multi-line first prompt survives', async () => {
     // cursor-agent.cmd forwards its arguments through cmd.exe, which cannot
-    // carry the line breaks every first prompt has. The node.exe the shim
-    // itself starts takes them through native argv quoting.
+    // carry line breaks safely. Starting the bundled node.exe directly avoids
+    // the batch/PowerShell hops and delivers the prompt over stdin.
     const localAppData = mkdtempSync(path.join(tmpdir(), 'cursor-launch-'))
     const version = path.join(localAppData, 'cursor-agent', 'versions', '2026.07.23-e383d2b')
     mkdirSync(version, { recursive: true })
@@ -241,7 +273,8 @@ describe('Cursor adapter', () => {
     writeFileSync(path.join(version, 'index.js'), '')
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
     vi.stubEnv('LOCALAPPDATA', localAppData)
-    vi.mocked(spawnOwned).mockImplementation(() => new FakeChild())
+    const child = new FakeChild()
+    vi.mocked(spawnOwned).mockImplementation(() => child)
     const adapter = new CursorAdapter()
     try {
       const thread = await adapter.startThread('C:\\repo', { instructions: 'Answer plainly.' })
@@ -254,13 +287,17 @@ describe('Cursor adapter', () => {
           '--print',
           '--output-format',
           'stream-json',
-          '--',
-          '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nline one\nline two',
+          '--background-shell-timeout',
+          String(CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS),
         ],
         expect.objectContaining({ cwd: 'C:\\repo' }),
       )
       expect(vi.mocked(spawnOwned).mock.calls[0]?.[2]).not.toHaveProperty(
         'windowsVerbatimArguments',
+      )
+      expect(child.stdin.writableEnded).toBe(true)
+      expect(readStdin(child)).toBe(
+        '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nline one\nline two',
       )
     } finally {
       await adapter.dispose()
@@ -269,14 +306,15 @@ describe('Cursor adapter', () => {
   })
 
   it('keeps the session instructions for the next turn when the CLI cannot start', async () => {
-    const prompts: string[] = []
+    const children: FakeChild[] = []
     let attempts = 0
     const adapter = new CursorAdapter({
-      spawn: (_command, args) => {
+      spawn: () => {
         attempts += 1
         if (attempts === 1) throw new Error('spawn failed')
-        prompts.push(args.at(-1)!)
-        return new FakeChild()
+        const child = new FakeChild()
+        children.push(child)
+        return child
       },
     })
     const thread = await adapter.startThread('C:\\repo', { instructions: 'Answer plainly.' })
@@ -284,18 +322,19 @@ describe('Cursor adapter', () => {
     await expect(adapter.sendTurn(thread.id, 'first')).rejects.toThrow('spawn failed')
     await adapter.sendTurn(thread.id, 'retry')
 
-    expect(prompts).toEqual([
+    expect(children.map(readStdin)).toEqual([
       '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nretry',
     ])
     adapter.dispose()
   })
 
   it('sends images through --image and names other files in the prompt', async () => {
+    const child = new FakeChild()
     let args: string[] = []
     const adapter = new CursorAdapter({
       spawn: (_command, value) => {
         args = value
-        return new FakeChild()
+        return child
       },
     })
     const folder = path.join(tmpdir(), 'TasteCode', 'attachments')
@@ -306,38 +345,37 @@ describe('Cursor adapter', () => {
     await adapter.sendTurn(thread.id, 'What is wrong here?', [image, notes])
 
     expect(CURSOR_CAPABILITIES.images).toBe(true)
-    expect(args.slice(-6)).toEqual([
-      '--image',
-      image,
-      '--add-dir',
-      folder,
-      '--',
-      `What is wrong here?\n\nAttached files:\n- ${notes}`,
-    ])
+    expect(args.slice(-4)).toEqual(['--image', image, '--add-dir', folder])
+    expect(readStdin(child)).toBe(`What is wrong here?\n\nAttached files:\n- ${notes}`)
     adapter.dispose()
   })
 
   it('keeps a prompt that starts with a dash from being read as an option', async () => {
     // cursor-agent 2026.07.23-e383d2b and 2026.10.22-27dcf5f both answer
-    // `--print "- one"` with "error: unknown option '- one'"; behind "--" the
-    // same prompt is taken as the prompt.
+    // `--print "- one"` with "error: unknown option '- one'"; passing the prompt
+    // on stdin keeps commander from ever seeing it as an option.
+    const child = new FakeChild()
     let args: string[] = []
     const adapter = new CursorAdapter({
       spawn: (_command, value) => {
         args = value
-        return new FakeChild()
+        return child
       },
     })
     const thread = await adapter.resumeThread('cursor-session-1', 'C:\\repo')
 
     await adapter.sendTurn(thread.id, '- fix the footer\n- fix the header')
 
-    expect(args.slice(-4)).toEqual([
+    expect(args).toEqual([
+      '--print',
+      '--output-format',
+      'stream-json',
       '--resume',
       'session-1',
-      '--',
-      '- fix the footer\n- fix the header',
+      '--background-shell-timeout',
+      String(CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS),
     ])
+    expect(readStdin(child)).toBe('- fix the footer\n- fix the header')
     adapter.dispose()
   })
 

@@ -332,14 +332,55 @@ export function effortName(effort: string) {
   )
 }
 
+/** An effort that is a way of working, not one more level: `persistent` keeps the agent going on
+    a long task. It takes the level's place on the wire, so the chat box shows it as a switch
+    beside the levels and keeps the level under it (features/agentset/modes.tsx). */
+export const isEffortMode = (effort: string) => effort.toLowerCase() === 'persistent'
+
+export const levelsOf = (efforts: string[]) => efforts.filter((one) => !isEffortMode(one))
+
+const LEVEL_KEY = 'yolren.models.level'
+const levelListeners = new Set<() => void>()
+
+/** The level under a mode of effort: what comes back when it is turned off. '' for none yet. */
+export function levelUnder(): string {
+  try {
+    return localStorage.getItem(LEVEL_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function keepLevelUnder(level: string) {
+  try {
+    localStorage.setItem(LEVEL_KEY, level)
+  } catch {}
+  for (const listener of levelListeners) listener()
+}
+
+export function onLevelUnder(listener: () => void) {
+  levelListeners.add(listener)
+  window.addEventListener('storage', listener)
+  return () => {
+    levelListeners.delete(listener)
+    window.removeEventListener('storage', listener)
+  }
+}
+
 /** The effort to carry to another model (dev's `resolveReasoningEffort`): the top stays the
-    top, a level both have stays, else the same place on the new scale, else its default. */
+    top, a level both have stays, else the same place on the new scale, else its default. A mode
+    of effort stays on a model that has it and gives way to the level under it on one that
+    doesn't; no level ever turns into one. */
 export function carryEffort(effort: string, from: Model | undefined, to: Model): string {
-  const next = to.efforts
+  if (isEffortMode(effort)) {
+    if (to.efforts.includes(effort)) return effort
+    effort = levelUnder()
+  }
+  const next = levelsOf(to.efforts)
   if (next.length === 0) return ''
   const fallback = to.effort && next.includes(to.effort) ? to.effort : next[0]!
   if (!effort) return fallback
-  const was = from?.efforts ?? []
+  const was = levelsOf(from?.efforts ?? [])
   const at = was.indexOf(effort)
   if (was.length > 1 && at === was.length - 1) return next[next.length - 1]!
   if (next.includes(effort)) return effort

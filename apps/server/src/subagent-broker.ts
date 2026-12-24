@@ -222,6 +222,21 @@ export interface SubagentHost {
   /** Hands words to the child's running turn; false when its engine or the moment cannot. */
   steerChild?(threadId: string, text: string): Promise<boolean>
   /**
+   * Whether the child's session still has background work running (such as a background
+   * command, agent or monitor) that will trigger a follow-up turn when it finishes.
+   */
+  hasBackgroundWork?(threadId: string): boolean
+  /**
+   * How the parent chat stands for an automatic wake:
+   * - `'hold'`: do not wake it now (for example, a plan waits for the user's decision, or its
+   *   last turn failed or was stopped).
+   * - `'plan'`: wake it only in plan mode (its newest user turn planned).
+   * - `'normal'`: wake it in its normal mode.
+   */
+  parentWakeMode?(threadId: string): 'hold' | 'plan' | 'normal'
+  /** Persists updated run options (for example when a follow-up leaves plan mode). */
+  saveRunOptions?(itemId: string, options: SubagentRunOptions | undefined): void
+  /**
    * Starts a turn in a chat whose sub-agents are done, with the results it has not read
    * (`unreadResults`) and no words of the user. False when the chat takes none now: it works,
    * has prompts waiting, was closed, or its account is at a limit.
@@ -290,6 +305,16 @@ const MAX_ACCOUNT_MOVES = 1
 const UNREAD_RESULT_CHARACTERS = 6_000
 /** The user's follow-up as the parent reads it beside the answer. */
 const FOLLOW_UP_CHARACTERS = 1_000
+/**
+ * How long a child run waits after its session's background task list clears for the
+ * provider's follow-up turn to start, before finishing with its earlier answer.
+ */
+const BACKGROUND_WORK_GRACE_MS = 5_000
+/**
+ * Upper bound on holding a child run for background work, so a long-lived background process
+ * such as a dev server does not hold its sub-agent run open indefinitely.
+ */
+const BACKGROUND_WORK_MAX_MS = 10 * 60_000
 const TOOL_ITEM_TYPES = new Set<Item['type']>(['tool_call', 'command', 'file_change'])
 
 /** What a wait reports per sub-agent, as the calling agent reads it. */
@@ -332,13 +357,33 @@ type LiveRun = {
   run: StoredSubagentRun
   /** Set while it waits for room; see `#pump`. */
   next?: NextStep | undefined
-  /** What its parent told it while its turn could not take it; its next turn. */
-  messages: string[]
+  /** What its parent told it while its turn could not take it; its next turn, with its mode. */
+  messages: Array<{ text: string; plan: boolean }>
   /**
-   * How its turn ended, while sub-agents of its own still work or left results it has not
-   * read: they start it again, and only that turn's end is its own.
+   * How its turn ended, while sub-agents of its own or background work of its session still
+   * run: their follow-up turn is the one that ends the task.
    */
-  held?: { state: SubagentRunState; answer?: string | undefined } | undefined
+  held?:
+    | {
+        state: SubagentRunState
+        answer?: string | undefined
+        reason: 'subagents' | 'background'
+      }
+    | undefined
+  /** Bounds how long a run waits for background work or its follow-up turn. */
+  holdTimer?: ReturnType<typeof setTimeout> | undefined
+  /** When the current background-work hold started, to cap total hold time. */
+  heldSince?: number | undefined
+  /**
+   * The child's session had background work active during its current turn, even if its task
+   * list cleared just before the turn ended (its follow-up turn arrives right after).
+   */
+  sawBackgroundWork: boolean
+  /**
+   * Dismissed by a Restore of its parent chat: publishes no further rows or approvals on the
+   * parent, wakes no parent turn, and marks itself delivered when it finishes.
+   */
+  silent: boolean
   /** Files its earlier turns changed. */
   carriedPaths: string[]
   /** Times its provider refused it and it was tried again. */
@@ -409,27 +454,50 @@ export class SubagentBroker implements AgentToolsBroker {
   #allowed = new Set<string>()
   /** Chats a turn is being started in with their results. */
   #waking = new Set<string>()
+  /** Parents whose last turn failed or was stopped: results wait for the user's next prompt. */
+  #suppressedWakes = new Set<string>()
+  /** User chats whose newest completed turn was a plan awaiting Build it or Revise. */
+  #planWaiting = new Set<string>()
+  /** Whether each parent's newest turn only planned. */
+  #parentPlan = new Map<string, boolean>()
+  /** In-memory plan-mode updates for runs whose mode changed via `message()`. */
+  #planOverrides = new Map<string, boolean>()
   #pace = new SubagentPace()
   /** Looks again once a held account takes starts. */
   #paceTimer: ReturnType<typeof setTimeout> | undefined
   /** How many work at once; a further one waits. */
   #slots: number
+  #backgroundWorkGraceMs: number
+  #backgroundWorkMaxMs: number
   #disposed = false
 
   constructor(
     runs: SubagentRunTable,
     host: SubagentHost,
-    options: { now?: () => number; slots?: number } = {},
+    options: {
+      now?: () => number
+      slots?: number
+      backgroundWorkGraceMs?: number
+      backgroundWorkMaxMs?: number
+    } = {},
   ) {
     this.#runs = runs
     this.#host = host
     this.#now = options.now ?? (() => Date.now())
     this.#slots = options.slots ?? 8
+    this.#backgroundWorkGraceMs = options.backgroundWorkGraceMs ?? BACKGROUND_WORK_GRACE_MS
+    this.#backgroundWorkMaxMs = options.backgroundWorkMaxMs ?? BACKGROUND_WORK_MAX_MS
   }
 
   /** The hidden chats sub-agents run in, for routing their events. */
   isChild(threadId: string): boolean {
     return this.#byChild.has(threadId)
+  }
+
+  /** Whether this child chat is currently held open for background work or its own sub-agents. */
+  isHoldingChild(threadId: string): boolean {
+    const live = this.#byChild.get(threadId)
+    return live?.held !== undefined && !FINISHED_SUBAGENT_STATES.has(live.run.state)
   }
 
   async listModels(caller: AgentToolsCaller): Promise<unknown> {
@@ -472,6 +540,9 @@ export class SubagentBroker implements AgentToolsBroker {
   async start(caller: AgentToolsCaller, args: StartAgentArgs): Promise<unknown> {
     if (this.#disposed) throw new AgentToolError(`${PRODUCT_NAME} is shutting down.`)
     const parent = this.#host.parent(caller.threadId)
+    this.#suppressedWakes.delete(caller.threadId)
+    this.#planWaiting.delete(caller.threadId)
+    this.#parentPlan.set(caller.threadId, Boolean(parent.planning))
     const choices = this.#host.choices()
     const choice = chooseSource(choices, parent, args)
     if (!choice) {
@@ -570,6 +641,9 @@ export class SubagentBroker implements AgentToolsBroker {
   async message(caller: AgentToolsCaller, args: MessageAgentArgs): Promise<unknown> {
     if (this.#disposed) throw new AgentToolError(`${PRODUCT_NAME} is shutting down.`)
     const parent = this.#host.parent(caller.threadId)
+    this.#suppressedWakes.delete(caller.threadId)
+    this.#planWaiting.delete(caller.threadId)
+    this.#parentPlan.set(caller.threadId, Boolean(parent.planning))
     const run = this.#select(caller.threadId, [args.agent_id])[0]!
     const live = this.#live.get(run.itemId)
     const threadId = run.threadId
@@ -580,17 +654,29 @@ export class SubagentBroker implements AgentToolsBroker {
           : 'It has not started yet. Send this once it runs.',
       )
     }
+    const targetPlan = Boolean(parent.planning)
+    const currentPlan = this.#runIsPlan(live?.run ?? run)
+    const effectivePlan = live?.messages.at(-1)?.plan ?? currentPlan
+    if (targetPlan && !effectivePlan) {
+      throw new AgentToolError(
+        'This turn only plans, and that sub-agent was started to change files. Start a new one, or do this once the user builds.',
+      )
+    }
     const answer = (delivered: string) => ({
       agent_id: run.shortId,
       status: live?.next ? 'queued' : 'running',
       delivered,
     })
-    if (live && !FINISHED_SUBAGENT_STATES.has(run.state)) {
+    if (live && !FINISHED_SUBAGENT_STATES.has(live.run.state)) {
       if (live.held) {
+        this.#setRunPlan(live, targetPlan)
         this.#goOn(live, args.message)
         return answer('as its next turn')
       }
+      const compatible =
+        currentPlan === targetPlan && live.messages.every((entry) => entry.plan === targetPlan)
       if (
+        compatible &&
         !live.next &&
         !live.checking &&
         (await this.#host.steerChild?.(threadId, args.message).catch(() => false))
@@ -598,17 +684,13 @@ export class SubagentBroker implements AgentToolsBroker {
         return answer('in its running turn')
       // Its turn may have ended while it was asked: then it goes on below like a finished one.
       if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) {
-        live.messages.push(args.message)
+        live.messages.push({ text: args.message, plan: targetPlan })
         return answer('as its next turn, once its current one ends')
       }
     }
-    if (parent.planning && !run.options?.plan) {
-      throw new AgentToolError(
-        'This turn only plans, and that sub-agent was started to change files. Start a new one, or do this once the user builds.',
-      )
-    }
     this.#checkOpen(caller.threadId)
     const resumed = this.#resume(this.#runs.get(run.itemId) ?? run)
+    this.#setRunPlan(resumed, targetPlan)
     resumed.carriedPaths = resumed.changedPaths
     this.#begin(resumed, { kind: 'prompt', text: args.message })
     return {
@@ -732,6 +814,8 @@ export class SubagentBroker implements AgentToolsBroker {
     onSent: OnSent,
   ) {
     this.#host.parent(caller.threadId)
+    this.#suppressedWakes.delete(caller.threadId)
+    this.#planWaiting.delete(caller.threadId)
     const select = () => this.#select(caller.threadId, args.agent_ids)
     if (select().length === 0) {
       const read = this.#runs
@@ -786,19 +870,21 @@ export class SubagentBroker implements AgentToolsBroker {
       const itemIds = unread.map((run) => run.itemId)
       onSent(() => this.markRead(itemIds))
     }
-    const pending = agents.some(
-      (agent) =>
-        agent.status === 'running' ||
-        agent.status === 'queued' ||
-        agent.status === 'waiting_for_approval',
+    const startedPending = agents.some(
+      (agent) => agent.status === 'running' || agent.status === 'queued',
     )
+    const waitingStart = agents.some((agent) => agent.status === 'waiting_for_approval')
+    const note =
+      waitingStart && startedPending
+        ? `Some sub-agents are still running, and others are waiting for the user to approve starting them. Call wait_for_agents again; ending your turn declines pending starts (started sub-agents keep running and ${PRODUCT_NAME} starts you again with their results once they are done).`
+        : waitingStart
+          ? 'Some sub-agents are still waiting for the user to approve starting them. Call wait_for_agents again; ending your turn declines pending starts.'
+          : startedPending
+            ? `Some sub-agents are still running. Call wait_for_agents again, or end your turn: ${PRODUCT_NAME} starts you again with the results once they are done.`
+            : undefined
     return {
       agents,
-      ...(pending
-        ? {
-            note: `Some sub-agents are still running. Call wait_for_agents again, or end your turn: ${PRODUCT_NAME} starts you again with the results once they are done.`,
-          }
-        : {}),
+      ...(note ? { note } : {}),
     }
   }
 
@@ -823,6 +909,34 @@ export class SubagentBroker implements AgentToolsBroker {
     if (run) this.#prompted.set(threadId, { parentThreadId: run.parentThreadId, text })
   }
 
+  /**
+   * A child chat's session started or finished background work of its own (such as a
+   * background command, agent or monitor). While such work runs, the child's first turn
+   * ending does not finish the sub-agent run: its provider starts a follow-up turn once
+   * the work reports.
+   */
+  childBackgroundWorkChanged(
+    threadId: string,
+    active: boolean,
+    options?: { ended?: boolean },
+  ): void {
+    const live = this.#byChild.get(threadId)
+    if (!live || FINISHED_SUBAGENT_STATES.has(live.run.state)) return
+    if (active) {
+      live.sawBackgroundWork = true
+      if (live.held?.reason === 'background') this.#armBackgroundHold(live, false)
+      return
+    }
+    if (live.held?.reason !== 'background') return
+    if (options?.ended) {
+      this.#endBackgroundHold(live)
+      return
+    }
+    // The background task list often clears just before the provider starts its
+    // follow-up reporting turn: give that turn a bounded grace window to arrive.
+    this.#armBackgroundHold(live, true)
+  }
+
   /** A child chat's event; the orchestrator passes no `item.delta`. */
   childEvent(threadId: string, event: DomainEvent): void {
     const live =
@@ -835,8 +949,11 @@ export class SubagentBroker implements AgentToolsBroker {
       case 'turn.started':
         live.childTurnId = event.turn.id
         live.endedTurn = undefined
-        // Its own sub-agents' results started it again: this turn's end counts.
+        // Its own sub-agents' results or background work started it again: this turn's end counts.
+        this.#clearHoldTimer(live)
         live.held = undefined
+        live.heldSince = undefined
+        live.sawBackgroundWork = this.#host.hasBackgroundWork?.(threadId) === true
         return
       case 'item.started':
         // The row of a sub-agent of its own, sent again on every change, is no step of it.
@@ -953,27 +1070,54 @@ export class SubagentBroker implements AgentToolsBroker {
     }
     if (state === 'completed') this.#pace.succeeded(accountKey(live.run))
     if (state !== 'stopped') {
-      const messages = live.messages.splice(0)
-      if (messages.length > 0) return this.#goOn(live, messages.join('\n\n'))
+      const next = this.#takeQueuedMessages(live)
+      if (next) {
+        this.#setRunPlan(live, next.plan)
+        return this.#goOn(live, next.text)
+      }
     }
     const threadId = live.run.threadId
-    if (state === 'completed' && threadId !== undefined && this.#owed(threadId)) {
-      // Its report would say that its own sub-agents still work: the turn their results
-      // start is the one that ends the task.
-      live.held = { state, answer: outcome.answer }
-      live.carriedPaths = live.changedPaths
-      live.lastTool = undefined
-      this.#flush(live)
-      this.#pump()
-      this.#resultsReady(threadId)
-      return
+    if (state === 'completed' && threadId !== undefined) {
+      if (this.#owed(threadId)) {
+        // Its report would say that its own sub-agents still work: the turn their results
+        // start is the one that ends the task.
+        live.held = { state, answer: outcome.answer, reason: 'subagents' }
+        live.carriedPaths = live.changedPaths
+        live.lastTool = undefined
+        this.#flush(live)
+        this.#pump()
+        this.#resultsReady(threadId)
+        return
+      }
+      const bgActive = this.#host.hasBackgroundWork?.(threadId) === true
+      if (bgActive || live.sawBackgroundWork) {
+        live.held = { state, answer: outcome.answer, reason: 'background' }
+        live.heldSince = this.#now()
+        live.carriedPaths = live.changedPaths
+        live.lastTool = undefined
+        this.#flush(live)
+        this.#pump()
+        this.#armBackgroundHold(live, !bgActive)
+        return
+      }
     }
     if (error.shown) live.error ??= error.shown
     this.#finish(live, state, outcome.answer)
   }
 
+  /** A new turn started in the parent chat: clears wake holds from an earlier failure or plan. */
+  parentTurnStarted(parentThreadId: string, options?: { plan?: boolean }): void {
+    this.#suppressedWakes.delete(parentThreadId)
+    this.#planWaiting.delete(parentThreadId)
+    this.#parentPlan.set(parentThreadId, Boolean(options?.plan))
+  }
+
   /** The parent's turn ended: what still runs carries on in the background. */
-  parentTurnEnded(parentThreadId: string, how: 'completed' | 'failed' | 'stopped'): void {
+  parentTurnEnded(
+    parentThreadId: string,
+    how: 'completed' | 'failed' | 'stopped',
+    options?: { plan?: boolean },
+  ): void {
     for (const live of this.#live.values()) {
       if (live.run.parentThreadId !== parentThreadId) continue
       if (FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
@@ -987,9 +1131,23 @@ export class SubagentBroker implements AgentToolsBroker {
       live.background = true
       this.#flush(live)
     }
-    // What finished while the turn ran and it never read. A turn that failed or was stopped is
-    // not started again for it: the results wait for the user's next prompt.
-    if (how === 'completed') this.#resultsReady(parentThreadId)
+    // A turn that failed or was stopped is not started again by sub-agent results — neither
+    // immediately nor when still-running sub-agents finish later.
+    if (how !== 'completed') {
+      this.#suppressedWakes.add(parentThreadId)
+      this.#planWaiting.delete(parentThreadId)
+      return
+    }
+    this.#suppressedWakes.delete(parentThreadId)
+    if (options?.plan !== undefined) this.#parentPlan.set(parentThreadId, options.plan)
+    const planned = options?.plan ?? this.#parentPlan.get(parentThreadId) === true
+    // A user chat whose plan turn completed waits for Build it or Revise; do not wake it.
+    if (planned && !this.#runs.forThread(parentThreadId)) {
+      this.#planWaiting.add(parentThreadId)
+      return
+    }
+    this.#planWaiting.delete(parentThreadId)
+    this.#resultsReady(parentThreadId)
   }
 
   /**
@@ -1006,6 +1164,15 @@ export class SubagentBroker implements AgentToolsBroker {
     if (this.#disposed || this.#waking.has(parentThreadId) || this.#stopping.has(parentThreadId))
       return
     if (this.#openOf(parentThreadId).some((live) => !this.#needsUser(live.run))) return
+    const wakeMode = this.#host.parentWakeMode?.(parentThreadId)
+    if (
+      wakeMode === 'hold' ||
+      this.#suppressedWakes.has(parentThreadId) ||
+      this.#planWaiting.has(parentThreadId)
+    ) {
+      this.#releaseHeld(parentThreadId)
+      return
+    }
     const unread = this.#runs
       .ofParent(parentThreadId)
       .filter(
@@ -1020,6 +1187,10 @@ export class SubagentBroker implements AgentToolsBroker {
       this.#releaseHeld(parentThreadId)
       return
     }
+    const plan =
+      wakeMode === 'plan' ||
+      this.#parentPlan.get(parentThreadId) === true ||
+      unread.some((run) => this.#runIsPlan(run))
     this.#waking.add(parentThreadId)
     // Not inside the event that ended the turn: the chat is still settling that one.
     setImmediate(() => {
@@ -1028,7 +1199,7 @@ export class SubagentBroker implements AgentToolsBroker {
         try {
           if (!this.#disposed)
             woken = await wake.call(this.#host, parentThreadId, {
-              ...(unread.some((run) => run.options?.plan) ? { plan: true as const } : {}),
+              ...(plan ? { plan: true as const } : {}),
             })
         } catch {
           woken = false
@@ -1043,9 +1214,16 @@ export class SubagentBroker implements AgentToolsBroker {
   /** A sub-agent that waited for its own to start it again, and nothing will: it ends as it was. */
   #releaseHeld(threadId: string): void {
     const live = this.#byChild.get(threadId)
-    if (!live?.held || this.#disposed) return
+    if (!live?.held || live.held.reason !== 'subagents' || this.#disposed) return
     // One of them waits for the user, and would be stopped with it: its result starts it again.
     if (this.#openOf(threadId).length > 0) return
+    const bgActive = this.#host.hasBackgroundWork?.(threadId) === true
+    if (bgActive || live.sawBackgroundWork) {
+      live.held = { ...live.held, reason: 'background' }
+      live.heldSince = this.#now()
+      this.#armBackgroundHold(live, !bgActive)
+      return
+    }
     const { state, answer } = live.held
     live.held = undefined
     this.#finish(live, state, answer)
@@ -1263,7 +1441,10 @@ export class SubagentBroker implements AgentToolsBroker {
 
   /** The same run goes on in its chat with another prompt. */
   #goOn(live: LiveRun, text: string): void {
+    this.#clearHoldTimer(live)
     live.held = undefined
+    live.heldSince = undefined
+    live.sawBackgroundWork = false
     live.carriedPaths = live.changedPaths
     live.lastTool = undefined
     this.#begin(live, { kind: 'prompt', text })
@@ -1277,7 +1458,7 @@ export class SubagentBroker implements AgentToolsBroker {
         model: live.run.model,
         effort: live.run.options?.effort,
         ...(live.run.check ? { check: true as const } : {}),
-        ...(live.run.options?.plan ? { plan: true as const } : {}),
+        ...(this.#runIsPlan(live.run) ? { plan: true as const } : {}),
       })
     } catch (error) {
       live.error = errorText(error)
@@ -1323,7 +1504,7 @@ export class SubagentBroker implements AgentToolsBroker {
         live.spec = spec
         this.#begin(live, { kind: 'launch', spec })
       } else if (this.#openOf(run.threadId).length > 0) {
-        live.held = { state: 'completed' }
+        live.held = { state: 'completed', reason: 'subagents' }
         live.spanStart = this.#now()
         this.#flush(live)
       } else this.#begin(live, { kind: 'prompt', text: AFTER_RESTART })
@@ -1441,11 +1622,85 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 
+  /**
+   * Stops and dismisses the sub-agent runs belonging to turns removed by a Restore
+   * (and any live descendant runs they started), returning each affected run's prior
+   * `deliveredAt` so Undo can restore it.
+   *
+   * Dismissed runs publish no further rows or approval resolutions on the parent, wake no
+   * parent turn, and are marked delivered so their reports do not leak into later prompts.
+   */
+  async dismissForRestore(
+    parentThreadId: string,
+    removedItemIds: ReadonlySet<string>,
+    removedTurnIds: ReadonlySet<string>,
+  ): Promise<Array<{ itemId: string; deliveredAt: number | null }>> {
+    if (removedTurnIds.size > 0) {
+      this.#suppressedWakes.delete(parentThreadId)
+      this.#planWaiting.delete(parentThreadId)
+      this.#parentPlan.delete(parentThreadId)
+    }
+    const matching = this.#runs
+      .ofParent(parentThreadId)
+      .map((run) => this.#live.get(run.itemId)?.run ?? run)
+      .filter((run) => removedItemIds.has(run.itemId) || removedTurnIds.has(run.turnId))
+    if (matching.length === 0) return []
+    const prior = matching.map((run) => ({
+      itemId: run.itemId,
+      deliveredAt: run.deliveredAt ?? null,
+    }))
+    const at = this.#now()
+    const stopping: LiveRun[] = []
+    const visitedParents = new Set<string>()
+    const collectDescendants = (threadId: string) => {
+      if (visitedParents.has(threadId)) return
+      visitedParents.add(threadId)
+      for (const live of this.#live.values()) {
+        if (live.run.parentThreadId !== threadId) continue
+        if (live.run.threadId !== undefined) {
+          this.#prompted.delete(live.run.threadId)
+          collectDescendants(live.run.threadId)
+        }
+        if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) {
+          live.silent = true
+          stopping.push(live)
+        }
+      }
+    }
+    for (const run of matching) {
+      if (run.threadId !== undefined) {
+        this.#prompted.delete(run.threadId)
+        collectDescendants(run.threadId)
+      }
+      const live = this.#live.get(run.itemId)
+      if (live) {
+        live.silent = true
+        if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) stopping.push(live)
+      }
+    }
+    const stopParents = new Set<string>([parentThreadId, ...visitedParents])
+    for (const id of stopParents) this.#stopping.add(id)
+    let stopped: Promise<void>[] = []
+    try {
+      stopped = stopping.map((live) => this.#stop(live))
+    } finally {
+      for (const id of stopParents) this.#stopping.delete(id)
+    }
+    for (const run of matching) {
+      const live = this.#live.get(run.itemId)
+      if (live) live.run.deliveredAt = at
+      this.#runs.update(run.itemId, { deliveredAt: at })
+    }
+    await Promise.all(stopped)
+    return prior
+  }
+
   /** Lets go of a deleted chat's runs. */
   forget(parentThreadId: string): void {
     for (const [itemId, live] of this.#live) {
       if (live.run.parentThreadId !== parentThreadId) continue
       clearTimeout(live.timer)
+      this.#clearHoldTimer(live)
       this.#live.delete(itemId)
       if (live.run.threadId) {
         this.#byChild.delete(live.run.threadId)
@@ -1454,7 +1709,11 @@ export class SubagentBroker implements AgentToolsBroker {
     for (const [child, prompt] of this.#prompted) {
       if (prompt.parentThreadId === parentThreadId) this.#prompted.delete(child)
     }
+    for (const run of this.#runs.ofParent(parentThreadId)) this.#planOverrides.delete(run.itemId)
     this.#allowed.delete(parentThreadId)
+    this.#suppressedWakes.delete(parentThreadId)
+    this.#planWaiting.delete(parentThreadId)
+    this.#parentPlan.delete(parentThreadId)
   }
 
   /** The sub-agents TasteCode started for a chat, newest first, as `thread.subagents` lists them. */
@@ -1481,7 +1740,14 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#disposed = true
     clearTimeout(this.#paceTimer)
     this.#runs.clearSessionReports()
-    for (const live of this.#live.values()) clearTimeout(live.timer)
+    for (const live of this.#live.values()) {
+      clearTimeout(live.timer)
+      this.#clearHoldTimer(live)
+    }
+    this.#suppressedWakes.clear()
+    this.#planWaiting.clear()
+    this.#parentPlan.clear()
+    this.#planOverrides.clear()
     for (const waiters of this.#waiters.values()) for (const wake of waiters) wake()
   }
 
@@ -1572,6 +1838,11 @@ export class SubagentBroker implements AgentToolsBroker {
     live.background = false
     live.carriedPaths = []
     live.messages = []
+    this.#clearHoldTimer(live)
+    live.held = undefined
+    live.heldSince = undefined
+    live.sawBackgroundWork = false
+    live.silent = false
     this.#runs.reopen(run.itemId, run.followUp)
     if (run.threadId !== undefined) this.#byChild.set(run.threadId, live)
     return live
@@ -1596,9 +1867,83 @@ export class SubagentBroker implements AgentToolsBroker {
       tried: new Set(),
       moves: 0,
       checking: false,
+      sawBackgroundWork: false,
+      silent: false,
     }
     this.#live.set(run.itemId, live)
     return live
+  }
+
+  #runIsPlan(run: StoredSubagentRun): boolean {
+    return this.#planOverrides.get(run.itemId) ?? Boolean(run.options?.plan)
+  }
+
+  #setRunPlan(live: LiveRun, plan: boolean): void {
+    const before = this.#runIsPlan(live.run)
+    if (before === plan) return
+    const next: SubagentRunOptions = { ...live.run.options }
+    if (plan) next.plan = true
+    else delete next.plan
+    if (Object.keys(next).length > 0) live.run.options = next
+    else delete live.run.options
+    this.#planOverrides.set(live.run.itemId, plan)
+    if (live.spec) {
+      if (plan) live.spec = { ...live.spec, plan: true }
+      else {
+        const { plan: _plan, ...rest } = live.spec
+        live.spec = rest
+      }
+    }
+    this.#host.saveRunOptions?.(live.run.itemId, live.run.options)
+  }
+
+  #takeQueuedMessages(live: LiveRun): { text: string; plan: boolean } | undefined {
+    const first = live.messages[0]
+    if (!first) return undefined
+    let count = 1
+    while (count < live.messages.length && live.messages[count]!.plan === first.plan) count += 1
+    const batch = live.messages.splice(0, count)
+    return { text: batch.map((entry) => entry.text).join('\n\n'), plan: first.plan }
+  }
+
+  #clearHoldTimer(live: LiveRun): void {
+    clearTimeout(live.holdTimer)
+    live.holdTimer = undefined
+  }
+
+  #armBackgroundHold(live: LiveRun, grace: boolean): void {
+    this.#clearHoldTimer(live)
+    if (this.#disposed) return
+    const now = this.#now()
+    live.heldSince ??= now
+    const remainingMax = Math.max(0, live.heldSince + this.#backgroundWorkMaxMs - now)
+    const wait = grace ? Math.min(this.#backgroundWorkGraceMs, remainingMax) : remainingMax
+    if (wait <= 0) {
+      this.#endBackgroundHold(live)
+      return
+    }
+    live.holdTimer = setTimeout(() => {
+      live.holdTimer = undefined
+      this.#endBackgroundHold(live)
+    }, wait)
+    live.holdTimer.unref?.()
+  }
+
+  #endBackgroundHold(live: LiveRun): void {
+    this.#clearHoldTimer(live)
+    if (this.#disposed || live.held?.reason !== 'background') return
+    if (FINISHED_SUBAGENT_STATES.has(live.run.state)) return
+    const threadId = live.run.threadId
+    if (threadId !== undefined && this.#owed(threadId)) {
+      live.held = { ...live.held, reason: 'subagents' }
+      live.heldSince = undefined
+      this.#resultsReady(threadId)
+      return
+    }
+    const { state, answer } = live.held
+    live.held = undefined
+    live.heldSince = undefined
+    this.#finish(live, state, answer)
   }
 
   async #launch(live: LiveRun, spec: SubagentChildSpec): Promise<void> {
@@ -1816,11 +2161,13 @@ export class SubagentBroker implements AgentToolsBroker {
     if (!pending) return undefined
     live.pendingStart = undefined
     this.#startApprovals.delete(pending.approvalId)
-    this.#host.recordOnParent(live.run.parentThreadId, {
-      type: 'approval.resolved',
-      id: pending.approvalId,
-      ...(by ? { by: 'mode' as const, mode: by } : {}),
-    })
+    if (!live.silent) {
+      this.#host.recordOnParent(live.run.parentThreadId, {
+        type: 'approval.resolved',
+        id: pending.approvalId,
+        ...(by ? { by: 'mode' as const, mode: by } : {}),
+      })
+    }
     return pending.spec
   }
 
@@ -1859,14 +2206,18 @@ export class SubagentBroker implements AgentToolsBroker {
       return
     }
     this.#settleAsk(live)
+    this.#clearHoldTimer(live)
     live.next = undefined
     live.held = undefined
+    live.heldSince = undefined
+    live.sawBackgroundWork = false
     const at = this.#now()
     // Declined, or stopped while it waited to start: it never began, and it ended just now.
     if (live.spanStart === undefined && live.run.threadId === undefined) this.#dates(live, at)
     this.#stopsClock(live, at)
     live.run.state = state
     live.run.finishedAt = at
+    if (live.silent) live.run.deliveredAt = at
     live.approvals.clear()
     live.inputs.clear()
     const result = answer?.trim() ? shorten(answer.trim(), SUBAGENT_LIMITS.resultCharacters) : ''
@@ -1889,6 +2240,7 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#runs.update(live.run.itemId, {
       state,
       finishedAt: at,
+      ...(live.silent ? { deliveredAt: at } : {}),
       ...(result ? { result } : {}),
     })
     this.#flush(live)
@@ -1900,8 +2252,8 @@ export class SubagentBroker implements AgentToolsBroker {
     if (threadId !== undefined) void this.stopFor(threadId)?.catch(() => undefined)
     if (state === 'stopped' && this.#hasCheckout(live)) this.#saveStopped(live)
     this.#pump()
-    // A check of a turn is the user's: its end is no reason to start the chat's agent.
-    if (!live.run.check) this.#resultsReady(parentThreadId)
+    // A check of a turn is the user's; a run dismissed by Restore is gone: neither wakes the chat.
+    if (!live.run.check && !live.silent) this.#resultsReady(parentThreadId)
   }
 
   /** A stopped run's row does not wait for git; it names the branch once that is done. */
@@ -1955,10 +2307,12 @@ export class SubagentBroker implements AgentToolsBroker {
     const snapshot = this.#snapshot(live)
     live.run.snapshot = snapshot
     this.#runs.update(live.run.itemId, { snapshot })
-    this.#host.recordOnParent(live.run.parentThreadId, {
-      type: 'item.completed',
-      item: subagentRunItem(live.run),
-    })
+    if (!live.silent) {
+      this.#host.recordOnParent(live.run.parentThreadId, {
+        type: 'item.completed',
+        item: subagentRunItem(live.run),
+      })
+    }
     // A finished run's chat may still report; nothing it says changes the run.
     if (FINISHED_SUBAGENT_STATES.has(live.run.state) && live.run.threadId)
       this.#byChild.delete(live.run.threadId)

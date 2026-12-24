@@ -870,4 +870,131 @@ describe('app update controller', () => {
     fail(new Error('The DMG app version does not match the release.'))
     await vi.waitFor(() => expect(controller.state()).toMatchObject({ status: 'current' }))
   })
+
+  it('backs off when the native updater refuses the same version after update-downloaded', async () => {
+    vi.useFakeTimers()
+    const updater = fakeUpdater()
+    const refusal = new Error('The update is not signed by TasteCode.')
+    let version = '0.6.1'
+    updater.checkForUpdates.mockImplementation(async () => {
+      updater.emit('checking-for-update')
+      updater.emit('update-available', { version })
+      return null
+    })
+    updater.downloadUpdate.mockImplementation(async () => {
+      // MacUpdater emits update-downloaded before handing off to Squirrel.Mac, which can fail
+      // immediately afterwards.
+      updater.emit('update-downloaded', { version })
+      updater.emit('error', refusal)
+      throw refusal
+    })
+    const controller = createAppUpdateController({
+      updater,
+      currentVersion: '0.6.0',
+      enabled: true,
+    })
+
+    controller.start()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(controller.state()).toMatchObject({ status: 'error', error: refusal.message })
+
+    // 1st retry: 5m.
+    await vi.advanceTimersByTimeAsync(5 * 60_000 - 1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2)
+
+    // 2nd retry: 15m (must not reset back to 5m).
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(3)
+
+    // 3rd retry: 30m.
+    await vi.advanceTimersByTimeAsync(30 * 60_000 - 1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(4)
+
+    // 4th retry: hourly cap (60m).
+    await vi.advanceTimersByTimeAsync(60 * 60_000 - 1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(5)
+
+    // A newer release starts a fresh backoff schedule.
+    version = '0.6.2'
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(6)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(7)
+    controller.dispose()
+  })
+
+  it('pauses automatic retries on a read-only volume error while keeping manual retry available', async () => {
+    vi.useFakeTimers()
+    const updater = fakeUpdater()
+    const readOnly = new Error(
+      'Cannot update while running on a read-only volume. The application is on a read-only volume.',
+    )
+    updater.checkForUpdates.mockImplementation(async () => {
+      updater.emit('checking-for-update')
+      updater.emit('update-available', { version: '0.6.1' })
+      return null
+    })
+    // Simulate async preparation/handoff so checkForUpdates resolves first (arming the hourly
+    // fallback timer in finally) before Squirrel refuses on read-only volume.
+    updater.downloadUpdate.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          setTimeout(() => {
+            updater.emit('update-downloaded', { version: '0.6.1' })
+            updater.emit('error', readOnly)
+            reject(readOnly)
+          }, 50)
+        }),
+    )
+    const onError = vi.fn()
+    const controller = createAppUpdateController({
+      updater,
+      currentVersion: '0.6.0',
+      enabled: true,
+      onError,
+    })
+
+    controller.start()
+    await vi.advanceTimersByTimeAsync(15_000 + 50)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(controller.state()).toMatchObject({ status: 'error', error: readOnly.message })
+
+    // No automatic retry at 5m, 1h, or 24h, nor after waking from sleep.
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 8 * 60 * 60_000)
+    controller.resume()
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
+
+    // Manual retry still runs and stays paused if read-only persists.
+    const manual = controller.check('user')
+    await vi.advanceTimersByTimeAsync(50)
+    await manual
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2)
+    expect(controller.state()).toMatchObject({ status: 'error', error: readOnly.message })
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2)
+
+    // Once a manual check finds the app is current, automatic hourly checks resume.
+    updater.checkForUpdates.mockImplementation(async () => {
+      updater.emit('update-not-available', { version: '0.6.0' })
+      return null
+    })
+    await expect(controller.check('user')).resolves.toMatchObject({ status: 'current' })
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(4)
+    controller.dispose()
+  })
 })

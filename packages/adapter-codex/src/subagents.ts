@@ -62,10 +62,24 @@ type Run = {
  */
 export class CodexSubagents {
   readonly #emit: (event: DomainEvent) => void
+  readonly #onChange: (() => void) | undefined
   readonly #runs = new Map<string, Run>()
 
-  constructor(emit: (event: DomainEvent) => void) {
+  constructor(emit: (event: DomainEvent) => void, onChange?: () => void) {
     this.#emit = emit
+    this.#onChange = onChange
+  }
+
+  /** Subagents currently running in this Codex process. */
+  running(): ReadonlyArray<{ id: string; description: string }> {
+    const active: Array<{ id: string; description: string }> = []
+    for (const run of this.#runs.values()) {
+      if (run.subagent.state !== 'running') continue
+      const description =
+        run.subagent.description?.trim() || run.subagent.name?.trim() || 'Subagent'
+      active.push({ id: run.subagent.id, description })
+    }
+    return active
   }
 
   /**
@@ -80,7 +94,10 @@ export class CodexSubagents {
         case 'started': {
           const run = this.#run(threadId)
           const name = raw.agentPath ? pathName(raw.agentPath) : undefined
-          if (name && !run.subagent.name) run.subagent = { ...run.subagent, name }
+          if (name && !run.subagent.name) {
+            run.subagent = { ...run.subagent, name }
+            this.#onChange?.()
+          }
           return this.#attach(run, item)
         }
         case 'completed':
@@ -104,6 +121,7 @@ export class CodexSubagents {
     const run = this.#run([...spawned][0]!)
     if (raw.prompt && !run.subagent.description) {
       run.subagent = { ...run.subagent, description: raw.prompt }
+      this.#onChange?.()
     }
     return this.#attach(run, item)
   }
@@ -119,6 +137,7 @@ export class CodexSubagents {
     const run = this.#run(thread.id)
     if (run.subagent.name === name) return
     run.subagent = { ...run.subagent, name }
+    this.#onChange?.()
     this.#schedule(run)
   }
 
@@ -130,6 +149,7 @@ export class CodexSubagents {
         const run = this.#run(threadId)
         if (run.subagent.state === 'running') return
         run.subagent = { ...run.subagent, state: 'running' }
+        this.#onChange?.()
         this.#flush(run)
         return
       }
@@ -175,12 +195,14 @@ export class CodexSubagents {
             return item.success ? finalAnswer(item.data) : undefined
           })
           .findLast(Boolean)
+        const wasRunning = run.subagent.state === 'running'
         run.subagent = {
           ...run.subagent,
           state: turnState(turn.status, run.subagent.state),
           ...(run.finishedMs > 0 ? { durationMs: run.finishedMs } : {}),
           ...(answer ? { summary: answer } : {}),
         }
+        if (wasRunning && run.subagent.state !== 'running') this.#onChange?.()
         this.#flush(run)
         return
       }
@@ -200,6 +222,7 @@ export class CodexSubagents {
       }
     }
     this.#runs.clear()
+    this.#onChange?.()
   }
 
   #run(threadId: string): Run {
@@ -213,6 +236,7 @@ export class CodexSubagents {
         timer: undefined,
       }
       this.#runs.set(threadId, run)
+      this.#onChange?.()
     }
     return run
   }
@@ -231,7 +255,9 @@ export class CodexSubagents {
   #settle(threadId: string, state: SubagentState): void {
     const run = this.#runs.get(threadId)
     if (!run || run.subagent.state === state) return
+    const wasRunning = run.subagent.state === 'running'
     run.subagent = { ...run.subagent, state }
+    if (wasRunning && state !== 'running') this.#onChange?.()
     this.#flush(run)
   }
 
@@ -245,6 +271,7 @@ export class CodexSubagents {
       state,
       ...(message ? { summary: shortSummary(message) } : {}),
     }
+    this.#onChange?.()
     this.#flush(run)
   }
 

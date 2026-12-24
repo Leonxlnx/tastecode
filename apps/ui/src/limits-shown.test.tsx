@@ -65,9 +65,11 @@ describe('limits not read yet', () => {
     expect(readLimits.mock.calls).toEqual([['codex', 'default']])
   })
 
-  it('are left alone when they are here, or when the account has none', () => {
+  it('requests a visible read even with existing limits, but skips metered or unsupported accounts', () => {
     agents = [agent([account('default', { limits })])]
     status()
+    expect(readLimits.mock.calls).toEqual([['codex', 'default']])
+    readLimits.mockClear()
     agents = [agent([account('default', { metered: true })])]
     status()
     agents = [{ ...agent([account('default')]), can: { limits: false } }]
@@ -95,11 +97,14 @@ describe('limits not read yet', () => {
     expect(readLimits).not.toHaveBeenCalled()
     const row = (id: string) => page.querySelector<HTMLElement>(`[data-row="codex:${id}"]`)!
     act(() => row('default').click())
-    expect(readLimits).not.toHaveBeenCalled()
+    expect(readLimits.mock.calls).toEqual([['codex', 'default']])
     act(() => row('second').click())
-    expect(readLimits.mock.calls).toEqual([['codex', 'second']])
+    expect(readLimits.mock.calls).toEqual([
+      ['codex', 'default'],
+      ['codex', 'second'],
+    ])
     // Closing it asks for nothing.
     act(() => row('second').click())
-    expect(readLimits).toHaveBeenCalledTimes(1)
+    expect(readLimits).toHaveBeenCalledTimes(2)
   })
 })

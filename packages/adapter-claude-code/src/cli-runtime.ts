@@ -334,6 +334,12 @@ class ClaudeCliQuery implements ClaudeQueryRuntime, ClaudeUsageQueryRuntime {
     })
   }
 
+  async applyFlagSettings(
+    settings: Parameters<NonNullable<ClaudeQueryRuntime['applyFlagSettings']>>[0],
+  ): Promise<void> {
+    await this.#request({ subtype: 'apply_flag_settings', settings })
+  }
+
   async supportedModels(): Promise<ModelInfo[]> {
     return (await this.#initialization).models
   }

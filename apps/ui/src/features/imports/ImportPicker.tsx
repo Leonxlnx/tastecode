@@ -27,7 +27,15 @@ import { ChoiceMenu } from '../../ChoiceMenu'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { possessive } from '../../possessive'
 import { ProviderLogo } from '../../ProviderLogo'
-import { scanImports, startImport, stillLooking, stopImport, useImports } from './imports'
+import {
+  importT3Workspace,
+  scanImports,
+  startImport,
+  stillLooking,
+  stopImport,
+  t3Workspace,
+  useImports,
+} from './imports'
 import {
   dayOf,
   firstBelow,
@@ -355,8 +363,12 @@ export function ImportPicker({
     }
   })
   // The agents found with nothing to bring: one quiet line of their marks.
+  const workspace = t3Workspace(imports)
   const empty = imports.sources.filter(
-    (source) => source.state === 'ready' && !groups.some((one) => one.source.id === source.id),
+    (source) =>
+      !source.workspace &&
+      source.state === 'ready' &&
+      !groups.some((one) => one.source.id === source.id),
   )
 
   // What was known when Bring in was pressed: an older import's result isn't the new one's.
@@ -365,6 +377,7 @@ export function ImportPicker({
   const running = job?.state === 'running'
   // A run seen here (started here, or already under way when the list opened) ends on its done state.
   const [started, setStarted] = useState(false)
+  const [whole, setWhole] = useState(false)
   if (running && !started) setStarted(true)
   const finished = started && job?.state === 'finished' ? job : undefined
   const told = useRef<ImportJob | undefined>(undefined)
@@ -388,6 +401,7 @@ export function ImportPicker({
   const [kept, setKept] = useState<AgentLine[] | null>(null)
   const bring = (ids = listing.chosen) => {
     if (!ids.length) return
+    setWhole(false)
     const order = new Map(groups.map((agent, i) => [agent.source.id, i]))
     // By the row a chat sits under (a chat another app saved sits under the agent that continues it).
     const agentOf = new Map(
@@ -413,8 +427,19 @@ export function ImportPicker({
     told.current = undefined
     startImport(ordered)
   }
+  const bringWorkspace = () => {
+    if (!workspace || looking || running) return
+    setStartedOn(imports)
+    setStarted(true)
+    setWhole(true)
+    setDetail(false)
+    setKept([])
+    told.current = undefined
+    importT3Workspace()
+  }
   const more = () => {
     setStarted(false)
+    setWhole(false)
     setKept(null)
     setChosen(new Set())
     scanImports()
@@ -430,6 +455,7 @@ export function ImportPicker({
   const phase = finished ? 'done' : started || running ? 'running' : looking ? 'looking' : 'ready'
   // While it runs and once it is done the choice stands still; while it looks it can already be made.
   const busy = phase === 'running' || phase === 'done'
+  const workspaceJob = busy && (whole || job?.workspace === 't3-code')
   const shownLines = busy && kept ? kept : lines
 
   // The engine reports every 120 ms; the card moves at a calm pace instead (at most one step
@@ -501,7 +527,7 @@ export function ImportPicker({
   const bringLabel = listing.chosen.length
     ? `Bring in ${plural(listing.chosen.length, 'chat')}`
     : 'Bring in'
-  const bringOff = looking || running || listing.chosen.length === 0
+  const bringOff = looking || busy || listing.chosen.length === 0
   const bringNow = useRef(bring)
   bringNow.current = bring
   const toldActions = useRef('')
@@ -533,6 +559,7 @@ export function ImportPicker({
   const unlisted = !!imports.failed && !looking && !finished && shownLines.length === 0
 
   const left = () => {
+    if (workspaceJob) return bringWorkspace()
     const still = new Set(imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id))
     const rest = sent.ids.filter((id) => still.has(id))
     // None known to be left (a run that was under way before this list opened): choose again.
@@ -556,7 +583,41 @@ export function ImportPicker({
       onKeyDown={() => setKeys(true)}
       onPointerDown={() => setKeys(false)}
     >
-      {shownLines.length > 0 ? (
+      {workspace && !busy && (
+        <div className="yl-ip__workspace">
+          <div className="yl-ip__words">
+            <span className="yl-ip__name">T3 Code</span>
+            <span className="yl-ip__about-row">
+              {plural(workspace.projects, 'project')} · {plural(workspace.chats, 'chat')} ·{' '}
+              {grouped(workspace.pinned)} pinned · {grouped(workspace.archived)} archived
+            </span>
+            <span className="yl-ip__about-row">
+              Includes empty projects and restores pins on existing chats.
+              {workspace.unavailable > 0 &&
+                ` ${plural(workspace.unavailable, 'chat')} can only be read in this build.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="yl-set__btn"
+            data-ink=""
+            disabled={looking}
+            onClick={bringWorkspace}
+          >
+            Import all from T3 Code
+          </button>
+        </div>
+      )}
+      {workspaceJob ? (
+        <div className="yl-ip__workspace" role="status" aria-live="polite">
+          {!finished && <RunningIcon kind="chase" />}
+          <span>
+            {finished
+              ? `${finished.stopped ? 'Stopped. ' : ''}T3 Code · ${plural(finished.projects.length, 'new project')} · ${plural(finished.imported, 'new chat')} · ${grouped(finished.matched ?? 0)} already here${finished.duplicates ? ` · ${plural(finished.duplicates, 'duplicate')} removed` : ''}`
+              : `Importing T3 Code · ${grouped(shownDone)} of ${plural(job?.total ?? workspace?.chats ?? 0, 'chat')}`}
+          </span>
+        </div>
+      ) : shownLines.length > 0 ? (
         <div className="yl-ip__card" data-open={(detail && phase === 'ready') || undefined}>
           {/* The head: from when and single chats while choosing; the same place then says how
               the import goes and what came in, as the card's primary text. */}
@@ -709,10 +770,13 @@ export function ImportPicker({
         </div>
       ) : looking ? (
         <p className="yl-ip__looking" role="status">
-          <RunningIcon /> Looking for chats
+          <RunningIcon kind="chase" /> Looking for chats
         </p>
       ) : (
-        nothing && !unlisted && imports.known && <p className="yl-ip__empty">{nothing}</p>
+        nothing &&
+        !workspace &&
+        !unlisted &&
+        imports.known && <p className="yl-ip__empty">{nothing}</p>
       )}
 
       {empty.length > 0 && shownLines.length > 0 && !busy && (
@@ -747,12 +811,12 @@ export function ImportPicker({
       )}
       {unread.length > 0 && (
         <p className="yl-ip__unread" aria-live="polite">
-          <RunningIcon /> {unreadLine(unread.map((source) => source.name))}
+          <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
         </p>
       )}
 
       {/* Settings' own actions under the card (the first start draws its own). */}
-      {!onActions && (shownLines.length > 0 || finished) && (
+      {!onActions && (shownLines.length > 0 || finished || workspaceJob) && (
         <div className="yl-ip__foot">
           {phase === 'running' ? (
             <button className="yl-set__btn" onClick={stopImport}>
@@ -910,7 +974,10 @@ function VirtualRows({
             <span className="yl-ip__name yl-ip__name--chat">
               {row.chat.title || 'Untitled chat'}
             </span>
-            <span className="yl-ip__day">{dayOf(row.chat.updatedAt, now)}</span>
+            <span className="yl-ip__day">
+              {row.chat.pinned && 'Pinned · '}
+              {dayOf(row.chat.updatedAt, now)}
+            </span>
           </button>
         </div>,
       )

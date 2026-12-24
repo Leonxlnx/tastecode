@@ -237,14 +237,20 @@ const FULL_SAID_MS = 4_000
 /** Says how to leave full screen when the page fills the window, over the page. */
 export function FullScreenNote({ view }: { view: RefObject<HTMLElement | null> }) {
   const note = useRef<HTMLDivElement>(null)
+  const [shown, setShown] = useState(false)
   useEffect(() => {
     let timer = 0
     const onChange = () => {
       clearTimeout(timer)
       const full =
         document.fullscreenElement !== null && document.fullscreenElement === view.current
+      setShown(full)
       note.current?.togglePopover(full)
-      if (full) timer = window.setTimeout(() => note.current?.togglePopover(false), FULL_SAID_MS)
+      if (full)
+        timer = window.setTimeout(() => {
+          setShown(false)
+          note.current?.togglePopover(false)
+        }, FULL_SAID_MS)
     }
     document.addEventListener('fullscreenchange', onChange)
     return () => {
@@ -253,7 +259,13 @@ export function FullScreenNote({ view }: { view: RefObject<HTMLElement | null> }
     }
   }, [view])
   return (
-    <div ref={note} popover="manual" className="yl-dd yl-zoom f-bpage-full" role="status">
+    <div
+      ref={note}
+      popover="manual"
+      className={shown ? 'yl-dd yl-zoom f-bpage-full' : 'yl-zoom f-bpage-full'}
+      data-no-escape=""
+      role="status"
+    >
       <div className="yl-dd__card yl-zoom__card">
         <span className="f-bpage-full__words">Press Esc to leave full screen</span>
       </div>

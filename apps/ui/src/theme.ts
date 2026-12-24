@@ -19,10 +19,7 @@ const read = (): ThemeChoice => {
 
 let choice = read()
 let systemDark = media.matches
-/** A look asked for only while a theme is edited (features/themes/editor.ts); nothing keeps it. */
-let held: Look | undefined
-
-const wanted = (): Look => held ?? (choice === 'system' ? (systemDark ? 'dark' : 'light') : choice)
+const wanted = (): Look => (choice === 'system' ? (systemDark ? 'dark' : 'light') : choice)
 
 export const shownLook = (): Look =>
   document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'
@@ -157,22 +154,12 @@ export function startTheme() {
   })
 }
 
-/** The choice as a switch marks it: while a look is held, the one that is on the page. */
-export const useThemeChoice = () => useSyncExternalStore(onLookChoice, () => held ?? choice)
+export const useThemeChoice = () => useSyncExternalStore(onLookChoice, () => choice)
 
 export const themeChoice = (): ThemeChoice => choice
 
-/** Shows a look for as long as it is held, whatever is chosen; `undefined` lets go of it. */
-export function holdLook(look: Look | undefined) {
-  if (held === look) return
-  held = look
-  for (const listener of choiceListeners) listener()
-  paint(true)
-}
-
 export function setThemeChoice(next: ThemeChoice) {
-  if (next === choice) return holdLook(undefined)
-  held = undefined
+  if (next === choice) return
   choice = next
   localStorage.setItem(KEY, next)
   for (const listener of choiceListeners) listener()

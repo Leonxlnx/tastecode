@@ -8,6 +8,7 @@ import grokLogo from './assets/providers/grok.png'
 import openaiLogo from './assets/providers/openai.png'
 import opencodeLogo from './assets/providers/opencode.png'
 import { notifyLevel, showNotification } from './chat/store'
+import { isElapsed } from './engine/agents/limits'
 import { markUrl, warmMarks } from './engine/agents/logos'
 import { host } from './host'
 
@@ -277,8 +278,8 @@ export function limitName(label: string | undefined) {
   return (/limit/i.test(label) ? label : `${label} limit`).toLowerCase()
 }
 
-export function tightest(account: AgentAccount): AgentLimit | undefined {
-  const shared = account.limits.filter((limit) => limit.kind !== 'model')
+export function tightest(account: AgentAccount, now = Date.now()): AgentLimit | undefined {
+  const shared = account.limits.filter((limit) => limit.kind !== 'model' && !isElapsed(limit, now))
   return shared.reduce<AgentLimit | undefined>(
     (most, limit) => (!most || limit.percent > most.percent ? limit : most),
     undefined,

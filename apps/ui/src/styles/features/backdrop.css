@@ -260,6 +260,22 @@
 
 /* ── Settings › Appearance ── */
 
+.yl-bg__theme {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 60%;
+}
+
+.yl-bg__theme > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-bg__theme > svg {
+  flex: none;
+}
+
 /* A setting with a control at its end; laid out like `.yl-set__toggle`, without its hover card. */
 .yl-bg__row {
   container-type: inline-size;

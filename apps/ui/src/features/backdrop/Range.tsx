@@ -1,5 +1,5 @@
 /**
- * A continuous value as a slider, for the background card and the theme editor. A small mark shows
+ * A continuous value as a slider, for the background card. A small mark shows
  * where it stood at first; a double click takes it back there.
  */
 import type { CSSProperties } from 'react'

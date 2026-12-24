@@ -275,6 +275,20 @@ export class SubagentRunTable {
       .run(...values, itemId)
   }
 
+  /** Updates the persisted run options (for example when a follow-up leaves plan mode). */
+  setOptions(itemId: string, options: SubagentRunOptions | undefined): void {
+    this.#db
+      .prepare(`UPDATE subagent_runs SET options_json = ? WHERE item_id = ?`)
+      .run(options && Object.keys(options).length > 0 ? JSON.stringify(options) : null, itemId)
+  }
+
+  /** Restores prior `delivered_at` values when a Restore is undone or rolled back. */
+  restoreDelivered(entries: ReadonlyArray<{ itemId: string; deliveredAt: number | null }>): void {
+    if (entries.length === 0) return
+    const update = this.#db.prepare(`UPDATE subagent_runs SET delivered_at = ? WHERE item_id = ?`)
+    for (const entry of entries) update.run(entry.deliveredAt, entry.itemId)
+  }
+
   get(itemId: string): StoredSubagentRun | undefined {
     const row = this.#byItem.get(itemId) as RunRow | undefined
     return row ? toRun(row) : undefined

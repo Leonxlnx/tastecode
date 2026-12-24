@@ -1,8 +1,10 @@
 import path from 'node:path'
 import type { Item } from '@harness/contracts'
+import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { binaryPlaceholder, jsonWithoutBinary } from './binary-content.js'
 import { object } from './history-values.js'
 import { CodexThreadItemSchema, countDiffLines, mapThreadItem } from './map-item.js'
+import type { OmittedContents } from './trimmed-record.js'
 import { wholeFileHunk } from './whole-file-hunk.js'
 
 type Value = Record<string, unknown>
@@ -63,16 +65,20 @@ const REQUEST_LINE = /(?:^|\n)## My request for Codex:[^\S\n]*(?:\n|$)/
 type Prompt = { text: string; files: string[] }
 
 /**
- * A prompt as the user wrote it, without the context Codex's app or an editor put above it.
- * The files that name are its attachments; the open tabs an editor lists are not.
+ * A prompt as the user wrote it, without the context Codex's app or an editor put above it,
+ * and without the attached-file path list Syntax appends for non-image files.
+ * The files those name are its attachments; the open tabs an editor lists are not.
  */
 export function userWords(saved: string): Prompt {
-  if (!PREAMBLES.some((heading) => saved.startsWith(heading))) return { text: saved, files: [] }
+  if (!PREAMBLES.some((heading) => saved.startsWith(heading))) {
+    return splitAttachedFilePaths(saved)
+  }
   const request = REQUEST_LINE.exec(saved)
-  if (!request) return { text: saved, files: [] }
+  if (!request) return splitAttachedFilePaths(saved)
+  const body = splitAttachedFilePaths(saved.slice(request.index + request[0].length).trim())
   return {
-    text: saved.slice(request.index + request[0].length).trim(),
-    files: mentionedFiles(saved.slice(0, request.index)),
+    text: body.text,
+    files: [...new Set([...mentionedFiles(saved.slice(0, request.index)), ...body.files])],
   }
 }
 
@@ -260,6 +266,26 @@ export function historyItem(payload: Value, original: Base, root = ''): HistoryI
                 ? `rename from ${from}\nrename to ${to}\n`
                 : ''
         const header = `diff --git a/${from} b/${to}\n${mode}`
+        const omitted = change.omitted as OmittedContents | undefined
+        if (omitted) {
+          // Git refuses to apply this line, so Undo says it cannot and leaves the files alone.
+          const [before, after] = [
+            kind === 'add' ? '/dev/null' : `a/${from}`,
+            kind === 'delete' ? '/dev/null' : `b/${to}`,
+          ]
+          return {
+            item: {
+              ...base,
+              id: `${base.id}:file:${index}`,
+              type: 'file_change',
+              path: file,
+              text: `${kind} ${file}\n${(omitted.characters / 1e6).toFixed(1)} MB, too large to show`,
+              linesAdded: omitted.added,
+              linesRemoved: omitted.removed,
+            },
+            diff: `${header}Binary files ${before} and ${after} differ\n`,
+          }
+        }
         // An empty created or deleted file, or a moved one without edits, has
         // no hunk, only its header.
         const diff = body.startsWith('diff --git')

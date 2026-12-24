@@ -19,7 +19,7 @@ describe('the working line scrolled past', () => {
     const edge = /\n\.yl-edge \{([^}]*)\}/.exec(desktop)?.[1] ?? ''
     expect(place('z-index', line)).toBeGreaterThan(place('z-index', edge))
     // Its top and its 28 px: a message gone to lands under the fade, so under the line too.
-    const chats = /\n\.yl-thread__scroll > \.yl-edge \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const chats = /\n\.yl-thread__scroll > \.yl-edge \{([^}]*)\}/.exec(css)?.[1] ?? edge
     expect(place('top', line) + 28).toBeLessThan(place('--yl-edge-h', chats))
   })
 

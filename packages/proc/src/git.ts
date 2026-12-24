@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { locateCommand } from './cli.js'
-import { applyDesktopPath } from './desktop-path.js'
+import { applyDesktopPath, applyTerminalLocale } from './desktop-path.js'
 import {
   refuseRepositoryElsewhere,
   repositoryOverrides,
@@ -201,6 +201,7 @@ function gitEnvironment(extra: GitOptions['env'] = {}): NodeJS.ProcessEnv {
   // Nothing here has a terminal: a credential prompt fails instead of waiting for ever.
   env['GIT_TERMINAL_PROMPT'] = '0'
   applyDesktopPath(env)
+  applyTerminalLocale(env)
   return env
 }
 
@@ -251,6 +252,8 @@ export function onlyReads(args: readonly string[]): boolean {
       return !rest.includes('-w')
     case 'remote':
       return words.length === 0 || words[0] === 'get-url'
+    case 'sparse-checkout':
+      return rest[0] === 'check-rules' || rest[0] === 'list'
     case 'symbolic-ref':
       return words.length < 2 && !has(/^(?:-d|--delete)$/)
     case 'worktree':

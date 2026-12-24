@@ -99,6 +99,12 @@ describe('listed', () => {
 })
 
 describe('pinsOf', () => {
+  it('keeps local moves first and restores the source order for the other pins', () => {
+    const pinned = ['aa', 'aZ', 'ac', 'ab'].map((id) =>
+      listed(summary({ id, pinned: true, pinOrder: id })),
+    )
+    expect(pinsOf(['ac'], pinned)).toEqual(['ac', 'aZ', 'aa', 'ab'])
+  })
   const chats: Chat[] = [
     listed(summary({ id: 'a', pinned: true })),
     listed(summary({ id: 'b', pinned: false })),
@@ -116,14 +122,26 @@ describe('projectsOf', () => {
     { path: 'E:/work/empty', name: 'empty', pinned: false, created: 2 },
     { path: 'E:/work/site', name: 'Site', pinned: true, created: 3 },
   ]
-  it('lists the server’s projects by their names there, pinned first, empty ones too', () => {
+  it('lists the server’s projects, pinned first, then by their newest chat, empty ones last', () => {
     const chats = [listed(summary({ id: 'a' })), listed(summary({ id: 'b', cwd: '' }))]
     expect(projectsOf(chats, false, places).map((one) => one.name)).toEqual([
       'Site',
-      'empty',
       'The app',
+      'empty',
       'No folder',
     ])
+  })
+  it('orders projects by the sort, without counting archived chats', () => {
+    const chats = [
+      listed(summary({ id: 'a', cwd: '/alpha', created: 1, updated: 9 })),
+      listed(summary({ id: 'b', cwd: '/beta', created: 5, updated: 5 })),
+      listed(summary({ id: 'c', cwd: '/gamma', created: 3, updated: 3 })),
+      listed(summary({ id: 'd', cwd: '/gamma', created: 99, updated: 99, archived: true })),
+    ]
+    const names = (sort: 'updated' | 'created') =>
+      projectsOf(chats, false, null, [], sort).map((one) => one.name)
+    expect(names('updated')).toEqual(['alpha', 'beta', 'gamma'])
+    expect(names('created')).toEqual(['beta', 'gamma', 'alpha'])
   })
   it('without them, lists the chats’ folders as before', () => {
     const chats = [listed(summary({ id: 'a' }))]

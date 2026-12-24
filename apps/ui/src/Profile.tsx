@@ -24,7 +24,6 @@ import { Tip } from './Tip'
 import { useChats } from './chat/store'
 import { projectFolders, useWorkspace } from './workspace'
 import './styles/chat.css'
-import './styles/features/strip.css'
 
 const MAC = navigator.userAgent.includes('Mac')
 const WEEKS = 53
@@ -762,7 +761,6 @@ export function Profile({
         <div className="yl-prof__col">
           <header className="yl-prof__head">
             <h1 className="yl-prof__title">Profile</h1>
-            <span className="yl-strip" data-band="page" aria-hidden />
           </header>
 
           <div className="yl-set__sheet">

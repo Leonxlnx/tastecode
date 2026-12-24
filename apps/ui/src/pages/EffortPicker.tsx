@@ -11,7 +11,8 @@ import '../styles/effort.css'
 import { bezier, reducedMotion } from './motion'
 import { ChevronIcon } from './NavIcons'
 import { SwapText } from './SwapText'
-import { useModeOf } from '../features/agentset/modes'
+import { ModePill, type ModeHold } from '../features/agentset/ModePill'
+import { useModeOf, type Mode } from '../features/agentset/modes'
 
 const W = 220
 const H = 32
@@ -42,6 +43,10 @@ const MODE_GAP = 6
 const STACK_GAP = TAB_H + 6
 /** The open control keeps this far inside the chat box's edges. */
 const BOX_GAP = 4
+/** Holding within this of the slider's left end charges the mode's pill (ModePill). */
+const HOLD_EDGE = 30
+/** How much narrower the thumb gets, pressed against that end. */
+const SQUEEZE = 12
 const ROW_HOVER = 'background-color var(--dur-hover) ease, color var(--dur-hover) ease'
 
 type Spring = {
@@ -188,11 +193,15 @@ type EffortProps = {
   version: string
   /** The model's key, for a mode it offers beside its effort (Claude Code's Ultracode). */
   mode?: string
+  /** A mode of the effort itself (Persistent), where no tier has that place. */
+  effortMode?: Mode | undefined
 }
 
 export function EffortPicker(props: EffortProps) {
   const { levels, value } = props
-  const mode = useModeOf(props.mode)
+  const mode = useModeOf(props.mode) ?? props.effortMode
+  const named = (level: string, join: (mode: string) => string) =>
+    mode?.on ? (mode.instead ? mode.name : join(mode.name)) : level
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [covered, setCovered] = useState(false)
@@ -222,7 +231,7 @@ export function EffortPicker(props: EffortProps) {
         className="nd-model__part nd-effort-trigger"
         aria-haspopup="dialog"
         aria-expanded={open || undefined}
-        aria-label={`Effort: ${levels[value]}${mode?.on ? `, ${mode.name} on` : ''}`}
+        aria-label={`Effort: ${named(levels[value]!, (name) => `${levels[value]}, ${name} on`)}`}
         data-covered={covered || undefined}
         data-mode={mode?.on || undefined}
         onClick={(e) => {
@@ -237,9 +246,9 @@ export function EffortPicker(props: EffortProps) {
           setCovered(true)
         }}
       >
-        {/* While the mode is on the chip says so, before the level it runs at. */}
+        {/* While the mode is on the chip says so, before the level it runs at (if any). */}
         <SwapText
-          text={mode?.on ? `${mode.name} · ${levels[shown]!}` : levels[shown]!}
+          text={named(levels[shown]!, (name) => `${name} · ${levels[shown]}`)}
           dir={moved.current.dir}
           still={covered}
         />
@@ -273,7 +282,7 @@ export function EffortPicker(props: EffortProps) {
 
 function EffortPopup(
   props: EffortProps & {
-    modeRow: ReturnType<typeof useModeOf>
+    modeRow: Mode | undefined
     anchor: HTMLElement
     onLeaving: () => void
     onClose: (focusBack: boolean) => void
@@ -281,6 +290,8 @@ function EffortPopup(
 ) {
   const { levels, value, onChange, anchor } = props
   const last = levels.length - 1
+  // A mode that runs in the level's place is on: there is no level, so the slider stands empty.
+  const empty = !!props.modeRow?.instead && props.modeRow.on
   const step = (W - H) / Math.max(1, last)
   const stopAt = (i: number) => H / 2 + i * step
   const nearest = (x: number) => clamp(Math.round((x - H / 2) / step), 0, last)
@@ -316,16 +327,28 @@ function EffortPopup(
       : clamp(x, TAB_EDGE + half, W - TAB_EDGE - half)
   }
 
+  /** Where the thumb rests; out of sight in an empty slider, it waits at the pill's end. */
+  const home = stopAt(empty ? 0 : value)
   const springs = useRef({
-    x: spring(stopAt(value), 420, 30),
+    x: spring(home, 420, 30),
     w: spring(THUMB, 1400, 75),
     up: spring(0, 2200, 80),
-    cx: spring(stopAt(value), 700, 48),
+    cx: spring(home, 700, 48),
     tw: spring(0, 1200, 70),
   })
   const frame = useRef(0)
   const then = useRef(0)
   const held = useRef(false)
+  // The hold on the left edge, for a mode beside the effort: the level it started from comes
+  // back once the mode flips, so turning it on never costs the level you had.
+  const modeHold = useRef<ModeHold>(null)
+  const atEdge = useRef(false)
+  const before = useRef(value)
+  const [naming, setNaming] = useState(false)
+  /** An empty slider is pressed: its thumb is up under the pointer. */
+  const [pressed, setPressed] = useState(false)
+  const modeWords = props.modeRow ? [props.modeRow.name, `${props.modeRow.name} off`] : []
+  const modeWord = modeWords[props.modeRow?.on ? 1 : 0]
   const linger = useRef<number | undefined>(undefined)
   const latest = useRef(value)
   latest.current = value
@@ -429,6 +452,7 @@ function EffortPopup(
   const close = (focusBack: boolean) => {
     if (closing.current) return
     closing.current = true
+    modeHold.current?.release()
     panel.current?.style.setProperty('pointer-events', 'none')
     const row = rowItems(anchor)
     const settle = Math.round(RETREAT.duration * (1 - DISSOLVE_AT))
@@ -476,8 +500,8 @@ function EffortPopup(
     const spans = [...(measure.current?.children ?? [])] as HTMLElement[]
     widths.current = spans.map((s) => s.getBoundingClientRect().width)
     const s = springs.current
-    s.tw.value = s.tw.target = widths.current[value] ?? 0
-    s.cx.value = s.cx.target = tabCentre(stopAt(value), s.tw.value)
+    s.tw.value = s.tw.target = widths.current[empty ? levels.length : value] ?? 0
+    s.cx.value = s.cx.target = tabCentre(home, s.tw.value)
     paint()
     const at = anchor.getBoundingClientRect()
     // In a chat box too narrow for the pill beside the slider, it stands above the slider instead,
@@ -539,10 +563,11 @@ function EffortPopup(
 
   useEffect(() => {
     const s = springs.current
-    s.tw.target = widths.current[value] ?? 0
-    if (!held.current) s.x.target = stopAt(value)
+    const word = naming && props.modeRow?.on ? 1 : 0
+    s.tw.target = widths.current[naming || empty ? levels.length + word : value] ?? 0
+    if (!held.current) s.x.target = home
     kick()
-  }, [value])
+  }, [value, naming, empty])
 
   useEffect(
     () => () => {
@@ -580,7 +605,7 @@ function EffortPopup(
   }, [anchor])
 
   const choose = (i: number) => {
-    if (i === latest.current || closing.current) return
+    if ((i === latest.current && !empty) || closing.current) return
     latest.current = i
     onChange(i)
   }
@@ -588,6 +613,56 @@ function EffortPopup(
   const fromPointer = (clientX: number) => {
     const left = track.current?.getBoundingClientRect().left ?? 0
     return clamp((clientX - left) / (place?.k ?? 1), stopAt(0), stopAt(last))
+  }
+
+  const inEdge = (clientX: number) => {
+    const left = track.current?.getBoundingClientRect().left ?? 0
+    return (clientX - left) / (place?.k ?? 1) <= HOLD_EDGE
+  }
+
+  const canHold = (clientX: number) => inEdge(clientX) && nearest(fromPointer(clientX)) === 0
+
+  /** The level under the pointer. At an empty slider's left end it waits for the release: the
+      press may be the hold that turns the mode off. */
+  const chooseAt = (clientX: number) => {
+    if (!empty || !canHold(clientX)) choose(nearest(fromPointer(clientX)))
+  }
+
+  const holdEdge = (clientX: number) => {
+    atEdge.current = canHold(clientX)
+    if (atEdge.current) return modeHold.current?.press()
+    modeHold.current?.release()
+    springs.current.w.target = THUMB_HELD
+    setNaming(false)
+  }
+
+  const onModeFill = (fill: number) => {
+    if (!held.current || !atEdge.current || closing.current) return
+    const s = springs.current
+    s.w.target = THUMB_HELD - SQUEEZE * fill
+    s.x.target = INSET + s.w.target / 2
+    setNaming(true)
+    kick()
+  }
+
+  const onModeFlip = () => {
+    held.current = false
+    atEdge.current = false
+    setDragging(false)
+    setNaming(false)
+    setPressed(false)
+    const s = springs.current
+    s.w.target = THUMB
+    if (before.current !== latest.current) choose(before.current)
+    if (props.modeRow?.instead && !props.modeRow.on) {
+      // It takes the level's place: the thumb goes with the ink and the slider is left empty.
+      s.x.target = stopAt(0)
+    } else {
+      s.x.target = stopAt(before.current)
+      // Already on the lowest level, it has nowhere to fly back to: it hops off the edge instead.
+      if (before.current === 0) s.x.velocity = 700
+    }
+    raise(false)
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -598,29 +673,49 @@ function EffortPopup(
       e.currentTarget.setPointerCapture(e.pointerId)
     } catch {}
     held.current = true
+    before.current = latest.current
     const s = springs.current
     s.w.target = THUMB_HELD
     s.x.target = fromPointer(e.clientX)
-    choose(nearest(s.x.target))
+    if (empty) {
+      setPressed(true)
+      s.x.value = s.x.target
+    }
+    chooseAt(e.clientX)
     raise(true)
+    holdEdge(e.clientX)
   }
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!held.current || closing.current) return
     if (!dragging) setDragging(true)
+    // Pressed against the edge, the thumb stays there under a trembling hand.
+    if (naming && inEdge(e.clientX)) return
     const x = springs.current.x
     x.value = x.target = fromPointer(e.clientX)
     x.velocity = 0
-    choose(nearest(x.value))
+    chooseAt(e.clientX)
+    holdEdge(e.clientX)
     kick()
   }
 
   const release = () => {
     if (!held.current) return
+    // A hold to turn the mode off, let go early: it stays on.
+    const kept = empty && atEdge.current && naming
     held.current = false
+    atEdge.current = false
+    modeHold.current?.release()
+    setNaming(false)
     setDragging(false)
+    setPressed(false)
     if (closing.current) return
     const s = springs.current
+    if (kept) {
+      s.w.target = THUMB
+      s.x.target = stopAt(0)
+      return lower()
+    }
     const i = nearest(s.x.target)
     const far = Math.abs(s.x.value - stopAt(i)) > 2
     s.x.target = stopAt(i)
@@ -645,7 +740,8 @@ function EffortPopup(
     }
     if (!(e.key in keys)) return
     e.preventDefault()
-    const next = clamp(keys[e.key]!, 0, last)
+    // The first arrow in an empty slider brings its level back.
+    const next = empty && e.key !== 'Home' && e.key !== 'End' ? now : clamp(keys[e.key]!, 0, last)
     choose(next)
     springs.current.x.target = stopAt(next)
     raise(false)
@@ -681,7 +777,7 @@ function EffortPopup(
       }
     >
       <span ref={measure} className="nd-effort__measure" aria-hidden>
-        {levels.map((level) => (
+        {[...levels, ...modeWords].map((level) => (
           <span key={level}>
             <b>{props.version}</b> {level}
           </span>
@@ -692,6 +788,7 @@ function EffortPopup(
         style={{ width: W }}
         data-dragging={dragging || undefined}
         data-tab={shown || undefined}
+        data-empty={(empty && !pressed) || undefined}
       >
         <span className="nd-effort__bed" aria-hidden />
         <svg ref={tab} className="nd-effort__tab" width={W} height={H} aria-hidden>
@@ -700,7 +797,12 @@ function EffortPopup(
         </svg>
         <span ref={labelClip} className="nd-effort__label-clip" aria-hidden>
           <span ref={label} className="nd-effort__label">
-            <b>{props.version}</b> <Roll text={levels[value]!} index={value} />
+            <b>{props.version}</b>{' '}
+            {/* While the edge is held it names what the hold turns on (or off). */}
+            <Roll
+              text={(naming ? modeWord : empty && modeWords[0]) || levels[value]!}
+              index={naming || empty ? -1 : value}
+            />
           </span>
         </span>
         <div
@@ -712,7 +814,7 @@ function EffortPopup(
           aria-valuemin={0}
           aria-valuemax={last}
           aria-valuenow={value}
-          aria-valuetext={levels[value]}
+          aria-valuetext={empty ? props.modeRow!.name : levels[value]}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={release}
@@ -720,7 +822,7 @@ function EffortPopup(
           onLostPointerCapture={release}
           onKeyDown={onKeyDown}
         >
-          {ticks(value)}
+          {ticks(empty ? undefined : value)}
           <span ref={fill} className="nd-effort__fill" aria-hidden>
             {ticks()}
           </span>
@@ -731,26 +833,22 @@ function EffortPopup(
           </span>
         </div>
       </div>
-      {/* A mode the model offers beside its effort (Ultracode): a pill of its own just left of
+      {/* A mode the model offers beside its effort (Ultracode, Persistent): a pill of its own just left of
           the slider, on the same line (a row under it would fall off a chat box at the window's
-          foot), its name and a switch, the agent's words as the tip; the level stays as chosen. */}
+          foot), its name and a switch, the agent's words as the tip; the level stays as chosen.
+          Holding the slider's left edge flips it too (ModePill). */}
       {props.modeRow && (
-        <button
-          type="button"
-          role="switch"
-          className="nd-effort__mode"
-          aria-checked={props.modeRow.on}
-          title={props.modeRow.description}
-          style={
-            place?.stacked
-              ? { width: MODE_W, right: 0, top: -(H + STACK_GAP) }
-              : { width: MODE_W, right: W + MODE_GAP }
-          }
-          onClick={() => props.modeRow?.set(!props.modeRow.on)}
-        >
-          <span className="nd-effort__mode-name">{props.modeRow.name}</span>
-          <span className="yl-switch" data-on={props.modeRow.on || undefined} aria-hidden />
-        </button>
+        <ModePill
+          mode={props.modeRow}
+          width={MODE_W}
+          gap={MODE_GAP}
+          stacked={!!place?.stacked}
+          above={H + STACK_GAP}
+          sliderWidth={W}
+          hold={modeHold}
+          onFill={onModeFill}
+          onFlip={onModeFlip}
+        />
       )}
     </div>
   )

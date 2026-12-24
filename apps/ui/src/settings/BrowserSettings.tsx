@@ -161,7 +161,7 @@ export function BrowserSettings() {
         <div className="yl-set__card">
           {extensions === null ? (
             <p className="yl-set__loading">
-              <RunningIcon />
+              <RunningIcon kind="chase" />
               Reading them…
             </p>
           ) : extensions.length === 0 ? (
@@ -190,7 +190,7 @@ export function BrowserSettings() {
         <div className="yl-set__card">
           {sites === null ? (
             <p className="yl-set__loading">
-              <RunningIcon />
+              <RunningIcon kind="chase" />
               Reading them…
             </p>
           ) : sites.length === 0 ? (

@@ -2,10 +2,9 @@ import { lazy, Suspense } from 'react'
 import { useBackdropAwake } from './awake'
 import { BackdropEffect } from './BackdropEffect'
 import { GroundCues } from './GroundCues'
-import { onGradient, shownSource, useBackdrop } from './config'
+import { shownSource, useBackdrop } from './config'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
-import { useBehindChats } from '../home/ground'
 import { useThemeWallpaper } from '../themes'
 
 /** The field's code (the engine and its worker) loads only once the backdrop is turned on. */
@@ -15,17 +14,13 @@ const ThemeBackdrop = lazy(() =>
   import('../themes/ThemeBackdrop').then((m) => ({ default: m.ThemeBackdrop })),
 )
 
-/** How fast a theme's wallpaper moves beside Quiet's list. */
-const CALM = 0.4
-
-/** The New chat page's backdrop: the theme's own wallpaper, or the person's setting. `calm`: it is
-    the neighbour of a list that is read, and takes its time. */
-export function HomeBackdrop({ calm = false }: { calm?: boolean }) {
+/** Render the chosen background behind the centered prompt. */
+export function HomeBackdrop() {
   const { used } = useThemeWallpaper()
   if (!used) return <OwnBackdrop />
   return (
     <Suspense fallback={null}>
-      <ThemeBackdrop pace={calm ? CALM : 1} />
+      <ThemeBackdrop />
     </Suspense>
   )
 }
@@ -33,12 +28,11 @@ export function HomeBackdrop({ calm = false }: { calm?: boolean }) {
 /**
  * The backdrop as set in Settings › Appearance: the gradient, the animation,
  * the user's picture, or nothing at all while it is off. The gradient and the picture carry the
- * chosen effect: a layer over them (Grain, Dither) or their own slow Drift. The page's own arcs are
- * drawn by the page (features/home); where there are none, as in the first run, the gradient stands.
+ * chosen effect: a layer over them (Grain, Dither) or their own slow Drift.
  */
 function OwnBackdrop() {
   const cfg = useBackdrop()
-  const gradient = onGradient(cfg.source)
+  const gradient = cfg.source === 'gradient'
   const drift = cfg.source === 'picture' && cfg.effect === 'drift' && cfg.effectAmount > 0
   // The gradient lives unless it is set still or Dither redraws it (awake.ts: never with reduced
   // motion, hidden, unfocused or left alone).
@@ -81,13 +75,21 @@ function OwnBackdrop() {
 /**
  * Behind a chat (Settings › Appearance › Behind chats, off by default): the background of the New
  * chat page, whichever it is, very quiet and still, so a long read stays calm. Only the gradient
- * answers the work cues (a glow while an agent works); it is there for the app's own bands too.
+ * answers the work cues (a glow while an agent works).
  * Nothing is drawn while the switch is off.
  */
 export function ChatBackdrop() {
   const cfg = useBackdrop()
   const picture = usePictureUrl()
-  const kind = useBehindChats()
+  const { used, wallpaper } = useThemeWallpaper()
+  const source = shownSource(cfg)
+  const kind = used
+    ? wallpaper?.kind === 'colour'
+      ? null
+      : 'theme'
+    : source === 'off'
+      ? null
+      : source
   if (!cfg.behindChats || !kind) return null
   const what = {
     theme: () => <ThemeBackdrop still />,

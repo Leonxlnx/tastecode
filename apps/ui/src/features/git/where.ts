@@ -52,6 +52,8 @@ export async function discardCheckout(chat: string): Promise<{ ok: boolean; erro
 export type Repo = {
   path: string
   repo: boolean
+  /** True when git could not be queried for this folder (distinct from a confirmed non-repo). */
+  failed?: boolean
   branch: string | null
   changed: { files: number; added: number; removed: number }
 }
@@ -67,8 +69,22 @@ export function useRepo(path: string | null, fresh: number): Repo | null {
     let live = true
     void Promise.all([readGit(path), readChanges(path)]).then(([git, changes]) => {
       if (!live) return
-      // Neither answered: that isn't a folder without a repository, so the last reading stays.
-      if (changes.git === 'failed' && git.branch === null && git.branches.length === 0) return
+      // Neither answered: keep a prior reading for the same path, else mark git failed so a
+      // pending worktree send does not wait forever or silently fall back to local.
+      if (changes.git === 'failed' && git.branch === null && git.branches.length === 0) {
+        setRead((was) =>
+          was?.path === path
+            ? was
+            : {
+                path,
+                repo: false,
+                failed: true,
+                branch: null,
+                changed: { files: 0, added: 0, removed: 0 },
+              },
+        )
+        return
+      }
       setRead({
         path,
         repo: changes.repo || git.branch !== null || git.branches.length > 0,

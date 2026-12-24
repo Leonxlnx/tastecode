@@ -2,7 +2,15 @@
 import type { Agent } from '@yolren/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { commandsFor, ownCommand } from './chat/commands'
-import { canRun, carryEffort, effortName, modelKey, modelsNamed, parseModelKey } from './models'
+import {
+  canRun,
+  carryEffort,
+  effortName,
+  keepLevelUnder,
+  modelKey,
+  modelsNamed,
+  parseModelKey,
+} from './models'
 import type { Model } from './models'
 
 // models.ts reads the agents store, and that store (through the chat store) starts the
@@ -66,6 +74,20 @@ describe('the picker’s models', () => {
     expect(carryEffort('', four, three)).toBe('medium')
     expect(carryEffort('high', four, scale([]))).toBe('')
     expect(carryEffort('weird', undefined, three)).toBe('medium')
+  })
+
+  it('carries Persistent only to a model that has it, and no level into it', () => {
+    const three = scale(['low', 'medium', 'high'], 'medium')
+    const astra = scale(['low', 'medium', 'high', 'ultra', 'persistent'], 'medium')
+    // The top is the highest level, never the mode after it.
+    expect(carryEffort('high', three, astra)).toBe('ultra')
+    expect(carryEffort('ultra', astra, three)).toBe('high')
+    expect(carryEffort('persistent', astra, astra)).toBe('persistent')
+    // It gives way to the level under it, or to the model's own before there was one.
+    expect(carryEffort('persistent', astra, three)).toBe('medium')
+    keepLevelUnder('low')
+    expect(carryEffort('persistent', astra, three)).toBe('low')
+    expect(carryEffort('persistent', undefined, three)).toBe('low')
   })
 
   it('names levels the box knows and any other readably', () => {

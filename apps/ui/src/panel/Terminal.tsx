@@ -28,6 +28,7 @@ type Session = {
 }
 
 const nameOf = ({ script, n }: Session) => script?.name ?? `${shellName()} ${n}`
+const folderKey = (path: string | null) => (path === null ? '\0' : path)
 
 let made = 0
 const nextMade = () => ++made
@@ -41,23 +42,54 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
   // a restart), that folder is not known: until it is, none is opened.
   const summary = useSummary(chat ?? null)
   const waiting = host.available && !!chat && !summary
+  const key = folderKey(folder.path)
   const [sessions, setSessions] = useState<Session[]>([])
-  const [current, setCurrent] = useState<string | null>(null)
-  const [started, setStarted] = useState(false)
+  const [currentByFolder, setCurrentByFolder] = useState<Record<string, string | null>>({})
+  const [startedFolders, setStartedFolders] = useState<Set<string>>(() => new Set())
   /** The terminal gone to in here since the pane came up: that one takes the typing, also where
       the pane itself came with its chat and leaves it to the message box. */
-  const [goneTo, setGoneTo] = useState<string | null>(null)
-  if (!active && goneTo !== null) setGoneTo(null)
+  const [goneTo, setGoneTo] = useState<{
+    id: string
+    chat: string | null | undefined
+    key: string
+  } | null>(null)
+  if (goneTo !== null && (!active || goneTo.chat !== chat || goneTo.key !== key)) setGoneTo(null)
+  /** If the person moves focus away while the chat's folder is still loading, cancel the delayed
+      request to focus the terminal once its shell opens. */
+  const [focusCanceled, setFocusCanceled] = useState(false)
+  const [focusScope, setFocusScope] = useState({ active, chosen, chat })
+  if (focusScope.active !== active || focusScope.chosen !== chosen || focusScope.chat !== chat) {
+    setFocusScope({ active, chosen, chat })
+    if (focusCanceled) setFocusCanceled(false)
+  }
   const tabs = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
+
+  useEffect(() => {
+    if (!active || !waiting || !chosen || focusCanceled) return
+    const onFocusIn = (e: FocusEvent) => {
+      if (!(e.target instanceof Node) || !body.current?.contains(e.target)) setFocusCanceled(true)
+    }
+    document.addEventListener('focusin', onFocusIn, true)
+    return () => document.removeEventListener('focusin', onFocusIn, true)
+  }, [active, waiting, chosen, focusCanceled])
+
+  const visible = waiting ? [] : sessions.filter((one) => one.cwd === folder.path)
+  const rawCurrent = currentByFolder[key] ?? null
+  const on = visible.find((one) => one.id === rawCurrent) ?? visible.at(-1)
+  const current = on?.id ?? null
+  const hasStarted = startedFolders.has(key)
 
   const glide = () => {
     if (tabs.current) flipFrom.current = snapshot(tabs.current)
   }
 
+  const pick = (id: string | null) => setCurrentByFolder((all) => ({ ...all, [key]: id }))
+
   const turnTo = (id: string) => {
-    setCurrent(id)
-    setGoneTo(id)
+    pick(id)
+    setGoneTo({ id, chat, key })
   }
 
   const start = (script?: ProjectScript) => {
@@ -71,10 +103,11 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
       ...(script ? { script } : {}),
     }
     setSessions((all) => [...all, session])
-    setCurrent(session.id)
+    pick(session.id)
+    setStartedFolders((was) => (was.has(key) ? was : new Set(was).add(key)))
     return session.id
   }
-  const open = (script?: ProjectScript) => setGoneTo(start(script))
+  const open = (script?: ProjectScript) => setGoneTo({ id: start(script), chat, key })
 
   /** A script's own terminal: brought forward while it runs, else it starts there again. */
   const run = (script: ProjectScript) => {
@@ -92,7 +125,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
         return { ...rest, pty: crypto.randomUUID() }
       }),
     )
-    setGoneTo(id)
+    setGoneTo({ id, chat, key })
   }
 
   const ended = (id: string, code: number, mute: boolean, typing: boolean) =>
@@ -108,13 +141,13 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
 
   const close = (id: string) => {
     glide()
-    const at = sessions.findIndex((one) => one.id === id)
-    const rest = sessions.filter((one) => one.id !== id)
-    setSessions(rest)
+    const at = visible.findIndex((one) => one.id === id)
+    const rest = visible.filter((one) => one.id !== id)
+    setSessions((all) => all.filter((one) => one.id !== id))
     if (current !== id) return
     const next = rest[Math.min(at, rest.length - 1)]
     if (next) turnTo(next.id)
-    else setCurrent(null)
+    else pick(null)
   }
 
   // The palette's Run: whichever terminal is in view takes it.
@@ -122,9 +155,9 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
   useEffect(() => {
     if (!active || waiting) return
     const script = takeAsked(folder.path)
-    if (!started) setStarted(true)
+    if (!hasStarted) setStartedFolders((was) => (was.has(key) ? was : new Set(was).add(key)))
     if (script) run(script)
-    else if (!started) start()
+    else if (!hasStarted && visible.length === 0) start()
   })
 
   useLayoutEffect(() => {
@@ -132,15 +165,14 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
     flipFrom.current = null
   })
 
-  const on = sessions.find((one) => one.id === current)
-
   const scripts = useScripts(waiting ? null : folder.path, active)
   const running = (script: ProjectScript) =>
     sessions.some(
       (one) =>
         one.script?.run === script.run && one.cwd === folder.path && one.exited === undefined,
     )
-  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
+  const [menu, setMenu] = useState<{ fromKeys: boolean; key: string } | null>(null)
+  if (menu !== null && menu.key !== key) setMenu(null)
   const runButton = useRef<HTMLButtonElement>(null)
 
   return (
@@ -164,7 +196,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
             ref={runButton}
             label="Run a script"
             menu={menu !== null}
-            onClick={(e) => setMenu(menu ? null : { fromKeys: e.detail === 0 })}
+            onClick={(e) => setMenu(menu ? null : { fromKeys: e.detail === 0, key })}
           >
             <PlayIcon />
           </Tool>
@@ -200,9 +232,9 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
           if (returnFocus) runButton.current?.focus({ preventScroll: true })
         }}
       />
-      {(sessions.length > 1 || on?.script) && (
+      {(visible.length > 1 || on?.script) && (
         <div className="yl-terms" ref={tabs} role="tablist" aria-label="Terminals">
-          {sessions.map((session) => (
+          {visible.map((session) => (
             <div
               key={session.id}
               className="yl-term-tab"
@@ -229,8 +261,8 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
           ))}
         </div>
       )}
-      <div className="yl-pane__body yl-terms__body">
-        {sessions.length === 0 && started && (
+      <div ref={body} className="yl-pane__body yl-terms__body">
+        {!waiting && visible.length === 0 && hasStarted && (
           <Empty
             title="No terminal open"
             detail="Shells open in the project's folder."
@@ -250,7 +282,7 @@ export function TerminalPane({ active, chat, chosen = true }: PaneProps) {
               {...(session.cwd ? { cwd: session.cwd } : {})}
               {...(session.script ? { run: session.script.run } : {})}
               active={active && session.id === current}
-              takesFocus={chosen || goneTo === session.id}
+              takesFocus={(chosen && !focusCanceled) || goneTo?.id === session.id}
               tookOver={session.tookOver}
               onExit={(code, mute, typing) => ended(session.id, code, mute, typing)}
             />

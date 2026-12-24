@@ -9,7 +9,11 @@
 import type { Agent, AgentAccount, AgentLimit, AgentStanding } from '@yolren/contracts'
 import type { ResultOf } from '../core/dev'
 
-export type ProviderLimit = ResultOf<'usage.summary'>['limits'][number]
+export type ProviderLimit = ResultOf<'usage.summary'>['limits'][number] & {
+  /** Declared by the provider adapter: true for shared plan windows that hold/spend the
+      whole account, false for model-scoped or overage windows. */
+  overall?: boolean | undefined
+}
 export type LimitSource = NonNullable<ResultOf<'usage.summary'>['limitSource']>
 
 const DAY = 24 * 60
@@ -24,22 +28,65 @@ function lengthOf(limit: ProviderLimit): 'session' | 'week' | 'other' {
   return 'other'
 }
 
-/** The rows with a bar, in the order reported. The first window of each length is the one
-    every model shares; another of the same length is a model's own. A row without a percent
-    (a credit balance) has no place in `AgentLimit` and is left out. */
+/** Bucket prefix of a bucketed limit id (`<bucket>:<slot>`), excluding `model:<slug>`. */
+function bucketOf(id: string | undefined): string | undefined {
+  if (!id || id.startsWith('model:')) return undefined
+  const colon = id.indexOf(':')
+  return colon > 0 ? id.slice(0, colon) : undefined
+}
+
+/** First bucket prefix reported among bar rows (adapters sort the main plan bucket first). */
+function primaryBucketOf(rows: readonly ProviderLimit[]): string | undefined {
+  for (const row of rows) {
+    if (row.valueLabel !== undefined) continue
+    const bucket = bucketOf(row.id)
+    if (bucket !== undefined) return bucket
+  }
+  return undefined
+}
+
+/**
+ * Classifies whether a bar row is a shared account-wide plan window.
+ * Prefers the adapter's explicit `overall` flag; falls back to structural cues for older servers
+ * (non-primary `<bucket>:<slot>` buckets, `model:*`, `extra_usage`, and repeat windows of the
+ * same length).
+ */
+function rowKind(
+  row: ProviderLimit,
+  primaryBucket: string | undefined,
+  seen: Set<string>,
+): AgentLimit['kind'] {
+  const length = lengthOf(row)
+  if (row.overall === false) return 'model'
+  if (row.overall === true) {
+    seen.add(length)
+    return length
+  }
+  if (row.id === 'extra_usage' || row.id?.startsWith('model:')) return 'model'
+  const bucket = bucketOf(row.id)
+  if (primaryBucket !== undefined && bucket !== undefined && bucket !== primaryBucket)
+    return 'model'
+  const kind: AgentLimit['kind'] =
+    length === 'other' ? 'other' : seen.has(length) ? 'model' : length
+  seen.add(length)
+  return kind
+}
+
+/** The rows with a bar, in the order reported. Shared plan windows are identified by the
+    adapter's explicit `overall` flag when present, else by primary bucket and window length.
+    A row without a percent (a credit balance) has no place in `AgentLimit` and is left out. */
 export function limitsOf(rows: readonly ProviderLimit[]): AgentLimit[] {
   const seen = new Set<string>()
+  const primaryBucket = primaryBucketOf(rows)
   const out: AgentLimit[] = []
   rows.forEach((row, index) => {
     if (row.valueLabel !== undefined) return
-    const length = lengthOf(row)
-    const kind: AgentLimit['kind'] =
-      length === 'other' ? 'other' : seen.has(length) ? 'model' : length
-    seen.add(length)
+    const kind = rowKind(row, primaryBucket, seen)
     out.push({
       id: row.id ?? `${row.label}:${index}`,
       label: row.label,
-      percent: Math.round(row.usedPercent),
+      // The display value also drives account standing. Only an exhausted window can show 100.
+      percent: row.usedPercent < FULL ? Math.min(FULL - 1, Math.round(row.usedPercent)) : FULL,
       ...(row.resetsAt !== undefined ? { resetsAt: row.resetsAt } : {}),
       kind,
     })
@@ -47,30 +94,39 @@ export function limitsOf(rows: readonly ProviderLimit[]): AgentLimit[] {
   return out
 }
 
-/** A limit as it stands now: a window whose reset has passed has started over. */
-/**
- * Whether a limit window is full with its reset still ahead, read as the server reads it before
- * it opens an engine's own limit-reset dialog (apps/server limit-reset.ts `limitWindowFull`):
- * the raw share, never the rounded one, so 99.6 % is not full.
- */
-export function windowFull(rows: readonly ProviderLimit[], now: number): boolean {
-  return rows.some(
-    (row) =>
-      row.action === undefined &&
-      row.usedPercent >= 100 &&
-      (row.resetsAt === undefined || row.resetsAt > now),
-  )
+/** Whether a limit window's reset time has already passed, making its stored percent stale. */
+export function isElapsed(limit: Pick<AgentLimit, 'resetsAt'>, now: number): boolean {
+  return limit.resetsAt !== undefined && limit.resetsAt <= now
 }
 
-export function live(limit: AgentLimit, now: number): AgentLimit {
-  if (!limit.resetsAt || limit.resetsAt > now) return limit
-  const { resetsAt: _passed, ...rest } = limit
-  return { ...rest, percent: 0 }
+/**
+ * Whether a shared plan limit window is full with its reset still ahead, read as the server
+ * reads it before it opens an engine's own limit-reset dialog (apps/server limit-reset.ts
+ * `limitWindowFull`): the raw share, never the rounded one, so 99.6 % is not full, and
+ * model-scoped or overage windows never trigger an account-wide reset.
+ */
+export function windowFull(rows: readonly ProviderLimit[], now: number): boolean {
+  const seen = new Set<string>()
+  const primaryBucket = primaryBucketOf(rows)
+  return rows.some((row) => {
+    if (row.action !== undefined || row.valueLabel !== undefined) return false
+    const kind = rowKind(row, primaryBucket, seen)
+    if (kind === 'model') return false
+    return row.usedPercent >= 100 && (row.resetsAt === undefined || row.resetsAt > now)
+  })
+}
+
+/** A limit as it stands now: preserves an elapsed reset timestamp so views treat it as stale
+    and trigger a fresh read instead of fabricating 0%. */
+export function live(limit: AgentLimit, _now: number): AgentLimit {
+  return limit
 }
 
 export type Standing = { standing: AgentStanding; until?: number }
 
-/** Where an account stands now (the designer's `standingOf`). */
+/** Where an account stands now (the designer's `standingOf`). Elapsed windows no longer hold
+    the account, nor do they fabricate a ready 0% reading: when no current shared window remains,
+    standing is `unknown` until a fresh read confirms it. */
 export function standingOf(
   account: { signedIn: boolean | null; metered?: boolean; limits: readonly AgentLimit[] },
   now: number,
@@ -78,7 +134,7 @@ export function standingOf(
   if (account.signedIn === false) return { standing: 'off' }
   if (account.signedIn === null) return { standing: 'unknown' }
   if (account.metered) return { standing: 'ready' }
-  const shared = account.limits.filter((limit) => limit.kind !== 'model').map((l) => live(l, now))
+  const shared = account.limits.filter((limit) => limit.kind !== 'model' && !isElapsed(limit, now))
   if (shared.length === 0) return { standing: 'unknown' }
   const full = shared.filter((limit) => limit.percent >= FULL)
   if (full.length === 0) return { standing: 'ready' }
@@ -90,18 +146,19 @@ export function standingOf(
   }
 }
 
-/** Whether a signed-in account on a plan shows no limits although its agent reports them:
-    not read yet (a provider that reads them only for a view that shows them), so a view that
-    shows them asks for them. */
-export const accountUnread = (agent: Agent, account: AgentAccount): boolean =>
-  agent.can?.limits !== false &&
-  account.signedIn === true &&
-  !account.metered &&
-  account.limits.length === 0
+/** Whether a signed-in account on a plan can have its limits read by a visible view. */
+export const accountCanReadLimits = (agent: Agent, account: AgentAccount): boolean =>
+  agent.can?.limits !== false && account.signedIn === true && !account.metered
 
-/** Whether any account's limits are still to be read (`accountUnread`). */
-export const limitsUnread = (agents: readonly Agent[]): boolean =>
-  agents.some((agent) => agent.accounts.some((account) => accountUnread(agent, account)))
+/** Whether a signed-in account on a plan shows no current limits (never read yet, or has an
+    elapsed window whose reset has passed), so a view that shows them asks for a read. */
+export const accountUnread = (agent: Agent, account: AgentAccount, now = Date.now()): boolean =>
+  accountCanReadLimits(agent, account) &&
+  (account.limits.length === 0 || account.limits.some((limit) => isElapsed(limit, now)))
+
+/** Whether any account's limits are still to be read or have elapsed (`accountUnread`). */
+export const limitsUnread = (agents: readonly Agent[], now = Date.now()): boolean =>
+  agents.some((agent) => agent.accounts.some((account) => accountUnread(agent, account, now)))
 
 /** The rows a limit source holds: none when it reports none or could not be read. */
 export function rowsOf(source: LimitSource | undefined): readonly ProviderLimit[] {

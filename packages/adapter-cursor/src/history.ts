@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -18,7 +19,7 @@ import type {
  * SDK writes them). Read from cursor-agent's stores of 2026-05 to 2026-11.
  */
 type Row = Record<string, unknown>
-type Message = { role: string; content: unknown }
+type Message = { id?: string; role: string; content: unknown }
 
 /**
  * How long a chat may go without writing before its unfinished turn counts as
@@ -83,13 +84,18 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
     async read(session) {
       const directory = session.locator
       if (!directory || !inside(root, directory)) return []
+      const exists = await stat(path.join(directory, 'store.db'))
+        .then((entry) => entry.isFile())
+        .catch(() => false)
+      if (!exists) return []
       try {
         return cursorHistoryEvents(
           session,
           withStore(directory, (db) => messages(db)),
         )
-      } catch {
-        return []
+      } catch (error) {
+        if (isIncompleteHistoryError(error)) throw error
+        throw incompleteHistoryError(error)
       }
     },
     async live(now: number = Date.now()) {
@@ -128,18 +134,25 @@ export function createCursorHistorySource(options: { root?: string } = {}): Curs
 /**
  * Which reading of a store a revision stands for. A new value makes the server list and
  * read every saved chat once more, so what an older reader got wrong is replaced: 2 took
- * TasteCode's instructions off first prompts and dated them at the chat's start, and 3 took
- * the list of attached files off prompts, without which Cursor turns showed twice.
+ * TasteCode's instructions off first prompts and dated them at the chat's start, 3 took
+ * the list of attached files off prompts, without which Cursor turns showed twice, and 4
+ * reads compacted summary archives, ignores empty WAL files, and keys turns by blob hash.
  */
-const READER = 3
+const READER = 4
 
-/** The store's size and time, with its write-ahead log's, which Cursor writes first. */
+/**
+ * The store's size and time, with its write-ahead log's, which Cursor writes first.
+ * Opening a closed WAL store read-only makes SQLite leave behind a 0-byte `-wal` file
+ * with the current time; ignore a 0-byte `-wal` so reading a chat never looks like a
+ * write by Cursor.
+ */
 async function revision(directory: string): Promise<{ key: string; mtimeMs: number } | undefined> {
-  const [db, wal] = await Promise.all([
+  const [db, walStat] = await Promise.all([
     stat(path.join(directory, 'store.db')).catch(() => undefined),
     stat(path.join(directory, 'store.db-wal')).catch(() => undefined),
   ])
   if (!db?.isFile()) return undefined
+  const wal = walStat?.isFile() && walStat.size > 0 ? walStat : undefined
   return {
     key: `r${READER}:${db.size}:${db.mtimeMs}:${wal?.size ?? 0}:${wal?.mtimeMs ?? 0}`,
     mtimeMs: Math.max(db.mtimeMs, wal?.mtimeMs ?? 0),
@@ -198,7 +211,13 @@ function chatMeta(db: DatabaseSync): Row {
   }
 }
 
-/** The chat's messages in order, from its root blob. */
+/**
+ * The chat's messages in chronological order, from its root blob: compacted
+ * `summary_archives` (field 13, or legacy field 11 `summary_archive`) first,
+ * then `root_prompt_messages_json` (field 1). Throws INCOMPLETE_PROVIDER_HISTORY
+ * if any referenced root, archive, or message blob is missing so callers keep
+ * the previous import instead of dropping history on a mid-write read.
+ */
 function messages(db: DatabaseSync, meta: Row = chatMeta(db)): Message[] {
   const rootId = text(meta['latestRootBlobId'])
   if (!rootId) return []
@@ -208,21 +227,61 @@ function messages(db: DatabaseSync, meta: Row = chatMeta(db)): Message[] {
     return row?.['data'] instanceof Uint8Array ? row['data'] : undefined
   }
   const root = read(rootId)
-  if (!root) return []
+  if (!root) throw incompleteHistoryError()
+  const rootFields = protobufFields(root)
+  const blobIds: string[] = []
+  const multiArchives = rootFields.filter(
+    (field) => field.number === 13 && field.bytes?.length === 32,
+  )
+  const archiveFields =
+    multiArchives.length > 0
+      ? multiArchives
+      : rootFields.filter((field) => field.number === 11 && field.bytes?.length === 32)
+  for (const field of archiveFields) {
+    const archive = read(Buffer.from(field.bytes!).toString('hex'))
+    if (!archive) throw incompleteHistoryError()
+    for (const archivedField of protobufFields(archive)) {
+      if (archivedField.number === 1 && archivedField.bytes?.length === 32) {
+        blobIds.push(Buffer.from(archivedField.bytes).toString('hex'))
+      }
+    }
+  }
+  for (const field of rootFields) {
+    if (field.number === 1 && field.bytes?.length === 32) {
+      blobIds.push(Buffer.from(field.bytes).toString('hex'))
+    }
+  }
   const result: Message[] = []
-  for (const field of protobufFields(root)) {
-    if (field.number !== 1 || !field.bytes || field.bytes.length !== 32) continue
-    const data = read(Buffer.from(field.bytes).toString('hex'))
-    if (!data) continue
+  for (const id of blobIds) {
+    const data = read(id)
+    if (!data) throw incompleteHistoryError()
     try {
       const message = record(JSON.parse(Buffer.from(data).toString('utf8')))
-      if (typeof message['role'] === 'string')
-        result.push({ role: message['role'], content: message['content'] })
+      if (typeof message['role'] === 'string' && !isSummaryMessage(message)) {
+        result.push({ id, role: message['role'], content: message['content'] })
+      }
     } catch {
       /* A blob that is no JSON message is skipped. */
     }
   }
   return result
+}
+
+function isSummaryMessage(message: Row): boolean {
+  const providerOptions = record(message['providerOptions'])
+  const cursor = record(providerOptions['cursor'])
+  return cursor['isSummary'] === true
+}
+
+function incompleteHistoryError(cause?: unknown): Error {
+  return Object.assign(
+    new Error('Saved Cursor chat is incomplete', cause === undefined ? undefined : { cause }),
+    { code: 'INCOMPLETE_PROVIDER_HISTORY' },
+  )
+}
+
+function isIncompleteHistoryError(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'INCOMPLETE_PROVIDER_HISTORY'
 }
 
 type Field = { number: number; bytes?: Uint8Array; value?: number }
@@ -250,6 +309,7 @@ export function protobufFields(data: Uint8Array): Field[] {
       if (wire === 0) fields.push({ number, value: varint() })
       else if (wire === 2) {
         const length = varint()
+        if (at + length > data.length) throw new Error('truncated')
         fields.push({ number, bytes: data.subarray(at, at + length) })
         at += length
       } else if (wire === 1) at += 8
@@ -268,7 +328,9 @@ type Prompt = { words: string; files: string[] }
 function prompt(message: Message): Prompt | undefined {
   const words = contentText(message.content)
   const match = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/.exec(words)
-  const asked = withoutFiles(withoutInstructions(match?.[1]?.trim() ?? ''))
+  const asked = withoutFiles(
+    withoutInterruptedPriorMessages(withoutInstructions(match?.[1]?.trim() ?? '')),
+  )
   return asked.words || asked.files.length ? asked : undefined
 }
 
@@ -294,6 +356,8 @@ function lastSegment(file: string): string {
 
 const INSTRUCTIONS_OPEN = '<system-instructions>\n'
 const INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
+const INTERRUPTED_PRIOR_OPEN = '<interrupted-prior-messages>\n'
+const INTERRUPTED_PRIOR_CLOSE = '\n</interrupted-prior-messages>\n\n'
 
 /**
  * The prompt without the instructions block the adapter puts in front of a chat's first
@@ -305,6 +369,17 @@ function withoutInstructions(words: string): string {
   if (!words.startsWith(INSTRUCTIONS_OPEN)) return words
   const end = words.indexOf(INSTRUCTIONS_CLOSE, INSTRUCTIONS_OPEN.length)
   return end === -1 ? words : words.slice(end + INSTRUCTIONS_CLOSE.length).trim()
+}
+
+/**
+ * The prompt without the pre-init interrupted-messages context block the adapter puts
+ * in front of a follow-up prompt when an earlier turn stopped before Cursor established
+ * a session id.
+ */
+function withoutInterruptedPriorMessages(words: string): string {
+  if (!words.startsWith(INTERRUPTED_PRIOR_OPEN)) return words
+  const end = words.indexOf(INTERRUPTED_PRIOR_CLOSE, INTERRUPTED_PRIOR_OPEN.length)
+  return end === -1 ? words : words.slice(end + INTERRUPTED_PRIOR_CLOSE.length).trim()
 }
 
 /** The folder Cursor tells the model it works in, in the context it sends first. */
@@ -337,12 +412,27 @@ export function cursorHistoryEvents(
   const at = (index: number) =>
     session.createdAt +
     Math.round(((session.updatedAt - session.createdAt) * index) / Math.max(chat.length, 1))
+  // Derive turn/item ids from each message's blob hash plus its occurrence count
+  // so compaction (which moves older messages to summary_archives and inserts a
+  // summary in root_prompt_messages_json) never renumbers surviving turns, while
+  // identical repeated prompts still keep distinct ids.
+  const seen = new Map<string, number>()
+  const nextId = (message: Message): string => {
+    const hash =
+      message.id ??
+      createHash('sha256')
+        .update(JSON.stringify({ role: message.role, content: message.content }))
+        .digest('hex')
+    const count = (seen.get(hash) ?? 0) + 1
+    seen.set(hash, count)
+    return count === 1 ? `${session.id}:${hash}` : `${session.id}:${hash}:${count}`
+  }
   chat.forEach((message, index) => {
-    const id = `${session.id}:${index}`
     const time = message.role === 'user' && turns.length === 0 ? session.createdAt : at(index)
     if (message.role === 'user') {
       const asked = prompt(message)
       if (!asked) return
+      const id = nextId(message)
       const item = chatMessage(id, id, 'user', asked.words, time)
       turns.push({
         id,
@@ -355,6 +445,7 @@ export function cursorHistoryEvents(
     const turn = turns.at(-1)
     if (!turn) return
     if (message.role === 'assistant') {
+      const id = nextId(message)
       parts(message).forEach((part, partIndex) => {
         const partId = `${id}-${partIndex}`
         if (part['type'] === 'text' && text(part['text'])) {

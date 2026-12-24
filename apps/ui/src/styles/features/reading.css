@@ -7,3 +7,17 @@
   corner-shape: squircle;
   background: var(--nd-main-bg);
 }
+
+:root[data-read='small'] :is(.yl-thread__col, .f-reading) {
+  --yl-read: 13px;
+  --yl-read-line: 20px;
+  --yl-read-code: 12px;
+  --yl-read-code-line: 19px;
+}
+
+:root[data-read='large'] :is(.yl-thread__col, .f-reading) {
+  --yl-read: 16px;
+  --yl-read-line: 26px;
+  --yl-read-code: 14.5px;
+  --yl-read-code-line: 22px;
+}

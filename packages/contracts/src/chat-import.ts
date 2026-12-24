@@ -17,6 +17,16 @@ export const ChatImportSourceSchema = z.object({
   provider: ProviderIdSchema.optional(),
   /** `scanning` until its first listing is done. A failed source hides no other source. */
   state: z.enum(['ready', 'scanning', 'failed']),
+  /** A whole workspace can include empty projects and chats outside the regular picker. */
+  workspace: z
+    .object({
+      projects: z.number().int().nonnegative(),
+      chats: z.number().int().nonnegative(),
+      pinned: z.number().int().nonnegative(),
+      archived: z.number().int().nonnegative(),
+      unavailable: z.number().int().nonnegative(),
+    })
+    .optional(),
 })
 export type ChatImportSource = z.infer<typeof ChatImportSourceSchema>
 
@@ -44,6 +54,7 @@ export const ChatImportChatSchema = z.object({
   continuation: ChatImportContinuationSchema,
   /** Already a chat in TasteCode, by this import or any other way. */
   imported: z.boolean(),
+  pinned: z.boolean().optional(),
   archived: z.boolean().optional(),
 })
 export type ChatImportChat = z.infer<typeof ChatImportChatSchema>
@@ -66,6 +77,12 @@ export const ChatImportJobSchema = z.object({
   done: z.number(),
   total: z.number(),
   imported: z.number(),
+  /** Source of an explicit full workspace import. */
+  workspace: z.string().optional(),
+  /** Chats matched to an existing local thread. */
+  matched: z.number().optional(),
+  /** Provider chats taken off the list because an imported chat holds all of them. */
+  duplicates: z.number().optional(),
   failed: z.number(),
   /** Folders that became projects. */
   projects: z.array(z.string()),

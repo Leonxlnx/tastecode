@@ -93,10 +93,9 @@
   overflow: hidden;
   border: 1px solid var(--nd-line);
   border-radius: 8px;
-  background: var(--th-terminal, transparent);
 }
 
-/* On the box's own colour, as the workspace terminal sits on its panel's. */
+/* On the card's own colour, as the workspace terminal sits on its panel's. */
 .f-agentset-signin__screen .xterm-viewport {
   background: transparent !important;
 }

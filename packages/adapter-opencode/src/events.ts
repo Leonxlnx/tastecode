@@ -18,7 +18,18 @@ export const OpenCodeV2EventSchema = z.object({
 export type OpenCodeV2Event = z.infer<typeof OpenCodeV2EventSchema>
 
 export type OpenCodeLegacyLifecycleEvent =
-  | { type: 'session.status'; properties: { sessionID: string; status: { type: string } } }
+  | {
+      type: 'session.status'
+      properties: {
+        sessionID: string
+        status: {
+          type: string
+          attempt?: number | undefined
+          message?: string | undefined
+          next?: number | undefined
+        }
+      }
+    }
   | { type: 'session.idle'; properties: { sessionID: string } }
 
 /**
@@ -59,6 +70,8 @@ export class OpenCodeEventMapper {
   readonly #messageModels = new Map<string, string>()
   /** Answers whose usage is already reported. */
   readonly #usageReported = new Set<string>()
+  /** An open retry notice while OpenCode waits out a rate limit or transient failure. */
+  #retryNotice: Item | undefined
 
   constructor(turnId: string, model?: string) {
     this.#turnId = turnId
@@ -67,12 +80,26 @@ export class OpenCodeEventMapper {
 
   translate(event: OpenCodeWireEvent): DomainEvent[] {
     if ('data' in event) return this.#v2(event)
-    if (event.type === 'session.status' || event.type === 'session.idle') return []
+    if (event.type === 'session.idle') return []
+    if (event.type === 'session.status') {
+      if (event.properties.status.type === 'retry') {
+        return this.#onRetry(
+          number(event.properties.status.attempt),
+          string(event.properties.status.message),
+          number(event.properties.status.next),
+        )
+      }
+      return []
+    }
     if (event.type === 'permission.asked' || event.type.startsWith('question.')) return []
-    if (event.type === 'message.part.delta') return this.#partDelta(event.properties)
+    if (event.type === 'message.part.delta') {
+      const events = this.#partDelta(event.properties)
+      return events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
+    }
     if (event.type === 'message.part.updated') {
       if (this.#userMessages.has(event.properties.part.messageID)) return []
-      return this.#part(event.properties.part, event.properties.delta)
+      const events = this.#part(event.properties.part, event.properties.delta)
+      return events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
     }
     if (event.type === 'message.updated') {
       const info = event.properties.info
@@ -112,21 +139,38 @@ export class OpenCodeEventMapper {
 
   #v2(event: OpenCodeV2Event): DomainEvent[] {
     const data = event.data
-    if (event.type === 'session.text.started') return this.#v2Stream(data, 'message', 'started')
-    if (event.type === 'session.text.delta') return this.#v2Stream(data, 'message', 'delta')
-    if (event.type === 'session.text.ended') return this.#v2Stream(data, 'message', 'ended')
+    if (event.type === 'session.retry.scheduled') {
+      const reason =
+        string(data.message) || string(data.reason) || string(record(data.error).message)
+      const attempt = number(data.attempt)
+      const nextMs =
+        number(data.next) ||
+        number(data.retryAt) ||
+        (number(data.delayMs) > 0 ? Date.now() + number(data.delayMs) : 0)
+      return this.#onRetry(attempt, reason, nextMs)
+    }
+    const resumed = (events: DomainEvent[]) =>
+      events.length ? [...this.#clearRetryNotice('completed'), ...events] : []
+    if (event.type === 'session.text.started')
+      return resumed(this.#v2Stream(data, 'message', 'started'))
+    if (event.type === 'session.text.delta')
+      return resumed(this.#v2Stream(data, 'message', 'delta'))
+    if (event.type === 'session.text.ended')
+      return resumed(this.#v2Stream(data, 'message', 'ended'))
     if (event.type === 'session.reasoning.started')
-      return this.#v2Stream(data, 'reasoning', 'started')
-    if (event.type === 'session.reasoning.delta') return this.#v2Stream(data, 'reasoning', 'delta')
-    if (event.type === 'session.reasoning.ended') return this.#v2Stream(data, 'reasoning', 'ended')
+      return resumed(this.#v2Stream(data, 'reasoning', 'started'))
+    if (event.type === 'session.reasoning.delta')
+      return resumed(this.#v2Stream(data, 'reasoning', 'delta'))
+    if (event.type === 'session.reasoning.ended')
+      return resumed(this.#v2Stream(data, 'reasoning', 'ended'))
     if (event.type === 'session.tool.input.started') {
       const id = string(data.id)
       if (id) this.#v2Tools.set(id, { name: string(data.name) || 'tool' })
       return []
     }
-    if (event.type === 'session.tool.called') return this.#v2Tool(data, 'started')
-    if (event.type === 'session.tool.success') return this.#v2Tool(data, 'completed')
-    if (event.type === 'session.tool.failed') return this.#v2Tool(data, 'failed')
+    if (event.type === 'session.tool.called') return resumed(this.#v2Tool(data, 'started'))
+    if (event.type === 'session.tool.success') return resumed(this.#v2Tool(data, 'completed'))
+    if (event.type === 'session.tool.failed') return resumed(this.#v2Tool(data, 'failed'))
     // v2 emits both `session.step.ended` and a cumulative
     // `session.usage.updated` for the same step. The latter is the stable
     // value; mapping both would publish every usage update twice. It carries
@@ -237,15 +281,43 @@ export class OpenCodeEventMapper {
     return events
   }
 
-  finish(status: 'completed' | 'failed' = 'completed'): DomainEvent[] {
-    const events = [...this.#open.values()]
-      .filter((item) => !this.#completed.has(item.id))
-      .map((item) => ({
-        type: 'item.completed' as const,
-        item: { ...item, status, text: this.#text.get(item.id) ?? item.text },
-      }))
-    for (const event of events) this.#completed.add(event.item.id)
+  finish(
+    status: 'completed' | 'failed' = 'completed',
+    retryStatus: 'completed' | 'failed' = status,
+  ): DomainEvent[] {
+    const events: DomainEvent[] = [
+      ...this.#clearRetryNotice(retryStatus),
+      ...[...this.#open.values()]
+        .filter((item) => !this.#completed.has(item.id))
+        .map((item) => ({
+          type: 'item.completed' as const,
+          item: { ...item, status, text: this.#text.get(item.id) ?? item.text },
+        })),
+    ]
+    for (const event of events) {
+      if (event.type === 'item.completed') this.#completed.add(event.item.id)
+    }
     return events
+  }
+
+  #onRetry(attempt: number, reason: string, nextMs: number): DomainEvent[] {
+    const item: Item = {
+      id: this.#retryNotice?.id ?? `${this.#turnId}-retry`,
+      turnId: this.#turnId,
+      type: 'notice',
+      status: 'started',
+      text: formatRetryNotice(reason, attempt, nextMs),
+      createdAt: this.#retryNotice?.createdAt ?? Date.now(),
+    }
+    this.#retryNotice = item
+    return [{ type: 'item.started', item }]
+  }
+
+  #clearRetryNotice(status: 'completed' | 'failed'): DomainEvent[] {
+    const notice = this.#retryNotice
+    if (!notice) return []
+    this.#retryNotice = undefined
+    return [{ type: 'item.completed', item: { ...notice, status } }]
   }
 
   /** A delta of a text or reasoning part the stream has already opened. */
@@ -444,6 +516,31 @@ function commandResult(
 export function exitCode(metadata: unknown): Pick<Item, 'exitCode'> {
   const code = z.number().int().safeParse(record(metadata).exit)
   return code.success ? { exitCode: code.data } : {}
+}
+
+/** Human-readable retry notice with reason, wait time, and attempt number. */
+export function formatRetryNotice(
+  reason: string,
+  attempt: number,
+  nextMs: number,
+  now = Date.now(),
+): string {
+  const headline = reason.trim() || 'OpenCode is retrying the request'
+  const waitMs = nextMs > now ? nextMs - now : 0
+  const wait = waitMs > 0 ? ` in ${formatWait(waitMs)}` : ''
+  const tries = attempt > 0 ? ` (attempt ${Math.floor(attempt)})` : ''
+  return `${headline} — retrying${wait}${tries}`
+}
+
+function formatWait(ms: number): string {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000))
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (totalMinutes < 60) return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`
 }
 
 function stateTitle(state: ToolPart['state']): string {

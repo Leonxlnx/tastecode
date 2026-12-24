@@ -8,12 +8,13 @@ describe('browserAddress', () => {
     expect(browserAddress('https://192.168.0.10/')).toEqual({ url: 'https://192.168.0.10/' })
   })
 
-  it('keeps local development addresses on HTTP', () => {
-    expect(browserAddress('localhost:4311').url).toBe('http://127.0.0.1:4311/')
-    expect(browserAddress('http://[::1]:4311').url).toBe('http://127.0.0.1:4311/')
-    expect(browserAddress('[::1]:4311').url).toBe('http://127.0.0.1:4311/')
+  it('keeps local development addresses on HTTP without rewriting localhost or [::1]', () => {
+    expect(browserAddress('localhost:4311').url).toBe('http://localhost:4311/')
+    expect(browserAddress('http://localhost:5173/app').url).toBe('http://localhost:5173/app')
+    expect(browserAddress('http://[::1]:4311').url).toBe('http://[::1]:4311/')
+    expect(browserAddress('[::1]:4311').url).toBe('http://[::1]:4311/')
     expect(browserAddress('127.0.0.1:5183/preview').url).toBe('http://127.0.0.1:5183/preview')
-    expect(browserAddress('localhost:3000?x').url).toBe('http://127.0.0.1:3000/?x')
+    expect(browserAddress('localhost:3000?x').url).toBe('http://localhost:3000/?x')
     expect(browserAddress('127.0.0.1:3000#frag').url).toBe('http://127.0.0.1:3000/#frag')
   })
 

@@ -91,6 +91,13 @@ const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).tri
 /** Said when /model or /effort names something before any agent has said what it has. */
 export const AGENTS_LOADING = 'The agents are still loading. Try again in a moment.'
 
+/** Said when a model- or effort-dependent command runs before the chat's setup has loaded. */
+export const CHAT_LOADING = 'This chat is still loading. Try again in a moment.'
+
+/** Said when /parallel is sent with attached files or pictures it cannot forward. */
+export const PARALLEL_NO_FILES =
+  '/parallel can’t take attached files or pictures. Remove them, or mention project files with @.'
+
 /** Said when /model names none of the models of `agent` (the one in use: another may have it),
     or words that several have. */
 export const modelNote = (agent: string, typed: string, several: boolean) =>

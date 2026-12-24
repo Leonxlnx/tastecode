@@ -3,48 +3,87 @@
  * window: the server never had them, so after a restart nothing else knows them. Each comes
  * back in the list marked failed, with why above its box; the words that were not sent are kept
  * as the chat box's draft (features/answers/drafts.ts), so they are back in its box, and sending
- * again starts it anew. A chat goes from here once it starts, or is deleted.
+ * again starts it anew. Its start options (`where`, `from`, `account`) stay with it so a retry
+ * after a restart still isolates into a worktree, carries on the earlier chat, or uses the
+ * chosen account. A chat goes from here once it starts, or is deleted.
  *
- * Kept under `tastecode.ui.failedStarts` as `[{ summary, setup, why }]`, the newest last.
+ * Kept under `tastecode.ui.failedStarts` as `[{ summary, setup, why, where?, from?, account? }]`,
+ * the newest last.
  */
-import type { ChatSetup, ChatSummary } from '@yolren/contracts'
+import type { ChatSetup, ChatSummary, ChatWhere } from '@yolren/contracts'
 import type { Kept } from '../core/types'
+import { isRecord, isString } from '../lib/fast-validation'
 
 const KEY = 'tastecode.ui.failedStarts'
 /** The most kept: the newest stay. */
 const MOST = 50
 
-export type FailedStart = {
+/** The outbox and failed chat starts keep the same options for a retry. */
+export type SavedStart = {
   /** Its row as the list showed it, `state: 'failed'`. */
   summary: ChatSummary
+  /** Where it was meant to start (a private checkout, and its base branch). */
+  where?: ChatWhere
+  /** The earlier chat it was meant to carry on (`chat.send`'s `from`). */
+  from?: string
+  /** The account it was meant to start as (`chat.send`'s `account`). */
+  account?: string
+}
+
+export type FailedStart = SavedStart & {
   /** The setup it was sent with, for the chat's own info until it is sent again. */
   setup: ChatSetup
   /** Why it was not started, said above its box. */
   why: string
 }
 
-function isFailedStart(value: unknown): value is FailedStart {
-  if (!value || typeof value !== 'object') return false
-  const { summary, setup, why } = value as Partial<Record<keyof FailedStart, unknown>>
-  if (!summary || typeof summary !== 'object' || !setup || typeof setup !== 'object') return false
-  const row = summary as Partial<ChatSummary>
-  return (
-    typeof why === 'string' &&
-    typeof row.id === 'string' &&
-    typeof row.title === 'string' &&
-    typeof row.cwd === 'string' &&
-    typeof row.agent === 'string' &&
-    typeof row.created === 'number' &&
-    typeof row.updated === 'number' &&
-    typeof (setup as Partial<ChatSetup>).agent === 'string'
+/** Validates and normalizes an optional `ChatWhere` read from storage. */
+export function sanitizeWhere(value: unknown): ChatWhere | undefined {
+  if (!isRecord(value)) return undefined
+  const { isolate, base } = value
+  const where: ChatWhere = {}
+  if (typeof isolate === 'boolean') where.isolate = isolate
+  if (isString(base) && base.trim()) where.base = base
+  return where.isolate !== undefined || where.base !== undefined ? where : undefined
+}
+
+export function parseSavedStart(value: unknown): SavedStart | undefined {
+  if (!isRecord(value)) return undefined
+  const { summary, from, account } = value
+  if (
+    !isRecord(summary) ||
+    !isString(summary.id) ||
+    !isString(summary.title) ||
+    !isString(summary.cwd) ||
+    !isString(summary.agent) ||
+    typeof summary.created !== 'number' ||
+    typeof summary.updated !== 'number'
   )
+    return undefined
+  const where = sanitizeWhere(value.where)
+  return {
+    summary: summary as ChatSummary,
+    ...(where ? { where } : {}),
+    ...(isString(from) && from ? { from } : {}),
+    ...(isString(account) && account ? { account } : {}),
+  }
+}
+
+function parseFailedStart(value: unknown): FailedStart | undefined {
+  if (!isRecord(value)) return undefined
+  const { setup, why } = value
+  if (!isString(why) || !isRecord(setup) || !isString(setup.agent)) return undefined
+  const start = parseSavedStart(value)
+  return start && { ...start, setup: setup as ChatSetup, why }
 }
 
 export function keptFailedStarts(kept: Kept) {
   function read(): FailedStart[] {
     try {
       const saved: unknown = JSON.parse(kept.getItem(KEY) ?? '[]')
-      return Array.isArray(saved) ? saved.filter(isFailedStart) : []
+      return Array.isArray(saved)
+        ? saved.map(parseFailedStart).filter((one) => one !== undefined)
+        : []
     } catch {
       return []
     }
@@ -64,7 +103,9 @@ export function keptFailedStarts(kept: Kept) {
       return read().map((one) => ({ ...one, summary: { ...one.summary, state: 'failed' } }))
     },
     keep(one: FailedStart) {
-      write([...read().filter((was) => was.summary.id !== one.summary.id), one])
+      const normalized = parseFailedStart(one)
+      if (!normalized) return
+      write([...read().filter((was) => was.summary.id !== normalized.summary.id), normalized])
     },
     /** Its title changed in the list. */
     retitle(id: string, title: string) {

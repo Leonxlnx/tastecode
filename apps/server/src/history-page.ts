@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { APP_ASK_PREFIX } from './app-asks.js'
 import { carriesContextWindow } from './history-replay.js'
 import type { DomainEvent } from '@harness/contracts'
 
@@ -123,12 +124,15 @@ export function carriedState(
       if (carriesContextWindow(event)) contextUsage = index
     } else if (event.type === 'approval.requested') approvals.set(event.request.id, index)
     else if (event.type === 'approval.resolved') approvals.delete(event.id)
-    else if (event.type === 'turn.completed') approvals.clear()
-    else if (event.type === 'user_input.requested') userInputs.set(event.request.id, index)
+    else if (event.type === 'turn.completed') {
+      for (const id of [...approvals.keys()])
+        if (!id.startsWith(APP_ASK_PREFIX)) approvals.delete(id)
+    } else if (event.type === 'user_input.requested') userInputs.set(event.request.id, index)
     else if (event.type === 'user_input.resolved') userInputs.delete(event.id)
     else if (event.type === 'thread.error') {
-      // A failed thread can no longer answer anything it was asked.
-      approvals.clear()
+      // A failed thread can no longer answer its own requests; app asks outlive the turn.
+      for (const id of [...approvals.keys()])
+        if (!id.startsWith(APP_ASK_PREFIX)) approvals.delete(id)
       userInputs.clear()
     }
   }

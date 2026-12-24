@@ -242,6 +242,8 @@ export interface ScheduleHost {
   atLimit(setup: ScheduleSetup): boolean
   /** The chat still has a turn going (or waiting to go). */
   busy(threadId: string): boolean
+  /** Whether the chat still exists and is open (neither closed nor deleted). */
+  chatOpen?(threadId: string): boolean
   /** Start a new chat for the run and send its prompt; resolves with the chat's id. */
   start(schedule: Schedule, title: string): Promise<string>
   /** Send a step's prompt as the next message of a run's chat, with that chat's settings. */
@@ -642,12 +644,14 @@ export class ScheduleBook {
     if (this.#disposed || entry?.schedule.rule.kind !== 'webhook' || !entry.hook) return 'unknown'
     if (!sameSecret(entry.hook, secret)) return 'unknown'
     if (entry.schedule.paused) return 'paused'
-    if (this.#stillRuns(entry)) return 'running'
+    this.#reapGoneChats()
+    const current = this.#entries.get(id) ?? entry
+    if (this.#stillRuns(current)) return 'running'
     const now = this.#host.now()
     const before = this.#hookedAt.get(id)
     if (before !== undefined && now >= before && now - before < WEBHOOK_PAUSE_MS) return 'soon'
     this.#hookedAt.set(id, now)
-    void this.#run(entry, now, false, webhookPrompt(entry.schedule.prompt, sent)).catch(
+    void this.#run(current, now, false, webhookPrompt(current.schedule.prompt, sent)).catch(
       (error: unknown) => this.#host.log?.(`[schedules] webhook run failed: ${String(error)}`),
     )
     return 'started'
@@ -660,6 +664,9 @@ export class ScheduleBook {
     const { run } = this.#entry(id)
     if (!run || run.state === 'running')
       throw new ScheduleRefusedError('This run does not wait for you.')
+    const step = run.steps[run.step - 2]
+    if (!step?.provider && this.#host.chatOpen && !this.#host.chatOpen(run.threadId))
+      throw new ScheduleRefusedError("This run's chat is no longer open.")
     this.#takeBackAsk(id)
     this.#beginStep(id, run.step, true)
     return this.#view(this.#entry(id))
@@ -689,9 +696,26 @@ export class ScheduleBook {
     this.#advanceRuns()
   }
 
+  /**
+   * A chat was closed or deleted. Any run currently waiting on or asking in that chat is stopped
+   * and any pending step question is withdrawn so later runs are not blocked.
+   */
+  chatGone(threadId: string, reason: 'closed' | 'deleted' = 'deleted'): void {
+    if (this.#disposed) return
+    this.#ended.delete(threadId)
+    for (const [id, { run }] of this.#entries) {
+      if (!run || run.state === 'stopped' || run.threadId !== threadId) continue
+      this.#leftRuns.delete(id)
+      this.#takeBackAsk(id)
+      const verb = reason === 'closed' ? 'closed' : 'deleted'
+      this.#stopRun(id, `The chat was ${verb} during ${stepName(run, run.step)}.`)
+    }
+  }
+
   /** Run now, as if due; the next due time stays as it was. */
   async runNow(id: string): Promise<string> {
     this.#assertOpen()
+    this.#reapGoneChats()
     const entry = this.#entry(id)
     const now = this.#host.now()
     const run = await this.#run(entry, now, true)
@@ -835,9 +859,23 @@ export class ScheduleBook {
 
   // ---- runs with steps -----------------------------------------------------
 
+  /** Stops any active run whose chat is no longer open and no longer working. */
+  #reapGoneChats(): void {
+    if (this.#disposed || !this.#host.chatOpen) return
+    for (const [id, { run }] of this.#entries) {
+      if (!run || run.state === 'stopped') continue
+      if (this.#host.chatOpen(run.threadId) || this.#host.busy(run.threadId)) continue
+      this.#leftRuns.delete(id)
+      this.#ended.delete(run.threadId)
+      this.#takeBackAsk(id)
+      this.#stopRun(id, `The chat is no longer open during ${stepName(run, run.step)}.`)
+    }
+  }
+
   /** Goes on with every run whose step's chat is done. */
   #advanceRuns(): void {
     if (this.#disposed) return
+    this.#reapGoneChats()
     for (const [id, { run }] of this.#entries) {
       if (run?.state !== 'running') continue
       const end = this.#ended.get(run.threadId)
@@ -951,6 +989,11 @@ export class ScheduleBook {
     for (const id of left) {
       const { schedule, run } = this.#entries.get(id) ?? {}
       if (!schedule || !run) continue
+      if (run.state !== 'stopped' && this.#host.chatOpen && !this.#host.chatOpen(run.threadId)) {
+        this.#takeBackAsk(id)
+        this.#stopRun(id, `The chat is no longer open for ${stepName(run, run.step)}.`)
+        continue
+      }
       if (run.state === 'asking') this.#askFor(id)
       if (run.state !== 'running') continue
       if (run.resumed || this.#host.now() - run.at > this.#lateLimitMs) {

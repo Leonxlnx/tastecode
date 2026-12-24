@@ -41,18 +41,26 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 /* ---------- The desktop shell's calls ---------- */
 
 /** What the shell runs on an agent's page, after checking it is in the agent's session. */
-export type AgentAct =
+export type AgentAct = (
   | { kind: 'page' }
   | { kind: 'settled' }
   | { kind: 'script'; code: string }
   | { kind: 'capture' }
   | { kind: 'load'; url: string }
+) & { commandId?: string }
 
 type AgentShell = {
   setAgentBrowserGuest?: (webContentsId: number, driven: boolean) => Promise<void>
-  agentBrowserIsolated?: (webContentsId: number, code: string) => Promise<unknown>
+  agentBrowserIsolated?: (
+    webContentsId: number,
+    code: string,
+    commandId?: string,
+  ) => Promise<unknown>
   agentBrowserAct?: (webContentsId: number, act: AgentAct) => Promise<unknown>
+  cancelAgentBrowser?: (commandId: string) => Promise<void>
 }
+
+const COMMAND_CANCELLED = 'The browser command was cancelled.'
 
 /** Which of the Browser's two sessions a tab's page runs in. */
 export type BrowserSessionKind = 'user' | 'agent'
@@ -177,8 +185,12 @@ export async function runAgentCommand(
   guest: AgentGuest,
   consoleEntries: () => readonly AgentBrowserConsoleEntry[],
   scale: ScaleScreenshot,
+  signal?: AbortSignal,
 ): Promise<AgentBrowserAnswer> {
   const refuse = (error: string): AgentBrowserAnswer => ({ id: command.id, ok: false, error })
+  const checkActive = () => {
+    if (signal?.aborted) throw new Error(COMMAND_CANCELLED)
+  }
   const answered = ({ url, title, dialogs }: AgentPage) => ({
     id: command.id,
     ok: true as const,
@@ -186,8 +198,12 @@ export async function runAgentCommand(
     title,
     ...(dialogs?.length ? { text: dialogWords(dialogs) } : {}),
   })
-  const page = async () => answered(await guest.page())
+  const page = async () => {
+    checkActive()
+    return answered(await guest.page())
+  }
   try {
+    checkActive()
     switch (command.action) {
       case 'open':
       case 'navigate': {
@@ -200,11 +216,14 @@ export async function runAgentCommand(
         // takes CSS pixels: drawn at the page's CSS width, a point read off the picture is
         // the point to click. A probe that fails leaves it at the limit.
         const cssWidth = await guest.executeIsolated('window.innerWidth').catch(() => undefined)
+        checkActive()
         const measured = typeof cssWidth === 'number' && cssWidth >= 1
         const width = measured
           ? Math.min(AGENT_SCREENSHOT_WIDTH, Math.round(cssWidth))
           : AGENT_SCREENSHOT_WIDTH
-        const png = await scale(await guest.capturePng(), width, measured)
+        const pngData = await guest.capturePng()
+        checkActive()
+        const png = await scale(pngData, width, measured)
         return { ...(await page()), png }
       }
       case 'click': {
@@ -228,6 +247,7 @@ export async function runAgentCommand(
             return 'ok'
           })()`,
         )
+        checkActive()
         if (outcome !== 'ok') return refuse(REFUSED_FIELD.missing)
         return answered(await guest.settledPage())
       }
@@ -249,6 +269,7 @@ export async function runAgentCommand(
             return 'ok'
           })()`,
         )
+        checkActive()
         if (outcome !== 'ok')
           return refuse(
             REFUSED_FIELD[outcome as keyof typeof REFUSED_FIELD] ?? REFUSED_FIELD.missing,
@@ -264,6 +285,7 @@ export async function runAgentCommand(
             ? `document.body ? document.body.innerText : ''`
             : `(document.querySelector(${JSON.stringify(command.selector)}) || {}).innerText ?? null`,
         )
+        checkActive()
         if (typeof text !== 'string') return refuse(REFUSED_FIELD.missing)
         const at = await page()
         return { ...at, text: at.text ? `${at.text}\n\n${text}` : text }
@@ -324,10 +346,33 @@ export const LINGER_MS = 4_000
 let use: AgentUse | null = null
 /** The command a Browser has taken to run, so a second one doesn't run it too. */
 let taken: string | null = null
+/** Active AbortControllers by command id so timeout, Stop, or tab close cancels in-flight waits and shell acts. */
+const runningCommands = new Map<string, AbortController>()
 let linger: ReturnType<typeof setTimeout> | undefined
 /** The chat this window last said is on screen. */
 let shownChat: string | null | undefined
 const listeners = new Set<() => void>()
+
+function beginCommand(id: string): AbortSignal {
+  const controller = new AbortController()
+  runningCommands.set(id, controller)
+  return controller.signal
+}
+
+function finishCommand(id: string) {
+  runningCommands.delete(id)
+}
+
+function cancelCommand(id: string) {
+  const controller = runningCommands.get(id)
+  if (controller) {
+    runningCommands.delete(id)
+    controller.abort()
+  }
+  void shell()
+    ?.cancelAgentBrowser?.(id)
+    ?.catch(() => undefined)
+}
 /**
  * Who brings the agent's Browser up when a command comes (the right panel) and says which it
  * is. `opens`: the command opens a page, so a Browser is found or made for it; null when the
@@ -380,6 +425,7 @@ host.on((message) => {
     }
     set({ chat: command.chat, command, stopped: false, ...(place ? { place } : {}) })
   } else if (message.type === 'browser.ended') {
+    cancelCommand(message.id)
     if (use?.command?.id === message.id) settle()
   }
 })
@@ -397,7 +443,10 @@ export function showChat(chat: string | null) {
   if (chat === shownChat || !agentCanDrive()) return
   shownChat = chat
   // Another chat came up: what the bar said was the last one's.
-  if (use && use.chat !== chat) set(null)
+  if (use && use.chat !== chat) {
+    if (use.command) cancelCommand(use.command.id)
+    set(null)
+  }
   host.send({ type: 'browser.show', shown: chat })
 }
 
@@ -427,6 +476,7 @@ export function turnEnded(chat: string) {
 /** Stop: the command under way ends, and the agent can't use the Browser again this turn. */
 export function stopAgent() {
   if (!use || use.stopped) return
+  if (use.command) cancelCommand(use.command.id)
   host.send({ type: 'browser.stop', chat: use.chat })
   settle(true)
 }
@@ -485,11 +535,25 @@ function levelOf(raw: number | string | undefined): AgentBrowserConsoleEntry['le
 }
 
 /** Waits for one of a view's events (or none, when `already` says it happened). */
-function once(view: HTMLElement, name: string, already = false) {
+function once(view: HTMLElement, name: string, already = false, signal?: AbortSignal) {
+  if (signal?.aborted) return Promise.reject(new Error(COMMAND_CANCELLED))
   if (already) return Promise.resolve()
-  return new Promise<void>((resolve) =>
-    view.addEventListener(name, () => resolve(), { once: true }),
-  )
+  return new Promise<void>((resolve, reject) => {
+    const done = () => {
+      cleanup()
+      resolve()
+    }
+    const abort = () => {
+      cleanup()
+      reject(new Error(COMMAND_CANCELLED))
+    }
+    const cleanup = () => {
+      view.removeEventListener(name, done)
+      signal?.removeEventListener('abort', abort)
+    }
+    view.addEventListener(name, done)
+    signal?.addEventListener('abort', abort, { once: true })
+  })
 }
 
 /** How long a new view may take before its page can be named. */
@@ -502,20 +566,32 @@ const ATTACH_WAIT_MS = 10_000
  * the agent's first page loaded, but its open answered that error). So the id is read
  * again until it's there, not taken from the event.
  */
-async function attached(view: AgentWebview) {
+async function attached(view: AgentWebview, signal?: AbortSignal) {
   for (const started = Date.now(); ;) {
+    if (signal?.aborted) throw new Error(COMMAND_CANCELLED)
     try {
       view.getWebContentsId()
       return
     } catch (error) {
       if (Date.now() - started >= ATTACH_WAIT_MS) throw error
     }
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort)
+        resolve()
+      }, 25)
+      const abort = () => {
+        clearTimeout(timer)
+        reject(new Error(COMMAND_CANCELLED))
+      }
+      signal?.addEventListener('abort', abort, { once: true })
+    })
   }
 }
 
 /** The view's first page loading: done, or failed with Chromium's words. */
-function loaded(view: HTMLElement) {
+function loaded(view: HTMLElement, signal?: AbortSignal) {
+  if (signal?.aborted) return Promise.reject(new Error(COMMAND_CANCELLED))
   return new Promise<void>((resolve, reject) => {
     const done = () => {
       off()
@@ -532,12 +608,18 @@ function loaded(view: HTMLElement) {
         ),
       )
     }
+    const abort = () => {
+      off()
+      reject(new Error(COMMAND_CANCELLED))
+    }
     const off = () => {
       view.removeEventListener('did-stop-loading', done)
       view.removeEventListener('did-fail-load', fail)
+      signal?.removeEventListener('abort', abort)
     }
     view.addEventListener('did-stop-loading', done)
     view.addEventListener('did-fail-load', fail)
+    signal?.addEventListener('abort', abort, { once: true })
   })
 }
 
@@ -576,16 +658,17 @@ export function useAgentBrowser(pane: {
   useEffect(() => {
     latest.current = pane
   })
-  /** The page's webContents the shell treats as the agent's now, and its console. */
+  /** The page's webContents the shell treats as the agent's now, its console, and owning chat. */
   const driven = useRef<number | undefined>(undefined)
   const logged = useRef<AgentBrowserConsoleEntry[]>([])
+  const ownerChat = useRef<string | null>(null)
+  const runningId = useRef<string | null>(null)
   /** Called once a view in the agent's session is mounted. */
   const mounted = useRef<((view: AgentWebview) => void) | null>(null)
 
   const release = () => {
     const id = driven.current
     driven.current = undefined
-    logged.current = []
     if (id !== undefined)
       void shell()
         ?.setAgentBrowserGuest?.(id, false)
@@ -606,12 +689,12 @@ export function useAgentBrowser(pane: {
     if (hasPage && session === 'agent' && view.current) mounted.current?.(view.current)
   }, [hasPage, session, mount, view])
 
-  // The page's console, kept while the agent uses this page; never a page in the user's session.
+  // The page's console, kept for this agent view across commands and bar lingers; never a page
+  // in the user's session. Cleared only when the view changes, closes, or another chat owns it.
   useEffect(() => {
     const target = view.current
-    if (!hasPage || session !== 'agent' || !target) return
+    if (!hasPage || session !== 'agent' || place === null || !target) return
     const onConsole = (e: Event) => {
-      if (driven.current === undefined) return
       const { level, message } = e as ConsoleEvent
       const entries = logged.current
       entries.push({ level: levelOf(level), text: (message ?? '').slice(0, 2_000), at: Date.now() })
@@ -620,33 +703,60 @@ export function useAgentBrowser(pane: {
     target.addEventListener('console-message', onConsole)
     return () => {
       target.removeEventListener('console-message', onConsole)
+      logged.current = []
+      ownerChat.current = null
       release()
     }
-  }, [hasPage, session, mount, view])
+  }, [hasPage, session, mount, view, place])
 
-  // The agent done with it (the bar gone): the shell no longer counts it as driven.
+  // The agent done with it (the bar gone): release only the shell's driven mark, keeping the
+  // view's console log intact; clear the log if another chat takes over the pane.
   useEffect(() => {
-    if (!current) release()
+    if (!current) {
+      release()
+      return
+    }
+    if (ownerChat.current !== null && ownerChat.current !== current.chat) {
+      logged.current = []
+    }
+    ownerChat.current = current.chat
   }, [current])
-  useEffect(() => release, [])
+  useEffect(
+    () => () => {
+      if (runningId.current) cancelCommand(runningId.current)
+      release()
+    },
+    [],
+  )
 
   // The command, run once by the Browser that's up.
   useEffect(() => {
     if (!active || !command || !takeCommand(command.id)) return
-    const run = async (): Promise<AgentBrowserAnswer> => {
+    const signal = beginCommand(command.id)
+    runningId.current = command.id
+    if (ownerChat.current !== null && ownerChat.current !== command.chat) {
+      logged.current = []
+    }
+    ownerChat.current = command.chat
+    const run = async (): Promise<AgentBrowserAnswer | null> => {
+      if (signal.aborted) return null
       const refuse = (error: string): AgentBrowserAnswer => ({ id: command.id, ok: false, error })
       const calls = shell()
       const isolatedCall = calls?.agentBrowserIsolated
       const actCall = calls?.agentBrowserAct
       if (!isolatedCall || !actCall) return refuse('This window has no browser an agent can use.')
-      const isolated = (id: number, code: string) =>
-        isolatedCall(id, code).catch((error: unknown) => {
+      const isolated = (id: number, code: string) => {
+        if (signal.aborted) return Promise.reject(new Error(COMMAND_CANCELLED))
+        return isolatedCall(id, code, command.id).catch((error: unknown) => {
           throw shellError(error)
         })
-      const act = (id: number, request: AgentAct) =>
-        actCall(id, request).catch((error: unknown) => {
+      }
+      const act = (id: number, request: AgentAct) => {
+        if (signal.aborted) return Promise.reject(new Error(COMMAND_CANCELLED))
+        return actCall(id, { ...request, commandId: command.id }).catch((error: unknown) => {
           throw shellError(error)
         })
+      }
       const now = latest.current
       let target = now.hasPage && now.session === 'agent' ? view.current : null
       if (!target) {
@@ -658,19 +768,28 @@ export function useAgentBrowser(pane: {
         if (!/^https?:\/\//i.test(command.url)) return refuse('That is not an http or https page.')
         // The user opened a page here in the meantime: it is his, and stays.
         if (now.hasPage) return refuse(USERS_PAGE)
-        const arrived = new Promise<AgentWebview>((resolve) => {
-          mounted.current = resolve
+        const arrived = new Promise<AgentWebview>((resolve, reject) => {
+          const onMounted = (el: AgentWebview) => {
+            signal.removeEventListener('abort', onAbort)
+            resolve(el)
+          }
+          const onAbort = () => {
+            if (mounted.current === onMounted) mounted.current = null
+            reject(new Error(COMMAND_CANCELLED))
+          }
+          mounted.current = onMounted
+          signal.addEventListener('abort', onAbort, { once: true })
         })
         now.open(AGENT_BLANK, 'agent')
         target = await arrived
         mounted.current = null
-        const load = loaded(target)
-        await attached(target)
-        await load
+        await Promise.all([attached(target, signal), loaded(target, signal)])
       } else {
-        await once(target, 'dom-ready', ready.current === true)
+        await once(target, 'dom-ready', ready.current === true, signal)
       }
+      if (signal.aborted) return null
       const id = await drive(target)
+      if (signal.aborted) return null
       return runAgentCommand(
         command,
         {
@@ -683,17 +802,25 @@ export function useAgentBrowser(pane: {
         },
         () => logged.current,
         scalePng,
+        signal,
       )
     }
     void run()
-      .catch((error: unknown): AgentBrowserAnswer => ({
-        id: command.id,
-        ok: false,
-        error:
-          (error instanceof Error ? error.message : String(error)) ||
-          'The browser could not run that command.',
-      }))
-      .then(answerAgent)
+      .catch((error: unknown): AgentBrowserAnswer | null => {
+        if (signal.aborted) return null
+        return {
+          id: command.id,
+          ok: false,
+          error:
+            (error instanceof Error ? error.message : String(error)) ||
+            'The browser could not run that command.',
+        }
+      })
+      .then((answer) => {
+        finishCommand(command.id)
+        if (runningId.current === command.id) runningId.current = null
+        if (answer && !signal.aborted) answerAgent(answer)
+      })
   }, [active, command, view, ready])
 
   return { use: current, stop: stopAgent }

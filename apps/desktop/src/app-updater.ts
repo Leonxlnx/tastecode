@@ -61,6 +61,13 @@ function retryAt(cause: unknown): number | undefined {
   return typeof cause.retryAt === 'number' ? cause.retryAt : undefined
 }
 
+// Running from a mounted DMG or macOS App Translocation cannot self-heal until the user moves the
+// app and restarts it, so repeating background checks would only re-prepare the same update.
+function isReadOnlyVolumeError(cause: unknown): boolean {
+  const text = cause instanceof Error ? cause.message : String(cause)
+  return /read-only volume/i.test(text)
+}
+
 export function createAppUpdateController(
   options: {
     currentVersion: string
@@ -110,6 +117,8 @@ export function createAppUpdateController(
   let attempt = 0
   let failedAttempt = -1
   let failures = 0
+  let failedVersion: string | undefined
+  let autoPaused = false
   let quiet = false
   let settled = state
   let lastCheckAt = 0
@@ -127,14 +136,19 @@ export function createAppUpdateController(
   // Set when a quit begins while agents run; that quit installs nothing.
   let quitWithAgents = false
 
-  const reschedule = (delay: number) => {
-    if (!started) return
+  const clearTimer = () => {
     if (timer) clearTimeoutFn(timer)
+    timer = undefined
+  }
+
+  const reschedule = (delay: number) => {
+    if (!started || autoPaused) return
+    clearTimer()
     timer = setTimeoutFn(() => {
       timer = undefined
       void check('background').finally(() => {
-        // A failure has already set its own, shorter retry.
-        if (!timer) reschedule(CHECK_INTERVAL)
+        // A failure has already set its own, shorter retry, or paused background checks.
+        if (!timer && !autoPaused) reschedule(CHECK_INTERVAL)
       })
     }, delay)
     timer.unref?.()
@@ -168,7 +182,14 @@ export function createAppUpdateController(
         publish({ status: 'idle', currentVersion: options.currentVersion })
       return
     }
-    retryLater(cause)
+    if (state.status === 'ready' && state.version) failedVersion = state.version
+    if (isReadOnlyVolumeError(cause)) {
+      autoPaused = true
+      clearTimer()
+      options.onError?.(cause)
+    } else {
+      retryLater(cause)
+    }
     // An offline launch or a GitHub outage is not the user's problem until they
     // ask. A failed install of a ready update always is.
     if (quiet && state.status !== 'ready') {
@@ -183,6 +204,11 @@ export function createAppUpdateController(
   }
   const succeed = (next: AppUpdateState) => {
     failures = 0
+    failedVersion = undefined
+    if (autoPaused) {
+      autoPaused = false
+      reschedule(CHECK_INTERVAL)
+    }
     publish(next)
   }
   /** The ready update may be installed next: no newer one is fetched any more. One that is being
@@ -260,7 +286,14 @@ export function createAppUpdateController(
         client.autoInstallOnAppQuit = beside.installsOnQuit && !quitWithAgents
         beside = undefined
       }
-      succeed({
+      // MacUpdater emits update-downloaded before handing the update to Squirrel.Mac, which may
+      // refuse it moments later. Keep the failure count for the same version through that handoff
+      // so repeated refusals back off instead of looping at the first retry delay.
+      if (info.version !== failedVersion) {
+        failures = 0
+        failedVersion = undefined
+      }
+      publish({
         ...versioned('ready', info),
         ...(info.version === options.failedInstall ? { installFailed: true } : {}),
       })
@@ -411,8 +444,7 @@ export function createAppUpdateController(
     },
     dispose: () => {
       started = false
-      if (timer) clearTimeoutFn(timer)
-      timer = undefined
+      clearTimer()
       listeners.clear()
       // One that is gone, or whose place a newer one was taking, is no installer to start.
       if (updater?.installProblem?.() !== undefined) updater.autoInstallOnAppQuit = false

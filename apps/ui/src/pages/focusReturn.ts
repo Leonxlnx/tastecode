@@ -38,7 +38,7 @@ export const firstRunUp = (page: Element | null | undefined) =>
 export function shownChatBox(root: ParentNode | null | undefined): HTMLElement | null {
   const page = root?.querySelector('.yl-page[data-on]')
   if (!page || firstRunUp(page)) return null
-  // One under the theme editor's example is no place to type in.
+  // Leave focus alone while this page is inert.
   const field = page.querySelector<HTMLElement>('.yl-chat__field')
   return field?.closest('[inert]') ? null : field
 }

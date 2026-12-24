@@ -51,23 +51,190 @@ const SCROLLS = '.yl-tl__full, .yl-tl__out'
 /** What was found in each part of the long lists: it is read again only when it changed. */
 type Parts = WeakMap<Element, Range[]>
 
+/** Inline elements whose text joins with surrounding text in the same block for Find. */
+const INLINE = new Set([
+  'A',
+  'ABBR',
+  'B',
+  'BDI',
+  'BDO',
+  'CITE',
+  'CODE',
+  'DATA',
+  'DEL',
+  'DFN',
+  'EM',
+  'I',
+  'INS',
+  'KBD',
+  'MARK',
+  'Q',
+  'S',
+  'SAMP',
+  'SMALL',
+  'SPAN',
+  'STRONG',
+  'SUB',
+  'SUP',
+  'TIME',
+  'U',
+  'VAR',
+])
+
+function isInline(el: Element): boolean {
+  return (
+    INLINE.has(el.tagName) &&
+    !el.hasAttribute(PART) &&
+    !el.hasAttribute('data-fold') &&
+    !el.hasAttribute('aria-hidden') &&
+    !el.classList.contains('f-code-bar')
+  )
+}
+
+function blockOf(node: Node, root: Element): Element {
+  for (let el = node.parentElement; el && el !== root; el = el.parentElement) {
+    if (!isInline(el)) return el
+  }
+  return root
+}
+
+type FoldMap = { start: number[]; end: number[] }
+
+/** Maps each UTF-16 index in `raw.toLowerCase()` back to `[start, end]` offsets in `raw`,
+    for strings whose lower-cased form changes length (such as Turkish `İ` -> `i\u0307`). */
+function mapFolded(raw: string): FoldMap {
+  const start: number[] = []
+  const end: number[] = []
+  for (let i = 0; i < raw.length;) {
+    const cp = raw.codePointAt(i)!
+    const step = cp > 0xffff ? 2 : 1
+    const low = raw.slice(i, i + step).toLowerCase()
+    for (let k = 0; k < low.length; k++) {
+      start.push(i)
+      end.push(i + step)
+    }
+    i += step
+  }
+  return { start, end }
+}
+
+function pushRange(
+  found: Range[],
+  startNode: Text,
+  startOff: number,
+  startLen: number,
+  endNode: Text,
+  endOff: number,
+  endLen: number,
+) {
+  const s = Math.max(0, Math.min(startOff, startLen))
+  const e = Math.max(0, Math.min(endOff, endLen))
+  if (startNode === endNode && e <= s) return
+  try {
+    const range = document.createRange()
+    range.setStart(startNode, s)
+    range.setEnd(endNode, e)
+    if (!range.collapsed) found.push(range)
+  } catch {
+    // Never let a malformed range endpoint throw out of Find's layout effect.
+  }
+}
+
+function searchRun(nodes: Text[], raws: string[], query: string, most: number, found: Range[]) {
+  if (nodes.length === 0 || found.length >= most) return
+  if (nodes.length === 1) {
+    const node = nodes[0]!
+    const raw = raws[0]!
+    const low = raw.toLowerCase()
+    let at = low.indexOf(query)
+    if (at < 0) return
+    const map = low.length === raw.length ? null : mapFolded(raw)
+    for (; at >= 0; at = low.indexOf(query, at + query.length)) {
+      const last = at + query.length - 1
+      const s = map ? (map.start[at] ?? raw.length) : at
+      const e = map ? (map.end[last] ?? raw.length) : last + 1
+      pushRange(found, node, s, raw.length, node, e, raw.length)
+      if (found.length >= most) return
+    }
+    return
+  }
+  const lows: string[] = []
+  const starts: number[] = [0]
+  let folded = ''
+  for (let i = 0; i < nodes.length; i++) {
+    const low = raws[i]!.toLowerCase()
+    lows.push(low)
+    folded += low
+    starts.push(folded.length)
+  }
+  let at = folded.indexOf(query)
+  if (at < 0) return
+  const maps: (FoldMap | null | undefined)[] = []
+  const mapOf = (i: number): FoldMap | null => {
+    let m = maps[i]
+    if (m === undefined) {
+      m = lows[i]!.length === raws[i]!.length ? null : mapFolded(raws[i]!)
+      maps[i] = m
+    }
+    return m
+  }
+  const indexAt = (pos: number, loHint: number): number => {
+    let i = loHint
+    while (i + 1 < nodes.length && starts[i + 1]! <= pos) i++
+    return i
+  }
+  let nodeIdx = 0
+  for (; at >= 0; at = folded.indexOf(query, at + query.length)) {
+    const last = at + query.length - 1
+    const sIdx = indexAt(at, nodeIdx)
+    nodeIdx = sIdx
+    const eIdx = indexAt(last, sIdx)
+    const sLocal = at - starts[sIdx]!
+    const eLocal = last - starts[eIdx]!
+    const sMap = mapOf(sIdx)
+    const eMap = mapOf(eIdx)
+    const sRaw = raws[sIdx]!
+    const eRaw = raws[eIdx]!
+    const sOff = sMap ? (sMap.start[sLocal] ?? sRaw.length) : sLocal
+    const eOff = eMap ? (eMap.end[eLocal] ?? eRaw.length) : eLocal + 1
+    pushRange(found, nodes[sIdx]!, sOff, sRaw.length, nodes[eIdx]!, eOff, eRaw.length)
+    if (found.length >= most) return
+  }
+}
+
 function findIn(root: Element, query: string, most: number, parts: Parts): Range[] {
   const found: Range[] = []
+  if (!query || most <= 0) return found
   let part: Element | null = null
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode: (node) => {
       // A part was read by itself, below.
       if (part && node.parentNode === part) return NodeFilter.FILTER_REJECT
       if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT
-      if ((node as Element).matches(AWAY)) return NodeFilter.FILTER_REJECT
-      return (node as Element).hasAttribute(PART)
+      const el = node as Element
+      if (el.matches(AWAY)) return NodeFilter.FILTER_REJECT
+      return el.hasAttribute(PART) || !isInline(el)
         ? NodeFilter.FILTER_ACCEPT
         : NodeFilter.FILTER_SKIP
     },
   })
+  let runBlock: Element | null = null
+  let runNodes: Text[] = []
+  let runRaws: string[] = []
+  const flush = () => {
+    if (runNodes.length === 0) return
+    searchRun(runNodes, runRaws, query, most, found)
+    runNodes = []
+    runRaws = []
+    runBlock = null
+  }
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
     if (node.nodeType !== Node.TEXT_NODE) {
-      part = node as Element
+      flush()
+      if (found.length >= most) return found
+      const el = node as Element
+      if (!el.hasAttribute(PART)) continue
+      part = el
       const left = most - found.length
       let own = parts.get(part)
       if (!own) {
@@ -79,15 +246,18 @@ function findIn(root: Element, query: string, most: number, parts: Parts): Range
       if (found.length >= most) return found
       continue
     }
-    const text = node.nodeValue?.toLowerCase() ?? ''
-    for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + query.length)) {
-      const range = document.createRange()
-      range.setStart(node, at)
-      range.setEnd(node, at + query.length)
-      found.push(range)
+    const raw = node.nodeValue ?? ''
+    if (!raw) continue
+    const block = blockOf(node, root)
+    if (runBlock !== null && block !== runBlock) {
+      flush()
       if (found.length >= most) return found
     }
+    runBlock = block
+    runNodes.push(node as Text)
+    runRaws.push(raw)
   }
+  flush()
   return found
 }
 

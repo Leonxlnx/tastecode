@@ -5,23 +5,39 @@
  * sentence in its place: what happened and, where waiting helps, to try again later. The raw
  * text goes to the log. Any other text is returned as it came.
  */
-const API_ERROR = /^API Error: (\d{3})\b\s*([\s\S]*)$/u
+const API_ERROR = /^(?:Failed to authenticate\.\s*)?API Error: (\d{3})\b\s*([\s\S]*)$/u
+
+/**
+ * A run refused because an external ANTHROPIC_API_KEY env var was rejected: signing in through
+ * OAuth will not override it, so the user needs to fix the key in their environment.
+ */
+const EXTERNAL_API_KEY = /\bFix external API key\b/u
+export const EXTERNAL_API_KEY_TEXT =
+  'Claude Code could not authenticate with its external API key. Check ANTHROPIC_API_KEY.'
 
 /**
  * A run refused because the account is signed out or its sign-in ran out: the CLI says
- * "Invalid API key · Please run /login", or a 401 with its "Please run /login" hint. There is
- * no /login here; the way back in is the agent's Sign in.
+ * "Invalid API key · Please run /login", or a 401 (optionally prefixed with
+ * "Failed to authenticate.") or structured `authentication_failed`.
  */
-const SIGNED_OUT = /(?:^|\s)\/login\b|^API Error: 401\b/u
+const SIGNED_OUT = /(?:^|\s)\/login\b|^(?:Failed to authenticate\.\s*)?API Error: 401\b/u
 export const SIGNED_OUT_TEXT = 'Claude Code is signed out. Sign in again in Settings › Agents.'
 
-/** Whether an error text says the account is signed out (`SIGNED_OUT`), by its first line. */
-export function signedOutError(text: string): boolean {
-  return SIGNED_OUT.test(text.trim().split('\n', 1)[0]!.trim())
+/** Whether an error text says an external API key (not a subscription sign-in) was refused. */
+export function externalApiKeyError(text: string): boolean {
+  return EXTERNAL_API_KEY.test(text.trim().split('\n', 1)[0]!.trim())
 }
 
-export function readableApiError(text: string): string {
-  if (signedOutError(text)) return SIGNED_OUT_TEXT
+/** Whether an error says the account is signed out (`SIGNED_OUT` or `authentication_failed`). */
+export function signedOutError(text: string, errorKind?: string): boolean {
+  const firstLine = text.trim().split('\n', 1)[0]!.trim()
+  if (EXTERNAL_API_KEY.test(firstLine)) return false
+  return errorKind === 'authentication_failed' || SIGNED_OUT.test(firstLine)
+}
+
+export function readableApiError(text: string, errorKind?: string): string {
+  if (externalApiKeyError(text)) return EXTERNAL_API_KEY_TEXT
+  if (signedOutError(text, errorKind)) return SIGNED_OUT_TEXT
   const match = API_ERROR.exec(text.trim())
   if (!match) return text
   const status = Number(match[1])

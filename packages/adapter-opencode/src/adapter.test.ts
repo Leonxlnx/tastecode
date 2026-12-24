@@ -2276,7 +2276,9 @@ describe('OpenCode adapter', () => {
     expect(
       mock.requests.find((request) => request.method === 'POST' && request.url.endsWith('/prompt'))
         ?.body,
-    ).toEqual({ text: 'Answer plainly.\n\nCheck it' })
+    ).toEqual({
+      text: '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nCheck it',
+    })
     adapter.dispose()
   })
 

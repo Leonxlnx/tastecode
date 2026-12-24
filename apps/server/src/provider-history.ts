@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { DEFAULT_ACCOUNT_ID } from '@harness/contracts'
+import { DEFAULT_ACCOUNT_ID, PRODUCT_NAME } from '@harness/contracts'
 import type {
   DomainEvent,
   Item,
@@ -25,6 +25,7 @@ import {
 } from './store.js'
 import { projectHistoryItems, withoutContinuationContext } from './side-chat.js'
 import { inEveryProductName, startingText } from './earlier-product-names.js'
+import { PLAN_ONLY_INSTRUCTION } from './plan-mode.js'
 import {
   DESIGN_FOLLOW_UP_NOTICES,
   DESIGN_FOLLOW_UP_STARTS,
@@ -350,31 +351,31 @@ export class ProviderHistory {
    */
   savedSessions(
     provider: ProviderId,
-  ): Array<{ session: ProviderHistorySession; imported: boolean }> | undefined {
+  ): Array<{ session: ProviderHistorySession; imported: boolean; threadId?: string }> | undefined {
     const listed = this.#listed.get(provider)
     if (!listed) return undefined
     const source = this.sources.find((candidate) => candidate.provider === provider)
     const resolve = (id: string) => source?.history.resolveSessionId?.(id) ?? id
-    const native = new Set(
-      [...this.#sessionThreads(provider, resolve).entries()].flatMap(([id, thread]) =>
-        thread.id === `external:${provider}:${id}` ? [] : [id],
-      ),
-    )
+    const native = this.#sessionThreads(provider, resolve)
     const left = new Set(this.store.leftProviderSessions(provider).map(resolve))
     return listed.flatMap((session) => {
       if (session.internal || !session.id || left.has(session.id)) return []
       if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt)) return []
       const entry = this.#entries.get(`${provider}:${session.id}`)
       if (entry?.session.internal) return []
-      const imported =
-        native.has(session.id) || (entry !== undefined && !!this.store.thread(entry.threadId))
-      return [{ session, imported }]
+      const owner = native.get(session.id)
+      const threadId =
+        owner && owner.id !== `external:${provider}:${session.id}`
+          ? owner.id
+          : entry && this.store.thread(entry.threadId)?.id
+      return [{ session, imported: !!threadId, ...(threadId ? { threadId } : {}) }]
     })
   }
 
   /**
-   * Makes a saved session a chat now, without waiting for a scan. `title`
-   * replaces the provider's own for this chat; later scans keep it. `created`
+   * Makes a saved session a chat now, without waiting for a scan. The app's
+   * title, dates and archive state belong to the chat. The original provider
+   * metadata stays separate for future refreshes. `created`
    * is false when the session was a chat already, so a caller undoing a failed
    * import knows the chat is not its own to remove.
    */
@@ -382,7 +383,7 @@ export class ProviderHistory {
     provider: ProviderId,
     session: ProviderHistorySession,
     projectPath: string,
-    title?: string,
+    saved?: Pick<ProviderHistorySession, 'title' | 'archived' | 'createdAt' | 'updatedAt'>,
   ) {
     const threadId = `external:${provider}:${session.id}`
     const created = !this.store.thread(threadId)
@@ -393,7 +394,15 @@ export class ProviderHistory {
       this.store.addProviderThread(
         threadId,
         provider,
-        title ? { ...session, title } : session,
+        saved
+          ? {
+              ...session,
+              title: saved.title || session.title,
+              createdAt: saved.createdAt,
+              updatedAt: saved.updatedAt,
+              archived: !!(session.archived || saved.archived),
+            }
+          : session,
         projectPath,
       )
       this.#internalWithoutCopy.delete(threadId)
@@ -901,6 +910,9 @@ export class ProviderHistory {
           withKeptPictures(rows, this.hooks.attachmentsDir, (message) =>
             this.hooks.log(`[history] ${message}`),
           )
+        const omitsAttachments =
+          'omitsAttachments' in source.history &&
+          (source.history as { omitsAttachments?: unknown }).omitsAttachments === true
         const entries = await keepPictures(
           await importedEventsInSlices(
             thread.continuedFrom === undefined || duplicateId === threadId
@@ -909,6 +921,7 @@ export class ProviderHistory {
             threadId,
             local,
             await estimated(threadId),
+            omitsAttachments,
           ),
         )
         // Work went on while this one was sliced: a turn began here, or the chat went.
@@ -949,6 +962,7 @@ export class ProviderHistory {
                 duplicateId,
                 [...local, ...duplicateLocal],
                 await estimated(duplicateId),
+                omitsAttachments,
               ),
             ),
             { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
@@ -1248,8 +1262,9 @@ export function importedEvents(
   threadId: string,
   local: DomainEvent[],
   estimated?: EstimatedTimes,
+  omitsAttachments = false,
 ): ProviderHistoryEntry[] {
-  const steps = importSteps(events, threadId, local, estimated)
+  const steps = importSteps(events, threadId, local, estimated, omitsAttachments)
   for (;;) {
     const step = steps.next()
     if (step.done) return step.value
@@ -1262,8 +1277,9 @@ async function importedEventsInSlices(
   threadId: string,
   local: DomainEvent[],
   estimated?: EstimatedTimes,
+  omitsAttachments = false,
 ): Promise<ProviderHistoryEntry[]> {
-  const steps = importSteps(events, threadId, local, estimated)
+  const steps = importSteps(events, threadId, local, estimated, omitsAttachments)
   for (;;) {
     const until = performance.now() + 8
     do {
@@ -1279,6 +1295,7 @@ function* importSteps(
   threadId: string,
   local: DomainEvent[],
   estimated?: EstimatedTimes,
+  omitsAttachments = false,
 ): Generator<void, ProviderHistoryEntry[]> {
   const finalItems = new Map(
     projectHistoryItems(events.map((event, seq) => ({ seq, event }))).map((item) => [
@@ -1388,7 +1405,7 @@ function* importSteps(
     const candidates = saved
       .flatMap((native) =>
         users.flatMap((item) => {
-          if (echoed.has(item.turnId) || !sameUserMessage(item, native)) return []
+          if (echoed.has(item.turnId) || !sameUserMessage(item, native, omitsAttachments)) return []
           const started = localTurnStarts.get(item.turnId)
           const distance = Math.min(
             Math.abs(item.createdAt - native.createdAt),
@@ -1529,7 +1546,7 @@ function* samePromptsInOrder(
   const words = local.map((item) => item.text?.trim())
   const sent = saved.map((item) => promptTexts(item).map((text) => text?.trim()))
   const same = (mine: number, theirs: number) =>
-    sent[theirs]!.includes(words[mine]) &&
+    samePromptText(words[mine], sent[theirs]!) &&
     sameNamedFiles(local[mine]!.attachments ?? [], saved[theirs]!.attachments ?? [])
   const pairs: Array<[Item, Item]> = []
   const notes = saved.flatMap((item, index) => (followsRestore(item) ? [index] : []))
@@ -1602,18 +1619,81 @@ const BRIEFING_CONTINUATION_STARTS = inEveryProductName(
   (name) => `Continue the ${name} Design Briefing using the answers below.\n`,
 )
 
+/** Exact plan-mode wrapper prepended for instructed-plan engines, in every product name. */
+const PLAN_ONLY_NOTICES = inEveryProductName(
+  (name) => `${name}${PLAN_ONLY_INSTRUCTION.slice(PRODUCT_NAME.length)}`,
+)
+
+const SYSTEM_INSTRUCTIONS_OPEN = '<system-instructions>\n'
+const SYSTEM_INSTRUCTIONS_CLOSE = '\n</system-instructions>\n\n'
+
+function withoutSystemInstructions(text: string | undefined): string | undefined {
+  if (text === undefined || !text.startsWith(SYSTEM_INSTRUCTIONS_OPEN)) return text
+  const close = text.indexOf(SYSTEM_INSTRUCTIONS_CLOSE, SYSTEM_INSTRUCTIONS_OPEN.length)
+  return close === -1 ? text : text.slice(close + SYSTEM_INSTRUCTIONS_CLOSE.length)
+}
+
+function withoutPlanOnlyInstruction(text: string): string {
+  const notice = startingText(text, PLAN_ONLY_NOTICES)
+  return notice === undefined ? text : text.slice(notice.length)
+}
+
+/**
+ * Known slash-command aliases a provider saves under their canonical command name
+ * (e.g. Claude Code saves `/cost` and `/stats` as `/usage`).
+ */
+const SLASH_COMMAND_ALIASES = new Map<string, string>([
+  ['/cost', '/usage'],
+  ['/stats', '/usage'],
+  ['/quit', '/exit'],
+  ['/bye', '/exit'],
+  ['/new', '/clear'],
+  ['/reset', '/clear'],
+  ['/bug', '/feedback'],
+])
+
+/**
+ * Canonical form of a slash command prompt: collapses the separator between `/name` and its
+ * arguments to a single space (matching how providers rebuild `<command-name>` + `<command-args>`)
+ * and resolves known built-in aliases. Returns undefined for ordinary prose or filesystem paths.
+ */
+function normalizedSlashCommand(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  const trimmed = text.trim()
+  const match = /^(\/[^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed)
+  if (!match) return undefined
+  const rawName = match[1]!
+  if (rawName.indexOf('/', 1) !== -1) return undefined
+  const name = SLASH_COMMAND_ALIASES.get(rawName.toLowerCase()) ?? rawName
+  const args = match[2]?.trim()
+  return args ? `${name} ${args}` : name
+}
+
+function samePromptText(
+  local: string | undefined,
+  candidates: ReadonlyArray<string | undefined>,
+): boolean {
+  if (candidates.includes(local)) return true
+  const localCommand = normalizedSlashCommand(local)
+  if (localCommand === undefined) return false
+  return candidates.some((candidate) => normalizedSlashCommand(candidate) === localCommand)
+}
+
 /**
  * What an imported chat shows of a prompt TasteCode wrapped before sending it: the
  * user's words, or the request a not_design continuation carried. Only exact
  * prefixes and markers TasteCode writes are taken off, never user prose.
  */
 function shownWords(text: string): string {
-  let words = withoutRestoreNotice(text) ?? text
+  let words = withoutSystemInstructions(text) ?? text
+  words = withoutRestoreNotice(words) ?? words
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words.
   words = withoutLostTasksNotice(withoutContinuationContext(words))
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
+  // Plan-only instruction prepended for engines whose plan mode is instructed.
+  words = withoutPlanOnlyInstruction(words)
   // The Design follow-up envelope, matched by its whole text.
   const followUp = startingText(words, DESIGN_FOLLOW_UP_NOTICES)
   if (followUp !== undefined) words = words.slice(followUp.length)
@@ -1638,21 +1718,41 @@ function designContinuationRequest(text: string): string | undefined {
     : undefined
 }
 
-function sameUserMessage(left: Item, right: Item): boolean {
+function sameUserMessage(left: Item, right: Item, omitsAttachments = false): boolean {
+  const expected = promptTexts(right)
+  const prompt = left.text
+  if (
+    !samePromptText(prompt, expected) &&
+    !(
+      omitsAttachments &&
+      prompt &&
+      samePromptText(prompt.replace(/^(\s*)\$([^\s/][^\s]*)/, '$1/$2'), expected)
+    )
+  )
+    return false
+  const local = left.attachments ?? []
+  const native = right.attachments ?? []
+  if (omitsAttachments && native.length === 0) return true
+  if (sameAttachments(local, native)) return true
+  // A command expansion may put its pictures on a different row. Named files must still match.
   return (
-    promptTexts(right).includes(left.text) &&
-    sameAttachments(left.attachments ?? [], right.attachments ?? [])
+    normalizedSlashCommand(prompt) !== undefined &&
+    native.every((saved) => !saved.startsWith('data:')) &&
+    sameNamedFiles(local, native)
   )
 }
 
 /** A saved prompt as it was saved, and as the user wrote it before TasteCode wrapped it. */
 function promptTexts(right: Item): Array<string | undefined> {
-  let text = withoutRestoreNotice(right.text)
+  let text = withoutSystemInstructions(right.text)
+  text = withoutRestoreNotice(text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
   if (text !== undefined) text = withoutLostTasksNotice(withoutContinuationContext(text))
   // Sub-agent results the agent had not read go in front of the user's words.
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
+  // Plan-only instruction prepended for engines whose plan mode is instructed.
+  if (text !== undefined) text = withoutPlanOnlyInstruction(text)
   // Native logs contain our Design follow-up envelope; local history keeps only
   // the user's submission. Unwrap solely for echo matching, never arbitrary prose.
   if (text !== undefined && startingText(text, DESIGN_FOLLOW_UP_STARTS) !== undefined) {

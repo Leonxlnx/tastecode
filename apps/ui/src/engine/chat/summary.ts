@@ -26,6 +26,15 @@ export type Live = {
   /** How many lists the server had sent (`ProjectsStore.heard`) when an event last changed
       this: a list shown that came after it is newer, one that came before is not. */
   heard?: number
+  /** When a turn last started or ended in this chat, until the server's list catches up. */
+  updated?: number
+}
+
+/** App asks (`app-ask-`) intentionally outlive their turn until explicitly resolved. */
+const isAppAsk = (id: string) => id.startsWith('app-ask-')
+
+const clearTurnApprovals = (approvals: Set<string>) => {
+  for (const id of [...approvals]) if (!isAppAsk(id)) approvals.delete(id)
 }
 
 const blank = (): Live => ({
@@ -45,7 +54,12 @@ export const renewed = (live: Live | undefined, running = false): Live => ({
   running,
   starting: live?.starting === true,
   stopping: live?.stopping === true,
+  ...(live?.updated !== undefined ? { updated: live.updated } : {}),
 })
+
+/** Whether an event marks new turn activity that advances a chat's sidebar time. */
+export const touchesActivity = (event: DomainEvent): boolean =>
+  event.type === 'turn.started' || event.type === 'turn.completed' || event.type === 'thread.error'
 
 /** Whether an event says by itself how its chat stands: not one that ends an ask, which says
     nothing about a turn. */
@@ -64,6 +78,7 @@ export function track(
   lives: Map<string, Live>,
   threadId: string,
   event: DomainEvent,
+  at = Date.now(),
 ): { ended: boolean } | undefined {
   let live = lives.get(threadId)
   const get = () => {
@@ -72,7 +87,7 @@ export function track(
   }
   switch (event.type) {
     case 'turn.started':
-      Object.assign(get(), { running: true, starting: false, failed: false })
+      Object.assign(get(), { running: true, starting: false, failed: false, updated: at })
       return { ended: false }
     case 'turn.completed': {
       const now = get()
@@ -80,8 +95,9 @@ export function track(
       now.starting = false
       now.stopping = false
       now.failed = event.status === 'failed'
-      // The turn's asks went with it; a question can outlive its turn.
-      now.approvals.clear()
+      now.updated = at
+      // The turn's own asks went with it; app asks (`app-ask-`) and questions outlive the turn.
+      clearTurnApprovals(now.approvals)
       return { ended: true }
     }
     case 'thread.error': {
@@ -91,7 +107,8 @@ export function track(
       now.starting = false
       now.stopping = false
       now.failed = true
-      now.approvals.clear()
+      now.updated = at
+      clearTurnApprovals(now.approvals)
       now.inputs.clear()
       return { ended: was }
     }
@@ -195,12 +212,20 @@ export function summaryOf(
     waiting?: ChatWaiting[]
     /** The other chats that change files in its folder, by their ids in the window. */
     beside?: string[]
+    /** Latest live turn timestamp tracked separately from transient running state. */
+    updated?: number
     now?: number
   },
 ): ChatSummary {
   // A chat with no project works in a folder the server made for it: no folder of its own
   // to the window, with that one as where its files are.
   const alone = project.chat === true
+  const baseUpdated = session.lastActiveAt ?? session.createdAt
+  const updated = Math.max(
+    baseUpdated,
+    more.updated ?? baseUpdated,
+    more.live?.updated ?? baseUpdated,
+  )
   return {
     id: more.id,
     title: session.title,
@@ -211,7 +236,7 @@ export function summaryOf(
     ...(session.worktreePath ? { checkout: session.worktreePath } : {}),
     agent: sourceId(session),
     created: session.createdAt,
-    updated: session.lastActiveAt ?? session.createdAt,
+    updated,
     state: stateOf(session, more.live),
     ...activityField(session, more.live),
     unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
@@ -225,6 +250,7 @@ export function summaryOf(
     ...(alone ? { work: project.path } : {}),
     // The server keeps a chat's pin, so every client shows it.
     pinned: session.pinned === true,
+    ...(session.pinOrder ? { pinOrder: session.pinOrder } : {}),
     archived: more.archived,
     ...(more.waiting ? { waiting: more.waiting } : {}),
     ...(session.lastSaid ? { said: session.lastSaid } : {}),

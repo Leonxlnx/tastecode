@@ -40,7 +40,8 @@ import {
 } from './computer-use-overlay.js'
 import { ToastHold } from './toast-hold.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
-import { killTree } from '@harness/proc/kill'
+import { dataFolder } from '@harness/proc/data-folder'
+import { killTree, reapOrphanedProcesses } from '@harness/proc/kill'
 import { surviveClosedOutput } from '@harness/proc/output'
 import {
   ATTACHMENT_PREVIEW_SCHEME,
@@ -69,6 +70,7 @@ import {
   requestWindowAttention,
   type ShownNotification,
 } from './chat-notifier.js'
+import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
@@ -125,7 +127,6 @@ import {
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
 import { openProjectFile } from './open-project-file.js'
-import { openThemeFile } from './open-theme-file.js'
 import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
@@ -921,6 +922,11 @@ function startOwnedServer(): boolean {
     onComputerUse: (using: boolean) => showComputerUse(using),
     // A checkout is about to be deleted: on Windows a shell in it would keep its folder.
     onEndTerminals: (folder: string) => luneriHost?.endTerminals(folder) ?? Promise.resolve(),
+    onReapOrphans: (ownerPid?: number) =>
+      reapOrphanedProcesses(dataFolder(serverEnv), {
+        ownerPid,
+        ownerConfirmedDead: ownerPid !== undefined,
+      }).then(() => undefined),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -969,7 +975,9 @@ function launchUtilityServer(
     signalCode: null,
     kill: () => child.kill(),
   }
+  let lastPid: number | undefined
   child.on('spawn', () => {
+    lastPid = child.pid
     serverPid = child.pid
   })
   child.on('exit', (code) => {
@@ -977,6 +985,9 @@ function launchUtilityServer(
     serverPid = undefined
   })
   return {
+    get pid() {
+      return child.pid ?? lastPid
+    },
     get stdout() {
       return child.stdout
     },
@@ -1837,6 +1848,13 @@ ipcMain.handle('harness:writeClipboardText', (event, value: unknown) => {
   clipboard.writeText(clipboardText(value))
 })
 
+ipcMain.handle('harness:writeClipboardImage', (event, value: unknown) => {
+  requireOwnRenderer(event.sender)
+  const image = nativeImage.createFromBuffer(Buffer.from(clipboardImage(value)))
+  if (image.isEmpty()) throw new Error('Invalid clipboard image')
+  clipboard.writeImage(image)
+})
+
 ipcMain.handle('harness:capturePreview', (event, value: unknown) =>
   previewCaptures.captureAfterValidation(
     value,
@@ -2059,15 +2077,6 @@ ipcMain.handle(
     })
   },
 )
-
-// "Open file" for a theme (Settings > Appearance, the theme editor), with the person's own editor.
-ipcMain.handle('harness:openThemeFile', async (event, value: unknown): Promise<string> => {
-  requireOwnRenderer(event.sender)
-  return openThemeFile(value, path.join(productDataPath, 'themes'), {
-    openPath: (file) => shell.openPath(file),
-    showItemInFolder: (file) => shell.showItemInFolder(file),
-  })
-})
 
 // The address a page of the chat's folder shows at in the Browser, or null (project-pages.ts).
 ipcMain.handle(

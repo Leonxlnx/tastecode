@@ -21,6 +21,7 @@ import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
 import { finishedWords, helpersAsking, lostWords } from './background-words'
 import { armedNow, CONTINUE, disarmResume } from './resume'
+import { withTier } from './setupTier'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -336,7 +337,13 @@ function hear(message: HostMessage) {
   } else if (message.type === 'chat.deleted') {
     settleDraft(message.chat, message.gone)
   } else if (message.type === 'chat.commands') {
-    set({ commands: { ...state.commands, [message.cwd]: message.commands } })
+    const key = commandKey(
+      message.cwd,
+      message.agent ?? '',
+      message.account ?? '',
+      message.chat ?? '',
+    )
+    set({ commands: { ...state.commands, [key]: message.commands } })
   } else if (message.type === 'chat.events') {
     let data = state.open[message.chat]
     const standIn = standIns.get(message.chat)
@@ -602,15 +609,27 @@ export const useSummary = (id: string | null) =>
   useSyncExternalStore(subscribe, () => state.chats.find((chat) => chat.id === id) ?? null)
 
 const NO_COMMANDS: ChatCommand[] = []
-export const useCommands = (cwd: string | null) =>
-  useSyncExternalStore(subscribe, () =>
-    cwd === null ? NO_COMMANDS : (state.commands[cwd] ?? NO_COMMANDS),
-  )
+const commandKey = (cwd: string, agent = '', account = '', chat = '') =>
+  `${cwd}\u0000${agent}\u0000${account}\u0000${chat}`
+export const useCommands = (cwd: string | null, agent = '', account = '', chat = '') =>
+  useSyncExternalStore(subscribe, () => {
+    if (cwd === null) return NO_COMMANDS
+    const exact = state.commands[commandKey(cwd, agent, account, chat)]
+    if (exact !== undefined) return exact
+    return !host.engine ? (state.commands[commandKey(cwd)] ?? NO_COMMANDS) : NO_COMMANDS
+  })
 const askedAt = new Map<string, number>()
-export function askCommands(cwd: string) {
-  if (Date.now() - (askedAt.get(cwd) ?? -Infinity) < 60_000) return
-  askedAt.set(cwd, Date.now())
-  send({ type: 'chat.commands', cwd })
+export function askCommands(cwd: string, agent = '', account = '', chat = '') {
+  const key = commandKey(cwd, agent, account, chat)
+  if (Date.now() - (askedAt.get(key) ?? -Infinity) < 60_000) return
+  askedAt.set(key, Date.now())
+  send({
+    type: 'chat.commands',
+    cwd,
+    ...(agent ? { agent } : {}),
+    ...(account ? { account } : {}),
+    ...(chat ? { chat } : {}),
+  })
 }
 
 export function openChat(id: string) {
@@ -708,6 +727,7 @@ export function sendMessage(
   account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
+  const resolvedSetup = withTier(setup)
   sentHere.add(id)
   if (chat) disarmResume(chat)
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
@@ -746,7 +766,7 @@ export function sendMessage(
           id,
           title,
           cwd: cwd ?? '',
-          agent: setup.agent,
+          agent: resolvedSetup.agent,
           created: now,
           updated: now,
           state: 'running',
@@ -764,7 +784,7 @@ export function sendMessage(
     type: 'chat.send',
     chat: id,
     parts,
-    setup,
+    setup: resolvedSetup,
     ...(cwd === undefined ? {} : { cwd }),
     ...(chat && edit ? { edit } : {}),
     ...(!chat && kind ? { kind } : {}),

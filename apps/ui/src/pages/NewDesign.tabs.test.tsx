@@ -161,7 +161,10 @@ const nameOf = (tab: Element | null | undefined) =>
   tab
     ?.querySelector('.yl-ptab__close')
     ?.getAttribute('aria-label')
-    ?.replace(/^Close /, '')
+    ?.replace(/^Close /, '') ??
+  // The last tab has no close button.
+  [...(tab?.querySelectorAll('.yl-ptab__label .nd-swap__word') ?? [])].at(-1)?.textContent ??
+  tab?.querySelector('.yl-ptab__label')?.textContent
 const labels = () =>
   [...document.querySelectorAll<HTMLElement>('.yl-mtabs .yl-ptab:not([data-leaving])')]
     .sort((a, b) => Number(a.style.order) - Number(b.style.order))
@@ -458,7 +461,7 @@ describe('a Browser tab among the others', () => {
     expect(stubs()[0]!.dataset['active']).toBe('true')
   })
 
-  it('closes with the window’s close key, and the last tab closed leaves New chat', async () => {
+  it('closes with the window’s close key, and the last tab stays', async () => {
     await start()
     await pickNew('Browser')
     await press('w')
@@ -472,7 +475,120 @@ describe('a Browser tab among the others', () => {
     )
     expect(labels()).toEqual(['Browser'])
     await press('w')
-    expect(labels()).toEqual(['New chat'])
+    expect(labels()).toEqual(['Browser'])
+    expect(stubs()).toHaveLength(1)
+  })
+
+  it('keeps Browser tab DOM nodes in place when top tabs are reordered by dragging', async () => {
+    await start()
+    await pickNew('Browser')
+    await act(async () =>
+      browsers.tabs
+        .get(1)!
+        .onPage({ url: 'http://127.0.0.1:4941/form', session: 'user', title: 'Form' }),
+    )
+    await press('t')
+    expect(labels()).toEqual(['New chat', 'Form', 'New chat'])
+
+    const main = host.querySelector<HTMLElement>('main.nd-main')!
+    const browserBody = host.querySelector<HTMLElement>('.nd-body[data-page="browser"]')!
+    const browserStub = stubs()[0]!
+    expect(browserStub.dataset['n']).toBe('1')
+
+    // Track whether React ever removes or reinserts any .nd-body under <main> (which would
+    // destroy an Electron <webview>'s page).
+    const movedNodes: Node[] = []
+    const origRemove = main.removeChild.bind(main)
+    const origInsert = main.insertBefore.bind(main)
+    const removeSpy = vi.spyOn(main, 'removeChild').mockImplementation((child) => {
+      movedNodes.push(child)
+      return origRemove(child)
+    })
+    const insertSpy = vi.spyOn(main, 'insertBefore').mockImplementation((child, ref) => {
+      if (child === browserBody) movedNodes.push(child)
+      return origInsert(child, ref)
+    })
+
+    // Lay out the 3 tab elements left-to-right so useTabDrag can compute drop targets.
+    const layoutStrip = () => {
+      const strip = document.querySelector<HTMLElement>('.yl-mtabs .yl-ptabs__list')!
+      strip.getBoundingClientRect = () =>
+        ({ left: 0, right: 300, top: 0, bottom: 32, width: 300, height: 32 }) as DOMRect
+      const tabs = [
+        ...document.querySelectorAll<HTMLElement>('.yl-mtabs .yl-ptab:not([data-leaving])'),
+      ].sort((a, b) => Number(a.style.order) - Number(b.style.order))
+      tabs.forEach((el, i) => {
+        Object.defineProperty(el, 'offsetLeft', { configurable: true, value: i * 100 })
+        Object.defineProperty(el, 'offsetWidth', { configurable: true, value: 100 })
+        el.getBoundingClientRect = () =>
+          ({
+            left: i * 100,
+            right: (i + 1) * 100,
+            top: 0,
+            bottom: 32,
+            width: 100,
+            height: 32,
+          }) as DOMRect
+      })
+      return tabs
+    }
+    const dragTab = async (fromIndex: number, toX: number) => {
+      const tabs = layoutStrip()
+      const target = tabs[fromIndex]!
+      const startX = fromIndex * 100 + 50
+      await act(async () => {
+        target.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            button: 0,
+            buttons: 1,
+            pointerId: 1,
+            clientX: startX,
+            bubbles: true,
+          }),
+        )
+        window.dispatchEvent(
+          new PointerEvent('pointermove', {
+            buttons: 1,
+            pointerId: 1,
+            clientX: toX,
+            bubbles: true,
+          }),
+        )
+        window.dispatchEvent(
+          new PointerEvent('pointerup', {
+            buttons: 0,
+            pointerId: 1,
+            clientX: toX,
+            bubbles: true,
+          }),
+        )
+      })
+    }
+
+    // 1. Drag the Browser tab one place to the right (past the third tab).
+    await dragTab(1, 260)
+    expect(labels()).toEqual(['New chat', 'New chat', 'Form'])
+    expect(movedNodes).toEqual([])
+    expect(host.querySelector('.nd-body[data-page="browser"]')).toBe(browserBody)
+    expect(stubs()[0]).toBe(browserStub)
+    expect(stubs()[0]!.dataset['n']).toBe('1')
+    expect(saved().tabs[2]).toEqual({
+      page: 'browser',
+      state: { url: 'http://127.0.0.1:4941/form', session: 'user', title: 'Form' },
+    })
+
+    // 2. Drag the Browser tab back to the middle, then drag the rightmost tab across it to the front.
+    await dragTab(2, 140)
+    expect(labels()).toEqual(['New chat', 'Form', 'New chat'])
+    await dragTab(2, 40)
+    expect(labels()).toEqual(['New chat', 'New chat', 'Form'])
+    expect(movedNodes).toEqual([])
+    expect(host.querySelector('.nd-body[data-page="browser"]')).toBe(browserBody)
+    expect(stubs()[0]).toBe(browserStub)
+    expect(stubs()[0]!.dataset['n']).toBe('1')
+
+    removeSpy.mockRestore()
+    insertSpy.mockRestore()
   })
 
   it('comes back after a restart on its address, in its session', async () => {

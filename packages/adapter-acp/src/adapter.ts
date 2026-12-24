@@ -25,11 +25,35 @@ import {
 } from '@harness/proc'
 import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
-import { askedFor, optionFor, type PermissionOption } from './approvals.js'
+import { askedFor, effectiveToolKind, optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
 import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
+import {
+  asRecord,
+  formatAcpErrorMessage,
+  isAuthRequired,
+  JSONRPC_INVALID_PARAMS,
+  JSONRPC_METHOD_NOT_FOUND,
+  toAcpError,
+  toSessionLoadError,
+} from './errors.js'
 import { Streamer } from './events.js'
 import type { AcpMcpServer } from './mcp.js'
+import {
+  AcpSubagentTracker,
+  AskUserQuestionExtRequestSchema,
+  buildXaiQuestionResponse,
+  ExitPlanModeExtRequestSchema,
+  isWakePromptId,
+  mapXaiQuestions,
+  PLAN_HANDED_OVER,
+  XaiQueueChangedSchema,
+  XaiSessionNotificationSchema,
+  XaiSessionUpdateSchema,
+  type MappedXaiQuestion,
+  type XaiSessionUpdate,
+  type XaiTaskSnapshot,
+} from './xai.js'
 import {
   configOptionValues,
   effortConfigOption,
@@ -47,6 +71,7 @@ import {
   RequestPermissionParamsSchema,
   decodeSessionNotification,
   type InitializeResult,
+  type NewSessionResult,
   type PermissionOptionKind,
   type PromptResult,
   type ContentBlock,
@@ -72,6 +97,12 @@ export type AcpAdapterEvents = {
   disconnected: []
   /** The agent advertised a different command list; read it with `listCommands()`. */
   commandsChanged: []
+  /** Whether background work or a follow-up wake turn is still pending changed. */
+  backgroundWorkChanged: []
+  /** The list of running background tasks or background subagents changed. */
+  backgroundTasksChanged: []
+  /** Final task descriptions from a process that ended while background tasks were running. */
+  backgroundTasksLost: [readonly string[]]
 }
 
 export type AcpStartOptions = {
@@ -119,6 +150,8 @@ export type AcpLaunchOptions = {
    * each one: an agent whose own mode accepts edits silently would write anyway.
    */
   plan?: 'instructed'
+  /** Declared subagent progress support when the agent exposes child lifecycle updates. */
+  subagents?: Capabilities['subagents']
 }
 
 /**
@@ -207,13 +240,30 @@ export function probeAgentSession(agentId: string): Promise<AcpSessionProbe> {
   return running
 }
 
-/** ACP's `auth_required` error code. */
-const ACP_AUTH_REQUIRED = -32000
+const COMPLETED_PROMPT_HISTORY_LIMIT = 200
+const FINISHED_TASK_STATUSES = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'canceled',
+  'killed',
+  'stopped',
+])
+const TURN_CONTENT_UPDATES = new Set([
+  'agent_message_chunk',
+  'agent_thought_chunk',
+  'tool_call',
+  'tool_call_update',
+  'plan',
+])
 
-/** ACP's `auth_required` error, or an older agent that only says so in words. */
-function isAuthRequired(cause: unknown): boolean {
-  if (cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED) return true
-  return /auth/i.test(cause instanceof Error ? cause.message : String(cause))
+type BackgroundRow = { id: string; description: string }
+
+function sameBackgroundRows(a: readonly BackgroundRow[], b: readonly BackgroundRow[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((row, index) => row.id === b[index]!.id && row.description === b[index]!.description)
+  )
 }
 
 const IMAGE_MIME_TYPES = new Map([
@@ -277,6 +327,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     ((approval: ApprovalMode, available: readonly string[]) => string | undefined) | undefined
   readonly #env: Record<string, string> | undefined
   readonly #plan: 'instructed' | undefined
+  readonly #subagentsCapability: Capabilities['subagents'] | undefined
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
@@ -287,17 +338,25 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #preparing: AbortController | undefined
   #rpc: AcpRpc | undefined
   #initialize: InitializeResult | undefined
+  #hasXaiExtensions = false
   #sessionId: string | undefined
+  #threadId: string | undefined
+  #loadingSessionId: string | undefined
   #workspacePath = ''
   #model: string | undefined
   #effort: string | undefined
   /** The session's config selects, read from the session itself where it names them. */
   #modelConfigId: string | undefined
+  #modelConfigFromFallback = false
   #effortConfigId: string | undefined
   #modeConfigId: string | undefined
   #modeValues: string[] = []
+  /** The agent's current session mode (`plan`, `default`, …) from mode updates or session open. */
+  #agentModeId: string | undefined
   #streamer: Streamer | undefined
-  #activeTurn: { threadId: string; turnId: string } | undefined
+  #activeTurn:
+    | { threadId: string; turnId: string; providerInitiated?: boolean; wakePromptId?: string }
+    | undefined
   #turnCounter = 0
   #instructions: string | undefined
   #instructionsPending = false
@@ -313,17 +372,41 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * held here rather than answered eagerly — replying early would be answering
    * on the user's behalf, which is the one thing an approval must never do.
    */
-  #pendingApprovals = new Map<string, (result: JsonRpcValue) => void>()
-  /** The options the agent offered, kept until the user answers. */
-  #optionsById = new Map<string, PermissionOption[]>()
-  /** The tool call each waiting request is about, to judge it again when the mode changes. */
-  #callsById = new Map<string, ToolCallFields>()
+  #pendingApprovals = new Map<
+    string,
+    { respond: (result: JsonRpcValue) => void; options: PermissionOption[]; call: ToolCallFields }
+  >()
+  /** `_x.ai/exit_plan_mode` requests waiting on the user to approve or revise the plan. */
+  #pendingPlanExits = new Map<string, (result: JsonRpcValue) => void>()
+  /** `_x.ai/ask_user_question` requests waiting on the user's answers. */
+  #pendingUserInputs = new Map<
+    string,
+    { respond: (result: JsonRpcValue) => void; mapped: MappedXaiQuestion[] }
+  >()
+  /** Subagent spawn calls and child session progress for the active process. */
+  #subagents: AcpSubagentTracker
+  /** Running stoppable background commands/monitors reported by the agent. */
+  #backgroundTaskMap = new Map<string, BackgroundRow>()
+  /** Running background subagents reported via `background_tasks` (`kind: 'subagent'`). */
+  #reportedBackgroundAgents = new Map<string, BackgroundRow>()
+  // A spawn stays active until its matching finish, even if a task list arrives in between.
+  #spawnedBackgroundAgents = new Map<string, BackgroundRow>()
+  #lastBackgroundTasks: BackgroundRow[] = []
+  #lastBackgroundAgents: BackgroundRow[] = []
+  #lastHasBackgroundWork = false
+  /** Background task/subagent completions that promised an agent-initiated wake turn. */
+  #pendingWakes = 0
+  /** Prompt id advertised by `_x.ai/queue/changed` for an incoming wake turn. */
+  #queuedWakePromptId: string | undefined
+  /** Prompt ids already reported finished, so late frames never reopen a closed turn. */
+  #completedPromptIds = new Set<string>()
   /** The agent's last advertised commands; it sends them right after session/new. */
   #commands: ProviderCommand[] = []
   #commandsKey = '[]'
 
   constructor(agentId: string, launch?: AcpLaunchOptions, managedMcp?: AcpManagedMcp) {
     super()
+    this.#subagents = new AcpSubagentTracker((event) => this.emit('event', event))
     this.#managedMcp = managedMcp?.servers ?? []
     this.#spawn = launch?.spawn ?? spawnCli
     this.#provider = launch?.provider ?? 'acp'
@@ -332,6 +415,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#modeForApproval = launch?.modeForApproval
     this.#env = launch?.env
     this.#plan = launch?.plan
+    this.#subagentsCapability = launch?.subagents
     this.#argsFor = launch?.argsFor
     this.#settings = { ...launch?.settings }
     if (launch) {
@@ -354,51 +438,40 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   get capabilities(): Capabilities {
+    const subagents =
+      this.#subagentsCapability ??
+      (this.#provider === 'grok' || this.#hasXaiExtensions ? 'progress' : undefined)
     return {
       ...ACP_CAPABILITIES,
       images: this.#images,
       imageFiles: true,
       ...(this.#plan ? { plan: this.#plan } : {}),
+      ...(subagents ? { subagents } : {}),
     }
   }
 
   async startThread(workspacePath: string, options: AcpStartOptions = {}): Promise<Thread> {
-    this.#preparing?.abort()
-    this.#setApproval(options.approval)
-    this.#instructions = options.instructions
-    this.#instructionsPending = Boolean(options.instructions)
-    this.#model = options.model
-    this.#effort = options.effort
+    this.#prepareSession(options, Boolean(options.instructions))
     const rpc = await this.#connect(workspacePath, options.model)
 
     const session = await this.#answered(
       rpc.request(
         'session/new',
-        {
-          cwd: workspacePath,
-          mcpServers: this.#sessionMcpServers(),
-        },
+        { cwd: workspacePath, mcpServers: this.#sessionMcpServers() },
         { result: NewSessionResultSchema },
       ),
       SESSION_QUIET_MS,
     ).catch((cause) => {
-      // Agents report an expired or missing login as a bare protocol error.
-      // Passing that through gives the user two words and no way forward, so
-      // it becomes the one instruction that actually fixes it.
+      // Agents report an expired or missing login as a bare protocol error,
+      // and Grok packs API/auth reasons inside JsonRpcError.data while leaving
+      // the top-level message as "Internal error".
       if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
-      throw cause
+      throw toAcpError(cause, () => this.#notSignedIn())
     })
     if (!session.sessionId) throw new Error(`${this.#spec.name} started no session`)
     this.#sessionId = session.sessionId
-    this.#recordConfigOptions(session)
-    await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
-
-    return {
-      id: `acp-${this.#spec.id}-${session.sessionId}`,
-      provider: this.#provider,
-      workspacePath,
-      createdAt: Date.now(),
-    }
+    if (session.modes?.currentModeId) this.#agentModeId = session.modes.currentModeId
+    return this.#finishSessionOpen(session.sessionId, workspacePath, session, options)
   }
 
   async resumeThread(
@@ -406,35 +479,64 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     workspacePath: string,
     options: AcpStartOptions = {},
   ): Promise<Thread> {
-    this.#preparing?.abort()
-    this.#setApproval(options.approval)
-    this.#instructions = options.instructions
-    this.#instructionsPending = false
-    this.#model = options.model
-    this.#effort = options.effort
+    this.#prepareSession(options, false)
     const sessionId = parseAcpThreadId(threadId, this.#spec.id)
     const rpc = await this.#connect(workspacePath, options.model)
     if (!this.#loadSession) {
       await this.dispose()
       throw new Error(`${this.#spec.name} does not support session resume`)
     }
-    const loaded = await this.#answered(
-      rpc.request('session/load', {
-        sessionId,
-        cwd: workspacePath,
-        mcpServers: this.#sessionMcpServers(),
-      }),
-      SESSION_QUIET_MS,
-    )
-    this.#sessionId = sessionId
-    const reloaded = NewSessionResultSchema.safeParse(loaded ?? {})
-    this.#recordConfigOptions(reloaded.success ? reloaded.data : undefined)
+    const reloaded = await this.#loadAcpSession(rpc, sessionId, workspacePath)
+    return this.#finishSessionOpen(sessionId, workspacePath, reloaded, options)
+  }
+
+  #prepareSession(options: AcpStartOptions, instructionsPending: boolean): void {
+    this.#preparing?.abort()
+    this.#setApproval(options.approval)
+    this.#instructions = options.instructions
+    this.#instructionsPending = instructionsPending
+    this.#model = options.model
+    this.#effort = options.effort
+  }
+
+  async #finishSessionOpen(
+    sessionId: string,
+    workspacePath: string,
+    session: NewSessionResult | undefined,
+    options: AcpStartOptions,
+  ): Promise<Thread> {
+    this.#threadId = `acp-${this.#spec.id}-${sessionId}`
+    this.#recordConfigOptions(session)
     await this.#answered(this.#selectStartSettings(options), SESSION_QUIET_MS)
-    return {
-      id: `acp-${this.#spec.id}-${sessionId}`,
-      provider: this.#provider,
-      workspacePath,
-      createdAt: Date.now(),
+    return { id: this.#threadId, provider: this.#provider, workspacePath, createdAt: Date.now() }
+  }
+
+  async #loadAcpSession(
+    rpc: AcpRpc,
+    sessionId: string,
+    workspacePath: string,
+  ): Promise<NewSessionResult | undefined> {
+    this.#agentModeId = undefined
+    this.#loadingSessionId = sessionId
+    try {
+      const loaded = await this.#answered(
+        rpc.request('session/load', {
+          sessionId,
+          cwd: workspacePath,
+          mcpServers: this.#sessionMcpServers(),
+        }),
+        SESSION_QUIET_MS,
+      )
+      this.#sessionId = sessionId
+      const parsed = NewSessionResultSchema.safeParse(loaded ?? {})
+      if (parsed.success && parsed.data.modes?.currentModeId) {
+        this.#agentModeId = parsed.data.modes.currentModeId
+      }
+      return parsed.success ? parsed.data : undefined
+    } catch (cause) {
+      throw toSessionLoadError(cause, workspacePath, () => this.#notSignedIn())
+    } finally {
+      this.#loadingSessionId = undefined
     }
   }
 
@@ -473,6 +575,15 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
+    // If the session is stuck in the agent's own plan mode (for example from an
+    // earlier plan turn or a resumed session saved in plan mode), switch it back
+    // to default mode before starting an ordinary build turn.
+    if (!plan && this.#agentModeId === 'plan') {
+      await rpc
+        .request('session/set_mode', { sessionId: this.#sessionId, modeId: 'default' })
+        .catch(() => undefined)
+      this.#agentModeId = 'default'
+    }
 
     // A skill picked as `$name` runs as the agent's own `/name` command.
     const message = skillMentionAsCommand(text, this.#commands)
@@ -501,18 +612,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     )
       throw new Error('ACP prompt preparation was interrupted')
 
-    // The random suffix keeps turn ids from a resumed process distinct from
-    // the persisted turns of the process it replaced — a bare counter reset
-    // to zero on every construction and merged two different turns' items.
-    const turnId = `${threadId}-turn-${++this.#turnCounter}-${crypto.randomUUID().slice(0, 8)}`
-    const streamer = new Streamer(turnId)
-    this.#streamer = streamer
-    this.#activeTurn = { threadId, turnId }
-
-    this.emit('event', {
-      type: 'turn.started',
-      turn: { id: turnId, threadId, status: 'running', createdAt: Date.now() },
-    })
+    const { turnId, streamer } = this.#openTurn(threadId)
 
     // Deliberately not awaited inline: updates stream in while this is pending,
     // and the caller needs the turn id now to route them.
@@ -529,21 +629,15 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       .then((result) => this.#finishTurn(threadId, turnId, result, streamer))
       .catch((cause) => {
         if (this.#streamer !== streamer) return
-        this.#clearTurn('failed')
-        this.emit('event', {
-          type: 'thread.error',
+        // An agent may accept the session and refuse only the prompt (Kimi
+        // checks one sign-in for session/new and its model provider's own on
+        // the turn), and Grok carries the real error text in JsonRpcError.data.
+        this.#completeTurn(
           threadId,
-          // An agent may accept the session and refuse only the prompt (Kimi
-          // checks one sign-in for session/new and its model provider's own on
-          // the turn), so the prompt's auth_required gets the same words.
-          message:
-            cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED
-              ? this.#notSignedIn()
-              : cause instanceof Error
-                ? cause.message
-                : String(cause),
-        })
-        this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
+          turnId,
+          'error',
+          formatAcpErrorMessage(cause, () => this.#notSignedIn()),
+        )
       })
 
     return turnId
@@ -564,20 +658,34 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // A notification, not a request: the agent acknowledges by resolving the
     // in-flight prompt with `cancelled`, not by replying to this.
     this.#rpc.notify('session/cancel', { sessionId: this.#sessionId })
-    // An agent blocked on a permission request cannot resolve that prompt, so
-    // the spec has the client answer each one `cancelled` after the cancel.
-    this.#cancelPendingApprovals()
+    // An agent blocked on a permission request or question cannot resolve that
+    // prompt, so the client cancels each waiting request after session/cancel.
+    this.#cancelPendingRequests()
   }
 
   respondToApproval(approvalId: string, decision: ApprovalDecision): void {
-    const respond = this.#pendingApprovals.get(approvalId)
-    if (!respond) return
+    const respondPlan = this.#pendingPlanExits.get(approvalId)
+    if (respondPlan) {
+      this.#pendingPlanExits.delete(approvalId)
+      const outcome =
+        decision === 'approve' || decision === 'approve-session'
+          ? 'approved'
+          : decision === 'abort'
+            ? 'abandoned'
+            : 'revise'
+      if (outcome !== 'revise') this.#agentModeId = 'default'
+      respondPlan({ outcome, feedback: null })
+      this.emit('event', { type: 'approval.resolved', id: approvalId })
+      if (decision === 'abort') void this.interrupt()
+      return
+    }
+
+    const pending = this.#pendingApprovals.get(approvalId)
+    if (!pending) return
     this.#pendingApprovals.delete(approvalId)
 
-    const optionId = optionFor(this.#optionsById.get(approvalId) ?? [], decision)
-    this.#optionsById.delete(approvalId)
-    this.#callsById.delete(approvalId)
-    respond(
+    const optionId = optionFor(pending.options, decision)
+    pending.respond(
       optionId
         ? { outcome: { outcome: 'selected', optionId } }
         : // No matching option means we cannot express the answer. Cancelling is
@@ -587,6 +695,15 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.emit('event', { type: 'approval.resolved', id: approvalId })
 
     if (decision === 'abort') void this.interrupt()
+  }
+
+  /** Answers a pending `_x.ai/ask_user_question` prompt from the agent. */
+  respondToUserInput(requestId: string, answers: Record<string, string[]>): void {
+    const pending = this.#pendingUserInputs.get(requestId)
+    if (!pending) return
+    this.#pendingUserInputs.delete(requestId)
+    pending.respond(buildXaiQuestionResponse(pending.mapped, answers))
+    this.emit('event', { type: 'user_input.resolved', id: requestId })
   }
 
   /** Live access-level change; read again for every permission request. */
@@ -605,19 +722,71 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * ever an allow: nothing waiting is refused for the person.
    */
   #allowWhatNoLongerAsks(): void {
-    for (const [id, respond] of [...this.#pendingApprovals]) {
-      const call = this.#callsById.get(id)
-      if (!call || this.#autoDecision(call) !== 'allow_once') continue
-      const optionId = this.#optionsById
-        .get(id)
-        ?.find((option) => option.kind === 'allow_once')?.optionId
+    if (!this.#planTurn && this.#approval === 'full') {
+      for (const [id, respondPlan] of this.#pendingPlanExits) {
+        this.#pendingPlanExits.delete(id)
+        this.#agentModeId = 'default'
+        respondPlan({ outcome: 'approved', feedback: null })
+        this.emit('event', { type: 'approval.resolved', id, by: 'mode', mode: this.#approval })
+      }
+    }
+    for (const [id, pending] of this.#pendingApprovals) {
+      if (this.#autoDecision(pending.call) !== 'allow_once') continue
+      const optionId = pending.options.find((option) => option.kind === 'allow_once')?.optionId
       if (!optionId) continue
       this.#pendingApprovals.delete(id)
-      this.#optionsById.delete(id)
-      this.#callsById.delete(id)
-      respond({ outcome: { outcome: 'selected', optionId } })
+      pending.respond({ outcome: { outcome: 'selected', optionId } })
       this.emit('event', { type: 'approval.resolved', id, by: 'mode', mode: this.#approval })
     }
+  }
+
+  /**
+   * Whether the agent still has background tasks, background subagents, or a
+   * pending/running wake turn after the user's turn ended.
+   */
+  hasBackgroundWork(): boolean {
+    return (
+      this.#backgroundTaskMap.size > 0 ||
+      this.#allBackgroundAgents().length > 0 ||
+      this.#pendingWakes > 0 ||
+      this.#activeTurn?.providerInitiated === true
+    )
+  }
+
+  onBackgroundWorkChanged(listener: () => void): () => void {
+    this.on('backgroundWorkChanged', listener)
+    return () => this.off('backgroundWorkChanged', listener)
+  }
+
+  /** Running background shell commands/monitors the user can inspect and stop. */
+  backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
+    return [...this.#backgroundTaskMap.values()]
+  }
+
+  /** Running background subagents in this agent process. */
+  backgroundAgents(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#allBackgroundAgents()
+  }
+
+  onBackgroundTasksChanged(listener: () => void): () => void {
+    this.on('backgroundTasksChanged', listener)
+    return () => this.off('backgroundTasksChanged', listener)
+  }
+
+  onBackgroundTasksLost(listener: (tasks: readonly string[]) => void): () => void {
+    this.on('backgroundTasksLost', listener)
+    return () => this.off('backgroundTasksLost', listener)
+  }
+
+  /** Stops one running background task (`_x.ai/task/kill`); already ended is a no-op. */
+  async stopBackgroundTask(taskId: string): Promise<void> {
+    if (!this.#backgroundTaskMap.has(taskId) || !this.#rpc || !this.#sessionId) return
+    await this.#rpc.request('_x.ai/task/kill', {
+      sessionId: this.#sessionId,
+      taskId,
+      source: 'user',
+    })
+    if (this.#backgroundTaskMap.delete(taskId)) this.#emitBackgroundState()
   }
 
   onDisconnected(listener: () => void): () => void {
@@ -677,7 +846,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #clearTurn(toolStatus: 'completed' | 'failed' = 'failed'): void {
     this.#finishStreamer(toolStatus)
     this.#activeTurn = undefined
-    this.#cancelPendingApprovals()
+    this.#cancelPendingRequests()
+    this.#emitBackgroundState()
   }
 
   /** Complete the ACP initialize handshake without creating a paid session. */
@@ -703,19 +873,23 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#preparing?.abort()
     this.#preparing = undefined
     this.#clearTurn()
+    this.#endBackgroundWork()
     const stopped = this.#rpc ? Promise.resolve(this.#rpc.dispose()) : this.#processStop
     this.#rpc = undefined
     this.#initialize = undefined
+    this.#hasXaiExtensions = false
     this.#sessionId = undefined
+    this.#threadId = undefined
+    this.#loadingSessionId = undefined
     this.#model = undefined
     this.#effort = undefined
     this.#modelConfigId = undefined
     this.#effortConfigId = undefined
     this.#modeConfigId = undefined
     this.#modeValues = []
+    this.#agentModeId = undefined
     this.#loadSession = false
-    this.#pendingApprovals.clear()
-    this.#callsById.clear()
+    this.#completedPromptIds.clear()
     this.#commands = []
     this.#commandsKey = '[]'
     this.#processStop = stopped
@@ -732,7 +906,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         this.#model = settings.model
       }
       if (settings.effort && settings.effort !== this.#effort && this.#effortConfigId) {
-        await this.#selectSessionEffort(settings.effort)
+        await this.#setConfigOption(this.#effortConfigId, settings.effort)
         this.#effort = settings.effort
       }
       return
@@ -753,21 +927,14 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#relaunching = true
     this.#rpc = undefined
     this.#sessionId = undefined
+    this.#endBackgroundWork()
     try {
       await previous?.dispose()
       this.#settings = next
       const rpc = await this.#connect(this.#workspacePath, next.model, generation)
       if (!this.#loadSession)
         throw new Error(`${this.#spec.name} no longer supports session resume`)
-      await this.#answered(
-        rpc.request('session/load', {
-          sessionId,
-          cwd: this.#workspacePath,
-          mcpServers: this.#sessionMcpServers(),
-        }),
-        SESSION_QUIET_MS,
-      )
-      this.#sessionId = sessionId
+      await this.#loadAcpSession(rpc, sessionId, this.#workspacePath)
       this.#model = next.model
     } catch (error) {
       // The old process is gone. Report the session lost so it is resumed afresh.
@@ -810,6 +977,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
           this.#sessionId = undefined
           const turn = this.#activeTurn
           this.#clearTurn()
+          this.#endBackgroundWork()
           if (turn) {
             this.emit('event', {
               type: 'thread.error',
@@ -865,6 +1033,9 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     this.#images = init.agentCapabilities?.promptCapabilities?.image ?? false
     this.#loadSession = init.agentCapabilities?.loadSession ?? false
+    const capMeta = init.agentCapabilities?._meta
+    this.#hasXaiExtensions =
+      capMeta !== undefined && Object.keys(capMeta).some((key) => key.startsWith('x.ai/'))
     return rpc
   }
 
@@ -920,11 +1091,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     })
   }
 
-  #recordConfigOptions(session: { configOptions?: unknown } | undefined): void {
-    const parsed = session ? NewSessionResultSchema.safeParse(session) : undefined
-    const data = parsed?.success ? parsed.data : undefined
-    this.#modelConfigId =
-      (data ? modelConfigOption(data)?.id : undefined) ?? this.#spec.modelConfigId
+  #recordConfigOptions(data: NewSessionResult | undefined): void {
+    const discovered = data ? modelConfigOption(data)?.id : undefined
+    this.#modelConfigId = discovered ?? this.#spec.modelConfigId
+    this.#modelConfigFromFallback = !discovered && Boolean(this.#spec.modelConfigId)
     this.#effortConfigId = data ? effortConfigOption(data)?.id : undefined
     const modeOption = data ? modeConfigOption(data) : undefined
     this.#modeConfigId = modeOption?.id
@@ -933,37 +1103,39 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   async #selectStartSettings(options: AcpStartOptions): Promise<void> {
     await this.#selectSessionModel(options.model)
-    await this.#selectSessionEffort(options.effort)
+    await this.#setConfigOption(this.#effortConfigId, options.effort)
     await this.#selectSessionMode(this.#approval)
   }
 
-  async #selectSessionModel(model: string | undefined): Promise<void> {
-    if (!model || !this.#modelConfigId || !this.#rpc || !this.#sessionId) return
+  async #setConfigOption(configId: string | undefined, value: string | undefined): Promise<void> {
+    if (!configId || !value || !this.#rpc || !this.#sessionId) return
     await this.#rpc.request('session/set_config_option', {
       sessionId: this.#sessionId,
-      configId: this.#modelConfigId,
-      value: model,
+      configId,
+      value,
     })
   }
 
-  async #selectSessionEffort(effort: string | undefined): Promise<void> {
-    if (!effort || !this.#effortConfigId || !this.#rpc || !this.#sessionId) return
-    await this.#rpc.request('session/set_config_option', {
-      sessionId: this.#sessionId,
-      configId: this.#effortConfigId,
-      value: effort,
-    })
+  async #selectSessionModel(model: string | undefined): Promise<void> {
+    try {
+      await this.#setConfigOption(this.#modelConfigId, model)
+    } catch (error) {
+      // Kimi 1.5 advertises no config options and returns -32601 Method not found
+      // for session/set_config_option; ignore only when using the fallback id.
+      if (this.#modelConfigFromFallback && error instanceof JsonRpcError && error.code === -32601) {
+        this.emit('log', `${this.#spec.name} does not support session/set_config_option for model`)
+        return
+      }
+      throw error
+    }
   }
 
   async #selectSessionMode(approval: ApprovalMode): Promise<void> {
-    if (!this.#modeForApproval || !this.#modeConfigId || !this.#rpc || !this.#sessionId) return
-    const value = this.#modeForApproval(approval, this.#modeValues)
-    if (!value) return
-    await this.#rpc.request('session/set_config_option', {
-      sessionId: this.#sessionId,
-      configId: this.#modeConfigId,
-      value,
-    })
+    if (!this.#modeForApproval) return
+    await this.#setConfigOption(
+      this.#modeConfigId,
+      this.#modeForApproval(approval, this.#modeValues),
+    )
   }
 
   #setApproval(approval: ApprovalMode | undefined): void {
@@ -974,15 +1146,33 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   #onNotification(method: string, params: JsonRpcValue | undefined): void {
+    if (method === '_x.ai/queue/changed') {
+      this.#onXaiQueueChanged(params)
+      return
+    }
+    if (
+      method === '_x.ai/session_notification' ||
+      method === '_x.ai/task_backgrounded' ||
+      method === '_x.ai/task_completed'
+    ) {
+      this.#onXaiNotification(params)
+      return
+    }
     if (method !== 'session/update') return
     const notification = decodeSessionNotification(params)
     if (!notification) return
     const update = notification.update
     if (!update) return
 
-    if (update.sessionUpdate === 'usage_update') {
-      const usage = acpSessionUsage(update, this.#model)
-      if (usage) this.emit('event', { type: 'usage.updated', usage })
+    const sessionId = notification.sessionId
+    const expectedSessionId = this.#loadingSessionId ?? this.#sessionId
+    if (sessionId && expectedSessionId && sessionId !== expectedSessionId) {
+      if (!this.#loadingSessionId) this.#subagents.onChildUpdate(sessionId, update)
+      return
+    }
+
+    if (update.sessionUpdate === 'current_mode_update') {
+      if (update.currentModeId) this.#agentModeId = update.currentModeId
       return
     }
 
@@ -993,19 +1183,247 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       update.sessionUpdate === 'available_commands_update' ||
       update.sessionUpdate === 'available_commands'
     ) {
-      const sessionId = notification.sessionId
-      if (sessionId && this.#sessionId && sessionId !== this.#sessionId) return
       this.#setCommands(mapAcpCommands(update.availableCommands ?? []))
       return
     }
 
-    if (!this.#streamer) return
+    if (this.#loadingSessionId || notification._meta?.['isReplay'] === true) return
 
-    if (update.sessionUpdate === 'current_mode_update') return
-
-    for (const event of this.#streamer.translate(update)) {
-      this.emit('event', event)
+    if (update.sessionUpdate === 'usage_update') {
+      const usage = acpSessionUsage(update, this.#model)
+      if (usage) this.emit('event', { type: 'usage.updated', usage })
+      return
     }
+
+    const promptId =
+      typeof notification._meta?.['promptId'] === 'string'
+        ? notification._meta['promptId']
+        : undefined
+    if (!this.#streamer) {
+      if (!update.sessionUpdate || !TURN_CONTENT_UPDATES.has(update.sessionUpdate)) return
+      if (!this.#maybeStartWakeTurn(promptId)) return
+    }
+    const streamer = this.#streamer
+    if (!streamer) return
+
+    const isTool =
+      update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update'
+    if (isTool) this.#subagents.noteParentUpdate(update)
+    for (const event of streamer.translate(update)) {
+      this.emit('event', this.#subagents.decorateEvent(event))
+    }
+    if (isTool) this.#emitBackgroundState()
+  }
+
+  #isOtherSession(sessionId: string | undefined): boolean {
+    return Boolean(sessionId && this.#sessionId && sessionId !== this.#sessionId)
+  }
+
+  #onXaiQueueChanged(params: JsonRpcValue | undefined): void {
+    if (this.#loadingSessionId) return
+    const parsed = XaiQueueChangedSchema.safeParse(params)
+    if (!parsed.success || this.#isOtherSession(parsed.data.sessionId)) return
+    this.#hasXaiExtensions = true
+    const { runningPromptId } = parsed.data
+    if (
+      runningPromptId &&
+      isWakePromptId(runningPromptId) &&
+      !this.#completedPromptIds.has(runningPromptId)
+    ) {
+      this.#queuedWakePromptId = runningPromptId
+    }
+  }
+
+  #onXaiNotification(params: JsonRpcValue | undefined): void {
+    if (this.#loadingSessionId) return
+    const envelope = XaiSessionNotificationSchema.safeParse(params)
+    if (!envelope.success || this.#isOtherSession(envelope.data.sessionId)) return
+    const { update } = envelope.data
+    if (!update) return
+    this.#hasXaiExtensions = true
+
+    const parsed = XaiSessionUpdateSchema.safeParse(update)
+    if (!parsed.success) return
+    const data = parsed.data
+    switch (data.sessionUpdate) {
+      case 'subagent_spawned': {
+        const spawned = this.#subagents.onSpawned(data)
+        if (!spawned) return
+        this.#spawnedBackgroundAgents.set(spawned.id, spawned)
+        break
+      }
+      case 'subagent_finished': {
+        const childId = this.#subagents.onFinished(data)
+        if (childId) {
+          this.#spawnedBackgroundAgents.delete(childId)
+          this.#reportedBackgroundAgents.delete(childId)
+        }
+        if (data.will_wake === true) this.#pendingWakes += 1
+        break
+      }
+      case 'task_backgrounded':
+        this.#recordBackgroundTask(data)
+        break
+      case 'task_completed': {
+        const taskId = data.task_snapshot?.task_id
+        if (taskId) {
+          this.#backgroundTaskMap.delete(taskId)
+          this.#reportedBackgroundAgents.delete(taskId)
+        }
+        if (data.will_wake === true) this.#pendingWakes += 1
+        break
+      }
+      case 'background_tasks':
+        this.#backgroundTaskMap.clear()
+        this.#reportedBackgroundAgents.clear()
+        for (const task of data.tasks) {
+          const status = task.status?.toLowerCase()
+          if (!status || !FINISHED_TASK_STATUSES.has(status)) this.#recordBackgroundTask(task)
+        }
+        break
+      case 'turn_completed':
+        this.#onXaiTurnCompleted(data)
+        return
+    }
+    this.#emitBackgroundState()
+  }
+
+  #recordBackgroundTask(task: XaiTaskSnapshot): void {
+    const row = {
+      id: task.task_id,
+      description: task.description?.trim() || task.command?.trim() || task.task_id,
+    }
+    const tasks =
+      task.kind === 'subagent' ? this.#reportedBackgroundAgents : this.#backgroundTaskMap
+    tasks.set(row.id, row)
+  }
+
+  #onXaiTurnCompleted(data: Extract<XaiSessionUpdate, { sessionUpdate: 'turn_completed' }>): void {
+    const promptId = data.prompt_id
+    if (promptId) {
+      this.#recordCompletedPrompt(promptId)
+      if (this.#queuedWakePromptId === promptId) this.#queuedWakePromptId = undefined
+    }
+    const turn = this.#activeTurn
+    if (!turn?.providerInitiated) {
+      if (!turn && promptId && isWakePromptId(promptId) && this.#pendingWakes > 0) {
+        this.#pendingWakes -= 1
+        this.#emitBackgroundState()
+      }
+      return
+    }
+    if (turn.wakePromptId && promptId && turn.wakePromptId !== promptId) return
+
+    let errorMessage: string | undefined
+    if (data.stop_reason === 'error') {
+      const err = data.error
+      const cause = err
+        ? new JsonRpcError(
+            err.code ?? -32603,
+            err.message ?? 'Internal error',
+            err.data as JsonRpcValue | undefined,
+          )
+        : new Error(data.agent_result?.trim() || 'The background follow-up turn failed.')
+      errorMessage = formatAcpErrorMessage(cause, () => this.#notSignedIn())
+    }
+    this.#completeTurn(turn.threadId, turn.turnId, data.stop_reason, errorMessage)
+  }
+
+  #recordCompletedPrompt(promptId: string): void {
+    this.#completedPromptIds.add(promptId)
+    if (this.#completedPromptIds.size > COMPLETED_PROMPT_HISTORY_LIMIT) {
+      const oldest = this.#completedPromptIds.values().next().value
+      if (oldest !== undefined) this.#completedPromptIds.delete(oldest)
+    }
+  }
+
+  #openTurn(threadId: string, extra?: { providerInitiated?: true; wakePromptId?: string }) {
+    // The random suffix keeps turn ids from a resumed process distinct from
+    // the persisted turns of the process it replaced — a bare counter reset
+    // to zero on every construction and merged two different turns' items.
+    const turnId = `${threadId}-turn-${++this.#turnCounter}-${crypto.randomUUID().slice(0, 8)}`
+    const streamer = new Streamer(turnId)
+    this.#streamer = streamer
+    this.#activeTurn = { threadId, turnId, ...extra }
+    if (extra?.providerInitiated) this.#emitBackgroundState()
+    this.emit('event', {
+      type: 'turn.started',
+      turn: { id: turnId, threadId, status: 'running', createdAt: Date.now() },
+    })
+    return { turnId, streamer }
+  }
+
+  /**
+   * Opens a provider-initiated turn when Grok wakes up after a background task
+   * or subagent finishes while no client turn is active.
+   */
+  #maybeStartWakeTurn(promptId?: string): boolean {
+    if (
+      this.#loadingSessionId ||
+      this.#activeTurn ||
+      this.#preparing ||
+      this.#relaunching ||
+      !this.#threadId ||
+      !this.#sessionId
+    ) {
+      return false
+    }
+    if (promptId && this.#completedPromptIds.has(promptId)) return false
+    const matchesQueued =
+      this.#queuedWakePromptId !== undefined && (!promptId || promptId === this.#queuedWakePromptId)
+    if (!isWakePromptId(promptId) && this.#pendingWakes <= 0 && !matchesQueued) return false
+    const wakePromptId = promptId ?? this.#queuedWakePromptId
+    if (wakePromptId && this.#queuedWakePromptId === wakePromptId) {
+      this.#queuedWakePromptId = undefined
+    }
+    if (this.#pendingWakes > 0) this.#pendingWakes -= 1
+    this.#openTurn(this.#threadId, {
+      providerInitiated: true,
+      ...(wakePromptId ? { wakePromptId } : {}),
+    })
+    return true
+  }
+
+  #allBackgroundAgents(): BackgroundRow[] {
+    const merged = new Map(this.#reportedBackgroundAgents)
+    for (const [id, row] of this.#spawnedBackgroundAgents) merged.set(id, row)
+    for (const row of this.#subagents.runningBackgroundAgents()) merged.set(row.id, row)
+    return [...merged.values()]
+  }
+
+  #emitBackgroundState(): void {
+    const tasks = [...this.#backgroundTaskMap.values()]
+    const agents = this.#allBackgroundAgents()
+    if (
+      !sameBackgroundRows(tasks, this.#lastBackgroundTasks) ||
+      !sameBackgroundRows(agents, this.#lastBackgroundAgents)
+    ) {
+      this.#lastBackgroundTasks = tasks
+      this.#lastBackgroundAgents = agents
+      this.emit('backgroundTasksChanged')
+    }
+    const hasWork = this.hasBackgroundWork()
+    if (hasWork !== this.#lastHasBackgroundWork) {
+      this.#lastHasBackgroundWork = hasWork
+      this.emit('backgroundWorkChanged')
+    }
+  }
+
+  /** Process ended or relaunched: clear running background work and report lost descriptions. */
+  #endBackgroundWork(): void {
+    const seen = new Map(this.#backgroundTaskMap)
+    for (const row of this.#allBackgroundAgents()) {
+      if (!seen.has(row.id)) seen.set(row.id, row)
+    }
+    const lost = [...seen.values()].map((row) => row.description).filter(Boolean)
+    this.#backgroundTaskMap.clear()
+    this.#reportedBackgroundAgents.clear()
+    this.#spawnedBackgroundAgents.clear()
+    this.#pendingWakes = 0
+    this.#queuedWakePromptId = undefined
+    this.#emitBackgroundState()
+    if (lost.length > 0) this.emit('backgroundTasksLost', lost)
+    this.#subagents.dispose()
   }
 
   /** Grok repeats an identical list within milliseconds; only a change is announced. */
@@ -1022,40 +1440,50 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     params: JsonRpcValue | undefined,
     respond: (result: JsonRpcValue) => void,
   ): void {
-    if (method !== 'session/request_permission') {
-      // We declared no filesystem capability, so fs/* should never arrive. If
-      // one does, refusing is better than silently reading a file.
-      this.emit('log', `unhandled request from ${this.#spec.name}: ${method}`)
-      respond(null)
+    if (method === '_x.ai/exit_plan_mode') {
+      this.#onExitPlanModeRequest(params, respond)
       return
+    }
+    if (method === '_x.ai/ask_user_question') {
+      this.#onAskUserQuestionRequest(params, respond)
+      return
+    }
+    if (method !== 'session/request_permission') {
+      // We declared no filesystem capability, so fs/* should never arrive.
+      // Return a JSON-RPC method-not-found error rather than null so agents do
+      // not mistake a refusal for a valid typed response.
+      this.emit('log', `unhandled request from ${this.#spec.name}: ${method}`)
+      throw new JsonRpcError(JSONRPC_METHOD_NOT_FOUND, `Method not found: ${method}`)
     }
 
-    const parsed = RequestPermissionParamsSchema.safeParse(params)
-    if (!parsed.success) {
-      this.emit('log', `invalid permission request from ${this.#spec.name}`)
-      respond(null)
+    const request = this.#parseRequest(RequestPermissionParamsSchema, params, 'permission', method)
+    let call = request.toolCall ?? {}
+    const isOwnSession = !this.#isOtherSession(request.sessionId)
+    const metaSession = asRecord(call._meta)?.['x.ai/requestingSessionId']
+    const isChildRequest = this.#isOtherSession(
+      typeof metaSession === 'string' ? metaSession : request.sessionId,
+    )
+    if (!isOwnSession && !this.#subagents.hasChild(request.sessionId)) {
+      respond({ outcome: { outcome: 'cancelled' } })
       return
     }
-    const request = parsed.data
+    if (!this.#streamer && isOwnSession) this.#maybeStartWakeTurn()
     if (!this.#streamer) {
       respond({ outcome: { outcome: 'cancelled' } })
       return
     }
-    let call = request.toolCall ?? {}
     // Never replace a pending responder: two requests sharing a tool call id,
     // or arriving without one in the same millisecond, left the first one
     // unanswered and the agent blocked on it.
-    const id =
-      call.toolCallId && !this.#pendingApprovals.has(call.toolCallId)
-        ? call.toolCallId
-        : `approval-${crypto.randomUUID()}`
+    const id = this.#approvalId(call.toolCallId, 'approval')
     const options = request.options ?? []
 
     // This is the only place a permissioned call is described. Its completion
     // update carries neither kind nor title, so record them now or the finished
     // command shows up as an anonymous "tool". A proposed edit is kept too: its
-    // completion often no longer says what it changed.
-    if (call.toolCallId) {
+    // completion often no longer says what it changed. Child subagent calls are
+    // not noted on the parent streamer so they do not pollute parent tool state.
+    if (!isChildRequest && call.toolCallId) {
       // The request may name only what changed since the call started, so what an
       // earlier frame said of the call says what is asked here too.
       call = { ...call, ...this.#streamer.note(call.toolCallId, call) }
@@ -1072,21 +1500,138 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       // offer.
     }
 
-    this.#pendingApprovals.set(id, respond)
-    this.#optionsById.set(id, options)
-    this.#callsById.set(id, call)
+    this.#pendingApprovals.set(id, { respond, options, call })
 
     // Deletes and moves are file work, not commands. Everything else (a fetch, an MCP
     // tool, a read) is asked as a command, and a card reads that kind's text from
     // `command` alone: in `path` it stayed empty and nobody saw what they allowed.
+    const kind = effectiveToolKind(call)
     const asked = askedFor(call)
     this.emit('event', {
       type: 'approval.requested',
       request: {
         id,
-        ...(call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move'
+        ...(kind === 'edit' || kind === 'delete' || kind === 'move'
           ? { kind: 'file_change' as const, path: asked }
           : { kind: 'command' as const, command: asked }),
+        createdAt: Date.now(),
+      },
+    })
+  }
+
+  #parseRequest<T>(
+    schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+    params: JsonRpcValue | undefined,
+    label: string,
+    method: string,
+  ): T {
+    const parsed = schema.safeParse(params)
+    if (!parsed.success) {
+      this.emit('log', `invalid ${label} request from ${this.#spec.name}`)
+      throw new JsonRpcError(JSONRPC_INVALID_PARAMS, `Invalid params for ${method}`)
+    }
+    return parsed.data
+  }
+
+  #approvalId(toolCallId: string | undefined, prefix: string): string {
+    return toolCallId &&
+      !this.#pendingApprovals.has(toolCallId) &&
+      !this.#pendingPlanExits.has(toolCallId)
+      ? toolCallId
+      : `${prefix}-${crypto.randomUUID()}`
+  }
+
+  #onExitPlanModeRequest(
+    params: JsonRpcValue | undefined,
+    respond: (result: JsonRpcValue) => void,
+  ): void {
+    const request = this.#parseRequest(
+      ExitPlanModeExtRequestSchema,
+      params,
+      'exit_plan_mode',
+      '_x.ai/exit_plan_mode',
+    )
+    this.#hasXaiExtensions = true
+    if (this.#isOtherSession(request.sessionId)) {
+      respond({ outcome: 'revise', feedback: null })
+      return
+    }
+    if (!this.#streamer) this.#maybeStartWakeTurn()
+
+    const planText = request.planContent?.trim()
+    if (planText && this.#activeTurn) {
+      this.emit('event', {
+        type: 'item.completed',
+        item: {
+          id: `${request.toolCallId ?? `plan-${crypto.randomUUID()}`}-plan`,
+          turnId: this.#activeTurn.turnId,
+          type: 'plan',
+          status: 'completed',
+          text: planText,
+          createdAt: Date.now(),
+        },
+      })
+    }
+
+    // Syntax's own plan turn stays read-only whatever the access level: hand the
+    // plan back to the user and let their next message decide whether to build.
+    if (this.#planTurn) {
+      respond({ outcome: 'revise', feedback: PLAN_HANDED_OVER })
+      return
+    }
+    if (!this.#streamer) {
+      respond({ outcome: 'revise', feedback: null })
+      return
+    }
+    if (this.#approval === 'full') {
+      this.#agentModeId = 'default'
+      respond({ outcome: 'approved', feedback: null })
+      return
+    }
+
+    const id = this.#approvalId(request.toolCallId, 'plan-exit')
+    this.#pendingPlanExits.set(id, respond)
+    this.emit('event', {
+      type: 'approval.requested',
+      request: {
+        id,
+        kind: 'permissions',
+        path: 'Exit plan mode',
+        reason: planText || 'Exit plan mode and start making changes.',
+        createdAt: Date.now(),
+      },
+    })
+  }
+
+  #onAskUserQuestionRequest(
+    params: JsonRpcValue | undefined,
+    respond: (result: JsonRpcValue) => void,
+  ): void {
+    const request = this.#parseRequest(
+      AskUserQuestionExtRequestSchema,
+      params,
+      'ask_user_question',
+      '_x.ai/ask_user_question',
+    )
+    this.#hasXaiExtensions = true
+    const mapped = this.#isOtherSession(request.sessionId) ? [] : mapXaiQuestions(request)
+    if (mapped.length > 0 && !this.#activeTurn) this.#maybeStartWakeTurn()
+    if (mapped.length === 0 || !this.#activeTurn) {
+      respond({ outcome: 'cancelled' })
+      return
+    }
+    const id =
+      request.toolCallId && !this.#pendingUserInputs.has(request.toolCallId)
+        ? request.toolCallId
+        : `question-${crypto.randomUUID()}`
+    this.#pendingUserInputs.set(id, { respond, mapped })
+    this.emit('event', {
+      type: 'user_input.requested',
+      request: {
+        id,
+        turnId: this.#activeTurn.turnId,
+        questions: mapped.map((entry) => entry.question),
+        autoResolutionMs: null,
         createdAt: Date.now(),
       },
     })
@@ -1098,17 +1643,16 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
    * that do not run a command or leave the project, and `ask` answers none.
    */
   #autoDecision(call: ToolCallFields): PermissionOptionKind | undefined {
+    const kind = effectiveToolKind(call)
     // A plan turn runs read-only whatever the access level: looking goes through, a change to
     // a file is refused, and a command (which may change anything) is the user's to allow.
     if (this.#planTurn) {
-      const kind = call.kind
       if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
       if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'reject_once'
       return undefined
     }
     if (this.#approval === 'full') return 'allow_once'
     if (this.#approval !== 'auto') return undefined
-    const kind = call.kind
     if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
     // Auto-approve promises edits of project files without a question. ACP has
     // no sandbox to hold an edit to the project, so the request itself must
@@ -1119,35 +1663,46 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   #finishTurn(threadId: string, turnId: string, result: PromptResult, streamer?: Streamer): void {
-    const stopReason = result.stopReason
-    const status =
-      stopReason === 'cancelled' ? 'interrupted' : stopReason === 'refusal' ? 'failed' : 'completed'
     // Finish the streamer this turn owns, never whichever one is current —
     // a late completion must not close the next turn's open items.
-    const owned = streamer ?? this.#streamer
-    if (owned !== this.#streamer) return
-    this.#clearTurn(status === 'completed' ? 'completed' : 'failed')
-    const usage = acpTurnUsage(result.usage, this.#model)
-    if (usage) this.emit('event', { type: 'usage.updated', usage })
+    if ((streamer ?? this.#streamer) !== this.#streamer) return
+    this.#completeTurn(
+      threadId,
+      turnId,
+      result.stopReason,
+      undefined,
+      acpTurnUsage(result.usage, this.#model),
+    )
+  }
 
+  #completeTurn(
+    threadId: string,
+    turnId: string,
+    stopReason: string | undefined,
+    errorMessage?: string,
+    usage?: ReturnType<typeof acpTurnUsage>,
+  ): void {
+    const status =
+      stopReason === 'cancelled'
+        ? 'interrupted'
+        : stopReason === 'error' || stopReason === 'refusal'
+          ? 'failed'
+          : 'completed'
+    this.#clearTurn(status === 'completed' ? 'completed' : 'failed')
+    if (usage) this.emit('event', { type: 'usage.updated', usage })
     // A refused or truncated turn must not look identical to a successful
     // one — the stop reason goes to the user, not into a log nobody reads.
-    if (stopReason === 'refusal') {
-      this.emit('event', {
-        type: 'thread.error',
-        threadId,
-        message: 'The agent refused to continue this turn.',
-      })
-    } else if (stopReason === 'max_tokens' || stopReason === 'max_turn_requests') {
-      this.emit('event', {
-        type: 'thread.error',
-        threadId,
-        message: `The turn stopped early (${stopReason.replace(/_/g, ' ')}).`,
-      })
-    } else if (stopReason && stopReason !== 'end_turn' && stopReason !== 'cancelled') {
+    const message =
+      errorMessage ??
+      (stopReason === 'refusal'
+        ? 'The agent refused to continue this turn.'
+        : stopReason === 'max_tokens' || stopReason === 'max_turn_requests'
+          ? `The turn stopped early (${stopReason.replace(/_/g, ' ')}).`
+          : undefined)
+    if (message) this.emit('event', { type: 'thread.error', threadId, message })
+    else if (stopReason && stopReason !== 'end_turn' && stopReason !== 'cancelled') {
       this.emit('log', `turn ended: ${stopReason}`)
     }
-
     this.emit('event', { type: 'turn.completed', turnId, status })
   }
 
@@ -1156,20 +1711,30 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     // a late completion must not close the next turn's open items.
     const owned = streamer ?? this.#streamer
     if (owned === this.#streamer) this.#streamer = undefined
-    for (const event of owned?.finish(toolStatus) ?? []) this.emit('event', event)
+    for (const event of owned?.finish(toolStatus) ?? []) {
+      this.emit('event', this.#subagents.decorateEvent(event))
+    }
   }
 
-  #cancelPendingApprovals(): void {
+  #cancelPendingRequests(): void {
     // Anything still waiting is now unanswerable — the turn it belonged to is
     // over. The agent is still blocked on its request, so it must hear
     // "cancelled", not silence; the UI must hear "resolved".
-    for (const [id, respond] of this.#pendingApprovals) {
-      respond({ outcome: { outcome: 'cancelled' } })
+    for (const [id, pending] of this.#pendingApprovals) {
+      pending.respond({ outcome: { outcome: 'cancelled' } })
       this.emit('event', { type: 'approval.resolved', id })
     }
     this.#pendingApprovals.clear()
-    this.#optionsById.clear()
-    this.#callsById.clear()
+    for (const [id, respondPlan] of this.#pendingPlanExits) {
+      respondPlan({ outcome: 'revise', feedback: null })
+      this.emit('event', { type: 'approval.resolved', id })
+    }
+    this.#pendingPlanExits.clear()
+    for (const [id, pending] of this.#pendingUserInputs) {
+      pending.respond({ outcome: 'cancelled' })
+      this.emit('event', { type: 'user_input.resolved', id })
+    }
+    this.#pendingUserInputs.clear()
   }
 }
 

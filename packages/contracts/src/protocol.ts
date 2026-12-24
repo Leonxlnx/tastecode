@@ -917,6 +917,8 @@ export const ProviderLimitSchema = z.object({
   windowMinutes: z.number().int().positive().optional(),
   /** Non-percent rows (credit balances, reset counts) render this text instead of a bar. */
   valueLabel: z.string().min(1).max(160).optional(),
+  /** True for shared account-wide plan windows; false for model-scoped or overage rows. */
+  overall: z.boolean().optional(),
   /** Present when this row can be spent as a one-shot quota reset. */
   action: z.literal('consume-reset').optional(),
   /** Available reset details, when reported. Expiry is Unix milliseconds; null means no expiry. */
@@ -1328,6 +1330,8 @@ export const ProjectSessionSchema = z.object({
   runningElsewhere: z.boolean().optional(),
   /** Pinned chats appear in the rail's shared Pinned section. */
   pinned: z.boolean().optional(),
+  /** Original sidebar order until the user arranges these pins locally. */
+  pinOrder: z.string().optional(),
   /** Richer server-derived state for the inbox sidebar. */
   status: ThreadInboxStatusSchema.optional(),
   unread: z.boolean().optional(),
@@ -2288,7 +2292,10 @@ export const methods = {
    * arrives on `chatImport.progress`, because a large import outlasts a request.
    */
   'chatImport.start': {
-    params: z.object({ chats: z.array(z.string()).min(1).max(20_000) }),
+    params: z.union([
+      z.object({ chats: z.array(z.string()).min(1).max(20_000) }),
+      z.strictObject({ workspace: z.literal('t3-code') }),
+    ]),
     result: ChatImportJobSchema,
   },
   /**

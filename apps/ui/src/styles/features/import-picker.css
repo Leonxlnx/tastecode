@@ -45,6 +45,32 @@
 
 /* ---------- The card ---------- */
 
+.yl-ip__workspace {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px var(--yl-ip-pad);
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  background: var(--yl-paper);
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+}
+
+.yl-ip__workspace .yl-ip__words {
+  flex: 1 1 260px;
+}
+
+.yl-ip__workspace .yl-ip__about-row {
+  white-space: normal;
+}
+
+.yl-ip__workspace .yl-set__btn {
+  height: 28px;
+  padding: 0 12px;
+}
+
 .yl-ip__card {
   position: relative;
   display: flex;
@@ -82,6 +108,11 @@
 
 .yl-ip[data-surface='bare'] .yl-ip__card {
   margin-inline: 0;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__workspace {
+  background: rgb(255 255 255 / 9%);
+  border-color: rgb(255 255 255 / 16%);
 }
 
 .yl-ip[data-surface='bare'] .yl-ip__head {

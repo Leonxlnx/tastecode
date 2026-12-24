@@ -2,6 +2,7 @@ import path from 'node:path'
 import type { SQLOutputValue } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { ProviderHistorySession } from '@harness/contracts'
+import { splitAttachedFilePaths } from '@harness/proc/attached-files'
 import { object } from './history-values.js'
 
 /** `internal` is known only when the index records each thread's source. */
@@ -288,6 +289,7 @@ function subagentSource(value: unknown): boolean {
 
 export function previewTitle(value: unknown): string {
   return typeof value === 'string'
-    ? value.slice(0, PREVIEW_LENGTH).replace(/\s+/g, ' ').trim() || 'Codex chat'
+    ? splitAttachedFilePaths(value).text.slice(0, PREVIEW_LENGTH).replace(/\s+/g, ' ').trim() ||
+        'Codex chat'
     : 'Codex chat'
 }

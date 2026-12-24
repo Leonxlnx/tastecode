@@ -41,27 +41,32 @@ export type Points = {
   asking?: { row: string; point: ChatCheckpoint; what: 'message' | 'turn' }
   /** The last restore, which Undo takes back (`user`: your last message then, as it was
       first drawn: once there's another, it's gone). */
-  restored?: { label: string; undo: string; user?: string | null }
+  restored?: RestoreStep & { user?: string | null; earlier?: RestoreStep[] }
 }
 
 const NONE: Points = { byItem: new Map(), byTurn: new Map() }
 const points = new Map<string, Points>()
 const listeners = new Set<() => void>()
 
+type RestoreStep = { label: string; undo: string }
 type Undoable = NonNullable<Points['restored']>
 
-/** Each chat's last restore, kept over a relaunch: the server keeps what undoes it until the
+/** Each chat's restore stack, kept over a relaunch: the server keeps what undoes it until the
     chat goes on, but has no way to tell a window again. The newest few chats only. */
 const KEPT = 'yolren.chat.restored'
 const MOST_KEPT = 20
 
-const isUndoable = (value: unknown): value is Undoable => {
+const isStep = (value: unknown): value is RestoreStep => {
   if (!value || typeof value !== 'object') return false
-  const { label, undo, user } = value as Record<string, unknown>
+  const { label, undo } = value as Record<string, unknown>
+  return typeof label === 'string' && typeof undo === 'string' && undo !== ''
+}
+
+const isUndoable = (value: unknown): value is Undoable => {
+  if (!isStep(value)) return false
+  const { user, earlier } = value as Undoable
   return (
-    typeof label === 'string' &&
-    typeof undo === 'string' &&
-    undo !== '' &&
+    (earlier === undefined || (Array.isArray(earlier) && earlier.every(isStep))) &&
     (user === undefined || user === null || typeof user === 'string')
   )
 }
@@ -161,7 +166,7 @@ function Verb({ word, busy }: { word: string; busy: boolean }) {
   return (
     <span className="f-chatflow-verb">
       <span data-hidden={busy || undefined}>{word}</span>
-      {busy && <RunningIcon />}
+      {busy && <RunningIcon kind="chase" />}
     </span>
   )
 }
@@ -213,6 +218,8 @@ export function RestoreCard({
 
   const close = () => change(chat, { asking: undefined })
   const restore = async () => {
+    // The host reloads the chat before replying, changing its newest user message.
+    const previous = points.get(chat)?.restored
     setState('busy')
     setError('')
     const answer = await request(
@@ -222,7 +229,14 @@ export function RestoreCard({
     if (answer.ok && answer.undo)
       change(chat, {
         asking: undefined,
-        restored: { label: point.label, undo: answer.undo, user: null },
+        restored: {
+          label: point.label,
+          undo: answer.undo,
+          user: null,
+          earlier: previous
+            ? [...(previous.earlier ?? []), { label: previous.label, undo: previous.undo }]
+            : [],
+        },
       })
     else if (answer.ok) change(chat, { asking: undefined })
     else {
@@ -255,7 +269,7 @@ export function RestoreCard({
         </div>
         {files === null && !readError ? (
           <p className="f-chatflow-restore__line" data-loading="">
-            <RunningIcon />
+            <RunningIcon kind="chase" />
             Looking at what changed…
           </p>
         ) : readError ? (
@@ -267,7 +281,7 @@ export function RestoreCard({
             <p className="f-chatflow-restore__line">
               {files && files.length > 0
                 ? 'What came after it leaves the chat, and these files go back as they were:'
-                : 'What came after it leaves the chat. None of this chat’s files changed since.'}
+                : 'What came after it leaves the chat. No files are marked for restore. Your files will stay as they are.'}
             </p>
             {shown.map((file) => (
               <div key={file} className="yl-files__row">
@@ -342,8 +356,12 @@ export function Restored({
       'chat.restored',
     )
     setBusy(false)
-    if (answer.ok) change(chat, { restored: undefined })
-    else setError(answer.error ?? '')
+    if (!answer.ok) return setError(answer.error ?? '')
+    const earlier = restored.earlier ?? []
+    const previous = earlier.at(-1)
+    change(chat, {
+      restored: previous ? { ...previous, earlier: earlier.slice(0, -1), user: null } : undefined,
+    })
   }
   return (
     <p className="yl-turn f-chatflow-restored" role="status">

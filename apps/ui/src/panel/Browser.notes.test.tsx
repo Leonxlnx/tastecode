@@ -339,6 +339,65 @@ describe('notes on the page', () => {
     await act(async () => button('Stop taking notes')!.click())
     expect(box.handed[0]!.chat).toBeNull()
   })
+
+  it('flushes saved and in-progress notes once to the owning chat when the Browser tab closes', async () => {
+    await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await note('First note')
+    await write('Draft still being typed')
+    expect(box.handed).toEqual([])
+    await act(async () => root.unmount())
+    expect(box.handed).toHaveLength(1)
+    expect(box.handed[0]!.chat).toBe('chat-1')
+    expect(handedWords()).toEqual(['Note 1: First note ', '\n', 'Note 2: Draft still being typed '])
+  })
+
+  it('does not double-flush on unmount after notes already ended, or flush when empty', async () => {
+    await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await note('Already sent')
+    await act(async () => button('Stop taking notes')!.click())
+    expect(box.handed).toHaveLength(1)
+    await act(async () => root.unmount())
+    expect(box.handed).toHaveLength(1)
+
+    // Re-mount with notes mode enabled but no notes written.
+    root = createRoot(host)
+    await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await act(async () => root.unmount())
+    expect(box.handed).toHaveLength(1)
+  })
+
+  it('flushes notes to the tab’s owning chat when a top-level Browser tab closes', async () => {
+    const tab = {
+      start: { url: 'http://127.0.0.1:5137/shop', session: 'user' as const },
+      onPage: vi.fn(),
+      chat: 'chat-tab',
+    }
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    const el = view()
+    await act(async () => el.dispatchEvent(new Event('dom-ready')))
+    await act(async () => button('Notes on the page')!.click())
+    await note('Top tab note')
+    await act(async () => root.unmount())
+    expect(box.handed).toHaveLength(1)
+    expect(box.handed[0]!.chat).toBe('chat-tab')
+    expect(handedWords()).toEqual(['Note 1: Top tab note '])
+  })
+
+  it('flushes to the original owning chat even if another chat tab was shown before closing', async () => {
+    await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await note('Belongs to chat-1')
+    // User switches to chat-2 while chat-1's Browser pane stays mounted, then closes chat-1's tab.
+    chat.shown = 'chat-2'
+    await act(async () => root.render(<BrowserPane active={false} />))
+    await act(async () => root.unmount())
+    expect(box.handed).toHaveLength(1)
+    expect(box.handed[0]!.chat).toBe('chat-1')
+    expect(handedWords()).toEqual(['Note 1: Belongs to chat-1 '])
+  })
 })
 
 describe('Critique', () => {

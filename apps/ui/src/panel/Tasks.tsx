@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { runningLook } from '../chats'
 import { play, snapshot, type Snapshot } from '../flip'
 import { FailedIcon, RunningIcon, StopIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
@@ -92,7 +93,7 @@ export function TasksPane({ active }: PaneProps) {
 }
 
 function Mark({ task }: { task: Task }) {
-  if (task.status === 'running') return <RunningIcon />
+  if (task.status === 'running') return <RunningIcon {...runningLook(`task:${task.id}`)} />
   if (task.status === 'failed') return <FailedIcon />
   if (task.status === 'stopped') return <StopIcon size={14} />
   return <CheckIcon size={14} />

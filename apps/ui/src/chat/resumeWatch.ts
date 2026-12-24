@@ -6,6 +6,8 @@
 import type { ChatSetup } from '@yolren/contracts'
 import { agentsNow, refreshAgents } from '../agents'
 import { armedNow, CONTINUE, fireDue, type Armed, type Look } from './resume'
+import { withTier } from './setupTier'
+import './tierResolver'
 import { chatNow, openChat, sendMessage } from './store'
 
 /** How often an armed chat is looked at (the designer's card ticks every 5 s while armed). */
@@ -45,7 +47,8 @@ export function startResumes() {
     running = true
     void fireDue({
       look: (chat, entry) => lookAt(chat, entry, Date.now(), at),
-      send: (chat: string, setup: ChatSetup) => sendMessage(chat, [{ text: CONTINUE }], setup),
+      send: (chat: string, setup: ChatSetup) =>
+        sendMessage(chat, [{ text: CONTINUE }], withTier(setup)),
       read: openChat,
       refresh: refreshAgents,
     }).finally(() => {

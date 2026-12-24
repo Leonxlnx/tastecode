@@ -354,7 +354,7 @@ function AgentTile({
           </button>
         )}
         {/* The main UI's working sign with its track, so it reads at a glance on the glass. */}
-        {!code && !long && <RunningIcon />}
+        {!code && !long && <RunningIcon kind="loop" />}
         <button
           ref={stop}
           className="f-onboard__mini"
@@ -369,7 +369,7 @@ function AgentTile({
         {main.label}
       </span>
     ) : state.tone === 'busy' ? (
-      <RunningIcon />
+      <RunningIcon kind="chase" />
     ) : null
   return (
     <li
@@ -437,7 +437,7 @@ function AgentList() {
   if (!setup.known)
     return (
       <p className="f-onboard__looking" role="status">
-        <RunningIcon /> Looking…
+        <RunningIcon kind="loop" /> Looking…
       </p>
     )
   const shown = firstStartRoster(setup.roster)
@@ -526,7 +526,7 @@ function useChatsView(moves: StepMoves): StepView {
       lead: 'Looking for chats other agents saved on this computer.',
       body: (
         <p className="f-onboard__looking" role="status">
-          <RunningIcon /> Looking…
+          <RunningIcon kind="loop" /> Looking…
         </p>
       ),
       skip,

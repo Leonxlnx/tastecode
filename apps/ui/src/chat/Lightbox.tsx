@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { host, request } from '../host'
 import { PlusIcon, RunningIcon } from '../icons'
+import { useImageMenu } from '../ImageMenu'
 import { Tip } from '../Tip'
 import { whenSeen } from './highlight'
 import '../styles/features/code.css'
@@ -38,19 +39,28 @@ const SLOW_MS = 160
 /** How many pictures are kept. */
 const KEEP = 24
 
-/** Pictures read from the server, by chat and path. */
+/** Pictures read from the server, by chat, path, and (for messages) message id. */
 const pictures = new Map<string, Promise<string | null>>()
 /** The same once they came: drawn again at once (a turn of a long chat that comes back into
     the page, window.ts) instead of its name until the server answers. */
 const came = new Map<string, string>()
 
+const pictureKey = (chat: string, path: string, scope?: string) =>
+  scope ? `${chat}\n${path}\0${scope}` : `${chat}\n${path}`
+
+/** The message enclosing an element (`data-item`), so a later message showing a retaken
+    screenshot at the same path reads the new file instead of reusing an earlier message's. */
+export const pictureScope = (el: Element | null): string | undefined =>
+  el?.closest('[data-item]')?.getAttribute('data-item') ?? undefined
+
 /** A picture already read, or undefined. */
-export const pictureNow = (chat: string, path: string) => came.get(`${chat}\n${path}`)
+export const pictureNow = (chat: string, path: string, scope?: string) =>
+  came.get(pictureKey(chat, path, scope))
 
 /** A picture one of a chat's messages attached, in full, as a data URL; null if it can't be
     read (gone from the disk, or no server). */
-export function pictureOf(chat: string, path: string): Promise<string | null> {
-  const key = `${chat}\n${path}`
+export function pictureOf(chat: string, path: string, scope?: string): Promise<string | null> {
+  const key = pictureKey(chat, path, scope)
   const kept = pictures.get(key)
   if (kept) return kept
   const asked = request((id) => ({ type: 'chat.image', id, chat, path }), 'chat.image').then(
@@ -108,6 +118,7 @@ export function Lightbox({
   src,
   chat,
   path,
+  scope,
   onClose,
 }: {
   file: string
@@ -115,11 +126,14 @@ export function Lightbox({
   src: string | null
   chat?: string
   path?: string
+  scope?: string
   onClose: () => void
 }) {
   const reads = Boolean(chat && path)
-  const [url, setUrl] = useState(reads ? null : src)
-  const [waiting, setWaiting] = useState(reads)
+  // One read already (its chip was pointed at) is there from the first frame.
+  const read = reads ? pictureNow(chat!, path!, scope) : undefined
+  const [url, setUrl] = useState(reads ? (read ?? null) : src)
+  const [waiting, setWaiting] = useState(reads && !read)
   const [slow, setSlow] = useState(false)
   const [closing, setClosing] = useState(false)
   const [zoom, setZoom] = useState(1)
@@ -128,12 +142,13 @@ export function Lightbox({
   const sheet = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const lastZoom = useRef(zoom)
+  const imageMenu = useImageMenu()
 
   useEffect(() => {
     if (!chat || !path) return
     let alive = true
     const timer = window.setTimeout(() => setSlow(true), SLOW_MS)
-    void pictureOf(chat, path)
+    void pictureOf(chat, path, scope)
       .catch(() => null)
       .then((full) => {
         if (!alive) return
@@ -145,7 +160,7 @@ export function Lightbox({
       alive = false
       clearTimeout(timer)
     }
-  }, [chat, path, src])
+  }, [chat, path, scope, src])
 
   useEffect(() => {
     const resize = () => setRoom(roomNow())
@@ -187,7 +202,13 @@ export function Lightbox({
   const target = document.querySelector('.nd') ?? document.body
   return createPortal(
     <>
-      <div className="yl-np__scrim" data-closing={closing || undefined} onPointerDown={close} />
+      <div
+        className="yl-np__scrim"
+        data-closing={closing || undefined}
+        onPointerDown={(e) => {
+          if (e.button === 0 && !e.ctrlKey && !imageMenu.open) close()
+        }}
+      />
       <div
         ref={sheet}
         className="yl-dd f-code-lb"
@@ -195,6 +216,7 @@ export function Lightbox({
         aria-modal
         aria-label={name}
         tabIndex={-1}
+        {...(url && imageMenu.menuOn(url))}
         data-closing={closing || undefined}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -251,7 +273,7 @@ export function Lightbox({
             <p className="f-code-lb__wait" aria-live="polite">
               {slow && (
                 <>
-                  <RunningIcon />
+                  <RunningIcon kind="chase" />
                   Opening the picture…
                 </>
               )}
@@ -292,6 +314,7 @@ export function Lightbox({
           )}
         </div>
       </div>
+      {imageMenu.menu}
     </>,
     target,
   )
@@ -312,8 +335,15 @@ export function PictureChip({
   n: number
 }) {
   const chip = useRef<HTMLButtonElement>(null)
-  const [full, setFull] = useState<string | null>(null)
+  const imageMenu = useImageMenu()
+  const [loaded, setLoaded] = useState<{
+    chat: string | undefined
+    path: string | undefined
+    url: string | null
+  }>({ chat, path: picture.path, url: null })
+  const full = loaded.chat === chat && loaded.path === picture.path ? loaded.url : null
   const [open, setOpen] = useState(false)
+  const [scope, setScope] = useState<string | undefined>(undefined)
   const readable = Boolean(chat && picture.path && host.engine)
 
   // A message from before this window opened has no preview: its picture is read once its
@@ -323,9 +353,10 @@ export function PictureChip({
     if (!el || !readable || picture.thumb || !chat || !picture.path) return
     let alive = true
     const { path } = picture
+    const item = pictureScope(el)
     const stop = whenSeen(el, () => {
-      void pictureOf(chat, path).then((url) => {
-        if (alive) setFull(url)
+      void pictureOf(chat, path, item).then((url) => {
+        if (alive) setLoaded({ chat, path, url })
       })
     })
     return () => {
@@ -333,6 +364,12 @@ export function PictureChip({
       stop()
     }
   }, [chat, picture, readable])
+
+  /** Pointed at: read now, so that it is there once pressed. */
+  const ahead = () => {
+    if (readable && !full && chat && picture.path)
+      void pictureOf(chat, picture.path, pictureScope(chip.current)).catch(() => null)
+  }
 
   const preview = picture.thumb ?? full
   if (!preview && !readable)
@@ -348,16 +385,28 @@ export function PictureChip({
         className="yl-msg__chip f-code-chip"
         title={picture.image}
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        {...imageMenu.menuOn(async () => {
+          if (!readable || full || !chat || !picture.path) return preview
+          return (await pictureOf(chat, picture.path, pictureScope(chip.current))) ?? preview
+        })}
+        onPointerEnter={ahead}
+        onFocus={ahead}
+        onClick={() => {
+          setScope(pictureScope(chip.current))
+          setOpen(true)
+        }}
       >
-        {preview && <img src={preview} alt="" />}
-        <span className="yl-msg__chipname">Image {n}</span>
+        {preview && <img src={preview} alt="" draggable={false} />}
+        Image {n}
       </button>
+      {imageMenu.menu}
       {open && (
         <Lightbox
           file={picture.image}
           src={full ?? picture.thumb ?? null}
-          {...(readable && !full && chat && picture.path ? { chat, path: picture.path } : {})}
+          {...(readable && !full && chat && picture.path
+            ? { chat, path: picture.path, ...(scope ? { scope } : {}) }
+            : {})}
           onClose={() => setOpen(false)}
         />
       )}

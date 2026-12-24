@@ -121,6 +121,8 @@ export interface AgentSession {
   modelContextWindow?(model: string | undefined): Promise<number | undefined>
   /** Apply settings that may end the current process before the owner composes a prompt. */
   prepareTurn?(threadId: string, options: TurnOptions): void | Promise<void>
+  /** Engines that can wake independently identify the starts that belong to a prompt. */
+  isPromptTurn?(turnId: string): boolean
   sendTurn(
     threadId: string,
     text: string,
@@ -191,6 +193,11 @@ export interface AgentSession {
    * helper. Absent: the agent reports none.
    */
   backgroundAgents?(): ReadonlyArray<{ id: string; description: string }>
+  /**
+   * A background helper finished and its follow-up turn has not started yet, so callers such as
+   * schedules should keep waiting for that report turn.
+   */
+  hasPendingBackgroundAgentReport?(): boolean
   /** The answer of `backgroundTasks` or `backgroundAgents` changed. */
   onBackgroundTasksChanged?(listener: () => void): () => void
   /** Ends one of `backgroundTasks`; one that already ended is no error. */
@@ -1180,6 +1187,7 @@ function claudeRuntime(
   // A custom harness may run another account, whose limit windows are not the default account's.
   const sessionFor = (adapter: ClaudeCodeAdapter, agent: string | undefined): AgentSession => ({
     capabilities: adapter.capabilities,
+    isPromptTurn: (turnId) => adapter.isPromptTurn(turnId),
     prepareTurn: (threadId, options) => adapter.prepareTurn(threadId, options),
     sendTurn: (threadId, text, attachments, turnOptions) =>
       adapter.sendTurn(threadId, text, attachments, turnOptions),
@@ -1213,6 +1221,7 @@ function claudeRuntime(
     },
     backgroundTasks: () => adapter.backgroundTaskList(),
     backgroundAgents: () => adapter.backgroundAgentList(),
+    hasPendingBackgroundAgentReport: () => adapter.hasPendingBackgroundAgentReport(),
     onBackgroundTasksChanged: (listener) => {
       adapter.on('backgroundTasksChanged', listener)
       return () => adapter.off('backgroundTasksChanged', listener)

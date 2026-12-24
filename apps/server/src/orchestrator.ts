@@ -31,7 +31,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { checkoutsFolder, dataFolder } from '@harness/proc/data-folder'
 import {
-  changedSince,
+  changedSinceFor,
   changedSinceRestore,
   filesRestored,
   patchSince,
@@ -54,7 +54,12 @@ import {
 import { accountPool } from './account-pool.js'
 import { accountRead, type AccountIdentity } from './account-identity.js'
 import { checkpointLabel } from './slice-code-units.js'
-import { checkoutFiles, ownOnly, RECOVERY_CHECKPOINT_LABEL, writtenPaths } from './restore-scope.js'
+import {
+  checkoutFiles,
+  commandWrittenPaths,
+  RECOVERY_CHECKPOINT_LABEL,
+  writtenPaths,
+} from './restore-scope.js'
 import { canonicalCheckoutRoot, CheckoutAccess } from './checkout-access.js'
 import { checkoutOwner, inCheckoutBeingRemoved } from './checkout-owner.js'
 import {
@@ -101,7 +106,9 @@ import {
   createWorktree,
   checkoutState,
   type CheckoutState,
+  ignoredCheckoutFiles,
   isLeftover,
+  leftoverState,
   pruneWorktrees,
   removeWorktree,
   type Worktree,
@@ -356,6 +363,9 @@ type QueuedTurnEntry = QueuedTurn & {
 }
 type QueueState = { items: QueuedTurn[]; canSteer: boolean; held: boolean }
 type PendingTurnStart = {
+  /** Preparation may take seconds. An unrelated turn can start in that time. */
+  dispatched?: true
+  interruptedByBackground?: true
   acceptedAt: number
   submission?: UserSubmission
   /** The turn only plans, run this way; stamped on its turn.started. */
@@ -363,6 +373,8 @@ type PendingTurnStart = {
   /** How many Stops the chat had been asked for when this turn's prompt was sent. */
   stopsBefore: number
 }
+class BackgroundTurnStarted extends Error {}
+
 type QueueDrain = {
   queueId: string
   completedTurnId?: string
@@ -720,6 +732,7 @@ export class Orchestrator {
   #idleRuntimeEligible = new Set<string>()
   /** Runtimes that started before their project's MCP servers changed, released once idle. */
   #mcpStaleRuntimes = new Map<string, AgentSession>()
+  #staleSignIns = new WeakSet<AgentSession>()
   /**
    * Runtimes whose agent still runs work a turn started in the background and starts a
    * turn of its own when it ends. Releasing one would end that work and lose the turn.
@@ -859,6 +872,8 @@ export class Orchestrator {
    * those a restart left waiting, once an access mode change has attached the chat's agent.
    */
   #heldQueues = new Set<string>()
+  /** Never retry a refused prompt just because another message arrived. */
+  #refusedPrompts = new Map<string, Set<string>>()
   #resumingThreads = new Map<string, Promise<void>>()
   /** The runtime generation each resume started in; a Stop moves the thread past it. */
   #resumeGenerations = new Map<string, OperationGeneration>()
@@ -1183,6 +1198,8 @@ export class Orchestrator {
           const session = options.check && this.#threads.get(threadId)?.session
           const plan =
             options.plan === true || (session && readsOnlyBy(session.capabilities) === 'plan')
+          // A sub-agent started in plan mode stays on Ask until a building turn messages it.
+          if (!options.check && !plan) await this.#followParentApproval(threadId)
           await this.trackSubmission(threadId, () =>
             this.#submitTurn(
               threadId,
@@ -1198,6 +1215,9 @@ export class Orchestrator {
           )
         },
         steerChild: (threadId, text) => this.#steerSubagent(threadId, text),
+        hasBackgroundWork: (threadId) => this.hasBackgroundWork(threadId),
+        parentWakeMode: (threadId) => this.#parentWakeMode(threadId),
+        saveRunOptions: (itemId, options) => this.#store.subagents.setOptions(itemId, options),
         wakeParent: (threadId, options) => this.#wakeWithResults(threadId, options),
         settleCheckout: (threadId) => this.#settleSubagentCheckout(threadId),
         stopChild: (threadId) => this.interrupt(threadId, 'sub-agents (stopping a sub-agent chat)'),
@@ -1361,6 +1381,7 @@ export class Orchestrator {
       onCommandsChanged: this.#onCommandsChanged,
       onAuthChanged: (provider) => {
         this.#modelLists.invalidate(provider)
+        this.#signInChanged(provider)
         this.#invalidateBackgroundSources()
       },
       limitSnapshot: {
@@ -1440,7 +1461,10 @@ export class Orchestrator {
       onSkillsChanged: (_provider, projectPath) =>
         this.#onSkillsChanged(provider, projectPath, accountId),
       onCommandsChanged: (_provider, projectPath) => this.#onCommandsChanged(provider, projectPath),
-      onAuthChanged: () => modelLists.invalidate(provider),
+      onAuthChanged: () => {
+        modelLists.invalidate(provider)
+        this.#signInChanged(provider, accountId)
+      },
       limitSnapshot: snapshot('limits'),
       chosenRuntime: () => this.#chosenRuntime(provider, accountId),
       ...this.#scopeOptions,
@@ -2828,9 +2852,29 @@ export class Orchestrator {
       // another account may offer other models.
       const { identity, switched } = accountRead(scope.modelListAccounts.get(provider), account)
       scope.modelListAccounts.set(provider, identity)
-      if (switched) scope.modelLists.invalidate(provider)
+      if (switched) {
+        scope.modelLists.invalidate(provider)
+        this.#signInChanged(provider, scope.accountId)
+      }
     }
     return account
+  }
+
+  /** A running turn may finish, but no new prompt can use the previous credentials. */
+  #signInChanged(provider: ProviderId, accountId: AccountId = DEFAULT_ACCOUNT_ID): void {
+    if (!PROVIDER_CAPABILITIES[provider].signInReadAtStart) return
+    for (const [id, entry] of this.#threads) {
+      const thread = entry.thread
+      if (
+        thread.provider !== provider ||
+        !this.#onAccount(thread, accountId) ||
+        this.#store.thread(id)?.agent !== undefined
+      )
+        continue
+      this.#staleSignIns.add(entry.session)
+      if (this.#canReleaseIdleRuntime(id, this.#store.queuedThreadIds()))
+        this.#releaseIdleRuntime(id)
+    }
   }
 
   /**
@@ -4349,6 +4393,24 @@ export class Orchestrator {
   }
 
   /**
+   * How a chat stands for an automatic sub-agent wake, derived from stored history so it
+   * survives restarts: holds while a plan awaits a decision or after a failed/stopped turn,
+   * and preserves plan mode when the newest user turn planned.
+   */
+  #parentWakeMode(threadId: string): 'hold' | 'plan' | 'normal' {
+    const stored = this.#store.thread(threadId)
+    if (!stored || stored.closedAt !== undefined) return 'hold'
+    const childRun = this.#store.subagents.forThread(threadId)
+    if (childRun) return childRun.options?.plan ? 'plan' : 'normal'
+    const latest = this.#store.latestTurnState(threadId)
+    if (!latest) return this.#planAsked.has(threadId) ? 'plan' : 'normal'
+    if (latest.status === 'failed' || latest.status === 'stopped') return 'hold'
+    if (latest.plan && latest.status === 'completed') return 'hold'
+    if (latest.plan || this.#planAsked.has(threadId)) return 'plan'
+    return 'normal'
+  }
+
+  /**
    * Starts a turn in a chat whose sub-agents are done, with their results alone. It runs with
    * the chat's own settings, and with none of the user's one-time permissions: nobody at the
    * window sent it. False when the chat takes none now; the results then go with its next prompt.
@@ -4358,6 +4420,8 @@ export class Orchestrator {
     await this.#turnDiffBuilds.get(threadId)
     const stored = this.#store.thread(threadId)
     if (!stored || stored.closedAt !== undefined || this.#panicStopping) return false
+    const wakeMode = this.#parentWakeMode(threadId)
+    if (wakeMode === 'hold') return false
     if (
       this.isTurnRunning(threadId) ||
       this.#drainingQueues.has(threadId) ||
@@ -4396,7 +4460,7 @@ export class Orchestrator {
             ...('serviceTier' in settings && settings.serviceTier
               ? { serviceTier: settings.serviceTier }
               : {}),
-            ...(options.plan ? { plan: true } : {}),
+            ...(options.plan || wakeMode === 'plan' ? { plan: true } : {}),
           },
           `${WAKE_PREFIX}${crypto.randomUUID()}`,
         ),
@@ -4465,6 +4529,29 @@ export class Orchestrator {
             ])
           : undefined
       const commits = counted?.code === 0 ? Number(counted.stdout.trim()) : undefined
+      const reportedPaths = [threadId, ...this.#store.ownedThreadIds(threadId)].flatMap((id) =>
+        writtenPaths(this.#store.writesAfter(id, 0)),
+      )
+      const ignored = await ignoredCheckoutFiles(folder, {
+        reportedPaths,
+        ...(worktree.workPath ? { workPath: worktree.workPath } : {}),
+      })
+      if (ignored === undefined || ignored.length > 0) {
+        const why =
+          ignored === undefined
+            ? 'Git could not check it for ignored files'
+            : `it has ignored files Git did not commit (${ignored.slice(0, 5).join(', ')}${ignored.length > 5 ? ', …' : ''})`
+        const lead =
+          commits !== undefined && commits > 0
+            ? `Its work is on the branch ${branch} (${commits} ${commits === 1 ? 'commit' : 'commits'} your checkout does not have). Its`
+            : branch !== own
+              ? `Its work is on the branch ${branch}. Its`
+              : 'It left no tracked changes, but its'
+        return {
+          branch,
+          text: `${lead} checkout stays at ${folder} because ${why}.`,
+        }
+      }
       try {
         await removeWorktree(worktree)
       } catch (error) {
@@ -4706,6 +4793,7 @@ export class Orchestrator {
     options: TurnOptions = {},
     submission?: UserSubmission,
   ): Promise<string> {
+    const turnBefore = this.#activeTurnIds.get(threadId)
     this.#noteUserPrompt(threadId, text, submission?.id, 'new turn')
     if (options.plan) this.#planAsked.add(threadId)
     else this.#planAsked.delete(threadId)
@@ -4729,7 +4817,9 @@ export class Orchestrator {
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
-    if (this.#failedCarries.has(threadId) && !this.isTurnRunning(threadId)) {
+    const attached = this.#threads.get(threadId)
+    const stale = attached && this.#staleSignIns.has(attached.session)
+    if ((stale || this.#failedCarries.has(threadId)) && !this.isTurnRunning(threadId)) {
       // Stopping it starts a fresh session, which the handover reaches. A queued prompt this
       // sends stays claimed by its drain meanwhile.
       const draining = this.#drainingQueues.get(threadId)
@@ -4872,7 +4962,14 @@ export class Orchestrator {
               continuation ? await this.#promptWithEarlierChat(threadId, prompt) : prompt,
             )
       this.#refuseTakenBack(submissionId)
+      if (this.#staleSignIns.has(entry.session))
+        throw new Error('The account changed while the message was starting. Send it again.')
+      if (this.#activeTurnIds.has(threadId) && this.#activeTurnIds.get(threadId) !== turnBefore)
+        throw new BackgroundTurnStarted(
+          'The agent started another turn while preparing the prompt.',
+        )
       this.#notePromptWrapping(threadId, sent !== text)
+      pendingStart.dispatched = true
       const turnId = await answered(entry.session.sendTurn(threadId, sent, attachments, options))
       // Once the provider accepts the prompt, a later disconnect must not repeat its note.
       lostWork = undefined
@@ -4911,7 +5008,13 @@ export class Orchestrator {
         this.#background.giveBack(threadId, lostWork)
       }
       if (this.#threads.get(threadId) === entry) this.#markIdleRuntimeEligible(threadId)
+      const preempted =
+        pendingStart.interruptedByBackground &&
+        this.#pendingTurnStarts.get(threadId) === pendingStart &&
+        this.#threads.get(threadId) === entry &&
+        panicGeneration === this.#panicGeneration
       this.#forgetPendingTurnStart(threadId, pendingStart)
+      if (preempted) throw new BackgroundTurnStarted('The agent started a background turn.')
       throw error
     } finally {
       if (this.#turnStartBarriers.get(threadId) === turnStartBarrier) {
@@ -4948,6 +5051,8 @@ export class Orchestrator {
     origin: ApprovalClient = 'unknown',
     /** Before the prompts that wait for the user, not behind them (`thread.sendTurn`). */
     ahead = false,
+    /** A client may send before the provider's saved history has been read. */
+    loadHistory?: () => Promise<void>,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     // The user prompted a sub-agent's chat from the Agents tab: its run may reopen.
     // Read from the store, since a released child is not attached until it resumes.
@@ -4957,6 +5062,7 @@ export class Orchestrator {
     }
     // An agent whose program exits before it has started (or resumed) is named, with where
     // to look; the chat's agent is read when it fails, as a move may have changed it.
+    let claim: string | undefined
     const submit = () =>
       this.#submitTurn(
         threadId,
@@ -4966,17 +5072,73 @@ export class Orchestrator {
         clientSubmissionId,
         origin,
         ahead,
+        claim,
       ).catch((error: unknown) => {
         const stored = this.#store.thread(threadId)
         throw stored
           ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
           : error
       })
-    return this.trackSubmission(threadId, () => {
-      const signIn =
-        thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
-      return signIn ? signIn.then(submit) : submit()
+    return this.trackSubmission(threadId, async () => {
+      const generation = this.#disposeGeneration
+      const panic = this.#panicGeneration
+      // Save before the first wait. The store puts dispatching rows back in the queue
+      // on startup. A successful turn records the message and deletes its row atomically.
+      if (loadHistory && thread && thread.closedAt === undefined && !this.#threads.has(threadId)) {
+        const id = clientSubmissionId ?? crypto.randomUUID()
+        this.#assertFreshSubmissionId(threadId, id)
+        this.#store.enqueueQueuedTurn({
+          threadId,
+          id,
+          clientSubmissionId: id,
+          text,
+          attachments,
+          options,
+          createdAt: Date.now(),
+          channel: this.#isSideThread(threadId) ? 'side' : 'main',
+        })
+        if (!this.#store.claimQueuedTurn(threadId, id, 'normal'))
+          throw new Error('Could not reserve the saved message.')
+        claim = id
+      }
+      try {
+        if (loadHistory) {
+          if (claim) await this.#readBeforeResume(threadId, loadHistory)
+          else await loadHistory()
+        }
+        const signIn =
+          thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
+        if (signIn) await signIn
+        if (generation !== this.#disposeGeneration || panic !== this.#panicGeneration)
+          throw new Error('turn cancelled by panic stop or shutdown')
+        return await submit()
+      } catch (error) {
+        // A live refusal hands the draft back to the client. A shutdown leaves it for restart.
+        if (claim && generation === this.#disposeGeneration && panic === this.#panicGeneration)
+          this.#store.completeQueuedTurn(threadId, claim)
+        throw error
+      }
     })
+  }
+
+  /** Stop can withdraw an older chat's prompt before even starting its provider. */
+  async #readBeforeResume(threadId: string, read: () => Promise<void>): Promise<void> {
+    let cancel!: (error: Error) => void
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = reject
+    })
+    this.#resumeCancels.set(threadId, [...(this.#resumeCancels.get(threadId) ?? []), cancel])
+    try {
+      await Promise.race([read(), cancelled])
+    } finally {
+      this.#removeResumeCancel(threadId, cancel)
+    }
+  }
+
+  #removeResumeCancel(threadId: string, cancel: (error: Error) => void): void {
+    const rest = (this.#resumeCancels.get(threadId) ?? []).filter((item) => item !== cancel)
+    if (rest.length) this.#resumeCancels.set(threadId, rest)
+    else this.#resumeCancels.delete(threadId)
   }
 
   /**
@@ -5026,6 +5188,7 @@ export class Orchestrator {
     clientSubmissionId: string | undefined,
     origin: ApprovalClient = 'unknown',
     ahead = false,
+    claim?: string,
   ): Promise<{ queued: false; turnId: string } | { queued: true; queuedTurn: QueuedTurn }> {
     const panicGeneration = this.#panicGeneration
     const disposeGeneration = this.#disposeGeneration
@@ -5043,7 +5206,7 @@ export class Orchestrator {
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
-    const first = ahead && this.#queueWaitsForUser(threadId)
+    const first = (ahead && this.#queueWaitsForUser(threadId)) || this.#refusedHead(threadId)
     if (!sentBeforeAStop) this.#releaseHeldQueue(threadId, 'a new prompt')
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
@@ -5100,13 +5263,7 @@ export class Orchestrator {
       }
     } finally {
       if (resuming) this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
-      if (stop.cancel) {
-        const rest = (this.#resumeCancels.get(threadId) ?? []).filter(
-          (item) => item !== stop.cancel,
-        )
-        if (rest.length) this.#resumeCancels.set(threadId, rest)
-        else this.#resumeCancels.delete(threadId)
-      }
+      if (stop.cancel) this.#removeResumeCancel(threadId, stop.cancel)
     }
     if (panicGeneration !== this.#panicGeneration || disposeGeneration !== this.#disposeGeneration)
       throw new Error('turn cancelled by panic stop or shutdown')
@@ -5114,12 +5271,13 @@ export class Orchestrator {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
     this.#refuseTakenBack(clientSubmissionId)
-    if (clientSubmissionId) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
+    if (clientSubmissionId && !claim) this.#assertFreshSubmissionId(threadId, clientSubmissionId)
     // Refused now rather than when the queue reaches it.
     planModeFor(options.plan, this.#threads.get(threadId)?.session.capabilities.plan)
     const submittedAt = Date.now()
-    const submission = clientSubmissionId
-      ? { id: clientSubmissionId, text, attachments, createdAt: submittedAt }
+    const id = claim ?? clientSubmissionId
+    const submission = id
+      ? { id, text, attachments, createdAt: submittedAt, ...(claim ? { queueId: claim } : {}) }
       : undefined
     const queue = this.#queueEntries(threadId)
     const underWay =
@@ -5129,36 +5287,41 @@ export class Orchestrator {
       this.#drainingQueues.has(threadId) ||
       // The agent is still ending a turn the user stopped and cannot take a prompt yet.
       this.#settlingStops.has(threadId)
-    if (underWay || queue.length > 0) {
+    const enqueue = (before: boolean) => {
+      const currentQueue = this.#queueEntries(threadId)
       // Whatever came first takes the results along.
       if (woken) throw new Error('the chat works again already')
       const queuedTurn: QueuedTurnEntry = {
-        id: clientSubmissionId ?? crypto.randomUUID(),
+        id: id ?? crypto.randomUUID(),
         text,
         attachments,
         createdAt: submittedAt,
         options,
         channel: this.#isSideThread(threadId) ? 'side' : 'main',
-        ...(clientSubmissionId ? { clientSubmissionId } : {}),
+        ...(id ? { clientSubmissionId: id } : {}),
       }
-      this.#store.enqueueQueuedTurn({ ...queuedTurn, threadId })
+      if (!claim) this.#store.enqueueQueuedTurn({ ...queuedTurn, threadId })
+      else if (!this.#store.restoreQueuedTurn(threadId, claim))
+        throw new Error('The saved message was cancelled.')
       // Where it came from is what this server saw on this request, never the id it carries.
       const entry: QueuedTurnEntry =
         origin === 'desktop' ? { ...queuedTurn, fromDesktop: true } : queuedTurn
       // Nothing sends what waits here, though its agent is attached: an access mode change
       // since the restart attached it, or does so while this prompt comes in.
-      if (first || (ahead && !underWay)) {
+      if (before) {
         // In the database too: the next start reads the order from there.
-        for (const _waiting of queue) this.#store.moveQueuedTurn(threadId, queuedTurn.id, 'up')
-        queue.unshift(entry)
-      } else queue.push(entry)
-      this.#retainQueueEntries(threadId, queue)
+        for (const _waiting of currentQueue)
+          this.#store.moveQueuedTurn(threadId, queuedTurn.id, 'up')
+        currentQueue.unshift(entry)
+      } else currentQueue.push(entry)
+      this.#retainQueueEntries(threadId, currentQueue)
       this.#notifyQueue(threadId)
       if (!this.#activeTurns.has(threadId) && !this.#startingTurns.has(threadId)) {
         void this.#drainQueue(threadId)
       }
-      return { queued: true, queuedTurn: this.#publicQueuedTurn(queuedTurn) }
+      return { queued: true as const, queuedTurn: this.#publicQueuedTurn(queuedTurn) }
     }
+    if (underWay || queue.length > 0) return enqueue(first || (ahead && !underWay))
 
     // Its turn started when it was sent: the chat counted the working time
     // from there, and must not jump back by the resume once the turn starts.
@@ -5167,6 +5330,16 @@ export class Orchestrator {
     let turnId: string
     try {
       turnId = await this.sendTurn(threadId, text, attachments, options, submission)
+    } catch (error) {
+      // The agent woke up during the checkpoint. Keep this prompt ahead of any that
+      // arrived while it was preparing, with the original submission id.
+      if (
+        error instanceof BackgroundTurnStarted &&
+        panicGeneration === this.#panicGeneration &&
+        disposeGeneration === this.#disposeGeneration
+      )
+        return enqueue(true)
+      throw error
     } finally {
       this.#resumedPromptSentAt.delete(threadId)
     }
@@ -5199,7 +5372,7 @@ export class Orchestrator {
    * per turn, also not in the gap between two turns. Send now asks it too (steerQueuedTurn).
    */
   #queueWaitsForUser(threadId: string): boolean {
-    if (this.#heldQueues.has(threadId)) return true
+    if (this.#heldQueues.has(threadId) || this.#refusedHead(threadId)) return true
     return (
       this.#hasQueuedTurns(threadId) &&
       !this.#threads.has(threadId) &&
@@ -5207,9 +5380,19 @@ export class Orchestrator {
     )
   }
 
+  #refusedHead(threadId: string): boolean {
+    const refused = this.#refusedPrompts.get(threadId)
+    return !!refused && refused.has(this.#queueEntries(threadId)[0]?.id ?? '')
+  }
+
+  #forgetRefusal(threadId: string, id: string): void {
+    const refused = this.#refusedPrompts.get(threadId)
+    if (refused?.delete(id) && !refused.size) this.#refusedPrompts.delete(threadId)
+  }
+
   #sendsHeldQueue(threadId: string): boolean {
     return (
-      this.#heldQueues.has(threadId) &&
+      (this.#heldQueues.has(threadId) || this.#refusedHead(threadId)) &&
       !this.#activeTurns.has(threadId) &&
       !this.isTurnRunning(threadId)
     )
@@ -5300,9 +5483,12 @@ export class Orchestrator {
     if (index < 0 || !this.#store.deleteQueuedTurn(threadId, queuedTurnId)) {
       throw new Error('That queued prompt already started or was removed.')
     }
+    const retryRemaining = index === 0 && this.#refusedHead(threadId)
+    this.#forgetRefusal(threadId, queuedTurnId)
     queue.splice(index, 1)
     this.#retainQueueEntries(threadId, queue)
     this.#notifyQueue(threadId)
+    if (retryRemaining && queue.length) void this.#drainQueue(threadId)
     this.#pruneIdleThreadRuntimes()
   }
 
@@ -5311,9 +5497,11 @@ export class Orchestrator {
     const from = queue.findIndex((item) => item.id === queuedTurnId)
     const to = from + (direction === 'up' ? -1 : 1)
     if (from < 0 || to < 0 || to >= queue.length) return
+    const refused = this.#refusedHead(threadId)
     if (!this.#store.moveQueuedTurn(threadId, queuedTurnId, direction)) return
     ;[queue[from], queue[to]] = [queue[to]!, queue[from]!]
     this.#notifyQueue(threadId)
+    if (refused && !this.#refusedHead(threadId)) void this.#drainQueue(threadId)
   }
 
   async steerQueuedTurn(
@@ -5367,7 +5555,7 @@ export class Orchestrator {
           settling.sendFirst ??= queuedTurnId
           return
         }
-        return this.#drainQueueOnce(threadId, queuedTurnId)
+        return this.#drainQueueOnce(threadId, queuedTurnId, true)
       }
       throw new Error('there is no running turn to steer')
     }
@@ -5630,9 +5818,14 @@ export class Orchestrator {
     event = this.#stepTimes.timed(threadId, event)
     let matchedStart: PendingTurnStart | undefined
     if (event.type === 'turn.started') {
+      const pending = this.#pendingTurnStarts.get(threadId)
+      const unsolicited =
+        pending?.dispatched &&
+        this.#threads.get(threadId)?.session.isPromptTurn?.(event.turn.id) === false
+      if (unsolicited) pending.interruptedByBackground = true
       matchedStart =
         this.#acceptedTurnStarts.get(threadId)?.get(event.turn.id) ??
-        this.#pendingTurnStarts.get(threadId)
+        (pending?.dispatched && !unsolicited ? pending : undefined)
       if (matchedStart) {
         event = {
           ...event,
@@ -5665,6 +5858,15 @@ export class Orchestrator {
       else this.#planTurnIds.delete(threadId)
     }
     if (event.type === 'turn.completed') {
+      if (event.status === 'completed') {
+        const thread = this.#store.thread(threadId)
+        if (thread) {
+          this.#scope(
+            thread.provider,
+            sourceAccount(thread.agent, thread.accountId),
+          ).controls.clearSignInRefused(thread.provider, thread.agent)
+        }
+      }
       this.#noteTurnDiffFromCheckpoint(threadId, event.turnId)
       this.#deleteAcceptedTurnStart(threadId, event.turnId)
       const draining = this.#drainingQueues.get(threadId)
@@ -5673,7 +5875,8 @@ export class Orchestrator {
       if (starting) starting.turnCompleted = true
     }
     if (event.type === 'thread.error') {
-      this.#pendingTurnStarts.delete(threadId)
+      if (this.#pendingTurnStarts.get(threadId)?.dispatched)
+        this.#pendingTurnStarts.delete(threadId)
       this.#acceptedTurnStarts.delete(threadId)
     }
     if (event.type === 'turn.started') {
@@ -5681,7 +5884,10 @@ export class Orchestrator {
       this.#addSidebarStatus(this.#activeTurns, threadId)
       // A turn the agent began without a prompt of ours dates from now.
       if (this.#activeTurnIds.get(threadId) !== event.turn.id)
-        this.#activeTurnStopsBefore.set(threadId, this.#stopCounts.get(threadId) ?? 0)
+        this.#activeTurnStopsBefore.set(
+          threadId,
+          matchedStart?.stopsBefore ?? this.#stopCounts.get(threadId) ?? 0,
+        )
       this.#activeTurnIds.set(threadId, event.turn.id)
       this.#turnWrittenPaths.delete(threadId)
     }
@@ -5698,6 +5904,26 @@ export class Orchestrator {
       if (event.type === 'item.completed' && event.item.status === 'completed')
         this.#noteChangedCheckout(threadId, event.item.path)
     }
+    if (
+      event.type === 'item.completed' &&
+      event.item.type === 'command' &&
+      event.item.status === 'completed' &&
+      (event.item.exitCode === undefined || event.item.exitCode === 0) &&
+      event.item.command
+    ) {
+      const targets = commandWrittenPaths(event.item.command)
+      if (targets.length > 0) {
+        const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
+        const prefix = `${event.item.id}:`
+        for (const key of [...paths.keys()]) {
+          if (key.startsWith(prefix)) paths.delete(key)
+        }
+        targets.forEach((target, index) => paths.set(`${prefix}${index}`, target))
+        for (const target of targets) this.#noteChangedCheckout(threadId, target)
+        this.#turnWrittenPaths.set(threadId, paths)
+      }
+    }
+    let endedPlanTurn = false
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
       this.#markIdleRuntimeEligible(threadId)
       this.#deleteSidebarStatus(this.#activeTurns, threadId)
@@ -5705,6 +5931,7 @@ export class Orchestrator {
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
       this.#browserGrants.ended(threadId)
+      endedPlanTurn = this.#planTurnIds.has(threadId)
       this.#planTurnIds.delete(threadId)
       this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
@@ -5765,6 +5992,10 @@ export class Orchestrator {
       }
     }
     // What its turn started carries on in the background, a sub-agent's own included.
+    if (!sideChat && event.type === 'turn.started') {
+      const plan = event.turn.plan !== undefined
+      this.#afterSaved(() => this.#subagents.parentTurnStarted(threadId, { plan }))
+    }
     if (!sideChat && (event.type === 'turn.completed' || event.type === 'thread.error')) {
       const how =
         event.type === 'thread.error'
@@ -5772,7 +6003,9 @@ export class Orchestrator {
           : event.status === 'interrupted'
             ? 'stopped'
             : event.status
-      this.#afterSaved(() => this.#subagents.parentTurnEnded(threadId, how))
+      this.#afterSaved(() =>
+        this.#subagents.parentTurnEnded(threadId, how, { plan: endedPlanTurn }),
+      )
     }
     if (
       event.type === 'turn.started' &&
@@ -5792,6 +6025,13 @@ export class Orchestrator {
       void this.#drainQueue(threadId)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
+      const attached = this.#threads.get(threadId)
+      if (
+        attached &&
+        this.#staleSignIns.has(attached.session) &&
+        this.#canReleaseIdleRuntime(threadId, this.#store.queuedThreadIds())
+      )
+        this.#releaseIdleRuntime(threadId)
       if (this.#activeTurns.size > 0) this.#scheduleIdleRuntimePrune()
       else this.#pruneIdleThreadRuntimes()
     }
@@ -6128,6 +6368,16 @@ export class Orchestrator {
     return this.#backgroundWorkThreads.has(threadId)
   }
 
+  /**
+   * Whether the chat has native background agents still running or awaiting their follow-up turn
+   * (excluding long-lived background shell commands, dev servers, and monitors).
+   */
+  hasBackgroundAgents(threadId: string): boolean {
+    if (this.#engineSubagents.has(threadId)) return true
+    if ((this.#background.running(threadId)?.agents ?? 0) > 0) return true
+    return this.#threads.get(threadId)?.session.hasPendingBackgroundAgentReport?.() === true
+  }
+
   /** Every chat's background work a user can see and stop (a local server, a monitor). */
   backgroundTasks(): BackgroundTask[] {
     return [...this.#backgroundTaskLists.values()].flat().sort((a, b) => a.startedAt - b.startedAt)
@@ -6323,6 +6573,7 @@ export class Orchestrator {
     this.#staleInboxProjectionThreads.delete(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
     this.#releaseHeldQueue(threadId, 'the chat being deleted')
+    this.#refusedPrompts.delete(threadId)
   }
 
   #forgetDeletedTurnPaths(threadId: string): void {
@@ -6743,14 +6994,14 @@ export class Orchestrator {
       settling.sendFirst = queuedTurnId
       return
     }
-    await this.#drainQueueOnce(threadId, queuedTurnId)
+    await this.#drainQueueOnce(threadId, queuedTurnId, true)
   }
 
   /**
    * Sends the queue's first prompt, or `queuedTurnId` when the user picked one; the first
    * when the picked one has left the queue meanwhile.
    */
-  async #drainQueueOnce(threadId: string, queuedTurnId?: string): Promise<void> {
+  async #drainQueueOnce(threadId: string, queuedTurnId?: string, explicit = false): Promise<void> {
     const entry = this.#threads.get(threadId)
     const skipped = !entry
       ? 'no agent runtime attached'
@@ -6788,11 +7039,13 @@ export class Orchestrator {
       return
     }
 
+    if (queuedTurnId === undefined && this.#refusedPrompts.get(threadId)?.has(next.id)) return
     const claimed = this.#store.claimQueuedTurn(threadId, next.id, 'normal')
     if (!claimed) {
       this.#logQueue(threadId, `not sending prompt ${next.id}: the store no longer has it queued`)
       return
     }
+    this.#forgetRefusal(threadId, next.id)
     queue.splice(index, 1)
     this.#retainQueueEntries(threadId, queue)
 
@@ -6851,7 +7104,7 @@ export class Orchestrator {
       // Completion can arrive before the provider acknowledges the send. Its
       // drain was blocked by this dispatch, so retry after releasing the latch.
       drainNext = draining.completedTurnId === turnId && !this.isTurnRunning(threadId)
-    } catch {
+    } catch (error) {
       const failed =
         draining.replaced && 'failed' in draining.replaced ? draining.replaced.failed : undefined
       if (failed === undefined && !attached()) return
@@ -6869,13 +7122,30 @@ export class Orchestrator {
             drainNext = true
           }
           if (draining.stoppedBy) this.#holdQueue(threadId, draining.stoppedBy)
-          if (failed === undefined) this.#notifyQueue(threadId)
-          else {
-            this.#pushQueue(threadId)
-            // A Stop that ended the start needs no word: its prompts wait for the user.
-            if (!draining.stoppedBy && disposeGeneration === this.#disposeGeneration)
-              this.#reportQueueNotResumed(threadId, failed)
+          const refused =
+            !draining.stoppedBy &&
+            !this.#takenBack.has(next.id) &&
+            disposeGeneration === this.#disposeGeneration &&
+            !(error instanceof BackgroundTurnStarted) &&
+            !isStorageFailure(error)
+          // A failure to launch the session says nothing about the prompt. After
+          // sign-in the original order still applies, as it does after a restart.
+          if (refused && failed === undefined) {
+            const ids = this.#refusedPrompts.get(threadId) ?? new Set<string>()
+            ids.add(next.id)
+            this.#refusedPrompts.set(threadId, ids)
           }
+          this.#pushQueue(threadId)
+          if (refused) {
+            // Providers may include the whole prompt and private file names in an error.
+            const reason =
+              failed ??
+              'The agent could not start the queued message. Check its attachments and settings'
+            this.#reportQueueNotResumed(threadId, reason)
+            if (explicit) throw new Error(reason)
+          }
+          if (error instanceof BackgroundTurnStarted && !this.isTurnRunning(threadId))
+            drainNext = true
         }
       }
       this.#onLog(
@@ -6979,6 +7249,11 @@ export class Orchestrator {
       const snapshot = await takeSnapshot(repoPath, {
         retainIn: this.#store.checkpointNamespace,
       })
+      if (snapshot.skippedUntracked?.length) {
+        this.#onLog(
+          `Skipped ${snapshot.skippedUntracked.length} large untracked file(s) when saving a checkpoint.`,
+        )
+      }
       this.#store.recordCheckpointRepository(canonicalCheckoutRoot(repoPath))
       this.#store.addCheckpoint({
         threadId,
@@ -7138,19 +7413,29 @@ export class Orchestrator {
 
       // What a move hid in the chat is told by rows the restore can take out.
       await this.#store.returnHiddenImportsOf(threadId)
+      const removedSubagents = this.#store.subagentRunsAfter(threadId, checkpoint.seq)
+      const dismissedSubagents = await this.#subagents.dismissForRestore(
+        threadId,
+        removedSubagents.itemIds,
+        removedSubagents.turnIds,
+      )
       const repoPath = this.#repoPath(threadId)
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,
         repoPath,
         checkpoint.commit,
         this.#restoredFiles(threadId, checkpoint),
-      )
+        { guardUnpairedMoves: true },
+      ).catch((error: unknown) => {
+        this.#store.subagents.restoreDelivered(dismissedSubagents)
+        throw error
+      })
 
       // Rolling the files back without this would leave the transcript
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
-        // This restore's undo takes the place of an earlier one, and of what that one kept.
+        // Stacked restores keep earlier undo refs alive until the chat continues or each is undone.
         const release = this.checkpointRelease(threadId)
         const undo = this.#store.saveRestoreUndo(
           threadId,
@@ -7158,10 +7443,14 @@ export class Orchestrator {
           replaced.commit,
           replaced.files,
           checkpoint.commit,
+          dismissedSubagents,
         )
+        if (this.#store.latestTurnState(threadId)?.plan) this.#planAsked.add(threadId)
+        else this.#planAsked.delete(threadId)
         this.#releaseLater(release)
         return { undo }
       } catch (error) {
+        this.#store.subagents.restoreDelivered(dismissedSubagents)
         const files =
           replaced.files ?? (await filesRestored(repoPath, checkpoint.commit, replaced.commit))
         await restoreSnapshot(repoPath, replaced.commit, undefined, files)
@@ -7224,6 +7513,8 @@ export class Orchestrator {
       try {
         const release = this.checkpointRelease(threadId, [replaced.commit])
         this.#store.applyRestoreUndo(threadId, token)
+        if (this.#store.latestTurnState(threadId)?.plan) this.#planAsked.add(threadId)
+        else this.#planAsked.delete(threadId)
         this.#releaseLater(release)
         this.#dropInboxProjection(threadId)
       } catch (error) {
@@ -7365,9 +7656,16 @@ export class Orchestrator {
     repoPath: string,
     commit: string,
     files: readonly string[] | undefined,
+    options?: { guardUnpairedMoves: boolean },
   ) {
     try {
-      return await restoreSnapshot(repoPath, commit, this.#store.checkpointNamespace, files)
+      return await restoreSnapshot(
+        repoPath,
+        commit,
+        this.#store.checkpointNamespace,
+        files,
+        options,
+      )
     } catch (error) {
       if (error instanceof RestoreSnapshotError) {
         try {
@@ -7400,9 +7698,8 @@ export class Orchestrator {
     if (!stored || !checkpoint || checkpoint.threadId !== threadId) {
       throw new Error('no such checkpoint')
     }
-    const changed = await changedSince(this.#repoPath(threadId), checkpoint.commit)
     const own = this.#restoredFiles(threadId, checkpoint)
-    return own === undefined ? changed : ownOnly(changed, own)
+    return changedSinceFor(this.#repoPath(threadId), checkpoint.commit, own)
   }
 
   /**
@@ -7635,7 +7932,12 @@ export class Orchestrator {
     const levels = ApprovalModeSchema.options
     const lowered = levels.indexOf(approval) < levels.indexOf(before)
     // It only plans, so it goes on asking.
-    if (!lowered && this.isPlanning(threadId)) return
+    if (
+      !lowered &&
+      (this.isPlanning(threadId) ||
+        this.#store.subagents.forThread(threadId)?.options?.plan === true)
+    )
+      return
     const attached = this.#threads.get(threadId)
     const working = this.isTurnRunning(threadId)
     if (!attached) {
@@ -7653,7 +7955,8 @@ export class Orchestrator {
         this.#onLog(`[subagents] ${threadId} kept its access mode: ${errorMessage(error)}`)
       }
     }
-    if (!taken && !lowered) return
+    if (!taken && !lowered && (working || !attached.resumable || attached.session.setApproval))
+      return
     this.#store.setThreadApproval(threadId, approval)
     if (this.#threads.get(threadId) === attached) this.#threadApprovals.set(threadId, approval)
     if (taken && !(lowered && working && attached.session.approvalNextTurn)) return
@@ -8009,6 +8312,7 @@ export class Orchestrator {
       }
       try {
         hideQueues(this.#store.clearAllQueuedTurns())
+        this.#refusedPrompts.clear()
       } catch {
         queueClearFailed = true
         hideQueues(
@@ -8356,6 +8660,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#subagents.childBackgroundWorkChanged(threadId, false, { ended: true })
     this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
     this.#runtimeOperationCounts.delete(threadId)
@@ -8409,7 +8714,7 @@ export class Orchestrator {
     const stored = this.#store.thread(threadId)
     if (!stored?.worktreePath) return 'clean'
     const removing = this.#store.worktreeRemoval(threadId)
-    // Git cannot read what is left of a half-removed checkout; its work was answered for.
+    // The failed cleanup may have been days ago. A leftover folder can contain new work.
     if (
       removing !== undefined &&
       (await isLeftover({
@@ -8418,8 +8723,8 @@ export class Orchestrator {
         repoPath: resolveWorkspacePath(stored.projectPath),
       }))
     )
-      return 'clean'
-    return checkoutState(privateCheckoutPath(stored.worktreePath))
+      return leftoverState(removing)
+    return checkoutState(privateCheckoutPath(stored.worktreePath), { linked: true })
   }
 
   /** No agent starts in a checkout that is gone, or that is on its way out. */
@@ -8432,7 +8737,7 @@ export class Orchestrator {
     this.#assertNotBeingRemoved(worktreePath)
   }
 
-  /** Finishing a removal asks no more about what is in there, so nothing new may go in. */
+  /** Do not start new work in a checkout that Git is removing. */
   #assertNotBeingRemoved(folder: string): void {
     if (inCheckoutBeingRemoved(this.#store, folder))
       throw new Error('This checkout is being removed. Start a new chat in its project.')
@@ -8484,16 +8789,20 @@ export class Orchestrator {
     }
     assertUnshared()
     await this.#checkoutAccess.exclusive(stored.worktreePath, async () => {
-      await this.#terminals.closeThread(threadId)
       assertUnshared()
       const begun = removing !== undefined && (await isLeftover(worktree))
-      const state = force || begun ? 'clean' : await checkoutState(worktree.path)
+      const state = force
+        ? 'clean'
+        : begun
+          ? await leftoverState(worktree.path)
+          : await checkoutState(worktree.path, { linked: true })
       if (state !== 'clean') throw new WorktreeDirty(worktree.path, state)
       // Only now: a refused removal costs nobody a terminal.
+      await this.#terminals.closeThread(threadId)
       await this.#endDesktopTerminals(worktree.path)
-      // The agent process works inside this checkout. Close the chat and wait
-      // for that process to exit; a failed stop keeps the checkout in place.
-      await this.close(threadId)
+      // The agent process works inside this checkout. Stop it first without marking
+      // the chat closed, so a refused or failed removal does not leave a closed zombie chat.
+      await this.stopThread(threadId)
       const guests = others().filter(isGuest)
       this.#store.noteWorktreeRemoval(threadId, worktree.path)
       try {
@@ -8506,6 +8815,7 @@ export class Orchestrator {
         if (!(await isLeftover(worktree))) this.#store.noteWorktreeRemoval(threadId, undefined)
         throw error
       }
+      await this.close(threadId)
       this.#store.forgetWorktree(threadId)
       for (const guest of guests) {
         // One the person may have started as a chat like any other stays in the list, to read.
@@ -8619,6 +8929,7 @@ export class Orchestrator {
     this.#emptyQueuedTurns.clear()
     this.#drainingQueues.clear()
     this.#heldQueues.clear()
+    this.#refusedPrompts.clear()
     this.#resumingThreads.clear()
     this.#resumeGenerations.clear()
     this.#resumeCancels.clear()
@@ -9195,6 +9506,7 @@ export class Orchestrator {
       !this.#runtimeOperationCounts.has(threadId) &&
       !this.#mcpOAuthThreads.has(threadId) &&
       !this.#backgroundWorkThreads.has(threadId) &&
+      !this.#subagents.isHoldingChild(threadId) &&
       !this.#openRequests.has(threadId) &&
       !this.#activeTurns.has(threadId) &&
       !this.#startingTurns.has(threadId) &&
@@ -9222,6 +9534,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#subagents.childBackgroundWorkChanged(threadId, false, { ended: true })
     this.#noteBackground(threadId)
     this.#openRequests.delete(threadId)
     // The tracked stop path keeps a failed stop for shutdown to retry, and a
@@ -9485,9 +9798,11 @@ export class Orchestrator {
       if (this.#threads.get(thread.id)?.session !== session) return
       if (session.hasBackgroundWork?.() === true) {
         this.#backgroundWorkThreads.add(thread.id)
+        this.#subagents.childBackgroundWorkChanged(thread.id, true)
         return
       }
       if (!this.#backgroundWorkThreads.delete(thread.id)) return
+      this.#subagents.childBackgroundWorkChanged(thread.id, false)
       // The idle window starts when the work ends, not when the turn that started it did.
       this.#touchThreadRuntime(thread.id)
       this.#scheduleIdleRuntimePrune()

@@ -9,6 +9,7 @@ import { useRef } from 'react'
 import type { ChatInfo, ChatItem } from '@yolren/contracts'
 import { Markdown } from './Markdown'
 import { PLAN_WORDS } from './plan'
+import { withTier } from './setupTier'
 import { sendMessage, setChatSetup } from './store'
 import '../styles/features/plan.css'
 
@@ -33,7 +34,7 @@ export function PlanCard({
   const build = () => {
     if (!info) return
     setChatSetup(chat, { plan: false })
-    sendMessage(chat, [{ text: PLAN_WORDS.buildMessage }], { ...info.setup, plan: false })
+    sendMessage(chat, [{ text: PLAN_WORDS.buildMessage }], withTier({ ...info.setup, plan: false }))
   }
   const revise = () => {
     if (info?.setup.plan !== true) setChatSetup(chat, { plan: true })
@@ -61,7 +62,14 @@ export function PlanCard({
           <span className="yl-wrap__ask">
             {item.plan === 'plain' ? PLAN_WORDS.plain : PLAN_WORDS.ask}
           </span>
-          <button className="yl-set__btn" data-ink="" onClick={build}>
+          <button
+            className="yl-set__btn"
+            data-ink=""
+            onClick={(e) => {
+              if (e.detail > 1) return
+              build()
+            }}
+          >
             {PLAN_WORDS.build}
           </button>
           <button className="yl-set__btn" onClick={revise}>

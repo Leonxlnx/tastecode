@@ -874,7 +874,14 @@ export function startDemo(hear: (message: HostMessage) => void) {
 
   return (message: ClientMessage) => {
     if (message.type === 'chat.commands')
-      return tell({ type: 'chat.commands', cwd: message.cwd, commands: COMMANDS })
+      return tell({
+        type: 'chat.commands',
+        cwd: message.cwd,
+        ...(message.agent ? { agent: message.agent } : {}),
+        ...(message.account ? { account: message.account } : {}),
+        ...(message.chat ? { chat: message.chat } : {}),
+        commands: COMMANDS,
+      })
     if (message.type === 'chat.send') return send(message)
     if (message.type === 'chat.fork') return fork(message)
     if (!('chat' in message)) return

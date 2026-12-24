@@ -16,6 +16,7 @@ import {
   type BrowserShortcutAction,
   type WindowKeyMessage,
 } from './browser-shortcuts.js'
+import { clipboardImage } from './clipboard-image.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
 import { isLuneriArgument } from './interface-mode.js'
@@ -92,27 +93,30 @@ const api = {
   revealPath: (path: string): Promise<void> => ipcRenderer.invoke('harness:revealPath', path),
   setAgentBrowserGuest: (webContentsId: number, driven: boolean): Promise<void> =>
     ipcRenderer.invoke('harness:agentBrowserGuest', webContentsId, driven),
-  agentBrowserIsolated: (webContentsId: number, code: string): Promise<unknown> =>
-    ipcRenderer.invoke('harness:agentBrowserIsolated', webContentsId, code),
+  agentBrowserIsolated: (
+    webContentsId: number,
+    code: string,
+    commandId?: string,
+  ): Promise<unknown> =>
+    ipcRenderer.invoke('harness:agentBrowserIsolated', webContentsId, code, commandId),
   agentBrowserAct: (
     webContentsId: number,
-    act:
+    act: (
       | { kind: 'page' }
       | { kind: 'settled' }
       | { kind: 'script'; code: string }
       | { kind: 'capture' }
-      | { kind: 'load'; url: string },
+      | { kind: 'load'; url: string }
+    ) & { commandId?: string },
   ): Promise<unknown> =>
     ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
+  cancelAgentBrowser: (commandId: string): Promise<void> =>
+    ipcRenderer.invoke('harness:agentBrowserCancel', commandId),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
   /** '' when it opened, 'shown' when it was shown in its folder instead, 'failed' otherwise. */
   openProjectFile: (path: string, projectPath: string): Promise<string> =>
     ipcRenderer.invoke('harness:openProjectFile', path, projectPath),
-  /** A file of the themes folder, by its place in there (open-theme-file.ts): '' when it opened,
-      'shown' when it was shown in its folder instead. */
-  openThemeFile: (path: string): Promise<string> =>
-    ipcRenderer.invoke('harness:openThemeFile', path),
   /** The Browser's address of a page of the chat's folder (project-pages.ts), or null. */
   pageForProjectFile: (path: string, projectPath: string): Promise<string | null> =>
     ipcRenderer.invoke('harness:pageForProjectFile', path, projectPath),
@@ -123,6 +127,8 @@ const api = {
   }): Promise<PickedAttachment> => ipcRenderer.invoke('harness:savePastedFile', file),
   writeClipboardText: (text: string): Promise<void> =>
     ipcRenderer.invoke('harness:writeClipboardText', clipboardText(text)),
+  writeClipboardImage: (png: ArrayBuffer): Promise<void> =>
+    ipcRenderer.invoke('harness:writeClipboardImage', clipboardImage(png)),
   setZoom: (action: 'in' | 'out' | 'reset'): Promise<void> =>
     ipcRenderer.invoke('harness:setZoom', action),
   setTheme: (preference: 'system' | 'light' | 'dark'): Promise<void> =>

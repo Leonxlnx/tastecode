@@ -1,4 +1,10 @@
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { connect, Server } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { PhonePairingPayloadSchema, type PhoneAccessStatus } from '@harness/contracts'
@@ -43,7 +49,9 @@ type StoredValue = { value: string | undefined }
 
 const opened: PhoneAccess[] = []
 
-function harness(options: { available?: boolean; stored?: string } = {}): Harness {
+function harness(
+  options: { available?: boolean; stored?: string; onLink?: (link: PhoneLinkSocket) => void } = {},
+): Harness {
   const links: PhoneLinkSocket[] = []
   const changes: PhoneAccessStatus[] = []
   const state: StoredValue = { value: options.stored }
@@ -68,7 +76,10 @@ function harness(options: { available?: boolean; stored?: string } = {}): Harnes
     host: '127.0.0.1',
     serverName: 'Studio Mac',
     networkInterfaces: lanInterfaces,
-    onConnection: (link) => links.push(link),
+    onConnection: (link) => {
+      links.push(link)
+      options.onLink?.(link)
+    },
     onChanged: (status) => changes.push(status),
   })
   opened.push(access)
@@ -109,12 +120,13 @@ async function link(
     staticKey: phone,
     remoteStaticKey: Buffer.from(serverKey, 'base64url'),
   })
-  socket.send(initiator.writeMessage1(Buffer.from(JSON.stringify(hello))))
-  const reply = await new Promise<Buffer>((resolve) =>
-    socket.once('message', (data) => resolve(Buffer.from(data as Buffer))),
-  )
+  socket.send(initiator.writeMessage1(Buffer.alloc(0)))
+  const [reply] = await once(socket, 'message')
   const { payload, session } = initiator.readMessage2(reply)
-  return { answer: JSON.parse(payload.toString()), socket, session, closed }
+  expect(payload.length).toBe(0)
+  socket.send(session.send.encrypt(Buffer.from(JSON.stringify(hello))))
+  const [record] = await once(socket, 'message')
+  return { answer: JSON.parse(session.receive.decrypt(record).toString()), socket, session, closed }
 }
 
 function nextFrame(linked: Linked): Promise<string> {
@@ -130,6 +142,117 @@ describe('phone access', () => {
     const { access } = harness()
     await access.resume()
     expect(access.status()).toMatchObject({ enabled: false, listening: false, addresses: [] })
+  })
+
+  it('does not silently replace an unavailable identity that phones already trust', async () => {
+    const { access, keyWrites } = harness({
+      stored: JSON.stringify({
+        enabled: true,
+        devices: [
+          {
+            id: 'paired',
+            name: 'Phone',
+            pairedAt: 1,
+            publicKey: generateNoiseKeyPair().publicKey.toString('base64url'),
+          },
+        ],
+      }),
+    })
+    await access.resume()
+    expect(access.status()).toMatchObject({
+      listening: false,
+      error: expect.stringMatching(/keychain/i),
+    })
+    expect(keyWrites).toHaveLength(0)
+  })
+
+  it('a fresh code used by an already paired key is consumed too', async () => {
+    const { access } = harness()
+    const phone = generateNoiseKeyPair()
+    for (let pass = 0; pass < 2; pass++) {
+      const { pairing, status } = await access.startPairing()
+      const payload = payloadOf(pairing.uri)
+      const linked = await link(status.port, payload.key, phone, {
+        v: 1,
+        name: 'Phone',
+        pair: payload.secret,
+      })
+      expect(linked.answer['ok']).toBe(true)
+      expect(access.status().pairingExpiresAt).toBeUndefined()
+      expect(access.status().devices).toHaveLength(1)
+      linked.socket.close()
+      await linked.closed
+    }
+  })
+
+  it('requires fresh key confirmation before registering a phone or spending a code', async () => {
+    const { access, links } = harness()
+    const { pairing, status } = await access.startPairing()
+    const payload = payloadOf(pairing.uri)
+    const phone = generateNoiseKeyPair()
+    const client = new NoiseInitiator({
+      staticKey: phone,
+      remoteStaticKey: Buffer.from(payload.key, 'base64url'),
+    })
+    const first = client.writeMessage1(Buffer.alloc(0))
+    const url = `ws://127.0.0.1:${status.port}/link`
+    const socket = new WebSocket(url)
+    await once(socket, 'open')
+    socket.send(first)
+    const [reply] = await once(socket, 'message')
+    const { session } = client.readMessage2(reply)
+    const proof = session.send.encrypt(
+      Buffer.from(JSON.stringify({ v: 1, name: 'Phone', pair: payload.secret })),
+    )
+    expect(links).toHaveLength(0)
+    expect(access.status().devices).toEqual([])
+
+    const other = new WebSocket(url)
+    await once(other, 'open')
+    other.send(first)
+    const [fresh] = await once(other, 'message')
+    expect(fresh.equals(reply)).toBe(false)
+    other.send(proof)
+    await once(other, 'close')
+    expect(access.status().pairingExpiresAt).toBe(pairing.expiresAt)
+    expect(links).toHaveLength(0)
+
+    // Cancellation between the key exchange and admission must take effect.
+    access.cancelPairing()
+    socket.send(proof)
+    const [denial] = await once(socket, 'message')
+    expect(JSON.parse(session.receive.decrypt(denial).toString())).toMatchObject({
+      error: 'pairing_expired',
+    })
+    const [code, reason] = await once(socket, 'close')
+    expect(code).toBe(1008)
+    expect(reason.length).toBe(0)
+    expect(access.status().devices).toEqual([])
+  })
+
+  it('does not perform registration from early data or expose the rejection in a close frame', async () => {
+    const { access, links } = harness()
+    const { pairing, status } = await access.startPairing()
+    const payload = payloadOf(pairing.uri)
+    const client = new NoiseInitiator({
+      staticKey: generateNoiseKeyPair(),
+      remoteStaticKey: Buffer.from(payload.key, 'base64url'),
+    })
+    const socket = new WebSocket(`ws://127.0.0.1:${status.port}/link`)
+    await once(socket, 'open')
+    socket.send(
+      client.writeMessage1(
+        Buffer.from(JSON.stringify({ v: 1, name: 'Phone', pair: payload.secret })),
+      ),
+    )
+    const [reply] = await once(socket, 'message')
+    expect(JSON.parse(client.readMessage2(reply).payload.toString())).toMatchObject({
+      error: 'update_required',
+    })
+    const [, reason] = await once(socket, 'close')
+    expect(reason.length).toBe(0)
+    expect(links).toHaveLength(0)
+    expect(access.status().pairingExpiresAt).toBe(pairing.expiresAt)
   })
 
   it('pairs a phone with a one-time code and then carries encrypted frames both ways', async () => {
@@ -191,6 +314,58 @@ describe('phone access', () => {
     )
     linked.socket.close()
   })
+
+  it.runIf(process.platform === 'darwin')(
+    'pairs and reconnects the native client across a rekey',
+    async () => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'phone-link-'))
+      const mobile = path.resolve(import.meta.dirname, '../../mobile')
+      const binary = path.join(dir, 'phone-test')
+      const swift = ['LinkClient', 'LinkStore', 'NoiseIK'].map((name) =>
+        path.join(mobile, 'modules', 'tastecode-link', 'ios', `${name}.swift`),
+      )
+      try {
+        await promisify(execFile)(
+          'xcrun',
+          [
+            'swiftc',
+            '-swift-version',
+            '5',
+            ...swift,
+            path.join(mobile, 'tests', 'PhoneLink.swift'),
+            '-o',
+            binary,
+          ],
+          { timeout: 60_000 },
+        )
+        let received = 0
+        const { access, links } = harness({
+          onLink: (link) =>
+            link.onMessage((text) => {
+              received++
+              link.send(text)
+            }),
+        })
+        const { pairing, status } = await access.startPairing()
+        const payload = payloadOf(pairing.uri)
+        const run = promisify(execFile)(binary, [], { timeout: 20_000 })
+        run.child.stdin!.end(
+          JSON.stringify({
+            port: status.port,
+            key: Buffer.from(payload.key, 'base64url').toString('base64'),
+            secret: payload.secret,
+          }),
+        )
+        await run
+        expect(received).toBe(4101)
+        expect(links).toHaveLength(2)
+        expect(access.status().devices).toHaveLength(1)
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+    85_000,
+  )
 
   it('lets a paired phone back in without a code and refuses everyone else', async () => {
     const { access } = harness()

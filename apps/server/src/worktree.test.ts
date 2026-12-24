@@ -9,6 +9,8 @@ import {
   createWorktree,
   checkoutState,
   hasUncommittedChanges,
+  ignoredCheckoutFiles,
+  isLeftover,
   isRepository,
   NotARepository,
   removeWorktree,
@@ -285,6 +287,18 @@ describe('removeWorktree', () => {
       retryDelay: 100,
     })
 
+    writeFileSync(path.join(worktree.path, 'new.txt'), 'written since the failed removal')
+    await expect(removeWorktree(worktree, false, true)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(path.join(worktree.path, 'new.txt'))).toBe(true)
+    await removeWorktree(worktree, true, true)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
+  it('clears bare folders left by a failed removal without asking', async () => {
+    const worktree = await createWorktree(repo, 'thread-777777777777', root)
+    git(repo, 'worktree', 'remove', '--force', worktree.path)
+    mkdirSync(path.join(worktree.path, 'src', 'deep'), { recursive: true })
+
     await removeWorktree(worktree, false, true)
     expect(existsSync(worktree.path)).toBe(false)
   })
@@ -330,6 +344,205 @@ describe('removeWorktree', () => {
 
     // The outcome the caller wanted is already true; erroring would be pedantry.
     await expect(removeWorktree(worktree, true)).resolves.toBeUndefined()
+  })
+
+  it('refuses unforced removal when detached HEAD has commits outside any ref (S003)', async () => {
+    const worktree = await createWorktree(repo, 'thread-s003-detached1', root)
+    git(worktree.path, 'checkout', '-q', '--detach')
+    // Detached at a commit already on main: clean and removable.
+    expect(await checkoutState(worktree.path)).toBe('clean')
+
+    writeFileSync(path.join(worktree.path, 'detached.txt'), 'only on detached HEAD\n')
+    git(worktree.path, 'add', 'detached.txt')
+    git(worktree.path, 'commit', '-q', '-m', 'detached work')
+    expect(git(worktree.path, 'status', '--porcelain')).toBe('')
+
+    expect(await checkoutState(worktree.path)).toBe('dirty')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+
+    // Confirmed discard removes it.
+    await removeWorktree(worktree, true)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
+  it('blocks unforced removal during an unfinished git operation even with a clean tree (S003)', async () => {
+    const worktree = await createWorktree(repo, 'thread-s003-rebase01', root)
+    const gitDir = git(worktree.path, 'rev-parse', '--absolute-git-dir').trim()
+    mkdirSync(path.join(gitDir, 'rebase-merge'), { recursive: true })
+    expect(git(worktree.path, 'status', '--porcelain')).toBe('')
+
+    expect(await checkoutState(worktree.path)).toBe('dirty')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+
+    rmSync(path.join(gitDir, 'rebase-merge'), { recursive: true, force: true })
+    expect(await checkoutState(worktree.path)).toBe('clean')
+    await removeWorktree(worktree)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
+  it('detects untracked files and refuses unforced removal under status.showUntrackedFiles=no (S004)', async () => {
+    git(repo, 'config', 'status.showUntrackedFiles', 'no')
+    const worktree = await createWorktree(repo, 'thread-s004-untrack1', root)
+    mkdirSync(path.join(worktree.path, 'src'), { recursive: true })
+    writeFileSync(path.join(worktree.path, 'src', 'new-feature.ts'), 'export const x = 1\n')
+    // Plain git status hides it under this config.
+    expect(git(worktree.path, 'status', '--porcelain')).toBe('')
+
+    expect(await checkoutState(worktree.path)).toBe('dirty')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(path.join(worktree.path, 'src', 'new-feature.ts'))).toBe(true)
+  })
+
+  it('removes a worktree through its common git dir when its linked-worktree project was removed (S040)', async () => {
+    const linkedProject = path.join(path.dirname(repo), 'linked-project')
+    git(repo, 'worktree', 'add', '-q', '-b', 'feature-a', linkedProject)
+    const worktree = await createWorktree(linkedProject, 'thread-s040-linked01', root)
+    // Remove the linked worktree project while the main repo remains.
+    git(repo, 'worktree', 'remove', linkedProject)
+    expect(existsSync(linkedProject)).toBe(false)
+    expect(await isLeftover(worktree)).toBe(false)
+
+    // Dirty work still blocks unforced removal.
+    writeFileSync(path.join(worktree.path, 'unsaved.txt'), 'keep\n')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+
+    // Clean worktree removes cleanly without force via the live main repo.
+    rmSync(path.join(worktree.path, 'unsaved.txt'))
+    await removeWorktree(worktree)
+    expect(existsSync(worktree.path)).toBe(false)
+    expect(git(repo, 'branch', '--list', worktree.branch)).toContain(worktree.branch)
+  })
+
+  it('removes an orphaned worktree on confirmed force when its project folder moved or was deleted (S040)', async () => {
+    const worktree = await createWorktree(repo, 'thread-s040-moved001', root)
+    const movedRepo = path.join(path.dirname(repo), 'repo-moved')
+    rmSync(movedRepo, { recursive: true, force: true })
+    // Move the project folder away so worktree.repoPath no longer exists.
+    const { renameSync } = await import('node:fs')
+    renameSync(repo, movedRepo)
+
+    expect(await checkoutState(worktree.path)).toBe('unknown')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+
+    await removeWorktree(worktree, true)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
+  it('removes an orphaned worktree on confirmed force when a fresh repo replaces the project path (S040)', async () => {
+    const worktree = await createWorktree(repo, 'thread-s040-reclone1', root)
+    rmSync(repo, { recursive: true, force: true })
+    execFileSync('git', ['init', '-b', 'main', repo], { windowsHide: true })
+    git(repo, 'config', 'user.email', 'test@example.com')
+    git(repo, 'config', 'user.name', 'Test')
+    writeFileSync(path.join(repo, 'fresh.txt'), 'cloned anew\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'fresh')
+
+    expect(await checkoutState(worktree.path)).toBe('unknown')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+
+    await removeWorktree(worktree, true)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
+  it('warns on unforced removal and removes on force when .git was replaced with git init (S040)', async () => {
+    const worktree = await createWorktree(repo, 'thread-s040-reinit01', root)
+    rmSync(path.join(worktree.path, '.git'), { force: true })
+    execFileSync('git', ['init', '-b', 'main', worktree.path], { windowsHide: true })
+    git(worktree.path, 'config', 'user.email', 'test@example.com')
+    git(worktree.path, 'config', 'user.name', 'Test')
+    git(worktree.path, 'add', '.')
+    git(worktree.path, 'commit', '-q', '-m', 'standalone')
+
+    expect(await checkoutState(worktree.path, { linked: true })).toBe('dirty')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+
+    await removeWorktree(worktree, true)
+    expect(existsSync(worktree.path)).toBe(false)
+    expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree.path)
+  })
+
+  it('never deletes an arbitrary unregistered non-git folder even with force and missing repoPath (S040)', async () => {
+    const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-plain-orphan-'))
+    try {
+      writeFileSync(path.join(plain, 'keep.txt'), 'precious\n')
+      await expect(
+        removeWorktree(
+          {
+            path: plain,
+            branch: 'harness/does-not-exist',
+            repoPath: path.join(path.dirname(repo), 'nonexistent-repo'),
+          },
+          true,
+        ),
+      ).rejects.toThrow()
+      expect(existsSync(path.join(plain, 'keep.txt'))).toBe(true)
+    } finally {
+      rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+})
+
+describe('ignoredCheckoutFiles (S005)', () => {
+  it('detects reported and command-written ignored files while skipping pure caches and tracked files', async () => {
+    writeFileSync(
+      path.join(repo, '.gitignore'),
+      [
+        'reports/',
+        'output/',
+        '.env.local',
+        '*.db',
+        '__pycache__/',
+        '.DS_Store',
+        'tracked.log',
+      ].join('\n') + '\n',
+    )
+    writeFileSync(path.join(repo, 'tracked.log'), 'already tracked\n')
+    git(repo, 'add', '.gitignore')
+    git(repo, 'add', '-f', 'tracked.log')
+    git(repo, 'commit', '-q', '-m', 'ignore rules')
+
+    const worktree = await createWorktree(repo, 'thread-s005-ignored1', root)
+    expect(await ignoredCheckoutFiles(worktree.path)).toEqual([])
+
+    mkdirSync(path.join(worktree.path, 'reports'), { recursive: true })
+    writeFileSync(path.join(worktree.path, 'reports', 'audit.md'), '# Audit\n')
+    mkdirSync(path.join(worktree.path, 'output'), { recursive: true })
+    writeFileSync(path.join(worktree.path, 'output', 'results.db'), 'sqlite\n')
+    writeFileSync(path.join(worktree.path, '.env.local'), 'SECRET=1\n')
+    mkdirSync(path.join(worktree.path, '__pycache__'), { recursive: true })
+    writeFileSync(path.join(worktree.path, '__pycache__', 'a.pyc'), 'pyc\n')
+    writeFileSync(path.join(worktree.path, '.DS_Store'), 'junk\n')
+    writeFileSync(path.join(worktree.path, 'tracked.log'), 'edited tracked\n')
+
+    const found = await ignoredCheckoutFiles(worktree.path, {
+      reportedPaths: [
+        path.join(worktree.path, 'reports', 'audit.md'),
+        path.join(worktree.path, 'tracked.log'),
+      ],
+    })
+    expect(found).toEqual(['.env.local', 'output/', 'reports/audit.md'])
+
+    // Explicitly reported file inside a cache directory is still preserved.
+    const reportedCache = await ignoredCheckoutFiles(worktree.path, {
+      reportedPaths: ['__pycache__/a.pyc'],
+    })
+    expect(reportedCache).toContain('__pycache__/a.pyc')
+  })
+
+  it('returns undefined when git cannot inspect the folder so callers keep it safely', async () => {
+    const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-notrepo-ign-'))
+    try {
+      expect(await ignoredCheckoutFiles(plain)).toBeUndefined()
+    } finally {
+      rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
   })
 })
 

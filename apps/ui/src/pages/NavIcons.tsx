@@ -2,14 +2,8 @@ import { IconFolderOpenFilled } from '@tabler/icons-react'
 import { useId } from 'react'
 import { DEFAULT_PROJECT_ICON, PROJECT_ICONS } from './project-icons'
 
-export function FolderOpenIcon({
-  size = 16,
-  className = '',
-}: {
-  size?: number
-  className?: string
-}) {
-  return <IconFolderOpenFilled className={`nd-icon ${className}`} size={size} aria-hidden />
+export function FolderOpenIcon({ size = 16 }: { size?: number }) {
+  return <IconFolderOpenFilled className="nd-icon" size={size} aria-hidden />
 }
 
 export function CloneIcon({ size = 16 }: { size?: number }) {
@@ -118,6 +112,64 @@ export function PullRequestIcon({ size = 16 }: { size?: number }) {
         <rect x="1.5" y="4.6" width="1.6" height="5" rx="0.8" />
         <rect x="12.9" y="4.6" width="1.6" height="5" rx="0.8" />
         <path d="M1.5 8.5h3.55a1 1 0 0 1 .9.56l.45.9a1 1 0 0 0 .9.55h1.4a1 1 0 0 0 .9-.55l.45-.9a1 1 0 0 1 .9-.56H14.5v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z" />
+      </g>
+    </svg>
+  )
+}
+
+export function ScanSearchIcon({ size = 16 }: { size?: number }) {
+  const corner = {
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.35,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  }
+  return (
+    <svg
+      className="nd-hicon nd-hicon--search"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      aria-hidden
+    >
+      <g className="nd-frame">
+        <path
+          className="nd-frame__c nd-frame__c--tl"
+          d="M1.4 4.8V3.8a2.4 2.4 0 0 1 2.4-2.4h1"
+          {...corner}
+        />
+        <path
+          className="nd-frame__c nd-frame__c--tr"
+          d="M11.2 1.4h1a2.4 2.4 0 0 1 2.4 2.4v1"
+          {...corner}
+        />
+        <path
+          className="nd-frame__c nd-frame__c--br"
+          d="M14.6 11.2v1a2.4 2.4 0 0 1-2.4 2.4h-1"
+          {...corner}
+        />
+        <path
+          className="nd-frame__c nd-frame__c--bl"
+          d="M4.8 14.6h-1a2.4 2.4 0 0 1-2.4-2.4v-1"
+          {...corner}
+        />
+      </g>
+      <g className="nd-hicon__glass">
+        <g className="nd-lens">
+          <path
+            fillRule="evenodd"
+            d="M7.6 4.1a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Zm0 1.6a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8Z"
+          />
+          <path
+            className="nd-lens__handle"
+            d="M10.25 10.25 12.2 12.2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </g>
       </g>
     </svg>
   )
