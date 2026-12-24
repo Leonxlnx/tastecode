@@ -1,9 +1,10 @@
-import { existsSync, statSync } from 'node:fs'
+import { constants, existsSync, lstatSync } from 'node:fs'
 import { copyFile, mkdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { ProviderIdSchema, type DomainEvent, type Item, type ProviderId } from '@harness/contracts'
-import type { ChatImportReader, SavedChat } from './chat-import.js'
+import type { ChatImportReader, SavedChat, SavedProject } from './chat-import.js'
 import { DatabaseSync } from './sqlite.js'
 import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
 
@@ -11,26 +12,44 @@ import { MAX_ATTACHMENT_BYTES } from './uploaded-attachment.js'
  * T3 Code keeps its chats in one SQLite database under `~/.t3/userdata`:
  * `statev2.sqlite` on current builds, `state.sqlite` on older ones. Current
  * builds migrate the older file and leave it behind, so the newer one wins.
- * Everything here was written against databases of T3 Code 0.1.7.
+ * The legacy projections and v2 payloads store sidebar state in different places.
  */
 const V2_FILE = 'statev2.sqlite'
 const LEGACY_FILE = 'state.sqlite'
 /** What a tool step keeps. A preview tool saved whole screenshots as text. */
 const TOOL_TEXT_CHARACTERS = 64_000
-const IMAGE_EXTENSIONS = new Map([
+const ATTACHMENT_EXTENSIONS = new Map([
   ['image/png', '.png'],
   ['image/jpeg', '.jpg'],
   ['image/webp', '.webp'],
   ['image/gif', '.gif'],
+  ['image/avif', '.avif'],
+  ['application/json', '.json'],
+  ['application/pdf', '.pdf'],
+  ['application/zip', '.zip'],
+  ['application/octet-stream', '.bin'],
+  ['text/plain', '.txt'],
+  ['text/markdown', '.md'],
+  ['text/csv', '.csv'],
+  ['audio/wav', '.wav'],
+  ['audio/mpeg', '.mp3'],
+  ['video/mp4', '.mp4'],
+  ['video/webm', '.webm'],
 ])
 
 type Row = Record<string, unknown>
-type Turn = { id: string; createdAt: number; items: Item[]; failed: boolean }
-/** Where pictures are kept, and those a read found that still need copying there. */
-type Pictures = { saved: string; from: string; copies: Map<string, string> }
+type Turn = {
+  id: string
+  createdAt: number
+  items: Item[]
+  status: 'failed' | 'interrupted' | 'completed'
+  completedAt?: number
+}
+/** Where files are kept, and those a read found that still need copying there. */
+type Attachments = { saved: string; from: string; copies: Map<string, string> }
 
 export function createT3CodeReader(options: {
-  /** Pictures are copied here, so a chat keeps them if T3 Code is removed later. */
+  /** Attachments are copied here, so a chat keeps them if T3 Code is removed later. */
   attachmentsDir: string
   root?: string
 }): ChatImportReader {
@@ -49,6 +68,16 @@ export function createT3CodeReader(options: {
     id: 't3-code',
     name: 'T3 Code',
     present: () => database() !== undefined,
+    projects() {
+      const found = database()
+      if (!found) return []
+      const db = open(found.file)
+      try {
+        return listProjects(db)
+      } finally {
+        db.close()
+      }
+    },
     async list() {
       const found = database()
       if (!found) return []
@@ -62,7 +91,7 @@ export function createT3CodeReader(options: {
     async read(chat) {
       const found = database()
       if (!found) return []
-      const pictures: Pictures = {
+      const files: Attachments = {
         saved: path.join(options.attachmentsDir, 't3-code'),
         from: path.join(userData, 'attachments'),
         copies: new Map(),
@@ -70,11 +99,11 @@ export function createT3CodeReader(options: {
       const db = open(found.file)
       let turns: Turn[]
       try {
-        turns = found.v2 ? readV2(db, chat.id, pictures) : readLegacy(db, chat.id, pictures)
+        turns = found.v2 ? await readV2(db, chat.id, files) : readLegacy(db, chat.id, files)
       } finally {
         db.close()
       }
-      await copyPictures(pictures)
+      await copyAttachments(files)
       return transcriptEvents(chat, turns)
     },
   }
@@ -99,6 +128,29 @@ type ProviderThreadInfo = {
   provider: ProviderId | undefined
 }
 
+/** A project can be empty, archived, or have a name unrelated to its folder. */
+function listProjects(db: DatabaseSync): SavedProject[] {
+  const columns = tableColumns(db, 'projection_projects')
+  const fields = ['workspace_root', 'title', 'created_at', 'pinned_at', 'archived_at'].filter(
+    (name) => columns.has(name),
+  )
+  const live = columns.has('deleted_at') ? ' WHERE deleted_at IS NULL' : ''
+  const rows = db.prepare(`SELECT ${fields.join(', ')} FROM projection_projects${live}`).all()
+  return rows.flatMap((row) => {
+    const folder = text(row['workspace_root'])
+    if (!folder || !path.isAbsolute(folder) || folder.includes('\0')) return []
+    return [
+      {
+        path: folder,
+        name: text(row['title'])?.trim() || path.basename(folder) || folder,
+        createdAt: time(row['created_at']),
+        pinned: !!row['pinned_at'],
+        archivedAt: time(row['archived_at']),
+      },
+    ]
+  })
+}
+
 function readProviderThreads(db: DatabaseSync): Map<string, ProviderThreadInfo> {
   const byId = new Map<string, ProviderThreadInfo>()
   if (!hasTable(db, 'orchestration_v2_projection_provider_threads')) return byId
@@ -107,6 +159,7 @@ function readProviderThreads(db: DatabaseSync): Map<string, ProviderThreadInfo> 
     'provider_thread_id',
     cols.has('thread_id') ? 'thread_id' : 'NULL AS thread_id',
     cols.has('provider') ? 'provider' : 'NULL AS provider',
+    cols.has('driver') ? 'driver' : 'NULL AS driver',
     'payload_json',
   ].join(', ')
   const rows = db
@@ -118,6 +171,8 @@ function readProviderThreads(db: DatabaseSync): Map<string, ProviderThreadInfo> 
     const payload = json(row['payload_json'])
     const nativeRef = json(payload?.['nativeThreadRef'])
     const driver =
+      text(row['driver']) ??
+      text(payload?.['driver']) ??
       text(row['provider']) ??
       text(payload?.['provider']) ??
       text(payload?.['driverKind']) ??
@@ -126,7 +181,8 @@ function readProviderThreads(db: DatabaseSync): Map<string, ProviderThreadInfo> 
       text(nativeRef?.['provider'])
     byId.set(providerThreadId, {
       providerThreadId,
-      threadId: text(row['thread_id']) ?? text(payload?.['threadId']),
+      threadId:
+        text(row['thread_id']) ?? text(payload?.['appThreadId']) ?? text(payload?.['threadId']),
       nativeId: text(nativeRef?.['nativeId']),
       provider: driver ? providerOf(driver) : undefined,
     })
@@ -153,25 +209,30 @@ function readContextHandoffs(db: DatabaseSync): HandoffSummary {
   }
   if (!hasTable(db, 'orchestration_v2_projection_context_handoffs')) return summary
   const cols = tableColumns(db, 'orchestration_v2_projection_context_handoffs')
+  // Handoff bodies can contain the whole transcript. Only their links are needed here.
+  const value = (column: string, key: string) => {
+    const payload = cols.has('payload_json')
+      ? `CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.${key}') END`
+      : 'NULL'
+    return cols.has(column) ? `COALESCE(${column}, ${payload})` : payload
+  }
   const rows = db
-    .prepare(`SELECT * FROM orchestration_v2_projection_context_handoffs`)
-    .all() as Row[]
+    .prepare(
+      `SELECT ${value('thread_id', 'threadId')} AS thread_id,
+          ${value('to_provider_thread_id', 'toProviderThreadId')} AS to_provider_thread_id,
+          ${value('from_provider_thread_ids_json', 'fromProviderThreadIds')} AS from_provider_thread_ids_json
+          FROM orchestration_v2_projection_context_handoffs`,
+    )
+    .all()
   const link = (map: Map<string, Set<string>>, key: string, ids: readonly string[]) => {
     let set = map.get(key)
     if (!set) map.set(key, (set = new Set()))
     for (const id of ids) set.add(id)
   }
   for (const row of rows) {
-    const payload = cols.has('payload_json') ? json(row['payload_json']) : undefined
-    const threadId = text(row['thread_id']) ?? text(payload?.['threadId'])
-    const toId = text(row['to_provider_thread_id']) ?? text(payload?.['toProviderThreadId'])
-    const rawFrom =
-      (cols.has('from_provider_thread_ids_json')
-        ? list(row['from_provider_thread_ids_json'])
-        : undefined) ??
-      (Array.isArray(payload?.['fromProviderThreadIds'])
-        ? (payload!['fromProviderThreadIds'] as unknown[])
-        : [])
+    const threadId = text(row['thread_id'])
+    const toId = text(row['to_provider_thread_id'])
+    const rawFrom = list(row['from_provider_thread_ids_json'])
     const fromIds = rawFrom.flatMap((v) => {
       const id = text(v)
       return id ? [id] : []
@@ -190,6 +251,12 @@ function readContextHandoffs(db: DatabaseSync): HandoffSummary {
 }
 
 function listV2(db: DatabaseSync): SavedChat[] {
+  const projects = tableColumns(db, 'projection_projects')
+  const threads = tableColumns(db, 'orchestration_v2_projection_threads')
+  const runtime = tableColumns(db, 'provider_session_runtime').has('resume_cursor_json')
+  const messages = hasTable(db, 'orchestration_v2_projection_messages')
+    ? 'orchestration_v2_projection_messages'
+    : 'orchestration_v2_projection_turn_items'
   const providerThreads = readProviderThreads(db)
   const handoffs = readContextHandoffs(db)
   const providerThreadsByThread = new Map<string, Set<string>>()
@@ -203,25 +270,31 @@ function listV2(db: DatabaseSync): SavedChat[] {
   const rows = db
     .prepare(
       `SELECT t.thread_id, t.title, t.default_provider, t.active_provider_thread_id,
-              t.created_at, t.updated_at, t.archived_at,
-              p.workspace_root, r.resume_cursor_json,
-              json_extract(n.payload_json, '$.nativeThreadRef.nativeId') AS native_id,
-              EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
+              t.created_at, t.updated_at, t.archived_at, t.payload_json,
+              ${threads.has('pinned_at') ? 't.pinned_at,' : ''}
+              ${threads.has('pin_order_key') ? 't.pin_order_key,' : ''}
+              p.workspace_root, ${runtime ? 'r.resume_cursor_json,' : ''}
+              EXISTS (SELECT 1 FROM ${messages} m
                 WHERE m.thread_id = t.thread_id) AS has_messages
          FROM orchestration_v2_projection_threads t
          JOIN projection_projects p ON p.project_id = t.project_id
-         LEFT JOIN provider_session_runtime r ON r.thread_id = t.thread_id
-         LEFT JOIN orchestration_v2_projection_provider_threads n
-           ON n.provider_thread_id = t.active_provider_thread_id
+         ${runtime ? 'LEFT JOIN provider_session_runtime r ON r.thread_id = t.thread_id' : ''}
         WHERE t.deleted_at IS NULL
-          AND COALESCE(json_extract(t.payload_json, '$.lineage.relationshipToParent'), '')
-              <> 'subagent'`,
+          ${projects.has('deleted_at') ? 'AND p.deleted_at IS NULL' : ''}`,
     )
     .all() as Row[]
   return rows.flatMap((row) => {
     const threadId = text(row['thread_id'])
+    const payload = json(row['payload_json'])
+    if (json(payload?.['lineage'])?.['relationshipToParent'] === 'subagent') return []
     const activeProviderThreadId = text(row['active_provider_thread_id'])
-    const defaultProvider = providerOf(text(row['default_provider']))
+    const active = activeProviderThreadId ? providerThreads.get(activeProviderThreadId) : undefined
+    row['native_id'] = active?.nativeId
+    const defaultProvider = active?.provider ?? providerOf(text(row['default_provider']))
+    row['driver'] = defaultProvider
+    row['pinned_at'] ??= payload?.['pinnedAt'] ?? payload?.['pinned']
+    row['pin_order_key'] ??= payload?.['pinOrderKey']
+    row['model_selection_json'] = payload?.['modelSelection']
     const related = new Set<string>(threadId ? (providerThreadsByThread.get(threadId) ?? []) : [])
     if (activeProviderThreadId) related.add(activeProviderThreadId)
     if (threadId) {
@@ -260,16 +333,23 @@ function listV2(db: DatabaseSync): SavedChat[] {
 }
 
 function listLegacy(db: DatabaseSync): SavedChat[] {
+  const projects = tableColumns(db, 'projection_projects')
+  const runtime = tableColumns(db, 'provider_session_runtime')
+  const cols = tableColumns(db, 'projection_threads')
+  const extra = ['pinned_at', 'pin_order_key', 'model_selection_json']
+    .filter((name) => cols.has(name))
+    .map((name) => `t.${name},`)
+    .join(' ')
   const rows = db
     .prepare(
-      `SELECT t.thread_id, t.title, r.provider_name AS default_provider, t.created_at,
-              t.updated_at, t.archived_at, p.workspace_root, r.resume_cursor_json,
+      `SELECT t.thread_id, t.title, ${runtime.has('provider_name') ? 'r.provider_name AS default_provider,' : ''} t.created_at,
+              t.updated_at, t.archived_at, ${extra} p.workspace_root, ${runtime.has('resume_cursor_json') ? 'r.resume_cursor_json,' : ''}
               EXISTS (SELECT 1 FROM projection_thread_messages m
                 WHERE m.thread_id = t.thread_id) AS has_messages
          FROM projection_threads t
          JOIN projection_projects p ON p.project_id = t.project_id
-         LEFT JOIN provider_session_runtime r ON r.thread_id = t.thread_id
-        WHERE t.deleted_at IS NULL`,
+         ${runtime.size ? 'LEFT JOIN provider_session_runtime r ON r.thread_id = t.thread_id' : ''}
+        WHERE t.deleted_at IS NULL ${projects.has('deleted_at') ? 'AND p.deleted_at IS NULL' : ''}`,
     )
     .all() as Row[]
   return rows.flatMap((row) => savedChat(row))
@@ -282,13 +362,35 @@ function savedChat(
   const id = text(row['thread_id'])
   const folder = text(row['workspace_root'])
   const createdAt = time(row['created_at'])
-  if (!id || !folder || !path.isAbsolute(folder) || createdAt === undefined) return []
+  if (
+    !id ||
+    !folder ||
+    folder.includes('\0') ||
+    !path.isAbsolute(folder) ||
+    createdAt === undefined
+  )
+    return []
   if (!Number(row['has_messages'])) return []
   const updatedAt = time(row['updated_at']) ?? createdAt
   const isMultiSession = mergedSessions !== undefined
   const nativeSession = isMultiSession
     ? undefined
     : (text(row['native_id']) ?? resumeCursorSession(row['resume_cursor_json']))
+  const selection = json(row['model_selection_json'])
+  const model = text(selection?.['model'])
+  const options = Array.isArray(selection?.['options']) ? selection['options'].map(json) : []
+  const option = (...keys: string[]) =>
+    text(options.find((one) => keys.includes(String(one?.['id'])))?.['value'])
+  const effort = option('effort', 'reasoningEffort', 'thought_level')
+  const tier = option('serviceTier')
+  const providerName = text(row['default_provider'])
+  const provider = providerOf(text(row['driver']) ?? providerName ?? text(selection?.['provider']))
+  const agent =
+    provider === 'acp' ? /^acpRegistry_([\w-]+)$/.exec(providerName ?? '')?.[1] : undefined
+  const pinnedAt = time(row['pinned_at'])
+  const pinOrder =
+    text(row['pin_order_key']) ??
+    String(8640000000000000 - (pinnedAt ?? updatedAt)).padStart(16, '0')
   return [
     {
       id,
@@ -298,7 +400,19 @@ function savedChat(
       updatedAt,
       revision: text(row['updated_at']) ?? '',
       archived: row['archived_at'] !== null && row['archived_at'] !== undefined,
-      provider: providerOf(text(row['default_provider'])),
+      archivedAt: time(row['archived_at']),
+      provider,
+      ...(agent ? { agent } : {}),
+      ...(row['pinned_at'] ? { pinOrder } : {}),
+      ...(model
+        ? {
+            settings: {
+              model,
+              ...(effort ? { effort } : {}),
+              ...(tier ? { serviceTier: tier } : {}),
+            },
+          }
+        : {}),
       ...(nativeSession ? { nativeSession } : {}),
       ...(mergedSessions?.length ? { mergedSessions } : {}),
     },
@@ -307,8 +421,12 @@ function savedChat(
 
 /** T3 Code's own driver names. Anything else continues with the most common one. */
 function providerOf(driver: string | undefined): ProviderId {
-  if (driver === 'claudeAgent') return 'claude-code'
-  const known = ProviderIdSchema.safeParse(driver)
+  // A second instance is named e.g. claudeAgent_1, independent of the driver it uses.
+  const kind = driver?.replace(/_\d+$/, '')
+  if (kind === 'claudeAgent' || kind === 'claude') return 'claude-code'
+  if (kind === 'acpRegistry' || kind?.startsWith('acpRegistry_')) return 'acp'
+  if (kind === 'openCode') return 'opencode'
+  const known = ProviderIdSchema.safeParse(kind)
   return known.success ? known.data : 'codex'
 }
 
@@ -321,16 +439,26 @@ function resumeCursorSession(value: unknown): string | undefined {
   }
 }
 
-function readV2(db: DatabaseSync, threadId: string, pictures: Pictures): Turn[] {
-  const rows = db
-    .prepare(
-      `SELECT turn_item_id, run_id, type, status, updated_at, payload_json
+async function readV2(db: DatabaseSync, threadId: string, files: Attachments): Promise<Turn[]> {
+  // One chat can hold gigabytes of screenshots in its tool outputs. Release each
+  // raw row before the next and give other requests time while reading long runs.
+  const rows = hasTable(db, 'orchestration_v2_projection_turn_items')
+    ? db
+        .prepare(
+          `SELECT turn_item_id, run_id, type, status, updated_at, payload_json
          FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ? ORDER BY ordinal, turn_item_id`,
-    )
-    .all(threadId) as Row[]
+        )
+        .iterate(threadId)
+    : []
   const turns = new Turns()
+  const seen = new Set<string>()
+  let until = performance.now() + 16
   for (const row of rows) {
+    if (performance.now() >= until) {
+      await nextTurn()
+      until = performance.now() + 16
+    }
     const payload = json(row['payload_json'])
     if (!payload) continue
     const id = text(row['turn_item_id'])
@@ -345,22 +473,99 @@ function readV2(db: DatabaseSync, threadId: string, pictures: Pictures): Turn[] 
       turnId,
       status: row['status'] === 'failed' ? 'failed' : 'completed',
       createdAt,
-      pictures,
+      files,
     })
-    if (item) turns.add(item)
+    if (!item) continue
+    if (item.type === 'message') seen.add(text(payload['messageId']) ?? id)
+    turns.add(item)
   }
-  return turns.all()
+
+  // A cancelled or migrated prompt may have a message but no turn item. Never
+  // turn a background completion, notification or maintenance request into a prompt.
+  const messages = tableColumns(db, 'orchestration_v2_projection_messages')
+  if (messages.has('payload_json')) {
+    const columns = ['message_id', 'role', 'created_at', 'run_id', 'payload_json'].filter((name) =>
+      messages.has(name),
+    )
+    for (const row of db
+      .prepare(
+        `SELECT ${columns.join(', ')} FROM orchestration_v2_projection_messages WHERE thread_id = ?`,
+      )
+      .iterate(threadId)) {
+      const id = text(row['message_id'])
+      if (!id || seen.has(id)) continue
+      const payload = json(row['payload_json'])
+      if (
+        !payload ||
+        payload['notification'] ||
+        payload['delegatedCompletion'] ||
+        payload['idleCompaction']
+      )
+        continue
+      const role = row['role'] ?? payload['role']
+      if (role !== 'user' && role !== 'assistant') continue
+      const createdAt = time(row['created_at'] ?? payload['createdAt']) ?? 0
+      const run = text(row['run_id'] ?? payload['runId'])
+      const item = savedMessage(
+        { id, turnId: run ?? id, createdAt, status: 'completed' },
+        role,
+        payload,
+        files,
+      )
+      if (item) turns.recover(item, run)
+    }
+  }
+
+  const result = turns.all()
+  const runs = tableColumns(db, 'orchestration_v2_projection_runs')
+  if (runs.has('status')) {
+    const byId = new Map(result.map((turn) => [turn.id, turn]))
+    for (const row of db
+      .prepare(
+        `SELECT run_id,status${runs.has('completed_at') ? ',completed_at' : ''} FROM orchestration_v2_projection_runs WHERE thread_id = ?`,
+      )
+      .iterate(threadId)) {
+      const turn = byId.get(String(row['run_id']))
+      if (!turn) continue
+      const ended = time(row['completed_at'])
+      if (ended !== undefined) turn.completedAt = ended
+      const status = row['status']
+      if (status === 'failed' || status === 'completed') turn.status = status
+      else if (status === 'cancelled' || status === 'interrupted' || status === 'running')
+        turn.status = 'interrupted'
+    }
+  }
+  return result
 }
 
-type ItemBase = Pick<Item, 'id' | 'turnId' | 'status' | 'createdAt'> & { pictures: Pictures }
+type ItemBase = Pick<Item, 'id' | 'turnId' | 'status' | 'createdAt'> & { files: Attachments }
 
 function v2Item(type: string, payload: Row, base: ItemBase): Item | undefined {
-  const { pictures, ...item } = base
+  const { files, ...item } = base
   switch (type) {
     case 'user_message':
-      return message(item, 'user', text(payload['text']), attachments(payload, pictures))
+      return savedMessage(item, 'user', payload, files)
     case 'assistant_message':
-      return message(item, 'assistant', text(payload['text']))
+      return savedMessage(item, 'assistant', payload, files)
+    case 'proposed_plan': {
+      const markdown = text(payload['markdown'])
+      return markdown ? { ...item, type: 'plan', text: markdown } : undefined
+    }
+    case 'todo_list': {
+      const steps = payload['steps']
+      if (!Array.isArray(steps)) return undefined
+      const lines = steps.flatMap((step) => {
+        const row = json(step)
+        const label = text(row?.['text'])
+        return label
+          ? [
+              `- [${row?.['status'] === 'completed' || row?.['status'] === 'done' ? 'x' : ' '}] ${label}`,
+            ]
+          : []
+      })
+      const plan = [text(payload['explanation']), ...lines].filter(Boolean).join('\n')
+      return plan ? { ...item, type: 'plan', text: plan } : undefined
+    }
     case 'reasoning': {
       const value = text(payload['text'])
       return value ? { ...item, type: 'reasoning', text: value } : undefined
@@ -404,7 +609,7 @@ function v2Item(type: string, payload: Row, base: ItemBase): Item | undefined {
   }
 }
 
-function fileChange(item: Omit<ItemBase, 'pictures'>, payload: Row): Item {
+function fileChange(item: Omit<ItemBase, 'files'>, payload: Row): Item {
   const diff = text(payload['diffStr'])
   const oldText = typeof payload['oldStr'] === 'string' ? payload['oldStr'] : undefined
   const newText = typeof payload['newStr'] === 'string' ? payload['newStr'] : undefined
@@ -438,7 +643,7 @@ function editCounts(oldText?: string, newText?: string): Pick<Item, 'linesAdded'
 
 /** The form the transcript reads: the name, then its arguments as JSON, then the output. */
 function toolCall(
-  item: Omit<ItemBase, 'pictures'>,
+  item: Omit<ItemBase, 'files'>,
   name: string,
   input: unknown,
   output: unknown,
@@ -454,9 +659,9 @@ function toolCall(
 }
 
 function capped(value: string): string {
-  return value.length > TOOL_TEXT_CHARACTERS
-    ? `${value.slice(0, TOOL_TEXT_CHARACTERS)}… (shortened on import)`
-    : value
+  if (value.length <= TOOL_TEXT_CHARACTERS) return value
+  // A sliced V8 string keeps the full backing store alive. Copy only the preview.
+  return Buffer.from(value.slice(0, TOOL_TEXT_CHARACTERS)).toString() + '… (shortened on import)'
 }
 
 function duration(payload: Row): Pick<Item, 'durationMs'> | undefined {
@@ -467,54 +672,76 @@ function duration(payload: Row): Pick<Item, 'durationMs'> | undefined {
     : undefined
 }
 
+function savedMessage(
+  item: Omit<ItemBase, 'files'>,
+  role: 'user' | 'assistant',
+  payload: Row,
+  target: Attachments,
+) {
+  const missing: string[] = []
+  const files = attachments(payload, target, missing)
+  const value = [text(payload['text']), ...missing].filter(Boolean).join('\n')
+  return message(item, role, value, files)
+}
+
 function message(
-  item: Omit<ItemBase, 'pictures'>,
+  item: Omit<ItemBase, 'files'>,
   role: 'user' | 'assistant',
   value: string | undefined,
-  pictures: string[] = [],
+  files: string[] = [],
 ): Item | undefined {
-  if (!value && !pictures.length) return undefined
+  if (!value && !files.length) return undefined
   return {
     ...item,
     type: 'message',
     role,
     text: value ?? '',
-    ...(pictures.length ? { attachments: pictures } : {}),
+    ...(files.length ? { attachments: files } : {}),
   }
 }
 
-/** Paths of a prompt's pictures once copied. Only pictures this chat attached are read. */
-function attachments(source: Row, pictures: Pictures): string[] {
+/** Paths of a prompt's files once copied. Only files this chat attached are read. */
+function attachments(source: Row, files: Attachments, missing: string[]): string[] {
   const list = source['attachments']
   if (!Array.isArray(list)) return []
   return list.flatMap((value: unknown) => {
     const attachment = value as Row | null
     const id = text(attachment?.['id'])
-    const mimeType = text(attachment?.['mimeType'])
-    const extension = mimeType ? IMAGE_EXTENSIONS.get(mimeType) : undefined
-    if (!id || !extension || path.basename(id) !== id) return []
-    const name = `${id}${extension}`
-    const file = path.join(pictures.from, name)
-    try {
-      if (statSync(file).size > MAX_ATTACHMENT_BYTES) return []
-    } catch {
+    const mimeType = text(attachment?.['mimeType'])?.split(';')[0]?.toLowerCase()
+    const extension = mimeType ? ATTACHMENT_EXTENSIONS.get(mimeType) : undefined
+    if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) return []
+    const unavailable = () => {
+      missing.push(`[Attachment unavailable: ${text(attachment?.['name']) ?? id}]`)
       return []
     }
-    pictures.copies.set(name, file)
-    return [path.join(pictures.saved, name)]
+    if (!extension) return unavailable()
+    const name = `${id}${extension}`
+    const file = path.join(files.from, name)
+    try {
+      const stats = lstatSync(file)
+      if (!stats.isFile() || stats.size > MAX_ATTACHMENT_BYTES) return unavailable()
+    } catch {
+      return unavailable()
+    }
+    files.copies.set(name, file)
+    return [path.join(files.saved, name)]
   })
 }
 
-async function copyPictures({ saved, copies }: Pictures): Promise<void> {
+async function copyAttachments({ saved, copies }: Attachments): Promise<void> {
   if (!copies.size) return
   await mkdir(saved, { recursive: true })
   for (const [name, file] of copies) {
-    // A picture gone since it was seen leaves a chat that still reads fine.
-    await copyFile(file, path.join(saved, name)).catch(() => undefined)
+    // Never overwrite a previously copied file when a second chat references it.
+    await copyFile(file, path.join(saved, name), constants.COPYFILE_EXCL).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error
+      },
+    )
   }
 }
 
-function readLegacy(db: DatabaseSync, threadId: string, pictures: Pictures): Turn[] {
+function readLegacy(db: DatabaseSync, threadId: string, files: Attachments): Turn[] {
   const rows = db
     .prepare(
       `SELECT message_id, turn_id, role, text, created_at, attachments_json
@@ -538,9 +765,12 @@ function readLegacy(db: DatabaseSync, threadId: string, pictures: Pictures): Tur
     } as const
     const value = text(row['text'])
     if (role === 'user' || role === 'assistant') {
-      const attached =
-        role === 'user' ? attachments({ attachments: list(row['attachments_json']) }, pictures) : []
-      const built = message(item, role, value, attached)
+      const built = savedMessage(
+        item,
+        role,
+        { text: value, attachments: list(row['attachments_json']) },
+        files,
+      )
       if (built) turns.add(built)
     } else if (role === 'reasoning' && value) {
       turns.add({ ...item, type: 'reasoning', text: value })
@@ -559,14 +789,14 @@ class Turns {
   open(id: string, createdAt: number, run: string | undefined): void {
     const last = this.#turns.at(-1)
     if (last && run && last.id === run) return
-    this.#turns.push({ id, createdAt, items: [], failed: false })
+    this.#turns.push({ id, createdAt, items: [], status: 'completed' })
   }
 
   /** Items before the first prompt still need a turn to belong to. */
   current(id: string, createdAt: number): string {
     const last = this.#turns.at(-1)
     if (last) return last.id
-    this.#turns.push({ id, createdAt, items: [], failed: false })
+    this.#turns.push({ id, createdAt, items: [], status: 'completed' })
     return id
   }
 
@@ -574,7 +804,30 @@ class Turns {
     const last = this.#turns.at(-1)
     if (!last) return
     last.items.push(item)
-    if (item.type === 'error') last.failed = true
+    if (item.type === 'error') last.status = 'failed'
+  }
+
+  /** Keep original item ordinals intact when inserting a message from the other projection. */
+  recover(item: Item, run: string | undefined): void {
+    const index = this.#turns.findIndex((turn) => turn.createdAt > item.createdAt)
+    const at = index < 0 ? this.#turns.length : index
+    const turn = run
+      ? this.#turns.find((one) => one.id === run)
+      : item.role === 'assistant'
+        ? this.#turns[at - 1]
+        : undefined
+    if (!turn) {
+      this.#turns.splice(at, 0, {
+        id: item.turnId,
+        createdAt: item.createdAt,
+        items: [item],
+        status: 'completed',
+      })
+      return
+    }
+    const before = turn.items.findIndex((one) => one.createdAt > item.createdAt)
+    turn.items.splice(before < 0 ? turn.items.length : before, 0, { ...item, turnId: turn.id })
+    turn.createdAt = Math.min(turn.createdAt, item.createdAt)
   }
 
   all(): Turn[] {
@@ -605,7 +858,8 @@ function transcriptEvents(chat: SavedChat, turns: Turn[]): DomainEvent[] {
     events.push({
       type: 'turn.completed',
       turnId: turn.id,
-      status: turn.failed ? 'failed' : 'completed',
+      status: turn.status,
+      ...(turn.completedAt === undefined ? {} : { completedAt: turn.completedAt }),
     })
   }
   return events
@@ -635,6 +889,7 @@ function text(value: unknown): string | undefined {
 }
 
 function time(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
   const parsed = typeof value === 'string' ? Date.parse(value) : NaN
   return Number.isFinite(parsed) ? parsed : undefined
 }

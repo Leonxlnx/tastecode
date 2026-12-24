@@ -245,10 +245,11 @@ async function service(options: {
     log: () => {},
   })
   services.push(created)
-  const run = (ids: string[]) =>
+  const run = (ids: string[] | 't3-code') =>
     new Promise<ChatImportJob>((resolve) => {
       finished.push(resolve)
-      created.start(ids)
+      if (ids === 't3-code') created.startWorkspace(ids)
+      else created.start(ids)
     })
   return { service: created, run }
 }
@@ -721,6 +722,9 @@ describe('T3 Code chats', () => {
     message.run('m1', 'old', 't1', 'user', 'Hello', '2026-07-01T10:00:00.000Z', null)
     message.run('m2', 'old', 't1', 'reasoning', 'Thinking', '2026-07-01T10:00:01.000Z', null)
     message.run('m3', 'old', 't1', 'assistant', 'Hi', '2026-07-01T10:00:02.000Z', null)
+    db.exec(
+      "ALTER TABLE projection_threads ADD pinned_at TEXT; ALTER TABLE projection_threads ADD pin_order_key TEXT; UPDATE projection_threads SET pinned_at='2026-07-01',pin_order_key='aZ'",
+    )
     db.close()
 
     const { service: scanner, run } = await service({ t3: path.join(root, 't3') })
@@ -729,10 +733,218 @@ describe('T3 Code chats', () => {
       expect.objectContaining({ provider: 'claude-code', title: 'From the older build' }),
     ])
     await run(['t3-code:old'])
+    expect(store.sidebarThreads()[0]).toMatchObject({ pinned: true, pinOrder: 'aZ' })
     const types = store
       .history(importedThreadId('t3-code', 'old'))
       .flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.type] : []))
     expect(types).toEqual(['message', 'reasoning', 'message'])
+  })
+})
+
+describe('full T3 Code import', () => {
+  it('keeps projects, native sessions, copy-only providers, and pin order across a retry', async () => {
+    const site = folder('site')
+    const empty = folder('empty')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [
+      { id: 'active', folder: site, provider: 'claudeAgent_1' },
+      { id: 'old', folder: site, native: 'native', archived: true },
+      { id: 'disabled', folder: site, provider: 'acpRegistry_devin' },
+      { id: 'gone', folder: folder('gone') },
+    ])
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.exec(`
+      ALTER TABLE projection_projects ADD title TEXT;
+      ALTER TABLE projection_projects ADD pinned_at TEXT;
+      ALTER TABLE projection_projects ADD deleted_at TEXT;
+      ALTER TABLE projection_projects ADD created_at TEXT;
+      UPDATE projection_projects SET deleted_at='2026-10-15' WHERE project_id=(SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id='gone');
+      UPDATE projection_projects SET title='Site name',pinned_at='2026-10-03',created_at='2026-08-03' WHERE deleted_at IS NULL;
+      UPDATE orchestration_v2_projection_threads SET payload_json='{"pinnedAt":"2026-10-02","pinOrderKey":"ab","modelSelection":{"model":"opus","options":[{"id":"effort","value":"high"}]}}' WHERE thread_id='active';
+      UPDATE orchestration_v2_projection_threads SET payload_json='{"pinnedAt":"2026-10-01","pinOrderKey":"aa"}' WHERE thread_id='old';
+    `)
+    db.prepare(
+      "INSERT INTO projection_projects(project_id,workspace_root,title) VALUES('empty',?,'Empty project')",
+    ).run(empty)
+    db.close()
+    const { service: scanner, run } = await service({
+      t3,
+      sessions: [session('native', site), session('unrelated', site)],
+      offered: (provider) => provider !== 'acp',
+    })
+    expect(() => scanner.startWorkspace('t3-code')).toThrow('no longer listed')
+    const scan = await scanner.scan()
+    expect(scan.sources.find((one) => one.id === 't3-code')?.workspace).toEqual({
+      projects: 2,
+      chats: 3,
+      pinned: 2,
+      archived: 1,
+      unavailable: 1,
+    })
+    expect(scan.chats.find((one) => one.id === 't3-code:active')).toMatchObject({
+      pinned: true,
+      provider: 'claude-code',
+    })
+    expect(scan.folders).toContainEqual(
+      expect.objectContaining({ path: empty, name: 'Empty project' }),
+    )
+    expect(store.projects()).toHaveLength(0)
+    await expect(run('t3-code')).resolves.toMatchObject({
+      imported: 3,
+      matched: 0,
+      failed: 0,
+      workspace: 't3-code',
+    })
+    const active = importedThreadId('t3-code', 'active')
+    expect(store.project(site)).toMatchObject({
+      name: 'Site name',
+      pinned: true,
+      createdAt: Date.parse('2026-08-03'),
+    })
+    expect(store.project(empty)?.name).toBe('Empty project')
+    expect(store.threadSettings(active)).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(store.thread('imported:t3-code:disabled')).toMatchObject({
+      provider: 'acp',
+      agent: 'devin',
+    })
+    expect(store.sidebarThreads()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: active, pinned: true, pinOrder: 'ab' }),
+        expect.objectContaining({ id: 'external:codex:native', pinned: true, pinOrder: 'aa' }),
+      ]),
+    )
+    store.setThreadPinned(active, false)
+    store.setThreadSettings(active, { model: 'mine' })
+    store.renameProject(site, 'Local name')
+    store.renameThread(active, 'Local chat')
+    await expect(run('t3-code')).resolves.toMatchObject({
+      projects: [],
+      imported: 0,
+      matched: 3,
+      failed: 0,
+    })
+    await history.refresh()
+    await scanner.scan()
+    await expect(run('t3-code')).resolves.toMatchObject({
+      projects: [],
+      imported: 0,
+      matched: 3,
+      failed: 0,
+    })
+    expect(store.project(site)?.name).toBe('Local name')
+    expect(store.thread(active)).toMatchObject({ title: 'Local chat', pinned: true })
+    expect(store.threadSettings(active).model).toBe('mine')
+    expect(store.thread('external:codex:native')?.closedAt).toBeUndefined()
+    expect(store.thread('external:codex:native')?.lifecycle).toEqual({
+      state: 'settled',
+      reason: 'manual',
+      settledAt: Date.parse('2026-10-20T10:00:00.000Z'),
+    })
+    expect(store.thread('external:codex:unrelated')).toBeUndefined()
+    expect(store.threads()).toHaveLength(3)
+  })
+
+  it('can import only an empty project', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [{ id: 'empty', folder: site, items: [] }])
+    const { service: scanner, run } = await service({ t3 })
+    expect((await scanner.scan()).chats).toEqual([])
+    await expect(run('t3-code')).resolves.toMatchObject({ projects: [site], total: 0, failed: 0 })
+    expect(store.project(site)).toBeDefined()
+  })
+
+  it('restores a pin to an existing native chat and uses a copy when another native session is unreadable', async () => {
+    const site = folder('existing')
+    const other = folder('other')
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [
+      { id: 't1', folder: site, native: 'here' },
+      { id: 't2', folder: other, native: 'missing' },
+    ])
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.exec(
+      `UPDATE orchestration_v2_projection_threads SET payload_json='{"pinnedAt":"2026-10-02"}'`,
+    )
+    db.close()
+    store.addProject(site)
+    store.addThread({
+      id: 'mine',
+      provider: 'codex',
+      providerSessionId: 'here',
+      projectPath: site,
+      title: 'My name',
+    })
+    const { service: scanner, run } = await service({
+      t3,
+      source: codexSource([session('here', site), session('missing', other)], {
+        read: async () => [],
+      }),
+    })
+    const { chats } = await scanner.scan()
+    expect(chats.find((chat) => chat.id === 't3-code:t2')?.continuation).toBe('session')
+    await expect(run('t3-code')).resolves.toMatchObject({ matched: 1, imported: 1, failed: 0 })
+    expect(store.thread('mine')).toMatchObject({ title: 'My name', pinned: true })
+    expect(store.thread('imported:t3-code:t2')).toMatchObject({ pinned: true })
+    expect(store.thread('external:codex:missing')).toBeUndefined()
+    expect(store.threads()).toHaveLength(2)
+  })
+
+  it('recovers missing prompts and attached files, respects run status and ignores internal activity', async () => {
+    const t3 = path.join(root, 't3')
+    const dir = t3Database(t3, [
+      {
+        id: 'one',
+        folder: folder('site'),
+        items: [
+          { type: 'user_message', payload: { messageId: 'one-0', text: 'Question' } },
+          { type: 'proposed_plan', payload: { markdown: 'Outline' } },
+          { type: 'assistant_message', payload: { messageId: 'one-2', text: 'Answer' } },
+        ],
+      },
+    ])
+    const db = new DatabaseSync(path.join(dir, 'statev2.sqlite'))
+    db.exec(`
+      DROP TABLE provider_session_runtime;
+      ALTER TABLE orchestration_v2_projection_messages ADD payload_json TEXT;
+      UPDATE orchestration_v2_projection_messages SET payload_json='{"role":"user","text":"Already shown"}';
+      INSERT INTO orchestration_v2_projection_messages VALUES ('hidden','one','{"role":"user","text":"Tool","delegatedCompletion":{}}');
+      CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT,run_id TEXT,status TEXT,completed_at TEXT);
+      INSERT INTO orchestration_v2_projection_runs VALUES ('one','second','cancelled','2026-10-05');
+    `)
+    db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES ('lost','one',?)").run(
+      JSON.stringify({
+        role: 'user',
+        text: 'Cancelled prompt',
+        runId: 'second',
+        createdAt: '2026-10-04',
+        attachments: [
+          { id: 'paper', mimeType: 'application/pdf' },
+          { id: '../no', mimeType: 'image/png' },
+        ],
+      }),
+    )
+    db.close()
+    writeFileSync(path.join(dir, 'attachments', 'paper.pdf'), 'paper')
+    const { service: scanner, run } = await service({ t3 })
+    await scanner.scan()
+    await run('t3-code')
+    const events = store.history('imported:t3-code:one').map((row) => row.event)
+    const items = events.flatMap((event) => (event.type === 'item.completed' ? [event.item] : []))
+    expect(items.map((item) => item.text)).toEqual([
+      'Question',
+      'Outline',
+      'Answer',
+      'Cancelled prompt',
+    ])
+    expect(readFileSync(items[3]!.attachments![0]!, 'utf8')).toBe('paper')
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'turn.completed',
+        status: 'interrupted',
+        completedAt: Date.parse('2026-10-05'),
+      }),
+    )
   })
 })
 

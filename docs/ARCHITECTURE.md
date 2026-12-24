@@ -777,6 +777,12 @@ resume joins provider history as one conversation. Any other chat is copied in a
 handover, so its next prompt carries the transcript to a new session. A chat's folder becomes a
 project only here, and the folder's unchosen sessions keep the marker a removed copy has, so
 choosing one chat does not bring in the rest of the folder; they can still be imported later.
+A separate T3 Code workspace import reads the project catalog independently, including empty
+folders. It restores project names and pins, chat pin order, model choices and archived chats.
+A project archive applies to its chats since projects have no archive flag here. The server
+accepts only the source id and uses its own scan. Repeat imports match existing chats and
+restore their pins. Provider accounts and permissions stay local. The reader streams tool
+rows, copies supported attachments and recovers messages missing from the turn log.
 Background rescans stay cheap: Codex reuses indexed transcript file stats for up to 60 seconds
 while its state index is unchanged, and Grok keeps a parsed session summary until the file's
 size or modification time changes.

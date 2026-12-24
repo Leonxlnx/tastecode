@@ -251,6 +251,7 @@ export type StoredSidebarThread = {
   accountId?: string | undefined
   title: string
   pinned: boolean
+  pinOrder?: string | undefined
   createdAt: number
   closedAt?: number | undefined
   /** The private checkout folder this chat works in, when it is isolated. */
@@ -813,6 +814,7 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'usage_events', column: 'account_id', definition: 'TEXT' },
   { table: 'projects', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'threads', column: 'pin_order', definition: 'TEXT' },
   { table: 'threads', column: 'worktree_path', definition: 'TEXT' },
   { table: 'threads', column: 'worktree_branch', definition: 'TEXT' },
   // The checkout whose removal began, so a removal that got stuck can be finished.
@@ -901,6 +903,7 @@ type ThreadRow = {
   provider_session_id: string | null
   title: string
   pinned: SqliteInteger
+  pin_order: string | null
   created_at: SqliteInteger
   closed_at: SqliteInteger | null
   worktree_path: string | null
@@ -930,6 +933,7 @@ type SidebarThreadRow = Pick<
   | 'account_id'
   | 'title'
   | 'pinned'
+  | 'pin_order'
   | 'created_at'
   | 'closed_at'
   | 'worktree_path'
@@ -1662,7 +1666,7 @@ export class Store {
     )
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
-              t.pinned, t.created_at, t.closed_at,
+              t.pinned, t.pin_order, t.created_at, t.closed_at,
               t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
               t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at, t.last_said,
               s.model AS settings_model
@@ -2051,14 +2055,14 @@ export class Store {
 
   // ---- projects ----------------------------------------------------------
 
-  addProject(projectPath: string, name?: string): StoredProject {
+  addProject(projectPath: string, name?: string, createdAt = Date.now()): StoredProject {
     const retained = this.#projectCache.get(projectPath)
     if (retained) return retained
     const project: StoredProject = {
       path: projectPath,
       name: name ?? path.basename(projectPath),
       pinned: false,
-      createdAt: Date.now(),
+      createdAt,
     }
     // Adding a project twice is a normal thing for a user to do; it must not
     // wipe the name they gave it.
@@ -2229,6 +2233,7 @@ export class Store {
       updatedAt: number
       archived?: boolean | undefined
       revision: string
+      agent?: string | undefined
       providerSessionId?: string | undefined
     },
     entries: Array<{ key: string; event: DomainEvent }>,
@@ -2243,6 +2248,7 @@ export class Store {
           this.addThread({
             id,
             provider,
+            agent: chat.agent,
             providerSessionId: chat.providerSessionId,
             projectPath: chat.projectPath,
             title: chat.title || 'Untitled chat',
@@ -2446,13 +2452,17 @@ export class Store {
     )?.value
   }
 
-  setThreadPinned(id: string, pinned: boolean): void {
-    this.#db.prepare(`UPDATE threads SET pinned = ? WHERE id = ?`).run(pinned ? 1 : 0, id)
+  setThreadPinned(id: string, pinned: boolean, pinOrder?: string): void {
+    this.#db
+      .prepare(`UPDATE threads SET pinned = ?, pin_order = ? WHERE id = ?`)
+      .run(pinned ? 1 : 0, pinOrder ?? null, id)
     this.#updateCachedThread(id, (thread) =>
       thread.pinned === pinned ? thread : { ...thread, pinned },
     )
     this.#updateSidebarThread(id, (thread) =>
-      thread.pinned === pinned ? thread : { ...thread, pinned },
+      thread.pinned === pinned && thread.pinOrder === pinOrder
+        ? thread
+        : { ...thread, pinned, pinOrder },
     )
   }
 
@@ -8263,6 +8273,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     ...(row.account_id === null ? {} : { accountId: row.account_id }),
     title: row.title,
     pinned: row.pinned === 1,
+    ...(row.pin_order ? { pinOrder: row.pin_order } : {}),
     createdAt: Number(row.created_at),
     ...(row.closed_at === null ? {} : { closedAt: Number(row.closed_at) }),
     ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),

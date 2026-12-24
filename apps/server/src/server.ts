@@ -2283,7 +2283,7 @@ export function startServer(
 
       case 'chatImport.start': {
         const p = parseParams(method, params)
-        return chatImport.start(p.chats)
+        return 'workspace' in p ? chatImport.startWorkspace(p.workspace) : chatImport.start(p.chats)
       }
 
       case 'chatImport.stop':

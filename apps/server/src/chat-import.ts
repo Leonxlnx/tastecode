@@ -11,6 +11,7 @@ import type {
   DomainEvent,
   ProviderHistorySession,
   ProviderId,
+  ThreadSettings,
 } from '@harness/contracts'
 import { withKeptPictures } from './imported-pictures.js'
 import {
@@ -26,6 +27,10 @@ import type { Store } from './store.js'
 export type SavedChat = ProviderHistorySession & {
   /** The provider that continues it. */
   provider: ProviderId
+  agent?: string
+  pinOrder?: string
+  archivedAt?: number | undefined
+  settings?: Pick<ThreadSettings, 'model' | 'effort' | 'serviceTier'>
   /** The session this chat runs on in that provider's own history, when it has one. */
   nativeSession?: string
   /**
@@ -39,6 +44,14 @@ export type SavedChat = ProviderHistorySession & {
   resumes?: boolean
 }
 
+export type SavedProject = {
+  path: string
+  name: string
+  createdAt: number | undefined
+  pinned: boolean
+  archivedAt: number | undefined
+}
+
 /** An app's own store of chats. A reader only ever reads it. */
 export type ChatImportReader = {
   id: string
@@ -47,6 +60,8 @@ export type ChatImportReader = {
   provider?: ProviderId
   /** Whether the app's store is on this computer at all. */
   present(): boolean
+  /** An independent project list can include folders with no chats. */
+  projects?(): SavedProject[]
   list(): Promise<SavedChat[]>
   read(chat: SavedChat): Promise<DomainEvent[]>
 }
@@ -57,7 +72,11 @@ type Listed = {
   session?: ProviderHistorySession
   saved?: SavedChat
   reader?: ChatImportReader
+  project?: SavedProject
+  existing?: string
 }
+
+type Workspace = { projects: Map<string, SavedProject>; chats: Listed[] }
 
 type Dependencies = {
   store: Store
@@ -66,8 +85,7 @@ type Dependencies = {
   providerNames: ReadonlyMap<ProviderId, string>
   /** Providers whose saved sessions TasteCode cannot reopen: their chats go on as copies. */
   copiedProviders?: ReadonlySet<ProviderId>
-  /** Whether this build offers a provider (provider-edition.ts). Absent: every one. A release
-      build lists no chats of the agents it leaves out, so it never offers to bring them in. */
+  /** The selective picker lists offered agents. A workspace can also include read-only copies. */
   offered?(provider: ProviderId): boolean
   readers: readonly ChatImportReader[]
   /** Where the pictures of saved prompts are kept. Absent: they stay in the chat's rows. */
@@ -95,6 +113,7 @@ export function importedThreadId(sourceId: string, chatId: string): string {
  */
 export class ChatImportService {
   #listed = new Map<string, Listed>()
+  #workspaces = new Map<string, Workspace>()
   #job: ChatImportJob | undefined
   #closed = false
   /** Set by stop(): the import under way ends after the chat it is on. */
@@ -118,7 +137,7 @@ export class ChatImportService {
       spellings.set(key, spelled)
       return spelled
     }
-    const saved = new Map<ProviderId, Map<string, ProviderHistorySession>>()
+    const workspaces = new Map<string, Workspace>()
     const offered = (provider: ProviderId) => this.deps.offered?.(provider) ?? true
     for (const [provider, name] of this.deps.providerNames) {
       if (!offered(provider)) continue
@@ -131,10 +150,10 @@ export class ChatImportService {
         continue
       }
       if (sessions.length) sources.push({ id: provider, name, provider, state: 'ready' })
-      saved.set(provider, new Map(sessions.map(({ session }) => [session.id, session])))
-      for (const { session, imported } of sessions) {
+      for (const { session, imported, threadId } of sessions) {
         listed.set(`${provider}:${session.id}`, {
           session,
+          ...(threadId ? { existing: threadId } : {}),
           chat: {
             id: `${provider}:${session.id}`,
             source: provider,
@@ -154,29 +173,51 @@ export class ChatImportService {
       if (!reader.present()) continue
       const base = { id: reader.id, name: reader.name }
       const named = reader.provider ? { ...base, provider: reader.provider } : base
-      const chats = await reader.list().catch(() => {
-        // Never log what a malformed store held.
-        this.deps.log(`${reader.name} chats could not be listed`)
-        return undefined
-      })
-      if (!chats) {
+      const catalog = await reader
+        .list()
+        .then((chats) => ({ chats, projects: reader.projects?.() }))
+        .catch(() => {
+          // Never log what a malformed store held.
+          this.deps.log(`${reader.name} chats could not be listed`)
+          return undefined
+        })
+      if (!catalog) {
         sources.push({ ...named, state: 'failed' })
         continue
       }
-      const kept = chats.filter((found) => offered(found.provider))
-      if (kept.length) sources.push({ ...named, state: 'ready' })
-      for (const found of kept) {
-        const saved_ = { ...found, workspacePath: fileUnder(found.workspacePath) }
-        const id = `${reader.id}:${saved_.id}`
-        const isMultiSession = (saved_.mergedSessions?.length ?? 0) > 0
-        const mirrored = saved_.nativeSession
-          ? `${saved_.provider}:${saved_.nativeSession}`
+      const { chats, projects } = catalog
+      const workspace: Workspace = { projects: new Map(), chats: [] }
+      for (const project of projects ?? []) {
+        const folder = fileUnder(project.path)
+        const previous = workspace.projects.get(folder)
+        workspace.projects.set(folder, {
+          ...project,
+          path: folder,
+          pinned: project.pinned || !!previous?.pinned,
+        })
+      }
+      for (const found of chats) {
+        const supported = offered(found.provider)
+        if (!supported && !projects) continue
+        const folder = fileUnder(found.workspacePath)
+        const project = workspace.projects.get(folder)
+        const saved = {
+          ...found,
+          workspacePath: folder,
+          ...(project?.archivedAt !== undefined
+            ? { archived: true, archivedAt: found.archivedAt ?? project.archivedAt }
+            : {}),
+        }
+        const id = `${reader.id}:${saved.id}`
+        const isMultiSession = (saved.mergedSessions?.length ?? 0) > 0
+        const mirrored = saved.nativeSession
+          ? `${saved.provider}:${saved.nativeSession}`
           : undefined
         const native = mirrored ? listed.get(mirrored) : undefined
         if (native) listed.delete(mirrored!)
         const alsoIn = new Set<ProviderId>()
-        if (native) alsoIn.add(saved_.provider)
-        for (const merged of saved_.mergedSessions ?? []) {
+        if (native) alsoIn.add(saved.provider)
+        for (const merged of saved.mergedSessions ?? []) {
           const key = `${merged.provider}:${merged.sessionId}`
           if (listed.delete(key)) alsoIn.add(merged.provider)
         }
@@ -185,35 +226,58 @@ export class ChatImportService {
         const sameFolder =
           !isMultiSession &&
           native?.session !== undefined &&
-          samePath(native.session.workspacePath, saved_.workspacePath)
-        listed.set(id, {
-          saved: saved_,
+          !native.session.archived &&
+          samePath(native.session.workspacePath, saved.workspacePath)
+        const existing = this.#existing(reader.id, saved, native?.existing)
+        const row: Listed = {
+          saved: saved,
+          ...(project ? { project } : {}),
+          ...(existing ? { existing } : {}),
           reader,
           ...(sameFolder ? { session: native.session! } : {}),
           chat: {
             id,
             source: reader.id,
             ...(alsoIn.size ? { alsoIn: [...alsoIn] } : {}),
-            title: saved_.title,
-            folder: saved_.workspacePath,
-            provider: saved_.provider,
-            createdAt: saved_.createdAt,
-            updatedAt: saved_.updatedAt,
-            continuation: sameFolder || saved_.resumes ? 'session' : 'copy',
-            imported:
-              store.hasImportedChat(importedThreadId(reader.id, saved_.id)) ||
-              (!isMultiSession && (native?.chat.imported ?? false)),
-            ...(saved_.archived ? { archived: true } : {}),
+            title: saved.title,
+            folder: saved.workspacePath,
+            provider: saved.provider,
+            createdAt: saved.createdAt,
+            updatedAt: saved.updatedAt,
+            continuation: sameFolder || saved.resumes ? 'session' : 'copy',
+            imported: !!existing,
+            ...(saved.pinOrder ? { pinned: true } : {}),
+            ...(saved.archived ? { archived: true } : {}),
           },
-        })
+        }
+        if (supported) listed.set(id, row)
+        workspace.chats.push(row)
       }
+      if (projects) workspaces.set(reader.id, workspace)
+      if (workspace.chats.length || workspace.projects.size)
+        sources.push({
+          ...named,
+          state: 'ready',
+          ...(projects
+            ? {
+                workspace: {
+                  projects: workspace.projects.size,
+                  chats: workspace.chats.length,
+                  pinned: workspace.chats.filter(({ chat }) => chat.pinned).length,
+                  archived: workspace.chats.filter(({ chat }) => chat.archived).length,
+                  unavailable: workspace.chats.filter(({ chat }) => !offered(chat.provider)).length,
+                },
+              }
+            : {}),
+        })
     }
+    this.#workspaces = workspaces
     this.#listed = listed
     const chats = [...listed.values()].map(({ chat }) => chat)
     return {
       sources,
       chats,
-      folders: folderList(store, chats),
+      folders: folderList(store, chats, workspaces),
       ...(this.#job ? { job: this.#job } : {}),
     }
   }
@@ -225,7 +289,21 @@ export class ChatImportService {
       return listed && !listed.chat.imported ? [listed] : []
     })
     if (!chosen.length) throw new Error('Those chats are no longer listed. Scan again.')
+    return this.#start(chosen)
+  }
+
+  /** Only the server's last scan can supply project paths, never the request. */
+  startWorkspace(source: string): ChatImportJob {
+    if (this.#job?.state === 'running') throw new Error('An import is already running.')
+    const workspace = this.#workspaces.get(source)
+    if (!workspace || (!workspace.projects.size && !workspace.chats.length))
+      throw new Error('This workspace is no longer listed. Scan again.')
+    return this.#start(workspace.chats, source, workspace.projects)
+  }
+
+  #start(chosen: Listed[], source?: string, projects?: Map<string, SavedProject>): ChatImportJob {
     const job: ChatImportJob = {
+      ...(source ? { workspace: source, matched: 0 } : {}),
       state: 'running',
       done: 0,
       total: chosen.length,
@@ -235,7 +313,7 @@ export class ChatImportService {
     }
     this.#job = job
     this.#stopping = false
-    void this.#run(chosen, job)
+    void this.#run(chosen, job, projects)
     return { ...job }
   }
 
@@ -250,13 +328,37 @@ export class ChatImportService {
     this.#closed = true
   }
 
-  async #run(chosen: Listed[], job: ChatImportJob): Promise<void> {
+  /** A repeat import can precede a rescan or outlive the provider's source file. */
+  #existing(source: string, saved: SavedChat, known?: string): string | undefined {
+    const { store } = this.deps
+    const copy = importedThreadId(source, saved.id)
+    if (store.hasImportedChat(copy)) return copy
+    if (known && store.thread(known)) return known
+    if (!saved.nativeSession || saved.mergedSessions?.length) return undefined
+    const external = store.thread(`external:${saved.provider}:${saved.nativeSession}`)
+    return external &&
+      samePath(external.projectPath, saved.workspacePath) &&
+      store.hasImportedChat(external.id)
+      ? external.id
+      : undefined
+  }
+
+  async #run(
+    chosen: Listed[],
+    job: ChatImportJob,
+    projects?: Map<string, SavedProject>,
+  ): Promise<void> {
+    const changed: string[] = []
+    const flush = () => {
+      if (changed.length) this.deps.changed(changed.splice(0))
+    }
     try {
       const history = await this.deps.history()
       // A folder that becomes a project must not bring in what was left unchosen,
       // and only a finished scan can say what was saved in it.
       await Promise.all(history.providers().map((provider) => history.scanned(provider)))
-      this.#adoptFolders(chosen, job, history)
+      if (this.#stopping || this.#closed) job.stopped = true
+      else this.#adoptFolders(chosen, job, history, projects)
       let reported = Date.now()
       let newest = -Infinity
       for (const listed of chosen) {
@@ -266,12 +368,44 @@ export class ChatImportService {
           break
         }
         try {
-          const thread = await this.#importChat(listed, history)
-          job.imported += 1
-          if (listed.chat.updatedAt > newest) {
-            newest = listed.chat.updatedAt
-            job.thread = thread
+          const { saved, chat, session } = listed
+          const existing =
+            projects && saved ? this.#existing(chat.source, saved, listed.existing) : undefined
+          const thread = existing ?? (await this.#importChat(listed, history))
+          const { store } = this.deps
+          if (saved?.pinOrder) store.setThreadPinned(thread, true, saved.pinOrder)
+          // Legacy copies were closed and invisible. Archived chats belong in the
+          // sidebar's manual archive. Leave an existing chat the user reopened alone.
+          if (
+            projects &&
+            saved?.archived &&
+            (!existing || store.thread(thread)?.closedAt !== undefined)
+          ) {
+            store.reopenThread(thread)
+            store.settleThread(thread, 'manual', saved.archivedAt ?? saved.updatedAt)
           }
+          if (existing) {
+            job.matched = (job.matched ?? 0) + 1
+            // A provider can discover a chat before T3 is imported. Upgrade
+            // its automatic title only if it still has the provider's name.
+            if (
+              session &&
+              saved?.title &&
+              existing === `external:${chat.provider}:${session.id}` &&
+              store.thread(existing)?.title === session.title
+            )
+              store.renameThread(existing, saved.title)
+          } else {
+            job.imported++
+            if (!chat.archived && chat.updatedAt > newest) {
+              newest = chat.updatedAt
+              job.thread = thread
+            }
+          }
+          if (saved?.settings && (!existing || !store.threadSettings(thread).model))
+            store.setThreadSettings(thread, saved.settings)
+          if (!existing || saved?.pinOrder || session || saved?.settings) changed.push(thread)
+          if (!projects) flush()
         } catch (error) {
           job.failed += 1
           // Named, so a person can tell which ones stayed out; the count goes on past the list.
@@ -282,6 +416,7 @@ export class ChatImportService {
         job.done += 1
         if (Date.now() - reported >= REPORT_EVERY_MS) {
           reported = Date.now()
+          flush()
           this.deps.progress({ ...job })
         }
         // A large import must not hold every open chat's streaming behind it.
@@ -292,7 +427,8 @@ export class ChatImportService {
       job.done = job.total
       this.deps.log(`chat import stopped: ${describe(error)}`)
     }
-    if (job.stopped) this.#dropEmptyProjects(job)
+    flush()
+    if (job.stopped && !projects) this.#dropEmptyProjects(job)
     job.state = 'finished'
     this.deps.progress({ ...job })
   }
@@ -311,27 +447,53 @@ export class ChatImportService {
   }
 
   /** Runs in one turn, so a scan never sees a new project before its hold-backs. */
-  #adoptFolders(chosen: Listed[], job: ChatImportJob, history: ProviderHistory): void {
+  #adoptFolders(
+    chosen: Listed[],
+    job: ChatImportJob,
+    history: ProviderHistory,
+    workspace?: Map<string, SavedProject>,
+  ): void {
     const { store } = this.deps
     const folders = new ProjectFolders(store)
     const added = new Set<string>()
-    for (const { chat } of chosen) {
-      if (folders.project(chat.folder) !== undefined || added.has(chat.folder)) continue
-      added.add(chat.folder)
+    const requested = new Map<string, SavedProject | undefined>(workspace)
+    for (const { chat, project } of chosen) {
+      if (!requested.has(chat.folder) || project) requested.set(chat.folder, project)
     }
-    const chosenSessions = new Set(chosen.flatMap(({ session }) => (session ? [session.id] : [])))
-    for (const folder of added) store.addProject(folder)
+    for (const [folder, project] of requested) {
+      const existing = folders.project(folder)
+      if (!existing) {
+        store.addProject(folder, project?.name, project?.createdAt)
+        added.add(folder)
+      } else if (
+        project &&
+        store.project(existing)?.name === path.basename(existing) &&
+        project.name !== path.basename(existing)
+      ) {
+        // Upgrade the default name left by earlier imports, never a local rename.
+        store.renameProject(existing, project.name)
+      }
+      if (project?.pinned) store.setPinned(existing ?? folder, true)
+    }
+    const chosenSessions = new Set(
+      chosen.flatMap(({ session, chat }) => (session ? [`${chat.provider}:${session.id}`] : [])),
+    )
     job.projects = [...added]
+    if (!added.size) {
+      if (workspace || chosen.some((one) => one.project)) this.deps.changed([])
+      return
+    }
     // Asked again, so a session saved with another spelling of a new folder counts too.
     const projects = new ProjectFolders(store)
     for (const provider of history.providers()) {
       for (const { session, imported } of history.savedSessions(provider) ?? []) {
-        if (imported || chosenSessions.has(session.id)) continue
+        if (imported || chosenSessions.has(`${provider}:${session.id}`)) continue
         if (added.has(projects.project(session.workspacePath) ?? '')) {
           history.holdBack(provider, session)
         }
       }
     }
+    if (workspace) this.deps.changed([])
   }
 
   async #importChat(
@@ -341,25 +503,31 @@ export class ChatImportService {
     const { store } = this.deps
     const projectPath = new ProjectFolders(store).project(chat.folder) ?? chat.folder
     if (session) {
-      const { threadId, created } = history.adopt(
-        chat.provider,
-        session,
-        projectPath,
-        saved ? chat.title : undefined,
-      )
+      const { threadId, created } = history.adopt(chat.provider, session, projectPath, saved)
       try {
         // Read now, so a transcript that cannot be read fails here and not on opening.
         await history.load(threadId)
       } catch (error) {
         // A list from an earlier scan can offer a session that became a chat since.
         // That chat, and what it holds, is not this import's to remove.
-        if (created) store.deleteThread(threadId)
-        throw error
+        if (!created) throw error
+        store.deleteThread(threadId)
+        if (!saved || !reader) throw error
+        // The native transcript may have moved after the scan. Use the app's copy.
+        return this.#copyChat(reader, saved, projectPath)
       }
-      this.deps.changed([threadId])
       return threadId
     }
     if (!saved || !reader) throw new Error('This chat has no readable source.')
+    return this.#copyChat(reader, saved, projectPath)
+  }
+
+  async #copyChat(
+    reader: ChatImportReader,
+    saved: SavedChat,
+    projectPath: string,
+  ): Promise<string> {
+    const { store } = this.deps
     const threadId = importedThreadId(reader.id, saved.id)
     if (store.hasImportedChat(threadId)) return threadId
     const entries = await withKeptPictures(
@@ -373,6 +541,7 @@ export class ChatImportService {
       saved.provider,
       {
         title: saved.title,
+        agent: saved.agent,
         projectPath,
         createdAt: saved.createdAt,
         updatedAt: saved.updatedAt,
@@ -382,19 +551,26 @@ export class ChatImportService {
       },
       entries,
     )
-    this.deps.changed([threadId])
     return threadId
   }
 }
 
-function folderList(store: Store, chats: ChatImportChat[]): ChatImportFolder[] {
+function folderList(
+  store: Store,
+  chats: ChatImportChat[],
+  workspaces: Map<string, Workspace>,
+): ChatImportFolder[] {
   const projects = new ProjectFolders(store)
   const folders = new Map<string, ChatImportFolder>()
-  for (const { folder } of chats) {
-    if (folders.has(folder)) continue
+  const all = new Map<string, string>()
+  for (const workspace of workspaces.values())
+    for (const project of workspace.projects.values()) all.set(project.path, project.name)
+  for (const { folder } of chats)
+    if (!all.has(folder)) all.set(folder, path.basename(folder) || folder)
+  for (const [folder, name] of all) {
     folders.set(folder, {
       path: folder,
-      name: path.basename(folder) || folder,
+      name,
       label: folderLabel(folder),
       isProject: projects.project(folder) !== undefined,
       missing: !existsSync(folder),

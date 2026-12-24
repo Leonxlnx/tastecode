@@ -300,6 +300,7 @@ function projectSession(
   }
   if (elsewhere) session.runningElsewhere = true
   if (includeDefaults || thread.pinned) session.pinned = thread.pinned
+  if (thread.pinned && thread.pinOrder) session.pinOrder = thread.pinOrder
   if (includeDefaults || status !== 'idle') session.status = status
   if (includeDefaults || thread.unread) session.unread = thread.unread
   if (stopped) session.stopped = true

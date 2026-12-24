@@ -1330,6 +1330,8 @@ export const ProjectSessionSchema = z.object({
   runningElsewhere: z.boolean().optional(),
   /** Pinned chats appear in the rail's shared Pinned section. */
   pinned: z.boolean().optional(),
+  /** Original sidebar order until the user arranges these pins locally. */
+  pinOrder: z.string().optional(),
   /** Richer server-derived state for the inbox sidebar. */
   status: ThreadInboxStatusSchema.optional(),
   unread: z.boolean().optional(),
@@ -2290,7 +2292,10 @@ export const methods = {
    * arrives on `chatImport.progress`, because a large import outlasts a request.
    */
   'chatImport.start': {
-    params: z.object({ chats: z.array(z.string()).min(1).max(20_000) }),
+    params: z.union([
+      z.object({ chats: z.array(z.string()).min(1).max(20_000) }),
+      z.strictObject({ workspace: z.literal('t3-code') }),
+    ]),
     result: ChatImportJobSchema,
   },
   /**

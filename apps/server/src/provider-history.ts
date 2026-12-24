@@ -351,31 +351,31 @@ export class ProviderHistory {
    */
   savedSessions(
     provider: ProviderId,
-  ): Array<{ session: ProviderHistorySession; imported: boolean }> | undefined {
+  ): Array<{ session: ProviderHistorySession; imported: boolean; threadId?: string }> | undefined {
     const listed = this.#listed.get(provider)
     if (!listed) return undefined
     const source = this.sources.find((candidate) => candidate.provider === provider)
     const resolve = (id: string) => source?.history.resolveSessionId?.(id) ?? id
-    const native = new Set(
-      [...this.#sessionThreads(provider, resolve).entries()].flatMap(([id, thread]) =>
-        thread.id === `external:${provider}:${id}` ? [] : [id],
-      ),
-    )
+    const native = this.#sessionThreads(provider, resolve)
     const left = new Set(this.store.leftProviderSessions(provider).map(resolve))
     return listed.flatMap((session) => {
       if (session.internal || !session.id || left.has(session.id)) return []
       if (!path.isAbsolute(session.workspacePath) || !Number.isFinite(session.createdAt)) return []
       const entry = this.#entries.get(`${provider}:${session.id}`)
       if (entry?.session.internal) return []
-      const imported =
-        native.has(session.id) || (entry !== undefined && !!this.store.thread(entry.threadId))
-      return [{ session, imported }]
+      const owner = native.get(session.id)
+      const threadId =
+        owner && owner.id !== `external:${provider}:${session.id}`
+          ? owner.id
+          : entry && this.store.thread(entry.threadId)?.id
+      return [{ session, imported: !!threadId, ...(threadId ? { threadId } : {}) }]
     })
   }
 
   /**
-   * Makes a saved session a chat now, without waiting for a scan. `title`
-   * replaces the provider's own for this chat; later scans keep it. `created`
+   * Makes a saved session a chat now, without waiting for a scan. The app's
+   * title, dates and archive state belong to the chat. The original provider
+   * metadata stays separate for future refreshes. `created`
    * is false when the session was a chat already, so a caller undoing a failed
    * import knows the chat is not its own to remove.
    */
@@ -383,7 +383,7 @@ export class ProviderHistory {
     provider: ProviderId,
     session: ProviderHistorySession,
     projectPath: string,
-    title?: string,
+    saved?: Pick<ProviderHistorySession, 'title' | 'archived' | 'createdAt' | 'updatedAt'>,
   ) {
     const threadId = `external:${provider}:${session.id}`
     const created = !this.store.thread(threadId)
@@ -394,7 +394,15 @@ export class ProviderHistory {
       this.store.addProviderThread(
         threadId,
         provider,
-        title ? { ...session, title } : session,
+        saved
+          ? {
+              ...session,
+              title: saved.title || session.title,
+              createdAt: saved.createdAt,
+              updatedAt: saved.updatedAt,
+              archived: !!(session.archived || saved.archived),
+            }
+          : session,
         projectPath,
       )
       this.#internalWithoutCopy.delete(threadId)
