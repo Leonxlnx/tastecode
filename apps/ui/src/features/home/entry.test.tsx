@@ -16,6 +16,7 @@ it('marks the line that has a command in it, and no other', () => {
     reason: 'waiting',
     age: '2h',
     away: false,
+    old: false,
     chat: chat as HomeChat,
   })
   const line = (chat: Partial<HomeChat>) => {
