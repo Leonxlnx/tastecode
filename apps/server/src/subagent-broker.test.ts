@@ -1907,6 +1907,31 @@ describe('results that start the chat again', () => {
     expect(waited.agents[0]).toMatchObject({ changed_paths: ['a.ts', 'b.ts'] })
   })
 
+  it('are waited for when a sub-agent’s own one needs the user', async () => {
+    const f = wakes()
+    await start(f.broker, 'outer')
+    await settle()
+    await f.broker.start({ threadId: 'child-1' }, { provider: 'codex', task: 'inner' })
+    await settle()
+    f.broker.childEvent('child-2', {
+      type: 'approval.requested',
+      request: { id: 'rm', kind: 'command', command: 'git rm plan.txt', createdAt: 1 },
+    })
+    // The one that started it has nothing left to do meanwhile, and ends its turn.
+    f.state.outcome = { answer: 'It needs a yes.', changedPaths: [] }
+    f.broker.childEvent('child-1', completed)
+    await settle()
+    expect(f.stopped).toEqual([])
+    expect(f.store.subagents.ofParent('parent')[0]).toMatchObject({
+      state: 'running',
+      snapshot: { attention: 'approval', askingThreadId: 'child-2' },
+    })
+    f.broker.childEvent('child-2', { type: 'approval.resolved', id: 'rm' })
+    f.broker.childEvent('child-2', completed)
+    await settle()
+    expect(f.woken).toEqual([{ threadId: 'child-1' }])
+  })
+
   it('leave a sub-agent done as it was when its chat cannot be started again', async () => {
     const f = wakes()
     f.refuse()

@@ -1044,6 +1044,8 @@ export class SubagentBroker implements AgentToolsBroker {
   #releaseHeld(threadId: string): void {
     const live = this.#byChild.get(threadId)
     if (!live?.held || this.#disposed) return
+    // One of them waits for the user, and would be stopped with it: its result starts it again.
+    if (this.#openOf(threadId).length > 0) return
     const { state, answer } = live.held
     live.held = undefined
     this.#finish(live, state, answer)
