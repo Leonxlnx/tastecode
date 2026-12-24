@@ -176,6 +176,29 @@ describe('the gallery', () => {
     expect(on()).toBe('pines')
   })
 
+  it('asks about changes the app quit with before it opens another theme', async () => {
+    const before = await open([{ ...night, name: 'Harbour' }])
+    await act(async () => before.editTheme((await before.themeById('harbour'))!))
+    act(() => before.change((step) => ({ file: { ...step.file, accent: '#ff8800' } })))
+    window.dispatchEvent(new Event('pagehide'))
+    act(() => root.unmount())
+    root = createRoot(page)
+    // The next start: the server has not listed the themes yet.
+    line.host!.quiet = true
+    const app = await open()
+    void app.resumeEditor()
+    await press(button('Make your own'))
+    expect(button('Make your own').disabled).toBe(true)
+    expect(app.editorView()).toBeUndefined()
+    line.host!.quiet = false
+    await act(async () => line.host!.tell())
+    expect(app.editorView()).toMatchObject({ id: 'harbour', dirty: true, leaving: true })
+    await act(() => app.finishLeaving(true))
+    await act(() => vi.waitFor(() => expect(app.editorView()?.id).toBe('my-harbour')))
+    act(() => app.closeEditor())
+    act(() => before.closeEditor())
+  })
+
   it('marks the look that is on the page while a theme is edited, and the choice again after it', async () => {
     const app = await open()
     await press(tile('Pixel'))
