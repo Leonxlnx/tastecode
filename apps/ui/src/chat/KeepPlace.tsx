@@ -9,6 +9,10 @@ interface Props {
   whole?: boolean
   /** The newest turn that ended: its steps and short texts are drawn anew as its work. */
   ended?: string | undefined
+  /** Item asked to be rendered immediately when a long ended turn's chunk wasn't mounted yet. */
+  keep?: string | undefined
+  /** Called synchronously when the kept item isn't mounted yet after a turn ends. */
+  onKeep?: (item: string, ended: string | undefined, chat: string) => void
   box: RefObject<HTMLDivElement | null>
 }
 
@@ -16,6 +20,7 @@ interface Props {
 const FOLLOWING = 48
 
 type Kept = { height: number } | { item: string; top: number }
+type Pending = { chat: string; ended: string | undefined; item: string; top: number }
 
 /** The first message or reply in sight, and where it stands. */
 function inSight(box: HTMLElement): Kept | null {
@@ -39,23 +44,55 @@ function inSight(box: HTMLElement): Kept | null {
  * anew inside its work, with every step a row, so the message you see is put back where it was.
  */
 export class KeepPlace extends PureComponent<Props> {
+  private pending: Pending | null = null
+
   override getSnapshotBeforeUpdate(was: Props): Kept | null {
     const box = this.props.box.current
-    if (!box || was.chat !== this.props.chat || !was.first) return null
+    if (!box || was.chat !== this.props.chat || !was.first) {
+      this.pending = null
+      return null
+    }
     if (was.first !== this.props.first || (was.whole === false && this.props.whole))
       return { height: box.scrollHeight }
     return was.ended !== this.props.ended ? inSight(box) : null
   }
 
-  override componentDidUpdate(_was: Props, _state: unknown, kept: Kept | null) {
+  override componentDidUpdate(was: Props, _state: unknown, kept: Kept | null) {
     const box = this.props.box.current
-    if (!box || !kept) return
-    if ('height' in kept) {
-      if (box.scrollHeight > kept.height) box.scrollTop += box.scrollHeight - kept.height
+    if (!box) return
+    if (kept) {
+      if ('height' in kept) {
+        if (box.scrollHeight > kept.height) box.scrollTop += box.scrollHeight - kept.height
+        return
+      }
+      const el = box.querySelector(`[data-item="${CSS.escape(kept.item)}"]`)
+      if (el) {
+        this.pending = null
+        const moved = el.getBoundingClientRect().top - kept.top
+        if (Math.abs(moved) >= 1) box.scrollTop += moved
+        return
+      }
+      if (this.props.onKeep) {
+        this.pending = {
+          chat: this.props.chat,
+          ended: this.props.ended,
+          item: kept.item,
+          top: kept.top,
+        }
+        this.props.onKeep(kept.item, this.props.ended, this.props.chat)
+      }
       return
     }
-    const el = box.querySelector(`[data-item="${CSS.escape(kept.item)}"]`)
-    const moved = el ? el.getBoundingClientRect().top - kept.top : 0
+    const waiting = this.pending
+    if (!waiting) return
+    if (waiting.chat !== this.props.chat || waiting.ended !== this.props.ended) {
+      this.pending = null
+      return
+    }
+    if (was.keep === this.props.keep) return
+    this.pending = null
+    const el = box.querySelector(`[data-item="${CSS.escape(waiting.item)}"]`)
+    const moved = el ? el.getBoundingClientRect().top - waiting.top : 0
     if (Math.abs(moved) >= 1) box.scrollTop += moved
   }
 

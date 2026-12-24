@@ -202,6 +202,20 @@ function measure(col: HTMLElement, box: HTMLElement, sizes: Map<string, number>)
   }
 }
 
+function tailTop(
+  col: HTMLElement,
+  from: number,
+  count: number,
+  keyOf: (turn: number) => string,
+  base: number,
+) {
+  for (let i = from; i < count; i++) {
+    const at = turnTop(col, keyOf(i), base)
+    if (at !== null) return at
+  }
+  return null
+}
+
 /**
  * Whether the screen is well inside what's drawn, and not much more is drawn than it needs:
  * then there's nothing to measure (a few reads, so scrolling and following a stream cost no
@@ -221,13 +235,18 @@ function calm(
   const rect = col.getBoundingClientRect()
   const above = col.querySelector(':scope > [data-space="above"]')
   const between = col.querySelector(':scope > [data-space="between"]')
+  const hasGap = now.to < now.tail
   const start = (above ? above.getBoundingClientRect().bottom : rect.top) - base
-  const end = (between ? between.getBoundingClientRect().top : rect.bottom) - base
+  const end = between
+    ? between.getBoundingClientRect().top - base
+    : hasGap
+      ? (tailTop(col, now.tail, count, keyOf, base) ?? rect.bottom - base)
+      : rect.bottom - base
   if (now.from > 0 && start > top - over / 2) return false
-  if (between && end < top + height + over / 2) return false
+  if (hasGap && end < top + height + over / 2) return false
   if (start < top - 3 * over) return false
-  if (between) return end <= top + height + 3 * over
-  const tail = turnTop(col, keyOf(Math.max(0, count - TAIL)), base)
+  if (hasGap) return end <= top + height + 3 * over
+  const tail = tailTop(col, Math.max(0, count - TAIL), count, keyOf, base)
   return Math.min(end, tail ?? end) <= top + height + 3 * over
 }
 
@@ -270,28 +289,41 @@ export function useTurnWindow({
   }
 
   let span: Span = { from: 0, to: count, tail: count, above: null, between: null }
-  if (finding && !win.all) setWin({ ...win, all: true })
-  else if (count > 0 && !win.all) {
+  let expandForFind = false
+  if (finding && !win.all && (win.from === null || count === 0)) {
+    setWin({ ...win, all: true, fill: false })
+  } else if (count > 0 && !win.all) {
     let from = at(win.from, win.fromAt)
     const to = win.to === null ? count : at(win.to, win.toAt)
     const tail = win.to === null ? count : at(win.tail, win.tailAt)
     if (win.from === null || from < 0 || to < 0 || tail < 0) {
-      // A chat opening (or what was drawn is gone: a turn was restored or sent again in
-      // other words): its newest turns, with space above for any drawn before.
-      const start = count > FIRST_TURNS ? count - FIRST_TURNS : 0
-      from =
-        (more || count > FIRST_TURNS) && count - OPEN_TURNS > start ? count - OPEN_TURNS : start
-      let above = 0
-      for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
-      setWin({
-        ...BLANK,
-        from: keyOf(from),
-        fromAt: from,
-        above: above > 0 ? above - win.gap : null,
-        gap: win.gap,
-        part: count <= FIRST_TURNS && from > 0,
-        fill: from > start,
-      })
+      if (finding) {
+        setWin({ ...win, all: true, fill: false })
+      } else {
+        // A chat opening (or what was drawn is gone: a turn was restored or sent again in
+        // other words): its newest turns, with space above for any drawn before.
+        const start = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+        from =
+          (more || count > FIRST_TURNS) && count - OPEN_TURNS > start ? count - OPEN_TURNS : start
+        let above = 0
+        for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
+        setWin({
+          ...BLANK,
+          from: keyOf(from),
+          fromAt: from,
+          above: above > 0 ? above - win.gap : null,
+          gap: win.gap,
+          part: count <= FIRST_TURNS && from > 0,
+          fill: from > start,
+        })
+      }
+    } else if (finding && from === 0 && to === count) {
+      setWin({ ...win, all: true, fill: false })
+    } else if (finding) {
+      // Keep the currently drawn turns for this commit so the layout effect can snapshot the
+      // visible turn's viewport position before expanding to all turns (still before paint).
+      span = { from, to, tail, above: win.above, between: win.between }
+      expandForFind = true
     } else if (from > 0 && win.fromAt === 0 && win.from !== null && from <= PAGE) {
       // Earlier turns came in above the chat's first turn: the newest STEP of them are drawn
       // at once, the rest STEP at a time as you near the top (a page of 30 drawn at once made
@@ -454,7 +486,50 @@ export function useTurnWindow({
 
       const lo = after(top - over)
       let hi = Math.max(lo, before(top + height + over))
-      let from = grow ? Math.max(0, first - STEP) : lo
+      // Prefer a currently drawn turn overlapping the viewport as the pivot so a fast scroll
+      // across an unmeasured gap expands from the edge the reader came from, falling back to
+      // the first measured turn at the viewport top when jumping straight into a spacer.
+      let anchorIdx = -1
+      for (let i = first; i < n; i++) {
+        if (drawn(i) && ext[i]! > 0 && pos[i]! + ext[i]! > top && pos[i]! < top + height) {
+          anchorIdx = i
+          break
+        }
+      }
+      if (anchorIdx < 0) {
+        for (let i = first; i < n; i++) {
+          if (ext[i]! > 0 && pos[i]! + ext[i]! > top) {
+            anchorIdx = i
+            break
+          }
+        }
+      }
+      const pivot = anchorIdx >= 0 ? anchorIdx : Math.min(hi, n - 1)
+      let gapAbove = -1
+      for (let i = Math.min(pivot, hi); i >= lo; i--) {
+        if (!sizes.has(key(i))) {
+          gapAbove = i
+          break
+        }
+      }
+      let from =
+        gapAbove >= 0
+          ? tight
+            ? Math.min(pivot, gapAbove + 1)
+            : Math.max(lo, gapAbove - STEP + 1)
+          : grow
+            ? Math.max(0, first - STEP)
+            : lo
+      let gapBelow = -1
+      for (let i = Math.max(pivot, from); i <= hi; i++) {
+        if (!sizes.has(key(i))) {
+          gapBelow = i
+          break
+        }
+      }
+      if (gapBelow >= 0) {
+        hi = tight ? Math.max(from, gapBelow - 1) : Math.min(hi, gapBelow + STEP - 1)
+      }
       // A box you're typing in (a message being edited) stays in the page with its words.
       const typing = document.activeElement?.closest(
         'textarea, input, [contenteditable=""], [contenteditable="true"]',
@@ -479,8 +554,12 @@ export function useTurnWindow({
         return
       // The turn at the top of the screen, and where it is now: kept there once drawn.
       let anchor: { key: string; top: number } | null = null
-      for (let i = lo; i <= hi && !anchor; i++)
+      for (let i = from; i <= hi && !anchor; i++)
         if (ext[i]! > 0 && pos[i]! + ext[i]! > top) anchor = { key: key(i), top: pos[i]! }
+      if (!anchor && to !== null) {
+        for (let i = tail; i < n && !anchor; i++)
+          if (ext[i]! > 0 && pos[i]! + ext[i]! > top) anchor = { key: key(i), top: pos[i]! }
+      }
       let above = 0
       for (let i = first; i < from; i++) above += ext[i]!
       let between = 0
@@ -687,7 +766,65 @@ export function useTurnWindow({
         ),
       )
   }
-  return win.all || finding
+  // When Find opens on a windowed chat, snapshot the visible turn's viewport position before
+  // expanding to all turns, then restore scrollTop synchronously before the browser paints.
+  const expandAnchor = useRef<{
+    key: string
+    offset: number
+    wasDrawn: Set<string>
+  } | null>(null)
+  useLayoutEffect(() => {
+    const box = scroller.current
+    const col = column.current
+    if (expandForFind) {
+      if (box && col) {
+        const base = box.getBoundingClientRect().top - box.scrollTop
+        const wraps = col.querySelectorAll<HTMLElement>(':scope > [data-turn]')
+        const wasDrawn = new Set<string>()
+        let anchor: { key: string; offset: number } | null = null
+        for (const wrap of wraps) {
+          const k = wrap.dataset.turn!
+          wasDrawn.add(k)
+          if (anchor) continue
+          const first = firstBox(wrap)
+          if (!first) continue
+          const visible = [...wrap.children].some(
+            (child) =>
+              child.getClientRects().length > 0 &&
+              child.getBoundingClientRect().bottom - base > box.scrollTop,
+          )
+          if (visible) anchor = { key: k, offset: topOf(first, base) - box.scrollTop }
+        }
+        expandAnchor.current = anchor ? { ...anchor, wasDrawn } : null
+      }
+      setWin((was) => (was.all ? was : { ...was, all: true, fill: false }))
+      return
+    }
+    const kept = expandAnchor.current
+    if (!kept || !win.all || !box || !col) return
+    expandAnchor.current = null
+    settled(
+      [...col.querySelectorAll<HTMLElement>(':scope > [data-turn]')].filter(
+        (wrap) => !kept.wasDrawn.has(wrap.dataset.turn!),
+      ),
+    )
+    const at = turnTop(col, kept.key, box.getBoundingClientRect().top - box.scrollTop)
+    if (at === null) return
+    const shift = at - box.scrollTop - kept.offset
+    if (Math.abs(shift) >= 0.5) box.scrollTop += shift
+    if (watch.current && watch.current.col !== col) {
+      watch.current.observer.observe(col)
+      watch.current.col = col
+    }
+    settle.current = {
+      key: kept.key,
+      offset: kept.offset,
+      top: box.scrollTop,
+      until: performance.now() + SETTLE_MS,
+    }
+  }, [expandForFind, win.all, scroller, column])
+
+  return win.all || (finding && !expandForFind)
     ? { from: 0, to: count, tail: count, above: null, between: null, narrow, show }
     : { ...span, narrow, show }
 }

@@ -38,19 +38,28 @@ const SLOW_MS = 160
 /** How many pictures are kept. */
 const KEEP = 24
 
-/** Pictures read from the server, by chat and path. */
+/** Pictures read from the server, by chat, path, and (for messages) message id. */
 const pictures = new Map<string, Promise<string | null>>()
 /** The same once they came: drawn again at once (a turn of a long chat that comes back into
     the page, window.ts) instead of its name until the server answers. */
 const came = new Map<string, string>()
 
+const pictureKey = (chat: string, path: string, scope?: string) =>
+  scope ? `${chat}\n${path}\0${scope}` : `${chat}\n${path}`
+
+/** The message enclosing an element (`data-item`), so a later message showing a retaken
+    screenshot at the same path reads the new file instead of reusing an earlier message's. */
+export const pictureScope = (el: Element | null): string | undefined =>
+  el?.closest('[data-item]')?.getAttribute('data-item') ?? undefined
+
 /** A picture already read, or undefined. */
-export const pictureNow = (chat: string, path: string) => came.get(`${chat}\n${path}`)
+export const pictureNow = (chat: string, path: string, scope?: string) =>
+  came.get(pictureKey(chat, path, scope))
 
 /** A picture one of a chat's messages attached, in full, as a data URL; null if it can't be
     read (gone from the disk, or no server). */
-export function pictureOf(chat: string, path: string): Promise<string | null> {
-  const key = `${chat}\n${path}`
+export function pictureOf(chat: string, path: string, scope?: string): Promise<string | null> {
+  const key = pictureKey(chat, path, scope)
   const kept = pictures.get(key)
   if (kept) return kept
   const asked = request((id) => ({ type: 'chat.image', id, chat, path }), 'chat.image').then(
@@ -108,6 +117,7 @@ export function Lightbox({
   src,
   chat,
   path,
+  scope,
   onClose,
 }: {
   file: string
@@ -115,6 +125,7 @@ export function Lightbox({
   src: string | null
   chat?: string
   path?: string
+  scope?: string
   onClose: () => void
 }) {
   const reads = Boolean(chat && path)
@@ -133,7 +144,7 @@ export function Lightbox({
     if (!chat || !path) return
     let alive = true
     const timer = window.setTimeout(() => setSlow(true), SLOW_MS)
-    void pictureOf(chat, path)
+    void pictureOf(chat, path, scope)
       .catch(() => null)
       .then((full) => {
         if (!alive) return
@@ -145,7 +156,7 @@ export function Lightbox({
       alive = false
       clearTimeout(timer)
     }
-  }, [chat, path, src])
+  }, [chat, path, scope, src])
 
   useEffect(() => {
     const resize = () => setRoom(roomNow())
@@ -312,8 +323,14 @@ export function PictureChip({
   n: number
 }) {
   const chip = useRef<HTMLButtonElement>(null)
-  const [full, setFull] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{
+    chat: string | undefined
+    path: string | undefined
+    url: string | null
+  }>({ chat, path: picture.path, url: null })
+  const full = loaded.chat === chat && loaded.path === picture.path ? loaded.url : null
   const [open, setOpen] = useState(false)
+  const [scope, setScope] = useState<string | undefined>(undefined)
   const readable = Boolean(chat && picture.path && host.engine)
 
   // A message from before this window opened has no preview: its picture is read once its
@@ -323,9 +340,10 @@ export function PictureChip({
     if (!el || !readable || picture.thumb || !chat || !picture.path) return
     let alive = true
     const { path } = picture
+    const item = pictureScope(el)
     const stop = whenSeen(el, () => {
-      void pictureOf(chat, path).then((url) => {
-        if (alive) setFull(url)
+      void pictureOf(chat, path, item).then((url) => {
+        if (alive) setLoaded({ chat, path, url })
       })
     })
     return () => {
@@ -348,7 +366,10 @@ export function PictureChip({
         className="yl-msg__chip f-code-chip"
         title={picture.image}
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setScope(pictureScope(chip.current))
+          setOpen(true)
+        }}
       >
         {preview && <img src={preview} alt="" />}
         <span className="yl-msg__chipname">Image {n}</span>
@@ -357,7 +378,9 @@ export function PictureChip({
         <Lightbox
           file={picture.image}
           src={full ?? picture.thumb ?? null}
-          {...(readable && !full && chat && picture.path ? { chat, path: picture.path } : {})}
+          {...(readable && !full && chat && picture.path
+            ? { chat, path: picture.path, ...(scope ? { scope } : {}) }
+            : {})}
           onClose={() => setOpen(false)}
         />
       )}

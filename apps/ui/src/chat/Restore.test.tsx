@@ -20,7 +20,13 @@ vi.mock('../host', () => ({
     const message = make(`ask-${asked.length + 1}`)
     asked.push(message)
     if (reply === 'chat.changedSince') return { type: reply, id: 'x', files: changed.files }
-    if (message.type === 'chat.restore') return { type: reply, id: 'x', ok: true, undo: 'tok-1' }
+    if (message.type === 'chat.restore')
+      return {
+        type: reply,
+        id: 'x',
+        ok: true,
+        undo: `tok-${asked.filter((a) => a.type === 'chat.restore').length}`,
+      }
     return { type: reply, id: 'x', ok: true }
   },
 }))
@@ -65,6 +71,45 @@ async function settle() {
 const SLOW = 30_000
 
 describe('the line after a restore', () => {
+  it(
+    'offers both Undo steps in reverse order after a relaunch',
+    async () => {
+      const ui = await launch()
+      for (const point of [POINT, { ...POINT, id: 5, label: 'Earlier' }]) {
+        act(() =>
+          root.render(
+            <>
+              <ui.RestoreCard
+                key={point.id}
+                chat="c1"
+                asking={{ row: point.item, point, what: 'message' }}
+              />
+              <ui.Restored chat="c1" working={false} lastUser={undefined} />
+            </>,
+          ),
+        )
+        await settle()
+        act(() => button('Restore')!.click())
+        await settle()
+      }
+      act(() => root.unmount())
+      root = createRoot(box)
+      const next = await launch()
+      act(() => root.render(<next.Restored chat="c1" working={false} lastUser={undefined} />))
+      for (const [label, undo] of [
+        ['Earlier', 'tok-2'],
+        [POINT.label, 'tok-1'],
+      ] as const) {
+        await settle()
+        expect(line()?.textContent).toContain(label)
+        act(() => button('Undo')!.click())
+        await settle()
+        expect(asked.at(-1)).toMatchObject({ type: 'chat.undoRestore', undo })
+      }
+      expect(line()).toBeNull()
+    },
+    SLOW,
+  )
   it(
     'is there right after the restore, and still after a relaunch until Undo',
     async () => {
@@ -160,7 +205,7 @@ describe('the restore card', () => {
       )
       await settle()
       expect(box.textContent).toContain(
-        'What came after it leaves the chat. None of this chat’s files changed since.',
+        'What came after it leaves the chat. No files are marked for restore. Your files will stay as they are.',
       )
     },
     SLOW,

@@ -20,6 +20,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { withTier } from '../../chat/setupTier'
 import { sendMessage, useChatInfo, useCurrentChat } from '../../chat/store'
 import '../../styles/features/review.css'
 import { Tip } from '../../Tip'
@@ -605,7 +606,11 @@ export function ReviewBar({
 
   const send = () => {
     if (!info) return
-    sendMessage(chat, [{ text: reviewMessage(review, pathsFrom(root, folder)) }], info.setup)
+    sendMessage(
+      chat,
+      [{ text: reviewMessage(review, pathsFrom(root, folder)) }],
+      withTier(info.setup),
+    )
     clearReview(chat)
   }
 

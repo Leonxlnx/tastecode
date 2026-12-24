@@ -17,6 +17,7 @@
  */
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -115,7 +116,7 @@ import {
   type WorkRow,
 } from './rows'
 import { KeepPlace } from './KeepPlace'
-import { LongRows } from './LongRows'
+import { chunksOf, FEW, LongRows } from './LongRows'
 import { Nothing } from './Nothing'
 import { useTurnWindow } from './window'
 import { stopUntil, UntilCard } from './Until'
@@ -469,6 +470,23 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
 const rowViews = (rows: Row[], chat: string, stood = false) =>
   rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={chat} stood={stood} />)
 
+function rowHasItem(row: Row, item: string): boolean {
+  return row.kind === 'item' ? row.item.id === item : row.items.some((step) => step.id === item)
+}
+
+/** If `item` sits in a middle chunk of a long work list (not mounted initially by LongRows),
+    returns that chunk's `[from, to)` slice so WorkView renders it immediately. */
+function keepChunkOf(rows: Row[], item: string | undefined): { from: number; to: number } | null {
+  if (!item) return null
+  const at = rows.findIndex((row) => rowHasItem(row, item))
+  if (at < 0) return null
+  const chunks = chunksOf(rows.length, (i) => heftOf(rows[i]!))
+  if (chunks.reduce((sum, chunk) => sum + chunk.weight, 0) <= FEW) return null
+  const index = chunks.findIndex((chunk) => at >= chunk.from && at < chunk.to)
+  if (index <= 0 || index >= chunks.length - 1) return null
+  return chunks[index]!
+}
+
 /** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
     had folded by then (`under`) stays away, and with that opened ("Earlier work"), all of it
     stands. Taken once: the next turn may begin while they still read here. */
@@ -477,16 +495,21 @@ function WorkView({
   chat,
   gather,
   under,
+  keep,
 }: {
   row: WorkRow
   chat: string
   gather: boolean
   under: EarlierRow | undefined
+  keep?: string | undefined
 }) {
   const [opened] = useOpen(under?.id ?? '')
   const [whole] = useState(opened)
   const [away] = useState(() => new Set(under?.rows.map(rowKey)))
+  const [pinned, setPinned] = useState(keep)
+  if (keep && pinned !== keep) setPinned(keep)
   const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  const kept = keepChunkOf(row.rows, pinned)
   // What the line says it did; a helper's own steps are the helper's.
   const tools = row.from.flatMap((one) =>
     one.kind === 'steps' ? one.items.filter((step) => step.kind === 'tool' && !step.parent) : [],
@@ -499,11 +522,40 @@ function WorkView({
       gather={gather}
       stood={whole ? undefined : rowViews(stood, chat, true)}
     >
-      {row.rows.length > 0 && (
-        <LongRows count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
-          {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />}
-        </LongRows>
-      )}
+      {row.rows.length > 0 &&
+        (kept ? (
+          <>
+            {kept.from > 0 && (
+              <LongRows key="before" count={kept.from} weigh={(at) => heftOf(row.rows[at]!)}>
+                {(at) => (
+                  <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />
+                )}
+              </LongRows>
+            )}
+            {row.rows.slice(kept.from, kept.to).map((one) => (
+              <WorkRowView key={rowKey(one)} row={one} chat={chat} />
+            ))}
+            {kept.to < row.rows.length && (
+              <LongRows
+                key="after"
+                count={row.rows.length - kept.to}
+                weigh={(at) => heftOf(row.rows[kept.to + at]!)}
+              >
+                {(at) => (
+                  <WorkRowView
+                    key={rowKey(row.rows[kept.to + at]!)}
+                    row={row.rows[kept.to + at]!}
+                    chat={chat}
+                  />
+                )}
+              </LongRows>
+            )}
+          </>
+        ) : (
+          <LongRows key="all" count={row.rows.length} weigh={(at) => heftOf(row.rows[at]!)}>
+            {(at) => <WorkRowView key={rowKey(row.rows[at]!)} row={row.rows[at]!} chat={chat} />}
+          </LongRows>
+        ))}
     </Work>
   )
 }
@@ -538,6 +590,7 @@ const ChatRow = memo(function ChatRow({
   folded,
   gather,
   under,
+  keep,
 }: {
   row: ChatRowOf
   id: string
@@ -573,10 +626,13 @@ const ChatRow = memo(function ChatRow({
   gather: boolean
   /** With `gather`, a turn's work: what of it had folded for the reader as it ended. */
   under: EarlierRow | undefined
+  /** Item to render immediately inside a long work row so KeepPlace can anchor on it. */
+  keep?: string | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
-  if (row.kind === 'work') return <WorkView row={row} chat={id} gather={gather} under={under} />
+  if (row.kind === 'work')
+    return <WorkView row={row} chat={id} gather={gather} under={under} keep={keep} />
   if (row.kind === 'earlier')
     return (
       <Earlier id={row.id} steps={row.steps} gather={gather} stood={rowViews(row.rows, id, true)}>
@@ -1156,7 +1212,19 @@ export function ChatView({
     return () => document.removeEventListener('keydown', onKey)
   }, [id])
 
+  const [keptItem, setKeptItem] = useState<{ chat: string; turn: string; item: string } | null>(
+    null,
+  )
+  const onKeep = useCallback((item: string, turn: string | undefined, chat: string) => {
+    if (turn) setKeptItem({ chat, turn, item })
+  }, [])
+  const activeKeep = keptItem?.chat === id ? keptItem : null
+
   const toLatest = () => {
+    if (follower.current) {
+      follower.current.toEnd(true)
+      return
+    }
     const box = scroller.current
     if (!box) return
     box.dispatchEvent(new Event(PUT))
@@ -1299,6 +1367,11 @@ export function ChatView({
         under={
           row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
         }
+        keep={
+          row.kind === 'work' && activeKeep && row.end.id === activeKeep.turn
+            ? activeKeep.item
+            : undefined
+        }
       />
     )
     // Restore's card goes under a message of yours or a turn's line; the working line under
@@ -1435,7 +1508,15 @@ export function ChatView({
       </header>
       <span className="yl-strip" aria-hidden />
 
-      <KeepPlace chat={id} first={first} whole={!more} ended={lastTurn} box={scroller} />
+      <KeepPlace
+        chat={id}
+        first={first}
+        whole={!more}
+        ended={lastTurn}
+        keep={activeKeep ? `${activeKeep.turn}:${activeKeep.item}` : undefined}
+        onKeep={onKeep}
+        box={scroller}
+      />
       <div
         className="yl-thread__scroll"
         ref={scroller}

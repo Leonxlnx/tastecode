@@ -20,13 +20,15 @@ import { tierFor } from '../features/agentset/fast'
 import { runnableMode } from './outgoing'
 import { roomElsewhere } from './accountRoom'
 import { asSent, type Said } from './again'
+import { withTier } from './setupTier'
+import './tierResolver'
 import { sendMessage } from './store'
 import '../styles/features/agentset.css'
 
-/** Your last message, if the chat's last turn failed after it. */
-function failedAsk(items: ChatItem[]): Said | null {
+/** Your last non-queued message, if the chat's last turn failed after it. */
+export function failedAsk(items: ChatItem[]): Said | null {
   const turn = items.findLastIndex((item) => item.kind === 'turn')
-  const said = items.findLastIndex((item) => item.kind === 'user')
+  const said = items.findLastIndex((item) => item.kind === 'user' && !item.queued)
   const last = items[turn]
   if (last?.kind !== 'turn' || last.state !== 'failed' || said < 0 || said > turn) return null
   const user = items[said]
@@ -56,7 +58,12 @@ export function ContinueRow({
   const others = chat ? usable(agents, known).filter((one) => !sameSource(one.id, chat.agent)) : []
   // The same agent on another of your accounts, where the readings say this one is full.
   const room = chat && info ? roomElsewhere(agents, chat.agent, info.account) : undefined
-  const shown = !!chat && chat.state === 'failed' && !!said && (others.length > 0 || !!room)
+  // After a restart, a failed chat with a held queue reports status 'queued', which maps to
+  // 'idle' in the sidebar summary even though its last turn failed.
+  const heldFailed =
+    chat?.state === 'idle' && items.some((item) => item.kind === 'user' && item.queued)
+  const shown =
+    !!chat && (chat.state === 'failed' || heldFailed) && !!said && (others.length > 0 || !!room)
 
   // The model it carries on with: the chat's own, by the name its agent gives it.
   const ownModel = room?.agent.models?.find((one) => one.id === info?.setup.model)?.name
@@ -82,17 +89,27 @@ export function ContinueRow({
     }),
   )
 
+  /** Where the new chat starts: an isolated worktree from this chat's branch when it has one,
+      its shared checkout when running beside one, or its project/chat work folder otherwise. */
+  const targetPlace = (source: ChatSummary) => ({
+    cwd: source.branch
+      ? source.cwd || source.work || ''
+      : source.checkout || source.cwd || source.work || '',
+    where: source.branch ? { isolate: true as const, base: source.branch } : undefined,
+  })
+
   /** Carries the chat on as the agent's other account, with the setup it has. */
   const goOn = async () => {
     if (!chat || !said || !room || !info) return
+    const { cwd, where } = targetPlace(chat)
     const made = sendMessage(
       null,
       await asSent(chat.id, [said]),
-      { ...info.setup, agent: room.agent.id },
-      chat.cwd,
+      withTier({ ...info.setup, agent: room.agent.id }),
+      cwd,
       undefined,
       undefined,
-      undefined,
+      where,
       undefined,
       chat.id,
       room.account.id,
@@ -105,6 +122,7 @@ export function ContinueRow({
     const provider = others.find((one) => one.id === agent)
     const model = provider?.models.find((one) => one.default) ?? provider?.models[0]
     if (!chat || !said || !provider || !model) return
+    const { cwd, where } = targetPlace(chat)
     const made = sendMessage(
       null,
       await asSent(chat.id, [said]),
@@ -115,10 +133,10 @@ export function ContinueRow({
         mode: runnableMode(provider.id, info?.setup.mode ?? 'ask'),
         ...tierFor(model.id),
       },
-      chat.cwd,
+      cwd,
       undefined,
       undefined,
-      undefined,
+      where,
       undefined,
       chat.id,
     )

@@ -15,7 +15,7 @@
  * Styles: styles/features/hunks.css.
  */
 import type { ClientMessage, ReviewDecision, ReviewFile, ReviewHunk } from '@yolren/contracts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { host, request } from '../../host'
 import '../../styles/features/hunks.css'
 
@@ -55,6 +55,88 @@ export type HunkNote = {
   /** What puts the undo back (the server's token), while it can. */
   undo?: string
   tone?: 'warn'
+}
+
+const EMPTY_NOTES: readonly HunkNote[] = []
+/** Per-chat undo/refusal notes kept outside the component so switching chats or closing Changes
+    does not lose Put back tokens while the server still holds them. */
+const notesByChat = new Map<string, HunkNote[]>()
+const busyByChat = new Set<string>()
+const noteListeners = new Set<() => void>()
+let nextNoteId = 0
+
+/** Matches the server's expired-undo refusal so stale Put back buttons are removed. */
+const EXPIRED_UNDO = /can[’']t be put back any more/i
+
+function tellNotes() {
+  for (const listener of noteListeners) listener()
+}
+
+function subscribeNotes(listener: () => void) {
+  noteListeners.add(listener)
+  return () => {
+    noteListeners.delete(listener)
+  }
+}
+
+function notesFor(chat: string | null): readonly HunkNote[] {
+  return (chat !== null ? notesByChat.get(chat) : undefined) ?? EMPTY_NOTES
+}
+
+function updateNotes(chat: string, change: (was: HunkNote[]) => HunkNote[]) {
+  const was = notesByChat.get(chat) ?? []
+  const next = change(was)
+  if (next === was) return
+  if (next.length > 0) notesByChat.set(chat, next)
+  else notesByChat.delete(chat)
+  tellNotes()
+}
+
+function pushNote(chat: string, text: string, extra: Partial<HunkNote> = {}) {
+  updateNotes(chat, (all) => [...all.slice(-3), { id: ++nextNoteId, text, ...extra }])
+}
+
+function dropUndoNotes(chat: string) {
+  updateNotes(chat, (all) => {
+    const left = all.filter((one) => one.undo === undefined)
+    return left.length === all.length ? all : left
+  })
+}
+
+function setChatBusy(chat: string, on: boolean) {
+  if (busyByChat.has(chat) === on) return
+  if (on) busyByChat.add(chat)
+  else busyByChat.delete(chat)
+  tellNotes()
+}
+
+let hostListening = false
+function watchHost() {
+  if (hostListening || typeof host.on !== 'function') return
+  hostListening = true
+  host.on((message) => {
+    if (message.type === 'chat.list') {
+      for (const summary of message.chats) {
+        if (summary.state === 'running' && notesByChat.has(summary.id)) dropUndoNotes(summary.id)
+      }
+    } else if (message.type === 'chat.deleted' && message.gone) {
+      if (notesByChat.delete(message.chat) || busyByChat.delete(message.chat)) tellNotes()
+    }
+  })
+}
+
+/** Clears kept per-chat review notes (all chats, or one chat). */
+export function clearHunkNotes(chat?: string) {
+  if (chat === undefined) {
+    if (notesByChat.size === 0 && busyByChat.size === 0) return
+    notesByChat.clear()
+    busyByChat.clear()
+  } else {
+    const hadNotes = notesByChat.delete(chat)
+    const wasBusy = busyByChat.delete(chat)
+    if (!hadNotes && !wasBusy) return
+  }
+  tellNotes()
 }
 
 /** `@@ -a,b +c,d @@` as numbers: the host's and the server's headers are matched by them. */
@@ -101,8 +183,8 @@ export function useHunkReview(
 ) {
   const on = host.engine && chat !== null
   const [files, setFiles] = useState<Map<string, ReviewFile>>(new Map())
-  const [busy, setBusy] = useState<string | null>(null)
-  const [notes, setNotes] = useState<HunkNote[]>([])
+  const notes = useSyncExternalStore(subscribeNotes, () => notesFor(chat))
+  const busy = useSyncExternalStore(subscribeNotes, () => chat !== null && busyByChat.has(chat))
   /**
    * The lines of files an action changed, as the server read them after writing, with when
    * they came: Changes draws them until its own read of that file, asked after them, arrives.
@@ -110,12 +192,17 @@ export function useHunkReview(
   const [fresh, setFresh] = useState<
     ReadonlyMap<string, { patch: string; at: number; hunks: string }>
   >(new Map())
-  const noteId = useRef(0)
   const latest = useRef(0)
   /** When an action that wrote files was answered (its answer carries the list), or 0. */
   const ownWrite = useRef(0)
   const changedRef = useRef(onChanged)
   changedRef.current = onChanged
+  const chatRef = useRef(chat)
+  chatRef.current = chat
+
+  useEffect(() => {
+    watchHost()
+  }, [])
 
   const take = useCallback((next: ReviewFile[] | undefined) => {
     if (next) setFiles(new Map(next.map((file) => [file.path, file])))
@@ -123,8 +210,8 @@ export function useHunkReview(
 
   useEffect(() => {
     setFiles(new Map())
-    setNotes([])
     setFresh(new Map())
+    ownWrite.current = 0
   }, [chat])
 
   // Read with the folder's changes, while a file is open to draw them in. An action's answer
@@ -132,91 +219,107 @@ export function useHunkReview(
   // causes (onChanged) is not read a second time.
   useEffect(() => {
     if (!on || !open || chat === null) return
+    const targetChat = chat
     const answered = ownWrite.current
     ownWrite.current = 0
     if (answered > 0 && performance.now() - answered < OWN_WRITE_MS) return
     const asked = ++latest.current
-    void request((id) => ({ type: 'chat.diff', id, chat }), 'chat.review').then((answer) => {
-      if (asked !== latest.current) return
-      take(answer.files)
-      // A file whose hunks are no longer those the lines were sent with changed since: those
-      // lines give way (Changes reads the file itself).
-      const now = new Map((answer.files ?? []).map((file) => [file.path, hunkIds(file)]))
-      if (answer.files)
-        setFresh((all) => {
-          const stale = [...all].filter(([path, one]) => (now.get(path) ?? '') !== one.hunks)
-          if (stale.length === 0) return all
-          const next = new Map(all)
-          for (const [path] of stale) next.delete(path)
-          return next
-        })
-    })
+    void request((id) => ({ type: 'chat.diff', id, chat: targetChat }), 'chat.review').then(
+      (answer) => {
+        if (asked !== latest.current || chatRef.current !== targetChat) return
+        take(answer.files)
+        // A file whose hunks are no longer those the lines were sent with changed since: those
+        // lines give way (Changes reads the file itself).
+        const now = new Map((answer.files ?? []).map((file) => [file.path, hunkIds(file)]))
+        if (answer.files)
+          setFresh((all) => {
+            const stale = [...all].filter(([path, one]) => (now.get(path) ?? '') !== one.hunks)
+            if (stale.length === 0) return all
+            const next = new Map(all)
+            for (const [path] of stale) next.delete(path)
+            return next
+          })
+      },
+    )
   }, [on, open, chat, changed, take])
 
   // A turn starting ends what Put back can do (the server forgets it then).
   useEffect(() => {
-    if (running) setNotes((all) => all.filter((note) => note.undo === undefined))
-  }, [running])
-
-  const note = (text: string, extra: Partial<HunkNote> = {}) =>
-    setNotes((all) => [...all.slice(-3), { id: ++noteId.current, text, ...extra }])
+    if (running && chat !== null) dropUndoNotes(chat)
+  }, [running, chat])
 
   const act = async (
-    key: string,
     make: (id: string) => ClientMessage,
-    done: (answer: { undo?: string }) => void,
+    done: (answer: { undo?: string }, targetChat: string) => void,
     writes: boolean,
+    onError?: (error: string, targetChat: string) => void,
   ) => {
-    if (busy || chat === null) return
-    setBusy(key)
+    const targetChat = chat
+    if (targetChat === null || busyByChat.has(targetChat)) return
+    setChatBusy(targetChat, true)
     try {
       const answer = await request(make, 'chat.reviewed')
-      latest.current++
-      take(answer.files)
-      const patches = answer.patches
-      if (answer.ok && patches) {
-        const at = performance.now()
-        const listed = new Map((answer.files ?? []).map((file) => [file.path, hunkIds(file)]))
-        setFresh((all) => {
-          const next = new Map(all)
-          for (const [path, patch] of Object.entries(patches))
-            next.set(path, { patch, at, hunks: listed.get(path) ?? '' })
-          return next
-        })
+      const sameChat = chatRef.current === targetChat
+      if (sameChat) {
+        latest.current++
+        take(answer.files)
+        const patches = answer.patches
+        if (answer.ok && patches) {
+          const at = performance.now()
+          const listed = new Map((answer.files ?? []).map((file) => [file.path, hunkIds(file)]))
+          setFresh((all) => {
+            const next = new Map(all)
+            for (const [path, patch] of Object.entries(patches))
+              next.set(path, { patch, at, hunks: listed.get(path) ?? '' })
+            return next
+          })
+        }
       }
-      if (answer.ok) done(answer)
-      else note(answer.error ?? 'Nothing was changed.', { tone: 'warn' })
-      ownWrite.current = answer.ok && writes && answer.files ? performance.now() : 0
-      changedRef.current()
+      if (answer.ok) done(answer, targetChat)
+      else {
+        const message = answer.error ?? 'Nothing was changed.'
+        onError?.(message, targetChat)
+        pushNote(targetChat, message, { tone: 'warn' })
+      }
+      if (sameChat) {
+        ownWrite.current = answer.ok && writes && answer.files ? performance.now() : 0
+        changedRef.current()
+      }
     } finally {
-      setBusy(null)
+      setChatBusy(targetChat, false)
     }
   }
 
   const review = (file: ReviewFile | undefined): FileReview | undefined => {
     if (!on || !file || chat === null) return undefined
+    const targetChat = chat
     const byHeader = new Map(file.hunks.map((hunk) => [hunkSpan(hunk.header), hunk]))
     return {
       file,
       hunkAt: (header) => byHeader.get(hunkSpan(header)),
       whole: file.binary || file.status === 'renamed',
       waits: running ? HUNK_WORDS.waits : null,
-      busy: busy !== null,
+      busy,
       decide: (decision, hunk) => {
-        const key = `${file.path}:${hunk?.id ?? ''}:${decision}`
         void act(
-          key,
           (id) =>
             hunk
-              ? { type: 'chat.reviewHunk', id, chat, path: file.path, hunk: hunk.id, decision }
-              : { type: 'chat.reviewFile', id, chat, path: file.path, decision },
-          ({ undo }) => {
+              ? {
+                  type: 'chat.reviewHunk',
+                  id,
+                  chat: targetChat,
+                  path: file.path,
+                  hunk: hunk.id,
+                  decision,
+                }
+              : { type: 'chat.reviewFile', id, chat: targetChat, path: file.path, decision },
+          ({ undo }, forChat) => {
             if (decision !== 'reject') return
             const name = file.path.slice(file.path.lastIndexOf('/') + 1)
             const text = hunk
               ? HUNK_WORDS.undid(hunkWhere(hunk.header), name)
               : HUNK_WORDS.undidFile(name)
-            note(text, undo ? { undo } : {})
+            pushNote(forChat, text, undo ? { undo } : {})
           },
           decision === 'reject',
         )
@@ -227,15 +330,24 @@ export function useHunkReview(
   const putBack = (target: HunkNote) => {
     const undo = target.undo
     if (!undo || chat === null) return
+    const targetChat = chat
     void act(
-      `undo:${undo}`,
-      (id) => ({ type: 'chat.undoReview', id, chat, undo }),
-      () => setNotes((all) => all.filter((one) => one.id !== target.id)),
+      (id) => ({ type: 'chat.undoReview', id, chat: targetChat, undo }),
+      (_answer, forChat) =>
+        updateNotes(forChat, (all) => all.filter((one) => one.id !== target.id)),
       true,
+      (error, forChat) => {
+        if (EXPIRED_UNDO.test(error)) {
+          updateNotes(forChat, (all) => all.filter((one) => one.id !== target.id))
+        }
+      },
     )
   }
 
-  const dismiss = (target: HunkNote) => setNotes((all) => all.filter((one) => one.id !== target.id))
+  const dismiss = (target: HunkNote) => {
+    if (chat === null) return
+    updateNotes(chat, (all) => all.filter((one) => one.id !== target.id))
+  }
 
   /** The folder changed: no lines an action sent are kept. */
   const forget = useCallback(() => setFresh((all) => (all.size ? new Map() : all)), [])
@@ -265,7 +377,7 @@ export function useHunkReview(
     fresh: (path: string) => fresh.get(path)?.patch,
     settle,
     forget,
-    busy: busy !== null,
+    busy,
     running,
   }
 }
@@ -278,7 +390,7 @@ export function HunkNotes({
   onPutBack,
   onDismiss,
 }: {
-  notes: HunkNote[]
+  notes: readonly HunkNote[]
   busy: boolean
   running: boolean
   onPutBack: (note: HunkNote) => void

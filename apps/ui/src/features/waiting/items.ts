@@ -8,6 +8,7 @@
  * The words are kept together here: they are the owner's to change.
  */
 import type { ChatItem, ChatSummary, ChatWaiting } from '@yolren/contracts'
+import { askIdOf } from '../../engine/chat/mirror'
 
 export const WAITING_WORDS = {
   /** The page, its tab, its row in the sidebar and its palette entry. */
@@ -87,11 +88,37 @@ export function rowOf(
   if (item.kind === 'approval') {
     const own = items.find((one) => one.id === `ask:${item.id}`)
     if (own?.kind === 'tool') return own.state === 'asking' ? own : undefined
-    const asking = items.filter(
+    const byAsk = items.find(
+      (one): one is Tool =>
+        one.kind === 'tool' && one.state === 'asking' && askIdOf(one) === item.id,
+    )
+    if (byAsk) return byAsk
+    const byId = items.find(
+      (one): one is Tool =>
+        one.kind === 'tool' &&
+        one.state === 'asking' &&
+        one.id === item.id &&
+        askIdOf(one) === undefined,
+    )
+    if (byId) return byId
+    // If any asking row carries ChatMirror's request id, wait for this request's own row
+    // instead of pairing it with a different pending request by position.
+    const hasTagged = items.some(
+      (one) => one.kind === 'tool' && one.state === 'asking' && askIdOf(one) !== undefined,
+    )
+    if (hasTagged) return undefined
+    const untagged = items.filter(
       (one): one is Tool =>
         one.kind === 'tool' && one.state === 'asking' && !one.id.startsWith('ask:'),
     )
-    return asking[entry.nth] ?? asking[asking.length - 1]
+    if (item.text) {
+      const matched = untagged.filter((one) => one.detail === item.text || one.full === item.text)
+      if (matched.length === 1) return matched[0]
+    }
+    const hasOwn = items.some(
+      (one) => one.kind === 'tool' && one.state === 'asking' && one.id.startsWith('ask:'),
+    )
+    return hasOwn ? undefined : untagged[entry.nth]
   }
   for (let at = items.length - 1; at >= 0; at -= 1) {
     const row = items[at]!

@@ -8,14 +8,24 @@
  *
  * Which chat a reply is in comes from `PictureChat`, which the chat view provides.
  */
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { host } from '../host'
 import { whenSeen } from './highlight'
-import { Lightbox, pictureNow, pictureOf } from './Lightbox'
+import { Lightbox, pictureNow, pictureOf, pictureScope } from './Lightbox'
 import '../styles/features/code.css'
 
 /** The chat what's drawn is in, for reading its pictures. */
 export const PictureChat = createContext<string | undefined>(undefined)
+/** Optional message id context; falls back to the enclosing `[data-item]` element. */
+export const PictureItem = createContext<string | undefined>(undefined)
 
 const IMAGE_LINE = /^!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)$/
 
@@ -84,17 +94,25 @@ const fileOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || '
 const nameOf = (alt: string, path: string) => alt.trim() || fileOf(path)
 
 function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: string }) {
+  const itemContext = useContext(PictureItem)
   const box = useRef<HTMLButtonElement>(null)
-  const [url, setUrl] = useState<string | null | undefined>(() => pictureNow(chat, path))
+  const [url, setUrl] = useState<string | null | undefined>(() =>
+    itemContext ? pictureNow(chat, path, itemContext) : undefined,
+  )
   const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    setUrl(pictureNow(chat, path, itemContext ?? pictureScope(box.current)))
+  }, [chat, path, itemContext])
   useEffect(() => {
     const el = box.current
     if (!el) return
+    const scope = itemContext ?? pictureScope(el)
+    if (pictureNow(chat, path, scope) !== undefined) return
     let alive = true
     let tries = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const read = () => {
-      void pictureOf(chat, path).then((got) => {
+      void pictureOf(chat, path, scope).then((got) => {
         if (!alive) return
         if (got || tries >= RETRIES) return setUrl(got)
         timer = setTimeout(read, RETRY_MS * 2 ** tries)
@@ -107,7 +125,7 @@ function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: st
       clearTimeout(timer)
       stop()
     }
-  }, [chat, path])
+  }, [chat, path, itemContext])
   const name = nameOf(alt, path)
   return (
     <>

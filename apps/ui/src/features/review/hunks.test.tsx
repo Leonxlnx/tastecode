@@ -99,7 +99,7 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { ChangesPane } = await import('../../panel/Changes')
-const { HUNK_WORDS, hunkSpan, hunkWhere } = await import('./hunks')
+const { HUNK_WORDS, clearHunkNotes, hunkSpan, hunkWhere } = await import('./hunks')
 
 let root: Root
 let place: HTMLDivElement
@@ -118,6 +118,7 @@ const draw = async () => {
 }
 
 beforeEach(() => {
+  clearHunkNotes()
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)

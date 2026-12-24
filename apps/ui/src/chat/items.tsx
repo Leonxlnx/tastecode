@@ -338,6 +338,8 @@ function ReadOut({ lines, cut }: { lines: ReadLine[]; cut: boolean }) {
 }
 
 const NO_TOOLS: Tool[] = []
+/** An absolute path still outside the chat's folder (engine/chat/items.ts, `shown`). */
+const OUTSIDE_PATH = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
@@ -386,19 +388,27 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   // A title that carries its object ("Web search: tide tables") is split; one with nothing after its
   // colon reads as the bare verb.
   const { verb, object } = verbAndObject(rowTitle(item), item.detail)
+  const outsideEdit =
+    item.tool === 'edit' && Boolean(item.file?.path) && !named && OUTSIDE_PATH.test(item.file!.path)
   const full = !object
-    ? ''
-    : object === item.detail && named && item.detail === (item.file?.path ?? item.detail)
-      ? named.path
-      : object
+    ? (item.file?.path ?? '')
+    : outsideEdit && object === item.detail
+      ? item.file!.path
+      : object === item.detail && named && item.detail === (item.file?.path ?? item.detail)
+        ? named.path
+        : object
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
-  const short = full && rowDetail(item.tool, full, pathy ? full : undefined)
+  // While an edit outside the chat's folder is asking, show its full path on the row too
+  // (and always inside the opened part) so the folder is never hidden before Allow.
+  const short =
+    full && rowDetail(item.tool, full, pathy && !(asking && outsideEdit) ? full : undefined)
   // All of a command replaces the row's one line of it; anything else a step has to say in full
   // (what an ask wants to be allowed) comes under it.
   const whole = item.tool === 'run' ? (item.full ?? full) : full
   const more = item.tool === 'run' ? undefined : item.full
   // A narrow row may cut what a wide one has whole (chat.css): it opens for that as well.
   const cut = short !== whole || short !== shortDetail(item.tool, full, pathy ? full : undefined)
+  const showWhole = cut && (!more || !more.split('\n').includes(whole))
   const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
   const body = Boolean(item.hunks?.length || item.output || kids.length || cut || more)
   const open = asking ? body : opened && body
@@ -452,7 +462,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
         {menu}
         <StepSays item={item} open={Boolean(open)} />
         <Fold id={item.id} open={Boolean(open)}>
-          {cut && (
+          {showWhole && (
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
               {whole}
             </p>
@@ -503,7 +513,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {item.always && (
             <button
               className="yl-set__btn"
-              onClick={() => answerAsk(chat, item.id, true, { always: true })}
+              onClick={(e) => {
+                if (e.detail > 1) return
+                answerAsk(chat, item.id, true, { always: true })
+              }}
             >
               {item.always}
             </button>
@@ -511,7 +524,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           <button
             className="yl-set__btn"
             data-ink=""
-            onClick={() => answerAsk(chat, item.id, true)}
+            onClick={(e) => {
+              if (e.detail > 1) return
+              answerAsk(chat, item.id, true)
+            }}
           >
             {turnScoped.has(item.id) ? ALLOW_TURN : 'Allow'}
           </button>

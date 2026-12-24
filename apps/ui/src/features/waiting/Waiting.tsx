@@ -37,6 +37,9 @@ const MINUTE = 60_000
 /** A key answers a card once it has been up this long: the one that takes an answered card's
     place is never answered by the second half of a double press. */
 const SEEN_MS = 400
+/** Pointer clicks on a card that automatically took another's place are ignored this long so a
+    double click or a click landing just as an ask ends elsewhere never approves the next ask. */
+const REPLACE_GUARD_MS = 500
 /** A digit can answer a question for good. The A that was meant to send it comes too late then:
     for this long after the next card took its place, the first one is not that card's Allow. */
 const LATE_MS = 3000
@@ -189,11 +192,23 @@ export function Waiting({
   lastAt.current = Math.max(0, at)
 
   const shown = useRef<string | undefined>(undefined)
+  /** The key the user explicitly navigated to (`pick`): not an automatic replacement. */
+  const manualPick = useRef<string | null>(null)
+  /** Pointer clicks inside a newly auto-replaced card are ignored until this timestamp. */
+  const replacedUntil = useRef(0)
+  /** Last pointer/mouse down inside the card, cleared on keydown so keyboard clicks stay allowed. */
+  const pointerAt = useRef(0)
   useLayoutEffect(() => {
-    const answered = shown.current !== undefined && digit.current === shown.current
+    const prev = shown.current
+    const next = on?.key
+    const replaced =
+      prev !== undefined && next !== undefined && prev !== next && manualPick.current !== next
+    const answered = prev !== undefined && digit.current === prev
     lateUntil.current = answered ? performance.now() + LATE_MS : 0
+    replacedUntil.current = replaced ? performance.now() + REPLACE_GUARD_MS : 0
+    manualPick.current = null
     digit.current = null
-    shown.current = on?.key
+    shown.current = next
   }, [on?.key])
 
   useLayoutEffect(() => {
@@ -216,9 +231,10 @@ export function Waiting({
     // Once when the page comes up, and when it had nothing and now has something.
   }, [active, list.length > 0])
 
-  /** Goes to a card oneself: a key pressed on it is meant for it. */
+  /** Goes to a card oneself: a key or click on it is meant for it. */
   const pick = (key: string) => {
     digit.current = null
+    manualPick.current = key
     setPicked(key)
   }
 
@@ -318,7 +334,33 @@ export function Waiting({
                     <span className="yl-pr__time">{ago(item.since, now)}</span>
                   </button>
                   {here && (
-                    <div className="yl-waiting__card">
+                    <div
+                      className="yl-waiting__card"
+                      onPointerDownCapture={(e) => {
+                        if (!(e.target instanceof Element && e.target.closest('.yl-waiting__open')))
+                          pointerAt.current = performance.now()
+                      }}
+                      onMouseDownCapture={(e) => {
+                        if (!(e.target instanceof Element && e.target.closest('.yl-waiting__open')))
+                          pointerAt.current = performance.now()
+                      }}
+                      onKeyDownCapture={() => {
+                        pointerAt.current = 0
+                      }}
+                      onClickCapture={(e) => {
+                        if (e.target instanceof Element && e.target.closest('.yl-waiting__open'))
+                          return
+                        const nowAt = performance.now()
+                        const fromPointer =
+                          e.detail > 0 ||
+                          (pointerAt.current > 0 && nowAt - pointerAt.current < 1000)
+                        pointerAt.current = 0
+                        if (fromPointer && nowAt < replacedUntil.current) {
+                          e.preventDefault()
+                          e.stopPropagation()
+                        }
+                      }}
+                    >
                       <Card entry={entry} answers={answers} onOpen={onOpen} />
                       <div className="yl-waiting__open">
                         <button className="yl-set__btn" onClick={() => onOpen(chat.id)}>

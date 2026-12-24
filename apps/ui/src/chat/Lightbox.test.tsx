@@ -111,4 +111,81 @@ describe('PictureChip', () => {
     expect(dialog()!.textContent).toContain('It couldn’t be opened.')
     server.url = 'data:image/png;base64,FULL'
   })
+
+  it('reads a reused path separately for a later message', async () => {
+    server.engine = true
+    server.url = 'data:image/png;base64,FIRST'
+    await draw(
+      <div data-item="u1">
+        <PictureChip chat="chat-10" picture={{ image: 'shot.png', path: '/tmp/shot.png' }} n={1} />
+      </div>,
+    )
+    expect(page.querySelector('[data-item="u1"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,FIRST',
+    )
+
+    server.url = 'data:image/png;base64,SECOND'
+    await draw(
+      <>
+        <div data-item="u1">
+          <PictureChip
+            chat="chat-10"
+            picture={{ image: 'shot.png', path: '/tmp/shot.png' }}
+            n={1}
+          />
+        </div>
+        <div data-item="u2">
+          <PictureChip
+            chat="chat-10"
+            picture={{ image: 'shot.png', path: '/tmp/shot.png' }}
+            n={1}
+          />
+        </div>
+      </>,
+    )
+    expect(server.asked).toHaveLength(2)
+    expect(page.querySelector('[data-item="u1"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,FIRST',
+    )
+    expect(page.querySelector('[data-item="u2"] img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,SECOND',
+    )
+
+    // With a preview thumb, opening Lightbox from a second message also fetches fresh by message.
+    const thumb = 'data:image/jpeg;base64,THUMB'
+    server.url = 'data:image/png;base64,FULL_V1'
+    await draw(
+      <>
+        <div key="u3" data-item="u3">
+          <PictureChip
+            chat="chat-10"
+            picture={{ image: 'shot.png', thumb, path: '/tmp/retake.png' }}
+            n={1}
+          />
+        </div>
+        <div key="u4" data-item="u4">
+          <PictureChip
+            chat="chat-10"
+            picture={{ image: 'shot.png', thumb, path: '/tmp/retake.png' }}
+            n={1}
+          />
+        </div>
+      </>,
+    )
+    await act(async () => page.querySelector<HTMLButtonElement>('[data-item="u3"] button')!.click())
+    expect(dialog()!.querySelector('img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,FULL_V1',
+    )
+    vi.useFakeTimers()
+    await key(dialog()!, 'Escape')
+    await act(() => vi.advanceTimersByTimeAsync(120))
+    vi.useRealTimers()
+
+    server.url = 'data:image/png;base64,FULL_V2'
+    await act(async () => page.querySelector<HTMLButtonElement>('[data-item="u4"] button')!.click())
+    expect(dialog()!.querySelector('img')!.getAttribute('src')).toBe(
+      'data:image/png;base64,FULL_V2',
+    )
+    server.url = 'data:image/png;base64,FULL'
+  })
 })
