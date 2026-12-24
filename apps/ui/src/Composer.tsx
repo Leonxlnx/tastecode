@@ -143,12 +143,14 @@ import {
 } from './message'
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
+import { effortLevels, useEffortScale } from './features/agentset/modes'
 import { onChoicesSeeded } from './features/defaults/choices'
 import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
   carryEffort,
   effortName,
+  isEffortMode,
   modelById,
   modelsNamed,
   rememberChatModel,
@@ -486,7 +488,7 @@ export function Composer({
     ...(info?.can?.fork === false ? { fork: false } : {}),
     ...(canPlan ? { plan: true } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
-    ...(runner ? { efforts: inUse.efforts } : {}),
+    ...(runner ? { efforts: effortLevels(inUse) } : {}),
     ...(parallel ? { parallel: true } : {}),
   }
   const commands = slash
@@ -842,8 +844,8 @@ export function Composer({
         stay(effortNote(inUse.name, rest.trim(), inUse.efforts.map(effortName)))
         return 'kept'
       }
-      setEffort(named)
-      choose({ effort: named })
+      if (scale.mode && isEffortMode(named)) scale.mode.set(true)
+      else pickEffort(named)
     }
     return 'done'
   }
@@ -1229,6 +1231,11 @@ export function Composer({
       ...(change.plan !== undefined ? { plan: change.plan } : {}),
     })
   }
+  const pickEffort = (picked: string) => {
+    setEffort(picked)
+    choose({ effort: picked })
+  }
+  const scale = useEffortScale(inUse, level, pickEffort)
 
   const openTray = (which: TrayMenu) => (e: MouseEvent<HTMLButtonElement>) => {
     const fromKeys = e.detail === 0
@@ -1655,15 +1662,12 @@ export function Composer({
                 <span className="yl-chat__sep" aria-hidden />
                 <EffortPicker
                   key={inUse.efforts.join()}
-                  levels={inUse.efforts.map(effortName)}
-                  value={Math.max(0, inUse.efforts.indexOf(level))}
-                  onChange={(at) => {
-                    const picked = inUse.efforts[at]!
-                    setEffort(picked)
-                    choose({ effort: picked })
-                  }}
+                  levels={scale.levels.map(effortName)}
+                  value={scale.at}
+                  onChange={scale.choose}
                   version={versionOf(inUse.name)}
                   mode={inUse.id}
+                  effortMode={scale.mode}
                 />
               </>
             )}
