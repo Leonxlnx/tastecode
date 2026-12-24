@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
-import { isIPv4, isIPv6 } from 'node:net'
+import { isIPv4, isIPv6, type Socket } from 'node:net'
 import os, { type NetworkInterfaceInfo } from 'node:os'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type RawData, type WebSocket } from 'ws'
@@ -131,7 +131,14 @@ const HelloSchema = z.object({
 })
 
 type Answer =
-  | { v: number; ok: true; deviceId: string; serverName: string }
+  | {
+      v: number
+      ok: true
+      deviceId: string
+      serverName: string
+      /** Where the computer can be reached now; a pairing code knows only where it was. */
+      hosts: string[]
+    }
   | { v: number; ok: false; error: 'not_paired' | 'pairing_expired' | 'disabled' | 'bad_hello' }
 
 export type PhoneStateStore = {
@@ -268,8 +275,11 @@ export class PhoneAccess {
   #pendingHandshakes = 0
   #failures = new Map<string, number[]>()
   #pingTimer: ReturnType<typeof setInterval> | undefined
-  /** Whether each socket answered the last ping. */
-  #alive = new WeakMap<WebSocket, boolean>()
+  /**
+   * What each link had sent by the last ping. Bytes rather than pongs: a phone
+   * sending a picture over a slow network cannot answer until it is through.
+   */
+  #heard = new WeakMap<WebSocket, { from: Socket; bytes: number }>()
 
   constructor(options: {
     /** Whether this build offers phone access at all; see `phoneAccessAvailable`. */
@@ -365,7 +375,7 @@ export class PhoneAccess {
       name: this.#name(),
       key: this.#key().publicKey.toString('base64url'),
       port: this.#port,
-      hosts: addresses.map((address) => address.host).slice(0, 16),
+      hosts: hostsOf(addresses),
       secret,
       expiresAt,
     }
@@ -510,11 +520,13 @@ export class PhoneAccess {
 
   #ping(): void {
     for (const socket of this.#wss?.clients ?? []) {
-      if (this.#alive.get(socket) === false) {
+      const heard = this.#heard.get(socket)
+      if (!heard) continue
+      if (heard.bytes === heard.from.bytesRead) {
         socket.terminate()
         continue
       }
-      this.#alive.set(socket, false)
+      heard.bytes = heard.from.bytesRead
       socket.ping()
     }
   }
@@ -561,8 +573,7 @@ export class PhoneAccess {
   #handshake(ws: WebSocket, request: IncomingMessage): void {
     const remote = request.socket.remoteAddress ?? ''
     this.#pendingHandshakes += 1
-    this.#alive.set(ws, true)
-    ws.on('pong', () => this.#alive.set(ws, true))
+    this.#heard.set(ws, { from: request.socket, bytes: 0 })
     let settled = false
     const settle = () => {
       if (settled) return false
@@ -632,13 +643,17 @@ export class PhoneAccess {
     const publicKey = remoteKey.toString('base64url')
     const name = cleanDeviceName(hello.name)
     const now = Date.now()
+    const pairing = this.#pairing
     const known = this.#state.devices.find((device) => device.publicKey === publicKey)
     if (known) {
       this.#updateDevice(known.id, { name, lastSeenAt: now })
-      return { v, ok: true, deviceId: known.id, serverName: this.#name() }
+      // Its code is used up as well, or the next phone could still pair with it.
+      if (pairing && hello.pair !== undefined && sameSecret(pairing.secretHash, hello.pair)) {
+        this.#closePairing()
+      }
+      return this.#welcome(known.id)
     }
     if (hello.pair === undefined) return { v, ok: false, error: 'not_paired' }
-    const pairing = this.#pairing
     if (!pairing || pairing.expiresAt <= now || !sameSecret(pairing.secretHash, hello.pair)) {
       return { v, ok: false, error: 'pairing_expired' }
     }
@@ -654,7 +669,17 @@ export class PhoneAccess {
     // One code pairs one phone.
     this.#pairing = undefined
     clearTimeout(this.#pairingTimer)
-    return { v, ok: true, deviceId: device.id, serverName: this.#name() }
+    return this.#welcome(device.id)
+  }
+
+  #welcome(deviceId: string): Answer {
+    return {
+      v: PHONE_LINK_VERSION,
+      ok: true,
+      deviceId,
+      serverName: this.#name(),
+      hosts: hostsOf(phoneAddresses(this.#interfaces())),
+    }
   }
 
   #updateDevice(id: string, patch: Partial<StoredDevice>): void {
@@ -682,6 +707,10 @@ export class PhoneAccess {
       this.#changed()
     })
   }
+}
+
+function hostsOf(addresses: PhoneAddress[]): string[] {
+  return addresses.map((address) => address.host).slice(0, 16)
 }
 
 function readState(value: string | undefined): StoredState {

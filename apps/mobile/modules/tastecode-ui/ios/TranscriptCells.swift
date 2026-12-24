@@ -94,6 +94,7 @@ final class AttachmentThumb: UIView {
   private let picture = UIImageView()
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let icon = UIImageView(image: Tabler.image("photo", size: 24))
+  private var path: String?
   private weak var context: TranscriptContext?
 
   override init(frame: CGRect) {
@@ -117,7 +118,9 @@ final class AttachmentThumb: UIView {
 
   func show(_ path: String, context: TranscriptContext?) {
     self.context = context
-    let image = context?.image(for: path)
+    // The one shown here stays when it had to leave memory; otherwise it is loaded again.
+    let image = context?.image(for: path) ?? (self.path == path ? picture.image : nil)
+    self.path = path
     picture.image = image
     picture.setHiddenIfChanged(image == nil)
     let missing = image == nil && context?.imageMissing(path) == true

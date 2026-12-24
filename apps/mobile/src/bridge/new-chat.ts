@@ -120,13 +120,17 @@ export class NewChat {
     return tier && model?.serviceTiers.some((entry) => entry.id === tier) ? tier : undefined
   }
 
-  async start(text: string, attachments: string[]): Promise<{ threadId: string }> {
+  /** The chat, once it exists, with what went wrong with its first prompt, if anything did. */
+  async start(
+    text: string,
+    attachments: string[],
+  ): Promise<{ threadId: string; error: string | null }> {
     const project = this.#project()
     const source = this.#source()
     if (!project) throw new Error('Add a project first.')
     if (!source) throw new Error('No provider is ready on the computer.')
     const model = resolveModel(source, this.#draft.model)
-    const { threadId } = await startChat(
+    const started = await startChat(
       {
         projectPath: project.path,
         source: {
@@ -144,7 +148,7 @@ export class NewChat {
       text,
       attachments,
     )
-    startedSources.set(threadId, source.key)
-    return { threadId }
+    startedSources.set(started.threadId, source.key)
+    return started
   }
 }

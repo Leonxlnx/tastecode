@@ -7,7 +7,7 @@ import type {
   ResultOf,
 } from '@harness/contracts'
 import type { Connection } from '../link/connection'
-import { IndeterminateError } from '../link/errors'
+import { IndeterminateError, ServerError } from '../link/errors'
 import { Store } from '../store'
 import {
   isWholeOf,
@@ -40,8 +40,18 @@ const NEWEST_TURNS = 12
 const OLDER_TURNS = 20
 /** Streamed text reaches the screen at most this often. */
 const DELTA_FRAME_MS = 60
+/** A turn is confirmed once its agent runs, and a cold start can take over a minute. */
+export const START_TIMEOUT_MS = 120_000
+/** How often the computer is asked again about a prompt whose answer was lost. */
+const ASK_AGAIN_MS = 2_000
 
 export type TurnOptions = { model?: string; effort?: string; serviceTier?: string }
+
+/**
+ * What the computer did with a prompt: its turn runs or ran, it waits in the queue, its turn is
+ * starting, or it is nowhere. Unknown while nothing answers.
+ */
+type Fate = 'started' | 'queued' | 'starting' | 'gone' | 'unknown'
 
 /** The chat's turn runs in its provider's CLI or app, not in TasteCode. */
 function runsElsewhere(result: ResultOf<'thread.history'>): boolean {
@@ -57,21 +67,29 @@ function runsElsewhere(result: ResultOf<'thread.history'>): boolean {
 export class ThreadSession {
   readonly state: Store<ThreadScreenState>
   #model = new ThreadModel()
-  /** Prompts queued from here whose `thread.sendTurn` has not answered yet. */
+  /** Prompts queued from here that the computer has not confirmed yet. */
   #sending = new Map<string, QueuedTurn>()
+  /** Prompts on their way to the computer, or back from its queue. */
+  #underWay = 0
+  #disposed = false
   #lastSeq = 0
-  /** Live events that arrive while a full read is in flight. */
+  /** Live events that arrive while a read is in flight; they follow its answer. */
   #buffer: HistoryEntry[] | undefined
   #frame: ReturnType<typeof setTimeout> | undefined
   #subscriptions: Array<() => void> = []
-  #loading: Promise<void> | undefined
+  #reading: Promise<boolean> | undefined
+  /** What is shown cannot be caught up, so the next read replaces it. */
+  #stale = true
+  /** Pushes were missed during a read, so another follows it. */
+  #again = false
+  /** Off for a chat only kept in memory: its reads do not count it as read. */
   #shown = true
-  /** The long steps opened here, whole: history sends only a part of them. */
-  #whole = new Map<string, Item>()
-  #readingWhole = new Set<string>()
   /** The computer has more than is here, not read while no screen shows the chat: its new
       rows, or the whole chat once live events went on top of what is here. */
   #behind: 'tail' | 'whole' | undefined
+  /** The long steps opened here, whole: history sends only a part of them. */
+  #whole = new Map<string, Item>()
+  #readingWhole = new Set<string>()
 
   constructor(
     readonly threadId: string,
@@ -91,52 +109,118 @@ export class ThreadSession {
     })
     this.#subscriptions.push(
       connection.on('thread.event', ({ threadId, event, seq }) => {
-        if (threadId === this.threadId) this.#receive(event, seq)
+        if (threadId !== this.threadId) return
+        this.#receive(event, seq)
+        // The computer marks a chat unread when its turn ends, also one in front of the reader.
+        if (this.#shown && (event.type === 'turn.completed' || event.type === 'thread.error')) {
+          this.#markRead()
+        }
       }),
       connection.on('thread.queue', ({ threadId, items, canSteer }) => {
         if (threadId === this.threadId) this.#listQueue(items, canSteer)
       }),
       connection.on('providerHistory.changed', ({ threadIds }) => {
-        if (threadIds.includes(this.threadId)) void this.#changed()
+        if (threadIds.includes(this.threadId)) this.#changed()
       }),
       connection.onOpen(() => void this.resync()),
       connection.onGap(() => void this.resync()),
     )
     void this.load()
-    void this.#readQueue()
+  }
+
+  /** Whether the session must be kept until what became of a prompt is known. */
+  get busy(): boolean {
+    return this.#underWay > 0
   }
 
   dispose(): void {
+    this.#disposed = true
     clearTimeout(this.#frame)
     for (const unsubscribe of this.#subscriptions) unsubscribe()
     this.#subscriptions = []
   }
 
-  /** Reads the newest turns, replacing whatever is shown. */
-  load(): Promise<void> {
-    this.#loading ??= this.#load().finally(() => {
-      this.#loading = undefined
-    })
-    return this.#loading
+  /** Reads the newest turns, replacing whatever is shown; a read under way already does. */
+  load(): Promise<boolean> {
+    return this.#reading ?? this.#reload()
   }
 
-  async #load(): Promise<void> {
+  #reload(): Promise<boolean> {
+    this.#stale = true
+    return this.resync()
+  }
+
+  /** Asks for nothing past the log's end, so live events need not wait for the answer. */
+  #markRead(): void {
+    this.connection
+      .request('thread.history', { threadId: this.threadId, afterSeq: Number.MAX_SAFE_INTEGER })
+      .catch(() => undefined)
+  }
+
+  /**
+   * Catches up after a reconnect or a missed push, without reloading what is shown. Tells
+   * whether the computer answered.
+   */
+  resync(): Promise<boolean> {
+    this.#again = true
+    this.#reading ??= this.#read()
+    return this.#reading
+  }
+
+  /**
+   * One read at a time. Live events wait for the last one: an event applied
+   * before the answer it overtook would have that answer refused as old.
+   */
+  async #read(): Promise<boolean> {
     this.#buffer = []
+    try {
+      while (this.#again || this.#stale) {
+        this.#again = false
+        if (this.#behind === 'whole') this.#stale = true
+        this.#behind = undefined
+        void this.#readQueue()
+        const answered = this.#stale ? await this.#readNewest() : await this.#readMissed()
+        if (!answered) return false
+      }
+      return true
+    } finally {
+      // In step with the loop, so whoever asks from here on starts a new read.
+      this.#reading = undefined
+    }
+  }
+
+  /** Applies the live events that waited, unless another read has to come first. */
+  #applyWaiting(): void {
+    if (this.#again || this.#stale) return
+    const waiting = this.#buffer ?? []
+    this.#buffer = undefined
+    for (const entry of waiting) this.#apply(entry.event, entry.seq)
+  }
+
+  async #readNewest(): Promise<boolean> {
+    this.#stale = false
+    if (this.state.get().status === 'error') this.#patch({ status: 'loading', error: undefined })
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         page: { turnLimit: NEWEST_TURNS },
+        ...(this.#shown ? {} : { peek: true }),
       })
       this.#adopt(result)
+      return true
     } catch (error) {
-      const buffered = this.#buffer
-      this.#buffer = undefined
       // Keep what is on screen; live events that arrived meanwhile still apply.
-      for (const entry of buffered ?? []) this.#apply(entry.event, entry.seq)
+      this.#again = false
+      this.#stale = false
+      this.#applyWaiting()
+      // Still owed: the next reconnect reads the chat whole again.
+      this.#stale = true
       this.#patch({
         status: this.state.get().status === 'ready' ? 'ready' : 'error',
         error: message(error),
+        view: this.#model.view(),
       })
+      return false
     }
   }
 
@@ -149,11 +233,9 @@ export class ThreadSession {
     for (const entry of result.events) lastSeq = Math.max(lastSeq, entry.seq)
     const elsewhere = runsElsewhere(result)
     model.setRunning(result.running || elsewhere)
-    const buffered = this.#buffer ?? []
-    this.#buffer = undefined
     this.#model = model
     this.#lastSeq = lastSeq
-    for (const entry of buffered) this.#apply(entry.event, entry.seq)
+    this.#applyWaiting()
     // A prompt sent while this read was in flight stays until the computer confirms it.
     for (const item of local) {
       if (!model.view().items.some((existing) => existing.id === item.id)) {
@@ -171,40 +253,48 @@ export class ThreadSession {
     })
   }
 
-  /** Catches up after a reconnect or a missed push, without reloading what is shown. */
-  async resync(): Promise<void> {
-    if (this.state.get().status !== 'ready' || this.#loading) {
-      await this.load()
-      return
-    }
+  async #readMissed(): Promise<boolean> {
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         afterSeq: this.#lastSeq,
+        ...(this.#shown ? {} : { peek: true }),
       })
       if (result.reset) {
-        await this.load()
-        return
+        this.#stale = true
+        return true
       }
       for (const entry of result.events) this.#apply(entry.event, entry.seq)
-      this.#keepWhole()
       const elsewhere = runsElsewhere(result)
       this.#model.setRunning(result.running || elsewhere)
+      this.#applyWaiting()
+      this.#keepWhole()
       this.#patch({
         view: this.#model.view(),
         approval: result.approval ?? this.state.get().approval,
         elsewhere,
       })
-      void this.#readQueue()
+      return true
     } catch {
-      // The next open or gap tries again.
+      // With the link still open nothing would ask again, so the chat is read whole.
+      if (this.connection.status.get().phase === 'open') {
+        this.#stale = true
+        return true
+      }
+      // The next open asks from the same event; the ones that waited come with it.
+      this.#buffer = undefined
+      return false
     }
   }
 
-  /** Whether a screen shows the chat; what it missed is read when one does again. */
+  /**
+   * Whether a screen shows the chat. Once one does again the chat is caught up: with what it
+   * missed or could not read meanwhile, and so the computer counts it as read.
+   */
   setShown(shown: boolean): void {
+    const opened = shown && !this.#shown
     this.#shown = shown
-    if (shown && this.#behind) void this.#changed()
+    if (opened) void this.resync()
   }
 
   /**
@@ -212,20 +302,16 @@ export class ThreadSession {
    * agent's own app says so every few seconds, so only what is new is asked for, and only
    * while the chat is on screen.
    */
-  async #changed(): Promise<void> {
-    this.#behind ??= this.#buffer?.length ? 'whole' : 'tail'
-    if (!this.#shown) return
-    // A read under way may have asked before the change.
-    await this.#loading
-    const whole = this.#behind === 'whole'
-    this.#behind = undefined
-    await (whole ? this.load() : this.resync())
+  #changed(): void {
+    if (this.#shown) void this.resync()
+    else this.#behind ??= this.#buffer?.length ? 'whole' : 'tail'
   }
 
   async loadOlder(): Promise<void> {
     const { olderCursor, loadingOlder } = this.state.get()
     if (!olderCursor || loadingOlder) return
     this.#patch({ loadingOlder: true })
+    const model = this.#model
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
@@ -233,17 +319,24 @@ export class ThreadSession {
       })
       if (result.reset) {
         this.#patch({ loadingOlder: false })
-        await this.load()
+        await this.#reload()
         return
       }
-      this.#model.prepend(modelFrom(result.events, result.page?.opening))
+      if (model !== this.#model) {
+        // Read whole meanwhile: this page belongs in front of what was shown before.
+        this.#patch({ loadingOlder: false })
+        return
+      }
+      model.prepend(modelFrom(result.events, result.page?.opening))
       this.#patch({
         view: this.#model.view(),
         olderCursor: result.page?.olderCursor ?? undefined,
         loadingOlder: false,
       })
     } catch (error) {
-      this.#patch({ loadingOlder: false, error: message(error) })
+      this.#patch({ loadingOlder: false })
+      // The list hears of it, so scrolling up asks again.
+      throw error
     }
   }
 
@@ -288,7 +381,9 @@ export class ThreadSession {
 
   /**
    * Sends a prompt. While a turn runs the computer queues it behind that turn,
-   * so it appears in the queue rather than the transcript.
+   * so it appears in the queue rather than the transcript. When the answer is
+   * lost this fails only once the computer says it does not have the prompt:
+   * the screens then give the text back, and sending it again must not run it twice.
    */
   async send(
     text: string,
@@ -312,34 +407,104 @@ export class ThreadSession {
         unconfirmed: new Set(this.#sending.keys()),
       })
     }
+    let fate: Fate
+    let failure: unknown
+    this.#underWay += 1
     try {
-      const result = await this.connection.request('thread.sendTurn', {
-        threadId: this.threadId,
-        text,
-        clientSubmissionId: id,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(options.model ? { model: options.model } : {}),
-        ...(options.effort ? { effort: options.effort } : {}),
-        ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
-      })
-      if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
-      if (result.queued) {
-        this.#model.removeLocalMessage(id)
-        this.#patch({ view: this.#model.view() })
-        void this.#readQueue()
-      } else if (queued) {
-        // The turn ended meanwhile, so the prompt ran instead of waiting.
-        this.#dropQueued(id)
-      }
+      const result = await this.connection.request(
+        'thread.sendTurn',
+        {
+          threadId: this.threadId,
+          text,
+          clientSubmissionId: id,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(options.model ? { model: options.model } : {}),
+          ...(options.effort ? { effort: options.effort } : {}),
+          ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
+        },
+        START_TIMEOUT_MS,
+      )
+      fate = result.queued ? 'queued' : 'started'
     } catch (error) {
-      if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
-      if (!(error instanceof IndeterminateError)) {
-        this.#model.removeLocalMessage(id)
-        this.#dropQueued(id)
-        this.#patch({ view: this.#model.view() })
-      }
-      throw error
+      failure = error
+      fate =
+        error instanceof IndeterminateError
+          ? await this.#settle(id, ['starting', 'unknown'])
+          : 'gone'
+    } finally {
+      this.#underWay -= 1
     }
+    if (this.#sending.delete(id)) this.#patch({ unconfirmed: new Set(this.#sending.keys()) })
+    if (fate === 'started') {
+      // The turn it was to wait for may have ended meanwhile, so it ran instead.
+      this.#dropQueued(id)
+      return
+    }
+    this.#model.removeLocalMessage(id)
+    this.#patch({ view: this.#model.view() })
+    if (fate === 'queued') {
+      void this.#readQueue()
+      return
+    }
+    this.#dropQueued(id)
+    throw failure
+  }
+
+  /** What became of a prompt whose answer was lost, asked again while the answer is `open`. */
+  async #settle(id: string, open: readonly Fate[]): Promise<Fate> {
+    for (;;) {
+      const fate = await this.#find(id)
+      if (!open.includes(fate)) return fate
+      await this.#pause(id)
+      // Another computer is not asked about it.
+      if (this.#disposed) return 'unknown'
+    }
+  }
+
+  async #find(id: string): Promise<Fate> {
+    if (this.#model.recorded(id)) return 'started'
+    // The queue first: a prompt that leaves it meanwhile is in the history read after it.
+    const queue = await this.#readQueue()
+    if (!queue) return 'unknown'
+    if (queue.items.some((item) => item.id === id)) return 'queued'
+    if (queue.starting?.includes(id)) return 'starting'
+    if (!(await this.resync())) return 'unknown'
+    if (this.#model.recorded(id)) return 'started'
+    // An older computer does not name starting prompts, but it says that a turn is starting.
+    const { running, activeTurnId } = this.#model.view()
+    if (!queue.starting && running && activeTurnId === undefined) return 'starting'
+    return this.state.get().olderCursor === undefined ? 'gone' : this.#findOlder(id)
+  }
+
+  /**
+   * A page ends at a size, so one read after the prompt was sent can begin behind it. An older
+   * computer cannot be asked for an item, but its pages hold whole turns.
+   */
+  async #findOlder(id: string): Promise<Fate> {
+    try {
+      await this.connection.request('thread.item', { threadId: this.threadId, itemId: id })
+    } catch (error) {
+      return error instanceof ServerError ? 'gone' : 'unknown'
+    }
+    // Its place is on that older page, not at the end.
+    this.#model.removeLocalMessage(id)
+    this.#patch({ view: this.#model.view() })
+    return 'started'
+  }
+
+  /** Waits a moment, or until the transcript has the prompt. */
+  #pause(id: string): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        unsubscribe()
+        resolve()
+      }
+      const timer = setTimeout(done, ASK_AGAIN_MS)
+      const unsubscribe = this.state.subscribe(() => {
+        if (this.#model.recorded(id)) done()
+      })
+    })
   }
 
   async interrupt(): Promise<void> {
@@ -410,11 +575,25 @@ export class ThreadSession {
   /**
    * Takes a prompt out of the queue to edit it, and gives back its text and
    * pictures; nothing comes back when the computer had already started it.
+   * When the answer is lost this waits until the computer says where the
+   * prompt is, so its text comes back exactly when it is gone from there.
    */
   async takeQueued(queuedTurnId: string): Promise<{ text: string; attachments: string[] }> {
     const entry = this.state.get().queue.find((item) => item.id === queuedTurnId)
     if (!entry) throw new Error('That prompt is no longer queued.')
-    await this.deleteQueued(queuedTurnId)
+    this.#underWay += 1
+    try {
+      await this.deleteQueued(queuedTurnId)
+    } catch (error) {
+      if (!(error instanceof IndeterminateError)) throw error
+      const fate = await this.#settle(queuedTurnId, ['unknown'])
+      if (fate === 'started' || fate === 'starting') {
+        throw new Error('That prompt had already started.')
+      }
+      if (fate !== 'gone') throw error
+    } finally {
+      this.#underWay -= 1
+    }
     return { text: entry.text, attachments: [...entry.attachments] }
   }
 
@@ -446,14 +625,14 @@ export class ThreadSession {
     }
   }
 
-  async #readQueue(): Promise<void> {
+  async #readQueue(): Promise<ResultOf<'thread.queue'> | undefined> {
     try {
-      const { items, canSteer } = await this.connection.request('thread.queue', {
-        threadId: this.threadId,
-      })
-      this.#listQueue(items, canSteer)
+      const queue = await this.connection.request('thread.queue', { threadId: this.threadId })
+      this.#listQueue(queue.items, queue.canSteer)
+      return queue
     } catch {
       // Queue pushes keep it current from here on.
+      return undefined
     }
   }
 
@@ -524,7 +703,7 @@ export class ThreadSessions {
     entry.lastUsed = Date.now()
     entry.session.setShown(entry.users > 0)
     const idle = [...this.#sessions.entries()]
-      .filter(([, candidate]) => candidate.users === 0)
+      .filter(([, candidate]) => candidate.users === 0 && !candidate.session.busy)
       .sort(([, left], [, right]) => right.lastUsed - left.lastUsed)
     for (const [id, stale] of idle.slice(4)) {
       stale.session.dispose()

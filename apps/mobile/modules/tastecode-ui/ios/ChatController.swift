@@ -87,6 +87,8 @@ final class ChatController: UIViewController {
 
   /// What the bars were last drawn from.
   private var applied: (meta: ThreadMetaView?, open: Bool)?
+  /// Whether the link was open then, so each time it opens is seen once.
+  private var linked = false
 
   /// UIKit runs this again whenever the chat's setup or the link changes, and
   /// on its own passes: the bars change only when those did.
@@ -94,6 +96,8 @@ final class ChatController: UIViewController {
     super.updateProperties()
     let meta = store.meta
     let open = model.link?.phase == .open
+    if open, !linked { transcript.retryImages() }
+    linked = open
     if let applied, applied.meta == meta, applied.open == open { return }
     applied = (meta, open)
     title = meta?.title ?? ""
@@ -206,7 +210,12 @@ final class NewChatController: UIViewController {
         do {
           let chat = try await model.request(
             StartedChat.self, ["type": "newChat.start", "text": text, "attachments": attachments])
-          self?.started(chat.threadId)
+          if chat.error != nil {
+            // The chat exists, so its composer gets the prompt back: trying again must not start another.
+            model.drafts[chat.threadId] = text
+            model.returnedPictures[chat.threadId] = attachments
+          }
+          self?.started(chat)
         } catch {
           self?.pending = nil
           throw error
@@ -280,12 +289,13 @@ final class NewChatController: UIViewController {
     present(browser, animated: true)
   }
 
-  private func started(_ threadId: String) {
+  private func started(_ chat: StartedChat) {
     guard let navigation = navigationController else { return }
     var stack = navigation.viewControllers
     guard let index = stack.firstIndex(of: self) else { return }
-    stack[index] = ChatController(threadId: threadId)
+    stack[index] = ChatController(threadId: chat.threadId)
     navigation.setViewControllers(stack, animated: false)
+    if let error = chat.error { navigation.showProblem(error) }
   }
 }
 

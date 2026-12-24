@@ -336,4 +336,6 @@ struct SavedImage: Decodable {
 
 struct StartedChat: Decodable {
   var threadId: String
+  /// What went wrong with the first prompt; the chat exists all the same.
+  var error: String?
 }

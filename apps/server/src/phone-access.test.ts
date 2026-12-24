@@ -207,12 +207,15 @@ describe('phone access', () => {
 
     const again = await link(status.port, payload.key, phone, { v: 1, name: 'iPhone' })
     expect(again.answer).toMatchObject({ ok: true, deviceId: first.answer['deviceId'] })
+    // Where the computer can be reached now, since the code was scanned long ago.
+    expect(again.answer['hosts']).toEqual(status.addresses.map((address) => address.host))
     again.socket.close()
 
     const stranger = await link(status.port, payload.key, generateNoiseKeyPair(), {
       v: 1,
       name: 'Other',
     })
+    // Nobody else learns the addresses.
     expect(stranger.answer).toEqual({ v: 1, ok: false, error: 'not_paired' })
     expect(await stranger.closed).toBe(1008)
 
@@ -221,6 +224,34 @@ describe('phone access', () => {
       v: 1,
       name: 'Late',
       pair: payload.secret,
+    })
+    expect(late.answer).toEqual({ v: 1, ok: false, error: 'pairing_expired' })
+  })
+
+  it('closes the code when a phone it already knows uses it', async () => {
+    const { access, changes } = harness()
+    const first = await access.startPairing()
+    const phone = generateNoiseKeyPair()
+    const key = payloadOf(first.pairing.uri).key
+    const hello = { v: 1, name: 'iPhone' }
+    await link(first.status.port, key, phone, {
+      ...hello,
+      pair: payloadOf(first.pairing.uri).secret,
+    })
+
+    const second = await access.startPairing()
+    // Coming back without the code leaves it open for the phone it is meant for.
+    await link(first.status.port, key, phone, hello)
+    expect(access.status().pairingExpiresAt).toBe(second.pairing.expiresAt)
+
+    const { secret } = payloadOf(second.pairing.uri)
+    const again = await link(first.status.port, key, phone, { ...hello, pair: secret })
+    expect(again.answer).toMatchObject({ ok: true })
+    expect(access.status().pairingExpiresAt).toBeUndefined()
+    expect(changes.at(-1)?.pairingExpiresAt).toBeUndefined()
+    const late = await link(first.status.port, key, generateNoiseKeyPair(), {
+      ...hello,
+      pair: secret,
     })
     expect(late.answer).toEqual({ v: 1, ok: false, error: 'pairing_expired' })
   })
@@ -297,6 +328,36 @@ describe('phone access', () => {
     await linked.closed
     expect(off).toMatchObject({ enabled: false, listening: false })
     expect(off.devices).toEqual([expect.objectContaining({ name: 'iPhone', connected: false })])
+  })
+
+  it('keeps a link that is still uploading and drops one that went silent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { access, links } = harness()
+      const { pairing, status } = await access.startPairing()
+      const payload = payloadOf(pairing.uri)
+      const phone = generateNoiseKeyPair()
+      const { socket, closed } = await link(status.port, payload.key, phone, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      // A pong cannot overtake the picture being sent, so the phone's comes too late.
+      socket.pong = () => undefined
+      for (let part = 0; part < 4; part += 1) {
+        const arrived = new Promise((resolve) => socket.once('pong', resolve))
+        socket.send(Buffer.alloc(1_000), { fin: false })
+        socket.ping()
+        await arrived
+        vi.advanceTimersByTime(20_000)
+      }
+      expect(links[0]?.readyState).toBe(1)
+
+      vi.advanceTimersByTime(20_000)
+      expect(await closed).toBe(1006)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('drops a link whose frame fails authentication', async () => {

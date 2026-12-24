@@ -640,6 +640,10 @@ describe('protocol envelopes', () => {
     expect(
       methods['thread.queue'].result.safeParse({ items: [], canSteer: true, held: 'yes' }).success,
     ).toBe(false)
+    // The prompts whose turn is still starting, by the same rule.
+    expect(
+      methods['thread.queue'].result.parse({ items: [], canSteer: true, starting: ['local:a'] }),
+    ).toEqual({ items: [], canSteer: true, starting: ['local:a'] })
     expect(
       methods['thread.respondToUserInput'].params.parse({
         threadId: 'th1',

@@ -28,6 +28,8 @@ type Pending = {
 const MAX_RETRY_MS = 10_000
 const HEALTH_INTERVAL_MS = 20_000
 const QUIET_BEFORE_CHECK_MS = 25_000
+/** A picture on its way can fill a slow link for this long, and nothing gets past it. */
+export const PICTURE_TIMEOUT_MS = 120_000
 /** How long an attempt someone sees stays on screen, so an instant refusal does not flash. */
 const SHOWN_ATTEMPT_MS = 600
 const REFUSALS = new Set(['not_paired', 'pairing_expired'])
@@ -46,6 +48,8 @@ export class Connection {
   #nextId = 1
   #lastSequence = 0
   #lastFrameAt = 0
+  /** When the first picture since the last frame went out. */
+  #pictureAt = 0
   #channels = new Map<string, Set<(data: unknown) => void>>()
   #openListeners = new Set<() => void>()
   #gapListeners = new Set<() => void>()
@@ -79,6 +83,11 @@ export class Connection {
   }
 
   start(pairing: Pairing): void {
+    // What waits for one computer must not reach another.
+    if (this.#pairing && this.#pairing.key !== pairing.key) {
+      this.#rejectAll(new Error('Disconnected from the computer.'))
+      this.#queue = []
+    }
     this.#pairing = pairing
     this.#retryDelay = 0
     this.#connect()
@@ -129,6 +138,8 @@ export class Connection {
             ? new IndeterminateError('The computer did not answer. It may still have done it.')
             : new Error('The computer is not reachable right now.'),
         )
+        // Before the next picture goes out and fills the link again.
+        if (pending?.sent && isPicture(method)) this.#checkHealth()
       }, timeoutMs)
       this.#pending.set(id, {
         method,
@@ -168,6 +179,8 @@ export class Connection {
     if (this.status.get().phase === 'open' && TasteLink.send(frame)) {
       const pending = this.#pending.get(id)
       if (pending) pending.sent = true
+      if (pending && isPicture(pending.method) && this.#pictureAt < this.#lastFrameAt)
+        this.#pictureAt = Date.now()
       return
     }
     this.#queue.push({ id, frame })
@@ -187,6 +200,8 @@ export class Connection {
     const pairing = this.#pairing
     if (!pairing) return
     clearTimeout(this.#retryTimer)
+    // A link replaced while it looked open died in silence: nothing will answer what it took.
+    this.#rejectSent()
     const previous = this.status.get()
     if (shown || previous.phase !== 'waiting') {
       this.status.set({
@@ -222,7 +237,7 @@ export class Connection {
   #onState(event: LinkStateEvent): void {
     if (event.attempt !== this.#attempt) return
     if (event.state === 'open') {
-      this.#opened(event.host, event.deviceId, event.serverName)
+      this.#opened(event.host, event.deviceId, event.serverName, event.hosts ?? [])
       return
     }
     clearInterval(this.#healthTimer)
@@ -255,10 +270,12 @@ export class Connection {
     )
   }
 
-  #opened(host: string, deviceId: string, serverName: string): void {
+  #opened(host: string, deviceId: string, serverName: string, hosts: string[]): void {
     const pairing = this.#pairing
     if (pairing) {
       const next: Pairing = { ...pairing, lastHost: host, name: serverName || pairing.name }
+      // The address that just worked stays, also when the computer does not know of it.
+      if (hosts.length > 0) next.hosts = hosts.includes(host) ? hosts : [host, ...hosts]
       if (pairing.secret) {
         delete next.secret
         next.deviceId = deviceId
@@ -267,7 +284,8 @@ export class Connection {
       if (
         next.lastHost !== pairing.lastHost ||
         next.name !== pairing.name ||
-        next.secret !== pairing.secret
+        next.secret !== pairing.secret ||
+        next.hosts.join() !== pairing.hosts.join()
       ) {
         this.#pairing = next
         savePairing(next)
@@ -363,9 +381,24 @@ export class Connection {
     this.#pending.clear()
   }
 
-  #checkHealth(): void {
+  #sendingPicture(): boolean {
+    for (const pending of this.#pending.values()) {
+      if (pending.sent && isPicture(pending.method)) return true
+    }
+    return false
+  }
+
+  /**
+   * Replaces a link that was quiet for `quietMs` and does not answer now. Behind a picture the
+   * answer would come too late, so a link that sends one may be quiet for as long as a picture
+   * takes. More pictures after it add nothing: a dead link seems to take them all.
+   */
+  #checkHealth(quietMs = QUIET_BEFORE_CHECK_MS): void {
     if (this.#appState !== 'active' || this.status.get().phase !== 'open') return
-    if (Date.now() - this.#lastFrameAt < QUIET_BEFORE_CHECK_MS) return
+    const quietUntil = this.#sendingPicture()
+      ? Math.max(this.#lastFrameAt, this.#pictureAt) + PICTURE_TIMEOUT_MS
+      : this.#lastFrameAt + quietMs
+    if (Date.now() < quietUntil) return
     const attempt = this.#attempt
     this.request('system.info', {}, 8_000).catch(() => {
       if (attempt === this.#attempt && this.status.get().phase === 'open') this.#retry(false)
@@ -378,12 +411,15 @@ export class Connection {
     if (state !== 'active' || previous === 'active') return
     // Coming back from the background: the socket may have died while suspended.
     if (this.status.get().phase === 'open') {
-      this.#lastFrameAt = 0
-      this.#checkHealth()
+      this.#checkHealth(0)
     } else {
       this.#retry(false)
     }
   }
+}
+
+function isPicture(method: string): boolean {
+  return method === 'attachments.saveImage'
 }
 
 function phoneName(): string {

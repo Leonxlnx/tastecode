@@ -137,8 +137,9 @@ prologue `tastecode-link/1`) until the phone has proved its key. The pairing cod
 `tastecode://pair` link holding the computer's static X25519 key, its port, its addresses (local
 name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes; the first phone to
 present it is registered by its public key, and the code closes. The phone pins the computer's
-key, so no address in the code has to be trusted and nothing can stand in the middle. After the
-handshake each WebSocket message is one ChaCha20-Poly1305 frame, larger than Noise's own 64 KiB
+key, so no address in the code has to be trusted and nothing can stand in the middle. An accepted
+phone gets the computer's current addresses with the answer, so one that moved to another network
+or joined a tailnet later needs no new code. After the handshake each WebSocket message is one ChaCha20-Poly1305 frame, larger than Noise's own 64 KiB
 limit when a history page needs it; a frame that fails authentication closes the link. Both
 implementations (Node's crypto in `apps/server/src/phone-noise.ts`, CryptoKit in
 `apps/mobile/modules/tastecode-link`) reproduce the published cacophony vector byte for byte.

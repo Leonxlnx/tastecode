@@ -2909,7 +2909,7 @@ export function startServer(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
           )
         // A Stop sent right behind the prompt waits for it, history read included.
-        const result = await orchestrator.trackSubmission(p.threadId, async () => {
+        const submit = async () => {
           await loadProviderHistory(p.threadId)
           return orchestrator.submitTurn(
             p.threadId,
@@ -2925,7 +2925,8 @@ export function startServer(
             origin,
             p.ahead,
           )
-        })
+        }
+        const result = await orchestrator.trackSubmission(p.threadId, submit, p.clientSubmissionId)
         // A client that names its model sent with that setup; the others follow it.
         if (p.model !== undefined) adoptTurnSettings(p.threadId, p)
         return result
@@ -2933,7 +2934,10 @@ export function startServer(
 
       case 'thread.queue': {
         const p = parseParams(method, params)
-        return orchestrator.queue(p.threadId)
+        return {
+          ...orchestrator.queue(p.threadId),
+          starting: orchestrator.startingPrompts(p.threadId),
+        }
       }
 
       case 'backgroundTasks.list':

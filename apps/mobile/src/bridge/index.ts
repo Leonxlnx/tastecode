@@ -1,6 +1,8 @@
 import { TasteLink } from '../../modules/tastecode-link'
 import { TasteUI, type ActionEvent } from '../../modules/tastecode-ui'
+import { PICTURE_TIMEOUT_MS } from '../link/connection'
 import { catalog, connection, forgetComputer, pairing, pairWith, projects } from '../state/app'
+import { findSession } from '../state/projects'
 import { message } from '../state/thread-session'
 import { catalogView } from '../view/catalog'
 import { chatsView } from '../view/chats'
@@ -44,12 +46,26 @@ const threads = new Map<string, OpenThread>()
 
 function openThread(threadId: string): OpenThread {
   const existing = threads.get(threadId)
-  if (existing) return existing
+  if (existing) {
+    // Try Again asks for the chat already on screen, whose first read failed.
+    if (existing.session.state.get().status === 'error') void existing.session.load()
+    return existing
+  }
   const thread = new OpenThread(threadId, (patch) =>
     TasteUI.update(`thread:${threadId}`, JSON.stringify(patch)),
   )
   threads.set(threadId, thread)
+  // Its read clears the mark on the computer, which announces that to nobody.
+  if (findSession(projects.state.get().projects, threadId)?.session.unread) {
+    void thread.session.load().then(() => projects.refreshSoon())
+  }
   return thread
+}
+
+/** The screens of the computer that was left are gone, and their chats with them. */
+function closeThreads(): void {
+  for (const open of threads.values()) open.close()
+  threads.clear()
 }
 
 function thread(threadId: string): OpenThread {
@@ -164,7 +180,7 @@ async function perform(action: Action): Promise<unknown> {
       return connection.request(
         'attachments.saveImage',
         { mimeType: action.mimeType, data: action.data },
-        120_000,
+        PICTURE_TIMEOUT_MS,
       )
   }
 }
@@ -193,7 +209,10 @@ export function startBridge(): void {
   TasteUI.addListener('onAction', receive)
   const pushLink = () => update('link', linkView())
   connection.status.subscribe(pushLink)
-  pairing.subscribe(pushLink)
+  pairing.subscribe(() => {
+    if (!linkView().paired) closeThreads()
+    pushLink()
+  })
   pushLink()
   const pushChats = () =>
     update('chats', chatsView(projects.state.get(), catalog.state.get().sources))

@@ -5174,6 +5174,75 @@ describe('durable user submissions', () => {
       await orchestrator.disposeAll()
     }
   })
+
+  it('names a prompt while its chat resumes or its turn starts, until it is recorded', async () => {
+    const { orchestrator, sessions, store, resumeBarriers } = harness()
+    let resume = () => {}
+    let accept = () => {}
+    try {
+      store.addProject('/repo')
+      store.addThread({ id: 'saved', projectPath: '/repo', provider: 'codex', title: 'Saved' })
+      resumeBarriers.push(new Promise<void>((resolve) => (resume = resolve)))
+      const resuming = orchestrator.submitTurn('saved', 'Go on.', [], {}, 'submission-a')
+      expect(orchestrator.startingPrompts('saved')).toEqual(['submission-a'])
+      resume()
+      await resuming
+      expect(store.hasUserSubmission('saved', 'submission-a')).toBe(true)
+      expect(orchestrator.startingPrompts('saved')).toEqual([])
+
+      const session = sessions[0]!
+      session.emit(turnStarted('saved', 's1-turn'))
+      session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+      session.afterEventBarrier = new Promise<void>((resolve) => (accept = resolve))
+      const starting = orchestrator.submitTurn('saved', 'And on.', [], {}, 'submission-b')
+      await vi.waitFor(() => expect(session.sent).toEqual(['Go on.', 'And on.']))
+      // The agent has it, but it is neither queued nor in the history yet.
+      expect(store.hasUserSubmission('saved', 'submission-b')).toBe(false)
+      expect(orchestrator.queue('saved').items).toEqual([])
+      expect(orchestrator.startingPrompts('saved')).toEqual(['submission-b'])
+      accept()
+      await starting
+      expect(store.hasUserSubmission('saved', 'submission-b')).toBe(true)
+      expect(orchestrator.startingPrompts('saved')).toEqual([])
+    } finally {
+      resume()
+      accept()
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
+  it('names a prompt that left the queue until its turn is recorded, and none that failed', async () => {
+    const { orchestrator, sessions } = harness()
+    let accept = () => {}
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds.push('turn-a', 'turn-b')
+      await orchestrator.submitTurn(thread.id, 'First.', [], {}, 'submission-a')
+      session.emit(turnStarted(thread.id, 'turn-a'))
+      await orchestrator.submitTurn(thread.id, 'Second.', [], {}, 'submission-b')
+      expect(orchestrator.startingPrompts(thread.id)).toEqual([])
+      session.afterEventBarrier = new Promise<void>((resolve) => (accept = resolve))
+      session.emit({ type: 'turn.completed', turnId: 'turn-a', status: 'completed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['First.', 'Second.']))
+      expect(orchestrator.queue(thread.id).items).toEqual([])
+      expect(orchestrator.startingPrompts(thread.id)).toEqual(['submission-b'])
+      accept()
+      await vi.waitFor(() => expect(orchestrator.startingPrompts(thread.id)).toEqual([]))
+      session.emit(turnStarted(thread.id, 'turn-b'))
+      session.emit({ type: 'turn.completed', turnId: 'turn-b', status: 'completed' })
+
+      session.sendError = new Error('provider rejected')
+      const refused = orchestrator.submitTurn(thread.id, 'Third.', [], {}, 'submission-c')
+      expect(orchestrator.startingPrompts(thread.id)).toEqual(['submission-c'])
+      await expect(refused).rejects.toThrow('provider rejected')
+      expect(orchestrator.startingPrompts(thread.id)).toEqual([])
+    } finally {
+      accept()
+      await orchestrator.disposeAll()
+    }
+  })
   it('releases rejected identities but rejects a durable reuse', async () => {
     const { orchestrator, sessions } = harness()
     try {

@@ -1,7 +1,7 @@
 import type { ApprovalMode } from '@harness/contracts'
 import { connection, projects, sessions } from './app'
 import { preferences, type SourceRef } from './catalog'
-import type { ThreadSession } from './thread-session'
+import { message, START_TIMEOUT_MS } from './thread-session'
 
 export type NewChatChoice = {
   projectPath: string
@@ -37,12 +37,15 @@ export function titleFrom(text: string): string {
  * Starts a chat and sends its first prompt, the way the desktop does: start,
  * name it after the prompt, send, then let the background model write a better
  * title. The session exists before the prompt goes out, so no event is missed.
+ *
+ * Once the chat exists it is always given back, with what went wrong with the
+ * prompt: trying again in it must not start a second chat.
  */
 export async function startChat(
   choice: NewChatChoice,
   text: string,
   attachments: string[],
-): Promise<{ threadId: string; session: ThreadSession }> {
+): Promise<{ threadId: string; error: string | null }> {
   const { source } = choice
   const { threadId } = await connection.request(
     'thread.start',
@@ -59,7 +62,7 @@ export async function startChat(
       ...(choice.isolate ? { isolate: true } : {}),
     },
     // Given up earlier, the chat and its checkout would stay on the computer without the prompt.
-    choice.isolate ? CHECKOUT_TIMEOUT_MS : undefined,
+    choice.isolate ? CHECKOUT_TIMEOUT_MS : START_TIMEOUT_MS,
   )
   // The computer keeps the chat's setup from here on; this only seeds the next new chat.
   rememberNewChatChoice(choice)
@@ -89,8 +92,10 @@ export async function startChat(
       },
       localId,
     )
+    return { threadId, error: null }
+  } catch (error) {
+    return { threadId, error: message(error) }
   } finally {
     sessions.release(threadId)
   }
-  return { threadId, session }
 }

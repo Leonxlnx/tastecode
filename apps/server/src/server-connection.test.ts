@@ -33,6 +33,8 @@ const state = vi.hoisted(() => ({
   historyPage: vi.fn(),
   historyEvents: [] as unknown[],
   queuedTurns: [] as Array<{ id: string; text: string; attachments: string[]; createdAt: number }>,
+  /** The ids of the prompts the server had tracked as on their way. */
+  startingPrompts: [] as string[],
   read: [] as string[],
   shutdown: [] as string[],
   historyClosed: Promise.resolve(),
@@ -341,6 +343,9 @@ vi.mock('./orchestrator.js', () => ({
     queue() {
       return { items: state.queuedTurns, canSteer: false }
     }
+    startingPrompts() {
+      return state.startingPrompts
+    }
     async historyForResponse() {
       state.historyReads.push(0)
       return { events: [] }
@@ -389,8 +394,9 @@ vi.mock('./orchestrator.js', () => ({
       state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
       return { queued: false, turnId: 'turn' }
     }
-    trackSubmission<T>(threadId: string, submit: () => Promise<T>) {
+    trackSubmission<T>(threadId: string, submit: () => Promise<T>, submissionId?: string) {
       state.submitting.push(threadId)
+      if (submissionId) state.startingPrompts.push(submissionId)
       return submit()
     }
     async setThreadApproval(threadId: string, approval: string) {
@@ -633,6 +639,7 @@ afterEach(async () => {
   state.historyPage.mockReset()
   state.historyEvents.length = 0
   state.queuedTurns.length = 0
+  state.startingPrompts.length = 0
   state.read.length = 0
   state.shutdown.length = 0
   state.historyClosed = Promise.resolve()
@@ -1870,6 +1877,30 @@ describe('attached images', () => {
   )
 })
 
+describe('a prompt whose answer was lost', () => {
+  it('is named in the queue answer from the moment the server took it', async () => {
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    try {
+      await once(client, 'message')
+      const ask = async (method: string, params: object) => {
+        const reply = once(client, 'message')
+        client.send(JSON.stringify({ id: method, method, params }))
+        const [message] = await reply
+        return JSON.parse(String(message)) as unknown
+      }
+      const prompt = { threadId: 't', text: 'Go on.', clientSubmissionId: 'local:a' }
+      await ask('thread.sendTurn', prompt)
+      expect(await ask('thread.queue', { threadId: 't' })).toEqual({
+        id: 'thread.queue',
+        result: { items: [], canSteer: false, starting: ['local:a'] },
+      })
+    } finally {
+      client.terminate()
+    }
+  })
+})
+
 describe('paged history requests', () => {
   async function history(port: number, params: unknown) {
     const client = new WebSocket(`ws://127.0.0.1:${port}`)
@@ -1910,14 +1941,21 @@ describe('paged history requests', () => {
     expect(state.read).toEqual(['t'])
   })
 
-  it('leaves a chat unread that was only read ahead, by the page or whole', async () => {
+  it('leaves a chat unread that was only read ahead, by the page, its end or whole', async () => {
     state.historyPage.mockResolvedValue({
       events: [turn],
       page: { olderCursor: null, snapshotSeq: 7 },
     })
     const { port } = await listen()
-    await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } })
-    await history(port, { threadId: 't', peek: true })
+    expect(
+      await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } }),
+    ).toMatchObject({ result: { events: [turn] } })
+    expect(await history(port, { threadId: 't', peek: true, afterSeq: 7 })).toMatchObject({
+      result: { running: true },
+    })
+    expect(await history(port, { threadId: 't', peek: true })).toMatchObject({
+      result: { running: true },
+    })
     expect(state.read).toEqual([])
     await history(port, { threadId: 't' })
     expect(state.read).toEqual(['t'])
