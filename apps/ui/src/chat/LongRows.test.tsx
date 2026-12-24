@@ -349,9 +349,13 @@ describe("the line over a saved turn's answer", () => {
   }
 
   it('says how it went: stopped, how long it worked, or what it did where no times were saved', () => {
-    expect(line({ ms: 90_000, elsewhere: true })).toBe('Stopped early after 1m 30s · Edited 3 files')
+    expect(line({ ms: 90_000, elsewhere: true })).toBe(
+      'Stopped early after 1m 30s · Edited 3 files',
+    )
     expect(line({ elsewhere: true })).toBe('Stopped · Edited 3 files')
-    expect(line({ state: 'done', ms: 5000, elsewhere: true })).toBe('Worked for 5s · Edited 3 files')
+    expect(line({ state: 'done', ms: 5000, elsewhere: true })).toBe(
+      'Worked for 5s · Edited 3 files',
+    )
     expect(line({ state: 'done', elsewhere: true })).toBe('Edited 3 files')
     expect(line({ state: 'done', elsewhere: true }, [])).toBeUndefined()
     // A turn made here has its times.

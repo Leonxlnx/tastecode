@@ -105,11 +105,15 @@ afterEach(async () => {
 it('reads as your message, one line for the work and the answer, however its turn ended', async () => {
   await history([asked, said('On it.'), ...edits(3000), saved('stopped')])
   expect(column().querySelectorAll('.yl-tl')).toHaveLength(0)
-  expect(column().querySelector('.yl-work')!.textContent).toBe('Stopped early after 1m 0s · Edited 3000 files')
+  expect(column().querySelector('.yl-work')!.textContent).toBe(
+    'Stopped early after 1m 0s · Edited 3000 files',
+  )
   // What it said to your message first stays right under it.
   expect(column().textContent).toBe('Rename itOn it.Stopped early after 1m 0s · Edited 3000 files')
   await history([asked, ...edits(3), said('Half.'), saved('failed', { error: 'No more credit.' })])
-  expect(column().querySelector('.yl-work')!.textContent).toBe('Failed after 1m 0s · Edited 3 files')
+  expect(column().querySelector('.yl-work')!.textContent).toBe(
+    'Failed after 1m 0s · Edited 3 files',
+  )
   // Why it failed keeps its own row.
   const failed = column().querySelector<HTMLElement>('.yl-turn')!
   expect(failed.textContent).toContain('No more credit.')
